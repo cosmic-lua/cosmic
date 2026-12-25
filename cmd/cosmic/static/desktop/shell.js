@@ -13,7 +13,7 @@ const HERE = '/home/tab';
 const PAGE = ['cosmic', 'desk', 'edit', 'hint', 'install', 'mesg', 'open'];
 
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
-const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'terminal']);
+const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'search', 'terminal']);
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */

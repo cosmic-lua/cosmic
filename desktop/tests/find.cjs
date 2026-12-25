@@ -31,4 +31,19 @@ await finds('needle','1 of 1');assert.equal(await spied(),'needle');await p.getB
 await bar.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='1 of 1');await p.keyboard.press('Escape');await p.locator('.window.front .close').click();
 await t.type('edit y.txt');const text=p.locator('.editor textarea').last();await text.waitFor();await p.waitForTimeout(600);await text.click();await p.keyboard.press('Control+f');await finds('two','1 of 2');await text.click();await p.keyboard.press('Control+End');await p.keyboard.type('more');await p.locator('.find button').last().click();await p.keyboard.type('!');
 assert.equal(await text.inputValue(),'one two\nthree two\nmore!');
+// The search over all: windows and files, each of which opens at the match.
+await p.evaluate(()=>tab.kernel.write('deep/notes.md',new TextEncoder().encode('# Plan\n'+'words\n'.repeat(200)+'the needle is here\nand another Needle\n')));await p.evaluate(()=>tab.kernel.write('needle.bin',new Uint8Array([0,1,2])));
+await p.evaluate(()=>T.print('a needle in the terminal\n'+'more\n'.repeat(400)));
+await p.locator('.window.first h2').click();await p.keyboard.press('Control+Shift+f');const search=p.locator('.window',{has:p.locator('h2',{hasText:/^Search$/})}),field=search.locator('.ui-field input');await field.waitFor({timeout:20000});await p.waitForTimeout(500);
+assert(await field.evaluate(one=>one===document.activeElement),'the search has the keys');const began=Date.now();await p.keyboard.type('needle',{delay:40});
+const result=name=>search.locator('.ui-column .ui-column',{hasText:name});await result('needle.bin').waitFor({timeout:10000});console.log(`found after ${Date.now()-began-240} ms`);
+const all=await search.locator('.body').innerText();assert(/Terminal\s+window\s+Open\s+(~ \$ )?a needle in the terminal/.test(all)&&/deep\/notes\.md\s+file\s+Open\s+the needle is here\s+and another Needle/.test(all),all);
+await result('notes.md').getByRole('button').click();await p.waitForFunction(()=>document.querySelector('.find .count')?.textContent==='1 of 2');await p.waitForTimeout(300);assert.deepEqual(await shown(),['needle',true]);assert.equal(await p.locator('.window.front h2').textContent(),'deep/notes.md');
+await p.keyboard.press('Control+Shift+f');await result('terminal').getByRole('button').click();await p.waitForFunction(()=>/ of /.test(document.querySelector('.window.front.first .find .count')?.textContent));await p.waitForTimeout(300);assert.deepEqual(await shown(),['needle',true]);
+// From the bar, with what is looked for in it.
+await bar.fill('another');await p.getByRole('button',{name:'Everywhere'}).click();await p.waitForFunction(()=>[...document.querySelectorAll('.ui-field input')].some(one=>one.value==='another'));await result('notes.md').waitFor();
+// Letters of any script, and any space. An app has no words looked for in a page before the person enters them.
+await p.evaluate(()=>tab.kernel.write('fr.txt',new TextEncoder().encode('une ÉCOLE   ici\n')));await p.keyboard.press('Control+Shift+f');await field.fill('école ici');await result('fr.txt').waitFor();
+await t.type('open spy.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.keyboard.press('Control+Shift+f');await field.fill('needle');await result('tab:/spy.html').getByRole('button').click();await p.waitForFunction(()=>document.querySelector('.find .count')?.textContent==='Enter finds it');assert.equal(await spied(),'');
+await bar.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='1 of 1');
 await t.ctx.close();})().catch(error=>{console.log(error);process.exit(1);});

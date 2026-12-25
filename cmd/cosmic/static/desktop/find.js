@@ -98,19 +98,20 @@ export function finder(root, says, moved = () => {}) {
 
 /** The bar in which the person says what to find. `front()` gives the window in front, whose `finds(says)` looks in it in a way of
  *  its own, and may give null where nothing can be found; `finder` looks in all others. A page in a frame (`w.framed`) looks by itself,
- *  so its scripts can learn the words: it gets those alone that the person types, or enters, while it is there. */
-export function finding(front) {
+ *  so its scripts can learn the words: it gets those alone that the person types, or enters, while it is there.
+ *  `all(text)` looks everywhere: Shift with the same keys. */
+export function finding(front, all) {
   const el = (name, more) => Object.assign(document.createElement(name), more);
   const bar = el('search', {className: 'find'}), field = el('input', {type: 'text', placeholder: 'Find', ariaLabel: 'Find in this window', spellcheck: false, autocapitalize: 'off', autocomplete: 'off', enterKeyHint: 'search'});
-  const count = el('span', {className: 'count'}), before = el('button', {textContent: '↑', ariaLabel: 'The one before'}), next = el('button', {textContent: '↓', ariaLabel: 'The next one'}), done = el('button', {textContent: '×', ariaLabel: 'Close'});
-  field.setAttribute('autocorrect', 'off'); count.setAttribute('role', 'status'); bar.append(field, count, before, next, done);
+  const count = el('span', {className: 'count'}), before = el('button', {textContent: '↑', ariaLabel: 'The one before'}), next = el('button', {textContent: '↓', ariaLabel: 'The next one'}), wide = el('button', {textContent: 'Everywhere', title: 'Search all windows and files'}), done = el('button', {textContent: '×', ariaLabel: 'Close'});
+  field.setAttribute('autocorrect', 'off'); count.setAttribute('role', 'status'); bar.append(field, count, before, next, wide, done);
   // `held`: the words in the field are not looked for before Enter.
   let at = null, looks = null, back = null, held = false;
   const look = () => { held = false; looks?.look(field.value); };
-  const says = ({count: all, now, more, other}) => {
+  const says = ({count: many, now, more, other}) => {
     // The frame shows another page.
     if (other) { held = true; count.textContent = ''; return; }
-    count.textContent = !field.value.trim() ? '' : all ? `${now} of ${all}${more ? '+' : ''}` : 'None'; before.disabled = next.disabled = !all;
+    count.textContent = !field.value.trim() ? '' : many ? `${now} of ${many}${more ? '+' : ''}` : 'None'; before.disabled = next.disabled = !many;
   };
   const close = () => {
     if (!at) return;
@@ -135,6 +136,8 @@ export function finding(front) {
   const go = step => { if (held) look(); else looks?.go(step); };
   field.oninput = look;
   before.onclick = () => go(-1); next.onclick = () => go(1); done.onclick = close;
+  const everywhere = () => { const text = at ? field.value.trim() : ''; close(); all(text); };
+  wide.onclick = everywhere;
   bar.onkeydown = event => {
     if (event.key === 'Enter' && event.target === field && !event.isComposing) { event.preventDefault(); go(event.shiftKey ? -1 : 1); }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
@@ -143,7 +146,7 @@ export function finding(front) {
     // On a Mac, Ctrl-F is a step of the caret.
     if (event.altKey || !(MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
     const key = (/^[a-z]$/i.test(event.key) ? event.key : event.code.replace(/^Key/, '')).toLowerCase(), w = front();
-    if (key === 'f' && !event.shiftKey && w) { event.preventDefault(); event.stopPropagation(); open(w); }
+    if (key === 'f' && w) { event.preventDefault(); event.stopPropagation(); if (event.shiftKey) everywhere(); else open(w); }
     if (key === 'g' && at) { event.preventDefault(); event.stopPropagation(); go(event.shiftKey ? -1 : 1); }
   }, true);
   return {open, /** Tells it that the window `w` is closed. */ gone: w => { if (at?.w === w) close(); }};

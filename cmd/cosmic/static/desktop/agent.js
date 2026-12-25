@@ -230,7 +230,8 @@ export class Agent {
     const w = this.window(window), name = w.name ?? w.heading(), [, path] = /^(?:text|picture|edit) (.*)$/.exec(w.key) ?? [];
     if (path && kept_from_agents(path)) throw new Error('a file whose name begins with a dot is for the person alone');
     const got = await w.says();
-    this.desk.did(this, `read “${name}”`);
+    // The search is the person's own.
+    if (!this.page?.own) this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
   async machines() {

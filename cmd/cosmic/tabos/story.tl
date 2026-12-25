@@ -362,6 +362,7 @@ cosmic lock                     a lock that only your passkey opens
 cosmic download                 all of this, in one file
 
 open files                      more windows                  (open machines, open log)
+open search                     words in all windows and files (Cmd-F)
 ]==]
 
 --- `sky.svg` in the terminal's directory is the sky, where there is one.
