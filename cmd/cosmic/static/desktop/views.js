@@ -91,11 +91,11 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
   const run = (code, own, mine, done) => {
     const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(), problems = [];
-    // `pressed`: the last press, until a view answers it, which may open something.
-    let left = '', errors = '', said = '', count = 0, view = 0, pressed = 0, newest = null, drawing = null, last = 0, began = 0;
+    // `pressed`: the presses that no view has answered yet, each of which may open something.
+    let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event !== 'change') pressed = count; };
+    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event !== 'change') pressed.push(count); };
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first.
@@ -107,7 +107,7 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
       // What was typed in the version before is told to this one, whose parts are where they were.
       const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST});
-      view = now.view; top.inert = false; if (now.count >= pressed) pressed = 0;
+      view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
       for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
@@ -132,7 +132,7 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
         if (!newest) began ||= performance.now();
         newest = line; one.owed--;
         // Each view may be passed over but for what it opens, once for a press, and no more than a few.
-        if (pressed && line.includes('"open":')) try { const now = JSON.parse(line); if (now.open && now.count >= pressed) { pressed = 0; for (const what of now.open.slice(0, 5)) Promise.resolve(opens(its, what)).catch(error => note(`${title}: ${error.message}`)); } } catch {}
+        if (pressed.length && line.includes('"open":')) try { const now = JSON.parse(line); if (now.open && now.count >= pressed[0]) { pressed = pressed.filter(at => at > now.count); for (const what of now.open.slice(0, 5)) Promise.resolve(opens(its, what)).catch(error => note(`${title}: ${error.message}`)); } } catch {}
         // What it prints for itself is no view.
       } else if (line) note(`${title}: ${line.slice(0, 500)}`);
       if (newest && drawing === null) { const soon = FRAME_MS - (performance.now() - last); if (soon <= 0) shows(); else drawing = setTimeout(shows, soon); }
@@ -188,7 +188,7 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
     if (path !== w.file) for (const one of [live, next]) if (one && one.program !== from) { one.files.add(path); one.late ??= setTimeout(() => { one.late = null; if (!one.over) one.send({files: [...one.files]}); one.files.clear(); }, 50); }
   };
   /** Resolves once it shows something, or has ended. */
-  w.check = async () => { await Promise.race([first, new Promise(done => setTimeout(done, FIRST_MS))]); return w.problems; };
+  w.check = async () => { const late = await Promise.race([first, new Promise(done => setTimeout(done, FIRST_MS, true))]); return late ? [...w.problems, 'it has not shown anything yet'] : w.problems; };
   Object.assign(w, {rest, draws: start, gone: rest});
   start();
 }
