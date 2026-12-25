@@ -338,7 +338,8 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
       return ctx.invalid
     end
     report(ctx, "literal_needs_type", e, "this literal has no items and no type to make it from",
-      "declare the type: `local name: mut {T} = {}` (or `mut {K: V}`)")
+      "declare the type: `local name: mut {T} = {}` (or `mut {K: V}`)" ..
+        (if to_any then "; or leave it out, where it is an argument that may be left out" else "" end))
     return ctx.invalid
   elseif shape == "mixed" then
     report(ctx, "literal_shape", e, "this literal mixes positional, named and keyed items, which no array or map holds",
