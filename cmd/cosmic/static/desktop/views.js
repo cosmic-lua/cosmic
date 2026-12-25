@@ -87,7 +87,7 @@ export function runs(w, kernel, {may, hand, note}) {
   const start = async () => {
     const before = rest(), mine = turn, {signal} = asks; let done;
     first = new Promise(ok => { done = ok; }); w.problems = [];
-    const over = (text, more = '') => { if (mine !== turn) return; clearInterval(timer); w.problems = [text, ...(more ? [more] : [])]; say(text, el('pre', more), Object.assign(el('button', 'Start again'), {className: 'main', onclick: start})); done(); };
+    const over = (text, more = '') => { if (mine !== turn) return done(); clearInterval(timer); w.problems = [text, ...(more ? [more] : [])]; say(text, el('pre', more), Object.assign(el('button', 'Start again'), {className: 'main', onclick: start})); done(); };
     await before;
     if (mine !== turn) return done();
     say('Starting…');
@@ -97,7 +97,7 @@ export function runs(w, kernel, {may, hand, note}) {
     // A yes is for the text that was there.
     const bytes = await kernel.bytes(w.file), now = bytes && new TextDecoder().decode(bytes);
     if (mine !== turn) return done();
-    if (now === null) return over('The file of this app is gone.');
+    if (now === null) { w.html = null; return over('The file of this app is gone.'); }
     if (now !== w.html) { w.html = now; done(); return start(); }
     const top = Object.assign(el('div'), {className: 'app'}), text = new TextDecoder(), wrong = new TextDecoder(), its = hand();
     // `owed`: the lines that it has not answered, each of which it does with a view.
@@ -106,13 +106,13 @@ export function runs(w, kernel, {may, hand, note}) {
     const tell = (node, event, value) => { if (mine === turn && node !== undefined) send({node, event, value, count: ++count}); };
     const show = () => {
       drawing = null; last = performance.now();
-      const now = JSON.parse(newest);
+      const now = JSON.parse(newest); newest = null;
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST});
       view = now.view;
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top);
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
-      if (now.every && timer === null) timer = setInterval(() => { if (!document.hidden && !owed) send({tick: true}); }, Math.max(1, Number(now.every) || 60) * 1000);
+      if (now.every && timer === null) timer = setInterval(() => { if (!document.hidden && !owed) send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
     };
     const shows = () => { drawing = null; if (mine !== turn) return; try { show(); } catch (error) { errors = error.message; one.kill(1); } };

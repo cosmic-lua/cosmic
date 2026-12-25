@@ -342,7 +342,7 @@ function start(key) {
     }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
 }
-let changing = false;
+let changing = null;
 function busy() {
   if (talks().some(w => w.chat.busy)) throw new Error('an agent works in a chat: stop it first');
   for (const w of talks()) w.chat.leave();
@@ -354,10 +354,10 @@ function busy() {
 async function change(work) {
   if (changing) throw new Error('another terminal changes the lock, or downloads');
   busy();
-  changing = true;
+  let over; changing = new Promise(done => { over = done; });
   const apps = [...windows.values()].filter(w => w.rest);
   // One whose window was closed may still write what it was to keep.
-  try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = false; for (const w of apps) if (w.node.isConnected) w.draws(); }
+  try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); }
 }
 /** Moves everything to a new store with another key, or with none, then erases the old one. */
 async function move(from_key, key, lock) {
@@ -1143,7 +1143,7 @@ function teal(file, name, text) {
   runs(w, kernel, {note,
     hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null}),
     // A program of the person's would have more rights than it has here, so it is asked for only where the file may be another's.
-    may: async signal => { await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
+    may: async signal => { await changing; await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
   return w;
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */

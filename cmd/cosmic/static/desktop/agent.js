@@ -278,6 +278,7 @@ export class Agent {
       if (!files.includes(path)) path = ['html', 'tl'].map(kind => `apps/${path}.${kind}`).find(one => files.includes(one)) ?? path;
       if (kept_from_agents(path) || !files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
       const w = await desk.view(path, this);
+      if (w.rest && !had.has(w)) w.opener = this;
       desk.did(this, `opened ${path}`, w); placed(w);
       // What is wrong with an app shows once it runs.
       if (w.app) await w.check();
@@ -291,7 +292,7 @@ export class Agent {
     return placed(w);
   }
   /** Fails where the agent has too many windows. */
-  room() { if (this.desk.windows().filter(w => w.agent || w.starter || w.rest).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
+  room() { if (this.desk.windows().filter(w => w.agent || w.starter || w.opener).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
   drawing(window) {
     const w = this.window(window);
     if (!((w.agent || w.app) && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
