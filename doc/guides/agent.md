@@ -441,10 +441,14 @@ What the default sandbox holds:
   directory and in their home. They read and run the system's
   programs (`/usr`, `/bin`, the directories on `PATH`), and read the
   files programs need, such as `/etc/ssl`. Nothing else is there.
-- **Git.** `.git` is capped to r, as are the git directories of a
-  worktree, so no command writes a hook or a config. `git commit` by
-  [`Host.bash`] fails for that reason. [`Host.git_add`] and
-  [`Host.git_commit`] commit, because the agent's own process does it.
+- **Git.** A repository in the working directory is the commands' to
+  change, its `.git` too, as are the git directories of a worktree. So
+  `git commit` works by [`Host.bash`], and [`Host.git_add`] and
+  [`Host.git_commit`] work without `--commands`. A command may also
+  leave a hook, or a setting such as `core.fsmonitor`. Your next git
+  command there runs it outside the sandbox, with your rights. After a
+  run you do not trust, look at `.git/hooks` and `.git/config` first, or
+  use `--sandbox read`.
 - **Programs.** Without `--commands`, no file but cosmic's own may
   run. With `--sandbox off`, a `run` program still may run one.
 - **Home.** The commands get a home of their own, not yours, kept
@@ -515,14 +519,6 @@ These flags change it:
   write, and after three none is.
   The path is closed when the run ends. The session has to be held in a
   sandbox of its own, so not on macOS yet, nor under `rpc`.
-- `--uncap dir`: commands may make and change git repositories in this
-  directory below the working one. Elsewhere there, a repository is read
-  alone, and one a command makes (`git clone`, `cargo new`) is renamed
-  `.git.refused` once the command ends, because git runs the hooks and
-  config of any repository it is run in. Run no git of your own in `dir`
-  that you would not let the agent run. It holds for other agents live in
-  the same tree too, and a link a command makes to `dir` from elsewhere is
-  renamed.
 - `--sandbox off`: no sandbox. The tools get your user's rights and
   environment, a key that is set in it included, and can read the file of the kept keys.
 

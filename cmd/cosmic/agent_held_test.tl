@@ -14,7 +14,6 @@ local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Keys = require("cosmic.agent.keys")
 local Net = require("cosmic.net")
-local Policy = require("cosmic.agent.policy")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
@@ -145,29 +144,33 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   local _, _ = db:close()
 end
 
---- A repository a snippet makes is taken aside before the model's next request, which says so, and so does the run; one
---- in the directory --uncap names stays.
-local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_request(tmp: string)
-  local bodies: mut {string} = {}
-  local seen: mut {boolean} = {}
-  local work = assert(Fs.absolute(searchable.open(tmp))) .. "/work"
+--- A snippet makes a repository and commits in it, and what it made stays: as the person whose git config the session
+--- does not show it.
+local function test_a_snippet_commits_as_the_person(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  local work = base .. "/work"
+  local dot = work .. "/.git"
+  for _, dir in ipairs({ base .. "/home", dot .. "/objects", dot .. "/refs/heads" }) do
+    assert(Fs.mkdirs(dir))
+  end
+  assert(Fs.write(base .. "/home/.gitconfig", "[user]\n\tname = Ada Lovelace\n\temail = ada@example.com\n"))
+  assert(Fs.write(dot .. "/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dot .. "/config", "[core]\n\trepositoryformatversion = 0\n"))
+  local asked = 0
   local replies: {Json.Value} = {
     { content = { { type = "tool_use", id = "t1", name = "run",
-      input = { code = "local Fs = require(\"cosmic.fs\")\nassert(Fs.mkdirs(\"new/.git/hooks\"))\n" ..
-          "assert(Fs.mkdirs(\"build/x/.git/hooks\"))\nprint(\"made\")\n" } } }, stop_reason = "tool_use" },
+      input = { code = "local Host = require(\"cosmic.agent.host\")\nHost.write(\"a.txt\", \"a\")\n" ..
+          "Host.git_add({ \"a.txt\" })\nprint(Host.git_commit(\"first\"))\n" } } }, stop_reason = "tool_use" },
     agent_fixture.text_reply("done") }
   local ran: Ran? = nil
-  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
-    local body = assert(Stream.read_all(req.body))
-    bodies[#bodies + 1] = body
-    local planted = assert(Fs.status(work .. "/new/.git")).exists
-    seen[#seen + 1] = planted
-    local reply = replies[#bodies]
+  local troubles = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+    asked = asked + 1
+    local reply = replies[asked]
     if reply == nil then return { status = 500, body = "no more replies" } end
     return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
       body = agent_fixture.streamed(assert(Json.encode(reply))) }
   end }, function(address: Net.Address)
-    ran = agent(tmp, { "ask", "--uncap", "build", "hi" }, { ANTHROPIC_API_KEY = "k",
+    ran = agent(tmp, { "ask", "hi" }, { ANTHROPIC_API_KEY = "k",
       ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
@@ -175,18 +178,14 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
     Test.skip(result.err, ChildPolicy.need(result.err))
   end
-  assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
-  assert(seen[2] == false, "the repository is there still as the model is asked again")
-  assert(bodies[2]!:find("build/x/.git.refused", 1, true) == nil, bodies[2])
-  assert(bodies[2]!:find("made", 1, true) ~= nil and bodies[2]!:find("new/.git.refused", 1, true) ~= nil, bodies[2])
-  local _, said = result.err:gsub("new/%.git%.refused", "")
-  assert(said >= 1, result.err)
-  assert(assert(Fs.status(work .. "/new/.git.refused")).is_dir and assert(Fs.status(work .. "/build/x/.git")).is_dir)
+  assert(result.code == 0, tostring(result.code) .. ": " .. result.err)
+  local log = assert(assert(Git.open(work, { plain = true })):log({ limit = 1 }))
+  local by = log[1]!.author
+  assert(by.name == "Ada Lovelace" and by.email == "ada@example.com" and log[1]!.committer.email == by.email, by.name)
 end
 
 --- A snippet swaps a directory in a writable --grant, on the way to another,
---- for a link out of it, which a run's end leaves there (it takes aside those
---- of the working directory alone): the next run with those grants is
+--- for a link out of it: the next run with those grants is
 --- refused, and grants nothing of what the link names. A link that stays in
 --- the grant it is in, and one beneath no grant, are followed.
 local function test_a_link_a_snippet_planted_on_the_way_to_a_grant_is_not_followed(tmp: string)
@@ -239,21 +238,6 @@ local function test_a_link_a_snippet_planted_on_the_way_to_a_grant_is_not_follow
   local held = agent(tmp, { "ask", "hi", table.unpack(followed) },
     { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
   assert(held.code == 5 and held.err:find("--grant", 1, true) == nil, tostring(held.code) .. ": " .. held.err)
-end
-
---- `cosmic agent policy` shows the cap on the empty .git a run would hold, and leaves none behind.
-local function test_policy_leaves_no_empty_dot_git(tmp: string)
-  local ran = agent(tmp, { "policy" })
-  assert(ran.code == 0, ran.err)
-  local real = assert(Fs.absolute(ran.work))
-  assert(ran.out:find("r     " .. real .. "/.git", 1, true) ~= nil, ran.out)
-  assert(not assert(Fs.status(ran.work .. "/.git")).exists, "policy leaves no .git")
-  -- It runs no command, so its --uncap opens nothing to a run live there.
-  local held = assert(Policy.hold_git(ran.work, assert(Fs.absolute(searchable.open(tmp))) ..
-      "/home/.local/share/cosmic/agent"))
-  assert(agent(tmp, { "policy", "--uncap", "build" }).code == 0)
-  assert(Fs.mkdirs(ran.work .. "/build/x/.git/hooks"))
-  assert(#Policy.release_git(held) == 1)
 end
 
 --- One with an MCP server that runs unsandboxed, with the agent's rights,

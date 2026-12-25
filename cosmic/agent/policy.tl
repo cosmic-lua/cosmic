@@ -134,12 +134,8 @@
 --- and in a root of its own nothing outlives it.
 
 local Failure = require("cosmic.failure")
-local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
-local Hash = require("cosmic.hash")
-local Json = require("cosmic.json")
 local PlantedLink = require("internal.cosmic.planted_link")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
@@ -370,13 +366,19 @@ local function directory_in(file: string, named: string): string?
   return real
 end
 
+--- `path` as a name from `root`: itself where it is absolute.
+local function whole_from(root: string, path: string): string
+  return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
+end
+
 --- Where the git worktree checked out at `root` keeps its repository:
 --- the gitdir its .git file names and the common git dir that gitdir's
 --- commondir names, each as its real name. Both are trusted only as git
 --- links them, since the sandbox can write `root/.git` and the gitdir:
 --- the gitdir is <common>/worktrees/<name>, and its own gitdir file
---- names `root/.git` back. Empty otherwise, and where .git is a
---- directory (a plain checkout's, in `root` already).
+--- names `root/.git` back; or it has no commondir, and its core.worktree
+--- names `root`, as a submodule's does. Empty otherwise, and where .git
+--- is a directory (a plain checkout's, in `root` already).
 local function worktree_dirs(root: string): {string}
   local none: {string} = {}
   local dotgit = root .. "/.git"
@@ -388,7 +390,15 @@ local function worktree_dirs(root: string): {string}
   local gitdir = directory_in(dotgit, named)
   if gitdir == nil then return none end
   local common_text, _ = Fs.read(gitdir .. "/commondir")
-  if common_text == nil then return none end
+  if common_text == nil then
+    local config, _ = Git.config_paths({ gitdir .. "/config", gitdir .. "/config.worktree" })
+    local top, _ = sys.realpath(root)
+    for _, tree in ipairs(if config ~= nil then config.worktrees else none end) do
+      local named_back, _ = sys.realpath(whole_from(gitdir, tree))
+      if top ~= nil and named_back == top then return { gitdir, gitdir } end
+    end
+    return none
+  end
   local common = directory_in(gitdir .. "/commondir", first_line(common_text))
   if common == nil or Fs.dirname(gitdir) ~= common .. "/worktrees" then return none end
   local back_text, _ = Fs.read(gitdir .. "/gitdir")
@@ -408,19 +418,31 @@ local function open_files(): integer
   return if held ~= nil then math.min(held.soft, OPEN_FILES) else OPEN_FILES end
 end
 
+--- The variables by which git, and [`cosmic.git`], commit as `person`.
+function Policy.commits_as(person: Git.Person): {string: string}
+  return { GIT_AUTHOR_NAME = person.name, GIT_AUTHOR_EMAIL = person.email, GIT_COMMITTER_NAME = person.name,
+    GIT_COMMITTER_EMAIL = person.email }
+end
+
 --- What the sandbox's commands are given, past the variables passed on:
 --- a home of their own, not the user's (the kept `home`, else on Linux
 --- its fresh /tmp), and on Linux a name, so user lookups
 --- (getpass.getuser) work; and `path`, PATH as its directories' real
 --- names, which the sandbox shows where a link to one (/opt/maven) is
 --- not there; and `seed`, the user's cosmic cache ([`Policy.Config`]).
-local function env_of(linux: boolean, home?: string, path?: string, cert?: string, seed?: string): {string: string}?
+local function env_of(linux: boolean, home?: string, path?: string, cert?: string, seed?: string,
+                      person?: Git.Person): {string: string}?
   local out: mut {string: string} = {}
   if path ~= nil then out["PATH"] = path end
   if cert ~= nil then out["SSL_CERT_FILE"] = cert end
   if seed ~= nil then out["COSMIC_CACHE_SEED"] = seed end
   if linux then out["HOME"], out["USER"], out["LOGNAME"] = "/tmp", "agent", "agent" end
   if home ~= nil then out["HOME"], out["XDG_CACHE_HOME"] = home, home .. "/.cache" end
+  if person ~= nil then
+    for name, value in pairs(Policy.commits_as(person)) do
+      out[name] = value
+    end
+  end
   if next(out) == nil then return nil end
   return out
 end
@@ -439,13 +461,8 @@ local function real_path(path: string): string
   return table.concat(out, ":")
 end
 
---- `path` as a name from `root`: itself where it is absolute.
-local function whole_from(root: string, path: string): string
-  return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
-end
-
---- What in the git directory `dir` may lead a write elsewhere, or nil: a link git would write through (a name in it but
---- `hooks`, one in its `objects`, any beneath its `refs` and `logs`), or a directory of those that cannot be listed.
+--- What in the git directory `dir` may lead elsewhere, or nil: a link (a name in it but `hooks`, one in its `objects`, any
+--- beneath its `refs` and `logs`), a directory of those that cannot be listed, or another repository's objects.
 local function leads_out(dir: string): string?
   local stack: mut {string} = { "" }
   while #stack > 0 do
@@ -465,13 +482,17 @@ local function leads_out(dir: string): string?
       end
     end
   end
+  if is_file(dir .. "/objects/info/alternates") then
+    return dir .. "/objects/info/alternates names another repository's objects: run git repack -a -d there, then remove it"
+  end
   return nil
 end
 
---- Why the agent's own process does not write `repo`, and how a person mends it; nil where it does. It writes one git
+--- Why the agent's own process does not push from `repo`, and how a person mends it; nil where it does. A command may
+--- change the repository, and this process sees more than a command does, so it reads no other through it. It takes one git
 --- set up for its worktree: the worktree's `.git` directory, or one outside the worktree that names it back, a linked
 --- worktree's by its gitdir file ([`worktree_dirs`]), any other's (a submodule's) by core.worktree. Nor may it hold
---- what leads a write elsewhere ([`leads_out`]). It judges the directories `repo` uses, not what `.git` reads as here.
+--- what leads elsewhere ([`leads_out`]). It judges the directories `repo` uses, not what `.git` reads as here.
 function Policy.foreign(repo: Git.Repo): string?
   local root, dotgit = repo.worktree, repo.worktree .. "/.git"
   local st, _ = sys.lstat(dotgit)
@@ -494,25 +515,14 @@ function Policy.foreign(repo: Git.Repo): string?
     if Fs.within(gitdir, here) then
       return dotgit .. " names " .. gitdir .. ", which the commands run here may change: move it out of " .. root
     end
-    if common ~= gitdir then
-      local named = worktree_dirs(root)
-      if named[1] ~= gitdir or named[2] ~= common then
+    local named = worktree_dirs(root)
+    if named[1] ~= gitdir or named[2] ~= common then
+      if common ~= gitdir then
         return dotgit .. " names " .. gitdir .. ", a linked worktree's directory whose gitdir file does not name " ..
           root .. ": run git worktree repair in " .. root
       end
-    else
-      -- [`Git.open`] has held the value git reads to the worktree; either file is the repository's own.
-      local config, _ = Git.config_paths({ gitdir .. "/config", gitdir .. "/config.worktree" })
-      local trees: {string} = if config ~= nil then config.worktrees else {} end
-      local named = false
-      for _, tree in ipairs(trees) do
-        local back, _ = sys.realpath(whole_from(gitdir, tree))
-        if back == here then named = true end
-      end
-      if not named then
-        return dotgit .. " names " .. gitdir .. ", whose core.worktree does not name " .. root ..
-          ": where it is this directory's repository, run git config core.worktree " .. root .. " there"
-      end
+      return dotgit .. " names " .. gitdir .. ", whose core.worktree does not name " .. root ..
+        ": where it is this directory's repository, run git config core.worktree " .. root .. " there"
     end
   end
   return leads_out(gitdir) or leads_out(common)
@@ -895,7 +905,7 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
   end
   local own: Sandbox.Policy = {
     grants = grants,
-    setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert, seed),
+    setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert, seed, config.person),
       mark = config.mark },
     -- On Linux a root of its own: what it was not granted is not there,
     -- and it owns what it was, whoever runs the agent. macOS has no

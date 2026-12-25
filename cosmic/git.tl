@@ -404,6 +404,9 @@ local record Git
     read: function(Repo, oid: string): (Object) | (nil, Failure)
     --- Whether the store holds `oid`.
     has: function(Repo, oid: string): boolean
+    --- Who a commit made now names as its `role`, `"author"` or `"committer"`: from `GIT_AUTHOR_NAME` and its like, or
+    --- the config.
+    identity: function(Repo, role: string): (Person) | (nil, Failure)
     --- The commit `oid` names, parsed.
     commit_info: function(Repo, oid: string): (Commit) | (nil, Failure)
     --- The entries of the tree `oid` names, in the tree's order.

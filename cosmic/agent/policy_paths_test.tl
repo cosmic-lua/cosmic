@@ -36,13 +36,8 @@ local function test_a_worktree_reaches_its_repository()
   local rel = worktree("rel", "gitdir: ../" .. Fs.basename(repo) .. "/.git/worktrees/rel\n")
   for _, at in ipairs({ tree, rel }) do
     local w = assert(Policy.of(at, { mode = "write", network = false, grants = {} }))
-    -- Read alone, as a plain checkout's .git is; the agent writes there for Host.git.
-    assert(allows(w, common .. "/HEAD", "r") and not allows(w, common .. "/HEAD", "w"), at)
-    assert(not allows(w, common .. "/objects/ab/cd", "c"), at)
-    assert(allows(w, common .. "/worktrees/wt/index", "r"), at)
-    assert(not allows(w, at .. "/.git", "w") and allows(w, at .. "/new.txt", "rwc"), at)
-    local held = assert(Policy.session(w, { work = at, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
-    assert(allows(held, common .. "/objects/ab/cd", "rwc") and allows(held, at .. "/.git", "rw"), at)
+    assert(allows(w, common .. "/HEAD", "rw") and allows(w, common .. "/objects/ab/cd", "rwc"), at)
+    assert(allows(w, common .. "/worktrees/wt/index", "rw") and allows(w, at .. "/.git", "rw"), at)
     -- The repository's own checkout is not the worktree's.
     assert(not allows(w, repo .. "/tracked.txt", "r"), at)
     local r = assert(Policy.of(at, { mode = "read", network = false, grants = {} }))
@@ -86,8 +81,8 @@ local function test_a_worktree_reaches_its_repository()
   local plain = scratch()
   assert(Fs.mkdirs(plain .. "/.git"))
   local p = assert(Policy.of(plain, { mode = "write", network = false, grants = {} }))
-  assert(allows(p, plain .. "/.git/HEAD", "r") and not allows(p, plain .. "/.git/HEAD", "w"))
-  assert(not allows(p, plain .. "/.git/hooks/pre-commit", "c") and not allows(p, common .. "/HEAD", "r"))
+  assert(allows(p, plain .. "/.git/HEAD", "rw") and allows(p, plain .. "/.git/hooks/pre-commit", "c"))
+  assert(not allows(p, common .. "/HEAD", "r"))
   assert(allows(p, plain .. "/a.txt", "rwc"))
 end
 
@@ -103,7 +98,7 @@ local function test_the_agents_own_program_is_read_and_run()
   assert(not allows(inside, dir .. "/bin/other", "c") and allows(inside, dir .. "/src.tl", "rwc"))
   -- The agent's own process writes the capped .git, and still runs its program: no grant of its own
   -- for the program's cap leaves bin noexec there.
-  local held = assert(Policy.session(inside, { work = dir, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+  local held = assert(Policy.session(inside, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
   assert(allows(held, dir .. "/bin/cosmic", "rx"))
   local outside = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, executable = beside .. "/cosmic" }))
   assert(allows(outside, beside .. "/cosmic", "rx") and not allows(outside, beside .. "/cosmic", "w"))
@@ -147,7 +142,7 @@ local function test_the_tools_may_hold_many_files_open()
   local function limit_of(): integer
     local work = scratch()
     local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
-    local session = assert(Policy.session(tools, { work = work, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+    local session = assert(Policy.session(tools, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
     local given = assert(assert(tools.limits).open_files)
     assert(assert(session.limits).open_files == given, tostring(given))
     local shown = table.concat(Policy.describe(tools), "\n")
@@ -193,18 +188,6 @@ local function test_a_checkout_reads_the_pinned_tools_of_the_users_cache()
   for i, other in ipairs(others) do
     assert(seed_of(other) == nil and not allows(other, cache .. "/zig/x", "r"), tostring(i))
   end
-end
-
---- Where there is no .git, the policy holds an empty one read alone.
-local function test_an_absent_dot_git_is_held_empty()
-  local dir = scratch()
-  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
-  assert(Fs.status(dir .. "/.git")!.is_dir)
-  assert(allows(p, dir .. "/.git", "r") and not allows(p, dir .. "/.git/config", "c"))
-  assert(allows(p, dir .. "/a.txt", "rwc"))
-  local read = scratch()
-  assert(Policy.of(read, { mode = "read", network = false, grants = {} }))
-  assert(not Fs.status(read .. "/.git")!.exists, "a read session makes nothing")
 end
 
 --- A refused write of what a checkout holds says which name holds it and the --grant that reopens it; other failures
@@ -256,34 +239,6 @@ local function test_a_source_a_grant_reopened_is_not_told_as_held()
   local launcher = assert(Policy.held_why(dir, "bin/cosmic", refused, held_of({ { path = dir, letters = "rwxc" } })))
   assert(launcher:find("launcher", 1, true) ~= nil, launcher)
   assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused, {}) == nil, "nothing held, nothing told")
-end
-
---- A run holds an absent .git empty and takes it away at its end: the last of the runs in one directory removes it,
---- whichever made it, where it is still empty; one that was there before, or now holds anything, stays.
-local function test_a_held_dot_git_goes_with_the_last_run()
-  local dir, locks = scratch(), scratch()
-  local first = assert(Policy.hold_git(dir, locks))
-  assert(Fs.status(dir .. "/.git")!.is_dir)
-  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
-  assert(allows(p, dir .. "/.git", "r") and not allows(p, dir .. "/.git/config", "c"))
-  local second = assert(Policy.hold_git(dir, locks))
-  assert(#Policy.release_git(first) == 0)
-  assert(Fs.status(dir .. "/.git")!.is_dir, "another run still holds it")
-  assert(#Policy.release_git(second) == 0)
-  assert(not Fs.status(dir .. "/.git")!.exists, "the last run removes it")
-  -- One of the person's own, empty or not, stays.
-  assert(Fs.mkdirs(dir .. "/.git"))
-  assert(#Policy.release_git((assert(Policy.hold_git(dir, locks)))) == 0)
-  assert(Fs.status(dir .. "/.git")!.is_dir, "an empty .git that was there stays")
-  local filled = scratch()
-  local held = assert(Policy.hold_git(filled, locks))
-  assert(Fs.write(filled .. "/.git/HEAD", "ref: refs/heads/main\n"))
-  assert(#Policy.release_git(held) == 0)
-  assert(Fs.status(filled .. "/.git/HEAD")!.exists, "a .git that holds anything stays")
-  -- Its marker went with it: emptied later, it is the person's, and a later run leaves it.
-  assert(Fs.remove(filled .. "/.git/HEAD"))
-  assert(#Policy.release_git((assert(Policy.hold_git(filled, locks)))) == 0)
-  assert(Fs.status(filled .. "/.git")!.is_dir)
 end
 
 --- A grant is made by its real path, and refused through a link an earlier
@@ -392,9 +347,9 @@ local function test_a_path_entry_or_cert_through_a_link_out_of_the_tree_is_left_
   end
 end
 
---- The agent's own process writes the working directory's repository alone: not one that a nested checkout's .git
---- names, wherever that is.
-local function test_the_session_writes_the_working_directorys_repository_alone()
+--- The commands and the agent's own process reach the working directory's repository alone: not one that a nested
+--- checkout's .git names, wherever that is.
+local function test_the_session_reaches_the_working_directorys_repository_alone()
   local dir, away = assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch()))
   local function repository(at: string)
     assert(Fs.mkdirs(at .. "/objects"))
@@ -410,15 +365,13 @@ local function test_the_session_writes_the_working_directorys_repository_alone()
   assert(Fs.write(dir .. "/b/.git", "gitdir: " .. away .. "/named\n"))
   local function session(work: string): Sandbox.Policy
     local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
-    local made = assert(Policy.session(tools, { work = work, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+    local made = assert(Policy.session(tools, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
     return made
   end
   local held = session(dir)
   assert(allows(held, dir .. "/.git/HEAD", "rwc"))
   for _, name in ipairs({ "linked", "named" }) do
-    assert(allows(held, away .. "/" .. name .. "/HEAD", "r"), name)
-    assert(not allows(held, away .. "/" .. name .. "/HEAD", "w") and
-        not allows(held, away .. "/" .. name .. "/hooks/pre-commit", "c"), name)
+    assert(not allows(held, away .. "/" .. name .. "/HEAD", "r"), name)
   end
   -- What the session reads by a link out of the working directory is not reached; one beside it is, and one within.
   assert(Fs.write(dir .. "/note", "x"))
@@ -438,8 +391,8 @@ local function test_the_session_writes_the_working_directorys_repository_alone()
   assert(allows(session(module), away .. "/module/HEAD", "rwc"))
 end
 
---- The agent's own process writes the repository git set up for a directory, and no other.
-local function test_the_agent_writes_a_directorys_own_repository()
+--- The agent's own process pushes from the repository git set up for a directory, and from no other.
+local function test_the_agent_pushes_from_a_directorys_own_repository()
   local function repository(gitdir: string, config: string)
     assert(Fs.mkdirs(gitdir .. "/objects/ab"))
     assert(Fs.mkdirs(gitdir .. "/refs/heads/x"))
@@ -451,7 +404,7 @@ local function test_the_agent_writes_a_directorys_own_repository()
   repository(other .. "/.git", "[core]\n\tbare = false\n")
   local function held(work: string): Sandbox.Policy
     local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
-    return (assert(Policy.session(tools, { work = work, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} })))
+    return (assert(Policy.session(tools, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} })))
   end
   local function foreign(work: string): string?
     return Policy.foreign(assert(Git.open(work)))
@@ -464,6 +417,11 @@ local function test_the_agent_writes_a_directorys_own_repository()
   repository(plain .. "/.git", "[core]\n\tbare = false\n")
   assert(Fs.symlink(other, plain .. "/.git/hooks"))
   assert(foreign(plain) == nil, "a link of hooks alone")
+  -- A command may name another repository's objects, which a push would send.
+  assert(Fs.mkdirs(plain .. "/.git/objects/info"))
+  assert(Fs.write(plain .. "/.git/objects/info/alternates", other .. "/.git/objects\n"))
+  refused(plain, "names another repository's objects")
+  assert(Fs.remove(plain .. "/.git/objects/info/alternates"))
   for _, name in ipairs({ "/index", "/objects/cd", "/refs/heads/x/y", "/logs/refs" }) do
     assert(Fs.symlink(other, plain .. "/.git" .. name))
     refused(plain, "/.git" .. name .. " is a symbolic link")
@@ -507,7 +465,7 @@ local function test_the_agent_writes_a_directorys_own_repository()
   refused(apart, "core.worktree does not name")
   assert(Fs.write(apart .. "/.git", "gitdir: x /.\n"))
   refused(apart, "which the commands run here may change")
-  -- What a link on the way to it leads to is settled when the repository is opened.
+  -- What a link on the way to it leads to is settled when the repository is opened: one changed since is refused.
   local module = assert(Fs.absolute(scratch()))
   repository(module, "[core]\n\tworktree = " .. apart .. "\n")
   assert(Fs.symlink(module, apart .. "/l"))
@@ -515,7 +473,8 @@ local function test_the_agent_writes_a_directorys_own_repository()
   local opened = assert(Git.open(apart))
   assert(Fs.remove(apart .. "/l"))
   assert(Fs.symlink(plain .. "/.git", apart .. "/l"))
-  assert(Policy.foreign(opened) == nil and opened.gitdir == module and opened.commondir == module)
+  assert(opened.gitdir == module and opened.commondir == module)
+  assert(assert(Policy.foreign(opened)):find("core.worktree does not name", 1, true) ~= nil)
   -- A linked worktree's gitdir names it back.
   local gitdir = other .. "/.git/worktrees/wt"
   assert(Fs.mkdirs(gitdir))
@@ -608,7 +567,7 @@ local function test_the_session_holds_what_its_tools_and_servers_have()
   local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
   local server: Sandbox.Policy = { grants = { { path = served, letters = "r" }, { connect = "mcp.test:443" },
     { credential = "SERVER_TOKEN", host = "held.test" } } }
-  local p = assert(Policy.session(tools, { work = work, keeps = { kept }, reads = { note }, connect = { "api.test:443" },
+  local p = assert(Policy.session(tools, { keeps = { kept }, reads = { note }, connect = { "api.test:443" },
     env = { "HOME" }, servers = { server } }))
   assert(allows(p, work .. "/a.txt", "rwc"))
   assert(allows(p, kept .. "/sessions.db", "rwc"))

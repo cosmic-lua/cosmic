@@ -127,11 +127,11 @@ local record Tools
     --- What a snippet's call of the agent is asked first (the agent's
     --- `before`, as a call by code): nil lets it run, a string is why
     --- not, raised in the snippet; a raise blocks it too. `name` is the
-    --- call's: history, git.add, git.commit, git.push, github.pr, mcp.servers, mcp.tools, mcp.call or access.request, or the name of a tool code may call ([`Tools.for_code`])
+    --- call's: history, git.push, github.pr, mcp.servers, mcp.tools, mcp.call or access.request, or the name of a tool code may call ([`Tools.for_code`])
     --- that the snippet called by [`Host.use`], a name the snippet chose
     --- only among those. `input` is
     --- the arguments it sent, `{}` where they are no object, unchecked:
-    --- history's `{query}`, git.add's `{paths}`, git.commit's `{message}`, git.push's `{branch}`, github.pr's `{branch, title, body?, base?, draft?}`, mcp's
+    --- history's `{query}`, git.push's `{branch}`, github.pr's `{branch, title, body?, base?, draft?}`, mcp's
     --- `{server?, tool?, arguments?}`.
     --- Calls may come at once, from a snippet's tasks, and while its
     --- time runs.
@@ -194,7 +194,7 @@ local record Tools
     --- for code alone is not offered to the model, which reads of it only in the system prompt. A call by code
     --- runs in the agent, outside the snippet's sandbox, so the tool checks its paths itself ([`Sandbox.permits`]), as
     --- read does; it is held to the snippet's time (`stopped`, `deadline_ns`) and given no worker; and the tasks of
-    --- one snippet may call it at once. A name of a host call (history, git.add, ...) is refused to code.
+    --- one snippet may call it at once. A name of a host call (history, git.push, ...) is refused to code.
     callers?: Callers
   end
 end
@@ -435,36 +435,6 @@ local function own_repository(context: Tools.Context, name: string): (Git.Repo) 
   return repo
 end
 
---- What `git.add` or `git.commit` did, for a snippet of `context`, in the agent's own process: the snippet's policy
---- holds the repository to read alone (cosmic.agent.policy), so that no hook or filter is written there, and the
---- agent writes for it what cosmic.git writes, running no git program. Refused where the policy does not let the
---- snippet write the working directory (--sandbox read). An add ends with the snippet's time, `budget`, with nothing
---- staged: what it reads of the worktree (attributes, the files) is the snippet's to choose.
-local function served_git(context: Tools.Context, name: string, given: {string: Json.Value}, budget: Worker.Budget):
-    (Json.Value) | (nil, Failure)
-  local read_only = read_alone(context, name)
-  if read_only ~= nil then return nil, read_only end
-  local repo, open_why = own_repository(context, name)
-  if repo == nil then return nil, open_why end
-  if name == "git.add" then
-    local listed, _ = Json.to_array(given["paths"])
-    if listed == nil then return nil, Failure.new("git.add: the call has no list of paths") end
-    local paths: mut {string} = {}
-    for _, path in ipairs(listed) do
-      if not (path is string) then return nil, Failure.new("git.add: a path is no string") end
-      paths[#paths + 1] = path
-    end
-    local added, why = repo:add(paths, { timeout_ns = budget.left() })
-    if added == nil then return nil, why end
-    return true
-  end
-  local message = given["message"]
-  if not (message is string) then return nil, Failure.new("git.commit: the call has no message") end
-  local oid, why = repo:commit({ message = message })
-  if oid == nil then return nil, why end
-  return oid
-end
-
 --- What `git.push` or `github.pr` did, for a snippet of `context`, in the agent's own process, which alone holds the
 --- GitHub credential: the branch pushed and its commit, or the pull request's number and page. Refused where no
 --- credential is set, or where the policy does not let the snippet write the working directory (--sandbox read).
@@ -578,7 +548,7 @@ local type Served = function(context: Tools.Context, name: string, given: Tools.
 --- The calls a snippet may make of the agent, each by the name its guard and amend know it by, and what serves it.
 local SERVED <const>: {string: Served} = {
   ["history"] = served_history, ["cosmic"] = ran_cosmic,
-  ["git.add"] = served_git, ["git.commit"] = served_git, ["git.push"] = served_github, ["github.pr"] = served_github,
+  ["git.push"] = served_github, ["github.pr"] = served_github,
   ["mcp.servers"] = served_servers, ["mcp.tools"] = served_mcp, ["mcp.call"] = served_mcp,
   ["access.request"] = served_request,
 }

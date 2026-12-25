@@ -317,7 +317,7 @@ local record Agent
   --- or a snippet's call of the agent.
   record Call
     --- The tool's name (a snippet's [`Host.use`] too), or the snippet's
-    --- call's: history, git.add, git.commit, git.push, github.pr,
+    --- call's: history, git.push, github.pr,
     --- mcp.servers, mcp.tools or mcp.call.
     name: string
     --- What it was given, as the tool gets it: read it, and change none of it.
