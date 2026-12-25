@@ -35,7 +35,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
   `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. A browser that cannot pause a program (JSPI) has none of them.
 - A page that an agent draws shows what is in it. Its scripts read nothing else: no file, no site, no command, and none of the calls above.
-  A link leads its window to a site, after the person's yes for the host. What goes
+  A link asks the person each time, unless its host has a yes. A site of the tailnet or the tunnel then opens in its window, and any other
+  in a tab of the browser. What goes
   wrong in it is told to the agent, which tries it with `script`. It has the look of the desktop, whose variables every page of
   a file can use, and so has a page that uses them or has no style.
 - An app is Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]

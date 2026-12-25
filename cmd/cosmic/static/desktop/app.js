@@ -1467,7 +1467,7 @@ function browse(url, from, {agent, title, html} = {}) {
   w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
-    const mine = ++turn;
+    const mine = ++turn; rests();
     where.value = next; w.title('Loading ' + unsigned(next)); keep.textContent = 'Keep';
     let page;
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
@@ -1491,14 +1491,13 @@ function browse(url, from, {agent, title, html} = {}) {
       if (mine !== turn) return;
     }
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
-    const wired = site === null && !page.failed && /html/.test(page.type), other = !now || decoder.decode(page.bytes) !== decoder.decode(now.bytes);
+    const wired = site === null && !page.failed && /html/.test(page.type);
     // From here on nothing waits until the frame is another: the page before never acts as this one.
     if (wired) await governed();
     if (mine !== turn) return;
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
     now?.over.abort();
-    if (other) rests();
     page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
@@ -1594,8 +1593,8 @@ function browse(url, from, {agent, title, html} = {}) {
     w.body.querySelector('.still')?.remove(); frame?.over(); frame?.remove(); frame = fresh; port_now = null; w.body.append(fresh);
   }
   back.onclick = () => { if (past.length > 1) { past.pop(); const {url: to, from} = past.at(-1); go(to, {from}, false); } };
-  again.onclick = () => go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false);
-  where.onkeydown = event => { if (event.key === 'Enter') go(where.value); };
+  again.onclick = () => { rests(); noes = 0; go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false); };
+  where.onkeydown = event => { if (event.key === 'Enter') { rests(); noes = 0; go(where.value); } };
   keep.onclick = async () => {
     if (!now) return;
     const to = new URL(now.url), leaf = (to.hostname.split('.')[0] + to.pathname).replace(/\/$/, '').replace(/[^\w.\-]+/g, '-');

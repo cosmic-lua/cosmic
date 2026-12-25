@@ -107,7 +107,7 @@ print(w.file, table.concat(w.problems, "; "))`;
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});
   ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.act('close',{windows:[id]}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));
   await p.evaluate(()=>{tab.desk.windows().find(w=>w.key==='chat').chat.text.value='';});
-  await say('wait on','while true do d.wait({what={"closed"}, seconds=60}) end');await wait(2500);const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
+  await say('wait on','while true do d.wait({what={"closed"}, seconds=60}) end');await p.waitForFunction(()=>tab.desk.events.waiting.size===1,null,{timeout:20000}).catch(()=>{});const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
   ok('nobody waits after Stop',waited===1&&await waits()===0,[waited,await waits()]);
   await p.waitForTimeout(6500);await p.reload();await p.waitForSelector('.window.apps',{timeout:30000});
   ok('it is there after a reload, with no question',await panel(/has agents/)&&!await t.ask(),[await all('.window.apps'),await t.ask()]);

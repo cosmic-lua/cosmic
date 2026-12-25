@@ -23,7 +23,7 @@ end
 local record Window
   --- its number, which the other tools take
   window: integer
-  --- "terminal", "site", "file", "drawing", "editor", "machines", "files", "search", "guide", "log", "chat" or "app"
+  --- "terminal", "site", "file" (a page of HTML), "text", "picture", "drawing", "editor", "machines", "files", "search", "guide", "log", "chat" or "app"
   kind: string
   --- its title
   title: string
