@@ -47,7 +47,7 @@ export class Asker {
     cancelAnimationFrame(this.watching);
     if (!this.waiting.length) return;
     const {node} = this;
-    if (node.parentNode !== document.body && !this.waiting[0].by?.talk?.takes(node, false)) this.over();
+    if (node.parentNode === document.body ? !node.matches(':popover-open') : !this.waiting[0].by?.talk?.takes(node, false)) { this.over(); this.settle(); }
     if (this.moved()) this.settle();
     this.watching = requestAnimationFrame(() => this.watch());
   }
@@ -64,12 +64,13 @@ export class Asker {
     node.popover = null;
     if (!this.waiting[0]?.by?.talk?.takes(node, true)) this.over();
   }
-  /** Puts it over all that the page has, by the browser's own top layer: no `z-index` reaches it there. */
+  /** Puts it over all that the page has, by the browser's own top layer: no `z-index` reaches it there. The page's own
+   *  modal dialog takes all clicks, so a question waits under it, and `watch` puts it over the page once that is closed. */
   over() {
     const {node} = this;
     if (node.parentNode !== document.body) document.body.append(node);
     node.popover = null;
-    if (this.waiting.length) { node.popover = 'manual'; node.showPopover(); }
+    if (this.waiting.length && !document.querySelector('dialog:modal')) { node.popover = 'manual'; node.showPopover(); }
   }
   show() {
     const one = this.waiting[0];

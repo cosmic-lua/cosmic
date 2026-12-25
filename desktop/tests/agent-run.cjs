@@ -142,6 +142,9 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   const box=await p.locator('#ask .yes').boundingBox();
   // Whatever else the page has, and however high it stands, the question lies over it.
   ok('nothing lies over it',await p.evaluate(({x,y})=>{const one=document.body.appendChild(document.createElement('div'));one.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#fff';const {left,top,width,height}=document.getElementById('ask').getBoundingClientRect(),met=[[x+9,y+9],[left+3,top+3],[left+width-3,top+height-3]].every(([x,y])=>document.elementFromPoint(x,y)?.closest('#ask'));one.remove();return met;},box));
+  // The page's own modal dialog takes all clicks: a question waits under it, and takes an answer a while after it is closed.
+  const under=await p.evaluate(async()=>{const ask=document.getElementById('ask'),frames=async()=>{for(let n=3;n;n--)await new Promise(requestAnimationFrame);},shut=()=>ask.querySelector('.yes').ariaDisabled==='true';ask.hidePopover();const box=document.body.appendChild(document.createElement('dialog'));box.showModal();await frames();const waits=!ask.matches(':popover-open')&&shut();box.close();box.remove();await frames();return [waits,ask.matches(':popover-open'),shut()];});
+  ok('it waits under a dialog',under.every(Boolean),under);
   for(let i=0;i<14;i++){await p.mouse.click(box.x+9,box.y+9);await p.waitForTimeout(250);}
   ok('fast clicks answer nothing',t.reached.length===0&&!(await p.evaluate(()=>document.getElementById('ask').hidden)),t.reached);
   await p.click('#ask .no[aria-disabled=false]');await t.idle();
