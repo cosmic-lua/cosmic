@@ -5,15 +5,16 @@
 const OWN = {
   lock: `usage: cosmic lock
 
-Encrypts the files and keys that this tab keeps. They are in this browser, on this computer.
-Your browser makes a passkey, which opens them each time the page loads.
+Locks the files and keys that this tab keeps. They are in this browser, on this computer, encrypted by a key that lies beside them.
+Your browser makes a passkey, which seals that key and is asked for each time the page loads. A copy of the key that somebody took
+before the lock still opens the files.
 Without the passkey, nobody can open them again: not you, either.
 
 \`cosmic unlock\` takes the lock off.
 `,
   unlock: `usage: cosmic unlock
 
-Takes the lock of \`cosmic lock\` off. The files and keys stay, and are no longer encrypted.
+Takes the lock of \`cosmic lock\` off. The files and keys stay, and the page opens them with no passkey.
 `,
   download: `usage: cosmic download
 
@@ -57,8 +58,8 @@ export class Verbs {
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'serve'].includes(rest[0])) return this.asked(words, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help') && !rest.includes('-h')) return this.asked(words, io);
-    if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
-    if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
+    if (verb === 'lock') { io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. Your passkey opens the keys and files of this tab the next time you load the page.\n'); return; }
+    if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the page opens the keys and files with no passkey.\n'); return; }
     if (verb === 'download') {
       io.out('One moment: this puts your desktop in a file.\n');
       io.out(await tab.download() ? 'Saved. Where you want to go on: sh my-cosmic desktop\n' : 'The file was not saved.\n');

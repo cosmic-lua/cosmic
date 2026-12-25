@@ -8,6 +8,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
 - `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet: `cosmic desktop --node`, which the page starts.
+  Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in the file `lock`: as
+  it is, or sealed by a passkey once `cosmic lock` has run. So a lock changes that file alone.
 - [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
   has too. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
