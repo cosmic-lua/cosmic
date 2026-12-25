@@ -114,6 +114,8 @@ local function test_call_shows_code_commands_and_edits()
   local function none(_: string): string? return nil end
   assert(table.concat(Show.call("run", { code = "print(a)" }, upper), "|") == "```teal|PRINT(A)|```")
   assert(table.concat(Show.call("run", { code = "print(a)" }, none), "|") == "```teal|print(a)|```")
+  assert(joined("run", { code = "print(a)", title = " Print\n```a " }) == "Print '''a|```teal|print(a)|```")
+  assert(joined("run", { code = "print(a)", title = " " }) == "```teal|print(a)|```")
   assert(joined("bash", { command = "git status\ngit diff" }) == "```console|$ git status|git diff|```")
   assert(joined("write", { path = "a.md", content = "a\nb\n" }) == "write a.md (2 lines)")
   local edit = joined("edit", { path = "R.md", edits = {

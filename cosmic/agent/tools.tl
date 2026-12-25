@@ -4,7 +4,7 @@
 --- files, and runs programs where the session lets it, through the snippet's Host (`cosmic docs cosmic.agent.host`):
 --- one environment, not a tool for each thing.
 ---
----     run    code, timeout?, output_bytes?
+---     run    code, title?, timeout?, output_bytes?
 ---       what it printed, its start and end past 4KB, and the JSON of
 ---       what it returned; a refused snippet's result is the checker's
 ---       lines; 120 seconds unless the model says, after which the
@@ -881,6 +881,8 @@ local ALL <const>: {Tools.Tool} = {
     description = RUN_TEXT,
     schema = schema({
       code = string_field("The cosmic program, as the body of a file"),
+      title = string_field("What this program does, in 3 to 8 words (\"Count the open orders\"): give it always, " ..
+          "since the person reads it in place of the code"),
       timeout = integer_field("Seconds, " .. tostring(RUN_SECONDS) .. " by default, 0 for none; past it the " ..
           "worker ends"),
       output_bytes = integer_field("About the most bytes of output to show, " .. tostring(RUN_BYTES) ..
