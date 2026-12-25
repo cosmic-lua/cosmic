@@ -258,7 +258,7 @@ const tab = {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
     const app = [app_file(path), app_file(path, 'tl')].find(file => there.has(file));
-    if (there.has(path)) await view(path); else if (app) await opened(app); else browse(what);
+    if (there.has(path)) await visit(path); else if (app) await opened(app); else browse(what);
   },
   /** Whether messages may come to the terminals; `on` sets it. */
   messages: async on => !await word('mute', on === undefined ? undefined : !on),
@@ -813,7 +813,7 @@ const desk = {
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
-  view,
+  view: visit,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -1012,6 +1012,12 @@ let readying, loaded = false;
 const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTimeout(() => readies().catch(error => note(error.message)), ms); };
 /** Ends those that nobody has opened. */
 const unready = () => { for (const w of ahead.values()) w.gone(); ahead.clear(); };
+/** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
+async function visit(path, agent) {
+  const edited = !/\.(md|svg|html?)$/i.test(path) && !is_app(path) && !windows.has('text ' + path) ? windows.get('edit ' + path) : null;
+  if (!edited) return view(path, agent);
+  front(edited); return edited;
+}
 /** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
  *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
 async function view(path, agent) {
@@ -1028,9 +1034,6 @@ async function view(path, agent) {
   }
   const text = /^text|json|javascript|xml/.test(kind) || !bytes.subarray(0, 4096).includes(0);
   if (/html/.test(kind) || !text) return browse('tab:/' + encodeURIComponent(path), undefined, {agent});
-  // A plain text that is open to be edited is there already.
-  const edited = /\.md$/i.test(path) ? null : windows.get('edit ' + path);
-  if (edited) { front(edited); return edited; }
   const w = shown(show('text ' + path, path, 640, 520), agent);
   w.says = async () => ({text: decoder.decode(bytes)});
   if (!/\.md$/i.test(path)) {
@@ -1347,7 +1350,7 @@ async function opens(hand, what, typing) {
   const path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
   if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
   if (Object.hasOwn(apps, what)) return void open(what);
-  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path, 'html'), app_file(path, 'tl')].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return view(file); }
+  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path, 'html'), app_file(path, 'tl')].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return visit(file); }
   await hand.act('open', {what});
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */

@@ -71,6 +71,9 @@ await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kern
 assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&!kept.waits&&kept.ended,JSON.stringify(kept));
 // Opened again, a text that is edited is the window that it has.
 const were=await ids();await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'one.txt'});}finally{agent.end();}});assert.deepEqual(await ids(),were);
+// Where both stand, the text follows its file, and the editor stays where it is.
+await p.evaluate(async()=>{const write=text=>tab.kernel.write('both.txt',new TextEncoder().encode(text));await write('first');await tab.desk.view('both.txt');await tab.edit('both.txt');tab.desk.front(tab.desk.windows().find(w=>w.main));await write('second');});
+await p.waitForFunction(()=>[...document.querySelectorAll('.window pre.text')].some(one=>/second/.test(one.textContent)),null,{timeout:5000});assert(await p.evaluate(()=>tab.desk.windows()[0].main===true));
 // The label of a window comes back with it.
 await p.evaluate(async window=>{const agent=tab.kernel.hand();try{await agent.act('label',{window,label:'build'});}finally{agent.end();}},main);await p.waitForTimeout(6500);await p.reload();await p.waitForFunction(()=>document.querySelector('.window.first h2')?.textContent==='Terminal (build)',null,{timeout:30000});
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});
