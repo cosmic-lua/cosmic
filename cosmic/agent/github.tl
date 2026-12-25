@@ -37,7 +37,7 @@ local record AgentGithub
   record Carried
     --- The commit that HEAD is at.
     head: string
-    --- What the origin's default branch lacks of it, as JSON: `commits` holds the messages, `files` the path of each file
+    --- What the origin's default branch, as last fetched, lacks of it, as JSON: `commits` holds the messages, `files` the path of each file
     --- that one of these commits changed, also where a later one took it back. Nil where that is not known, or too much.
     given?: string
     --- Why `given` is nil.

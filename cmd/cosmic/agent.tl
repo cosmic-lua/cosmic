@@ -869,10 +869,10 @@ local function act_of(s: Agent.Session, call: Agent.Call): Meant?
 end
 
 --- Has the judge say of each call by which a snippet changes something elsewhere whether it may be made.
-local function judge_calls(r: Run, s: Agent.Session, on: Backend)
+local function judge_calls(r: Run, s: Agent.Session, on: Backend, own: Auto.Own)
   local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
     return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
-  end, function(note: Auto.Note) told(r, note) end, nil, "not sure, so the agent is to ask you: ")
+  end, function(note: Auto.Note) told(r, note) end, nil, own)
   s.before = function(call: Agent.Call): string?
     if call.caller ~= "code" then return nil end
     local forge = s.github
@@ -1083,7 +1083,14 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
       r.notes = starter.notes
     end
     notes_after(r, s)
-    judge_calls(r, s, chosen)
+    local allowed, allowed_why = Sessions.allowed(db, assert(id))
+    if allowed == nil then
+      s:close()
+      return refused(tostring(allowed_why), bare.undone)
+    end
+    judge_calls(r, s, chosen, { done = allowed, keep = function(does: string, with: string): (true) | (nil, Failure)
+      return Sessions.keep_allowed(db, assert(id), does, with)
+    end })
   end
   local settled, settle_why = s:settle()
   if not settled then
