@@ -319,10 +319,9 @@ export class Kernel {
   builds() {
     const whole = async () => {
       const parts = [], signal = AbortSignal.timeout(BUILDS_MOST_MS);
-      // desktop/publish.sh cuts it: each part but the last is full.
+      // desktop/publish.sh cuts it: each part but the last is full. All of them, or nothing.
       do {
         const got = await fetch(new URL('builds.db.' + 'abcdefgh'[parts.length], import.meta.url), {signal});
-        if (got.status === 404 && parts.length) break;
         if (!got.ok) return null;
         parts.push(await got.blob());
       } while (parts.at(-1).size === BUILDS_PART);
