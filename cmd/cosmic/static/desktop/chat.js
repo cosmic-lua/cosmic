@@ -95,12 +95,25 @@ export class Chat {
   /** The question is answered, also one that is kept and not shown yet. */
   unasks() { this.leaves(); if (this.kept !== false) { this.kept = false; this.page.asked(''); } }
   note(text) { return this.add(el('p', 'aside', text)); }
+  /** Takes all out of the log; an offer that lies there is answered with no. */
+  clear() { this.log.replaceChildren(); this.refuse?.(); }
+  /** Offers to do what `label` says, and gives whether the person wants it: not where `signal` ends it. */
+  async offers(text, label, signal) {
+    if (signal.aborted) return false;
+    const note = this.note(text), row = this.add(el('p', 'links'));
+    this.down();
+    return new Promise(done => {
+      const over = yes => { note.remove(); row.remove(); this.refuse = null; done(yes); };
+      this.refuse = () => over(false); signal.addEventListener('abort', this.refuse);
+      for (const [says, yes] of [[label, true], ['Not now', false]]) { const button = el('button', yes ? 'main' : '', says); button.type = 'button'; button.onclick = () => over(yes); row.append(button); }
+    });
+  }
 
   /** Shows what was said, or asks for what is missing. */
   async open() {
     if (this.closed) return;
     const mine = ++this.epoch;
-    this.log.replaceChildren(); this.question = null;
+    this.clear(); this.question = null;
     const {length} = await this.page.models();
     if (mine !== this.epoch) return;
     if (!length) return this.keyless();
@@ -114,7 +127,7 @@ export class Chat {
     if (mine === this.epoch && !this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
   }
   keyless() {
-    this.log.replaceChildren();
+    this.clear();
     const ask = names => { const row = this.add(el('p', 'links')); for (const [name, says, kind] of names) { const button = el('button', kind, says); button.onclick = () => this.page.key(name); row.append(button); } };
     this.note('The agent asks a model of a company, which you pay. OpenRouter has the models of all, and needs no key to copy.');
     ask([['openrouter', 'Sign in with OpenRouter', 'main']]);
@@ -182,8 +195,8 @@ export class Chat {
     if (mine !== this.epoch) { if (!page) this.text.value ||= text; return; }
     if (!length) { this.text.value ||= text; return this.keyless(); }
     if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page); }
-    if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
-    if (!page) this.unasks();
+    if (!this.log.querySelector('.mine, .theirs, .bad')) this.clear();
+    if (!page) { this.unasks(); this.refuse?.(); }
     if (!page && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
@@ -269,7 +282,7 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  fresh() { this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
+  fresh() { this.unasks(); this.ear.ends?.abort(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
   shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {

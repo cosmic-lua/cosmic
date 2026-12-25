@@ -209,7 +209,8 @@ local class Desk
     return { status = Json.integer_of(got["status"]) or 0, headers = {}, body = Json.string_of(got["body"]) or "" }
   end
 
-  --- The words of `sound`, which the page recorded in the form `kind`: by the first company that hears and has a key here.
+  --- The words of `sound`, which the page recorded in the form `kind`: by the first company that hears and has a key here,
+  --- or no `text` where there is none, and the page does it.
   function hear(self, sound: string, kind: string): (Ask) | (nil, Failure)
     local Hear = require("cmd.cosmic.tabos.hear")
     for _, one in ipairs(Hear.COMPANIES) do
@@ -228,7 +229,7 @@ local class Desk
         return { text = text }
       end
     end
-    return nil, Failure.new("Claude's models do not hear: sign in with OpenRouter, or add a key of OpenAI")
+    return {}
   end
 
   --- The page where a person signs in to OpenRouter.

@@ -1,6 +1,8 @@
 // The page as an app: kept whole, started with no network, moved to a new version, and rid of its service worker.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert'),{execSync,spawn}=require('child_process');(async()=>{
 const site=L.dir+'/site',d=L.dir+'/p1',tree=require('path').resolve(__dirname,'../..'),root=tree+'/desktop',page='/cmd/cosmic/static/desktop',sh=(c)=>execSync(c,{encoding:'utf8'}).trim();fs.rmSync(d,{recursive:true,force:true});fs.rmSync(site,{recursive:true,force:true});fs.mkdirSync(site);
+// publish.sh asks that the engine of voice.js lies there; nothing here runs it.
+const engine=site+'/'+/voice\/[0-9a-f]+\.wasm/.exec(fs.readFileSync(tree+page+'/voice.js','utf8'))[0];fs.mkdirSync(require('path').dirname(engine));fs.writeFileSync(engine,'');
 const a=sh(`sh ${root}/publish.sh ${site}`);let server;process.on('exit',()=>server?.kill());const up=async()=>{server=spawn('node',[root+'/serve.mjs',site+'/','8092'],{stdio:'ignore'});await new Promise(r=>setTimeout(r,500))};await up();
 process.env.URL='http://localhost:8092/your-terminal';let t=await L.open(d);await t.idle();const caches_=()=>t.p.evaluate(async()=>{const o={};for(const n of await caches.keys())o[n]=(await (await caches.open(n)).keys()).length;return JSON.stringify(o)}),version=()=>t.p.evaluate(()=>document.querySelector('script[src]').getAttribute('src'));
 /** Waits until the version `of` is kept, alone and whole: its page is put there last (sw.js). */
