@@ -609,7 +609,7 @@ local function amended(context: Tools.Context, name: string, given: Tools.Object
   end
   local text = made.text
   if not (text is string) then
-    return nil, Failure.new("the agent's after hook answered no text")
+    return nil, Failure.new((if amend ~= nil then "the agent's after hook" else name end) .. " answered no text")
   end
   if made.is_error then return nil, Failure.new(text) end
   if #text > MAX_REPLY then return nil, too_long(#text) end
@@ -685,8 +685,7 @@ local function showing(context: Tools.Context, args: Json.Value): (Json.Value) |
   return true
 end
 
---- What serves the calls a snippet of `context` makes of the agent (history, a read-only query of sessions.db,
---- git.add, git.commit, git.push, github.pr, mcp.servers, mcp.tools, mcp.call, and use, a tool's call by
+--- What serves the calls a snippet of `context` makes of the agent (those of `SERVED`, and use, a tool's call by
 --- [`Host.use`]), each asked of its guard first and given to its amend after, failed or not; use by the tool's own
 --- name. An answer and an image to show change nothing, and are only kept. A call of no other name is refused before
 --- either is asked.
