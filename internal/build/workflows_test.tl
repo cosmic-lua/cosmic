@@ -320,9 +320,14 @@ local function job_writes(workflow: Workflow, job: Job): boolean
   return text:find("actions/create-github-app-token@", 1, true) ~= nil
 end
 
---- The environment that holds the App's key (APP_ID, APP_KEY): one that
---- only main may use, set in the repository's settings.
-local KEY_ENVIRONMENT <const> = "train"
+--- The environment that holds the secrets of each job that reads any: one
+--- that only main may use, set in the repository's settings. `train` holds
+--- the App's key (APP_ID, APP_KEY), and `cloudflare` a token that changes
+--- the sites of Will's account there.
+local KEY_ENVIRONMENTS <const>: {string:string} = {
+  [DIR .. "/train.yml train"] = "train",
+  [DIR .. "/cloudflare.yml deploy"] = "cloudflare",
+}
 
 --- A job that reads a secret other than the run's own token takes it from
 --- the environment only main may use, so a workflow pushed on a branch
@@ -341,14 +346,15 @@ local function test_a_job_that_reads_a_secret_names_the_main_only_environment()
       for secret in text:gmatch("secrets%.([%w_]+)") do
         if secret:lower() ~= "github_token" then
           local environment = job.environment
-          assert(environment ~= nil and environment.name == KEY_ENVIRONMENT,
-            name .. " " .. job_name .. " reads secrets." .. secret .. " outside the environment " .. KEY_ENVIRONMENT)
+          local due = assert(KEY_ENVIRONMENTS[name .. " " .. job_name], name .. " " .. job_name .. " reads secrets." .. secret)
+          assert(environment ~= nil and environment.name == due,
+            name .. " " .. job_name .. " reads secrets." .. secret .. " outside the environment " .. due)
           readers = readers + 1
         end
       end
     end
   end
-  assert(readers > 0, "no job reads the App's key: the environment " .. KEY_ENVIRONMENT .. " holds nothing used")
+  assert(readers > 1, "a job of KEY_ENVIRONMENTS reads no secret: its environment holds nothing used")
   local train = assert(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs["train"])
   local environment = assert(train.environment, "the train job names no environment")
   assert(environment.deployment == false, "the train job records a deployment every ten minutes")
@@ -3157,7 +3163,8 @@ local function test_a_secret_is_found_however_it_is_written()
   assert(not names_a_secret("${{ github.token }}"))
 end
 
---- Only train.yml's `train` job reads the App's key. The one token it
+--- Only train.yml's `train` job reads the App's key, and cloudflare.yml's
+--- `deploy` reads only Cloudflare's token. The one token the train
 --- mints writes this repository's contents and nothing else, and goes to
 --- the step that lands. Main moves to any commit whose `ci` check passed,
 --- and the App's push to a train/ branch starts the run that reports it:
@@ -3179,8 +3186,12 @@ local function test_only_the_train_holds_the_apps_key()
         path .. ": job " .. name .. " could report the check main requires")
     end
   end
-  assert(table.concat(held, ", ") == DIR .. "/train.yml train", "jobs that read a secret or mint an App token: " ..
+  table.sort(held)
+  assert(table.concat(held, ", ") == DIR .. "/cloudflare.yml deploy, " .. DIR .. "/train.yml train", "jobs that read a secret or mint an App token: " ..
       table.concat(held, ", "))
+  for secret in assert(Json.encode_any(assert(decoded_workflows()[DIR .. "/cloudflare.yml"]))):gmatch("secrets%.([%w_]+)") do
+    assert(secret == "CLOUDFLARE_API_TOKEN", "cloudflare.yml reads secrets." .. secret)
+  end
   local train = job_of(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs, "train")
   local steps = train.steps
   assert(not names_a_secret(assert(Json.encode_any(train.env or {}))), "train.yml's job hands a secret to every step")
