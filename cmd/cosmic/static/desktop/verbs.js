@@ -57,7 +57,7 @@ export class Verbs {
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
     if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|down|logout|serve)$/.test(rest[0])) || /^((un)?lock|download)$/.test(verb))) await this.kernel.wary({mixed: this.mixed()}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.asked(words, io);
-    if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.asked(words, io);
+    if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help') && !rest.includes('-h')) return this.asked(words, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
     if (verb === 'download') {
@@ -73,14 +73,15 @@ export class Verbs {
     // Here the page keeps the keys, as no program in the tab is to read one.
     if (verb === 'agent' && rest[0] === 'key') return this.asked(rest, io);
     if (verb === 'key') return this.asked(words, io);
-    if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
+    const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
+    if (works && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // An agent's sandbox here is the instance its snippets run in.
-    if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
+    if (works && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
     this.terminal.named?.(['cosmic', ...words].join(' '));
     // The window of the chat has the same sessions, and one program at a time has a session.
-    const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? ''), goes_on = verb === 'agent' && (rest[0] === 'resume' || rest.some(word => /^--(continue|session)(=|$)/.test(word)));
+    const goes_on = verb === 'agent' && (rest[0] === 'resume' || rest.some(word => /^--(continue|session)(=|$)/.test(word)));
     const usual = '/home/tab/.local/share', given = new URL(io.env.XDG_DATA_HOME || (io.env.HOME ?? '/home/tab') + '/.local/share', 'file:///').pathname.replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
     let sessions = given;
     // One program at a time writes the sessions: where another does, a new one has its own.

@@ -1,9 +1,8 @@
 // A terminal window: what was printed, then the line being typed. Programs print to it and read the line.
 import {from64} from './kernel.js';
 import {raster} from './drop.js';
-import {Colors} from './highlight.js';
+import {Colors, el} from './highlight.js';
 const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
-const el = (name, className) => Object.assign(document.createElement(name), {className});
 
 /** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
 const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')

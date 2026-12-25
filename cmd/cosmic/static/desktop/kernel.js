@@ -37,9 +37,9 @@ const HELD = /(^|\/)(objects\/(?!info\/)|logs\/)/, REFS = /\.git\/(refs\/|HEAD$|
 const SHOWS = new Set(['show', 'diff', 'log', 'blame', 'grep', 'cat-file', 'archive', 'stash', 'format-patch']);
 /** The commands that run what a file holds, and what is no program. */
 const RUNNERS = new Set(['repl', 'run', 'sh', 'test', 'build', '-e']), DATA = /\.(html?|css|md|txt|json|csv|tsv|svg|png|jpe?g|gif|webp|pdf|db|sqlite)$/i;
-/** Whether what is in `path` may be a program. */
 /** Whether a shell would read the name `path` as more than one word. */
 const odd = path => /[\s'"`$;&|()<>\\]/.test(path);
+/** Whether what is in `path` may be a program. */
 const runs = path => !DATA.test(path) && !/(^|\/)\.git\//.test(path);
 const MARKS_MOST = 20_000, VERSIONS = 5;
 /** Where the version of a file that the person had is kept, once an agent changes it. */
@@ -399,7 +399,7 @@ export class Kernel {
     };
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready()]).then(async ([files, {env: held}]) => {
       if (over) return;
-      const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
+      const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
       // The shell hands on what it was started with, so this comes last.
       if (/^(build|check|fix|test)$/.test(words[0]) && cosmics(env.PWD, files)) env.COSMIC_BUILD_CACHE = BUILDS;
       const given = {}, mine = words.some(word => /^--mcp(=|$)/.test(word));
