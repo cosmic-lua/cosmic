@@ -443,22 +443,29 @@ function rebuild_lock.wait(root: string, role: rebuild_lock.Role,
                            say?: function(string)): boolean, string
   local step = interval_ns or reminder_ns
   log:complain(line)
-  local waited_ns = 0
+  local waited_ns, since_ns = 0, Clock.monotonic_ns()
   while true do
-    local taken, trouble = rebuild_lock.take(root, step, role)
+    local taken, trouble = rebuild_lock.take(root, math.max(0, step - (Clock.monotonic_ns() - since_ns)), role)
     if taken == nil then
       return false, trouble
     end
     if taken == "held" then
       return true, ""
     end
-    waited_ns = waited_ns + step
-    local reminder = "still waiting, " .. elapsed(waited_ns) ..
-      " on: " .. rebuild_lock.holder(root) .. rebuild_lock.suffix(root)
-    if say ~= nil then
-      say(reminder)
+    if Clock.monotonic_ns() - since_ns < step then
+      -- In a page the lock is refused at once: its holder runs only while this program sleeps.
+      local slept, sleep_trouble = Clock.sleep(math.min(step, Clock.ms(100)))
+      if not slept then return false, tostring(sleep_trouble) end
     else
-      log:complain(reminder)
+      since_ns = Clock.monotonic_ns()
+      waited_ns = waited_ns + step
+      local reminder = "still waiting, " .. elapsed(waited_ns) ..
+        " on: " .. rebuild_lock.holder(root) .. rebuild_lock.suffix(root)
+      if say ~= nil then
+        say(reminder)
+      else
+        log:complain(reminder)
+      end
     end
   end
 end
