@@ -88,3 +88,19 @@ local function test_a_store_from_before_opens(tmp: string)
   local _, files = assert(Home.open(tmp))
   assert(whose(files) == "a=m")
 end
+
+local function test_the_list_reads_no_files_bytes(tmp: string)
+  local _, files = assert(Home.open(tmp))
+  assert(assert(files.db:rows("EXPLAIN QUERY PLAN " .. Home.LIST))[1]!:text(4):find("COVERING INDEX listed", 1, true) ~= nil)
+end
+
+local function test_a_store_that_takes_no_index_opens(tmp: string)
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/home.db", { writable = true }))
+    -- Its name is taken.
+    assert(db:exec("CREATE TABLE listed (a)"))
+  end
+  local _, files = assert(Home.open(tmp))
+  assert(files:write("a", "m"))
+  assert(whose(files) == "a=m")
+end
