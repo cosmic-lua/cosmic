@@ -541,6 +541,7 @@ function shape() {
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
     if (w.chat && !w.terminal) one.name = w.name;
+    if (w.label) one.label = w.label;
     // A part of one would be saved over the whole.
     if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= 1 << 20) one.draft = value; }
     return one;
@@ -559,10 +560,11 @@ async function keepShape() {
   await tab.secret('desk', now);
   shaped = now;
 }
-function placedAs(w, {at, wide}) {
+function placedAs(w, {at, wide, label}) {
   const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
   Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
   w.node.classList.toggle('wide', wide);
+  if (label) w.named(label);
   return w;
 }
 /** Opens one window as it was. */
@@ -789,8 +791,11 @@ const still = new Set();
 /** The window `key`, which nobody sees yet. */
 function framed(key) {
   const node = $('window').content.firstElementChild.cloneNode(true), head = node.firstElementChild;
+  let said_last = '';
   const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => head.firstElementChild.textContent,
-    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { head.firstElementChild.textContent = text; }};
+    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { said_last = text; head.firstElementChild.textContent = w.label ? `${w.label}: ${text}` : text; },
+    // A name that someone gave it, by /dev/windows/N/ctl.
+    named: label => { w.label = label; w.title(said_last); }};
   return w;
 }
 /** The window `key`, made where there is none, `right` at the right edge. */

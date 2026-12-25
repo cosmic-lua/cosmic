@@ -201,7 +201,7 @@ export class Agent {
   }
   row(w) {
     const {node} = w;
-    return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(),
+    return {window: w.id, kind: w.kind(), title: w.label || (w.name ?? w.heading()),
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {}), problems: [...w.problems ?? []]};
   }
 
@@ -211,7 +211,7 @@ export class Agent {
   /** `by_hand`: the person clicked for it. */
   async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, title: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args, by_hand);
   }
@@ -240,6 +240,12 @@ export class Agent {
     if (!w.saves) throw new Error('only an editor is saved');
     if (!await w.saves()) throw new Error(w.heading());
     this.desk.did(this, `saved “${w.heading()}”`, w);
+  }
+  /** Names a window, before what it says of itself; an empty `title` ends that. */
+  title({window, title}) {
+    const w = this.window(window);
+    w.named(plainly(title).trim().slice(0, 100));
+    this.desk.did(this, `named “${w.heading()}”`, w);
   }
   /** The source of an app. */
   app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }

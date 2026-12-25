@@ -33,7 +33,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
   `cosmic.on` hear of it.
 - [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
-  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. What is written to the `body` of an editor or a
+  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
+  terminal's own. What is written to the `body` of an editor or a
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/3/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.

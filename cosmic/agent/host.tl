@@ -864,8 +864,8 @@ function Host.test(paths?: {string}): Host.Ran
   return ran
 end
 
---- Writes `text` to the file `path`, in place of what it held, as `>` does; a list of lines is written one a line, each ending
---- in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
+--- Writes `text` to the file `path`, in place of what it held, as `>` does, and as it does to a device too; a list of lines
+--- is written one a line, each ending in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
 --- is not, and writes nothing; Fs.write writes any bytes. Raises too where it cannot be written.
 function Host.write(path: string, text: string | {string})
   refuse_git("write", path, linked(path))
@@ -875,7 +875,7 @@ function Host.write(path: string, text: string | {string})
     error("host: write: " .. path .. ": byte " .. tostring(bad) .. " is not UTF-8 text, so nothing is written (a digest " ..
         "from Hash.sha256 is raw bytes: Hash.hex_sha256 spells it as sha256sum does; Fs.write writes bytes)", 2)
   end
-  local ok, why = Fs.write(path, body)
+  local ok, why = Fs.write_output(path, body)
   if not ok then raise_write("write", path, why) end
   local hears = noted
   if hears ~= nil then
