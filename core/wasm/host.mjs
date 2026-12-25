@@ -888,6 +888,8 @@ export class Host {
     for (const fd of [...this.descriptors.keys()]) {
       try { this.release(fd); } catch (error) { first ??= error; }
     }
+    // One it kept as it closed the file by another name of it (`chmod`).
+    for (const node of this.nodes.values()) this.unlock(node, lock => lock.owner === this.pid);
     this.shared.ended(this.shared.table.get(this.pid), code, signal);
     if (first) throw first;
   }
@@ -1036,6 +1038,7 @@ export class Host {
       }
       case 'kill': {
         const pid = number(0), signal = number(1), named = [...shared.table.values()].filter(one => pid > 0 ? one.pid === pid : one.group === -pid);
+        if (!(Number.isInteger(signal) && signal >= 0 && signal <= 64)) refuse(E.INVAL);
         if (named.length === 0) refuse(E.SRCH);
         // One that is held signals what is held as it is: itself, and what it started.
         const all = named.filter(({parent, host}) => this.policies.every(one => host ? host.policies.includes(one) : parent === this.pid));
@@ -1059,6 +1062,8 @@ export class Host {
       case 'lock': case 'flock': {
         const open = this.descriptors.get(number(0)) ?? refuse(E.BADF), start = number(2), length = number(3);
         const node = open.node ?? this.nodes.get(open.path);
+        // As fcntl(2) has it, a lock alone needs a file open to be written.
+        if (name === 'lock' && words[1] === 'w' && open.kind === 'file' && !(open.rights & WRITES)) refuse(E.BADF);
         // A file opened to be neither read nor written is no way to hold a lock of it.
         this.obey(one => open.kind === 'dir' ? one.gives(open.path, 'r') : open.kind !== 'file' || open.rights & (READS | WRITES));
         if (node) this.lock(node, name === 'lock' ? this.pid : open, words[1], start, length === 0 ? Infinity : start + length);
@@ -1348,7 +1353,7 @@ export class Host {
         // One list for one reading: a program may remove what it is told of.
         if (cookie === 0n || !open.list) open.list = this.children(open.path);
         let used = 0;
-        for (let i = Number(cookie); i < open.list.length && used < length; i++) {
+        for (let i = place(cookie); i < open.list.length && used < length; i++) {
           const [name, node] = open.list[i], text = encoder.encode(name), entry = new Uint8Array(24 + text.length), view = new DataView(entry.buffer);
           view.setBigUint64(0, BigInt(i + 1), true);
           view.setBigUint64(8, BigInt(node.inode), true);

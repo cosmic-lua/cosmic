@@ -528,13 +528,21 @@ async function calls() {
   }
   assert.equal(calls.fd_pwrite(mine, 8192, 1, 0n, 4096), 0);
   const none = open('secret', 0, 0n);
-  assert.equal(open(`dev/process/lock:${none}:w:0:0`, 0, 2n), -2);
+  assert.equal(open(`dev/process/lock:${none}:r:0:0`, 0, 2n), -2);
   assert.equal(open(`dev/process/flock:${none}:w:0:0`, 0, 2n), -2);
   assert(open(`dev/process/lock:${mine}:w:0:0`, 0, 2n) > 0);
+  const reads = open('data/box/mine', 0, 2n);
+  assert.equal(open(`dev/process/lock:${reads}:w:0:0`, 0, 2n), -8);
+  assert(open(`dev/process/flock:${reads}:w:0:0`, 0, 2n) > 0);
+  assert.equal(open('dev/process/kill:1:x', 0, 2n), -28);
+  assert.equal(calls.fd_readdir(open('data/box', 0, 0n), 8192, 100, -1n, 4096), 28);
   assert(open('dev/process/making:x', 0, 2n) > 0);
   assert(open('data/box/odd', 1, 64n) > 0);
   assert.equal(box.nodes.get('/data/box/odd').mode, 0);
   assert.equal(calls.path_rename(box.root, 0, put('up/a', 0), box.root, 100, put('up/b', 100)), 28);
+  box.lock(box.nodes.get('/secret'), box.pid, 'w', 0, 1);
+  box.over({code: 0, signal: -1});
+  assert.deepEqual(box.nodes.get('/secret').locks, [], 'a lock ends with its process');
   pool.close();
 }
 
