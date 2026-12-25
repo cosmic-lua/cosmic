@@ -1304,8 +1304,8 @@ end
 --- links lead, where the prefix is two levels deep or more, outside
 --- `user_home`, and holds nothing `guarded`; else the directory alone.
 --- A directory that is or holds one of `guarded` (the working
---- directory, the user's home), or lies in one of `kept_out` (the agent's
---- data and cache), is not granted at all, so a PATH of / or $HOME
+--- directory, the user's home), or that lies in one of `kept_out` (the
+--- agent's data and cache) or holds one, is not granted at all, so a PATH of / or $HOME
 --- grants nothing. A Nix profile's links lead into /nix/store, which
 --- comes with it. Where the user's home is not known, no prefix comes.
 --- An entry reached through a link that leads out of one of `roots`
@@ -1335,13 +1335,13 @@ local function program_dirs(path: string, user_home: string?, guarded: {string},
     local real, _ = Fs.absolute(k)
     out_of[#out_of + 1] = real or k
   end
-  --- Whether `dir` may be granted: it holds nothing held and lies in nothing kept out.
+  --- Whether `dir` may be granted: it holds nothing held or kept out, and lies in nothing kept out.
   local function grantable(dir: string): boolean
     for _, g in ipairs(held) do
       if Fs.within(g, dir) then return false end
     end
     for _, k in ipairs(out_of) do
-      if Fs.within(dir, k) then return false end
+      if Fs.within(dir, k) or Fs.within(k, dir) then return false end
     end
     return true
   end
