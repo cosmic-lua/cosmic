@@ -112,6 +112,12 @@ export class Kernel {
       return null;
     }
   }
+  /** Whether `path` is a copy of a file of the person's: it has its `bytes`, and was not an agent's before. */
+  owned(path, bytes) {
+    if (this.suspect(path)) return false;
+    for (const [name, file] of this.files) if (name !== path && !name.startsWith('.old/') && file.bytes.length === bytes.length && !this.marks.has(name) && file.bytes.every((byte, i) => byte === bytes[i])) return true;
+    return false;
+  }
   /** Whether what is in `path` may be an agent's. Of what git keeps for itself, its repository says it (`holds`). */
   suspect(path) { return /^(agent|drawn|doubt)$/.test(this.marks.get(path)) && base_of(path) === null; }
   /** Whether what is in `path` is an agent's, and nothing of the person's. */
@@ -207,7 +213,7 @@ export class Kernel {
   }
   save(put, gone, say, from) {
     // As it is now: the shell's next line may be another's.
-    const mixed = !from.inside && this.mixes(from), git = from.words?.[0] === 'git', read = from.read && !git;
+    const mixed = !from.inside && this.mixes(from), git = from.words?.[0] === 'git', read = from.now;
     return this.next(async () => {
       let whole = true;
       const likes = from.inside ? new Map() : await this.likes(put, from);
@@ -217,12 +223,14 @@ export class Kernel {
         // One that it takes away meanwhile may be what it puts elsewhere.
         // And what is new may be made of the agent's file that it read, as an archive is and what comes out of one.
         const leaf = path => path.split('/').at(-1), moved = gone.filter(path => this.suspect(path)), some = moved.some(runs), leaves = new Set(moved.map(leaf));
-        if (!git) for (const [path] of put) if (!likes.has(path) && (some || leaves.has(leaf(path)) || this.suspect(path) || (read && !this.files.has(path)))) likes.set(path, false);
+        if (!git) for (const [path, bytes] of put) if (!likes.has(path) && (some || leaves.has(leaf(path)) || this.suspect(path) || (read && (from.shell || !this.files.has(path)) && !this.owned(path, bytes)))) likes.set(path, false);
+        // A file that a line moved to /tmp is there still.
+        if (from.away && moved.length) { from.lasts = true; this.reads(from, moved[0]); }
         const marked = put.filter(([path]) => this.marks.has(path) && !likes.has(path));
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
       }
-      for (const [path, bytes, mode] of put) await this.put(path, bytes, from, likes.get(path) && this.agents(path) ? 'same' : mixed || likes.has(path), mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
+      for (const [path, bytes, mode] of put) await this.put(path, bytes, from, likes.get(path) && this.agents(path) ? 'same' : (mixed && !this.owned(path, bytes)) || likes.has(path), mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       for (const path of gone) from.lost.delete(path);
       if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });
@@ -278,13 +286,15 @@ export class Kernel {
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
    *  `typed`: the shell of a terminal starts it, for the person.
    *  `mixed`: it may do what an agent wrote, as what started it did; 'now', also once the agent's files are gone.
+   *  `noted(path)` is told of a file that may be an agent's and that it read, as what started it may get its words.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, draws}) {
+  start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, noted, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
     const missed = [], unasked = [], git = typed && !agent && !inside && words[0] === 'git';
-    // `read`: a file that may be an agent's and that it opened, or null. `does`: what it starts is to know.
-    const program = {git, read: null, reads: null, does: () => program.mixed || (program.read ? 'now' : false), lost: new Set(), theirs: new Set(),
+    // `read`: a file that may be an agent's and that it opened, or null, and `now` one of its present line, where it is a shell
+    // (shell.js). `does`: what it starts is to know.
+    const program = {git, noted, read: null, now: null, stays: false, does: () => program.mixed || (program.read ? 'now' : false), lost: new Set(), theirs: new Set(),
       words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && this.others().some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
@@ -317,8 +327,8 @@ export class Kernel {
       if (over) return;
       if (data.out) return void out(data.out, data.fd);
       if (data.opened) {
-        const read = program.guarded || program.read ? null : data.opened.find(path => this.suspect(path));
-        if (read) { program.read = read; program.reads?.(); }
+        const read = data.opened.find(path => this.suspect(path));
+        if (read) this.reads(program, read);
         return;
       }
       if (data.put) return void this.save(data.put, data.gone, say, program);
@@ -339,7 +349,7 @@ export class Kernel {
       else if (kind === 'run') {
         const [number, list] = [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
         const child = {early: [], print: null};
-        child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.does(), env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
+        child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.does(), noted: path => this.reads(program, path), env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
         child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
         child.program.end();
         children.set(number, child);
@@ -395,6 +405,12 @@ export class Kernel {
     to({opened: true});
   }
 
+  /** Notes that `program`, or one that it started, read `path`, which may be an agent's. `git` runs nothing that it reads. */
+  reads(program, path) {
+    if (program.guarded || program.words[0] === 'git') return;
+    program.read ??= path; program.now ??= path; program.stays ||= !!program.lasts;
+    program.noted?.(path);
+  }
   /** Whether `program`, of the person's, may do what an agent wrote. */
   mixes({mixed, guarded}) { return !guarded && (mixed === 'now' || (!!mixed && this.others().length > 0)); }
   /** The files that a program may have from an agent. */
@@ -409,12 +425,11 @@ export class Kernel {
   /** Fails where `program` may do what an agent wrote and the person does not say yes to `what`, for which they are asked
    *  once until an agent writes something else. */
   async wary(program, what, signal) {
-    // `git` reads files to send them where the person says, and runs none.
-    if (!this.mixes(program) && !(program.read && program.words[0] !== 'git')) return;
+    if (!this.mixes(program) && !program.read) return;
     const said = this.trusted ??= new Map(), {shell, words} = program;
     if (!said.has(what)) {
       const some = program.read ? [program.read] : this.others().filter(path => this.agents(path)).sort((a, b) => runs(b) - runs(a)).slice(0, 3);
-      const asked = this.asks(`Let ${shell || !words ? 'the shell' : `“cosmic ${words.join(' ').slice(0, 200)}”`} ${what}?`, `It may run what an agent wrote or changed${some.length ? ': ' + some.join(', ') : ''}.`, {signal});
+      const asked = this.asks(`Let ${shell || !words ? 'the shell' : `“cosmic ${words.join(' ').slice(0, 200)}”`} ${what}?`, `It may run what an agent wrote or changed${some.length ? ': ' + some.join(', ') : ''}.${program.stays ? ' A line before this one left that in the shell: `exit` begins a new one.' : ''}`, {signal});
       said.set(what, asked);
       if (await asked !== true && said.get(what) === asked) said.delete(what);
       if (await asked !== true) throw new Error('not done: an agent changed what this may run, and you did not say yes');

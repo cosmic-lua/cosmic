@@ -3,7 +3,7 @@
 
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
-  constructor(terminal, kernel, tab, agent, mixed) { Object.assign(this, {terminal, kernel, tab, agent, mixed, stop: null}); }
+  constructor(terminal, kernel, tab, agent, mixed, noted) { Object.assign(this, {terminal, kernel, tab, agent, mixed, noted, stop: null}); }
   /** Waits for `promise`, or fails once Ctrl-C is pressed. */
   held(promise, undo) {
     return new Promise((done, fail) => {
@@ -47,7 +47,7 @@ export class Verbs {
     }
     const own = works ? tab.agent(this.terminal) : null;
     if (own) Object.assign(own, {sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, mixed: this.mixed(), draws: io.draws, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, mixed: this.mixed(), noted: this.noted, draws: io.draws, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
     if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));
