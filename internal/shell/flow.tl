@@ -213,6 +213,8 @@ local class Open
     self.release()
     -- What was read ahead of it is of no use to anyone.
     if self.input ~= nil then self.input.held, self.input.at = "", 1 end
+    -- What a command that failed had still to write is not written by the next one, when its descriptor may be another's.
+    if self.output ~= nil then self.output.held, self.output.size = {}, 0 end
   end
 end
 
@@ -228,8 +230,10 @@ local function rest()
   local task = coroutine.running()
   local mine = holding[task]
   if mine == nil then return end
-  holding[task] = nil
-  for output in pairs(mine) do output:flush() end
+  for output in pairs(mine) do
+    mine[output] = nil
+    output:flush()
+  end
 end
 
 local record Flow
