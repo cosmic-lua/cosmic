@@ -171,7 +171,7 @@ function Pages.connect(url: string, within_ns?: integer, timeout_ns?: integer): 
     return nil, if why_not.kind == "timeout" then Failure.timeout(url) else why_not end
   end
   waiting = false
-  return Connection.over(stream, nil, timeout_ns)
+  return Connection.over(stream, nil, timeout_ns, nil, stream.fd)
 end
 
 --- Listens at `port` of the page's loopback, and gives the descriptor to wait on, and the port.
@@ -193,7 +193,7 @@ function Pages.accept(address: raw_socket.Address, timeout_ns?: integer): (Conne
   local stream, why = Pages.open("accept:" .. tostring(address.port))
   if stream == nil then return nil, why end
   -- Whoever connects is in this page, and has no port of its own.
-  return Connection.over(stream, address, timeout_ns, { kind = "tcp", host = "127.0.0.1", port = 0 })
+  return Connection.over(stream, address, timeout_ns, { kind = "tcp", host = "127.0.0.1", port = 0 }, stream.fd)
 end
 
 --- How many programs this one started.
