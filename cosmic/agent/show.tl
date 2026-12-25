@@ -188,7 +188,7 @@ function Show.title(input: Tools.Object): string?
   local title = input["title"]
   if not (title is string) then return nil end
   -- A line of Markdown: one that begins as a fence would take in what follows.
-  local line = String.trim((title:gsub("%s+", " "):gsub("`", "'")))
+  local line = String.trim((title:gsub("%s+", " "):gsub("`", "'"):gsub("~~~+", "~")))
   return if line == "" then nil else Show.brief(line) end
 end
 
