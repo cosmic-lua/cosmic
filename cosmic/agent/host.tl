@@ -865,7 +865,7 @@ function Host.test(paths?: {string}): Host.Ran
 end
 
 --- Writes `text` to the file `path`, in place of what it held, as `>` does, a device itself too; a link
---- is replaced, not followed. A list of lines is written one a line, each ending in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
+--- to a file is replaced, not followed. A list of lines is written one a line, each ending in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
 --- is not, and writes nothing; Fs.write writes any bytes. Raises too where it cannot be written.
 function Host.write(path: string, text: string | {string})
   refuse_git("write", path, linked(path))

@@ -27,6 +27,8 @@ local record Window
   kind: string
   --- its title
   title: string
+  --- what someone called it, behind its title
+  label?: string
   --- its left edge, in pixels from the desktop's; none of the four where the windows are stacked
   x?: integer
   --- its top edge
