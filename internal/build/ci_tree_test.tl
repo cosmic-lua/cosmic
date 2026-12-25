@@ -107,6 +107,7 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
   ["cmd/cosmic/agent.tl"] = { GITHUB_APP_KEY_FILE = true },
   ["cmd/cosmic/agent_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
+  ["cmd/cosmic/agent_held_test.tl"] = { GITHUB_TOKEN = true },
   ["cosmic/agent/github.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["cosmic/agent/github_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["cosmic/agent/tools.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },

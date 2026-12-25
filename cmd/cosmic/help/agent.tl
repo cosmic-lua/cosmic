@@ -29,7 +29,8 @@
 ---   providers take no audio here.
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
----   for the turn to end. A failed turn does not end the chat.
+---   for the turn to end. `/auto` turns auto mode (`--auto`) on or
+---   off. A failed turn does not end the chat.
 ---   A line that names a PNG, JPEG, GIF or WebP file sends the picture with
 ---   it, and waits for the turn to end: drop the file on the terminal to
 ---   write its name (`what is wrong in shot.png?`).
@@ -216,7 +217,7 @@ local network: Flags.Option = { about = "let snippets (cosmic.fetch, cosmic.http
 local connect: Flags.Option = { value = "host:port", about = "let the tools reach this target too: an address " ..
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local auto: Flags.Option = { about = "auto mode: a small model judges each other host the tools want, against what you asked " ..
-    "for; chat asks you where it is not sure, the rest refuse" }
+    "for; chat asks you where it is not sure, the rest refuse. It judges pushes, pull requests and MCP calls too" }
 local grant: Flags.Option = { value = "path[:rwxc]",
   about = "let the tools reach this path too, read alone unless letters say more" }
 local uncap: Flags.Option = { value = "dir",
