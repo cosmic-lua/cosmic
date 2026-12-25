@@ -350,7 +350,7 @@ local function units(text: string): integer
   return count
 end
 
---- Answers what a page asks while its shell runs: Ctrl-C, and how a word may go on.
+--- Answers what a page asks while its shell runs: Ctrl-C, how a word may go on, and whether a line is an agent's.
 local function attend_page(shell: Shell): {Poll.Task}
   local tasks: mut {Poll.Task} = {}
   local function serve(url: string, body: function(Programs.Served))
@@ -369,9 +369,15 @@ local function attend_page(shell: Shell): {Poll.Task}
       local asked, _ = Json.decode_object(line)
       local text = if asked ~= nil then Json.string_of(asked["line"]) else nil end
       if asked ~= nil and text ~= nil then
-        local answer = Complete.words(shell, text)
-        local id = asked["id"]
-        local reply, _ = Json.encode({ id = if id == nil then 0 else id end, from = units(text:sub(1, answer.kept)), words = Json.array(answer.words) })
+        local given = asked["id"]
+        local id = if given == nil then 0 else given end
+        local reply: string?
+        if asked["whose"] == true then
+          reply = Json.encode({ id = id, agent = Complete.agents(shell, text, asked["replies"] == true) })
+        else
+          local answer = Complete.words(shell, text)
+          reply = Json.encode({ id = id, from = units(text:sub(1, answer.kept)), words = Json.array(answer.words) })
+        end
         if reply ~= nil then
           served.output:write(reply .. "\n")
           served.output:flush()

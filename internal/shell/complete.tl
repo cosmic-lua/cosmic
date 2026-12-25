@@ -5,6 +5,7 @@ local Fs = require("cosmic.fs")
 local type Shells = require("internal.shell.shell")
 local Machine = require("internal.shell.machine")
 local Syntax = require("internal.shell.syntax")
+local Whose = require("internal.shell.whose")
 
 local record Complete
   record Answer
@@ -46,6 +47,53 @@ local function last_word(line: string): integer, boolean
   return start, first
 end
 
+--- The names that `shell` runs something by, with those of `PATH` where `programs`.
+function Complete.commands(shell: Shells.Shell, programs: boolean): {string: boolean}
+  local names: mut {string: boolean} = {}
+  for name in pairs(shell.builtins) do
+    names[name] = true
+  end
+  for name in pairs(shell.functions) do
+    names[name] = true
+  end
+  for name in pairs(shell.aliases) do
+    names[name] = true
+  end
+  for name in pairs(Applets.table) do
+    names[name] = true
+  end
+  for name in Machine.page_programs():gmatch("%S+") do
+    names[name] = true
+  end
+  if programs then
+    for dir in (shell:get("PATH") or ""):gmatch("[^:]+") do
+      local found, _ = Fs.list(dir)
+      for _, name in ipairs(found or {}) do
+        names[name] = true
+      end
+    end
+  end
+  return names
+end
+
+--- Whether `line`, typed at the prompt of `shell`, is words for an agent; `replies` where one spoke last.
+function Complete.agents(shell: Shells.Shell, line: string, replies: boolean): boolean
+  local names: mut {string: boolean} = {}
+  for name in pairs(Complete.commands(shell, true)) do
+    names[name] = true
+  end
+  for name in ("if then else elif fi for while until do done case esac select function time in"):gmatch("%a+") do
+    names[name] = true
+  end
+  return Whose.agents(line, {
+    names = names, replies = replies,
+    file = function(name: string): boolean
+      local at, _ = Fs.stat(shell:place(name))
+      return at ~= nil
+    end,
+  })
+end
+
 function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
   local start, first = last_word(line)
   local typed = line:sub(start)
@@ -62,31 +110,8 @@ function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
       local function offer(name: string)
         if name:sub(1, #bare) == bare then found[name .. " "] = true end
       end
-      for name in pairs(shell.builtins) do
+      for name in pairs(Complete.commands(shell, bare ~= "")) do
         offer(name)
-      end
-      for name in pairs(shell.functions) do
-        offer(name)
-      end
-      for name in pairs(shell.aliases) do
-        offer(name)
-      end
-      for name in pairs(Applets.table) do
-        offer(name)
-      end
-      for name in Machine.page_programs():gmatch("%S+") do
-        offer(name)
-      end
-      if bare ~= "" then
-        for dir in (shell:get("PATH") or ""):gmatch("[^:]+") do
-          local names, _ = Fs.list(dir)
-          for _, name in ipairs(names or {}) do
-            -- `[` is the shell's too, and stays as it is.
-            if found[name .. " "] == nil and name:sub(1, #bare) == bare then
-              found[Syntax.quote(name) .. " "] = true
-            end
-          end
-        end
       end
     end
     if not first or next(found) == nil then
