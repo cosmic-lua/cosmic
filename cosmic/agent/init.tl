@@ -1559,7 +1559,7 @@ end
 --- Whether `text`, a block of a message to the model, is the agent's own word on the turn's budget, not the user's.
 function Agent.is_budget_note(text: string): boolean
   return (text:sub(1, #BUDGET) == BUDGET and text:sub(-#BUDGET_END) == BUDGET_END) or
-      (text:sub(1, #SPENT) == SPENT and text:sub(-#SPENT_END) == SPENT_END)
+    (text:sub(1, #SPENT) == SPENT and text:sub(-#SPENT_END) == SPENT_END)
 end
 
 --- How many times a turn may send a refused request again only because the model is now known to take less. It may send
