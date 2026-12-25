@@ -168,10 +168,10 @@ local function send(words: string)
   for i, time in ipairs(times) do
     at[i] = ("%.5f"):format(time / now)
   end
-  local lamp = ('<circle id="lamp" cx="484" cy="474.7" r="16" fill="gold" fill-opacity="0.7" opacity="0"><animate attributeName="opacity" calcMode="discrete" dur="%.1fs" repeatCount="5" values="0;%s" keyTimes="0;%s"/></circle></svg>'):format(
+  local lamp = ('<g id="lamp" opacity="0"><radialGradient id="shine"><stop stop-color="white"/><stop offset="0.3" stop-color="gold" stop-opacity="0.7"/><stop offset="1" stop-color="gold" stop-opacity="0"/></radialGradient><circle cx="484" cy="474.7" r="26" fill="url(#shine)"/><animate attributeName="opacity" calcMode="discrete" dur="%.1fs" repeatCount="5" values="0;%s" keyTimes="0;%s"/></g></svg>'):format(
     now * 0.12, table.concat(light, ";"), table.concat(at, ";"))
   local sky = assert(Fs.read("sky.svg"))
-  assert(Fs.write("sky.svg", (sky:gsub('<circle id="lamp".-</circle>', ""):gsub("</svg>%s*$", lamp))))
+  assert(Fs.write("sky.svg", (sky:gsub('<g id="lamp".-</g>', ""):gsub("</svg>%s*$", lamp))))
 end
 
 return function(words: {string}): integer
@@ -245,7 +245,7 @@ end
 paragraphs[#paragraphs + 1] = "<p><em>" .. safe(last) .. "</em></p>"
 local sky = assert(Fs.read("sky.svg"))
 assert(Fs.write("postcard.html", PAGE:format(safe(title), sky, safe(title), safe(table.concat(names, " and ")), table.concat(paragraphs, "\n"))))
-print("Wrote postcard.html. It has a back.")
+print("Wrote postcard.html.")
 ]==],
 }
 

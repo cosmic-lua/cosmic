@@ -161,7 +161,9 @@ local STEPS <const>: {Step} = {
     end,
     after = "There they are. They were next to you all the time.", shows = "wren" },
   { name = "answer", words = "They have waited long. {star} can be a lamp, too: write what you like.", line = 'cosmic signal.tl "Hello Wren"', by = { "^cosmic %S*signal%.tl%s+%S" },
-    when = function(now: Now): boolean return now.wren ~= "" and now.has["sky.svg"] == true end, after = "It blinks until the sky is drawn again.", shows = "star" },
+    when = function(now: Now): boolean
+      return now.wren ~= "" and now.has["signal.tl"] == true and now.has["sky.svg"] == true
+    end, after = "Your star says it five times. The next picture of the sky is dark again.", shows = "star" },
   { name = "join", words = "Two stars, and no constellation has them. Give them one: write its name between the first two commas, in both of their lines, and save.", line = "edit stars.csv", by = { DRAW },
     when = function(now: Now): boolean
       return now.wren ~= "" and now.star ~= "" and now.star ~= "?"

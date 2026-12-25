@@ -47,7 +47,7 @@ await tap('cosmic signal.tl');await shows('I SEE YOUR LIG[....]T');await tap('ed
 await editor('signal.tl').locator('textarea').fill((await editor('signal.tl').locator('textarea').inputValue()).replace('G = "--.",','G = "--.", H = "....",'));await editor('signal.tl').locator('button',{hasText:'Run'}).click();
 await shows('I SEE YOUR LIGHT I AM WREN LOOK AT 10 HOURS MINUS 38');await shows('So that is who was here before you');
 await tap("echo 'Wren,,10,-38,1.2'");await shows('They were next to you all the time');await back();
-await tap('cosmic signal.tl "Hello Wren"');await shows('It blinks until');await back();assert.equal(await t.p.evaluate(async()=>(new TextDecoder().decode(await tab.kernel.bytes('sky.svg')).match(/id="lamp"/g)??[]).length),1);
+await tap('cosmic signal.tl "Hello Wren"');await shows('Your star says it');await back();assert.equal(await t.p.evaluate(async()=>(new TextDecoder().decode(await tab.kernel.bytes('sky.svg')).match(/id="lamp"/g)??[]).length),1);
 await tap('edit stars.csv');const table2=editor('stars.csv').locator('textarea');await table2.fill((await table2.inputValue()).replace('Ada,,','Ada,The Lamp,').replace('Wren,,','Wren,The Lamp,'));await editor('stars.csv').locator('button',{hasText:'Save'}).click();
 await shows('They are together now');await tap('cosmic sky.tl');await shows('The Lamp. It is in no book');await back();
 await tap('cosmic postcard.tl');await shows('It has a back.');await tap('open postcard.html');await shows('That was the last star of 20');if(process.env.SHOT)await t.p.screenshot({path:process.env.SHOT});
