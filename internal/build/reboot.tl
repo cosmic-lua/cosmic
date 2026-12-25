@@ -44,6 +44,7 @@ local artifact = require("internal.build.artifact")
 local importer = require("internal.build.importer")
 local refusals = require("internal.build.refusals")
 local page_tool = require("internal.build.page_tool")
+local Wasm = require("internal.cosmic.wasm")
 local plural = require("internal.build.plural")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local stale_reason = require("internal.build.stale_reason")
@@ -142,7 +143,7 @@ end
 
 --- What a tool stale against the core says when it does not boot.
 local function core_refusal(): string
-  if page_tool.in_page then
+  if Wasm.here then
     return "the tool is stale, and only zig, which no page runs, boots another: build this tree on a machine of its own"
   end
   return "the tool is stale; run " ..
@@ -192,7 +193,7 @@ function reboot.auto_boot(environment?: {string:string}): boolean
   if environment ~= nil then
     value = environment["COSMIC_AUTO_BOOT"]
   else
-    if page_tool.in_page then return false end
+    if Wasm.here then return false end
     value = Env.read("COSMIC_AUTO_BOOT")
   end
   return value ~= "0"
@@ -264,7 +265,7 @@ local function state_of(handle: work.Handle, seen?: reboot.Seen): reboot.State?,
   if fingerprint.image == (meta_of("image_hash", seen) or "") then
     return "teal", ""
   end
-  if page_tool.in_page then
+  if Wasm.here then
     -- The tool rebuilt from here records the tree's core as its own, so this is said once for each change.
     log:complain("the tree's C, or what it is built with, is not that of the cosmic this page runs, and no zig runs here: " ..
         "the tree's Teal is built and run on this page's core, so a change to C is not tested here")

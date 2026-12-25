@@ -11,6 +11,7 @@ local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
 local Interpreter = require("internal.cosmic.interpreter")
 local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 
 --- The raw process table, whose `spawn` [`cosmic.child`] starts every
 --- child with: this module stands in for that call, to say why a child a
@@ -369,9 +370,8 @@ end
 --- own, whose loopback is up: only what the child inherits (a seccomp
 --- filter, a security module, a Landlock ruleset) may then refuse it.
 function confine.loopback_available(own_namespace?: boolean): boolean, string
-  local names, _ = sys.uname()
   -- A web page has a loopback for TCP, by no socket of the system's. What needs one is skipped as it asks for it.
-  if names ~= nil and names.sysname == "wasi" then return true, "" end
+  if Wasm.here then return true, "" end
   local own = own_namespace == true
   local listener, why, errno = listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 1)
   if listener ~= nil then

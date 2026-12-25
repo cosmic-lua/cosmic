@@ -963,14 +963,14 @@ async function goes_on(path) {
 const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;
 /** Says what follows from a line that a terminal ran. Where that changed the sky, the windows go for a moment first. */
 async function ran(line, status, terminal) {
-  const {touched} = hands, {say, shows, star} = await story('line', {line, status});
+  const {touched} = hands, {say, shows, star, lasts} = await story('line', {line, status});
   if (shows) {
     await painted().catch(() => {});
     // Not from someone who goes on typing, or who is asked something.
     if (hands.touched === touched && !terminal.input.value && !asker.waiting.length && !waiting) {
       // The keyboard of a phone lies over half of the sky.
       if (PHONE.matches) document.activeElement?.blur();
-      await heaven.gaze(star);
+      await heaven.gaze(star, lasts);
     }
   }
   if (say) terminal.say(say, 'hint');

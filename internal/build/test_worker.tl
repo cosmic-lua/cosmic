@@ -409,7 +409,7 @@ worker.loads = {
   "internal.build.assertions", "internal.build.cache_names", "internal.build.code_walk", "internal.build.confine", "internal.build.key_parts", "internal.build.load_module",
   "internal.build.test_hold", "internal.build.test_inputs",
   "internal.build.test_worker", "cmd.cosmic.main", "cosmic.coverage",
-  "cosmic.env", "cosmic.failure", "cosmic.fs", "internal.cosmic.interpreter", "internal.cosmic.source_run", "internal.cosmic.test_policy", "cosmic.proc",
+  "cosmic.env", "cosmic.failure", "cosmic.fs", "internal.cosmic.interpreter", "internal.cosmic.source_run", "internal.cosmic.test_policy", "internal.cosmic.wasm", "cosmic.proc",
   "cosmic.test",
 }
 
