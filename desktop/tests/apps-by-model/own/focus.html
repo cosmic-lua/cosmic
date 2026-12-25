@@ -1,0 +1,2 @@
+<h1 id=t>25:00</h1><button onclick="on||(on=1,end=Date.now()+left)">Start</button><button onclick="left=rest();on=0">Pause</button><button onclick="on=0;left=1500000">Reset</button><script>
+let left=1500000,on=0,end=0;const rest=()=>on?Math.max(0,end-Date.now()):left;setInterval(()=>{const s=Math.ceil(rest()/1000);t.textContent=String(s/60|0).padStart(2,0)+':'+String(s%60).padStart(2,0);},100);</script>

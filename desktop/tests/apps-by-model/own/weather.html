@@ -1,0 +1,1 @@
+<h1 id=t></h1><button onclick="go()">Refresh</button><script>let stop;function go(){stop?.();stop=cosmic.live('https://weather.example/now.json',(x,{error}={})=>{if(!x)return t.textContent=String(error);const w=JSON.parse(x);t.textContent=`${w.city} ${w.celsius} C ${w.celsius*9/5+32} F`;},{every:60});}go();</script>

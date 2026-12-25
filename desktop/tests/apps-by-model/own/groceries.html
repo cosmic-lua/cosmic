@@ -1,0 +1,5 @@
+<input id=f><button onclick="add()">Add</button><div id=l></div><script>
+let all=[];const save=()=>cosmic.run(`printf '%s' '${all.map(x=>x+'\n').join('')}' > groceries.txt`);
+function show(){l.replaceChildren(...all.map((x,i)=>{const d=document.createElement('div'),b=document.createElement('button');b.textContent='Remove';b.onclick=()=>{all.splice(i,1);show();save();};d.append(x,b);return d;}));}
+function add(){all.push(f.value);f.value='';show();save();}
+cosmic.live('groceries.txt',t=>{all=(t??'').split('\n').filter(Boolean);show();});</script>

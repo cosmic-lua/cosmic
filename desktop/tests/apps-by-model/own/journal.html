@@ -1,0 +1,4 @@
+<textarea id=a></textarea><button onclick="save()">Save</button><div id=l></div><p id=t></p><script>
+const day=new Date().toISOString().slice(0,10);
+async function save(){await cosmic.run(`mkdir -p journal; printf '%s' '${a.value}' > journal/${day}.txt`);}
+(async()=>{const {output}=await cosmic.run('ls journal');for(const f of output.split(/\s+/).filter(x=>/txt$/.test(x))){const b=document.createElement('button');b.textContent=f.slice(0,10);b.onclick=async()=>{t.textContent=(await cosmic.run('cat journal/'+f)).output;};l.append(b);}})();</script>

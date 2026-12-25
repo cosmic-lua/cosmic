@@ -1,0 +1,1 @@
+<div id=l></div><script>const go=async()=>{const {windows}=await cosmic.desk('look',{});l.replaceChildren(...windows.map(w=>{const d=document.createElement('div'),b=document.createElement('button');b.textContent='Close';b.onclick=()=>cosmic.desk('close',{windows:[w.window]}).then(go);d.append(w.title,b);return d;}));};go();setInterval(go,1500);</script>

@@ -1,0 +1,1 @@
+Bill<input id=b oninput=go()>People<input id=n oninput=go()><button onclick="p=10;go()">10%</button><button onclick="p=15;go()">15%</button><button onclick="p=20;go()">20%</button><h1 id=t></h1><script>let p=15;function go(){t.textContent=(b.value*(1+p/100)/(n.value||1)).toFixed(2);}</script>
