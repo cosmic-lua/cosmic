@@ -5,7 +5,7 @@ for(const host of ['api.github.com','raw.githubusercontent.com'])await t.ctx.rou
  if(q.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
  const a=await fetch('http://127.0.0.1:8091/',{method:'POST',body:q.postDataBuffer()??'',headers:{'x-method':q.method(),'x-url':q.url().replace(/octocat\/Hello-World|OWNER\/NAME/,'owner/repo'),...(h.authorization?{'x-token':h.authorization}:{})}});
  return route.fulfill({status:a.status,headers:cors,body:Buffer.from(await a.arrayBuffer())});});
-await t.idle();await t.run('guide');await t.p.waitForTimeout(700);
+await t.idle();await t.run('open guide');await t.p.waitForTimeout(700);
 const by=s=>t.p.locator('.guide button',{hasText:s});
 const click=async s=>{const was=(await t.text()).length;await by(s).evaluate(x=>x.click());await t.p.waitForTimeout(200);await t.idle();const said=(await t.text()).slice(was);console.log('###',s,'\n'+said);return said;};
 const paste=async s=>{await by(s).evaluate(x=>x.click());await t.p.waitForTimeout(200);assert((await by(/Copied\. Paste it here/).count())>0);await t.p.waitForFunction(()=>![...document.querySelectorAll('.guide button')].some(one=>/^Copied/.test(one.textContent)));const line=await t.p.evaluate(()=>navigator.clipboard.readText());return t.run(line);};

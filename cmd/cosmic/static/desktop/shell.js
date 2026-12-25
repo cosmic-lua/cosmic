@@ -10,7 +10,7 @@ const help = (text, columns) => text.split('\n').every(line => line.length <= co
   : text.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
 const HERE = '/home/tab';
 /** The commands that the shell leaves to this page. */
-const PAGE = ['cosmic', 'desk', 'edit', 'files', 'guide', 'hint', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
+const PAGE = ['cosmic', 'desk', 'edit', 'hint', 'install', 'mesg', 'open'];
 
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
 const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'terminal']);
@@ -27,7 +27,7 @@ export class Shell {
       this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), agent: this.agent, inside: !!this.agent,
-        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(hint|install|mesg|terminal)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^hint.*\n/, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
+        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(hint|install|mesg)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^hint.*\n/, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
       });
       terminal.attach(program);
       const late = setTimeout(() => { waits = terminal.wait('Loading cosmic, once…'); }, 1000);
@@ -127,10 +127,10 @@ export class Shell {
     await this.kernel.saving;
     switch (name) {
       case 'cosmic': return this.verbs.run(words, io);
-      case 'repl': return this.verbs.run(['repl', ...words], io);
       case 'open': {
-        if (!words[0]) throw new Error('open URL|FILE, or open chat|files|guide|log|machines|terminal');
+        if (!words[0]) throw new Error('open URL|FILE, or open agent|chat|files|guide|log|machines|terminal');
         if (words[0] === 'chat' && /^\d+$/.test(words[1] ?? '')) return void tab.window('chat ' + words[1]);
+        if (words[0] === 'guide' && words[1] === 'home') return void tab.window('home');
         if (WINDOWS.has(words[0])) return void tab.window(words[0] === 'terminal' ? 'another' : words[0]);
         const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
         if (!file && !this.agent) await this.kernel.wary(this.program, `open ${words[0].slice(0, 500)}`);
@@ -154,9 +154,6 @@ export class Shell {
         return;
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
-      case 'machines': case 'files': case 'log': tab.window(name); return;
-      case 'guide': if (words.length > 1 || (words[0] ?? 'home') !== 'home') throw new Error('guide [home]'); tab.window(words[0] ? 'home' : name); return;
-      case 'terminal': tab.window('another'); return;
       case 'hint': io.out(await tab.hint()); return;
       case 'install': io.out(await tab.install() + '\n'); return;
       case 'mesg':

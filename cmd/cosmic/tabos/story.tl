@@ -88,7 +88,7 @@ local LAMP <const> = '<g id="lamp"><style>@media (prefers-reduced-motion: reduce
 
 --- What this place is, said once the visitor has seen it work.
 local PLAINLY <const> = "This is cosmic, and what you just did was real: programs that ran, and data that you changed. It is one file: a typed language with its checker, a " ..
-  "database, a web server and more. Here it runs in your browser, and your files stay in this browser. To have it on your computer: `guide home`\n"
+  "database, a web server and more. Here it runs in your browser, and your files stay in this browser. To have it on your computer: `open guide home`\n"
 
 --- What is found in reply.txt, once the visitor has left a word and done something else.
 local REPLY <const> = [==[
@@ -140,7 +140,7 @@ local STEPS <const>: {Step} = {
     end,
     after = "It is written down in a database, notes.db, and stands there the next time that the program runs." },
   { name = "repl", words = "How much brighter than the pole star is {star}? Ask the language itself.", line = "cosmic repl",
-    below = "In it, enter `2.512 ^ (1.98 - 0.85)`, and then `exit()`.", by = { "^cosmic repl", "^repl" } },
+    below = "In it, enter `2.512 ^ (1.98 - 0.85)`, and then `exit()`.", by = { "^cosmic repl" } },
   { name = "reply", words = "Someone has answered you.", line = "cat reply.txt", by = { "^cat reply%.txt" }, when = function(now: Now): boolean
     return now.answer
   end },
@@ -191,11 +191,11 @@ local STEPS <const>: {Step} = {
   { name = "card", brings = "^postcard", words = "Make a postcard of it.", line = "cosmic postcard.tl", by = { "^cosmic %S*postcard%.tl" }, when = function(now: Now): boolean
     return now.joined ~= "" and now.has["sky.svg"] == true
   end,
-    after = "It has a back: `open postcard.html`\n\n{last} The sky is yours, and so is every program that drew it.\n\nThe machine goes on. `cosmic lock` keeps all of this behind a passkey. `guide` shows more. `open chat` brings an AI agent, with a key of yours. `guide home` puts cosmic on your computer." },
+    after = "It has a back: `open postcard.html`\n\n{last} The sky is yours, and so is every program that drew it.\n\nThe machine goes on. `cosmic lock` keeps all of this behind a passkey. `open guide` shows more. `open chat` brings an AI agent, with a key of yours. `open guide home` puts cosmic on your computer." },
   { name = "lock", door = true, words = "All of this is yours to keep. A passkey can lock it, so that only you open it again.", line = "cosmic lock",
     by = { "^cosmic lock%s*$" }, when = function(now: Now): boolean return not now.locked end },
   { name = "docs", door = true, words = "What else could you draw? How to do it is written down, as all is that cosmic can do.", line = "cosmic docs Svg", by = { "^cosmic docs" } },
-  { name = "guide", door = true, words = "All of this is one file, and it runs on your computer, too.", line = "guide home", by = { "^guide" } },
+  { name = "guide", door = true, words = "All of this is one file, and it runs on your computer, too.", line = "open guide home", by = { "^open guide" } },
   { name = "git", door = true, words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
     by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
   { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic key openrouter", by = { "^cosmic key %l", "^cosmic agent key %l" },
@@ -203,9 +203,9 @@ local STEPS <const>: {Step} = {
       return now.model
     end,
     after = "They are listening: `open chat`. Ask them for a moon beside {star}." },
-  { name = "terminal", door = true, words = "One terminal is rarely enough.", line = "terminal", by = { "^terminal" } },
+  { name = "terminal", door = true, words = "One terminal is rarely enough.", line = "open terminal", by = { "^open terminal" } },
   { name = "tailnet", door = true, words = "There are other machines out here. Some may be yours.", line = "cosmic tailscale up", by = { "^cosmic tailscale up" },
-    when = function(now: Now): boolean return not now.up end, after = "There they are: `machines`" },
+    when = function(now: Now): boolean return not now.up end, after = "There they are: `open machines`" },
   { name = "serve", door = true, words = "They can see your files, too, if you let them.", line = "cosmic tailscale serve on", by = { "^cosmic tailscale serve on" },
     when = function(now: Now): boolean return now.up end },
   { name = "install", door = true, words = "This place can have a window of its own, and stay when the network goes.", line = "install", by = { "^install$" },
@@ -356,8 +356,8 @@ hint                            what to try next
 ls  cat  cp  mv  rm  grep  sed      files, as on Linux   (help all)
 open  edit                      a window for a file, or for a site
 cosmic image                    a picture, right here          (drop one, or paste it)
-terminal                        another one of these
-guide                           a way through, one line at a time
+open terminal                   another one of these
+open guide                      a way through, one line at a time
 
 cosmic FILE.tl                  run a program
 cosmic help                     all that cosmic does
@@ -371,7 +371,7 @@ cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://â€
 cosmic lock                     a lock that only your passkey opens
 cosmic download                 all of this, in one file
 
-files  machines  log            more windows
+open files                      more windows                  (open machines, open log)
 ]==]
 
 --- `sky.svg` in the terminal's directory is the sky, where there is one.

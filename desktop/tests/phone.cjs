@@ -18,7 +18,7 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  b=await t.p.locator('#desk').boundingBox();assert.equal(b.y,0);assert.equal(b.height,812);
  // Windows: a stack, one of them open.
  assert.equal(await t.p.locator('.first > header').isVisible(),false,'one window needs no bar');
- await t.run('files');await t.run('edit sky.tl');await t.run('terminal');await t.p.waitForTimeout(600);await shot(3);
+ await t.run('open files');await t.run('edit sky.tl');await t.run('open terminal');await t.p.waitForTimeout(600);await shot(3);
  const tall=()=>t.p.evaluate(()=>[...document.querySelectorAll('.window')].sort((a,b)=>a.getBoundingClientRect().y-b.getBoundingClientRect().y).map(w=>[w.querySelector('h2').textContent,Math.round(w.getBoundingClientRect().height)]));
  assert.deepEqual(await tall(),[['Terminal',44],['Files',44],['sky.tl',44],['Terminal 2',680]]);
  await t.p.touchscreen.tap(60,44+22);await t.p.waitForTimeout(150);await shot(4);
@@ -36,7 +36,7 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await key('|');await key('~');assert.equal(await line.inputValue(),'ls sky.tl |~');await shot(5);
  await key('ctrl');await key('/');await t.p.keyboard.press('Backspace');await t.p.keyboard.type('u');assert.equal(await line.inputValue(),'ls sky.tl |~u','another key ends ctrl');
  await key('ctrl');await t.p.keyboard.type('u');assert.equal(await line.inputValue(),'');
- await key('Line before');assert.equal(await line.inputValue(),'terminal');await line.fill('');
+ await key('Line before');assert.equal(await line.inputValue(),'open terminal');await line.fill('');
  await t.p.evaluate(()=>{const at=document.activeElement;for(const one of ['echo ','\u201c','a','\u201d',' ','\u2014'])document.execCommand('insertText',false,one)});
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
