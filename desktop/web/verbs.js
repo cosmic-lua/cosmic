@@ -17,6 +17,7 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     if (this.agent && /^(tailscale|wireguard|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|logout|serve)$/.test(rest[0])) || verb === 'unlock')) await this.kernel.wary({typed: true}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.asked(words, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.asked(words, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }

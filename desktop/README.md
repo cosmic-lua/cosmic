@@ -12,12 +12,12 @@ is worked on, in a branch; `cosmic` itself is to serve it.
   has too. A question of the page lies in it as long as it is seen whole there.
 - `web/agent.js` is what `cosmic agent` may see and do at the desktop: all that is on it, with no question. It must ask before it
   opens a site, reaches a host, changes the settings of a git repository that no agent made, or closes what would be lost. A
-  file of the person's that it changes stays as it was in `.old/`, and the chat has an Undo. A page load knows of the last
-  2000 files that agents wrote (the secret `touched`): a program of the person's that may run such code asks before it connects.
+  file of the person's that it changes stays as it was in `.old/`, and the chat has an Undo. The secret `touched` says which
+  files agents wrote: a program of the person's that may run one asks before it connects.
   `cmd/tabos/desktop.tl` offers all this as an MCP server, whose description tells a new session where it runs, the windows
   and the files' names.
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
-  the agent, and `cosmic.changed`; what goes wrong in it is told to the agent. A page of a file that no agent wrote asks once.
+  the agent, and `cosmic.changed`; what goes wrong in it is told to the agent. Any other page of a file asks once.
 - `web/look.js` lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
 - `cards.mjs` draws the previews that chat apps show for each address, from `web/scenes.js`; `publish.sh` runs it.

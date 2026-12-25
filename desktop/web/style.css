@@ -1,8 +1,9 @@
 /* The person and the agent may lay a style of theirs over this one: the file desktop.css (look.js). What tells an agent's
    windows and work from the person's stays, whatever it says. */
-@layer guard {
-  .window.agents > header::before { content: "Agent" !important; display: inline !important; visibility: visible !important; opacity: 1 !important; font-size: 12px !important; color: #69b1ff !important; background: #19283c !important; }
-  #working:not([hidden]), #stop { display: flex !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; translate: none !important; transform: none !important; }
+@layer {
+  .window.agents > header { display: flex !important; visibility: visible !important; opacity: 1 !important; min-height: 30px !important; filter: none !important; clip-path: none !important; mask: none !important; transform: none !important; translate: none !important; scale: none !important; }
+  .window.agents > header::before { content: "Agent" !important; display: inline !important; position: static !important; visibility: visible !important; opacity: 1 !important; font-size: 12px !important; text-indent: 0 !important; color: #69b1ff !important; background: #19283c !important; filter: none !important; clip-path: none !important; mask: none !important; }
+  #working:not([hidden]), #stop { display: flex !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; translate: none !important; transform: none !important; filter: none !important; clip-path: none !important; }
 }
 /* The colors are those of the theme Pierre Dark for protanopia and deuteranopia (npm @pierre/theme, Apache-2.0): blue and
    orange carry what red and green often do. The letters are IBM Plex (fonts/LICENSE.txt). */

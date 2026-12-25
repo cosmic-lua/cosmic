@@ -138,8 +138,9 @@ export class Shell {
       case 'open': {
         if (!words[0]) throw new Error('open URL|FILE, or open chat|files|guide|log|machines|terminal');
         if (WINDOWS.has(words[0])) return void tab.window({agent: 'chat', terminal: 'another'}[words[0]] ?? words[0]);
-        const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd);
-        return void await tab.open(path !== null && files.some(file => file.path === path) ? path : words[0]);
+        const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
+        if (!file && !this.agent) await this.kernel.wary(this.program, `open ${words[0].slice(0, 500)}`);
+        return void await tab.open(file ? path : words[0]);
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
       case 'machines': case 'files': case 'log': case 'guide': tab.window(name); return;

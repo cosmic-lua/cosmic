@@ -4,11 +4,13 @@ export const LOOK = 'desktop.css';
 /** At this address no style is taken: a way back from one that hides too much. */
 const PLAIN = new URLSearchParams(location.search).has('plain');
 const sheet = new CSSStyleSheet();
-let off = PLAIN, asked = false;
+const asked = new Set();
+let off = PLAIN;
 document.adoptedStyleSheets = [sheet];
 
-const bare = () => { sheet.disabled = off || asked; };
-export const covered = is => { asked = is; bare(); };
+const bare = () => { sheet.disabled = off || asked.size > 0; };
+/** Has the style off while `who` asks. */
+export const covered = (who, is) => { asked[is ? 'add' : 'delete'](who); bare(); };
 /** The style that the desktop has of itself. */
 export const base = () => [...document.styleSheets].flatMap(({cssRules}) => [...cssRules].filter(rule => !(rule instanceof CSSFontFaceRule)).map(rule => rule.cssText)).join('\n');
 
@@ -30,7 +32,7 @@ function seen(node) {
 }
 
 /** Lays the style `css` over the desktop. `nodes` are windows that must stay seen: a style that hides one is not taken.
- *  Returns what is wrong with it. */
+ *  Returns whether it is taken, and what is wrong with it. */
 export function dress(css, nodes) {
   const problems = [], were = nodes.filter(node => { sheet.disabled = true; return seen(node); });
   sheet.replaceSync(css); off = PLAIN; sheet.disabled = PLAIN;
@@ -46,5 +48,5 @@ export function dress(css, nodes) {
   const sky = getComputedStyle(document.body).backgroundColor;
   if (contrast(sky, '#000')) document.querySelector('meta[name=theme-color]').content = sky;
   document.getElementById('sky').dispatchEvent(new Event('look'));
-  return problems;
+  return {taken: !off || PLAIN, problems};
 }

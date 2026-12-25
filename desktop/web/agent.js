@@ -66,7 +66,7 @@ export class Asker {
   show() {
     const one = this.waiting[0];
     clearTimeout(this.settling); clearTimeout(this.late);
-    covered(!!one);
+    covered('asker', !!one);
     this.node.hidden = !one; document.body.classList.toggle('asking', !!one);
     for (const node of document.querySelectorAll('.window.asked')) node.classList.remove('asked');
     if (!one) return this.place();
@@ -195,7 +195,9 @@ export class Agent {
   }
   /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
   async read({window}) {
-    const w = this.window(window), name = w.name ?? w.heading(), got = await w.says();
+    const w = this.window(window), name = w.name ?? w.heading(), [, path] = /^(?:text|picture|edit) (.*)$/.exec(w.key) ?? [];
+    if (path && kept_from_agents(path)) throw new Error('a file whose name begins with a dot is for the person alone');
+    const got = await w.says();
     this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
@@ -236,14 +238,14 @@ export class Agent {
     }
     const path = what.replace(/^(\.?\/)+/, '');
     if (!/^\w+:/.test(what)) {
-      if (!(await desk.files()).includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
+      if (kept_from_agents(path) || !(await desk.files()).includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
       const w = await desk.view(path, this);
       desk.did(this, `opened ${path}`, w);
       return placed(w);
     }
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
-    await this.must('open ' + url.href, `Let the agent open ${url.href} ?`, 'The site takes the request for yours. You are asked again before the agent reads the page.', 'the person did not let you open it');
+    await this.must('open ' + url.href, `Let the agent open ${url.href} ?`, 'The site takes the request for yours, and the agent can read what it answers.', 'the person did not let you open it');
     const w = desk.browse(url.href, this);
     desk.did(this, `opened ${url.href}`, w);
     return placed(w);

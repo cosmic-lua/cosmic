@@ -98,7 +98,8 @@ export class Chat {
   drop() { this.epoch++; const {program} = this; this.program = this.agent = this.starting = null; program?.kill(130); }
   give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
 
-  async say(text) {
+  /** Sends `text`, of the person's, or of a page they clicked in, which takes back no No. */
+  async say(text, page = false) {
     if (!text.trim() || this.stopped) return;
     if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
     const mine = this.epoch;
@@ -114,7 +115,7 @@ export class Chat {
     const there = await this.started() || (mine === this.epoch && await this.started());
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
-    this.agent.forgive();
+    if (!page) this.agent.forgive();
     this.give({type: steers && this.busy ? 'steer' : 'prompt', text});
   }
   /** The turn begins: its line says what goes on. */
@@ -133,7 +134,22 @@ export class Chat {
     this.turn.says.textContent = said;
   }
   /** The files of the person's that the agent changed. */
-  changed(names) { for (const name of names) this.turn?.files.add(name); }
+  changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else { this.add(this.undos(names)); this.down(); } }
+  /** A row with a button for each of the files `names`, which gives back what the person had. */
+  undos(names) {
+    const row = el('p', 'links'), more = names.length - LINKS_MOST;
+    for (const path of names.slice(0, LINKS_MOST)) {
+      const button = el('button', 'undo', `Undo ${path}`);
+      button.dataset.path = path;
+      button.onclick = () => {
+        button.disabled = true;
+        this.page.undo(path).then(agents => { for (const one of this.log.querySelectorAll('.undo')) if (one.dataset.path === path) one.textContent = `${agents ? 'Undo' : 'Redo'} ${path}`; }, error => this.bad(error.message)).finally(() => { button.disabled = false; });
+      };
+      row.append(button);
+    }
+    if (more > 0) row.append(el('span', 'aside', `${more} more changed: what you had is in .old/`));
+    return row;
+  }
   rest(late = false) {
     this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping);
     this.live?.remove(); this.live = null; this.calls.clear();
@@ -147,16 +163,7 @@ export class Chat {
     if (line.isConnected && last?.classList.contains('theirs')) last.before(line);
     const open = [...windows].filter(w => w.node.isConnected).slice(-LINKS_MOST);
     if (open.length || files.size) {
-      const row = el('p', 'links');
-      for (const path of [...files].slice(0, LINKS_MOST)) {
-        const button = el('button', 'undo', `Undo ${path}`);
-        button.onclick = () => {
-          const again = button.textContent.startsWith('Redo');
-          button.disabled = true;
-          this.page.undo(path, again).then(() => { button.textContent = `${again ? 'Undo' : 'Redo'} ${path}`; }, error => this.bad(error.message)).finally(() => { button.disabled = false; });
-        };
-        row.append(button);
-      }
+      const row = this.undos([...files]);
       for (const w of open) { const button = el('button', '', w.name ?? w.heading()); button.onclick = () => this.page.front(w); row.append(button); }
       this.add(row);
     }
