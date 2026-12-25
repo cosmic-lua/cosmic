@@ -7,7 +7,7 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   /** Writes a file as the person, as an agent's program, or as a page that an agent drew. */
   const put=(name,text,who)=>p.evaluate(async([name,text,who])=>{const bytes=new TextEncoder().encode(text);if(who==='drawn')await tab.kernel.drawn(name,bytes);else await tab.kernel.write(name,bytes,who?{inside:true}:undefined);},[name,text,who]);
   const read=name=>p.evaluate(async name=>{await tab.kernel.saving;const b=await tab.kernel.bytes(name);return b&&new TextDecoder().decode(b);},name);
-  const app=name=>p.locator('.window.apps',{has:p.locator('h2',{hasText:name})}),shows=async(at,sel,want)=>until(async()=>(await at.locator(sel).allInnerTexts().catch(()=>[])).join('|'),want);
+  const app=name=>p.locator('.window.apps',{has:p.locator('h2',{hasText:name})}),shows=async(at,sel,want)=>until(async()=>(await at.locator(sel).allTextContents().catch(()=>[])).join('|'),want);
   const open=async name=>{await p.evaluate(()=>tab.open('terminal'));await t.type('open '+name);};
   const answer=async yes=>{const text=await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:20000}).then(()=>t.ask(),()=>null);if(text)await p.click(yes?'#ask .yes':'#ask .no');return text;};
 
@@ -43,7 +43,7 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   // Who wrote it: a program of an agent's, or a page that an agent drew; and an agent opens its own.
   await put('apps/theirs.tl',counter.replace('"Bad"','"Theirs"'),'agent');await open('theirs');
   ok('one that an agent\'s program wrote is asked for',/^Let the app “Theirs” run\?$/.test(await answer(false)??''));ok('and a no is a no',/did not let/.test(await shows(app('Theirs'),'.body',x=>/did not/.test(x))));
-  const mine=await t.run('local d = require("mcp.desktop")\nassert(require("cosmic.fs").write("apps/own.tl", [==['+counter.replace('"Bad"','"Own"')+']==]))\nlocal w = d.open({what="own"})\nprint(w.kind, w.file, #w.problems, d.read({window=w.window}).text)\nassert(require("cosmic.fs").write("apps/wrong.tl", "local x: integer = nil"))\nprint(d.open({what="apps/wrong.tl"}).problems[2])');
+  await p.evaluate(()=>tab.open('terminal'));const mine=await t.run('local d = require("mcp.desktop")\nassert(require("cosmic.fs").write("apps/own.tl", [==['+counter.replace('"Bad"','"Own"')+']==]))\nlocal w = d.open({what="own"})\nprint(w.kind, w.file, #w.problems, d.read({window=w.window}).text)\nassert(require("cosmic.fs").write("apps/wrong.tl", "local x: integer = nil"))\nprint(d.open({what="apps/wrong.tl"}).problems[2])');
   ok('an agent opens its own, and reads what is wrong',/app\s+apps\/own.tl\s+0\s+\d+/.test(mine.said)&&/want|integer/.test(mine.said.split('\n').slice(1).join())&&!mine.asked.length,mine);
 
   await p.locator('.window.apps',{has:p.locator('h2',{hasText:'Theirs'})}).locator('.close').click();await p.evaluate(()=>tab.open('terminal'));await t.type('desk open what=theirs');ok('the person\'s own `desk open` asks too',/Theirs/.test(await answer(false)??''));

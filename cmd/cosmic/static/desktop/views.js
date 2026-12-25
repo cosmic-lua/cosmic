@@ -139,7 +139,8 @@ export function runs(w, kernel, {may, hand, note}) {
     if (program === one) { program = null; w.send = null; }
     over(status ? 'The app has ended, as something went wrong.' : 'The app has ended.', errors.trim());
   };
-  w.kind = () => 'app'; w.says = async () => ({text: w.body.innerText});
+  w.kind = () => 'app'; // One that is folded away on a phone has no text as it is seen.
+  w.says = async () => ({text: w.body.innerText || w.body.textContent});
   const files = new Set();
   /** Tells it that `from` changed the file `path`. Many that change at once are told at once. */
   w.follows = (path, from) => {
