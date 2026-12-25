@@ -43,6 +43,7 @@ local no_dash_word <const>: {string:string} = {
   ["build"] = "paths of the tree, which it builds",
   ["check"] = "paths of the tree, which it checks",
   ["fix"] = "paths of the tree, laid out in place",
+  ["repl"] = "standard input holds the entries",
   ["uses"] = "paths of the tree, searched",
   ["todos list"] = "paths of the tree, searched",
   ["todos index"] = "a SQLite database, written in place",
