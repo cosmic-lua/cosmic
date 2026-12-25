@@ -186,6 +186,29 @@ local function test_an_end_with_stars_left_says_so()
   has(after(story, "cosmic postcard.tl"), "some stars are dark still")
 end
 
+local function test_the_letter_quotes_the_note()
+  for note, said in pairs({ ['"Who are you? {star} %1"'] = 'You wrote: "Who are you? {star} %1" That is a question for a lamp', ["Hello there"] = 'You wrote: "Hello there" I read it twice.' }) do
+    local story, files = fresh("here story ls light edit check sql name notes told-notes")
+    assert(files:write("stars.csv", NAMED, "text/csv"))
+    assert(files:write("notes.db", "", "text/plain"))
+    hint(story)
+    after(story, "cosmic notes.tl " .. note)
+    after(story, "cosmic notes.tl")
+    after(story, "cosmic repl")
+    has(assert(files:read("reply.txt")), said)
+  end
+end
+
+local function test_who_tries_a_word_is_answered()
+  local story, files = sequel("", NAMED)
+  has(after(story, "Hello?", 127), "Hello.")
+  has(after(story, "sudo rm -rf /", 127), "nobody above you")
+  assert(after(story, "hello", 0) == "" and after(story, "helo", 127) == "")
+  has(hint(story), "blinks")
+  assert(files:read(".night-13") ~= nil)
+  has(after(story, "cat .night-13"), "not in the notes")
+end
+
 local function test_a_picture_of_the_visitor_is_left_alone()
   local story, files = sequel("", NAMED)
   local mine = '<svg viewBox="0 0 10 10"></svg>'

@@ -34,14 +34,14 @@ await t.type("cosmic notes.tl It's Ada");await shows('A quote in that line is op
 assert(!/It is written down/.test(await t.p.evaluate(()=>document.querySelector('.term').innerText)));await tap("'");await shows('It is written down in a database');
 // What is offered can be tapped inside of a program too.
 await tap('cosmic repl');await t.p.waitForTimeout(700);await tap('2.512 ^ (1.98 - 0.85)');await shows('2.83');await tap('exit()');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Someone has answered you'));
-await said('cat reply.txt','Ada. That is a better name');await shows('Would Ada look good with a ring');
+await said('cat reply.txt','Ada. That is a better name');await shows('You wrote: "');await said('hello','Hello.');await shows('Would Ada look good with a ring');
 await t.run('edit sky.tl');const ring=t.p.locator('.window',{has:t.p.locator('[data-path="sky.tl"]')});await ring.locator('textarea').fill((await ring.locator('textarea').inputValue()).replace('boolean = false','boolean = true'));await ring.locator('button',{hasText:'Run'}).click();await shows('It suits Ada.');
 // Where a window closes, the terminal in front has the keyboard.
 await ring.locator('.close').click();assert(await t.p.evaluate(()=>document.querySelector('.term').contains(document.activeElement)));
 await shows('Something near Ada blinks');
 // The second part, to its end, by what is offered alone but for the letter and the names.
 const editor=path=>t.p.locator('.window',{has:t.p.locator(`[data-path="${path}"]`)}),back=()=>t.p.waitForFunction(()=>!document.body.classList.contains('gazing')&&tab.front().idle,null,{timeout:9000});
-await tap('head signal.csv');await shows('Stars do not blink like that');await tap('cosmic sql "SELECT light, count(*)');await shows('somebody with a lamp');
+await said('ls -a','.night-13');await said('cat .night-13','not in the notes');await tap('head signal.csv');await shows('Stars do not blink like that');await tap('cosmic sql "SELECT light, count(*)');await shows('somebody with a lamp');
 await tap('cosmic signal.tl');await shows('I SEE YOUR LIG[....]T');await tap('edit signal.tl');
 await editor('signal.tl').locator('textarea').fill((await editor('signal.tl').locator('textarea').inputValue()).replace('G = "--.",','G = "--.", H = "....",'));await editor('signal.tl').locator('button',{hasText:'Run'}).click();
 await shows('I SEE YOUR LIGHT I AM WREN LOOK AT 10 HOURS MINUS 38');await shows('So that is who was here before you');
