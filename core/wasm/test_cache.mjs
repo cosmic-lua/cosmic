@@ -6,7 +6,7 @@
 // FOLDER is what core/wasm/parts.mjs wrote of cosmic itself, and TREE a clean checkout of the commit it was built from. OUT
 // gets the file for `~/.cache/cosmic/build/cache.db` (mode 0600, in directories of mode 0700). Its rows are named by the
 // code that made them, so with another build of cosmic it is no danger, and of less help. A build drops the rows that none
-// used for 30 days, so a page needs a new file each month. The last line printed is the build, as JSON: the commit, and
+// used for 30 days, so a page needs a new file each month. The last line printed is the build, as JSON: the commit of TREE, and
 // the SHA-256 of the core and of the index of the parts, which holds that of the database.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
