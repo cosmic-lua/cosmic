@@ -29,8 +29,6 @@ local record Ask
   from: string
   --- Whether it asks for a page to show, and not for a part of the one that asks. A part comes from its own site alone.
   page: boolean
-  --- Whether it comes from its own site, whichever name `url` has for that: a redirect leads to no other.
-  own: boolean
   --- The page that asks for a part, whose cookies the answer brings.
   at: string?
   --- Whether nothing listened where it asked last.
@@ -217,7 +215,6 @@ local class Sites
       if parts == nil then return nil, full end
       url = full
       local site = origin_of(parts)
-      if ask.own and from == "" then from = site end
       local same = from == "" or from == site
       -- Before anything is sent: a page's scripts reach their own site alone, and so does a form.
       if not same and (not ask.page or (method ~= "GET" and method ~= "HEAD")) then

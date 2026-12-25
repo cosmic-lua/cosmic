@@ -91,7 +91,7 @@ local record Open
 end
 
 local record Named
-  --- the app's name, as `open` takes it: "files", or NAME of apps/NAME.tl or apps/NAME.html
+  --- the app's name, as `open` takes it: "files", or NAME of apps/NAME.tl
   name: string
 end
 
@@ -105,8 +105,6 @@ end
 
 local record Draw
   title: string
-  --- true keeps it for good, as the file apps/TITLE.html, which opens again with the desktop
-  app?: boolean
   --- The page: HTML with its styles and scripts within it. It reaches no network and no file, so put the data in it.
   html: string
   --- a drawing of yours to draw anew; a new window without it
@@ -209,7 +207,7 @@ local record Look
 end
 
 local record Wait
-  --- what to wait for: "opened", "closed" (windows), "ended" (a line of a terminal), "file", "agent", "message"
+  --- what to wait for: "opened", "closed" (windows), "ended" (a line of a terminal), "file", "agent"
   what: {string}
   --- how long to wait for the first, 1 to 100 seconds; 30 without it
   seconds?: integer
@@ -229,8 +227,6 @@ local record Event
   state?: string
   --- of one that is idle: what it said last
   text?: string
-  --- of "message": the value that the page gave cosmic.send
-  json?: string
 end
 
 local record Events
@@ -358,6 +354,50 @@ local function asks<A is Some, R is Some>(ask: Ask, name: string, takes: Shape.T
   })
 end
 
+--- What the model is told of apps: `open` says it, as an app is there once it is opened.
+local APPS <const> = [==[
+An app is a program of yours with a window: Teal alone, the file apps/NAME.tl, which says what its window shows as data, with require("cosmic.ui"). It has all of cosmic: files, time, the network. Write it and open it in one snippet: nobody sees it before you open it, and what is wrong is in the problems that d.open gives, so mend it until there are none. It starts anew as its file changes and opens again with the desktop, and the person opens it by `open NAME` in a terminal. For example, a list that is kept in a file:
+Fs.mkdirs("apps")!
+Host.write("apps/books.tl", [=[
+local Fs = require("cosmic.fs")
+local String = require("cosmic.string")
+local Ui = require("cosmic.ui")
+
+local BOOKS <const> = "books.txt"
+local typed = ""
+
+local function lines(): mut {string}
+  local all: mut {string} = {}
+  local text, _ = Fs.read(BOOKS)
+  for line in String.lines(text or "") do all[#all + 1] = line end
+  return all
+end
+
+local function add(text: string)
+  if text == "" then return end
+  Fs.append(BOOKS, text .. "\n")!
+  typed = ""
+end
+
+Ui.run({
+  title = "Books",
+  changed = function(_: string) end, -- a file changed: draw comes after it, and reads the file anew
+  draw = function(): Ui.Node
+    local list: mut {Ui.Node} = {}
+    for i, line in ipairs(lines()) do list[i] = Ui.keyed(line, Ui.text(line)) end
+    return Ui.column({
+      Ui.row({
+        Ui.field("Book", typed, { change = function(text: string) typed = text end, enter = add }),
+        Ui.button("Add", function() add(typed) end, { main = true }),
+      }),
+      Ui.column(list),
+    })
+  end,
+})
+]=])
+print(table.concat(d.open({ what = "books" }).problems, "\n"))
+draw gives the whole window, and is called at the start and after each thing that happened. The parts: Ui.text(text, tone?), tone "title" (large), "strong", "soft", "bad", "code" or "done"; Ui.button(label, press, {main?, off?}?); Ui.field(label, value, {hint?, long?, change?, enter?}), long for several lines; Ui.check(label, on, change); Ui.choice(label, options, value, change); Ui.slider(label, value, change), from 0 to 1; Ui.meter(label, part), a bar from 0 to 1; Ui.row(parts), Ui.column(parts), Ui.card(title, parts), Ui.table(heads, rows); Ui.picture(svg, about), a node of cosmic.svg; Ui.surface(about, height, draw, {moves?, pointer?}?), to draw on, as for a game; Ui.keyed(key, part) for the parts of a list that change. Ui.run also takes tick, called each `every` seconds, a whole number, and key, called with each key such as "ArrowLeft" that no field takes. Ui.open(what) and Ui.edit(path), at a press, open a window. Ui.desk("look", {}) makes any of these calls from the app, and gives its answer or nil and a failure; agent and tell need a press of the person's for each. Http.get(url, { timeout_ns = Clock.seconds(20) }) of cosmic.http reaches a site, for whose host the person is asked once. `cosmic docs cosmic.ui` has the rest.]==]
+
 --- What an agent may do at the desktop, each a question that `ask` takes to the page. A description is all that the model is
 --- told of a tool before it calls it: see [`DesktopServer.calls`].
 local function tools_of(ask: Ask): {McpServer.ToolSpec}
@@ -375,27 +415,18 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
     }),
     asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
       "Opens a window, or brings the one there is to the front: what is \"terminal\", \"files\", \"machines\", \"guide\", \"log\", the path of a file " ..
-        "or the address of a site. For a site the person is asked first."),
+        "or the address of a site. For a site the person is asked first. " .. APPS),
     asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
       "The source of an app, also of a window that is one of the desktop's own, such as \"files\". Write it changed to its file, and that takes its place."),
     asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
-      "Shows a page that you write, with its scripts and styles in it: a chart, a table, a small tool. `problems` is empty where all is well: script errors, and what " ..
+      "Shows a page that you write, with its scripts and styles in it: a chart, a table, a drawing that moves. `problems` is empty where all is well: script errors, and what " ..
         "does not fit; mend them. The page has the colors and letters of the desktop from the start, also as the variables that style names below, so use " ..
         "var(--paper) and set colors of your own only where the page needs them. A game waits for the first key or click before it moves. " ..
         "Tags stand for parts that all pages have in one look: <c-card title=\"Orders\"><c-stat value=\"17\" label=\"open\"/><c-bar label=\"May\" value=\"3\" " ..
         "max=\"9\"/></c-card>, and <c-note>…</c-note>. Write one of your own as the file components/NAME.html, a comment that says what it is and its slots, then " ..
         "markup with {{slot}} and {{body}}, and its style as components/NAME.css; each page with <c-NAME slot=\"…\"> shows it. " ..
-        "app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal; to change one, draw its " ..
-        "title anew with app = true, and do not close it. A window has another number after the page is loaded again, so look() before you use an old one. " ..
-        "An app of lists, fields and buttons needs no page: the file apps/NAME.tl (Fs.mkdirs(\"apps\") first), Teal alone with require(\"cosmic.ui\") (`cosmic docs cosmic.ui`), which " ..
-        "d.open({what = \"NAME\"}) starts, with what is wrong in its problems, and which starts anew as the file changes. `cosmic docs desktop-apps` is the guide, and `cosmic check FILE` checks one. " ..
-        "In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk(\"look\", {}) makes any of these " ..
-        "calls but wait, ask, script and picture; cosmic.on(kind, event => …) hears what wait gives; cosmic.key(\"ctrl+j\", () => …) takes a key; and " ..
-        "cosmic.send(value) is a \"message\" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the " ..
-        "person). So a button, a form or a panel does things with no model. " ..
-        "cosmic.live(source, (text, {error}) => …, {every = 60}) keeps a page true with no model: source is a file, whose text comes now and at each change, or an " ..
-        "http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for whose host the person is asked if they have not let it yet. " ..
-        "text is null where it failed. What comes was written by others: put it in the page with textContent, never as HTML."),
+        "The page reaches no file, no command and no site, so what it shows is in it: draw it anew to change it. What reads or keeps something, or is to stay, is an app. " ..
+        "A window has another number after the page is loaded again, so look() before you use an old one."),
     asks(ask, "script", Shape.record_of("Script"), Shape.record_of("Tried"),
       "Runs JavaScript in a drawing of yours, to try it: js is the body of an async function, value is what it returns, as JSON, and text what the page shows then; " ..
         "press(\"ArrowRight\") in it presses a key. After you tried a game, draw it anew, so that the person finds it at its start."),
@@ -413,7 +444,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "turn after it, and what they press comes as their next message."),
     asks(ask, "wait", Shape.record_of("Wait"), Shape.record_of("Events"),
       "What happened since you last waited for that kind, or happens within the seconds; what holds some of \"opened\", \"closed\", \"ended\" (a line of a " ..
-        "terminal), \"file\", \"agent\" (state \"working\", \"asks\", \"idle\" with what it said last as text, \"over\"), \"message\"."),
+        "terminal), \"file\", \"agent\" (state \"working\", \"asks\", \"idle\" with what it said last as text, \"over\")."),
     asks(ask, "agent", Shape.record_of("Start"), Shape.record_of("Started"),
       "Starts another agent in a chat of its own, of your model where you name none, which sees nothing of this session, so tell it all that it needs. Each costs " ..
         "the person money, and you share the files, so give each its own."),

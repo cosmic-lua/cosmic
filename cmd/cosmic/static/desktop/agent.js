@@ -8,7 +8,7 @@ import {models, place} from './kernel.js';
 import {bare} from './terminal.js';
 
 /** How long after a press what it does may cost money. */
-export const PRESS_MS = 5000;
+const PRESS_MS = 5000;
 const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000, HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
@@ -120,7 +120,7 @@ export class Asker {
 }
 
 // Where the browser does not hold the connections of a page: `holds` in app.js.
-const STANDS = 'In this browser a page runs no scripts unless the person lets it: cosmic, d.script and d.picture work in none, whatever is said above. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
+const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
   'The person is asked, and may say no, before you open a site or reach a host at a port. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
@@ -209,12 +209,11 @@ export class Agent {
   /** Its turn is over: nobody waits any more, nor asks for what it wanted to do. */
   rests() { this.turn.abort(); this.turn = new AbortController(); this.unwaits(); }
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
-  /** `by_hand`: the person clicked for it. */
-  async act(what, args, by_hand = false) {
+  async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
-    return this[what](args, by_hand);
+    return this[what](args);
   }
   look() {
     const {width, height} = this.desk.size();
@@ -282,7 +281,7 @@ export class Agent {
     let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
     if (!/^\w+:/.test(what)) {
       const files = await desk.files();
-      if (!files.includes(path)) path = ['html', 'tl'].map(kind => `apps/${path}.${kind}`).find(one => files.includes(one)) ?? path;
+      if (!files.includes(path)) path = `apps/${path}.tl`;
       if (!files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
       const w = await desk.view(path, this);
       if (w.rest && !had.has(w)) w.opener = this;
@@ -304,12 +303,12 @@ export class Agent {
     const w = this.window(window);
     if (!((w.agent || w.app) && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
     // It could put its own likeness there, for the person to click in.
-    if (this.page && w !== this.page && w.agent !== this) throw new Error('a page changes no drawing but its own');
+    if (this.page && w.agent !== this) throw new Error('an app changes no drawing but its own');
     return w;
   }
   /** Asks the person in the talk, with buttons and fields. It waits for nobody: what they press is their next message. */
   async ask({text, choices = [], fields = []}) {
-    if (this.page) throw new Error('a page asks with buttons of its own');
+    if (this.page) throw new Error('an app asks with buttons of its own');
     const {talk} = this;
     if (!talk) throw new Error('there is no chat here to ask in: say your question');
     const words = (one, most) => typeof one === 'string' && !!one.trim() && one.length <= most;
@@ -328,10 +327,9 @@ export class Agent {
     this.desk.did(this, 'asked');
     return {next: 'The question stands in the chat. End your turn now, with no more words about it: what the person presses or writes is their next message.'};
   }
-  /** Runs `js` in a drawing, so that the agent can try what it made. No press there counts as the person's. A page may not: it
-   *  would act in another that the person clicks in. */
+  /** Runs `js` in a drawing, so that the agent can try what it made. No press there counts as the person's. */
   async script({window, js}) {
-    if (this.page) throw new Error('a page runs no script in another');
+    if (this.page) throw new Error('an app runs no script in a drawing');
     if (typeof js !== 'string') throw new Error('script takes js, a text');
     const w = this.drawing(window);
     this.desk.did(this, `tried “${w.name}”`, w);
@@ -339,17 +337,17 @@ export class Agent {
   }
   /** A picture of a drawing: a page of an agent's draws it of itself, so it shows nothing that the page has not. */
   async picture({window}) {
-    if (this.page) throw new Error('a page takes no picture of another');
+    if (this.page) throw new Error('an app takes no picture of a drawing');
     const w = this.drawing(window), got = await w.pictured();
     this.desk.did(this, `looked at “${w.name}”`, w);
     return got;
   }
-  async draw({app = false, title, html, window, ...place}) {
+  async draw({title, html, window, ...place}) {
     if (window === undefined) this.room();
     if (html.length > HTML_MOST) throw new Error('a drawing holds 4 MB at most');
     title = title.replace(/\s+/g, ' ').trim().slice(0, 100) || 'a drawing';
     const w = window === undefined ? null : this.drawing(window);
-    const had = new Set(this.desk.windows()), drawn = await this.desk.draw(w, title, html, this, app);
+    const had = new Set(this.desk.windows()), drawn = await this.desk.draw(w, title, html, this);
     this.desk.did(this, `drew “${title}”`, drawn);
     if (w) this.put(drawn, place); else this.set(drawn, place, !had.has(drawn));
     return {...this.row(drawn), problems: await drawn.check()};
@@ -368,32 +366,32 @@ export class Agent {
     if (odd !== undefined || !what.length) throw new Error(`wait takes some of ${KINDS.join(', ')}`);
     return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, AbortSignal.any([this.over.signal, this.waits.signal]))).map(({n, ...one}) => one)};
   }
-  /** Fails where it may not have the person pay for a message to an agent: a page and an app need their press for each, and so does what
-   *  they run. */
-  async pays(by_hand) {
-    if (this.page && !by_hand) {
-      by_hand = Date.now() - this.pressed < PRESS_MS; this.pressed = 0;
-      if (!by_hand) throw new Error('an app or a page writes to an agent where the person presses something, once for each press');
+  /** Fails where it may not have the person pay for a message to an agent: an app needs their press for each, and so does what
+   *  it runs. */
+  async pays() {
+    if (this.page) {
+      const paid = Date.now() - this.pressed < PRESS_MS; this.pressed = 0;
+      if (!paid) throw new Error('an app writes to an agent where the person presses something, once for each press');
     }
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    if (by_hand || this.typed) this.desk.asked();
+    if (this.page || this.typed) this.desk.asked();
   }
   /** Starts another agent, in a chat of its own, with the message `say`. */
-  async agent({say, title, model}, by_hand) {
+  async agent({say, title, model}) {
     if (typeof say !== 'string' || [title, model].some(one => one !== undefined && typeof one !== 'string')) throw new Error('agent takes say, a text, and a title and a model, each a text too');
-    this.room(); await this.pays(by_hand);
+    this.room(); await this.pays();
     const w = await this.desk.talk(this, title, say, model);
     this.desk.did(this, `started the agent “${w.name}”`, w);
     this.set(w, {});
     return {window: w.id};
   }
   /** Writes to the agent whose chat is `window`. */
-  async tell({window, say}, by_hand) {
+  async tell({window, say}) {
     const w = this.window(window);
     if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
     if (!w.chat || (w.terminal && !w.chat.began)) throw new Error(`window ${window} is no chat: agents() lists them`);
     if (!this.page && w.chat === this.talk?.chat) throw new Error('that is your own chat');
-    await this.pays(by_hand);
+    await this.pays();
     this.desk.say(this, w, say); this.desk.did(this, `wrote to “${w.name}”`, w);
     return {window};
   }
