@@ -287,22 +287,22 @@ local insert_typed_uses =
 --- one; `OR IGNORE` guards `examples`'s `UNIQUE (file, name)` against a
 --- literal duplicate declaration. `k` and `c` are materialized once,
 --- since `inputs` is an unindexed view that each example's lookup would
---- scan again.
+--- scan again, and `x` once, since each use of its `module` would look the module up again.
 local insert_examples =
   "WITH k AS MATERIALIZED (SELECT path, kind, file, source_hash FROM inputs " ..
   "WHERE path IN (SELECT path FROM plan) OR " .. AnalysisSchema.declaration("kind") .. "), " ..
   "c(path) AS MATERIALIZED (SELECT DISTINCT path FROM k " ..
-  "WHERE kind NOT IN ('test', 'example')) " ..
-  "INSERT OR IGNORE INTO out.examples (module, name, text, file, line, " ..
-  "source) " ..
-  "SELECT x.module, e.name, e.text, x.file, e.line, e.source " ..
-  "FROM (SELECT s.file, s.source_hash, " ..
+  "WHERE kind NOT IN ('test', 'example')), " ..
+  "x AS MATERIALIZED (SELECT s.file, s.source_hash, " ..
   "(SELECT c.path FROM c WHERE c.path = s.stem " ..
   "OR substr(s.stem, 1, length(c.path) + 1) = c.path || '_' " ..
   "ORDER BY length(c.path) DESC LIMIT 1) AS module " ..
   "FROM (SELECT file, source_hash, " ..
   "substr(path, 1, length(path) - length('_example')) AS stem " ..
-  "FROM k WHERE kind = 'example') s) x " ..
+  "FROM k WHERE kind = 'example') s) " ..
+  "INSERT OR IGNORE INTO out.examples (module, name, text, file, line, " ..
+  "source) " ..
+  "SELECT x.module, e.name, e.text, x.file, e.line, e.source FROM x " ..
   "JOIN examples e ON e.source_hash = x.source_hash " ..
   "WHERE x.module IS NOT NULL " ..
   "ORDER BY x.module, x.file, e.line"
@@ -386,8 +386,7 @@ local insert_catalog_extracted =
 --- write, since each is a function of what the table's test holds equal and
 --- of the identities [`usable_base`] holds equal. Each statement below is
 --- the full one beside it, with the base's rows for those modules in
---- its place and the order `ORDER BY` gave them: SQLite assigns the ids
---- of `docs` as it inserts, so they are the ones a full write assigns.
+--- its place. The docs are written whole ([`insert_docs`]): that takes a fifth of the time of a merge with the base's.
 local reused_modules <const> = "(SELECT path FROM temp.reused)"
 
 local make_reused <const> = {
@@ -425,22 +424,6 @@ local insert_modules_reusing <const> =
   "WHERE d.source_hash = i.source_hash AND d.core = " .. deflating_core ..
   ") AND EXISTS (SELECT 1 FROM kept_bytecode b WHERE b.key = p.key)) " ..
   "ORDER BY p.path"
-
-local insert_docs_reusing <const> =
-  "INSERT INTO out.docs (module, symbol, source_symbol, exported, kind, " ..
-  "signature, text, file, line) " ..
-  "SELECT module, symbol, source_symbol, exported, kind, signature, text, file, line FROM (" ..
-  "SELECT d.module AS module, d.id AS ordinal, d.symbol AS symbol, " ..
-  "d.source_symbol AS source_symbol, d.exported AS exported, d.kind AS kind, " ..
-  "d.signature AS signature, d.text AS text, d.file AS file, d.line AS line " ..
-  "FROM prev.docs d WHERE d.module IN " .. reused_modules .. " " ..
-  "UNION ALL " ..
-  "SELECT m.path, d.ordinal, d.symbol, d.source_symbol, d.exported, d.kind, " ..
-  "d.signature, d.text, i.file, d.line " ..
-  "FROM (SELECT path FROM plan WHERE path NOT IN " .. reused_modules .. " " ..
-  "UNION SELECT path FROM inputs WHERE " .. AnalysisSchema.declaration("kind") .. ") m " ..
-  "JOIN inputs i ON i.path = m.path " ..
-  "JOIN docs d ON d.source_hash = i.source_hash) ORDER BY module, ordinal"
 
 local insert_uses_reusing <const> =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, " ..
@@ -858,7 +841,7 @@ end
 --- stand where `reusing`.
 local function extraction(reusing: boolean): {string}
   if reusing then
-    return { insert_catalog_extracted, insert_docs_reusing, insert_uses_reusing,
+    return { insert_catalog_extracted, insert_docs, insert_uses_reusing,
       insert_typed_uses_reusing, carry_uses, insert_declared_requires, insert_examples }
   end
   return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_declared_requires, insert_examples }
