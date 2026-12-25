@@ -43,7 +43,9 @@ local PROGRAMS <const> = set("make convert compare test run start stop build use
 --- Commands that take any words.
 local TAKES <const> = set("echo printf export alias readonly local unset expr eval exec command builtin return exit trap cosmic desk git hint seq xargs env nohup sudo")
 --- Commands whose arguments are often plain words: one word of a sentence says little there.
-local NAMING <const> = set("grep egrep fgrep mkdir touch cp mv ln tr sed awk rmdir diff cmp")
+local NAMING <const> = set("grep egrep fgrep mkdir touch cp mv ln tr sed awk rmdir diff cmp read")
+--- What follows `git`, which is easily typed as `it`.
+local GIT <const> = set("add commit status push pull log diff clone checkout branch merge stash rebase fetch show")
 --- Programs of other machines, which a person may expect here.
 local ELSEWHERE <const> = set("npm npx yarn pnpm node deno bun pip pip3 python python3 ruby perl php java cargo rustc docker podman kubectl brew apt apt-get dnf yum pacman apk " ..
     "sudo systemctl service ssh scp rsync curl wget gcc clang cmake ninja nvim nano less emacs tmux screen htop zsh bash fish gh aws gcloud terraform psql mysql sqlite3 code")
@@ -114,9 +116,13 @@ function Whose.agents(line: string, place: Whose.Place): boolean
     if words[3] == "in" and (first == "for" or first == "case" or first == "select") then
       return false
     end
-    -- The shell would run what stands between the signs of a sentence that only speaks of it.
-    if joins > (if known then 1 else 0 end) and #words > 3 and bare:find("|", 1, true) == nil and bare:find("%s[=!%[%]]") == nil and NAMING[first] == nil and typed:find("[/=;&<>(]") == nil then
-      return true
+    -- The shell would run what stands between the signs of a sentence that only speaks of it: find out what `rm x` does.
+    if typed:lower() == first and NAMING[first] == nil then
+      local signs = if known then "[|;&<>$=\\]" else "[|=\\]" end
+      local quotes = bare:find("`", 1, true) ~= nil and (joins > 0 or not known)
+      if bare:find(signs) == nil and (quotes or joins > (if known then 1 else 0 end)) then
+        return true
+      end
     end
     -- A quote inside a word is an apostrophe. Any other opens a text.
     local prose = bare:gsub("(%a)'(%a)", "%1%2")
@@ -131,6 +137,7 @@ function Whose.agents(line: string, place: Whose.Place): boolean
   local asks = bare:sub(-1) == "?"
   if #words > 1 and (BEGINS[first] == true or JOINS[first] == true) then
     if MOVES[first] == true and files == #words - 1 then return false end
+    if first == "it" and GIT[words[2]] == true then return false end
     if slip(first, place.names, true) then
       return not option and (joins > 0 or asks or #words > 3)
     end

@@ -24,7 +24,7 @@ export class Talk extends Chat {
   spoke() { return this.terminal.out.lastChild === this.log && !!this.log.querySelector('.theirs'); }
   /** Takes `line`, which stands above what follows where no turn runs. */
   async takes(line, since = '') {
-    this.since = since;
+    this.since = [this.since, since].filter(Boolean).join('\n').slice(-3000);
     if (!this.works()) this.part('talk asked');
     const mine = this.coming = {};
     try { await this.say(line); } finally { if (this.coming === mine) this.coming = null; this.text.value = ''; }

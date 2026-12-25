@@ -49,6 +49,7 @@ export class Terminal {
       if (!text.includes('\n')) return;
       event.preventDefault();
       const lines = (this.input.value.slice(0, this.input.selectionStart) + text).replace(/\r/g, '').split('\n');
+      if (this.talk && this.holds && this.input === this.open) { this.input.value = `${lines.join(' ')}${this.input.value.slice(this.input.selectionEnd)}`; return this.hues.draw(); }
       if (this.input === this.open && this.open_to_words()) return void this.pastes(lines);
       this.input.value = lines.pop(); this.hues.draw();
       this.queue.push(...lines); this.next();
@@ -313,9 +314,10 @@ export class Terminal {
     this.aimed = {line: null, agent: false};
     // Ctrl-C came first, or the shell is another.
     if (this.breaks === breaks) {
-      // With no answer, or where the agent is being stopped and takes nothing, the line stays.
-      if (agent === null || (agent !== other && this.open_to_words() && talk.stopped)) this.input.value = line + (this.input.value ? ' ' + this.input.value : '');
-      else if (agent === other || !this.open_to_words()) this.queue.unshift(line);
+      const words = agent !== null && agent !== other;
+      // With no answer, or where the agent cannot take it now, the line stays: the shell never gets words that were meant for the agent.
+      if (agent === null || (words && (!this.open_to_words() || talk.stopped))) this.input.value = [line, ...this.later.splice(0).map(([one]) => one), this.input.value].join(' ').trim();
+      else if (!words) this.queue.unshift(line);
       else {
         const since = this.since();
         // What is said while it works stands in its part, above.
@@ -327,26 +329,31 @@ export class Terminal {
     }
     this.next();
     for (let more; !this.holds && (more = this.later.shift());) if (this.open_to_words()) this.sends(...more); else { this.queue.push(more[0]); this.next(); }
-    this.aim();
+    this.hues.draw(); this.aim();
   }
-  /** The end of what it showed since the agent's last part, with no key in it. */
+  /** The end of what it showed since the agent last heard of it, with no key in it. */
   since(most = 3000) {
     let text = '';
-    for (let node = this.out.lastChild; node && node !== this.talk.log && text.length < most; node = node.previousSibling) text = (node.classList?.contains('talk') ? Talk.words(node) : node.textContent) + text;
-    return bare(text).slice(-most).trim();
+    for (let node = this.out.lastChild; node && node !== this.talk.log && node !== this.told && text.length < 2 * most; node = node.previousSibling) text = (node.classList?.contains('talk') ? Talk.words(node) : node.textContent).slice(-2 * most) + text;
+    this.told = this.out.lastChild;
+    // A line that is cut may be the end of a key. A long word is no word, and slow to look for keys in.
+    if (text.length > most) text = text.slice(-most).replace(/^[^\n]*\n?/, '');
+    return bare(text.replace(/\S{200,}/g, '…')).replace(/((?:authorization|passw(?:or)?d|secret|token|api[-_ ]?key)["']?\s*[:=]).*/gi, '$1 …').replace(/\b(sshpass|redis-cli|mysql|psql)\b.*/g, '$1 …').trim();
   }
   /** The prompt with the star of the agent in place of the shell's sign. */
   signed() { return this.tail.replace(/\x1b\[[\d;]*m/g, '').replace(/[$%#>] ?$/, '') + '✦ '; }
   /** Takes lines that were pasted: words for the agent stand at the prompt as one, until they are entered. */
   async pastes(lines) {
     const all = lines.join(' ').replace(/\s+/g, ' ').trim(), {breaks} = this;
-    this.holds = true;
+    this.input.value = all; this.holds = this.pasting = true;
     let agent = null;
-    try { agent = await this.whose(lines.find(line => line.trim()) ?? ''); } finally { this.holds = false; }
+    try { agent = await this.whose(lines.find(line => line.trim()) ?? ''); } finally { this.holds = this.pasting = false; }
     this.aimed = {line: null, agent: false};
-    if (this.breaks !== breaks) return this.next();
-    if (agent === false) { this.input.value = lines.pop(); this.queue.push(...lines); this.aim(); } else { this.input.value = all; if (agent) this.aimed = {line: all, agent}; this.mark(); }
-    this.hues.draw(); this.next();
+    // What was typed meanwhile, or a Ctrl-C, leaves it as it is.
+    if (this.breaks === breaks && this.input.value === all) {
+      if (agent === false) { this.input.value = lines.pop(); this.queue.push(...lines); } else if (agent) this.aimed = {line: all, agent};
+    }
+    this.hues.draw(); this.next(); this.aim();
   }
   /** Enters the line that stands at the prompt; with `other`, for the one that it is not shown for. */
   send(other = false) {
@@ -365,7 +372,7 @@ export class Terminal {
     if (event.key !== 'Shift') this.go.hidden = true;
     const {input} = this, take = () => event.preventDefault();
     if (event.key === 'Enter' && !event.isComposing) {
-      take(); this.send(event.shiftKey);
+      take(); if (!this.pasting) this.send(event.shiftKey);
     } else if (event.ctrlKey && event.key === 'c' && getSelection().isCollapsed && input.selectionStart === input.selectionEnd) {
       take();
       this.breaks++; this.later = [];
