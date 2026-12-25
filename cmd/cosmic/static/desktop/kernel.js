@@ -1,7 +1,6 @@
 // The page's part of a program's system calls: it starts programs, joins their streams to the tailnet, to the browser's
 // own fetch or to one another, and keeps their files.
 import {quoted} from './agent.js';
-import {Runs} from './runs.js';
 import {windowed} from './windows.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 export const from64 = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), c => c.charCodeAt(0));
@@ -31,6 +30,8 @@ const joined = parts => {
   return all;
 };
 
+/** The file of the tab's own cosmic, for the programs. */
+export const COSMIC = '/cosmic.db';
 /** Where the version of a file that the person had is kept, once an agent changes it. */
 export const before = path => '.old/' + path;
 /** Whether the directory `at` is in a clone of cosmic, one of the `files`. */
@@ -41,6 +42,20 @@ function cosmics(at, files) {
     if (names.has(base + 'cmd/cosmic/main.tl') && names.has(base + 'bin/zig')) return true;
     if (!base) return false;
   }
+}
+
+/** What a program started. `asked` notes that it asked for a key itself, and `stop` ends it. */
+class Run {
+  /** `said(fd, bytes)` takes what it prints. */
+  constructor(said) { Object.assign(this, {said, program: null, early: [], over: false, asked: false, stop: () => {}}); }
+  /** Takes the program that does the work, where it is one: it has the input from here on. */
+  begun(program) {
+    this.program = program; this.stop = () => program.kill();
+    if (this.over) return program.kill();
+    for (const bytes of this.early.splice(0)) program.input(bytes);
+  }
+  input(bytes) { if (this.program) this.program.input(bytes); else this.early.push(bytes); }
+  end() { this.over = true; this.stop(); }
 }
 
 export class Kernel {
@@ -146,15 +161,16 @@ export class Kernel {
 
   /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints.
    *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
+   *  `exec(asked, run)` runs what a terminal's shell starts, and gives its status. `policies` are the texts of those that hold the program.
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
    *  `typed`: the shell of a terminal starts it, for the person.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false}) {
+  start(words, {out, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false;
-    const missed = [], git = typed && !agent && !inside && words[0] === 'git';
+    const missed = [], runs = new Map(), git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: (message, moved) => { if (live) worker.postMessage(message, moved); else waiting.push([message, moved]); },
@@ -166,17 +182,16 @@ export class Kernel {
         over = true; this.live.delete(program);
         worker.terminate(); this.command.stop(worker);
         for (const close of closers.values()) close();
-        children.stop();
+        for (const run of runs.values()) run.end();
         finish(status);
       },
     };
     // What it starts by itself, as an agent does its worker: held as it is.
-    const {COSMIC_WINDOW: _, ...theirs} = own;
-    const children = new Runs(({argv: [, ...list]}, run) => {
-      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: theirs, out: (bytes, fd) => run.said(fd === 2 ? 'err' : 'out', {bytes})});
+    exec ??= ({args: [, ...list], env: {TERM_PROGRAM, COSMIC_WINDOW, ...env}, terminal: [types, shows], policies}, run) => {
+      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, policies, out: (bytes, fd) => run.said(fd, bytes)});
       run.begun(child);
       return child.done;
-    });
+    };
     this.live.add(program);
     const say = text => out(encoder.encode(text), 2);
     const writers = new Map();
@@ -187,12 +202,20 @@ export class Kernel {
       if (data.put) return void this.save(data.put, data.gone, say, program);
       // A program whose file was refused did not do what it says it did.
       if ('exit' in data) return void this.saving.then(() => { program.took = data.read; program.kill(data.exit || (program.lost.size ? 5 : 0)); });
+      if (data.start) {
+        const from = data.start, tell = message => { if (!over) worker.postMessage({from, ...message}); }, run = new Run((fd, bytes) => tell({fd, bytes}));
+        runs.set(from, run);
+        // How much it read of its input, which one that was stopped does not say. Nor does one that asked for a key, as what was
+        // typed before the question goes to nothing else.
+        return void exec(data, run).then(status => { runs.delete(from); tell({over: status, read: run.program ? run.program.took : run.asked ? undefined : 0}); });
+      }
+      if (data.to) { const run = runs.get(data.to); return data.kill ? void run?.end() : void run?.input(data.input); }
       if (data.write) return void writers.get(data.write)?.(data.bytes);
       if (data.close) { closers.get(data.close)?.(); closers.delete(data.close); writers.delete(data.close); return; }
       const id = data.open, to = message => { if (!over) worker.postMessage({stream: id, ...message}); };
       const fail = why => to({why}), url = String(data.url), [kind] = url.split(':', 1), rest = url.slice(kind.length + 1);
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
-      if (serve?.(kind, rest, to, on) || children.serve(kind, rest, to, on)) return;
+      if (serve?.(kind, rest, to, on)) return;
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if ((kind === 'window' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
@@ -223,7 +246,7 @@ export class Kernel {
       }
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name];
-      await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, windows: this.windows});
+      await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, policies, windows: this.windows});
       if (over) return this.command.stop(worker);
       live = true;
       for (const changes of missed) worker.postMessage({changes});

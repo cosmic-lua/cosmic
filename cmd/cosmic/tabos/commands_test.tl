@@ -40,7 +40,7 @@ local function test_a_key_is_asked_for_and_kept()
   assert(first ~= nil and first.seal == true and first.question == "OpenAI key (sk-…): ")
   local right = { anthropic = "sk-ant-0123456789", openai = "sk-0123456789", openrouter = "sk-or-v1-0123456789", github = "github_pat_0123456789abcdefghij" }
   for id, key in pairs(right) do
-    assert(run(kept, { "key", id }, key):find("^Kept in this tab; `cosmic lock` encrypts it%.") ~= nil, id)
+    assert(run(kept, { "key", id }, key):find("^Kept in this tab; `cosmic lock` has your passkey open it%.") ~= nil, id)
     assert(kept["secret." .. id] == key)
   end
   kept["locked"] = "yes"
