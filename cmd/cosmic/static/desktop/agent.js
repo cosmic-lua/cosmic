@@ -240,7 +240,8 @@ export class Agent {
   async read({window}) {
     const w = this.window(window), name = w.name ?? w.heading();
     const got = await w.says();
-    this.desk.did(this, `read “${name}”`);
+    // A program of the desktop's own, as the search, reads for the person.
+    if (!this.own) this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
   /** The source of an app. */
