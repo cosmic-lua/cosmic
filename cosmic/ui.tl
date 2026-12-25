@@ -14,7 +14,7 @@
 ---     })
 ---
 --- As the file `apps/counter.tl` of the desktop it is the app `counter`: `open counter` starts it, and a change to the file
---- starts it anew. It runs as long as its window is open, so what it knows is in its variables, and what is to last is in
+--- starts it anew: beside the one that runs, whose window it takes with its first view, or not at all where it does not work. It runs as long as its window is open, so what it knows is in its variables, and what is to last is in
 --- files.
 ---
 --- `draw` is called at the start and after each thing that happened: a button that was pressed, a text that was typed
@@ -117,7 +117,7 @@ local record Ui
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`, a tree of parts
   --- with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it heard, and `every`
-  --- is there where the app has a `tick`.
+  --- is there where the app has a `tick`. `open` has what [`Ui.open`] and [`Ui.edit`] were called with since the view before.
   record Window
     --- whose window it is
     app: App
@@ -213,13 +213,13 @@ function Ui.card(title: string, parts: {Ui.Node}): Ui.Node
   return { kind = "card", kids = kids }
 end
 
---- A table with the names `heads` over its columns, a part for each place of each row.
+--- A table with the names `heads` over its columns, or with none over them where that is empty, a part for each place of each row.
 function Ui.table(heads: {string}, rows: {{Ui.Node}}): Ui.Node
   local names: mut {Ui.Node} = {}
   for i, name in ipairs(heads) do
     names[i] = { kind = "head", text = name }
   end
-  local lines: mut {Ui.Node} = { { kind = "line", kids = names } }
+  local lines: mut {Ui.Node} = if #names > 0 then { { kind = "line", kids = names } } else {} end
   for _, row in ipairs(rows) do
     local cells: mut {Ui.Node} = {}
     for i, part in ipairs(row) do
@@ -263,12 +263,33 @@ local record Drawn
   id?: integer
 end
 
+--- What is to open: see [`Ui.open`].
+local record Opened
+  what: string
+  edit?: boolean
+end
+
 local record View
   view: integer
   count: integer
   title: string
   every?: integer
+  open?: {Opened}
   root: Drawn
+end
+
+--- What is to open with the next view.
+local opened: mut {Opened} = {}
+
+--- Opens `what` on the desktop, as the word `open` of its shell does: a file, an app, one of its windows such as "guide", or
+--- a site, http://name/path. For what a button or Enter does: the desktop opens nothing without a press of the person's.
+function Ui.open(what: string)
+  opened[#opened + 1] = { what = what }
+end
+
+--- Opens the file `path` in the desktop's editor, as [`Ui.open`] opens one to be read.
+function Ui.edit(path: string)
+  opened[#opened + 1] = { what = path, edit = true }
 end
 
 --- What an app hears.
@@ -359,8 +380,10 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     count = window.count,
     title = String.as_utf8(app.title),
     every = if tick ~= nil then math.max(1, app.every or 60) else nil end,
+    open = if #opened > 0 then opened else nil end,
     root = root,
   }
+  opened = {}
   return Json.encode_any(now)
 end
 

@@ -36,6 +36,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   wall, and works in every browser. The program has an agent's rights, whoever wrote it: it sees no hidden file, and the person is asked for each
   host. So a module that it requires asks for nothing, whoever wrote that. It starts with no question where the person wrote the file, or an agent opened it as its own; else it is asked for each time. A lock or `cosmic download` starts it again.
   [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
+- The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
+  place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
+  program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
+  was, which says why. [`tests/files.cjs`] tests this. To make another window such an app, write it in `apps/`, link it in the page's `apps/`, and
+  name it in `OWN` of [`app.js`].
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
@@ -88,6 +93,8 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/wireguard.cjs`] tests it.
 
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
+[`app.js`]: ../cmd/cosmic/static/desktop/app.js
+[`apps/files.tl`]: apps/files.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
@@ -107,6 +114,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`tests/apps.cjs`]: tests/apps.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
+[`tests/files.cjs`]: tests/files.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js

@@ -13,7 +13,7 @@ import {COSMIC, Unloaded, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
-import {editor} from './highlight.js';
+import {colored, editor} from './highlight.js';
 import {question, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 
@@ -23,8 +23,14 @@ if (top !== self) { document.body.textContent = 'This page does not run in a fra
 const TAILSCALE = 'https://controlplane.tailscale.com';
 // Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
-/** What the page's address names, such as `your-database`: see cmd/cosmic/tabos/story.tl. */
-const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
+/** What the page's address names, such as `database`: see cmd/cosmic/tabos/story.tl. */
+const NAME = spoken(location.pathname);
+/** The name in the path `at`: `database` in /your/database and in the older /your-database, none in the plain address, null where nothing is. */
+function spoken(at) {
+  const found = /^\/(?:index|your(?:[-/](.*?)\/?)?)?$/.exec(at.replace(/\.html$/, ''));
+  return found && (found[1] ?? '').toLowerCase();
+}
+if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history.state, '', `/your/${NAME}${location.search}${location.hash}`);
 /** The first store, and any later one: see `stores`. */
 const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
 /** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
@@ -107,7 +113,7 @@ const on = {
   // Many files that change at once are looked at once.
   files() {
     looking ??= setTimeout(() => {
-      looking = null; refresh('files');
+      looking = null;
       for (const w of windows.values()) if (w.fresh && !w.unsaved) w.fresh().catch(error => note(error.message));
       painted().catch(error => note(error.message));
     }, 150);
@@ -861,15 +867,15 @@ function machines() {
   w.draw();
   const timer = setInterval(w.draw, 5000); w.gone = () => clearInterval(timer);
 }
-function files() {
-  const w = show('files', 'Files', 420, 300);
-  w.draw = async () => {
-    const files = await tab.files();
-    table(w.body, files.map(f => [f.path, `${f.size.toLocaleString()} bytes`, false,
-      ...(/^text|json|javascript/.test(f.type) ? [['Edit', () => edit(f.path, undefined, true)]] : []),
-      ['View', () => view(f.path)]]), 'No files yet. The Guide has programs that make some, or type: echo Hello > hello.txt');
-  };
-  w.draw();
+/** The windows of the desktop's own that are apps (apps/ beside this file), each with its title and size. The person's file of the same name,
+ *  apps/NAME.tl, takes its place. */
+const OWN = {files: ['Files', 420, 300]}, own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
+const own_text = file => fetch(new URL(file, import.meta.url)).then(got => { if (!got.ok) throw new Error(`${file} did not load: ${got.status}`); return got.text(); });
+function files() { return own('files'); }
+function own(name) {
+  const there = windows.get(name), [title, wide, tall] = OWN[name];
+  if (there) { front(there); return there; }
+  return teal(Object.assign(show(name, title, wide, tall), {file: `apps/${name}.tl`, name: title}));
 }
 /** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
  *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
@@ -889,7 +895,11 @@ async function view(path, agent) {
   if (/html/.test(kind) || !text) return browse('tab:/' + encodeURIComponent(path), undefined, {agent});
   const w = shown(show('text ' + path, path, 640, 520), agent);
   w.says = async () => ({text: decoder.decode(bytes)});
-  if (!/\.md$/i.test(path)) { w.body.replaceChildren(el('pre', decoder.decode(bytes), {className: 'text', tabIndex: 0})); return w; }
+  if (!/\.md$/i.test(path)) {
+    const text = el('pre', null, {className: 'text', tabIndex: 0});
+    colored(text, decoder.decode(bytes), said => tab.colors(said, path)).catch(error => note(error.message)); w.body.replaceChildren(text);
+    return w;
+  }
   const page = el('div', null, {className: 'page'});
   page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
   linked(page, to => {
@@ -908,7 +918,8 @@ async function edit(path, draft, typing = false) {
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
   if (is_new && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
   if (w.unsaved) return;
-  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array();
+  // Where the person has none, one of the desktop's own is there to begin with.
+  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : own_name(path) ? encoder.encode(await own_text(path)) : new Uint8Array();
   const {node, text, draw, reveal} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
@@ -950,7 +961,7 @@ function shellWindow(another = false, was, agent = null) {
     w.node.querySelector('.close').remove(); w.main = true; w.node.classList.add('first');
   }
   if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(scene.motd, 'hello');
-  w.gone = () => { if (w.chat) { document.body.append(asker.node); w.chat.shut(); } shell.stop(); };
+  w.gone = () => { if (w.chat) { asker.over(); w.chat.shut(); } shell.stop(); };
   if (!agent) worded(w, terminals);
   shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(scene.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
   // What the person types goes on where it went.
@@ -1133,7 +1144,7 @@ function chat(number = 1, name, model, starter) {
   if (model) w.chat.model = model;
   const fresh = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { w.title(titled); w.chat.fresh(); }});
   w.node.querySelector('.close').before(fresh);
-  w.gone = () => { document.body.append(asker.node); w.chat.shut(); if (number > 1 && w.chat.id) note(`“${titled}” is kept: open chat ${number}`); };
+  w.gone = () => { asker.over(); w.chat.shut(); if (number > 1 && w.chat.id) note(`“${titled}” is kept: open chat ${number}`); };
   // What an agent says to one that it starts comes right after this.
   const opens = () => { w.chat.open().catch(error => note(error.message)); };
   if (starter) { w.chat.id = 0; opens(); }
@@ -1146,6 +1157,7 @@ const app_file = (name, kind = 'html') => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `ap
 function as_app(w) { w.app = true; w.node.classList.remove('agents'); w.node.classList.add('apps'); return w; }
 /** Opens the app that is the file `file`, or brings it to the front. */
 async function opened(file) {
+  const its = own_name(file); if (its) return own(its);
   const there = [...windows.values()].find(w => w.file === file);
   if (there) { front(there); return there; }
   const bytes = await kernel.bytes(file);
@@ -1153,17 +1165,28 @@ async function opened(file) {
   // Another may have opened it meanwhile.
   if ([...windows.values()].some(w => w.file === file)) return opened(file);
   const html = decoder.decode(bytes), leaf = file.replace(/^apps\/|\.\w+$/g, ''), name = leaf[0].toUpperCase() + leaf.slice(1).replaceAll('-', ' ');
-  if (file.endsWith('.tl')) return teal(file, name, html);
+  if (file.endsWith('.tl')) return teal(as_app(Object.assign(show('app ' + file, name, 460, 520), {file, name})));
   return as_app(Object.assign(browse('', undefined, {title: /<title>([^<]{1,60})<\/title>/i.exec(html)?.[1].trim() || name, html}), {file, html}));
 }
-/** The app that is the program `file`: see views.js. */
-function teal(file, name, text) {
-  const w = as_app(Object.assign(show('app ' + file, name, 460, 520), {file, name, html: text}));
+/** Has the window `w` be the app that is its file: see views.js. */
+function teal(w) {
+  const {file} = w;
   runs_app(w, kernel, {note,
+    text: async () => { await changing; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
+    opens: (hand, {what, edit: typing}) => opens(hand, String(what), typing === true),
     hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null}),
     // A program of the person's would have more rights than it has here, so it is asked for only where the file may be another's.
-    may: async signal => { await changing; await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
+    may: async signal => { await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
   return w;
+}
+/** Opens `what` for an app, as the person pressed something there: a file, a window, or a site, which `hand` asks for. */
+async function opens(hand, what, typing) {
+  const path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
+  if (kept_from_agents(path)) throw new Error('an app opens no file whose name begins with a dot');
+  if (typing) return edit(path, undefined, true);
+  if (Object.hasOwn(apps, what)) return void open(what);
+  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path, 'html'), app_file(path, 'tl')].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return void await view(file); }
+  await hand.act('open', {what});
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
 function linked(page, go) {
@@ -1196,6 +1219,7 @@ async function shown_file(path) {
 async function changed(path) {
   for (const w of [...windows.values()]) {
     if (w.file === path) {
+      if (w.rest) { w.draws(); continue; }
       const bytes = await kernel.bytes(path), html = bytes && decoder.decode(bytes);
       if (bytes && html !== w.html) { w.html = html; w.draws(w.name, html); }
     } else if ((w.key === 'text ' + path || w.key === 'picture ' + path) && w.node.isConnected) {
@@ -1626,6 +1650,8 @@ const lingered = new Promise(done => {
   for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { if (!heaven.opened()) hurry = true; done(); }, {once: true, capture: true});
 });
 async function land() {
+  // The site answers an address that it has no page for with this one.
+  if (NAME === null) return splash('Nothing is here', 'No page has this address.', 'To the desktop', () => location.assign('/'));
   // Loaded again, since the other tab may have moved the store to a newer version; but a link's key, which is held in
   // this page alone, would be lost.
   if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
