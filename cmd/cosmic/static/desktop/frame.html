@@ -143,8 +143,10 @@
         page.body.append(pre);
       }
     }
-    const html = ('<!doctype html>' + page.documentElement.outerHTML).replace(/shadowrootmode/gi, 'data-gone');
+    let html = ('<!doctype html>' + page.documentElement.outerHTML).replace(/shadowrootmode/gi, 'data-gone');
+    if (tools) { html = plain(html); document.head.append(Object.assign(document.createElement('meta'), {httpEquiv: 'Content-Security-Policy', content: "script-src-elem blob:; script-src-attr 'unsafe-inline'; script-src 'unsafe-eval' blob:"})); }
     document.open();
+    if (tools) fenced();
     if (tools) hears();
     alone();
     if (site) { move(url); listen(cookies ?? ''); }
@@ -168,10 +170,99 @@
     addEventListener('keydown', event => { if (event.isTrusted && !event.repeat && here) hand(1); }, true);
   }
 
+  /** What a page of an agent's gets none of. A `link` opens connections that no policy stops, to a host whose name may hold what the page
+   *  read. A frame, or another document in this one's place, has functions of its own, which `fenced` did not change. */
+  const BARRED = ['link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'fencedframe', 'portal', 'noscript'], barred = BARRED.join();
+  /** `html` with none of those, as text that a browser reads as it was looked at here. An inline script becomes a blob, as the policy
+   *  of such a page lets no other run: else a `javascript:` address would put a new document here. */
+  function plain(html) {
+    const clear = root => {
+      for (const one of root.querySelectorAll(barred + ', script[type=speculationrules i], script[type=importmap i], plaintext, xmp, noembed, noframes')) one.remove();
+      for (const one of root.querySelectorAll('script:not([src])')) if (one.namespaceURI === 'http://www.w3.org/1999/xhtml' && one.textContent.trim()) { one.setAttribute('src', blob({bytes: one.textContent, type: 'text/javascript'})); one.textContent = ''; }
+      for (const one of root.querySelectorAll('template')) clear(one.content);
+    };
+    for (let i = 0; i < 9; i++) {
+      const page = new DOMParser().parseFromString(html, 'text/html');
+      clear(page);
+      const now = '<!doctype html>' + page.documentElement.outerHTML;
+      if (now === html) return html;
+      html = now;
+    }
+    throw new Error('its text reads in another way each time');
+  }
+  /** Takes from the scripts of an agent's page, which come later, each way to make one of the `BARRED`. What is called here is held here,
+   *  as those scripts may change all else. */
+  function fenced() {
+    const {apply} = Reflect, {defineProperty, getOwnPropertyDescriptor} = Object, {toLowerCase, lastIndexOf, slice} = String.prototype, HTML = 'http://www.w3.org/1999/xhtml';
+    const got = (kind, name) => { const {get} = getOwnPropertyDescriptor(kind.prototype, name); return of => apply(get, of, []); };
+    const name_of = got(Element, 'localName'), space_of = got(Element, 'namespaceURI'), parent_of = got(Node, 'parentNode'), first = got(Node, 'firstChild'), next = got(Node, 'nextSibling'), type_of = got(Node, 'nodeType'), content = got(HTMLTemplateElement, 'content'), host = got(ShadowRoot, 'host');
+    const {createElement, createElementNS, createDocumentFragment, execCommand, querySelectorAll: in_document} = Document.prototype, {querySelectorAll: in_element} = Element.prototype, {querySelectorAll: in_fragment} = DocumentFragment.prototype;
+    const {appendChild, insertBefore, replaceChild, removeChild} = Node.prototype, inert = document.implementation.createHTMLDocument('');
+    const {set: put_inner} = getOwnPropertyDescriptor(Element.prototype, 'innerHTML'), length = got(NodeList, 'length'), {item} = NodeList.prototype;
+    const is = {__proto__: null}; for (const name of BARRED) is[name] = true;
+    /** `name` as text, once, and whether an element of that name is barred. */
+    const bad = name => { const low = apply(toLowerCase, name, []); return is[apply(slice, low, [apply(lastIndexOf, low, [':']) + 1])] === true; };
+    const port_say = port.postMessage.bind(port);
+    let tells = 0;
+    const told = () => { if (tells++ < 3) port_say({problem: 'a page here has no link, meta, base or frame element, as those reach the network'}); };
+    const sweep = root => {
+      const type = type_of(root), all = type === 9 ? in_document : type === 11 ? in_fragment : in_element, found = apply(all, root, [barred + ',template']);
+      for (let i = 0, end = length(found); i < end; i++) {
+        const one = apply(item, found, [i]), parent = parent_of(one);
+        if (is[name_of(one)]) { if (parent) apply(removeChild, parent, [one]); told(); } else if (space_of(one) === HTML) sweep(content(one));
+      }
+      return root;
+    };
+    /** What `html` says inside of `at`, with none of those. */
+    const read = (html, at) => {
+      const type = at ? type_of(at) : 0, of = type === 11 ? null : type === 1 ? at : null;
+      const into = of && space_of(of) ? apply(createElementNS, inert, [space_of(of), name_of(of)]) : apply(createElement, inert, ['body']);
+      apply(put_inner, into, [html]);
+      const from = space_of(into) === HTML && name_of(into) === 'template' ? content(into) : into, all = apply(createDocumentFragment, inert, []);
+      for (let one; (one = first(from));) apply(appendChild, all, [one]);
+      return sweep(all);
+    };
+    const does = (on, name, value) => { if (name in on) defineProperty(on, name, {value, writable: true, configurable: true, enumerable: true}); };
+    const sets = (on, name, set) => { const was = getOwnPropertyDescriptor(on, name); if (was) defineProperty(on, name, {...was, set}); };
+    does(Document.prototype, 'createElement', function (name, more) { name = `${name}`; if (bad(name)) { told(); name = 'x-gone'; } return apply(createElement, this, more === undefined ? [name] : [name, more]); });
+    does(Document.prototype, 'createElementNS', function (space, name, more) { name = `${name}`; if (bad(name)) { told(); name = 'x-gone'; } return apply(createElementNS, this, more === undefined ? [space, name] : [space, name, more]); });
+    does(Document.prototype, 'execCommand', function (what, ui, value) { what = `${what}`; return apply(toLowerCase, what, []) === 'inserthtml' ? false : apply(execCommand, this, [what, ui, value]); });
+    const {createDocument} = DOMImplementation.prototype;
+    does(DOMImplementation.prototype, 'createDocument', function (space, name, kind = null) { name = name == null ? '' : `${name}`; if (bad(name)) { told(); name = 'x-gone'; } return apply(createDocument, this, [space, name, kind]); });
+    const {parseFromString} = DOMParser.prototype, {createContextualFragment} = Range.prototype;
+    does(DOMParser.prototype, 'parseFromString', function (text, type) { return sweep(apply(parseFromString, this, [text, type])); });
+    does(Range.prototype, 'createContextualFragment', function (text) { return sweep(apply(createContextualFragment, this, [text])); });
+    const fill = (into, all) => { for (let one; (one = first(into));) apply(removeChild, into, [one]); apply(appendChild, into, [all]); };
+    sets(Element.prototype, 'innerHTML', function (html) { const all = read(html === null ? '' : `${html}`, this); fill(space_of(this) === HTML && name_of(this) === 'template' ? content(this) : this, all); });
+    sets(ShadowRoot.prototype, 'innerHTML', function (html) { fill(this, read(html === null ? '' : `${html}`, host(this))); });
+    sets(Element.prototype, 'outerHTML', function (html) { const parent = parent_of(this); if (parent && type_of(parent) !== 9) apply(replaceChild, parent, [read(html === null ? '' : `${html}`, parent), this]); });
+    does(Element.prototype, 'insertAdjacentHTML', function (where, html) {
+      where = apply(toLowerCase, `${where}`, []); html = `${html}`;
+      const inside = where === 'afterbegin' || where === 'beforeend', into = inside ? this : parent_of(this);
+      if (!inside && where !== 'beforebegin' && where !== 'afterend') throw new DOMException('no such place: ' + where, 'SyntaxError');
+      if (!into || type_of(into) === 9) throw new DOMException('it has no parent', 'NoModificationAllowedError');
+      apply(insertBefore, into, [read(html, into), where === 'beforebegin' ? this : where === 'afterbegin' ? first(this) : where === 'afterend' ? next(this) : null]);
+    });
+    const {define} = CustomElementRegistry.prototype;
+    does(CustomElementRegistry.prototype, 'define', function (name, kind, more) { const of = more?.extends; if (of !== undefined && bad(`${of}`)) throw new DOMException('not in a page here', 'NotSupportedError'); return apply(define, this, of === undefined ? [name, kind] : [name, kind, {extends: `${of}`}]); });
+    // The outer page's policy lets this one go nowhere, but a browser may connect before it asks that.
+    self.navigation?.addEventListener('navigate', event => { if (!event.hashChange && !event.destination.sameDocument && event.cancelable) { event.preventDefault(); port_say({problem: 'a page here goes to no other address'}); } });
+    const isDocument = value => { try { return type_of(value) === 9; } catch { return false; } }, answer = got(XMLHttpRequest, 'response');
+    defineProperty(XMLHttpRequest.prototype, 'response', {configurable: true, enumerable: true, get() { const value = answer(this); return isDocument(value) ? sweep(value) : value; }});
+    delete XMLHttpRequest.prototype.responseXML;
+    for (const name of ['XSLTProcessor', 'documentPictureInPicture']) delete self[name];
+    // Newer ways to read HTML, also those to come.
+    const KEPT = /^(innerHTML|outerHTML|insertAdjacentHTML|getHTML|createHTMLDocument)$/;
+    for (const name of Object.getOwnPropertyNames(self)) {
+      let kind; try { kind = self[name]; } catch { continue; }
+      if (typeof kind === 'function') for (const on of [kind, kind.prototype]) if (on) for (const one of Object.getOwnPropertyNames(on)) if (/html/i.test(one) && !KEPT.test(one)) delete on[one];
+    }
+  }
+
   // A policy stops no WebRTC in most browsers, and a frame within this one would have it again, by `srcdoc`, which no
   // policy stops either. So a frame is taken out as soon as it is put in, before it loads, also in a shadow tree, and
-  // what makes a shadow tree this cannot see is gone. The page's own scripts run beside this, so it hinders, and is no
-  // wall: what keeps the keys is the frame's origin, which is no one's.
+  // what makes a shadow tree this cannot see is gone. The scripts of a site run beside this, so it hinders them, and is no
+  // wall: what keeps the keys is the frame's origin, which is no one's. For a page of an agent's, `fenced` is the wall.
   const write = Document.prototype.write;
   function alone() {
     for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete self[name];
