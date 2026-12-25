@@ -14,6 +14,8 @@ fs.mkdirSync(work + '/hub', {recursive: true});
 const git = (...words) => execFileSync('git', ['-C', work + '/hub', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...words], {stdio: 'ignore'});
 git('init', '-q', '-b', 'main');
 fs.writeFileSync(work + '/hub/README.md', '# repo\n'); fs.writeFileSync(work + '/hub/hi.tl', 'print("hi")\n'); fs.writeFileSync(work + '/hub/run.sh', '#!/bin/sh\necho run\n', {mode: 0o755});
+// The page keeps no link: git keeps it as a file that holds where it leads, and does not call it changed.
+fs.symlinkSync('hi.tl', work + '/hub/link.tl');
 git('add', '-A'); git('commit', '-qm', 'first');
 fs.writeFileSync(work + '/hub/a.txt', 'a\n'); git('add', '-A'); git('commit', '-qm', 'second');
 
