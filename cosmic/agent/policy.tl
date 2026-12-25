@@ -107,12 +107,9 @@
 --- your next git command there runs outside the sandbox, with your
 --- rights. Look at .git/hooks and .git/config after a run you do not
 --- trust, or run with --sandbox read. In a git worktree, whose .git is a
---- file ("gitdir: path"), the gitdir it names and the common git dir that
---- gitdir's commondir names are granted as the working directory is, but
---- only as git links them: the gitdir is <common>/worktrees/<name>, and
---- its gitdir file names this .git back; anything else grants nothing.
---- Host.git_push, which the agent's own process serves, refuses a
---- repository that leads elsewhere ([`Policy.foreign`]).
+--- file ("gitdir: path"), or a submodule, the git directories it names are
+--- granted as the working directory is, where they are named as git names
+--- them (.git, .bare, .git/modules/) and name the worktree back.
 ---
 --- The program that runs the agent is read and run: where the working
 --- directory holds it (./bin/cosmic), what holds it there (./bin) is
@@ -276,12 +273,6 @@ local function is_dir(path: string): boolean
   return status ~= nil and status.is_dir
 end
 
---- The first line of `text`, its surrounding space trimmed.
-local function first_line(text: string): string
-  local line = text:match("^[^\r\n]*") or ""
-  return line:match("^%s*(.-)%s*$") or ""
-end
-
 --- `path`, absolute and through its links, as far as it is there: the longest leading part that is there, resolved,
 --- and the rest after it as written (with no "." or "..").
 local function reached(path: string): string
@@ -351,64 +342,28 @@ function Policy.held_why(root: string, path: string, why: Failure, held?: {strin
   return nil
 end
 
---- The real name of the git directory `named` in the file `file`: a
---- relative name is relative to the directory holding the file. Nil
---- where it is not a directory that is there and holds a HEAD, as git
---- asks of one, so a stray name ("/", a home) is not granted.
-local function directory_in(file: string, named: string): string?
-  if named == "" or named:find("\0", 1, true) ~= nil then return nil end
-  local path = if named:sub(1, 1) == "/" then named else Fs.dirname(file) .. "/" .. named end
-  local real, _ = Fs.absolute(path)
-  if real == nil then return nil end
-  if not is_dir(real) then return nil end
-  local head, _ = Fs.status(real .. "/HEAD")
-  if head == nil or not head.exists then return nil end
-  return real
-end
-
 --- `path` as a name from `root`: itself where it is absolute.
 local function whole_from(root: string, path: string): string
   return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
 end
 
---- Where the git worktree checked out at `root` keeps its repository:
---- the gitdir its .git file names and the common git dir that gitdir's
---- commondir names, each as its real name. Both are trusted only as git
---- links them, since the sandbox can write `root/.git` and the gitdir:
---- the gitdir is <common>/worktrees/<name>, and its own gitdir file
---- names `root/.git` back; or it has no commondir, and its core.worktree
---- names `root`, as a submodule's does. Empty otherwise, and where .git
---- is a directory (a plain checkout's, in `root` already).
+--- Whether the directory `dir` is named as one that git keeps a repository in: `.git`, `project.git` or `.bare`, or a
+--- submodule's in `.git/modules`. A command that could write some other directory for one run cannot make it look like
+--- the repository of the working directory, and so have it granted to every later run.
+local function named_as_git(dir: string): boolean
+  local name = Fs.basename(dir):lower()
+  return name:sub(-4) == ".git" or name == ".bare" or dir:find("/.git/modules/", 1, true) ~= nil
+end
+
+--- Where the git worktree checked out at `root` keeps its repository, where that is outside `root`: its own git directory
+--- and the one it shares with the other worktrees, by their real names. Both are granted only where they name `root`
+--- back ([`Git.Repo.names_worktree`]), since a command can write `root/.git`, and are named as git names them.
 local function worktree_dirs(root: string): {string}
-  local none: {string} = {}
-  local dotgit = root .. "/.git"
-  if is_dir(dotgit) then return none end
-  local text, _ = Fs.read(dotgit)
-  if text == nil then return none end
-  local named = first_line(text):match("^gitdir:%s*(.-)$")
-  if named == nil then return none end
-  local gitdir = directory_in(dotgit, named)
-  if gitdir == nil then return none end
-  local common_text, _ = Fs.read(gitdir .. "/commondir")
-  if common_text == nil then
-    local config, _ = Git.config_paths({ gitdir .. "/config", gitdir .. "/config.worktree" })
-    local top, _ = sys.realpath(root)
-    for _, tree in ipairs(if config ~= nil then config.worktrees else none end) do
-      local named_back, _ = sys.realpath(whole_from(gitdir, tree))
-      if top ~= nil and named_back == top then return { gitdir, gitdir } end
-    end
-    return none
+  local repo, _ = Git.open(root, { plain = true })
+  if repo == nil or repo.worktree ~= root or not repo:names_worktree() or not named_as_git(repo.commondir) then
+    return {}
   end
-  local common = directory_in(gitdir .. "/commondir", first_line(common_text))
-  if common == nil or Fs.dirname(gitdir) ~= common .. "/worktrees" then return none end
-  local back_text, _ = Fs.read(gitdir .. "/gitdir")
-  if back_text == nil then return none end
-  local back = first_line(back_text)
-  if back == "" then return none end
-  local back_real, _ = Fs.absolute(if back:sub(1, 1) == "/" then back else gitdir .. "/" .. back end)
-  local here, _ = Fs.absolute(dotgit)
-  if back_real == nil or back_real ~= here then return none end
-  return { gitdir, common }
+  return { repo.gitdir, repo.commondir }
 end
 
 --- [`OPEN_FILES`], or this process's own soft limit where that is lower: one the system has taken, where macOS may
@@ -459,73 +414,6 @@ local function real_path(path: string): string
     out[#out + 1] = real or entry
   end
   return table.concat(out, ":")
-end
-
---- What in the git directory `dir` may lead elsewhere, or nil: a link (a name in it but `hooks`, one in its `objects`, any
---- beneath its `refs` and `logs`), a directory of those that cannot be listed, or another repository's objects.
-local function leads_out(dir: string): string?
-  local stack: mut {string} = { "" }
-  while #stack > 0 do
-    local at = assert(table.remove(stack))
-    local entries, why, errno = sys.readdir(dir .. at)
-    if entries == nil and errno ~= sys.ENOENT then
-      return dir .. at .. " cannot be listed (" .. tostring(why) .. "): make it readable"
-    end
-    for name, kind in pairs(entries or {}) do
-      local path = at .. "/" .. name
-      if kind == "link" and path ~= "/hooks" then
-        return dir .. path .. " is a symbolic link, which may lead to another repository: put what it leads to in its place"
-      end
-      if kind == "dir" and (path == "/objects" or path == "/refs" or path == "/logs" or at:find("^/refs") ~= nil or
-          at:find("^/logs") ~= nil) then
-        stack[#stack + 1] = path
-      end
-    end
-  end
-  if is_file(dir .. "/objects/info/alternates") then
-    return dir .. "/objects/info/alternates names another repository's objects: run git repack -a -d there, then remove it"
-  end
-  return nil
-end
-
---- Why the agent's own process does not push from `repo`, and how a person mends it; nil where it does. A command may
---- change the repository, and this process sees more than a command does, so it reads no other through it. It takes one git
---- set up for its worktree: the worktree's `.git` directory, or one outside the worktree that names it back, a linked
---- worktree's by its gitdir file ([`worktree_dirs`]), any other's (a submodule's) by core.worktree. Nor may it hold
---- what leads elsewhere ([`leads_out`]). It judges the directories `repo` uses, not what `.git` reads as here.
-function Policy.foreign(repo: Git.Repo): string?
-  local root, dotgit = repo.worktree, repo.worktree .. "/.git"
-  local st, _ = sys.lstat(dotgit)
-  if st ~= nil and st.kind == "link" then
-    return dotgit .. " is a symbolic link: replace it with a .git file that holds \"gitdir: \" and the path it leads to"
-  end
-  local here, _ = sys.realpath(root)
-  local gitdir, _ = sys.realpath(repo.gitdir)
-  local common, _ = sys.realpath(repo.commondir)
-  -- [`Git.open`] gives both by their real names: another now means that one was changed since.
-  if here == nil or gitdir == nil or common == nil or gitdir ~= repo.gitdir or common ~= repo.commondir then
-    return repo.gitdir .. " was moved or replaced: try again"
-  end
-  local plain = gitdir == here .. "/.git"
-  if plain and common ~= gitdir then
-    return dotgit .. "/commondir names another repository's directory, as git writes it in a linked worktree alone: " ..
-      "remove it, or make the worktree with git worktree add"
-  end
-  if not plain then
-    if Fs.within(gitdir, here) then
-      return dotgit .. " names " .. gitdir .. ", which the commands run here may change: move it out of " .. root
-    end
-    local named = worktree_dirs(root)
-    if named[1] ~= gitdir or named[2] ~= common then
-      if common ~= gitdir then
-        return dotgit .. " names " .. gitdir .. ", a linked worktree's directory whose gitdir file does not name " ..
-          root .. ": run git worktree repair in " .. root
-      end
-      return dotgit .. " names " .. gitdir .. ", whose core.worktree does not name " .. root ..
-        ": where it is this directory's repository, run git config core.worktree " .. root .. " there"
-    end
-  end
-  return leads_out(gitdir) or leads_out(common)
 end
 
 --- What a link that leads to a path to grant is held to

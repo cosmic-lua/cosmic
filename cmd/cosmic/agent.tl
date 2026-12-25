@@ -600,12 +600,14 @@ local function grant_of(r: Run, text: string, here: string): Sandbox.Path
   return { path = if named:sub(1, 1) == "/" then named else here .. "/" .. named end, letters = given.letters }
 end
 
---- Who commits in `here`: what the environment, the repository's config or the person's own says, which the tools do not
---- read; nil where none does, or where `here` is in no repository.
+--- Who commits in `here`: what the environment, the config of a repository there or the person's own says, which the tools
+--- do not read; nil where none does. A name or address that no variable holds, or that is no person's by its length, is
+--- none.
 local function committer(here: string): Git.Person?
-  local repo, _ = Git.open(here, { plain = true })
-  if repo == nil then return nil end
-  local person, _ = repo:identity("author")
+  local person, _ = Git.author(here)
+  if person == nil or #person.name + #person.email > 1000 or (person.name .. person.email):find("%c") ~= nil then
+    return nil
+  end
   return person
 end
 
@@ -940,10 +942,9 @@ local function act_of(s: Agent.Session, call: Agent.Call): Meant?
     end
     if call.name == "git.push" then
       local does = "push HEAD to the branch " .. named("branch") .. " of " .. where
-      local repo, _ = Git.open(s.cwd, { plain = true })
       -- What refuses the push itself says so better.
-      if forge == nil or repo == nil or Policy.foreign(repo) ~= nil then return nil end
-      local found, why = AgentGithub.carried(forge, repo, Json.string_of(input["branch"]) or "")
+      if forge == nil then return nil end
+      local found, why = AgentGithub.carried(forge, Agent.reads(s, forge.timeout_ns), Json.string_of(input["branch"]) or "")
       if found == nil then return { does = does, refused = tostring(why) } end
       return { does = does, given = found.given, unread = found.unread, head = found.head }
     end
@@ -2601,9 +2602,10 @@ end
 
 --- Marks a run on macOS, whose commands and MCP servers may leave processes, as no namespace ends them. What a command
 --- under --sandbox off leaves stays, as does what a server the mark does not find ([`AgentMcp.unmarked`]) leaves. Where
---- the mark cannot be had the run says so and goes on: what is left is held as it was.
-local function mark_run(r: Run)
-  if not Sandbox.on_macos() then return end
+--- the mark cannot be had, or what an earlier run left cannot be ended, the run says so: false where it then may not go
+--- on, as one under --sandbox `mode` "write" may not; else what is left is held as it was.
+local function mark_run(r: Run, mode: string): boolean
+  if not Sandbox.on_macos() then return true end
   local why = ""
   local data, data_why = Fs.data_dir("cosmic", { environment = r.environment })
   if data == nil then
@@ -2618,16 +2620,21 @@ local function mark_run(r: Run)
       for _, line in ipairs(said or {}) do
         r.complain(line)
       end
+      if said == nil and mode == "write" then
+        r.complain(left_why)
+        return false
+      end
       if said == nil then r.complain(left_why) end
       local marked, mark_why = new_mark(locks)
       if marked ~= nil then
         r.mark, r.mark_file, r.mark_lock = marked.mark, marked.file, marked.lock
-        return
+        return true
       end
       why = mark_why
     end
   end
   r.complain("a process that the sandbox held and that is left behind is not ended with the run: " .. why)
+  return mode ~= "write"
 end
 
 --- The line a person types at the terminal `fd`, which does not show it; nil where they leave with Ctrl-C or Ctrl-D.
@@ -2781,9 +2788,42 @@ local function key(r: Run, got: Flags.Parsed): integer
   return bare.written(r.complain, r.io.out(said))
 end
 
+--- `cosmic agent outgoing`: reads the repository of the working directory for a push that the agent makes, in the
+--- sandbox of its commands ([`Tools.reads`]). Standard input is what is asked, as JSON; the answer is a line of JSON, and
+--- after it the pack, where one is asked for.
+local function outgoing(r: Run, _: Flags.Parsed): integer
+  local function failed(why: Failure): integer
+    r.complain(tostring(why))
+    return bare.undone
+  end
+  local parts: mut {string} = {}
+  while true do
+    local part, read_why = Fs.stdin:read(64 * 1024)
+    if part == nil then return failed(read_why) end
+    if part == false then break end
+    parts[#parts + 1] = part
+  end
+  local asked, json_why = Json.decode_object(table.concat(parts))
+  if asked == nil then return failed(json_why) end
+  local haves: mut {string} = {}
+  local listed, _ = Json.to_array(asked["haves"])
+  for _, oid in ipairs(listed or {}) do
+    if oid is string then haves[#haves + 1] = oid end
+  end
+  local repo, open_why = Git.open(cwd(r), { plain = true })
+  if repo == nil then return failed(open_why) end
+  local found, why = AgentGithub.read(repo, { head = Json.string_of(asked["head"]), old = Json.string_of(asked["old"]),
+    haves = haves, tells = asked["tells"] == true, packs = asked["packs"] == true })
+  if found == nil then return failed(why) end
+  local answer, encode_why = Json.encode({ head = found.head, default = found.default or Json.null, given = found.given or Json.null,
+    unread = found.unread or Json.null })
+  if answer == nil then return failed(encode_why) end
+  return bare.written(r.complain, r.io.out(answer .. "\n" .. (found.pack or "")))
+end
+
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
-  worker = worker, key = key,
+  worker = worker, outgoing = outgoing, key = key,
 }
 
 --- A token of the sign-in to GitHub that is kept in the file `path`: a new one where it ends soon, which is kept there first,
@@ -2914,7 +2954,10 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
       complain(line)
     end
   end
-  if SESSIONS[sub] == true and to.env("COSMIC_AGENT_HELD") ~= "1" then mark_run(r) end
+  if SESSIONS[sub] == true and to.env("COSMIC_AGENT_HELD") ~= "1" and
+      not mark_run(r, parsed.values["--sandbox"] or "write") then
+    return bare.undone
+  end
   -- What the mark finds is ended even where the run raises.
   local ran, code = pcall(function(): integer
     if SESSIONS[sub] == true and io == nil then

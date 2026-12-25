@@ -28,11 +28,9 @@ local Attachment = require("cosmic.agent.attachment")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
-local Git = require("cosmic.git")
 local AgentGithub = require("cosmic.agent.github")
 local type AgentEdit = require("cosmic.edit")
 local Json = require("cosmic.json")
-local Policy = require("cosmic.agent.policy")
 local Poll = require("cosmic.poll")
 local RunText = require("cosmic.agent.run_text")
 local Sandbox = require("cosmic.sandbox")
@@ -423,16 +421,33 @@ local function read_alone(context: Tools.Context, name: string): Failure?
   return Failure.new(name .. ": the sandbox lets this session read the working directory alone")
 end
 
---- The repository around the working directory, for a call the agent's own process serves: refused where it is not that
---- directory's own ([`Policy.foreign`]).
-local function own_repository(context: Tools.Context, name: string): (Git.Repo) | (nil, Failure)
-  local repo, why = Git.open(context.cwd, { plain = true })
-  if repo == nil then return nil, why end
-  local foreign = Policy.foreign(repo)
-  if foreign ~= nil then
-    return nil, Failure.new(name .. ": the agent does not use this repository: " .. foreign)
+--- Reads the repository around `cwd` for a push, in a process of this program that is held to `policy`, as the snippets
+--- of `set` are: a command that writes all of `.git` leads it to nothing that the command could not read. It ends after
+--- `timeout_ns`.
+function Tools.reads(set: Worker.Set?, cwd: string, policy: Sandbox.Policy?, timeout_ns: integer): AgentGithub.Reads
+  return function(asked: AgentGithub.Asked): (AgentGithub.Found) | (nil, Failure)
+    if set == nil then return nil, Failure.new("no worker runs snippets here") end
+    local text, encode_why = Json.encode({ head = asked.head or Json.null, old = asked.old or Json.null,
+      tells = asked.tells == true, packs = asked.packs == true, haves = Json.array(asked.haves or {}) })
+    if text == nil then return nil, encode_why end
+    local res, why = Worker.program(set, { "agent", "outgoing" }, cwd, policy, timeout_ns, text)
+    if res == nil then return nil, why end
+    if res.timed_out then return nil, Failure.new("the repository was not read in time") end
+    if res.truncated then return nil, Failure.new("the push is too large") end
+    if not res.ok then
+      return nil, Failure.new(String.cut(String.trim(String.as_utf8(res.stderr or "")), 2000))
+    end
+    local out = res.stdout or ""
+    local stop = out:find("\n", 1, true)
+    local answer, answer_why = Json.decode_object(out:sub(1, (stop or 1) - 1))
+    if answer == nil or stop == nil then
+      return nil, Failure.new("the repository's reader answered no JSON: " .. tostring(answer_why))
+    end
+    local head = Json.string_of(answer["head"])
+    if head == nil then return nil, Failure.new("the repository's reader named no commit") end
+    return { head = head, default = Json.string_of(answer["default"]), given = Json.string_of(answer["given"]),
+      unread = Json.string_of(answer["unread"]), pack = if asked.packs == true then out:sub(stop + 1) else nil end }
   end
-  return repo
 end
 
 --- What `git.push` or `github.pr` did, for a snippet of `context`, in the agent's own process, which alone holds the
@@ -447,12 +462,11 @@ local function served_github(context: Tools.Context, name: string, given: Tools.
   end
   local read_only = read_alone(context, name)
   if read_only ~= nil then return nil, read_only end
-  local repo, open_why = own_repository(context, name)
-  if repo == nil then return nil, open_why end
+  local reads = Tools.reads(context.worker, context.cwd, context.policy, forge.timeout_ns)
   local branch = given["branch"]
   if not (branch is string) then return nil, Failure.new(name .. ": the call names no branch") end
   if name == "git.push" then
-    local pushed, why = AgentGithub.push(forge, repo, branch)
+    local pushed, why = AgentGithub.push(forge, reads, branch)
     if pushed == nil then return nil, why end
     return { branch = pushed.branch, oid = pushed.oid }
   end
@@ -467,7 +481,7 @@ local function served_github(context: Tools.Context, name: string, given: Tools.
   if draft ~= nil and not (draft is boolean) then
     return nil, Failure.new("github.pr: draft is no boolean")
   end
-  local pull, why = AgentGithub.pull(forge, repo, { branch = branch, title = title,
+  local pull, why = AgentGithub.pull(forge, reads, { branch = branch, title = title,
     body = if body is string then body else nil end, base = if base is string then base else nil end,
     draft = if draft is boolean then draft else nil end })
   if pull == nil then return nil, why end

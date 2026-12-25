@@ -5,7 +5,6 @@
 local agent_fixture = require("internal.build.agent_fixture")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local Git = require("cosmic.git")
 local Policy = require("cosmic.agent.policy")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
@@ -96,7 +95,7 @@ local function test_the_agents_own_program_is_read_and_run()
   local inside = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, executable = dir .. "/bin/cosmic" }))
   assert(allows(inside, dir .. "/bin/cosmic", "rx") and not allows(inside, dir .. "/bin/cosmic", "w"))
   assert(not allows(inside, dir .. "/bin/other", "c") and allows(inside, dir .. "/src.tl", "rwc"))
-  -- The agent's own process writes the capped .git, and still runs its program: no grant of its own
+  -- The agent's own process still runs its program: no grant of its own
   -- for the program's cap leaves bin noexec there.
   local held = assert(Policy.session(inside, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
   assert(allows(held, dir .. "/bin/cosmic", "rx"))
@@ -356,7 +355,7 @@ local function test_the_session_reaches_the_working_directorys_repository_alone(
     assert(Fs.mkdirs(at .. "/refs"))
     assert(Fs.write(at .. "/HEAD", "ref: refs/heads/main\n"))
   end
-  for _, at in ipairs({ dir .. "/.git", away .. "/linked", away .. "/named", away .. "/module" }) do
+  for _, at in ipairs({ dir .. "/.git", away .. "/linked", away .. "/named", away .. "/.git/modules/m" }) do
     repository(at)
   end
   assert(Fs.mkdirs(dir .. "/a"))
@@ -386,111 +385,30 @@ local function test_the_session_reaches_the_working_directorys_repository_alone(
   assert(none == nil and none_why.errno == sys.ENOENT, tostring(none_why))
   -- A submodule's own directory, whose .git names where its repository is.
   local module = assert(Fs.absolute(scratch()))
-  assert(Fs.write(module .. "/.git", "gitdir: " .. away .. "/module\n"))
-  assert(Fs.write(away .. "/module/config", "[core]\n\tworktree = " .. module .. "\n"))
-  assert(allows(session(module), away .. "/module/HEAD", "rwc"))
+  assert(Fs.write(module .. "/.git", "gitdir: " .. away .. "/.git/modules/m\n"))
+  assert(Fs.write(away .. "/.git/modules/m/config", "[core]\n\tworktree = " .. module .. "\n"))
+  assert(allows(session(module), away .. "/.git/modules/m/HEAD", "rwc"))
 end
 
---- The agent's own process pushes from the repository git set up for a directory, and from no other.
-local function test_the_agent_pushes_from_a_directorys_own_repository()
-  local function repository(gitdir: string, config: string)
-    assert(Fs.mkdirs(gitdir .. "/objects/ab"))
-    assert(Fs.mkdirs(gitdir .. "/refs/heads/x"))
-    assert(Fs.mkdirs(gitdir .. "/logs"))
+--- A directory that a command could write once, and made to look like the repository of the working directory, is not
+--- granted to a later run: it is not named as git names one.
+local function test_a_directory_named_as_no_repository_is_not_granted()
+  local work, data = assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch()))
+  local function forged(gitdir: string): Sandbox.Policy
+    assert(Fs.mkdirs(gitdir .. "/objects"))
+    assert(Fs.mkdirs(gitdir .. "/refs"))
     assert(Fs.write(gitdir .. "/HEAD", "ref: refs/heads/main\n"))
-    assert(Fs.write(gitdir .. "/config", config))
+    assert(Fs.write(gitdir .. "/config", "[core]\n\tworktree = " .. work .. "\n"))
+    assert(Fs.write(work .. "/.git", "gitdir: " .. gitdir .. "\n"))
+    return (assert(Policy.of(work, { mode = "write", network = false, grants = {} })))
   end
-  local other = assert(Fs.absolute(scratch()))
-  repository(other .. "/.git", "[core]\n\tbare = false\n")
-  local function held(work: string): Sandbox.Policy
-    local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
-    return (assert(Policy.session(tools, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} })))
-  end
-  local function foreign(work: string): string?
-    return Policy.foreign(assert(Git.open(work)))
-  end
-  local function refused(work: string, says: string)
-    local why = foreign(work)
-    assert(why ~= nil and why:find(says, 1, true) ~= nil, says .. ": " .. tostring(why))
-  end
-  local plain = assert(Fs.absolute(scratch()))
-  repository(plain .. "/.git", "[core]\n\tbare = false\n")
-  assert(Fs.symlink(other, plain .. "/.git/hooks"))
-  assert(foreign(plain) == nil, "a link of hooks alone")
-  -- A command may name another repository's objects, which a push would send.
-  assert(Fs.mkdirs(plain .. "/.git/objects/info"))
-  assert(Fs.write(plain .. "/.git/objects/info/alternates", other .. "/.git/objects\n"))
-  refused(plain, "names another repository's objects")
-  assert(Fs.remove(plain .. "/.git/objects/info/alternates"))
-  for _, name in ipairs({ "/index", "/objects/cd", "/refs/heads/x/y", "/logs/refs" }) do
-    assert(Fs.symlink(other, plain .. "/.git" .. name))
-    refused(plain, "/.git" .. name .. " is a symbolic link")
-    assert(Fs.remove(plain .. "/.git" .. name))
-  end
-  assert(Fs.write(plain .. "/.git/commondir", other .. "/.git\n"))
-  refused(plain, "/.git/commondir names another repository")
-  assert(not allows(held(plain), other .. "/.git/HEAD", "w"))
-  -- A .git file: core.worktree must name the directory back, as a submodule's does.
-  local apart = assert(Fs.absolute(scratch()))
-  assert(Fs.write(apart .. "/.git", "gitdir: " .. other .. "/.git\n"))
-  refused(apart, "run git config core.worktree " .. apart)
-  assert(not allows(held(apart), other .. "/.git/HEAD", "w"))
-  assert(Fs.write(other .. "/.git/config", "[core]\n\tworktree = " .. plain .. "\n"))
-  assert(Git.open(apart) == nil, "a core.worktree of another directory")
-  assert(Fs.write(other .. "/.git/config", "[core]\n\tworktree = ../../" .. Fs.basename(apart) .. "\n"))
-  assert(foreign(apart) == nil, "a relative core.worktree")
-  assert(allows(held(apart), other .. "/.git/HEAD", "rwc"))
-  -- git keeps core.worktree in config.worktree where a submodule's checkout is sparse.
-  assert(Fs.write(other .. "/.git/config", "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tworktreeConfig = true\n"))
-  refused(apart, "core.worktree does not name")
-  assert(Fs.write(other .. "/.git/config.worktree", "[core]\n\tworktree = " .. apart .. "\n"))
-  assert(foreign(apart) == nil, "core.worktree in config.worktree")
-  assert(Fs.symlink(plain, other .. "/.git/refs/heads/z"))
-  refused(apart, "/refs/heads/z is a symbolic link")
-  assert(Fs.remove(other .. "/.git/refs/heads/z"))
-  -- A directory that cannot be listed may hold a link; root lists each.
-  if sys.geteuid() ~= 0 then
-    assert(sys.chmod(other .. "/.git/refs/heads/x", 0))
-    refused(apart, "/refs/heads/x cannot be listed")
-    assert(sys.chmod(other .. "/.git/refs/heads/x", 0x1ed))
-  end
-  -- What the repository opened uses counts, however the .git file is written.
-  repository(plain .. "/.git", "[core]\n\tbare = false\n")
-  assert(Fs.remove(plain .. "/.git/commondir"))
-  assert(Fs.write(apart .. "/.git", "gitdir: " .. plain .. "/.git" .. (" "):rep(1200000) .. "\n"))
-  refused(apart, "core.worktree does not name")
-  repository(apart .. "/x ", "[core]\n\tworktree = ..\n")
-  assert(Fs.symlink(plain .. "/.git", apart .. "/x"))
-  assert(Fs.write(apart .. "/.git", "gitdir: x \n"))
-  refused(apart, "core.worktree does not name")
-  assert(Fs.write(apart .. "/.git", "gitdir: x /.\n"))
-  refused(apart, "which the commands run here may change")
-  -- What a link on the way to it leads to is settled when the repository is opened: one changed since is refused.
-  local module = assert(Fs.absolute(scratch()))
-  repository(module, "[core]\n\tworktree = " .. apart .. "\n")
-  assert(Fs.symlink(module, apart .. "/l"))
-  assert(Fs.write(apart .. "/.git", "gitdir: l\n"))
-  local opened = assert(Git.open(apart))
-  assert(Fs.remove(apart .. "/l"))
-  assert(Fs.symlink(plain .. "/.git", apart .. "/l"))
-  assert(opened.gitdir == module and opened.commondir == module)
-  assert(assert(Policy.foreign(opened)):find("core.worktree does not name", 1, true) ~= nil)
-  -- A linked worktree's gitdir names it back.
-  local gitdir = other .. "/.git/worktrees/wt"
-  assert(Fs.mkdirs(gitdir))
-  assert(Fs.write(gitdir .. "/HEAD", "ref: refs/heads/wt\n"))
-  assert(Fs.write(gitdir .. "/commondir", "../..\n"))
-  assert(Fs.write(gitdir .. "/gitdir", apart .. "/.git\n"))
-  assert(Fs.write(apart .. "/.git", "gitdir: " .. gitdir .. "\n"))
-  assert(foreign(apart) == nil, "a linked worktree")
-  assert(Fs.write(gitdir .. "/commondir", plain .. "/.git" .. (" "):rep(1200000) .. "\n"))
-  refused(apart, "git worktree repair")
-  assert(Fs.write(gitdir .. "/commondir", "../..\n"))
-  assert(Fs.write(gitdir .. "/gitdir", plain .. "/.git\n"))
-  refused(apart, "git worktree repair")
-  assert(Fs.remove(apart .. "/.git"))
-  assert(Fs.symlink(other .. "/.git", apart .. "/.git"))
-  refused(apart, "/.git is a symbolic link")
+  assert(not allows(forged(data), data .. "/secret", "r"))
+  assert(not allows(forged(data .. "/modules/x"), data .. "/modules/x/HEAD", "r"))
+  assert(allows(forged(data .. "/.git/modules/x"), data .. "/.git/modules/x/HEAD", "rwc"))
+  -- A FIFO there does not hold the start.
+  assert(Fs.remove(work .. "/.git"))
+  assert(sys.mkfifo(work .. "/.git", 0x180))
+  assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
 end
 
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.

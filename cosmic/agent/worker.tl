@@ -56,6 +56,8 @@ local sys = require("cosmic.sys")
 local record Worker
   --- The most bytes of a snippet's output a result holds: 64KB.
   OUTPUT_BYTES: integer
+  --- The most bytes a program given an input answers ([`Worker.program`]): 512 MiB.
+  ANSWER_BYTES: integer
 
   --- What the worker writes on its output before (`kind` "start") and after ("end") the output of the request `id`.
   --- What comes before the start is not that request's: a program an earlier snippet started may still write. The
@@ -810,14 +812,16 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
 end
 
 Worker.OUTPUT_BYTES = 64 * 1024
+Worker.ANSWER_BYTES = 512 * 1024 * 1024
 
 --- Runs this program, as `set` starts its worker (its `argv` but the closing `agent worker`), with `words` (a verb of
 --- cosmic and its arguments) in `cwd`, for at most `timeout_ns`: its standard output and standard error together. Under
 --- `policy` it is held as the worker is, but that it may start a process, and run this program alone: so
 --- `cosmic test` runs, and the processes it starts of itself, but no other program, with commands or without. What
---- runs is this program's core ([`Child.core`]), so the program's file may lie where a snippet may write.
+--- runs is this program's core ([`Child.core`]), so the program's file may lie where a snippet may write. With `input`,
+--- its standard input, its standard error is kept apart, and up to [`Worker.ANSWER_BYTES`] of its standard output.
 function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: Sandbox.Policy,
-                        timeout_ns?: integer): (Child.Result) | (nil, Failure)
+                        timeout_ns?: integer, input?: string): (Child.Result) | (nil, Failure)
   local given = set.argv
   local kept = #given
   if kept >= 3 and given[kept] == "worker" and given[kept - 1] == "agent" then kept = kept - 2 end
@@ -851,8 +855,9 @@ function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: 
     argv[#argv + 1] = word
   end
   local base = set.base
-  return Child.run(argv, { cwd = cwd, stdin = "null", stdout = "capture", stderr = "stdout", policy = held,
-    timeout_ns = timeout_ns or Child.FOREVER, env = if base ~= nil then base.env else nil end,
+  return Child.run(argv, { cwd = cwd, stdin = if input == nil then "null" else nil end, input = input, stdout = "capture",
+    stderr = if input == nil then "stdout" else "capture" end, capture_limit = if input ~= nil then Worker.ANSWER_BYTES else nil end,
+    policy = held, timeout_ns = timeout_ns or Child.FOREVER, env = if base ~= nil then base.env else nil end,
     fds = if base ~= nil then base.fds else nil end })
 end
 

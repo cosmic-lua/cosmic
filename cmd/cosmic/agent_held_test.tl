@@ -77,7 +77,6 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   end
   assert(ran.code == 5 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
-  assert(not assert(Fs.status(ran.work .. "/.git")).exists, "the run takes its empty .git away")
 end
 
 --- A key that `cosmic agent key` kept signs the requests, of a session held and of one that is not; a snippet of either
@@ -688,30 +687,25 @@ local function refused_call(tmp: string, options: {string}, code: string, extra?
   return mine[2] or "", judges
 end
 
---- With --auto a push, and a call of an MCP tool that its server does not mark as one that only reads, are judged before
---- they are made: the judge reads where they go and what they carry, and the snippet the refusal.
-local function test_auto_mode_judges_a_push_and_a_tool_call(tmp: string)
+--- With --auto a pull request, and a call of an MCP tool that its server does not mark as one that only reads, are judged
+--- before they are made: the judge reads where they go and what they carry, and the snippet the refusal. A push asks its
+--- origin what it holds before it is judged, and is refused where the origin is not reached.
+local function test_auto_mode_judges_a_pull_request_and_a_tool_call(tmp: string)
   local base = assert(Fs.absolute(searchable.open(tmp)))
   assert(Fs.mkdirs(base .. "/work"))
   local repo = assert(Git.init(base .. "/work"))
   local who: Git.Person = { name = "A", email = "a@example.com", time = 0, tz = "+0000" }
-  local oid = ""
-  for _, name in ipairs({ "OLD.txt", "CARRIED.txt" }) do
-    assert(Fs.write(base .. "/work/" .. name, name))
-    assert(repo:add({ name }))
-    local now = assert(repo:commit({ message = name, author = who, committer = who }))
-    if oid == "" then oid = now end
-  end
-  assert(Fs.mkdirs(base .. "/work/.git/refs/remotes/origin"))
-  assert(Fs.write(base .. "/work/.git/refs/remotes/origin/main", oid .. "\n"))
-  assert(Fs.write(base .. "/work/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
+  assert(Fs.write(base .. "/work/a.txt", "a"))
+  assert(repo:add({ "a.txt" }))
+  local _ = assert(repo:commit({ message = "a", author = who, committer = who }))
   local git_config = base .. "/work/.git/config"
   assert(Fs.write(git_config, assert(Fs.read(git_config)) .. '[remote "origin"]\n\turl = https://github.com/acme/shop\n'))
-  local read, judges = refused_call(tmp, {}, 'local ok, why = pcall(Host.git_push, "agent/x")\nprint(ok, why)', { GITHUB_TOKEN = "t" })
+  local read, judges = refused_call(tmp, {}, 'local pushed, push_why = pcall(Host.git_push, "agent/x")\nprint(pushed, push_why)\n' ..
+      'print(pcall(Host.github_pr, { branch = "agent/x", title = "CARRIED", base = "main" }))', { GITHUB_TOKEN = "t" })
   assert(#judges == 1 and judges[1]:find("PERSON-WORDS", 1, true) ~= nil and judges[1]:find("agent/x", 1, true) ~= nil and
-      judges[1]:find("acme/shop", 1, true) ~= nil and
-      judges[1]:find("CARRIED.txt", 1, true) ~= nil and judges[1]:find("OLD.txt", 1, true) == nil, judges[1])
-  assert(read:find("Blocked: auto mode refused to push HEAD", 1, true) ~= nil and read:find("JUDGE-WHY", 1, true) ~= nil, read)
+      judges[1]:find("acme/shop", 1, true) ~= nil and judges[1]:find("CARRIED", 1, true) ~= nil, judges[1])
+  assert(read:find("git.push: Blocked: ", 1, true) ~= nil, read)
+  assert(read:find("Blocked: auto mode refused to open a pull request", 1, true) ~= nil and read:find("JUDGE-WHY", 1, true) ~= nil, read)
   local config = base .. "/mcp.json"
   assert(Fs.write(config, '{"servers": {"mail": {"command": ["/bin/false"], "sandbox": "off"}}}'))
   read, judges = refused_call(tmp, { "--mcp", config },

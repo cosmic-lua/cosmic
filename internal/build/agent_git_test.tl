@@ -56,6 +56,9 @@ local function forge_for(ref: string, asked: mut {string}): AgentGithub.Forge
   return { prefix = "agent/", timeout_ns = Clock.seconds(30), pushed = {}, url = "http://github.test/o/r.git",
     github = { timeout_ns = Clock.seconds(30), request = request },
     token = function(_: Github.Repository): (string) | (nil, Failure) return "t" end,
+    origin = function(): (Github.Repository) | (nil, Failure)
+      return Github.repository("https://github.com/o/r")
+    end,
     script = { reply("application/x-git-receive-pack-advertisement", advertised),
       reply("application/x-git-receive-pack-result", pkt("unpack ok\n") .. pkt("ok " .. ref .. "\n") .. "0000") } }
 end
@@ -149,12 +152,16 @@ local function test_a_snippet_makes_a_repository()
   assert(Fs.status(dir .. "/.git/config")!.exists and Fs.status(dir .. "/.git/HEAD")!.exists)
 end
 
---- Neither the snippet nor the agent uses a repository of another directory ([`Policy.foreign`]).
+--- Neither the snippet nor the agent, which reads as a snippet does, uses a repository that the snippet may not read,
+--- however `.git` leads there.
 local function test_a_git_call_is_refused_in_a_repository_of_another_directory()
   local other, dir = assert(Fs.mkdtemp("agent-git-")), assert(Fs.mkdtemp("agent-git-"))
   repository(other)
-  assert(Fs.write(dir .. "/.git", "gitdir: " .. assert(Fs.absolute(other)) .. "/.git\n"))
+  local private = assert(Fs.absolute(other)) .. "/.git"
   local head, _ = assert(Git.open(other)):head()
+  assert(Fs.write(dir .. "/.git", "gitdir: " .. private .. "\n"))
+  assert(Fs.write(dir .. "/private", private))
+  assert(Fs.write(dir .. "/head", assert(if head is string then head else nil end)))
   local w = Worker.new()
   local asked: mut {string} = {}
   local context: Tools.Context = { cwd = dir, worker = w, github = forge_for("refs/heads/agent/x", asked),
@@ -166,14 +173,24 @@ local _, add = pcall(Host.git_add, { "new.txt" })
 local _, commit = pcall(Host.git_commit, "new")
 local _, push = pcall(Host.git_push, "agent/x")
 local _, pull = pcall(Host.github_pr, { branch = "agent/x", title = "x" })
-return table.concat({ tostring(add), tostring(commit), tostring(push), tostring(pull) }, "\n")
+Fs.remove(".git")!
+Fs.symlink(assert(Fs.read("private")), ".git")!
+local _, linked = pcall(Host.git_push, "agent/x")
+Fs.remove(".git")!
+Fs.mkdirs(".git/refs/heads")!
+Fs.write(".git/config", "[core]\n\tbare = false\n")!
+Fs.write(".git/HEAD", assert(Fs.read("head")) .. "\n")!
+Fs.mkdirs(".git/objects/info")!
+Fs.write(".git/objects/info/alternates", assert(Fs.read("private")) .. "/objects\n")!
+local _, borrowed = pcall(Host.git_push, "agent/x")
+return table.concat({ tostring(add), tostring(commit), tostring(push), tostring(pull), tostring(linked), tostring(borrowed) }, "\n")
 ]] }, context)
   Worker.close(w)
   assert(not r.is_error, r.text)
   assert(r.text:find("git_add: ", 1, true) ~= nil and r.text:find("git_commit: ", 1, true) ~= nil, r.text)
-  for _, name in ipairs({ "git.push", "github.pr" }) do
-    assert(r.text:find(name .. ": the agent does not use this repository", 1, true) ~= nil, name .. ": " .. r.text)
-  end
+  local _, refusals = r.text:gsub("host: git_push: ", "")
+  assert(refusals == 3 and r.text:find("host: github_pr: ", 1, true) ~= nil and r.text:find('"oid"', 1, true) == nil, r.text)
+  assert(r.text:find("is not in the store", 1, true) ~= nil, "the objects of the other are not read: " .. r.text)
   assert(#asked == 0)
   local repo = assert(Git.open(other))
   local after, _ = repo:head()

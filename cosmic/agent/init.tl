@@ -687,6 +687,15 @@ local function held_policy(s: Agent.Session): (Sandbox.Policy | false) | (nil, F
   return policy
 end
 
+--- Reads the repository of `s` for its forge, held as its tools are ([`Tools.reads`]).
+function Agent.reads(s: Agent.Session, timeout_ns: integer): AgentGithub.Reads
+  local held, why = held_policy(s)
+  if held == nil then
+    return function(_: AgentGithub.Asked): (AgentGithub.Found) | (nil, Failure) return nil, why end
+  end
+  return Tools.reads(s.worker, s.cwd, if held ~= false then held else nil end, timeout_ns)
+end
+
 --- The paths a call by code of `name` with `input` touches: its tool's, where it is one code may call
 --- ([`Tools.for_code`]) and says; none for a host call of the agent (history, git, github, mcp). Nil and why where they fail.
 local function code_paths(s: Agent.Session, name: string, input: Tools.Object): ({Tools.Touch}) | (nil, Failure)

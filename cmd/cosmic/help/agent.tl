@@ -312,6 +312,7 @@ local command: Flags.Command = {
     key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
       usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
         ["--app"] = { value = "id", about = "the client id of the GitHub App to sign in by" } } },
+    outgoing = { about = "reads the repository for a push; the agent starts it", hidden = true },
     worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },

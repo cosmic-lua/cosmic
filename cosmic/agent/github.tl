@@ -2,7 +2,12 @@
 --- What lets cosmic agent push a branch to GitHub and open a pull request of it, in the agent's own process: the
 --- credential, read from the agent's environment, never reaches a snippet or the model. A snippet asks by
 --- [`Host.git_push`] and [`Host.github_pr`]; the repository is the worktree's `origin` as the session began
---- ([`AgentGithub.fixed`]), which a snippet cannot change.
+--- ([`AgentGithub.fixed`]). A command may change that `origin` in `.git/config`, as any git command of the person's then
+--- obeys: it counts from the next session on. The credential goes to github.com alone.
+---
+--- This process does not read the repository: a command writes all of it, and could lead a reader that sees more than
+--- itself to what it may not see. What reads it ([`AgentGithub.Reads`]) is a process held as the commands are, which
+--- answers with the pack to push.
 ---
 --- One credential is set, of two kinds:
 ---
@@ -21,9 +26,12 @@
 ---
 ---     local forge = AgentGithub.from(Env.get)!
 ---     if forge ~= false then
----       local repo = assert(Git.open("."))
----       local pushed = assert(AgentGithub.push(forge, repo, "agent/trim"))
----       print(assert(AgentGithub.pull(forge, repo, { branch = pushed.branch, title = "Trim lines" })).url)
+---       local held = AgentGithub.fixed(forge, ".")
+---       local reads = function(asked: AgentGithub.Asked): (AgentGithub.Found) | (nil, Failure)
+---         return AgentGithub.read(assert(Git.open(".")), asked)
+---       end
+---       local pushed = assert(AgentGithub.push(held, reads, "agent/trim"))
+---       print(assert(AgentGithub.pull(held, reads, { branch = pushed.branch, title = "Trim lines" })).url)
 ---     end
 
 local Clock = require("cosmic.clock")
@@ -40,12 +48,43 @@ local record AgentGithub
   record Carried
     --- The commit that HEAD is at.
     head: string
-    --- What the origin's default branch, as last fetched, lacks of it, as JSON: `commits` holds the messages, `files` the path of each file
+    --- What the origin lacks of it, as JSON: `commits` holds the messages, `files` the path of each file
     --- that one of these commits changed, also where a later one took it back. Nil where that is not known, or too much.
     given?: string
     --- Why `given` is nil.
     unread?: string
   end
+
+  --- What is asked of the repository ([`AgentGithub.read`]).
+  record Asked
+    --- The commit that HEAD must still be at.
+    head?: string
+    --- A commit that HEAD must descend from: what the session pushed to the branch before.
+    old?: string
+    --- The objects the origin holds, for the two below.
+    haves?: {string}
+    --- Whether `given` or `unread` is wanted.
+    tells?: boolean
+    --- Whether `pack` is wanted.
+    packs?: boolean
+  end
+
+  --- What the repository answers.
+  record Found
+    --- The commit that HEAD is at.
+    head: string
+    --- The origin's default branch, as the clone recorded it; nil where it recorded none.
+    default?: string
+    --- What [`AgentGithub.Carried`] `given` says, where it was asked for.
+    given?: string
+    --- Why `given` is nil, where it was asked for.
+    unread?: string
+    --- A pack of what HEAD reaches and the origin lacks.
+    pack?: string
+  end
+
+  --- Has the repository read, by [`AgentGithub.read`] where the commands cannot lead it astray.
+  type Reads = function(asked: AgentGithub.Asked): (AgentGithub.Found) | (nil, Failure)
 
   --- What pushes and opens pull requests for a session: its credential, behind `token`.
   record Forge
@@ -57,7 +96,7 @@ local record AgentGithub
     github: Github.Options
     --- How long a push's each request may take.
     timeout_ns: integer
-    --- The repository pushed to, where [`AgentGithub.fixed`] fixed it; the origin at each call where nil.
+    --- The repository pushed to, which [`AgentGithub.fixed`] fixes; a forge with none pushes nowhere.
     origin?: function(): (Github.Repository) | (nil, Failure)
     --- For tests: the remote's replies to a push, as [`Git.PushOptions`] `script`.
     script?: {string}
@@ -240,22 +279,18 @@ function AgentGithub.fixed(forge: AgentGithub.Forge, cwd: string): AgentGithub.F
   end }
 end
 
---- The repository `forge` pushes to from `repo`.
-local function target(forge: AgentGithub.Forge, repo: Git.Repo): (Github.Repository) | (nil, Failure)
+--- The repository `forge` pushes to.
+local function target(forge: AgentGithub.Forge): (Github.Repository) | (nil, Failure)
   local fixed = forge.origin
   if fixed ~= nil then return fixed() end
-  return origin(repo)
+  return refuse("no repository was fixed to push to (AgentGithub.fixed)")
 end
 
 --- The origin's default branch, as the clone recorded it: `main` for `refs/remotes/origin/HEAD` naming
---- `refs/remotes/origin/main`.
-local function default_branch(repo: Git.Repo): (string) | (nil, Failure)
+--- `refs/remotes/origin/main`; nil where it recorded none.
+local function default_branch(repo: Git.Repo): string?
   local value, _ = repo:ref_value("refs/remotes/origin/HEAD")
-  local name = if value ~= nil and value ~= false then value:match("^ref: refs/remotes/origin/(%S+)") else nil end
-  if name == nil then
-    return refuse("the repository records no default branch of origin (refs/remotes/origin/HEAD): name the base")
-  end
-  return name
+  return if value ~= nil and value ~= false then value:match("^ref: refs/remotes/origin/(%S+)") else nil end
 end
 
 --- The most of a push that [`AgentGithub.carried`] tells: the commits, the bytes of their messages and paths, and the
@@ -334,20 +369,10 @@ local class Changes
   end
 end
 
---- What a push of HEAD of `repo` to `branch` would send, for one who judges it. Nil and why where [`AgentGithub.push`]
---- would refuse it.
-function AgentGithub.carried(forge: AgentGithub.Forge, repo: Git.Repo, branch: string): (AgentGithub.Carried) | (nil, Failure)
-  local why_not = refused_branch(forge, branch)
-  if why_not ~= nil then return refuse(why_not) end
-  local head, head_why = repo:head()
-  if head == nil then return nil, head_why end
-  if head == false then return refuse("HEAD has no commit to push") end
-  local default, _ = default_branch(repo)
-  if default == nil then
-    return { head = head, unread = "the clone records no default branch of origin, so what the push adds is not known" }
-  end
+--- What the commits of `head` that `haves` lack say and change.
+local function told(repo: Git.Repo, head: string, haves: {string}): (AgentGithub.Carried) | (nil, Failure)
   local too_much: AgentGithub.Carried = { head = head, unread = "the push sends more than auto mode can read" }
-  local commits, log_why = repo:log({ from = head, without = { "refs/remotes/origin/" .. default }, limit = MOST_COMMITS + 1 })
+  local commits, log_why = repo:log({ from = head, without = haves, limit = MOST_COMMITS + 1 })
   if commits == nil then return nil, log_why end
   if #commits > MOST_COMMITS then return too_much end
   local changes: Changes = { repo = repo, paths = {}, bytes = 0, trees = 0 }
@@ -375,41 +400,111 @@ function AgentGithub.carried(forge: AgentGithub.Forge, repo: Git.Repo, branch: s
   return { head = head, given = text }
 end
 
---- Pushes HEAD of `repo` to its origin as `branch`: a new branch, or one this session pushed, moved forward. Refused
---- where the branch does not start with the prefix, where it exists on the remote and this session did not push it,
---- where it is the origin's default branch, or where HEAD does not descend from what this session pushed to it.
-function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: string): (AgentGithub.Pushed) | (nil, Failure)
-  local why_not = refused_branch(forge, branch)
-  if why_not ~= nil then return refuse(why_not) end
-  local default, _ = default_branch(repo)
-  if default == branch then
-    return refuse("the branch " .. branch .. " is the origin's default branch")
-  end
-  local remote, remote_why = target(forge, repo)
-  if remote == nil then return nil, remote_why end
+--- What `asked` asks of `repo`; nil and why where a push of its HEAD is refused.
+function AgentGithub.read(repo: Git.Repo, asked: AgentGithub.Asked): (AgentGithub.Found) | (nil, Failure)
   local head, head_why = repo:head()
   if head == nil then return nil, head_why end
   if head == false then return refuse("HEAD has no commit to push") end
-  local judged = forge.judged
-  if judged ~= nil and judged[branch] ~= head then
-    return refuse("HEAD moved to " .. head .. " while the push to " .. branch .. " was judged: push again")
+  local wanted = asked.head
+  if wanted ~= nil and wanted ~= head then
+    return refuse("HEAD moved to " .. head .. " while the push was judged or made: push again")
   end
-  local key = AgentGithub.key(remote)
-  local held = forge.pushed[key]
-  local old = if held ~= nil then held[branch] else nil end
+  local old = asked.old
   if old ~= nil and old ~= head then
     local base, base_why = repo:merge_base(old, head)
     if base == nil then return nil, base_why end
     if base ~= old then
-      return refuse("HEAD does not descend from " .. old .. ", which this session pushed to " .. branch ..
-          ": push to a new branch")
+      return refuse("HEAD does not descend from " .. old .. ", which this session pushed to the branch: push to a new branch")
     end
   end
+  -- The origin's tags, and refs this clone never fetched, may name what is no commit here.
+  local haves: mut {string} = {}
+  for _, oid in ipairs(asked.haves or {}) do
+    if repo:has(oid) and repo:commit_info(oid) ~= nil then haves[#haves + 1] = oid end
+  end
+  local carried: AgentGithub.Carried? = nil
+  if asked.tells == true then
+    local made, told_why = told(repo, head, haves)
+    if made == nil then return nil, told_why end
+    carried = made
+  end
+  local pack: string? = nil
+  if asked.packs == true then
+    local made, pack_why = repo:pack({ head }, haves)
+    if made == nil then return nil, pack_why end
+    pack = made
+  end
+  return { head = head, default = default_branch(repo), given = if carried ~= nil then carried.given else nil end,
+    unread = if carried ~= nil then carried.unread else nil end, pack = pack }
+end
+
+--- What the origin of `forge` is reached by, and with.
+local record Reached
+  remote: Github.Repository
+  url: string
+  options: Git.PushOptions
+end
+
+local function reached(forge: AgentGithub.Forge): (Reached) | (nil, Failure)
+  local remote, remote_why = target(forge)
+  if remote == nil then return nil, remote_why end
   local token, token_why = forge.token(remote)
   if token == nil then return nil, token_why end
-  local opts: Git.PushOptions = { headers = Github.push_headers(token), timeout_ns = forge.timeout_ns,
-    script = forge.script, sent = forge.sent }
-  local done, push_why = repo:push(forge.url or remote.url, { { ref = "refs/heads/" .. branch, new = head, old = old } }, opts)
+  return { remote = remote, url = forge.url or remote.url, options = { headers = Github.push_headers(token),
+    timeout_ns = forge.timeout_ns, script = forge.script, sent = forge.sent } }
+end
+
+--- What a push of the HEAD that `reads` reads to `branch` would send, for one who judges it: what the origin lacks, as
+--- the origin itself says, since a command may write what the clone last fetched. Nil and why where
+--- [`AgentGithub.push`] would refuse it.
+function AgentGithub.carried(forge: AgentGithub.Forge, reads: AgentGithub.Reads, branch: string): (AgentGithub.Carried) | (nil, Failure)
+  local why_not = refused_branch(forge, branch)
+  if why_not ~= nil then return refuse(why_not) end
+  local to, to_why = reached(forge)
+  if to == nil then return nil, to_why end
+  local refs, refs_why = Git.remote_refs(to.url, to.options)
+  if refs == nil then return nil, refs_why end
+  local haves: mut {string} = {}
+  for _, oid in pairs(refs) do
+    haves[#haves + 1] = oid
+  end
+  local found, why = reads({ haves = haves, tells = true })
+  if found == nil then return nil, why end
+  return { head = found.head, given = found.given, unread = found.unread }
+end
+
+--- Pushes the HEAD that `reads` reads to the origin as `branch`: a new branch, or one this session pushed, moved forward.
+--- Refused where the branch does not start with the prefix, where it exists on the remote and this session did not push it,
+--- where it is the origin's default branch, or where HEAD does not descend from what this session pushed to it.
+function AgentGithub.push(forge: AgentGithub.Forge, reads: AgentGithub.Reads, branch: string): (AgentGithub.Pushed) | (nil, Failure)
+  local why_not = refused_branch(forge, branch)
+  if why_not ~= nil then return refuse(why_not) end
+  local remote, remote_why = target(forge)
+  if remote == nil then return nil, remote_why end
+  local key = AgentGithub.key(remote)
+  local held = forge.pushed[key]
+  local old = if held ~= nil then held[branch] else nil end
+  local judging = forge.judged
+  local judged = if judging ~= nil then judging[branch] else nil end
+  if judging ~= nil and judged == nil then
+    return refuse("the push to " .. branch .. " was not judged: push again")
+  end
+  local found, found_why = reads({ head = judged, old = old })
+  if found == nil then return nil, found_why end
+  if found.default == branch then
+    return refuse("the branch " .. branch .. " is the origin's default branch")
+  end
+  local head = found.head
+  local to, to_why = reached(forge)
+  if to == nil then return nil, to_why end
+  local done, push_why = Git.push_pack(to.url, { ref = "refs/heads/" .. branch, new = head, old = old },
+    function(haves: {string}): (string) | (nil, Failure)
+      local packed, pack_why = reads({ head = head, haves = haves, packs = true })
+      if packed == nil then return nil, pack_why end
+      local pack = packed.pack
+      if pack == nil then return refuse("no pack was made") end
+      return pack
+    end, to.options)
   if done == nil then return nil, push_why end
   local branches = held or {}
   branches[branch] = head
@@ -426,18 +521,21 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   return { branch = branch, oid = head }
 end
 
---- Opens the pull request `pull` on the origin of `repo`, a draft unless `draft` is false: its number and page.
-function AgentGithub.pull(forge: AgentGithub.Forge, repo: Git.Repo, pull: AgentGithub.NewPull):
+--- Opens the pull request `pull` on the origin, whose default branch `reads` reads where it names no base, a draft unless `draft` is false: its number and page.
+function AgentGithub.pull(forge: AgentGithub.Forge, reads: AgentGithub.Reads, pull: AgentGithub.NewPull):
     (Github.Pull) | (nil, Failure)
   local why_not = refused_branch(forge, pull.branch)
   if why_not ~= nil then return refuse(why_not) end
-  local remote, remote_why = target(forge, repo)
+  local remote, remote_why = target(forge)
   if remote == nil then return nil, remote_why end
   local base = pull.base
   if base == nil then
-    local found, found_why = default_branch(repo)
+    local found, found_why = reads({})
     if found == nil then return nil, found_why end
-    base = found
+    base = found.default
+    if base == nil then
+      return refuse("the repository records no default branch of origin (refs/remotes/origin/HEAD): name the base")
+    end
   end
   local token, token_why = forge.token(remote)
   if token == nil then return nil, token_why end
