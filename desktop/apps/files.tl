@@ -45,21 +45,22 @@ local function is_text(path: string): boolean
   return kind:match("^[aivf]%l+/") == nil or kind:match("^application/") ~= nil or kind:match("svg") ~= nil
 end
 
-local files, wanted = list(), ""
+local files, wanted, stale = list(), "", false
 
 --- The row of `file`.
 local function row(file: File): {Ui.Node}
   local path = file.path
   local does: mut {Ui.Node} = {}
   if is_text(path) then does[1] = Ui.button("Edit", function() Ui.edit(path) end) end
-  does[#does + 1] = Ui.button("View", function() Ui.open(path) end)
+  does[#does + 1] = Ui.button("View", function() Ui.open("./" .. path) end)
   return { Ui.column{ Ui.text(path), Ui.text(commas(file.size) .. " bytes", "soft") }, Ui.row(does) }
 end
 
 Ui.run{
   title = "Files",
-  changed = function(_: string) files = list() end,
+  changed = function(_: string) stale = true end,
   draw = function(): Ui.Node
+    if stale then files, stale = list(), false end
     if #files == 0 then
       return Ui.text("No files yet. The Guide has programs that make some, or type: echo Hello > hello.txt", "soft")
     end

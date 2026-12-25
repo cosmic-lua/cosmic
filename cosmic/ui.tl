@@ -14,7 +14,7 @@
 ---     })
 ---
 --- As the file `apps/counter.tl` of the desktop it is the app `counter`: `open counter` starts it, and a change to the file
---- starts it anew. It runs as long as its window is open, so what it knows is in its variables, and what is to last is in
+--- starts it anew: beside the one that runs, whose window it takes with its first view, or not at all where it does not work. It runs as long as its window is open, so what it knows is in its variables, and what is to last is in
 --- files.
 ---
 --- `draw` is called at the start and after each thing that happened: a button that was pressed, a text that was typed
@@ -117,7 +117,7 @@ local record Ui
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`, a tree of parts
   --- with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it heard, and `every`
-  --- is there where the app has a `tick`.
+  --- is there where the app has a `tick`. `open` has what [`Ui.open`] and [`Ui.edit`] were called with since the view before.
   record Window
     --- whose window it is
     app: App
@@ -282,7 +282,7 @@ end
 local opened: mut {Opened} = {}
 
 --- Opens `what` on the desktop, as the word `open` of its shell does: a file, an app, one of its windows such as "guide", or
---- a site, http://name/path. For what a part does: the desktop opens nothing that the person did not press for.
+--- a site, http://name/path. For what a button or Enter does: the desktop opens nothing without a press of the person's.
 function Ui.open(what: string)
   opened[#opened + 1] = { what = what }
 end

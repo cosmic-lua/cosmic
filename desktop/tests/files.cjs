@@ -29,11 +29,11 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   for(const title of ['Mine','Ours','All']){const began=await save(was.replace('title = "Files"',`title = "${title}"`));await until(()=>window(new RegExp(`^${title}$`)).count(),x=>x===1);edits.push(Date.now()-began);}
   console.log('an edit showed after '+edits.join(', ')+' ms');ok('an edit shows in under a second',Math.max(...edits)<1000,edits);
   const all=window(/^All$/);
-  const bad=Date.now();await save(was.replace('commas(file.size)','commas(file.path)'));const said=await shows(all,/does not work yet/);console.log(`what is wrong showed after ${Date.now()-bad} ms`);
+  const bad=Date.now();await save(was.replace('commas(file.size)','commas(file.path)'));const said=await shows(all,/as it was before/);console.log(`what is wrong showed after ${Date.now()-bad} ms`);
   ok('one that does not work leaves the window as it was, and says why',/apps\/files\.tl:\d+/.test(said)&&/integer/.test(said)&&/sum\.tl/.test(said),said);await p.evaluate(()=>tab.open('files'));await shot('files-broken');
   await put('later.txt','abc');ok('and that one goes on',/later\.txt3 bytes/.test(await shows(all,/later\.txt/)));
   ok('an agent is told of it',await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='files').problems.join().includes('integer')));
-  await save(was);ok('one that works is there again',!/does not work/.test(await until(()=>w.locator('.body').textContent().catch(()=>'does not work'),x=>!/does not work/.test(x)))&&await p.evaluate(()=>!tab.desk.windows().find(w=>w.key==='files').problems.length));
+  await save(was);ok('one that works is there again',!/as it was/.test(await until(()=>w.locator('.body').textContent().catch(()=>'as it was'),x=>!/as it was/.test(x)))&&await p.evaluate(()=>!tab.desk.windows().find(w=>w.key==='files').problems.length));
 
   // What is typed stays while the app is changed.
   for(let i=0;i<14;i++)await put(`many${i}.txt`,'x');await shows(w,/many13/);await p.evaluate(()=>tab.open('files'));
@@ -45,6 +45,15 @@ const fs=require('fs'),{start}=require('./agent.cjs');
 
   await p.evaluate(()=>tab.kernel.saving);await wait(2600);await p.reload();ok('it is the person\'s after a reload',/many1/.test(await shows(window(/^Kept$/),/many1/)));
   await p.evaluate(()=>tab.kernel.remove('apps/files.tl'));ok('without that file, the desktop\'s own is back',await until(()=>window(/^Files$/).count(),x=>x===1)===1);
+  // An app opens nothing without a press, whatever it says of one.
+  await put('apps/pushy.tl','local Env = require("cosmic.env")\nlocal Fs = require("cosmic.fs")\nassert(Env.get("COSMIC_WINDOW") == "1")\nfor i = 1, 3 do\n  Fs.stdout:write(([[{"view":%d,"count":%d,"title":"Pushy","open":[{"what":"log"}],"root":{"kind":"button","text":"p"}}]]):format(i, i) .. "\\n")!\nend\nFs.stdin:read(1)!\nFs.stdin:read(1)!\n');
+  await p.evaluate(()=>tab.desk.view('apps/pushy.tl',{quiet:true}));await until(()=>window(/^Pushy$/).count(),x=>x===1);await wait(500);ok('an app opens nothing without a press',await window(/^Log$/).count()===0);await window(/^Pushy$/).locator('.close').click();
+  // What the version before writes while the next one starts is told to that.
+  const keeps=title=>`local Fs = require("cosmic.fs")\nlocal Ui = require("cosmic.ui")\nlocal seen = Fs.read("kept.txt") or ""\nUi.run({ title = "${title}", changed = function(path: string) if path == "kept.txt" then seen = Fs.read("kept.txt") or "" end end, draw = function(): Ui.Node\n  return Ui.column({ Ui.text("kept " .. seen), Ui.button("Add", function() seen = seen .. "a" Fs.write("kept.txt", seen)! end) })\nend })\n`;
+  await put('apps/keeps.tl',keeps('One'));await p.evaluate(()=>tab.desk.view('apps/keeps.tl',{quiet:true}));const one=window(/^One$/);await until(()=>one.count(),x=>x===1);
+  await p.evaluate(async([text])=>{const w=tab.desk.windows().find(w=>w.name==='One'),add=[...w.node.querySelectorAll('button')].find(b=>b.textContent==='Add');tab.kernel.write('apps/keeps.tl',new TextEncoder().encode(text));for(let i=0;i<6;i++){add.click();await new Promise(ok=>setTimeout(ok,40));}},[keeps('Two')]);
+  const two=window(/^Two$/);await until(()=>two.count(),x=>x===1);await wait(400);const had=await p.evaluate(async()=>{await tab.kernel.saving;return new TextDecoder().decode(await tab.kernel.bytes('kept.txt'));});
+  ok('nothing done meanwhile is lost',had.length===6&&/^kept aaaaaa/.test(await two.locator('.body').textContent()),[had,await two.locator('.body').textContent()]);await two.locator('.close').click();await wait(300);
   // Of two changes at once the last one stays, and one program runs.
   for(const title of ['A','B','C'])await put('apps/files.tl',was.replace('title = "Files"',`title = "${title}"`));await until(()=>window(/^C$/).count(),x=>x===1);await wait(2500);
   ok('one program is left',await p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page).length)===1&&await window(/^C$/).count()===1);

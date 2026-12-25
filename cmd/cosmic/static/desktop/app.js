@@ -1162,11 +1162,11 @@ async function opened(file) {
 function teal(w) {
   const {file} = w;
   runs_app(w, kernel, {note,
-    text: async () => { const bytes = await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
+    text: async () => { await changing; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
     opens: (hand, {what, edit: typing}) => opens(hand, String(what), typing === true),
     hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null}),
     // A program of the person's would have more rights than it has here, so it is asked for only where the file may be another's.
-    may: async signal => { await changing; await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
+    may: async signal => { await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
   return w;
 }
 /** Opens `what` for an app, as the person pressed something there: a file, a window, or a site, which `hand` asks for. */

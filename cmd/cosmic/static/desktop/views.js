@@ -4,7 +4,7 @@
 // its window needs no wall as a drawn page does.
 import {named, plainly} from './agent.js';
 
-const LINE_MOST = 4 << 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, FRAME_MS = 16, PARTS_MOST = 20_000;
+const LINE_MOST = 4 << 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
 const encoder = new TextEncoder();
 const el = (name, ...kids) => { const node = document.createElement(name); node.append(...kids); return node; };
 const words = value => typeof value === 'string' ? value : '';
@@ -17,7 +17,7 @@ const field = tag => ({
   make: does => {
     const text = el(tag), node = el('label', el('span'), text);
     text.oninput = () => { node.typed = true; does('change', text.value); };
-    if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); does('enter', text.value); } };
+    if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); node.typed = false; does('enter', text.value); } };
     return node;
   },
   set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
@@ -78,7 +78,7 @@ function fill(at, parts, tell, heard, room) {
  *  not work, the window stays as it is, and says why. */
 export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
-  let live = null, next = null, turn = 0, first, late = null, title = w.name, asks = new AbortController();
+  let live = null, next = null, turn = 0, first, title = w.name, asks = new AbortController();
   const top = Object.assign(el('div'), {className: 'app'}), bar = Object.assign(el('div'), {className: 'trouble'});
   const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
@@ -91,24 +91,28 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
   const run = (code, own, mine, done) => {
     const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(), problems = [];
-    // `owed`: the lines that it has not answered, each of which it does with a view. `opened`: the last act that it opened something for.
-    let left = '', errors = '', said = '', count = 0, view = 0, owed = 0, opened = 0, newest = null, drawing = null, last = 0;
-    const one = {code, timer: null, over: false, program: null, send(what) { owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one === live && node !== undefined) one.send({node, event, value, count: ++count}); };
+    // `pressed`: the last press, until a view answers it, which may open something.
+    let left = '', errors = '', said = '', count = 0, view = 0, pressed = 0, newest = null, drawing = null, last = 0, began = 0;
+    // `owed`: the lines that it has not answered, each of which it does with a view.
+    const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
+    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event !== 'change') pressed = count; };
     const show = () => {
-      drawing = null; last = performance.now();
+      drawing = null;
+      // What the person did in the version before is done first.
+      if (one !== live && live?.owed > 0 && performance.now() - began < ANSWER_MS) { drawing = setTimeout(shows, FRAME_MS); return; }
+      last = performance.now();
       const now = JSON.parse(newest), fresh = one !== live; newest = null;
       // One that shows what no window can has no turn.
       if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
       // What was typed in the version before is told to this one, whose parts are where they were.
-      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value]) : [];
+      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST});
-      view = now.view; top.inert = false;
-      for (const [node, value] of typed) if (node.isConnected && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
+      view = now.view; top.inert = false; if (now.count >= pressed) pressed = 0;
+      for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
-      if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
+      if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
     };
     const fails = why => { errors = why; one.program.kill(1); };
@@ -125,16 +129,19 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
       const lines = (left + out.decode(bytes, {stream: true})).split('\n'); left = lines.pop();
       if (left.length > LINE_MOST) return fails('a view of the app has more than 4 MB');
       for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
-        newest = line; owed--;
-        // Each view may be passed over but for what it opens, once for what the person did, and no more than a few.
-        if (line.includes('"open":')) try { const now = JSON.parse(line); if (now.open && now.count > opened && one === live) { opened = now.count; for (const what of now.open.slice(0, 5)) Promise.resolve(opens(its, what)).catch(error => note(`${title}: ${error.message}`)); } } catch {}
+        if (!newest) began ||= performance.now();
+        newest = line; one.owed--;
+        // Each view may be passed over but for what it opens, once for a press, and no more than a few.
+        if (pressed && line.includes('"open":')) try { const now = JSON.parse(line); if (now.open && now.count >= pressed) { pressed = 0; for (const what of now.open.slice(0, 5)) Promise.resolve(opens(its, what)).catch(error => note(`${title}: ${error.message}`)); } } catch {}
         // What it prints for itself is no view.
       } else if (line) note(`${title}: ${line.slice(0, 500)}`);
       if (newest && drawing === null) { const soon = FRAME_MS - (performance.now() - last); if (soon <= 0) shows(); else drawing = setTimeout(shows, soon); }
     }});
     one.send({});
+    // Where cosmic itself is still to load, a first view takes its time.
+    if (live) setTimeout(() => { if (one === next) { next = null; end(one); over('It showed nothing in 20 seconds.'); done(); } }, FIRST_MS);
     one.program.done.then(status => {
-      its.end(); clearTimeout(drawing); clearInterval(one.timer); done();
+      its.end(); clearTimeout(drawing); clearTimeout(one.late); clearInterval(one.timer); done();
       if (one.over) return;
       one.over = true;
       const why = errors.trim();
@@ -148,7 +155,7 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   const over = (text, more = '') => {
     w.problems = [text, ...(more ? [more] : [])];
     if (!live) return say(text, Object.assign(el('pre', more), {className: 'wrong'}), Object.assign(el('button', 'Start again'), {className: 'main', onclick: () => start()}));
-    bar.replaceChildren(el('p', `${w.file} has changed, but does not work yet. This is the app as it was before.`), Object.assign(el('pre', more || text), {className: 'wrong'})); w.body.prepend(bar);
+    bar.replaceChildren(el('p', `${w.file} has changed, but this is still the app as it was before. ${text}`), Object.assign(el('pre', more), {className: 'wrong'})); w.body.prepend(bar);
   };
   const start = async () => {
     const mine = ++turn; let done;
@@ -163,7 +170,7 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
         if (mine !== turn) return;
         if (!now) { end(live); live = null; return over('The file of this app is gone.'); }
         // It is again what it was before a change that did not work.
-        if (live?.code === now.text) { bar.remove(); w.problems = []; return; }
+        if (live?.code === now.text) { bar.remove(); w.problems = live.problems; return; }
         // A yes is for the text that was there.
         if (now.own || last === now.text) { next = run(now.text, now.own, mine, done); done = null; return; }
         last = now.text;
@@ -176,11 +183,9 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   if (w.app) w.kind = () => 'app';
   // One that is folded away on a phone has no text as it is seen.
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
-  const files = new Set();
   /** Tells it that `from` changed the file `path`. Many that change at once are told at once. */
   w.follows = (path, from) => {
-    if (path === w.file || from && (from === live?.program || from === next?.program)) return;
-    files.add(path); late ??= setTimeout(() => { late = null; for (const one of [live, next]) one?.send({files: [...files]}); files.clear(); }, 50);
+    if (path !== w.file) for (const one of [live, next]) if (one && one.program !== from) { one.files.add(path); one.late ??= setTimeout(() => { one.late = null; if (!one.over) one.send({files: [...one.files]}); one.files.clear(); }, 50); }
   };
   /** Resolves once it shows something, or has ended. */
   w.check = async () => { await Promise.race([first, new Promise(done => setTimeout(done, FIRST_MS))]); return w.problems; };

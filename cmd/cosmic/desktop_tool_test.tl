@@ -8,7 +8,7 @@ local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
-Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "core/wasm/host.mjs", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "core/wasm/host.mjs", letters = "r" }, { path = "desktop/apps/files.tl", letters = "r" } } }
 
 --- `cosmic desktop` at a port that was free a moment ago, and where it is once it says that it is there.
 local function served(): Child.Handle, string
@@ -51,6 +51,7 @@ local function test_the_page_is_in_the_program()
   assert(script.status == 200 and script.headers["content-type"]!:find("javascript", 1, true) ~= nil)
   assert(get("/fonts/IBMPlexMono-Regular.woff2").status == 200)
   assert(get("/host.mjs").body == assert(Fs.read("core/wasm/host.mjs")), "the page has the host of core/wasm, by a link")
+  assert(get("/apps/files.tl").body == assert(Fs.read("desktop/apps/files.tl")), "and the apps of its own")
   -- The page of an agent runs its scripts in a frame that the browser connects to nothing, and in no other.
   local held, plain = get("/frame.html?held"), get("/frame.html")
   assert(held.headers["connection-allowlist"] == "(response-origin)" and held.body:find('<meta name="held">', 1, true) ~= nil)
