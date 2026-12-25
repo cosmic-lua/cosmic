@@ -231,6 +231,8 @@ local class Sites
         -- A tailnet's certificates come from Let's Encrypt, whose servers offer no hybrid key exchange; WireGuard is around it.
         classical = true, ca = if self.ca ~= "" then self.ca else nil end, low_speed_bytes = if wait == Http.FOREVER then 0 else nil end,
         dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+          -- So it is too where the request's own time ends first.
+          ask.lost = true
           local conn, why = ways:dial(host, port, { timeout_ns = WAIT })
           ask.lost = conn == nil
           if conn == nil then return nil, why end

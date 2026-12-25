@@ -1232,8 +1232,9 @@ function log() {
  *  scheme, which cosmic finds. */
 async function read(url, {method, headers, body, from, own, page, at} = {}) {
   const bare = !/^(\w+:\/\/|tab:)/.test(url), to = new URL(bare ? 'http://' + url.trim() : url);
-  // The name as the browser reads it: an international one in its ASCII form, and no user.
-  const href = bare ? url.trim().replace(/^[^/?#]*?(?=(:\d*)?([/?#]|$))/, to.hostname) : to.href;
+  // As the browser reads it, an international name in its ASCII form, but with the port that was typed, also where it is http's own.
+  const port = /^[^/?#\\]*?(:\d+)?(?:[/?#\\]|$)/.exec(url.trim())?.[1] ?? '', user = to.username || to.password ? `${to.username}:${to.password}@` : '';
+  const href = bare ? user + to.hostname + port + to.pathname + to.search : to.href;
   if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
   const got = await cosmic('fetch', {url: href, method: method === undefined ? undefined : String(method), headers, from, own, page, at, body: body == null ? undefined : to64(body)});
