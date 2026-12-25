@@ -56,7 +56,10 @@ local function test_the_page_is_in_the_program()
   assert(held.headers["connection-allowlist"] == "(response-origin)" and held.body:find('<meta name="held">', 1, true) ~= nil)
   assert(plain.headers["connection-allowlist"] == nil and plain.body:find('<meta name="held">', 1, true) == nil)
   assert(get("/core.wasm").body:sub(1, 4) == "\0asm")
-  for _, path in ipairs({ "/tabos/9999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
+  -- This cosmic carries nobody's desktop, and gives the page what one that does is made of.
+  assert(page.body:find("data-carries", 1, true) == nil)
+  assert(get("/launcher.bin").body:sub(1, 9) == "#!/bin/sh")
+  for _, path in ipairs({ "/state.sealed", "/tabos/9999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
     assert(get(path).status == 404, path)
   end
   for _, name in ipairs({ "tabos", "cosmic" }) do
