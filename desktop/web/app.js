@@ -381,7 +381,7 @@ async function desktop(key) {
   // What a fresh start left goes, where none is open now.
   if (!FRESH) navigator.locks.request('tab-fresh', {ifAvailable: true}, lock => lock && clear(null, /^tab-fresh(-\d+)?$/)).catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  await back(); heaven.open();
+  await lingered; await back(); heaven.open();
   painted().catch(error => note(error.message));
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
@@ -1102,6 +1102,14 @@ function browse(url, from, {agent, title, html} = {}) {
   return w;
 }
 
+/** How long the galaxy turns before the desktop is there, in milliseconds. */
+const LINGER = 4000;
+/** Over once the galaxy has turned for a while, however fast the page loads: at once for whoever presses a key or taps, and where nothing moves. */
+const lingered = new Promise(done => {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) return done();
+  setTimeout(done, LINGER - performance.now());
+  for (const what of ['keydown', 'pointerdown']) addEventListener(what, done, {once: true, capture: true});
+});
 async function land() {
   // Loaded again, since the other tab may have moved the store to a newer version; but a link's key, which is held in
   // this page alone, would be lost.
@@ -1113,7 +1121,7 @@ async function land() {
   keep.pool = store?.whole ? store.name : BASE; keep.lock = JSON.parse(store?.whole && store.lock || 'null');
   await clear(keep.pool);
   if (keep.lock) {
-    who('locked');
+    await lingered; who('locked');
     return splash('This tab is locked', '', 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
       try { await desktop(await Lock.open()); } catch (error) {

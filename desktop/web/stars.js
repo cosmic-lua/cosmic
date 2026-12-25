@@ -62,7 +62,7 @@ export function sky(canvas, loading) {
       const seen = loading && Number(getComputedStyle(loading).opacity) > 0.2, end = () => { way = 1; draw(); loading?.remove(); };
       if (!seen || calm.matches || document.hidden) return end();
       loading.classList.add('gone');
-      const first = performance.now(), step = now => { const t = (now - first) / 1700; if (t >= 1) return end(); way = 1 - (1 - Math.max(0, t)) ** 3; draw(); requestAnimationFrame(step); };
+      const first = performance.now(), step = now => { const t = (now - first) / 2400; if (t >= 1) return end(); way = 1 - (1 - Math.max(0, t)) ** 3; draw(); requestAnimationFrame(step); };
       way = 0; requestAnimationFrame(step);
     },
     /** Lights the stars of `numbers`; `fresh` ones flare. */
