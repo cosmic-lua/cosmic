@@ -79,14 +79,14 @@ self.onmessage = ({data}) => {
 };
 
 async function main() {
-  const {pool, key, ca, move: change, module, database: {index, parts}} = await begun;
+  const {pool, key, ca, store, move: change, module, database: {index, parts}} = await begun;
   if (change) {
     try { await move(change, module); say({moved: true}); } catch (error) { say({why: String(error?.message ?? error)}); }
     return;
   }
   database = new PartedBytes(index, parts, text => say({event: 'log', text}));
   const files = await PrivateFiles.open(pool, key ? {key, module} : undefined);
-  host = new Host({args: ['cosmic', '--database', '/cosmic.db', 'desktop', '--node'], files: {'/cosmic.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {})}, schemes: {page},
+  host = new Host({args: ['cosmic', '--database', '/cosmic.db', 'desktop', '--node'], files: {'/cosmic.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {}), ...(store ? {TAB_STORE: store} : {})}, schemes: {page},
     out: (_fd, bytes) => say({event: 'log', text: decoder.decode(bytes).trimEnd()})});
   await host.mount('/data', files);
   const status = await host.run(module);

@@ -23,6 +23,7 @@ local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
 local Stream = require("cosmic.stream")
+local type Stored = require("cmd.cosmic.tabos.store")
 local Story = require("cmd.cosmic.tabos.story")
 local type Key = require("cosmic.key")
 local Tls = require("cosmic.tls")
@@ -38,6 +39,8 @@ local type Ask = {string: Json.Value}
 local DATA <const> = Env.get("TAB_DATA") or ""
 local WAIT <const> = Clock.seconds(20)
 local MOST <const> = 24 * 1024 * 1024
+--- How long after one look for something to store comes the next.
+local SAVE_EVERY <const> = Clock.seconds(60)
 
 --- `text` with "?" for each byte past ASCII, where it is not UTF-8.
 local function plain(text: string): string
@@ -100,6 +103,10 @@ local class Desk
   --- What the page's challenge of a sign-in to OpenRouter was made from, until one signed in.
   mut pkce?: Oauth.Pkce
   answers: Poll.Waiters
+  --- The stored desktop, once something asks for it; why its last save did not work, "" where it did; and whether another device saved apart.
+  mut stored?: Stored.Store
+  mut unsaved: string
+  mut split: boolean
 
   --- A string that the store holds by `name`, "" for none.
   function kept(self, name: string): string
@@ -203,6 +210,85 @@ local class Desk
     return { status = Json.integer_of(got["status"]) or 0, headers = {}, body = Json.string_of(got["body"]) or "" }
   end
 
+  --- What this desktop has at the server that keeps it for the person's other devices.
+  function store(self): Stored.Store
+    local there = self.stored
+    if there ~= nil then return there end
+    -- Opened when it is asked for: what it brings is not to hold up a start.
+    local Store = require("cmd.cosmic.tabos.store")
+    local made = Store.of(self.keys, self.files, DATA, "/tmp", Env.get("TAB_STORE") or Store.ORIGIN,
+      function(method: string, url: string, headers: {string: string}, body: string): (Stored.Reply) | (nil, Failure)
+        local heads: mut {string: Json.Value} = {}
+        for name, value in pairs(headers) do
+          heads[name] = value
+        end
+        local got, why = self:question("web", { method = method, url = url, headers = heads, body = Codec.base64(body), bytes = true, raw = true })
+        if got == nil then return nil, why end
+        local bytes, bad = Codec.unbase64(Json.string_of(got["body"]) or "")
+        if bytes == nil then return nil, bad end
+        return { status = Json.integer_of(got["status"]) or 0, body = bytes }
+      end)
+    self.stored = made
+    return made
+  end
+
+  --- Saves what changed, where the desktop is stored. Where another device saved since, the page asks the person which one goes on, and
+  --- nothing is saved until then.
+  function save(self)
+    if self.split or self:kept("store.on") == "" then return end
+    local Store = require("cmd.cosmic.tabos.store")
+    local saved, why = Store.save(self:store(), false)
+    if saved == nil then
+      if self.unsaved == "" then
+        self:event("log", { text = "The desktop was not saved in the store: " .. why.message })
+      end
+      self.unsaved = why.message
+      return
+    end
+    self.unsaved = ""
+    local newer = saved.newer
+    if newer ~= nil and not self.split then
+      self.split = true
+      self:event("store", { at = newer.at })
+    end
+  end
+
+  --- What the page asks of the store by itself. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
+  --- what changed. `settle`: `theirs` goes on, or this one. `door`: the passkey of `secret` opens it too.
+  function keep(self, ask: Ask): (Ask) | (nil, Failure)
+    local what = ask["what"]
+    if self:kept("store.on") == "" then return { on = false } end
+    if what == "save" then
+      self:save()
+      return { on = true }
+    end
+    local Store = require("cmd.cosmic.tabos.store")
+    if what == "look" then
+      local news, why = Store.look(self:store())
+      if news == nil then return nil, why end
+      local newer = news.newer
+      self.split = newer ~= nil
+      if newer == nil then return { on = true } end
+      return { on = true, newer = true, at = newer.at, changed = news.changed }
+    elseif what == "door" then
+      local secret = Codec.unbase64(Json.string_of(ask["secret"]) or "")
+      if secret == nil or #secret ~= 32 then
+        return nil, Failure.new("a door takes a passkey's secret")
+      end
+      local ok, why = Store.door(self:store(), secret)
+      if ok == nil then return nil, why end
+      return { on = true }
+    end
+    local theirs = ask["theirs"] == true
+    local folder = (if theirs then "before-" else "elsewhere-" end) .. (Json.string_of(ask["stamp"]) or "") .. "/"
+    local aside, why = Store.settle(self:store(), theirs, folder)
+    if aside == nil then return nil, why end
+    self.split = false
+    if theirs then self.story = Story.open(self.keys, self.files) end
+    self:event("files", {})
+    return { on = true, folder = folder, aside = Json.array(table.move(aside, 1, #aside, 1, {})) }
+  end
+
   --- The words of `sound`, which the page recorded in the form `kind`: by the first company that hears and has a key here.
   function hear(self, sound: string, kind: string): (Ask) | (nil, Failure)
     local Hear = require("cmd.cosmic.tabos.hear")
@@ -260,6 +346,21 @@ local class Desk
       if got == nil then return nil, why end
       if got.other then self.sites:clear() end
       return { text = got.text, seal = got.question ~= nil, question = got.question or "", other = got.other }
+    end
+    if typed[1] == "store" then
+      local StoreCommand = require("cmd.cosmic.tabos.store_command")
+      local held = Json.string_of(ask["secret"])
+      local secret: string? = nil
+      if held ~= nil then
+        secret = Codec.unbase64(held)
+        if secret == nil or #secret ~= 32 then
+          return nil, Failure.new("the passkey gave no secret that this page knows")
+        end
+      end
+      local got, why = StoreCommand.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), secret = secret,
+        locked = ask["locked"] == true, stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
+      if got == nil then return nil, why end
+      return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
     end
     local got, why = Commands.run({ read = function(name: string): string
       return self:kept(name)
@@ -823,6 +924,8 @@ local class Desk
         return nil, Failure.new("unpack takes a directory, a key and maybe a name")
       end
       return self:unpack(work, key, name)
+    elseif what == "store" then
+      return self:keep(ask)
     elseif what == "story" then
       return self.story:act(ask)
     elseif what == "join" then
@@ -1044,12 +1147,17 @@ return function(_argv: {string}): integer
       if say ~= nil then say("tunnel", {}) end
     end)
     local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
-      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run") }
+      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then
       Poll.spawn(function() tunnel:resume() end)
     end
+    local saving = Poll.spawn(function()
+      while Clock.sleep(SAVE_EVERY) do
+        desk:save()
+      end
+    end)
     local lines = Stream.lines(talk or Stream.from_fd(0), 2 * MOST)
     for line in lines:each() do
       Poll.spawn(function()
@@ -1070,6 +1178,7 @@ return function(_argv: {string}): integer
     local node = desk.node
     if node ~= nil then node:close() end
     tunnel:stop()
+    saving:cancel()
   end)
   return 0
 end

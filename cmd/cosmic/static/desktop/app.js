@@ -106,10 +106,12 @@ const on = {
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: error.message})).catch(() => {});
   },
   /** A request of the tab's own program, not of one that runs in it. */
-  web({ask, url, bytes, body, ...how}) {
-    fetch(url, {...how, body: bytes ? from64(body) : body || undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(30_000)}).then(async got => ({status: got.status, body: await got.text()}))
+  web({ask, url, bytes, raw, body, ...how}) {
+    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 120_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(new Uint8Array(await got.arrayBuffer())) : await got.text()}))
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: `${new URL(url).hostname} did not answer: ${error.message}`})).catch(() => {});
   },
+  /** Another device saved this desktop while this one changed. */
+  store(news) { elsewhere({...news, changed: true}); },
   conn(event) { kernel.conn(event); },
   piece({stream, body}) { const take = pieces.get(stream); if (body === undefined) pieces.delete(stream); take?.(body === undefined ? null : from64(body)); },
   // Many files that change at once are looked at once.
@@ -184,7 +186,7 @@ const tab = {
   },
   /** A command of the terminal that the tab's own program reads: what it says, and may ask first. */
   async command(more) {
-    const got = await cosmic('command', {...more, origin: location.origin});
+    const got = await cosmic('command', {...more, origin: location.origin, stamp: stamp()});
     if (got.other) await leaveSites();
     return got;
   },
@@ -197,10 +199,25 @@ const tab = {
   lock: () => change(async () => {
     if (keep.lock) throw new Error('this tab is locked with a passkey already');
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
-    const {signal} = Lock.over, {key, lock} = await Lock.make(signal);
+    const {signal} = Lock.over, {key, lock, secret} = await Lock.make(signal);
     signal.throwIfAborted();
     await move(undefined, key, lock);
+    // The new passkey opens the stored desktop too, where there is one.
+    await cosmic('store', {what: 'door', secret: to64(secret)}).catch(error => note(error.message));
+    return {id: from64(lock.id), secret};
   }),
+  /** `cosmic store` with what was `given` for it so far. Another desktop comes with nothing at work beside it. */
+  async store(given) {
+    const ask = () => tab.command({...given, locked: !!keep.lock});
+    if (given.words[1] !== 'open') return ask();
+    if (!given.typed) { busy(); return ask(); }
+    return change(async () => { const got = await ask(); if (got.reload) leaving = true; return got; });
+  },
+  /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
+  passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
+  /** Locks this tab with a passkey that was given. */
+  sealed_by: ({id, secret}) => change(async () => { const {key, lock} = await Lock.seal(id, secret); await move(undefined, key, lock); }),
+  again: () => { leaving = true; location.reload(); },
   unlock: () => change(async () => {
     if (!keep.lock) throw new Error('this tab has no lock');
     await move(await Lock.open(), undefined, null);
@@ -278,14 +295,16 @@ const Lock = {
     const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
     return crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode('tab wrap 1')}, base, {name: 'AES-GCM', length: 256}, false, [use]);
   },
-  async secret(id, signal = this.over.signal) {
+  async secret(id, signal) { return (await this.ask(id, signal)).secret; },
+  /** What the passkey `id` gives, or with none, the one that the person chooses: that, and which one it was. */
+  async ask(id, signal = this.over.signal) {
     const got = await navigator.credentials.get({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
-      allowCredentials: [{type: 'public-key', id}], userVerification: 'required', extensions: {prf: {eval: {first: this.salt}}}}});
+      allowCredentials: id ? [{type: 'public-key', id}] : [], userVerification: 'required', extensions: {prf: {eval: {first: this.salt}}}}});
     const found = got.getClientExtensionResults().prf?.results?.first;
     if (!found) throw new Error('This passkey cannot make a key (no PRF). Another browser or passkey may.');
     const secret = FORM.bytes(found);
     if (secret?.length !== 32) throw new Error(`This passkey's answer has a form that this page does not know (${FORM.name(found)}).`);
-    return secret;
+    return {id: id ?? FORM.bytes(got.rawId) ?? FORM.bytes(got.id), secret};
   },
   async make(signal) {
     const made = await navigator.credentials.create({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -308,7 +327,7 @@ const Lock = {
   async seal(id, secret) {
     const key = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
     const sealed = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, await this.wrap(secret, 'encrypt'), key);
-    return {key, lock: {id: to64(id), iv: to64(iv), sealed: to64(new Uint8Array(sealed))}};
+    return {key, secret, lock: {id: to64(id), iv: to64(iv), sealed: to64(new Uint8Array(sealed))}};
   },
   async open() {
     const {id, iv, sealed} = keep.lock;
@@ -339,7 +358,7 @@ function start(key) {
   mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
   return new Promise((done, fail) => {
     started = done; failed = fail;
-    COSMIC.start(mine, {start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).then(() => {
+    COSMIC.start(mine, {start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined, store: LOCAL ? localStorage['tab-os.test-store'] : undefined}).then(() => {
       if (mine !== worker) COSMIC.stop(mine);
     }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
@@ -415,11 +434,40 @@ function splash(title, text, act, does, more = false) {
   $('title').textContent = title; $('note').textContent = text;
   $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('over').hidden = !more;
 }
+/** The time here, as the end of a folder's name. */
+function stamp() {
+  const now = new Date(), two = number => String(number).padStart(2, '0');
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
+}
+let deciding = null;
+/** Has the person say which desktop goes on, this one or the one that another device saved. `begun` is whether this one is open already. */
+function elsewhere(news, begun = true) {
+  return deciding ??= (async () => {
+    const {choose} = await import('./carry.js');
+    await choose(news, async theirs => {
+      const settle = () => cosmic('store', {what: 'settle', theirs, stamp: stamp()});
+      if (!begun || !theirs) { const {aside, folder} = await settle(); if (aside.length) { await kernel.next(() => kernel.told(aside)); note(`The files that only the other one had are in ${folder}`); } return; }
+      await change(async () => { await settle(); leaving = true; });
+      location.reload();
+    });
+  })().catch(error => note(error.message)).finally(() => { deciding = null; });
+}
+/** Whether another device saved this desktop since, where it is stored: that one goes on if nothing changed here, and else the person says which. */
+async function followed() {
+  const look = cosmic('store', {what: 'look'}), news = await Promise.race([look, new Promise(done => setTimeout(done, 2500))]);
+  // No start waits longer for the network.
+  if (!news) return void look.then(news => { if (news.newer) return elsewhere(news); }).catch(error => note(error.message));
+  if (!news.newer) return;
+  if (news.changed) return elsewhere(news, false);
+  who('opening what another device saved');
+  try { await cosmic('store', {what: 'settle', theirs: true, stamp: stamp()}); } finally { who(''); }
+}
 async function desktop(key) {
   // A fast start says nothing.
   const slow = setTimeout(() => who('loading'), 3000);
   try { await start(key); } finally { clearTimeout(slow); if ($('who').textContent === 'loading') who(''); }
   if (carried()) await arrive();
+  await followed().catch(error => note(error.message));
   $('gate').hidden = true; covered('gate', false);
   const all = rest();
   all.catch(() => {});
@@ -431,7 +479,10 @@ async function desktop(key) {
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
-  addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
+  addEventListener('visibilitychange', () => {
+    if (document.hidden) keepShape().then(() => cosmic('store', {what: 'save'})).catch(() => {});
+    else cosmic('store', {what: 'look'}).then(news => { if (news.newer) return elsewhere(news); }).catch(error => note(error.message));
+  });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
   if (carried() && (await tab.secret('carried')).value !== carried()) {

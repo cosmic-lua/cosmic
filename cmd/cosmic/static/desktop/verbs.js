@@ -1,5 +1,6 @@
 // What the word `cosmic` does in a terminal: a few verbs are the tab's own work, whose words its program reads and says
 // (cmd/cosmic/tabos/commands.tl), the lock is the page's, and every other is cosmic itself, a program of its own.
+import {to64} from './kernel.js';
 
 /** The help of the verbs that only this page has. */
 const OWN = {
@@ -49,12 +50,13 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
-    if (/^(key|lock|unlock|erase|wireguard)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
-    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    if (/^(key|lock|unlock|erase|wireguard|store)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
+    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|store|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
+    if (verb === 'store' || (verb === 'help' && which === 'store')) return this.stored(verb === 'help' ? ['store', '--help'] : words, io);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'serve'].includes(rest[0])) return this.asked(words, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help') && !rest.includes('-h')) return this.asked(words, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
@@ -115,6 +117,19 @@ export class Verbs {
     if (got.join) await this.held(tab.up({...got.join, login: url => { terminal.print('To add this tab to your tailnet, sign in and approve it:\n\n  '); terminal.link(url); terminal.print('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
     if (got.ends) await tab[got.ends](); else if (got.seal || got.join) got = await held({again: true, locked: tab.locked()});
     io.out(got.text);
+  }
+
+  /** `cosmic store`: the tab's program says what it needs, one thing at a time, and this gets it. */
+  async stored(words, io) {
+    const {tab, terminal} = this, given = {words, cwd: io.cwd};
+    for (let passkey; ;) {
+      const got = await this.held(tab.store(given)), text = got.text.replace('{at}', () => new Date(got.at).toLocaleString());
+      if (!got.passkey && !got.question && !got.seal) { io.out(text); if (got.reload) tab.again(); return; }
+      if (text) terminal.print(text);
+      if (got.passkey) { passkey = await this.held(tab.passkey(got.passkey), tab.unask); given.secret = to64(passkey.secret); }
+      if (got.seal) await tab.sealed_by(passkey);
+      if (got.question) await this.quietly(async () => { given.typed = (await this.held(terminal.ask(got.question, got.hidden))).trim(); });
+    }
   }
 
   /** Does `work`, which asks for a key: what is typed ahead of the question is not shown, and goes to nothing else. */

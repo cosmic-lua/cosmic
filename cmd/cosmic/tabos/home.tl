@@ -33,9 +33,9 @@ local class Keys is Store.State
     end)
   end
 
-  --- Forgets the node, and keeps the person's own secrets and the WireGuard tunnel.
+  --- Forgets the node, and keeps the person's own secrets, the WireGuard tunnel and the stored desktop.
   function forget(self): (true) | (nil, Failure)
-    return self.db:run("DELETE FROM keep WHERE name NOT LIKE 'secret.%' AND name NOT LIKE 'wireguard.%'")
+    return self.db:run("DELETE FROM keep WHERE name NOT LIKE 'secret.%' AND name NOT LIKE 'wireguard.%' AND name NOT LIKE 'store.%'")
   end
 end
 
