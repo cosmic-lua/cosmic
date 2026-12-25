@@ -282,6 +282,8 @@ export class Agent {
   drawing(window) {
     const w = this.window(window);
     if (!((w.agent || w.app) && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
+    // It could put its own likeness there, for the person to click in.
+    if (this.page && w !== this.page && w.agent !== this) throw new Error('a page changes no drawing but its own');
     return w;
   }
   /** Runs `js` in a drawing, so that the agent can try what it made. No press there counts as the person's. A page may not: it

@@ -1272,7 +1272,7 @@ function browse(url, from, {agent, title, html} = {}) {
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
         const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
-        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing'} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
         else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.
