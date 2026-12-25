@@ -423,7 +423,8 @@ end
 --- `cosmic build --host` lays one out: the core first, which the kernel
 --- runs directly, with no launcher and no shell, then the database it
 --- runs (its `main`). It runs only where this core runs. Write it with
---- [`Fs.write`] and mode 0755 to start it. `database` is a SQLite
+--- [`Fs.write`] and mode 0755 to start it. In a web page, whose core is no
+--- file, the program is `database` alone. `database` is a SQLite
 --- database's bytes, as [`Store.seal`] writes one; nil and a Failure
 --- when it is not one, or when this process has no artifact of its own
 --- to take its core from (a bare core started on a database).
@@ -439,6 +440,10 @@ end
 function Store.host_program(database: string): (string) | (nil, Failure)
   local core, trouble = store.trusted_core()
   if core == nil then return nil, Failure.new("no core to make a program of: " .. trouble) end
+  -- The core of a web page is no file, and runs a database as its program.
+  if core.bytes == "" and database:sub(1, #layout.sqlite_header) == layout.sqlite_header then
+    return database
+  end
   local program, layout_trouble = layout.host_program(core, database, Hash.sha256)
   if program == nil then return nil, Failure.new(layout_trouble) end
   return program

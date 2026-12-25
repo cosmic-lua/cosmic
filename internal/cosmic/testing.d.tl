@@ -161,6 +161,13 @@ local record testing
     poll: function(fds: {integer}, events: {integer}, timeout_ms: integer): ({integer}) | (nil, string, integer),
     epoll_wait: function(epfd: integer, timeout_ms: integer): ({integer}) | (nil, string, integer))
 
+  --- The last call of a system table that failed because this system has
+  --- no such call, as a page has no `mkfifo`, since the last time this was
+  --- asked: real in the core of wasm, and nil in every other, where a
+  --- kernel's ENOSYS is that kernel's to explain. With it, whether cosmic goes
+  --- on without that call, as without `copy_file_range`.
+  absent_call: function(): string?, boolean
+
   --- Puts back the functions [`hold_waits`] took out.
   release_waits: function()
 
