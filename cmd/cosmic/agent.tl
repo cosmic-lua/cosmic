@@ -361,6 +361,8 @@ local record Openings
   mut refusals: integer
   --- How many messages the person had written then.
   mut said: integer
+  --- The file of `--transcript`, which each start of the session goes on with.
+  mut transcript?: Fs.File
 end
 
 --- What a held session that was granted a path goes on with, started again.
@@ -427,7 +429,7 @@ end
 local TRANSCRIPT <const> = "COSMIC_AGENT_TRANSCRIPT_FD"
 local TRANSCRIPT_FD <const> = 203
 
---- The file of `--transcript`, emptied, or false where none is asked for. A held session is given it open, by its starter:
+--- The file of `--transcript`, new, or false where none is asked for. A held session is given it open, by its starter:
 --- the file may lie where neither the session nor its tools reach.
 local function transcript_file(r: Run, got: Flags.Parsed): (Fs.File | false) | (nil, Failure)
   local path = got.values["--transcript"]
@@ -435,8 +437,18 @@ local function transcript_file(r: Run, got: Flags.Parsed): (Fs.File | false) | (
   if r.io.env("COSMIC_AGENT_HELD") == "1" and r.io.env(TRANSCRIPT) ~= nil then
     return Fs.from_fd(TRANSCRIPT_FD)
   end
-  -- It holds what the tools read, as the sessions do, so it is for its owner alone.
-  return Fs.open_write(path, 0x180)
+  -- It holds what the tools read, as the sessions do, so it is for its owner alone. The old file goes and is not
+  -- emptied: a link that a command left there leads nowhere, and another run goes on writing the file that it has.
+  local there, _ = Fs.lstat(path)
+  local is_new = path:find("^/dev/") == nil and (there == nil or there.kind == "file" or there.kind == "link")
+  if there ~= nil and is_new then
+    local gone, why = Fs.remove(path)
+    if not gone then return nil, why end
+  end
+  -- To be read too: a session that nests is handed no file that is open for writing alone.
+  local fd, why, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT | (if is_new then sys.O_EXCL else 0 end), 0x180)
+  if fd == nil then return nil, Failure.of_errno(errno, why, path) end
+  return Fs.from_fd(fd)
 end
 
 --- Whether the run is a chat that asks about each host its commands are refused ([`Ask`]): one on a terminal, whose
@@ -676,12 +688,12 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): (Sandbox.Poli
   return tools_policy(here, config)
 end
 
---- Why a file that `got` or the environment names, for the agent itself to read, is not read, or "": a command may
+--- Why a file that `got` or the environment names, for the agent itself to read or write, is refused, or "": a command may
 --- have left the link that leads to it. The certificates are not among them ([`session_policy`]).
 local function planted_file(r: Run, got: Flags.Parsed, here: string): string
   local named: {{string}} = { { "--run-text", got.values["--run-text"] or "" },
     if got.values["--mcp"] ~= nil then { "--mcp", got.values["--mcp"] or "" } else { "the MCP config", mcp_config(r) } end,
-    { "GITHUB_APP_KEY_FILE", r.io.env("GITHUB_APP_KEY_FILE") or "" },
+    { "GITHUB_APP_KEY_FILE", r.io.env("GITHUB_APP_KEY_FILE") or "" }, { "--transcript", got.values["--transcript"] or "" },
     -- Read where no key is given ([`Auth.from`]).
     { "ANTHROPIC_IDENTITY_TOKEN_FILE", if (r.io.env("ANTHROPIC_API_KEY") or "") == "" and
         (r.io.env("ANTHROPIC_AUTH_TOKEN") or "") == "" then r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or "" else "" end } }
@@ -1335,17 +1347,19 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
       code = bare.undone
     else
       if file ~= false then
-        local lost = false
+        -- A held session that is started again finds the file with all that was said.
+        local lost, there = false, r.again_id ~= nil and r.io.env("COSMIC_AGENT_HELD") == "1"
         local write = Show.transcript(function(text: string)
-          if lost then return end
+          if lost or there then return end
           local ok, write_why = file:write(text)
           if ok then return end
           lost = true
           r.complain(name .. ": --transcript: " .. tostring(write_why) .. "; the session goes on without it")
-        end)
+        end, { most_lines = 40 })
         for _, message in ipairs(opened.session.messages) do
           write(message)
         end
+        there = false
         r.transcript = write
       end
       code = go(opened.session)
@@ -2414,15 +2428,15 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   for number, fd in pairs(handed.fds) do
     handed_on[number] = fd
   end
-  local file, file_why = transcript_file(r, got)
+  local kept = if from ~= nil then from.openings.transcript else nil end
+  local file, file_why: (Fs.File | false)?, Failure? = kept, nil
+  if file == nil then file, file_why = transcript_file(r, got) end
   if file == nil then
     handed.release()
     r.complain(name .. ": --transcript: " .. tostring(file_why))
     return bare.undone
   end
-  local _file <close> = Defer.new(function()
-    if file ~= false then local _, _ = file:close() end
-  end)
+  -- It stays open until this run ends, for a session that is started again.
   if file ~= false then handed_on[TRANSCRIPT_FD] = file.fd end
   local start: Child.Options = { policy = held_to, cwd = here, fds = handed_on, timeout_ns = Child.FOREVER }
   local ended: Child.Result? = nil
@@ -2449,12 +2463,9 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local judged = openings.judged or Auto.new(talk_now, pipes.note, asker)
     judged:moves(talk_now, pipes.note)
     openings.judged = judged
-    local fds: mut {integer: integer} = {}
-    for number, fd in pairs(handed_on) do
-      fds[number] = fd
-    end
+    if file ~= false then openings.transcript = file end
     for number, fd in pairs(pipes.fds) do
-      fds[number] = fd
+      handed_on[number] = fd
     end
     local granted: mut {string} = {}
     Poll.run(function()
@@ -2489,7 +2500,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
           end
         end
       end) else nil end
-      ended, trouble = HeldRun.run(command, { ...start, fds = fds,
+      ended, trouble = HeldRun.run(command, { ...start,
         ask_connect = function(host: string, port: integer): Child.Approval?
           if pipes.said().auto then return judged:decide(host, port) end
           return if asker ~= nil then asker:decide(host, port) else nil end

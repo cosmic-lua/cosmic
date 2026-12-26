@@ -119,7 +119,7 @@ local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   for _, mode in ipairs({ "write", "off" }) do
     local wrote = assert(Fs.read(base .. "/" .. mode .. ".md"))
     assert(wrote:find("^## user\n\nhi\n\n## assistant\n\n<details>\n<summary>Ran a program</summary>\n") ~= nil and
-        wrote:sub(-7) == "\ndone\n", wrote)
+        wrote:sub(-6) == "\ndone\n", wrote)
   end
   assert(bodies[2]!:find("PATH=", 1, true) ~= nil and bodies[4]!:find("HOME=", 1, true) ~= nil, bodies[4])
 end
@@ -776,7 +776,7 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   }
   local judges: mut {string} = {}
   local seen: mut {string} = {}
-  local ran, _ = asked(tmp, { "ask", "--auto", "PERSON-WORDS" }, function(body: string): string
+  local ran, _ = asked(tmp, { "ask", "--auto", "--transcript", "../talk.md", "PERSON-WORDS" }, function(body: string): string
     if body:find("You decide whether an act", 1, true) ~= nil then
       judges[#judges + 1] = body
       return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "yes"}')))
@@ -793,6 +793,10 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   assert(third:find("INSIDE", 1, true) == nil and third:find("PERSON-WORDS", 1, true) ~= nil, third)
   assert(fourth:find("INSIDE\\tnil\\tnil", 1, true) ~= nil, fourth)
   assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
+  -- The transcript goes on in the file that the first start had.
+  local talk = assert(Fs.read(base .. "/talk.md"))
+  assert(select(2, talk:gsub("PERSON%-WORDS", "")) == 1 and select(2, talk:gsub("\n<details>\n", "")) == 4 and
+      select(2, talk:gsub("\n</details>\n", "")) == 4 and talk:find("INSIDE\tnil\tnil", 1, true) ~= nil, talk)
   assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
 end
 

@@ -393,17 +393,16 @@ function Show.session(history: Sessions.History, options?: Show.SessionOptions):
   return table.concat(out, "\n\n") .. "\n"
 end
 
---- `text` with the code fence that it leaves open, if any, closed, so that what comes after it is no code.
+--- `text` with the code fence that it leaves open, as a reply that was stopped may, closed: what comes after it is no
+--- code. A fence in a list ends with its item.
 local function closed(text: string): string
   local open: string? = nil
   for line in (text .. "\n"):gmatch("(.-)\n") do
-    local run, rest = line:match("^ ? ? ?(```+)(.*)$")
-    if run == nil then run, rest = line:match("^ ? ? ?(~~~+)(.*)$") end
-    if run == nil or rest == nil then continue end
     if open == nil then
-      if run:sub(1, 1) == "~" or rest:find("`", 1, true) == nil then open = run end
-    elseif run:sub(1, 1) == open:sub(1, 1) and #run >= #open and String.trim(rest) == "" then
-      open = nil
+      open = line:match("^(```+)[^`]*$") or line:match("^~~~+")
+    else
+      local run = line:match("^ ? ? ?(```+)%s*$") or line:match("^ ? ? ?(~~~+)%s*$")
+      if run ~= nil and run:sub(1, #open) == open then open = nil end
     end
   end
   return if open ~= nil then text .. "\n" .. open else text end
@@ -438,7 +437,7 @@ function Show.transcript(out: function(text: string), options?: Show.SessionOpti
         if p.kind == "text" then
           if words ~= "" then put(m.role, closed(words)) end
         elseif p.kind == "thinking" then
-          if words ~= "" then fold("Thought", { closed(words) }) end
+          if words ~= "" then fold("Thought", { "> " .. words:gsub("\n", "\n> ") }) end
         elseif p.kind == "tool_use" then
           calls[p.call or ""] = p
         elseif p.kind == "tool_result" then
