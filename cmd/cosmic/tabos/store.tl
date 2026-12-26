@@ -232,11 +232,11 @@ local class Store
   end
 end
 
---- Forgets here that the desktop is stored.
+--- Forgets here that the desktop is stored. An invite that it asked for may still serve.
 local function forgotten(store: Store): (true) | (nil, Failure)
   local ok, why = Carry.apart(store.keys)
   if ok == nil then return nil, why end
-  return store.keys.db:run("DELETE FROM keep WHERE name LIKE 'store.%'")
+  return store.keys.db:run("DELETE FROM keep WHERE name LIKE 'store.%' AND name <> 'store.ask'")
 end
 
 --- Why the server did not do what it was asked. A desktop that was deleted there goes on here, stored no more.
@@ -896,14 +896,38 @@ function Stored.long(ms: integer): string
   return if count < 1 then "less than a minute" else tostring(count) .. " " .. what .. (if count == 1 then "" else "s" end) end
 end
 
+--- What the server answers where a key of its own signs, which comes from `seed`: for who has no stored desktop.
+function Stored.signed(store: Store, seed: string, method: string, path: string, body: string): (string) | (nil, Failure)
+  local got, why = store:ask(box_of(derived(seed, "the name of who asks")), method, path, body)
+  if got == nil then return nil, why end
+  if got.status ~= 200 and got.status ~= 201 then return nil, refused(store, got) end
+  return got.body
+end
+
+--- Whether an invite may have that `name`.
+function Stored.may_name(name: string): boolean
+  return #name <= 40 and name:find("^[a-z0-9][a-z0-9-]*$") ~= nil
+end
+
+--- The bytes that the code of a wish comes from.
+function Stored.wished(seed: string): string
+  return derived(seed, "the code of who asks")
+end
+
+--- The code of an invite that the random `bytes` stand for.
+function Stored.code_of(bytes: string): string
+  local code = bytes:sub(1, CODE):gsub(".", function(one: string): string
+    local at = one:byte()! % #LETTERS + 1
+    return LETTERS:sub(at, at)
+  end)
+  return code
+end
+
 --- Makes an invite by `name`, or another in the place of one that holds nothing.
 function Stored.invite(store: Store, name: string): (Link) | (nil, Failure)
   local random, why = Rand.entropy(CODE)
   if random == nil then return nil, why end
-  local code = random:gsub(".", function(one: string): string
-    local at = one:byte()! % #LETTERS + 1
-    return LETTERS:sub(at, at)
-  end)
+  local code = Stored.code_of(random)
   local body, why2 = Json.encode({ hash = Hash.hex_sha256(code) })
   if body == nil then return nil, why2 end
   local got, why3 = managed(store, "PUT", "/invite/" .. name, body)

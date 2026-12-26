@@ -235,6 +235,8 @@ const tab = {
   },
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
+  /** Asks for an invite to the store, in a window. */
+  ask_for_invite: () => ask_here(),
   /** Locks this tab with a passkey that was given. */
   sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret)),
   again: () => { leaving = true; location.reload(); },
@@ -539,7 +541,7 @@ async function desktop(make) {
   });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
-  // For the owner of the store alone. One that does not answer is no news.
+  // For the owner of the store, and for who asked for an invite. One that does not answer is no news.
   cosmic('store', {what: 'feedback'}).then(({said}) => { if (said) shellWindow().terminal.say(said, 'hint'); }).catch(() => {});
   if (carried() && (await tab.secret('carried')).value !== carried()) {
     shellWindow().terminal.say('This cosmic carries another desktop than the one you see.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
@@ -601,6 +603,23 @@ async function invite() {
   w.gone = () => { link = null; asking = false; covered('invite', false); over.abort(); clearTimeout(timer); if (!bare) tab.unask(); };
   yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
   tools.append(no, yes, ...without); w.body.append(tools); no.focus();
+}
+/** `cosmic store ask` in a window: words for the owner of the store, who alone can read them. */
+async function ask_here() {
+  const w = show('ask', 'Ask for an invite', 520, 460), say = text => w.body.replaceChildren(el('p', text, {className: 'empty'})), given = {words: ['store', 'ask']};
+  const first = await tab.store(given).catch(error => ({text: `You cannot ask now: ${error.message}`}));
+  if (!first.question) return say(first.text);
+  say('Your desktop can be kept for your other devices, sealed so that nobody else reads it. There is little room yet, so it takes an invite.');
+  const words = el('textarea', null, {className: 'words', rows: 5, maxLength: 4000, placeholder: first.question.trim()}), wrong = el('p', '', {className: 'empty'}), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
+  send.onclick = async () => {
+    send.disabled = true;
+    try {
+      let got = await tab.store({...given, typed: words.value});
+      if (got.question) got = await tab.store({...given, typed: 'yes', held: got.held});
+      say(got.text);
+    } catch (error) { wrong.textContent = `That did not work: ${error.message}`; send.disabled = false; }
+  };
+  tools.append(send); w.body.append(words, el('p', 'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', {className: 'empty'}), wrong, tools); words.focus();
 }
 /** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
 async function keep_here() {
@@ -1751,4 +1770,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {edit, locked: tab.locked, leave_open: tab.leave_open, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};

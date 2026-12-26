@@ -1,7 +1,7 @@
 # The store of sealed desktops
 
 [`server.js`] is a Worker of Cloudflare that keeps [desktops](../README.md) which their owners sealed. It holds boxes, each named by a
-public key, and lets in only what that key signed. It has no addresses and no passwords, no names but those that its owner gave the invites, and no key that opens what it holds.
+public key, and lets in only what that key signed. It has no mail addresses and no passwords, no names but those that its owner gave the invites, and no key that opens what it holds.
 
 - A `desk` box holds a desktop, and a `door` box holds, sealed by a passkey, the key of one.
 - What a box holds has a number. A write says the next one, so a device that is behind is refused and overwrites nothing. What was held
@@ -17,10 +17,14 @@ public key, and lets in only what that key signed. It has no addresses and no pa
 - Each desk may send the owner feedback, `cosmic feedback`: 10 a day, and 200 wait at most. It stays until the owner deletes it, with the name of the invite. It is sealed to an ML-KEM-768 key of the owner's
   desk, so what the server keeps tells it who sent it, when and how much. Which key that is, the server says: whoever runs it could give
   another one and read what comes after.
+- Who has no invite asks for one, `cosmic store ask`, with words that are sealed in the same way. The code is made on their device: the server
+  gets its hash, and never learns the code before it is used, and the owner says yes to that, `cosmic feedback NUMBER --invite NAME`. The invite then makes a desk for 30 days.
+  A network asks 3 times a day, 50 wait at most, each for 30 days, and the server keeps the network's address
+  for one day, to count that. Who has very many networks can fill those 50 places: the owner then says no to them, one by one.
 - A desk takes 6000 writes a day, each piece and each new number one, and a door 100. An invite makes 100 boxes in all, those that are gone
   among them.
 - A new number drops every piece that no number has, those of another device too: one that was refused sends its pieces again.
-- A box is deleted by its key, which makes no other. Cloudflare can bring back what an object had in the 30 days before, so what was sealed is gone from there
+- A box is deleted by its key, which makes no other. Cloudflare can bring back what an object had in the 30 days before, so what was sealed, and a network's address, is gone from there
   only after those.
 
 What it does see: when a box is asked for and from where, its kind and invite, the names that the owner gave the invites, and how large its pieces are and which of them changed.
