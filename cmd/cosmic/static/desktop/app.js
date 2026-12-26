@@ -33,6 +33,8 @@ import {IOS, PHONE, phone} from './phone.js';
 import {follow, taps} from './taps.js';
 import {SENT_MOST, sites} from './sites.js';
 import {speaks} from './speak.js';
+import {takes} from './hear.js';
+import * as voice from './voice.js';
 import {timed} from './times.js';
 import * as Measure from './measure.js';
 Measure.reached('page');
@@ -1145,7 +1147,7 @@ function talked(w, {number, titled}) {
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
-    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, hear, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
+    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, hear, hearer, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
     reports: () => tab.reports(), report: report_judge,
     undo: path => kernel.undo(path), asked: text => { if (number) (text ? kernel.write(asks, encoder.encode(text)) : kernel.bytes(asks).then(there => there && kernel.remove(asks))).catch(error => note(error.message)); },
     question: async () => { if (!number) return null; await kernel.saving; try { return JSON.parse(decoder.decode(await kernel.bytes(asks) ?? encoder.encode('null'))); } catch { return null; } },
@@ -1212,6 +1214,9 @@ function picker(w) {
   return list;
 }
 const hear = async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text;
+/** What this computer may hear by itself: nothing on a phone, whose memory it would fill. */
+const hearer = {missing: () => IOS || PHONE.matches ? null : voice.missing(), load: async told => { await voice.load(told); takes(voice.Recognition); }};
+Promise.resolve(hearer.missing()).then(left => { if (left === 0) takes(voice.Recognition); }).catch(() => {});
 /** Gives `words`, which the person said, to the agent of the window in front: that of a terminal which waits, or a chat's. Any other window has the first chat. */
 function says_to_agent(words) {
   const w = in_front(), {terminal} = w ?? {};

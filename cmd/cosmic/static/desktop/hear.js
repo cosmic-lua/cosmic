@@ -1,6 +1,7 @@
 // The microphone of a talk: one press begins, the next ends, and the words go into the message, where the person reads them
 // before they send it. On an iPhone the browser itself hears, as Apple does for every app, and the words come while they are said. Elsewhere,
-// or on an iPhone that does not let this page have that, the sound goes to the company that writes it down (cmd/cosmic/tabos/hear.tl). It is kept nowhere.
+// or on an iPhone that does not let this page have that, the sound goes to the company that writes it down (cmd/cosmic/tabos/hear.tl). A computer
+// whose person loaded a model for it hears by itself (voice.js), as an iPhone does. The sound is kept nowhere.
 import {IOS, PHONE} from './phone.js';
 
 /** What of the browser hears, or null. An installed page of an older iOS has one that refuses: from then on it is null too. */
@@ -8,7 +9,11 @@ let hears = IOS ? self.SpeechRecognition ?? self.webkitSpeechRecognition ?? null
 /** All microphones of the page. */
 const ears = new Set();
 const MOST_MS = 120_000, LEAST_MS = 300, LAST_MS = 1500, TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
+const DENIED = 'The browser does not let this page hear you: allow the microphone for it, beside its address.';
 const SHAPE = 'M9 1.5a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0V4A2.5 2.5 0 0 1 9 1.5zM3.5 9a5.5 5.5 0 0 0 11 0M9 14.5V19M6 19h6';
+
+/** From now on all microphones hear by `one`, which has the parts of a browser's recognition, and says who it is. */
+export function takes(one) { hears = one; for (const ear of ears) if (ear.state === 'rests') ear.shows('rests'); }
 
 export class Ear {
   /** For the field `text`: `hear(bytes, type)` gives the words, and `told(why)` says why there are none. */
@@ -21,7 +26,7 @@ export class Ear {
     ears.add(this); this.shows('rests');
   }
   /** Who writes it down. */
-  get by() { return hears ? 'Apple' : 'OpenRouter or OpenAI, whose key is here,'; }
+  get by() { return hears ? hears.by ?? 'Apple' : 'OpenRouter or OpenAI, whose key is here,'; }
   shows(state) {
     const {node} = this, svg = (name, all) => { const one = document.createElementNS('http://www.w3.org/2000/svg', name); for (const key in all) one.setAttribute(key, all[key]); return one; };
     this.state = state; clearInterval(this.clock);
@@ -41,8 +46,9 @@ export class Ear {
     if (this.state === 'rests') return true;
     if (!live) { this.recorder?.stop(); await over; return !this.failed && !this.gone; }
     live.stop();
+    if (hears?.last) this.shows('writes');
     // Safari does not always tell of the end.
-    await Promise.race([over, new Promise(done => setTimeout(done, LAST_MS))]);
+    await Promise.race([over, new Promise(done => setTimeout(done, hears?.last ?? LAST_MS))]);
     if (this.live === live) this.quits();
     return !this.failed && !this.gone;
   }
@@ -68,8 +74,8 @@ export class Ear {
       if (/^(no-speech|aborted)$/.test(error)) return;
       this.live = null; this.shows('rests');
       if (error !== 'service-not-allowed') { this.failed = true; done(); }
-      if (error === 'not-allowed') return this.told('This page may not hear you: allow the microphone and speech recognition for it in Settings.');
-      if (error !== 'service-not-allowed') return this.told(`Apple did not write it down: ${error}`);
+      if (error === 'not-allowed') return this.told(IOS ? 'This page may not hear you: allow the microphone and speech recognition for it in Settings.' : DENIED);
+      if (error !== 'service-not-allowed') return this.told(`${this.by} did not write it down: ${error}`);
       hears = null;
       for (const one of ears) if (one.state === 'rests') one.shows('rests');
       // Who ends it now does not speak any more.
@@ -86,7 +92,7 @@ export class Ear {
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); } catch (error) {
       this.shows('rests');
-      return this.told(error.name === 'NotAllowedError' ? 'The browser does not let this page hear you: allow the microphone for it, beside its address.' : `No microphone: ${error.message}`);
+      return this.told(error.name === 'NotAllowedError' ? DENIED : `No microphone: ${error.message}`);
     }
     const parts = [], from = Date.now(), over = () => { for (const track of stream.getTracks()) track.stop(); clearTimeout(this.late); };
     if (this.gone || this.state !== 'asks') return over();
