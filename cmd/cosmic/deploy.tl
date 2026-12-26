@@ -59,6 +59,8 @@ local TIMEOUT_NS <const> = Clock.seconds(300)
 local COMPATIBLE <const> = "2026-12-01"
 --- The binding and the class of durable object that worker.mjs has.
 local BINDING <const>, CLASS <const> = "PROGRAM", "Program"
+--- The variable that says to worker.mjs which copies of the program there are: `one`, or one `near` whoever asks.
+local COPIES <const> = "COPIES"
 --- The scripts that go up beside the program: each is a file of core/wasm.
 local SCRIPTS <const>: {string} = { "worker.mjs", "worker_files.mjs", "worker_http.mjs", "host.mjs" }
 --- What Cloudflare calls a Worker, or a subdomain, that is not there.
@@ -158,6 +160,8 @@ local record Asked
   program: string
   --- The Worker's name.
   name: string
+  --- Whether a copy runs near whoever asks, and keeps no files.
+  near: boolean
   --- The names of the variables it gets from here.
   variables: {string}
 end
@@ -180,11 +184,11 @@ local function asked_of(line: Flags.Parsed): Asked?, string
     if variable:match("^[%a_][%w_]*$") == nil then
       return nil, "--env takes the name of a variable that has its value here, not " .. bare.shown((variable:gsub("=.*", "=...")))
     end
-    if variable == BINDING or variable == "HOME" or variable == "PWD" then
+    if variable == BINDING or variable == COPIES or variable == "HOME" or variable == "PWD" then
       return nil, "--env " .. variable .. ": the Worker gives this name itself"
     end
   end
-  return { path = path, program = program, name = name, variables = variables }, ""
+  return { path = path, program = program, name = name, near = line.set["--near"] == true, variables = variables }, ""
 end
 
 --- The values that `variables` have in `env`, as secrets of a Worker, or nil and which has none.
@@ -233,7 +237,8 @@ end
 
 --- The upload of `program` with its scripts, or nil and why not.
 local function upload(io: verb.Io, asked: Asked, secrets: {Bound}, program: string, first: boolean): verb.Request?, string
-  local bindings: mut {Bound} = { { type = "durable_object_namespace", name = BINDING, class_name = CLASS } }
+  local bindings: mut {Bound} = { { type = "durable_object_namespace", name = BINDING, class_name = CLASS },
+    { type = "plain_text", name = COPIES, text = if asked.near then "near" else "one" end } }
   for _, secret in ipairs(secrets) do
     bindings[#bindings + 1] = secret
   end
