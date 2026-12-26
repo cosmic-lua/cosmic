@@ -2502,16 +2502,15 @@ local function make_recording(ctx: Run)
       unplaced = {} },
     by_test = by_test, stale = {}, timed = false, own_tree = ctx.own_tree == true, c_texts = ctx.c_texts,
     tally = tally, not_run = 0,
-    owed = { kept = {}, used = {}, failed = {}, stores = {} },
-    consult_shared = ctx.consult == true,
+    owed = { kept = {}, used = {}, failed = {} },
     origin = checkout_id(records, assert(ctx_root), ctx.run_at_ns),
     views = {}, caches = {}, unkeyed = {},
     forbiddable = {},
     closure_sets = {}, plans = {}, loads_taken = {}, shared_folded = {}, type_only = {}, declared_modules = {},
     instruction_lines = {}, defined_lines = {},
     closures = {}, tree_names = {}, effective = {},
-    stores = {}, built = {}, store_digests = {}, store_kept = {}, store_names = {},
-    store_bases = {}, store_owns = {}, store_bare = {}, store_mismatched = {}, sealed = {},
+    stores = {}, built = {}, store_owns = {}, store_bare = {},
+    sealed = {},
     sealed_written = 0, sealed_bytes = 0, sealed_ns = 0,
     written = 0, written_bytes = 0, writing_ns = 0,
     rerun_prefix = (if sandbox_mode == "on" then (test_sandbox.switch .. "=1 ") elseif
@@ -2670,14 +2669,6 @@ local function look_up_verdicts(ctx: Run)
   -- where none was, `unmatched` says why.
   local looked: mut {string:boolean} = {}
   local keyed_count, looked_count, found_count, ran_here = 0, 0, 0, 0
-  -- The closure stores keying will write, written in copies of this process first, one on each processor.
-  local keyable: mut {Module} = {}
-  for _, m in ipairs(selected_modules) do
-    if rec.unmet[m.path] == nil and #chosen_tests(selected_tests, m) > 0 then
-      keyable[#keyable + 1] = m
-    end
-  end
-  test_key.write_stores(rec, keyable)
   for _, m in ipairs(selected_modules) do
     local unmet = rec.unmet[m.path]
     for _, name in ipairs(chosen_tests(selected_tests, m)) do
@@ -2723,12 +2714,13 @@ local function look_up_verdicts(ctx: Run)
     }
     local launcher = rec.launcher
     if launcher ~= nil then table.insert(parts, { "launcher", launcher:sub(1, 12) }) end
-    -- What every closure store holds alike, by its bytes, which the key
+    -- What every closure store's address holds alike, which the key
     -- of every test whose module does not declare `store` holds within
-    -- its store's digest: named so a run whose stores all moved says
+    -- its store's: named so a run whose stores all moved says
     -- so rather than leaving it to the parts beside it.
-    if rec.base_store ~= nil then
-      table.insert(parts, { "store", test_key.base_store_digest(rec):sub(1, 12) })
+    local base_store = rec.base_store
+    if base_store ~= nil then
+      table.insert(parts, { "store", base_store:sub(1, 12) })
     end
     if sandboxed ~= true then
       table.insert(parts, { "tree", hex_sha256(assert(ctx.root)):sub(1, 12) })
@@ -2770,7 +2762,12 @@ local function look_up_verdicts(ctx: Run)
       if held ~= nil then log:say(shared_verdicts.census_line(held)) end
     end
   end
-  test_key.close_keying(rec, assert(ctx.records), #jobs > 0)
+  local running: mut {Module} = {}
+  for _, job in ipairs(jobs) do
+    running[#running + 1] = job.m
+  end
+  test_key.write_stores(rec, running)
+  test_key.close_keying(rec)
   local tests = 0
   for _, m in ipairs(selected_modules) do
     if rec.unmet[m.path] == nil then tests = tests + #chosen_tests(selected_tests, m) end

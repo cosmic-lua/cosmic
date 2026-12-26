@@ -514,7 +514,7 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
         "`closure_store`, and `pure` by `files` and `module_key` (internal.build.test_key's `declared_of`)",
       pure = "which files and store the worker is given, each keyed as it is (`files`, " ..
         "`closure_store`, `module_key`)",
-      bare = "which store the worker is given, keyed by the digest of its bytes (`closure_store`)",
+      bare = "which store the worker is given, keyed by its address (`closure_store`)",
       cpu_features = declaration .. ", and the spec's `cpu`, the features themselves, which a " ..
         "module that declares it alone holds (internal.build.test_key's `declared_of`)",
       env = declaration .. ", and `environment` by what the worker is given",
@@ -1615,38 +1615,6 @@ local function test_key_part_matches_known_hex_for_edge_bytes()
   assert(key_parts.key_part("s", edges, "") == "s 000a7fff ")
   assert(key_parts.key_part("o", "", edges) == "o  000a7fff")
   assert(key_parts.key_part("d", "caf\xc3\xa9", "x") == "d 636166c3a9 78")
-end
-
---- A closure store is keyed by its bytes ([`declared_key.store_digest`]):
---- the same bytes at another path -- another address -- digest alike,
---- other bytes do not, and a store rewritten in place is read again.
-local function test_a_store_is_digested_by_its_bytes(tmp: string)
-  local digests = declared_key.digests(tmp)
-  assert(Fs.write(tmp .. "/one.db", "rows"))
-  assert(Fs.write(tmp .. "/two.db", "rows"))
-  assert(Fs.write(tmp .. "/three.db", "other rows"))
-  local one = declared_key.store_digest(digests, tmp .. "/one.db")
-  assert(one == Hash.hex_sha256("rows"), one)
-  assert(declared_key.store_digest(digests, tmp .. "/two.db") == one)
-  assert(declared_key.store_digest(digests, tmp .. "/three.db") ~= one)
-  assert(declared_key.store_digest(digests, tmp .. "/none.db") == "missing")
-  assert(Fs.write(tmp .. "/one.db", "rewritten rows"))
-  assert(declared_key.store_digest(digests, tmp .. "/one.db") == Hash.hex_sha256("rewritten rows"))
-end
-
---- A file an earlier run kept a hash of, rewritten since, is read once
---- in a run however many keys hold it: the hash this run took stands
---- ahead of the earlier run's, which no longer matches what `lstat`
---- says. Only the reads move; each result is the file's hash either way.
-local function test_a_file_rewritten_since_an_earlier_run_is_read_once(tmp: string)
-  local path = tmp .. "/store.db"
-  assert(Fs.write(path, "rows"))
-  local digests = declared_key.digests(tmp, { { "store\0" .. path, "an earlier lstat",
-    Hash.hex_sha256("earlier rows") } })
-  for _ = 1, 3 do
-    assert(declared_key.store_digest(digests, path) == Hash.hex_sha256("rows"))
-  end
-  assert(digests.read == 1, "read " .. tostring(digests.read) .. " times")
 end
 
 --- The host's identity moves with its kernel's release and Landlock ABI, the user, the sandbox's /proc and what the

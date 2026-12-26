@@ -4,11 +4,10 @@
 --- derived from the projection [`internal.build.writer`] writes and kept by
 --- `cosmic test` under the build directory's stores/ by its address ([`internal.build.test_key`]), so an
 --- edit to a module outside the closure leaves the store as it was. A
---- test's key holds the store by the digest of its bytes
---- ([`internal.build.declared_key`]'s `store_digest`), not by its address: the
---- address says only where a store is and whether it must be written, so
---- an edit to the code that writes it that leaves its bytes as they were
---- moves no key.
+--- test's key holds the store by that address
+--- ([`internal.build.declared_key`]'s [`closure_store`]), so whatever moves a
+--- store's bytes must move its address: internal/build/closure_store_test.tl
+--- moves each column of the projection in turn and holds the address to that.
 ---
 --- It is apart from the projection's writer because its code salts
 --- every store's address ([`internal.build.test_key`]'s `store_writer`), and that
@@ -1174,7 +1173,7 @@ local numbered_chunks: mut {string:string} = {}
 --- place ([`internal.build.test_sandbox`]), so an edit outside the closure leaves
 --- it as it was. Like the projection, a function of its rows alone: a
 --- fresh schema, filled in one order, vacuumed, naming neither its
---- address nor the code that wrote it, so a key holds it by its bytes
+--- address nor the code that wrote it
 --- (internal/build/closure_store_test.tl holds two writes of the same rows to
 --- the same bytes); and synced before it is moved into place, since a
 --- store is written once and read as it is from then on.

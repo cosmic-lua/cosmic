@@ -1,6 +1,6 @@
---- End to end: the closure stores a cold sandboxed run writes in copies of its process before it keys
---- ([`internal.build.test_key`]'s `write_stores`) are the bytes keying writes of them one after another, and the run counts each
---- store once whoever wrote it. A copy that fails leaves its stores to keying, which writes them as it would have.
+--- End to end: the closure stores a cold sandboxed run writes in copies of its process
+--- ([`internal.build.test_key`]'s `write_stores`) are the bytes the process writes of them one after another, and the run counts each
+--- store once whoever wrote it. A copy that fails leaves its stores to the process, which writes them.
 --- Where this host cannot sandbox a worker, there are no stores to write, and the test is skipped.
 
 local Clock = require("cosmic.clock")
@@ -94,7 +94,7 @@ local function count(found: {string:string}): integer
   return n
 end
 
-local function test_copies_write_the_stores_keying_would_and_a_failed_copy_leaves_them_to_keying(tmp: string)
+local function test_copies_write_the_stores_the_process_would_and_a_failed_copy_leaves_them_to_it(tmp: string)
   -- Where this host has room for no copy, the runs below would all key alone, and prove nothing of copies.
   if test_key.store_copies(MODULES) == 0 then
     Test.skip("this host has room for no copy of the process that writes closure stores")
