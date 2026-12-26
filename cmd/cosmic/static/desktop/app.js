@@ -1492,7 +1492,7 @@ const hear = async (sound, type) => (await cosmic('hear', {body: to64(sound), ty
 function says_to_agent(words) {
   const w = [...windows.values()].find(w => w.node.classList.contains('front')), {terminal} = w ?? {};
   if (terminal && !w.agent && terminal.open_to_words()) return terminal.tells(words);
-  (terminal || !w?.chat ? last_chat().then(talk) : Promise.resolve(w)).then(w => w.chat.say(words)).catch(error => note(error.message));
+  (terminal || !w?.chat ? last_chat().then(talk) : Promise.resolve(w.chat)).then(chat => chat.say(words)).catch(error => note(error.message));
 }
 /** The talk with the agent: chat.js. */
 function chat(number = 1, name, model, starter, fresh = !!starter) {
