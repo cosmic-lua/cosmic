@@ -239,8 +239,7 @@ export class Kernel {
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if ((kind === 'window' || kind === 'net' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
-        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
-        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else if (kind === 'net') netted(rest, agent ?? program.hand, this, program, to, on); else this.desktop(agent ?? program.hand, to, on);
+        if (kind === 'window') windowed(rest, this.hand_of(program), this.cosmic, to, on, say, agent); else if (kind === 'net') netted(rest, this.hand_of(program), this, program, to, on); else this.desktop(this.hand_of(program), to, on);
       }
       // The agent itself, which holds the talk with the person: nothing that it started answers for it.
       else if (kind === 'unix' && rest === JUDGE && agent?.by_person && !inside) agent.judge(to, on);
@@ -309,11 +308,19 @@ export class Kernel {
     to({opened: true});
   }
 
-  /** Opens a program's connection. One that is `held` to it, by a policy of its own, is led to no other host, and to a machine
-   *  of the tailnet only where it is `named`. A WebSocket is always the browser's. An agent has the models alone, and what it started has nothing, until the person says
-   *  yes to a host: a machine of the tailnet would take it for the person, and any other could be told what it read. */
+  /** What asks the person for `program`: its agent, or a hand of its own, where the person or a program of theirs started it. */
+  hand_of(program) {
+    if (program.agent || program.hand) return program.agent ?? program.hand;
+    const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
+    program.done.then(() => hand.end());
+    return hand;
+  }
+  /** Opens a program's connection. This is the one place where the network is guarded, and it is the same for every program, whoever started it: the
+   *  person says yes to a host before anything goes there, as it could be told what the program read, and a machine of the tailnet takes it for the
+   *  person. `cosmic agent` alone reaches the companies of its models unasked. One that is `held` to it, by a policy of its own, is led to no other
+   *  host, and to a machine of the tailnet only where it is `named`. A WebSocket is always the browser's. */
   async connect(kind, rest, program, to, on, {held = false, named = true, to: to_host} = {}) {
-    const early = [], {agent, inside} = program, gone = new AbortController();
+    const early = [], {inside} = program, gone = new AbortController();
     let write = bytes => early.push(bytes), close = () => { close = null; gone.abort(); };
     on(bytes => write(bytes), () => close?.());
     const socket = kind === 'ws' || kind === 'wss' ? new URL(`${kind}:${rest}`) : null, tls = kind === 'tls' || kind === 'wss';
@@ -321,10 +328,10 @@ export class Kernel {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
     if (kind === 'ws' && !/^(127\.0\.0\.1|localhost)$/.test(host)) throw new Error(`${host}: the browser opens a WebSocket that is not encrypted to this computer alone: use wss`);
     // Asked before the name is looked up, which may tell the name to others.
-    if (program.guarded && !(kind === 'tls' && !inside && port === 443 && models(host))) {
-      if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
+    if (!(program.guarded && kind === 'tls' && !inside && port === 443 && models(host))) {
+      const by = this.hand_of(program);
       // A name may pass to another machine, so a yes is for the address that it has now.
-      await agent.reach(to_host ?? host, port, tls, {signal: gone.signal, ...(to_host ? {text: `Let ${agent.from ?? 'the agent'} connect to ${host}:${port}, which is ${to_host}?`} : {})});
+      await by.reach(to_host ?? host, port, tls, {signal: gone.signal, ...(to_host ? {text: `Let ${by.from ?? 'the agent'} connect to ${host}:${port}, which is ${to_host}?`} : {})});
     }
     const way = await this.route(to_host ?? host, program.guarded, program.git);
     if (close === null) return;

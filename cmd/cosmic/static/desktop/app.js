@@ -155,10 +155,17 @@ const on = {
 let joining = false, up = false, waiting = null, link = null, given = 0;
 /** Gives up a join, also one that no node knows of yet, while the control server's key is asked for. */
 function giveUp() {
-  given++;
+  given++; letting?.abort();
   if (waiting && !joining) { waiting.fail(new Error('given up')); waiting = null; }
 }
+let letting = null;
+/** Has the person let this tab itself go to the server at `url`, as any program's connection does (`connect` in kernel.js): it then brings the tab into a network. */
+async function lets(url) {
+  const {hostname, port, protocol} = new URL(url), tls = /^(https|wss):$/.test(protocol), hand = Object.assign(tab.hand(), {from: 'this tab'}), mine = letting = new AbortController();
+  try { await hand.reach(hostname.replace(/^\[|\]$/g, ''), Number(port) || (tls ? 443 : 80), tls, {signal: mine.signal}); } finally { hand.end(); if (letting === mine) letting = null; }
+}
 async function join(control, key, name, auth_key, mine = given) {
+  await lets(control);
   if (!key && control === TAILSCALE) key = TAILSCALE_KEY;
   if (!key) {
     const answer = await fetch(control + '/key?v=151', {referrerPolicy: 'no-referrer', credentials: 'omit'}).catch(() => null);
@@ -209,11 +216,20 @@ const tab = {
   },
   /** A command of the terminal that the tab's own program reads: what it says, and may ask first. */
   async command(more) {
+    const [verb, what, word] = more.words;
+    if (verb === 'wireguard' && what === 'up' && more.typed === undefined) {
+      const relay = more.words.map(one => /^--relay=(.*)/.exec(one)?.[1]).find(Boolean) ?? (await cosmic('hello')).tunnel.relay;
+      if (URL.canParse(relay)) await lets(relay);
+    }
+    if (verb === 'tailscale' && what === 'serve' && word === 'on') {
+      const hand = tab.hand();
+      try { if (!await hand.leave('Let your tailnet see the files of this tab?', 'Any machine that your tailnet lets reach this one can then read them all, until `cosmic tailscale serve off`.')) throw new Error('the person did not let the tailnet see the files'); } finally { hand.end(); }
+    }
     const got = await cosmic('command', {...more, origin: location.origin, page: VERSION, stamp: stamp()});
     if (got.other) await leaveSites();
     return got;
   },
-  cancel: () => cosmic('wireguard cancel').catch(() => {}),
+  cancel: () => { letting?.abort(); return cosmic('wireguard cancel').catch(() => {}); },
   locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
   unsealed: () => !!self.PublicKeyCredential && !tab.locked() && !open_said,
@@ -310,9 +326,9 @@ const tab = {
   install: () => install(), edit: (path, at) => edit(path, undefined, true, at), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
 };
-/** What the shell of `agent`'s terminal may ask of the tab: no more than the agent itself. */
+/** What the shell of `agent`'s terminal asks of the tab: all that a person's does, and windows are opened as the agent opens them. */
 function lent(agent) {
-  return {help: tab.help, files: tab.files, colors: tab.colors, locked: tab.locked, meant: tab.meant, window: name => agent.act('open', {what: name}), edit: (path, at) => edit(path, undefined, false, at), open: what => agent.act('open', {what})};
+  return {...tab, window: name => agent.act('open', {what: name}), edit: (path, at) => edit(path, undefined, false, at), open: what => agent.act('open', {what})};
 }
 
 /** Where the first chat and the terminals keep the sessions of agents. */

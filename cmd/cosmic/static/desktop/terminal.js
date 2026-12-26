@@ -48,7 +48,7 @@ const words_of = node => node.classList.contains('talk') ? Talk.words(node) : no
 
 export class Terminal {
   constructor(body) {
-    Object.assign(this, {past: [], entered: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
+    Object.assign(this, {past: [], entered: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], asks: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
@@ -284,7 +284,8 @@ export class Terminal {
     if (!this.began && !await wait(this.readies, true)) return {output, ended: false};
     if (signal?.aborted) return {output, ended: false};
     this.tap = text => { output = (output + text).slice(-1 << 16); };
-    const rest = wait(this.rests, true);
+    // A question is there to be answered by the next line.
+    const rest = Promise.race([wait(this.rests, true), wait(this.asks, false)]);
     this.enter(line);
     const ended = await rest;
     if (!ended) this.tap = null;
@@ -300,8 +301,10 @@ export class Terminal {
   ask(question, hidden = false, joins = false) {
     this.held = {};
     this.print(question);
-    return new Promise(done => { this.asking = {done, hidden, joins}; this.field(); this.input.focus(); this.next(); });
+    return new Promise(done => { this.asking = {done, hidden, joins}; this.field(); this.input.focus(); this.next(); if (!hidden && this.asking) for (const heard of this.asks.splice(0)) heard(); });
   }
+  /** Whether what is typed next is a key, or is hidden as one. */
+  secret_due() { return this.quiet || !!this.asking?.hidden; }
   /** From here a key is about to be asked for: what is typed is hidden, and waits for a question. */
   hush(quiet) { this.quiet = quiet; this.field(); this.next(); }
   /** Puts the field in the page that belongs there now. The focus goes over first, so that a phone keeps its keyboard. */

@@ -1082,7 +1082,7 @@ local class Desk
         if self:kept("secret." .. one.id) ~= "" then models[#models + 1] = one.id end
       end
       return { control = self:kept("tab.control"), name = self:kept("tab.name"), control_key = self:kept("tab.key"), up = self.up, down = self:kept("tab.down") ~= "",
-        models = Json.array(models), tunnel = { wanted = self.tunnel:wanted(), up = self.tunnel.tunnel ~= nil, all = self.tunnel:carries_all() } }
+        models = Json.array(models), tunnel = { wanted = self.tunnel:wanted(), up = self.tunnel.tunnel ~= nil, relay = self.tunnel:kept("relay"), all = self.tunnel:carries_all() } }
     elseif what == "down" then
       return self:down(ask["again"] == true)
     elseif what == "dial" then

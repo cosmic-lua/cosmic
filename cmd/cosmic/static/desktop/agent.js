@@ -132,7 +132,7 @@ export class Asker {
 const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
   'Before you open a site or reach a host at a port, auto mode weighs it by what the person asked for, or they are asked: either may say no. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
-  'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
+  'A public site answers only where it lets pages of a browser read it. You cannot push with git or see a key. In your terminal every command runs, `cosmic tailscale up`, `cosmic update` and `cosmic feedback` too: what one asks there you answer by another line, but for a key, which the person types. ' +
   'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30, PARTS_MOST = 2000;
 
@@ -186,7 +186,6 @@ export class Agent {
    *  they write again, but auto mode answers for that host no more. */
   async reach(host, port, tls, {signal, text, about, does} = {}) {
     host = host.toLowerCase().replace(/\.$/, '');
-    if (models(host)) throw new Error('what an agent starts does not reach the models');
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     const {hosts} = this.desk, site = place(host, port), key = hosts.name(host, port, tls), who = this.from ?? 'the agent', refused = `the person did not let ${who} connect to ${site}`;
     if (await hosts.has(host, port, tls)) return;
@@ -202,7 +201,7 @@ export class Agent {
     }
     if (!this.said.has(key)) {
       if (this.noes >= NOES_MOST) throw new Error(`${refused}: they said no ${NOES_MOST} times, and are asked nothing more until the next run`);
-      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `${doubt}It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by all agents and apps here, until \`cosmic hosts forget\`.`,
+      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `${doubt}It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by every program here, until \`cosmic hosts forget\`.`,
         {about, by: this, host: key, signal: ends}).then(async yes => {
         if (yes !== false) this.said.delete(key); else { this.said.set(key, false); this.noes++; }
         if (yes !== null && !over.signal.aborted) await hosts.heard(yes, host, key);
@@ -545,7 +544,8 @@ export class Agent {
     if (/[\n\r]/.test(line)) throw new Error('one line at a time');
     const w = this.desk.shell(this);
     this.desk.did(this, `ran ${line}`, w);
-    if (w.terminal.watching || (w.terminal.began && !w.terminal.idle)) throw new Error(`a line still runs in your terminal, window ${w.id}: read() shows what it prints, and close() of the window ends it`);
+    if (w.terminal.secret_due()) throw new Error(`your terminal, window ${w.id}, waits for a key, which the person types there`);
+    if (w.terminal.watching || (w.terminal.began && !w.terminal.idle && !w.terminal.asking)) throw new Error(`a line still runs in your terminal, window ${w.id}: read() shows what it prints, and close() of the window ends it`);
     const {output, ended, status} = await w.terminal.watched(line, whole(seconds, 1, 100) * 1000, this.over.signal);
     return {window: w.id, output: output.slice(-OUTPUT_MOST), ended, ...(ended ? {status} : {})};
   }
