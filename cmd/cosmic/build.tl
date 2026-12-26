@@ -23,6 +23,32 @@ local record verb
   spec: verb_spec.Spec
   --- Runs the `cosmic build` line read and returns its exit status.
   run: function(read: verb_spec.Read, at?: string, carried?: string): integer
+  --- What a build is of.
+  record Asked
+    --- The line that asked, which is run again where the tool needs a boot with every core.
+    argv: {string}
+    --- The tree's root, as an absolute path.
+    root: string
+    --- What [`embed.tree`] takes by these names: `under` are paths as the line gave them.
+    host: boolean
+    under: {string}
+    roots?: string
+    carried?: string
+    out?: string
+    arch?: string
+    stamp?: string
+  end
+  --- What a build came to.
+  record Made
+    --- The programs written, by name; nil where it failed whole.
+    names?: {string}
+    --- 0, or the exit code of what went wrong, which it has said on standard error.
+    code: integer
+    --- How many programs it held back.
+    unbuilt: integer
+  end
+  --- Builds the programs of a tree that is not cosmic's own, and names on standard error what did not go.
+  make: function(asked: verb.Asked): verb.Made
 end
 
 --- The directory `-o` names, as an absolute path under `root` when it is relative; or nil and why it will not do: a
@@ -82,6 +108,44 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
   return 0
 end
 
+function verb.make(asked: verb.Asked): verb.Made
+  local outcome: importer.Outcome = { refused = false }
+  local report: embed.Report = { unbuilt = {}, removed = {}, refusal = "" }
+  local names, trouble = embed.tree(asked.root, asked.host, narrow.paths(asked.root, asked.under), asked.roots,
+    asked.carried, outcome, asked.out, report, asked.arch, asked.stamp)
+  -- The refusals are named whatever else happens; a failure to read, stage or write is 5 and outranks them
+  -- ([`exit_status.uncompiled`] is for a run that failed only because a file did not compile).
+  local refused = report.refusal ~= ""
+  if names == nil and report.host_only == true then
+    -- Nothing is held here: the build has let go of the tree's lock and its database, and what it compiled is kept
+    -- for the run the boot enters.
+    local booted = embed.portable.every_core(asked.argv)
+    if booted ~= nil then
+      log:complain(booted)
+      return { code = 3, unbuilt = 0 }
+    end
+  end
+  if names == nil then
+    log:complain("build: " .. trouble)
+    if refused then log:complain(report.refusal) end
+    for _, line in ipairs(report.unbuilt) do
+      log:complain(line)
+    end
+    for _, line in ipairs(report.removed) do
+      log:complain(line)
+    end
+    return { code = if outcome.refused and not refused then exit_status.uncompiled else 5 end, unbuilt = #report.unbuilt }
+  end
+  if refused then log:complain(report.refusal) end
+  for _, line in ipairs(report.unbuilt) do
+    log:complain(line)
+  end
+  for _, line in ipairs(report.removed) do
+    log:complain(line)
+  end
+  return { names = names, code = if refused then exit_status.uncompiled else 0 end, unbuilt = #report.unbuilt }
+end
+
 --- `cosmic build [--host] [--roots minimal|mozilla] [-o dir] [--stamp] [path...]`: the tree in the working directory,
 --- and its executables in its build directory's `bin/` -- only those whose `main.tl` is
 --- under one of the paths, when there are any -- and in `dir` when it is given. Prints each executable it
@@ -139,40 +203,10 @@ local function run(asked: verb_spec.Read, at?: string, carried?: string): intege
     end
     stamp = read
   end
-  local outcome: importer.Outcome = { refused = false }
-  local report: embed.Report = { unbuilt = {}, removed = {}, refusal = "" }
-  local names, trouble = embed.tree(root, host, narrow.paths(root, parsed.words), roots, carried, outcome, out,
-    report, arch, stamp)
-  -- The refusals are named whatever else happens; a failure to read, stage or write is 5 and outranks them
-  -- ([`exit_status.uncompiled`] is for a run that failed only because a file did not compile).
-  local refused = report.refusal ~= ""
-  if names == nil and report.host_only == true then
-    -- Nothing is held here: the build has let go of the tree's lock and its database, and what it compiled is kept
-    -- for the run the boot enters.
-    local booted = embed.portable.every_core(argv)
-    if booted ~= nil then
-      log:complain(booted)
-      return 3
-    end
-  end
-  if names == nil then
-    log:complain("build: " .. trouble)
-    if refused then log:complain(report.refusal) end
-    for _, line in ipairs(report.unbuilt) do
-      log:complain(line)
-    end
-    for _, line in ipairs(report.removed) do
-      log:complain(line)
-    end
-    return if outcome.refused and not refused then exit_status.uncompiled else 5 end
-  end
-  if refused then log:complain(report.refusal) end
-  for _, line in ipairs(report.unbuilt) do
-    log:complain(line)
-  end
-  for _, line in ipairs(report.removed) do
-    log:complain(line)
-  end
+  local made = verb.make({ argv = argv, root = root, host = host, under = parsed.words, roots = roots, carried = carried,
+    out = out, arch = arch, stamp = stamp })
+  local names = made.names
+  if names == nil then return made.code end
   local outputs: mut {string} = {}
   local bin = build_paths.resolve(root).bin
   for _, name in ipairs(names) do
@@ -180,12 +214,12 @@ local function run(asked: verb_spec.Read, at?: string, carried?: string): intege
     outputs[#outputs + 1] = bin .. "/" .. name .. (if arch ~= nil then " (" .. arch .. ")" elseif host then " (host)" else "" end) ..
       (if out ~= nil then " and " .. out .. "/" .. name else "" end)
   end
-  if refused then
+  if made.code ~= 0 then
     -- A failed run has no `build: ` summary ([`cmd/cosmic/verb_spec.tl`]'s `Spec`'s `summarizes_failure`); it says what it wrote.
     log:complain("build: not every file compiled: wrote " .. (if #outputs > 0 then table.concat(outputs, ", ") else "no executable" end) ..
-        (if #report.unbuilt > 0 then ", and held out " .. plural.count(#report.unbuilt, "program") else "" end) ..
+        (if made.unbuilt > 0 then ", and held out " .. plural.count(made.unbuilt, "program") else "" end) ..
         ", " .. clock.took(started))
-    return exit_status.uncompiled
+    return made.code
   end
   local wrote = if #outputs > 0 then table.concat(outputs, ", ") else
     "no executable: no cmd/<name>/main.tl in the tree" end
