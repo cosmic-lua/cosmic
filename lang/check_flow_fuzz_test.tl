@@ -840,7 +840,7 @@ end
 -- programs of shapes over enums, classes, tags, tables and closures -----------------------------------------------------
 
 --- What every shaped program starts with: sources of values that vary with a counter, an enum, two classes, two tagged
---- records, a function that makes a narrowing declaration, and `paint`, which takes only a member of the enum.
+--- records, and `paint`, which takes only a member of the enum.
 local SHAPES_HEAD <const> = [[
 local enum Color "red" "green" end
 local record Counter
@@ -962,7 +962,7 @@ end
 
 --- A shape: a function with a test and a call that runs it, drawn over the sources of [`SHAPES_HEAD`].
 local function gen_shape(g: Gen)
-  local k = g.src:int(0, 10)
+  local k = g.src:int(0, 9)
   local n = fresh(g, "f")
   local test = Fuzz.pick(g.src, { "is", "type" })
   local line = function(text: string)
@@ -1084,7 +1084,7 @@ local function gen_shape(g: Gen)
     line("  return #o")
     line("end")
     line("print(" .. n .. "())")
-  elseif k == 10 then
+  else
     -- The locals of a call that returns `(true, integer) | (false, string)`, perhaps after a value that tells nothing: a test
     -- of the flag narrows the value after it, until either is assigned, in a branch, a loop or a function.
     line("local function " .. n .. "(): integer")
@@ -1169,23 +1169,6 @@ local function gen_shape(g: Gen)
     line("  return total")
     line("end")
     line("print(" .. n .. "(), " .. n .. "(), " .. n .. "())")
-  else
-    -- A narrowing declaration, and a body that may assign the parameter it narrows.
-    local body = Fuzz.pick(g.src, { "", "  v = \"x\"" })
-    line("local function " .. n .. "(v: string?): v is string")
-    if body ~= "" then
-      line(body)
-    end
-    line("  return v ~= nil")
-    line("end")
-    line("local function " .. n .. "_use(): integer")
-    line("  local o: string? = pick_opt()")
-    line("  if " .. n .. "(o) then")
-    line("    return #o")
-    line("  end")
-    line("  return 0")
-    line("end")
-    line("print(" .. n .. "_use(), " .. n .. "_use())")
   end
 end
 

@@ -53,7 +53,7 @@ local record Pair<K, V is Ordered> is Base<K>
   type Alias = {K: V}
   type Shape = {k: K, v?: V}
   array: {integer}
-  fn: function<A>(self: Pair, n?: integer, ...: any): (true, A) | (false, nil), asserts n is integer
+  fn: function<A>(self: Pair, n?: integer, ...: any): (true, A) | (false, nil)
   m: function(): string?, mut {string}
   bad: {{K}}
   boo: boolean
@@ -72,7 +72,7 @@ end
 local enum Mode "r" "w" end
 local type Key<T> = Types.Key<T>
 local type sqlite = require("internal.cosmic.sqlite")
-local function g(v: any): v is Reader end
+local function g(v: any): boolean end
 local u: A | B? = true
 local oops: = false
 ]]

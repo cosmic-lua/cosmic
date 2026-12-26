@@ -893,7 +893,7 @@ local function check_union_function(run: Run, fn: Ast.Node, parts: Parts, head: 
     run.used.exempt[key] = true
     return
   end
-  local lists: {{Ast.RType}} = if parts.rets ~= nil then parts.rets.lists else {} end
+  local lists: {{Ast.Type}} = if parts.rets ~= nil then parts.rets.lists else {} end
   local alone = #lists == 2 and (#nth(lists, 1) == 1 or #nth(lists, 2) == 1)
   -- The checker takes a class for any interface it has the shape of, listed or not: only a list tells it here.
   report(run, "failure_never", token_of(fn), name .. ": every return answers a value, so the declared failure never happens",

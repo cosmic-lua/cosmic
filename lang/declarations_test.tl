@@ -977,28 +977,17 @@ end
   assert(Types.display(fn_type) == "function<T, U>(T, U): T", Types.display(fn_type))
 end
 
-local function test_a_narrowing_return_names_the_position_of_its_parameter_and_a_method_signature_is_a_type()
+local function test_a_method_signature_is_a_type()
   local program = fresh()
   local source = [[
-local record Reader
-end
 local class C
   function is_reader(self, v: any): boolean
     return true
   end
 end
-local x: function(v: any): v is Reader
-local y: function(a: string, b: any): asserts b is Reader
 ]]
   local result = Programs.lower(program, "t", source)
   assert(#result.lowered.errors == 0, Programs.codes(result.lowered))
-  local xt, yt = annotation(result, 3), annotation(result, 4)
-  assert((xt.tag == "fn") and (yt.tag == "fn"))
-  local xalt, yalt = xt.rets[1], yt.rets[1]
-  assert(xalt ~= nil and yalt ~= nil)
-  local xn, yn = xalt.narrows, yalt.narrows
-  assert(xn ~= nil and xn.param == 1 and not xn.asserts)
-  assert(yn ~= nil and yn.param == 2 and yn.asserts)
   local methods = body_of(program, "t", "C").methods
   assert(#methods == 1 and Types.display(methods[1].type) == "function(C, any): boolean")
 end

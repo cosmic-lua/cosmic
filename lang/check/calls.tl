@@ -55,7 +55,6 @@ local names_invalid = Context.names_invalid
 local overload_line = GenericCalls.overload_line
 local put_in = Lookup.put_in
 local refused = Refusals.refused
-local rtype_base = Functions.rtype_base
 local unchecked_arguments = Names.unchecked_arguments
 local unknown_lists = Names.unknown_lists
 local values_of = ValueLists.values_of
@@ -247,10 +246,8 @@ local function returns_fit(ctx: Ctx, lit: Ast.FunctionLit, g: Fn): boolean
     local variadic = written.variadic[l] == true
     local never = false
     for _, item in ipairs(list) do
-      if not ((item.kind == "Narrows")) then
-        local t = ctx.lowered.types[rtype_base(item).id]
-        never = never or (t ~= nil and t.tag == "never")
-      end
+      local t = ctx.lowered.types[item.id]
+      never = never or (t ~= nil and t.tag == "never")
     end
     if not never then
       local values = #list - (if variadic then 1 else 0 end)
@@ -2224,7 +2221,7 @@ function Calls.opened_handle(ctx: Ctx, node: Ast.Call, rets: {Alt}): {Alt}?
         item.decl.name == "Handle"
       items[i] = if is_handle then handle else item end
     end
-    made[#made + 1] = { items = items, tail = alt.tail, narrows = alt.narrows }
+    made[#made + 1] = { items = items, tail = alt.tail }
   end
   return made
 end

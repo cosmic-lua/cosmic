@@ -1428,17 +1428,6 @@ end
 
 -- Types -------------------------------------------------------------------------------------
 
---- The positions of the parameters that a narrowing return may name.
-local function names_positions(names: {string}): {string: integer}
-  local out: mut {string: integer} = {}
-  for i, n in ipairs(names) do
-    if n ~= "" then
-      out[n] = i
-    end
-  end
-  return out
-end
-
 function Declarations.told_apart(a: Types.Alt, b: Types.Alt, present: function(Type): boolean): boolean
   for i, left in ipairs(a.items) do
     local right = b.items[i]
@@ -1493,22 +1482,14 @@ local function spell_alt(ctx: Ctx, each: Types.Alt): string
   return "(" .. table.concat(items, ", ") .. ")"
 end
 
---- The alternatives of a return list, or nil where a narrowing return names a parameter that is
---- not there (the scope builder said so).
-local function lower_rets(ctx: Ctx, rets: Ast.Rets, positions: {string: integer}): {Types.Alt}?
+--- The alternatives of a return list.
+local function lower_rets(ctx: Ctx, rets: Ast.Rets): {Types.Alt}
   local alts: mut {Types.Alt} = {}
   for l, list in ipairs(rets.lists) do
     local alt: Types.Alt = { items = {} }
     local variadic = rets.variadic[l] == true
     for i, item in ipairs(list) do
-      if (item.kind == "Narrows") then
-        local position = positions[item.param]
-        local to = lower_type(ctx, item.type)
-        if position == nil then
-          return nil
-        end
-        alt.narrows = { param = position, to = to, asserts = item.asserts } -- checked: field_fixed
-      elseif variadic and i == #list then
+      if variadic and i == #list then
         alt.tail = lower_type(ctx, item) -- checked: field_fixed
       else
         local lowered = lower_type(ctx, item)
@@ -1594,7 +1575,6 @@ local function lower_function(ctx: Ctx, t: Ast.TypeFunction): Type
   push_frame(ctx, false, t.typeparams)
   local tparams = lower_bounds(ctx, t.typeparams)
   local params: mut {Types.Param} = {}
-  local names: mut {string} = {}
   local rest: Type?
   for _, p in ipairs(t.params) do
     local lowered = lower_type(ctx, p.type)
@@ -1602,20 +1582,14 @@ local function lower_function(ctx: Ctx, t: Ast.TypeFunction): Type
       rest = lowered
     else
       params[#params + 1] = { type = lowered, omittable = p.optional }
-      names[#names + 1] = p.name or ""
     end
   end
   local alts: {Types.Alt}?
-  local failed = false
   local declared = t.rets
   if declared ~= nil then
-    alts = lower_rets(ctx, declared, names_positions(names))
-    failed = alts == nil
+    alts = lower_rets(ctx, declared)
   end
   pop_frame(ctx)
-  if failed then
-    return ctx.store.invalid
-  end
   local store = ctx.store
   local made = attempt(ctx, t, function(): Type
     return store:fn({ tparams = tparams, params = params, rest = rest, rets = alts })
@@ -1785,7 +1759,7 @@ local TRANSPARENT <const>: {string: boolean} = { Chunk = true, Block = true }
 --- Kinds the walks do not enter: the types (lowered where they are written) and the parts of them.
 local SKIP <const>: {string: boolean} = {
   TypeName = true, TypeBool = true, TypeString = true, TypeNil = true, TypeError = true, TypeArray = true, TypeMap = true, TypeRecord = true,
-  TypeUnion = true, TypeOptional = true, TypeMut = true, TypeFunction = true, PType = true, Narrows = true,
+  TypeUnion = true, TypeOptional = true, TypeMut = true, TypeFunction = true, PType = true,
   TypeParam = true, Rets = true, Binding = true, EnumValue = true, Param = true,
 }
 
@@ -2052,7 +2026,6 @@ local function lower_fn(ctx: Ctx, fn: Ast.Fn, tparams: {Types.TParam}, typeparam
   local before = #ctx.errors
   local store = ctx.store
   local params: mut {Types.Param} = {}
-  local names: mut {string} = {}
   local rest: Type?
   local typed = true
   for _, p in ipairs(fn.params) do
@@ -2067,17 +2040,12 @@ local function lower_fn(ctx: Ctx, fn: Ast.Fn, tparams: {Types.TParam}, typeparam
       rest = lowered
     else
       params[#params + 1] = { type = lowered, omittable = p.optional }
-      local binding = p.name
-      names[#names + 1] = if binding ~= nil then binding.name else "" end
     end
   end
   local alts: {Types.Alt}?
   local declared = fn.rets
   if declared ~= nil then
-    alts = lower_rets(ctx, declared, names_positions(names))
-    if alts == nil then
-      typed = false
-    end
+    alts = lower_rets(ctx, declared)
   end
   if typed then
     local made = attempt(ctx, fn, function(): Type
@@ -2247,12 +2215,7 @@ local function lower_method(ctx: Ctx, build: Build, m: Ast.Method)
   local alts: {Types.Alt}?
   local declared = m.rets
   if declared ~= nil then
-    alts = lower_rets(ctx, declared, names_positions(names))
-    if alts == nil then
-      pop_frame(ctx)
-      ctx.types[m.id] = store.invalid
-      return
-    end
+    alts = lower_rets(ctx, declared)
   end
   local made = attempt(ctx, m, function(): Type
     return store:fn({ tparams = tparams, params = params, rest = rest, rets = alts })

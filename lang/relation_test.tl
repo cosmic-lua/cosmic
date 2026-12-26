@@ -739,36 +739,6 @@ local function test_a_function_over_a_narrower_type_is_not_a_callback_for_a_wide
   refused(w, func(w, { mouse }, {}), func(w, { key }, {}), "nominal", "parameter 1")
 end
 
-local function test_an_is_declaration_is_invariant_in_its_type_and_an_asserts_declaration_covariant()
-  local w = world()
-  local s = w.store
-  local event, key = named(w, "Event"), named(w, "KeyEvent")
-  local function narrowing(to: Types.Type, param: integer, asserted: boolean): Types.Type
-    return s:fn({
-      params = { { type = event }, { type = event } },
-      rets = { { items = {}, narrows = { param = param, to = to, asserts = asserted } } },
-    })
-  end
-  local plain = func(w, { event, event }, { s.boolean })
-  -- `p is T` has a false edge, where the caller removes T from the value: a function that tests for
-  -- KeyEvent removes too little where one that tests for Event is wanted, and the reverse removes too much.
-  local r = refused(w, narrowing(key, 1, false), narrowing(event, 1, false), "invariant_narrows",
-    "alternative 1 > narrows")
-  assert(r.sub == key and r.super == event)
-  r = refused(w, narrowing(event, 1, false), narrowing(key, 1, false), "invariant_narrows", "alternative 1 > narrows")
-  assert(r.sub == event and r.super == key)
-  assert(below(w, narrowing(key, 1, false), narrowing(key, 1, false)))
-  -- `asserts p is T` has only the edge that returns, so a narrower T is more than is wanted
-  assert(below(w, narrowing(key, 1, true), narrowing(event, 1, true)))
-  r = refused(w, narrowing(event, 1, true), narrowing(key, 1, true), "nominal", "alternative 1 > narrows")
-  assert(r.sub == event and r.super == key)
-  refused(w, plain, narrowing(key, 1, false), "narrows_missing", "alternative 1")
-  refused(w, plain, narrowing(key, 1, true), "narrows_missing", "alternative 1")
-  assert(below(w, narrowing(key, 1, false), plain))
-  refused(w, narrowing(key, 2, false), narrowing(key, 1, false), "narrows_other", "alternative 1")
-  refused(w, narrowing(key, 1, true), narrowing(key, 1, false), "narrows_other", "alternative 1")
-end
-
 local function test_a_generic_function_wanted_is_met_only_by_itself()
   local w = world()
   local s = w.store
@@ -1359,22 +1329,6 @@ local function test_a_loader_that_relates_types_while_a_decode_is_open_is_refuse
 end
 
 -- survivors of a mutation run -------------------------------------------------------------------------
-
-local function test_invalid_as_the_type_of_an_is_declaration_is_equal_to_every_type_on_either_side()
-  local w = world()
-  local s = w.store
-  local event, key = named(w, "Event"), named(w, "KeyEvent")
-  local function narrowing(to: Types.Type, asserted: boolean): Types.Type
-    return s:fn({
-      params = { { type = event } },
-      rets = { { items = {}, narrows = { param = 1, to = to, asserts = asserted } } },
-    })
-  end
-  for _, asserted in ipairs({ false, true }) do
-    assert(below(w, narrowing(s.invalid, asserted), narrowing(key, asserted)))
-    assert(below(w, narrowing(key, asserted), narrowing(s.invalid, asserted)))
-  end
-end
 
 local function test_a_listing_with_two_arguments_is_read_with_each_in_its_place()
   local w = world()

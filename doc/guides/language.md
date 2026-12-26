@@ -140,23 +140,8 @@ print(size({ note = "abc" }))
 3
 ```
 
-A function that tells its callers what an argument is declares it, as `v is string`, and its body returns a test of that
-argument and nothing else. A body that does not show it is refused with `narrows_unproved` (`cosmic docs narrows_unproved`).
-
-```teal
-local function is_text(v: string | integer): v is string
-  return v is string
-end
-
-local value: string | integer = "abc"
-if is_text(value) then
-  print(#value)
-end
-```
-
-```output
-3
-```
+A function cannot declare that it tests its argument (`v is T` as a return type, `narrowing_return`): write the test where
+its answer is used.
 
 ## a string is a type of its own
 

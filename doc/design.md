@@ -1632,8 +1632,7 @@ first value is never nil or false, where every other list's is `nil` or
 `false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
-guard: `is` of a class or a tagged union, a narrowing declaration, or
-a validator ([`cosmic.shape`]). `any` is legal only where untrusted
+guard: `is` of a class or a tagged union, or a validator ([`cosmic.shape`]). `any` is legal only where untrusted
 data enters.
 
 two uses of a generic declaration are related by how its body uses
