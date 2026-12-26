@@ -183,7 +183,8 @@ end
 --- `main` too, and `publish` would then run that tag's ci/ with a write
 --- token, and `attest` sign its products as main's: so the run's commit is
 --- held to the history of the branch ([`MainBranch.holding`]), and a commit
---- off it raises.
+--- off it raises. That history holds the commits of each pull request too,
+--- which passed no train alone, so a push must have moved main to this one.
 ---
 --- An old full run, re-run until it passed, would pass that, and an old,
 --- perhaps vulnerable build would be published again, which promote.yml
@@ -196,6 +197,10 @@ local function held(c: PrereleaseNext.Context, run: RunItem): string
     named(run) .. ": the run's head is in " .. run.head_repository.full_name .. ", not " .. c.repository)
   assert(run.path == ".github/workflows/ci.yml", named(run) .. ": a run of " .. run.path .. ", not of ci.yml")
   local tip = MainBranch.holding(c.client, c.repository, run.head_sha, named(run))
+  local pushes = assert(GithubApi.get(c.client, "repos/" .. c.repository ..
+      "/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=" .. run.head_sha .. "&per_page=1"))
+  local push = assert(RUNS:decode_into(pushes)).workflow_runs[1]
+  assert(push ~= nil and push.head_sha == run.head_sha, named(run) .. ": no push moved main to this commit")
   local newest = Prerelease.behind(c.client, c.repository, run.head_sha)
   local behind = newest.behind
   if behind ~= nil then
