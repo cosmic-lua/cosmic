@@ -252,7 +252,7 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
   body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
   body:not(.typing) #words { display: flex; touch-action: pan-x; }
   /* While the keyboard is open, the text has the room. */
-  .typing .window > header { display: none; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
+  .typing .window > header { display: none; height: 36px; padding-bottom: 0; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
   #keys { position: absolute; z-index: 2147482000; left: 0; right: 0; bottom: 0; }
   /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades, at both ends: the padding keeps the first line and the last clear of that. */
   .window:has(> .body > .term), .painted #desk .window.window:has(> .body > .term), .painted #desk:has(> .window ~ .window) .window.window:has(> .body > .term) { background: rgb(10 10 10 / .84); }
