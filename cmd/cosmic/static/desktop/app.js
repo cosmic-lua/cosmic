@@ -20,7 +20,7 @@ import {imaged, pictured} from './picture.js';
 import {colored} from './highlight.js';
 import {HOLD_MS, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
-import {taps} from './taps.js';
+import {follow, taps} from './taps.js';
 import {speaks} from './speak.js';
 import {timed} from './times.js';
 import * as Measure from './measure.js';
@@ -280,12 +280,10 @@ const tab = {
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => new Uint8Array(await (await cosmic('read', {path})).blob.arrayBuffer()),
   hosts: async () => [...await hosts.list()].sort(), forget_hosts, auto: async say => { if (say) await tab.secret('auto', say === 'off' ? say : ''); return desk.auto(); }, write: (path, bytes) => kernel.write(path, bytes),
-  async open(what) {
-    const path = what.replace(/^(\.?\/)+/, '');
-    const there = await names();
-    const app = [app_file(path)].find(file => there.has(file));
-    if (there.has(path)) await visit(path); else if (app) await opened(app); else browse(what);
-  },
+  /** What `text` names, read in the directory `at` (cmd/cosmic/tabos/meant.tl): {kind, to, line, column}, or null. `home`: where nothing is
+   *  there, the home directory and the apps count too. */
+  async meant(text, at = '~', home = true) { const got = await cosmic('meant', {text, at, home}); return got.kind ? got : null; },
+  async open(what) { const got = await tab.meant(what); if (got && got.kind !== 'site') await goes(got); else browse(what); },
   /** Whether messages may come to the terminals; `on` sets it. */
   messages: async on => !await word('mute', on === undefined ? undefined : !on),
   /** The person chose the model `name`, or none, by `cosmic agent model`. */
@@ -307,12 +305,12 @@ const tab = {
     // The person may type elsewhere by now.
     if (at !== terminal.input || at.value) at?.focus({preventScroll: true});
   },
-  install: () => install(), edit: path => edit(path, undefined, true), window: name => open(name),
+  install: () => install(), edit: (path, at) => edit(path, undefined, true, at), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
 };
 /** What the shell of `agent`'s terminal may ask of the tab: no more than the agent itself. */
 function lent(agent) {
-  return {help: tab.help, files: tab.files, colors: tab.colors, locked: tab.locked, window: name => agent.act('open', {what: name}), edit: path => edit(path), open: what => agent.act('open', {what})};
+  return {help: tab.help, files: tab.files, colors: tab.colors, locked: tab.locked, meant: tab.meant, window: name => agent.act('open', {what: name}), edit: (path, at) => edit(path, undefined, false, at), open: what => agent.act('open', {what})};
 }
 
 /** Where the first chat and the terminals keep the sessions of agents. */
@@ -903,7 +901,7 @@ const desk = {
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
-  view: visit,
+  view: visit, meant: tab.meant,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -1085,7 +1083,13 @@ const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTi
 /** Ends those that nobody has opened. */
 const unready = () => { for (const w of ahead.values()) w.gone(); ahead.clear(); };
 /** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
-async function visit(path, agent) {
+async function visit(path, agent, at) {
+  // Where the person types, an agent moves nothing. What is no text has no lines.
+  if (at?.line && !(await tab.read(path)).subarray(0, 4096).includes(0)) {
+    const typed_in = agent && windows.get('edit ' + path);
+    if (typed_in && typed_in.node.contains(document.activeElement)) { front(typed_in); return typed_in; }
+    return shown(await edit(path, undefined, false, at), agent);
+  }
   const edited = !/\.(md|svg|html?)$/i.test(path) && !is_app(path) && !windows.has('view ' + path) ? windows.get('edit ' + path) : null;
   if (!edited) return view(path, agent);
   front(edited); return edited;
@@ -1105,8 +1109,8 @@ async function view(path, agent) {
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'agent'); else open_out(to); }
 const TEXTS_MOST = 8 << 20, NOTHING_TO_FIND = {finds: () => ({look() {}, go() {}, drop() {}})};
-/** Opens `path` in the app `edit`. `typing`: the person asked for it, and types in it next. */
-async function edit(path, draft, typing = false) {
+/** Opens `path` in the app `edit`. `typing`: the person asked for it, and types in it next. `at`: the line and column to show. */
+async function edit(path, draft, typing = false, at = null) {
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
   const area = () => w.body.querySelector('.ui-editor textarea');
@@ -1149,10 +1153,17 @@ async function edit(path, draft, typing = false) {
       writes++; wrote = by ?? (more ? wrote : null); typed = !by || was;
       if (had !== text) { text.blur(); had?.focus({preventScroll: true}); }
     };
+    // Brings a line in sight, which is then selected, or the place before a column of it, which cosmic counts in bytes.
+    w.goes = at => {
+      const text = area(); if (!at?.line || !text) return;
+      const all = text.value.split('\n'), line = Math.min(at.line, all.length) - 1, from = all.slice(0, line).join('\n').length + (line > 0), {length} = all[line], column = decoder.decode(encoder.encode(all[line]).subarray(0, (at.column || 1) - 1)).length;
+      text.setSelectionRange(from + column, from + (at.column ? column : length)); text.parentNode.dispatchEvent(new Event('fit'));
+    };
   }
-  const at = document.activeElement;
-  await w.check();
-  if (typing && !PHONE.matches && (document.activeElement === at || document.activeElement === document.body)) area()?.focus();
+  const had = document.activeElement;
+  await w.check(); w.goes(at);
+  if (typing && !PHONE.matches && (document.activeElement === had || document.activeElement === document.body)) area()?.focus();
+  return w;
 }
 let terminals = 0;
 /** The person's terminal in front, or a new one where there is none, or where `another` is asked for: `agent`'s own, with one. */
@@ -1468,8 +1479,8 @@ function teal(w) {
 }
 /** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, or a site, which `hand` asks for. */
 async function opens(hand, what, typing) {
-  const path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
-  if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
+  const got = await tab.meant(what);
+  if (typing) return edit(got?.kind === 'file' ? got.to : what.replace(/^(\/home\/tab\/|(\.?\/)+)/, ''), undefined, true, got);
   if (Object.hasOwn(apps, what)) return void open(what);
   // What the window of machines does, as the person who pressed there: it runs a command, or ends the way out. The name of a machine has a slash after it.
   if (what === 'run:') {
@@ -1485,8 +1496,20 @@ async function opens(hand, what, typing) {
   if (hand.own && hand.page.key === 'machines' && (site || what.endsWith('/'))) return void browse(what);
   // An agent may have written the file with this link: the address may tell the site what the agent read.
   if (hand.own && site) { if (await asker.ask(`Go to ${site.slice(0, 1000)} ?`, `The page ${named(hand.page)} has this link.`, {about: hand.page.node})) await browseOut(site); return; }
-  if (!site) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return visit(file); }
-  await hand.act('open', {what: site});
+  if (site) return void await hand.act('open', {what: site});
+  if (got) return goes(got);
+  throw new Error(`there is no file ${what}`);
+}
+/** Opens `got`, which is no site, and gives its window. */
+async function goes(got) {
+  if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder`);
+  return visit(got.to, undefined, got);
+}
+/** Opens the name that a person pressed with Cmd or Ctrl, in what `w` shows. `spot` is the text around that place. */
+async function follows(w, {before, after, at}) {
+  const got = await cosmic('meant', {before, after, at: at ?? `~/${(w.path ?? w.file)?.replace(/[^/]*$/, '') ?? ''}`});
+  // A program may have printed it: the address may tell the site what that program read.
+  if (got.kind === 'site') { if (await asker.ask(`Go to ${got.to.slice(0, 1000)} ?`, `${named(w)} shows this address.`, {about: w.node})) await browseOut(got.to); } else if (got.kind) await goes(got);
 }
 /** Has the times of `page`, which cosmic made of Markdown, say how long ago they were, and its links do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
 function linked(page, go) {
@@ -1848,7 +1871,7 @@ async function arrive() {
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
-phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: () => [...windows.values()].find(w => w.node.classList.contains('front')), offer: tapped => cosmic('tap', tapped)}); speaks($('desk'), {hear, say: says_to_agent}); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: () => [...windows.values()].find(w => w.node.classList.contains('front')), offer: tapped => cosmic('tap', tapped)}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {hear, say: says_to_agent}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

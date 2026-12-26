@@ -367,18 +367,17 @@ export class Agent {
       const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems} : {})};
     }
-    let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
-    if (!/^\w+:/.test(what)) {
-      const files = await desk.files();
-      if (files.includes(`apps/${path}.tl`) && !files.includes(path)) path = `apps/${path}.tl`;
-      if (!files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
-      const w = await desk.view(path, this);
+    const got = await desk.meant(what);
+    if (got && got.kind !== 'site') {
+      if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder: open a file`);
+      const w = await desk.view(got.to, this, got);
       if (w.rest && !had.has(w)) w.opener = this;
-      desk.did(this, `opened ${path}`, w); placed(w);
+      desk.did(this, `opened ${got.to}`, w); placed(w);
       // What is wrong with an app shows once it runs.
       const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems, ms: w.ms} : {})};
     }
+    if (!/^\w+:/.test(what)) throw new Error(`there is no file ${what}; a site is named http://…`);
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
     await this.reach(...reached(url), {text: `Let ${this.from ?? 'the agent'} open ${url.href} ?`, does: `open the site ${url.href} in a window`});
