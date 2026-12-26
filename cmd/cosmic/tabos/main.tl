@@ -26,6 +26,7 @@ local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
 local type Measure = require("cmd.cosmic.tabos.measure")
 local Stream = require("cosmic.stream")
+local type Commands = require("cmd.cosmic.tabos.commands")
 local type Stored = require("cmd.cosmic.tabos.store")
 local Story = require("cmd.cosmic.tabos.story")
 local type Key = require("cosmic.key")
@@ -429,20 +430,28 @@ local class Desk
     return OpenRouterSignIn.url(pkce.challenge, "cosmic in a tab")
   end
 
-  --- Does the words of a command of the terminal that is the tab's own work, typed in the folder `cwd`.
+  --- Does the words of a command of the terminal that is the tab's own work, which the page knows by the number `talk`, typed in the folder `cwd`.
   function command(self, ask: Ask): (Ask) | (nil, Failure)
+    local number = Json.integer_of(ask["talk"]) or 0
     -- Opened when one is asked for, as the desktop's server is.
-    local Commands = require("cmd.cosmic.tabos.commands")
-    local TunnelCommand = require("cmd.cosmic.tabos.tunnel_command")
+    local talk = require("cmd.cosmic.tabos.talk").new(function(what: string, with: Ask): (Ask) | (nil, Failure)
+      return self:question("talk", { talk = number, what = what, with = with })
+    end)
     local typed: mut {string} = {}
     for _, word in ipairs(Json.array_of(ask["words"]) or {}) do
       typed[#typed + 1] = Json.string_of(word) or ""
     end
-    local again, said = ask["again"] == true, Json.string_of(ask["typed"]) or ""
-    if typed[1] == "wireguard" then
+    local verb, rest = typed[1] or "", table.move(typed, 2, #typed, 1, {})
+    local page = Json.string_of(ask["page"]) or ""
+    local text, why: string?, Failure? = nil, nil
+    if verb == "wireguard" then
+      local TunnelCommand = require("cmd.cosmic.tabos.tunnel_command")
       local cwd = Json.string_of(ask["cwd"]) or ""
-      local got, why = TunnelCommand.run(self.tunnel, { words = table.move(typed, 2, #typed, 1, {}), origin = Json.string_of(ask["origin"]) or "",
-        let = Json.string_of(ask["let"]), token = if again then said else nil end,
+      text, why = TunnelCommand.run(self.tunnel, { words = rest, origin = Json.string_of(ask["origin"]) or "", talk = talk,
+        leaves = function(): (true) | (nil, Failure)
+          self.sites:clear()
+          return talk:does("leave")
+        end,
         file = function(name: string): (string) | (nil, Failure)
           local real, unread = self.files:real(TunnelCommand.path(name, cwd))
           if real == nil then return nil, unread end
@@ -450,39 +459,23 @@ local class Desk
           if body == nil then return nil, Failure.new("no such file: " .. name) end
           return body
         end })
-      if got == nil then return nil, why end
-      if got.other then self.sites:clear() end
-      return { text = got.text, seal = got.question ~= nil, question = got.question or "", reach = got.reach or "", other = got.other }
-    end
-    if typed[1] == "store" then
-      local StoreCommand = require("cmd.cosmic.tabos.store_command")
-      local held = Json.string_of(ask["secret"])
-      local secret: string? = nil
-      if held ~= nil then
-        secret = Codec.unbase64(held)
-        if secret == nil or #secret ~= 32 then
-          return nil, Failure.new("the passkey gave no secret that this page knows")
-        end
-      end
-      local got, why = StoreCommand.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), held = Json.string_of(ask["held"]), secret = secret,
-        locked = ask["locked"] == true, title = Json.string_of(ask["title"]) or "", stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
-      if got == nil then return nil, why end
-      return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, words = got.words == true, held = got.held or "", passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
-    end
-    if typed[1] == "feedback" then
-      local Feedback = require("cmd.cosmic.tabos.feedback")
-      local page = Json.string_of(ask["page"]) or ""
-      local got, why = Feedback.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), held = Json.string_of(ask["held"]),
+    elseif verb == "store" then
+      text, why = require("cmd.cosmic.tabos.store_command").run(self:store(), { words = rest, talk = talk, stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
+    elseif verb == "feedback" then
+      text, why = require("cmd.cosmic.tabos.feedback").run(self:store(), { words = rest, talk = talk, written = Json.string_of(ask["written"]),
         about = "cosmic " .. (require("cmd.cosmic.version").build_name() or "of no release") .. (if page ~= "" then ", page " .. page else "" end) .. ", " .. (Json.string_of(ask["browser"]) or "") })
-      if got == nil then return nil, why end
-      return { text = got.text, question = got.question or "", words = true, held = got.held or "" }
+    elseif require("cmd.cosmic.tabos.keeping").has(verb) then
+      text, why = require("cmd.cosmic.tabos.keeping").run({ words = typed, by_hand = ask["by_hand"] == true, talk = talk })
+    else
+      text, why = require("cmd.cosmic.tabos.commands").run(self:state((Json.string_of(ask["origin"]) or "") .. "/"), { words = typed, page = page, talk = talk })
     end
-    local runs: mut {Commands.Running} = {}
-    for i, one in ipairs(Json.array_of(ask["runs"]) or {}) do
-      local row = Json.object_of(one) or {}
-      runs[i] = { window = Json.string_of(row["window"]) or "", runs = Json.string_of(row["runs"]) or "" }
-    end
-    local got, why = Commands.run({ read = function(name: string): string
+    if text == nil then return nil, why end
+    return { text = text }
+  end
+
+  --- What `cosmic status` and its like have of this tab, whose page is at `site`.
+  function state(self, site: string): Commands.Desk
+    return { read = function(name: string): string
       return self:kept(name)
     end,
       write = function(name: string, value: string): (true) | (nil, Failure)
@@ -504,7 +497,7 @@ local class Desk
       end,
       build = function(): string? return require("cmd.cosmic.version").build_name() end,
       page = function(): (HttpClient.Reply) | (nil, Failure)
-        local got, why = self:question("web", { method = "GET", url = (Json.string_of(ask["origin"]) or "") .. "/", cache = "no-cache" })
+        local got, why = self:question("web", { method = "GET", url = site, cache = "no-cache" })
         if got == nil then return nil, why end
         return { status = Json.integer_of(got["status"]) or 0, headers = {}, body = Json.string_of(got["body"]) or "" }
       end,
@@ -523,18 +516,7 @@ local class Desk
         if got == nil then return nil, why end
         self.pkce = nil
         return got
-      end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true, page = Json.string_of(ask["page"]) or "", runs = runs })
-    if got == nil then return nil, why end
-    local out: mut {string: Json.Value} = { text = got.text, seal = got.seal == true, before = got.before or "", link = got.link or "",
-      question = got.question or "", begins = got.begins or "", ends = got.ends or "", update = got.update == true }
-    if got.join ~= nil then
-      local join: mut {string: Json.Value} = {}
-      for name, value in pairs(got.join) do
-        join[name] = value
-      end
-      out["join"] = join
-    end
-    return out
+      end }
   end
 
   --- Begins or ends the tab's own site, and has the page show it.
@@ -547,10 +529,9 @@ local class Desk
 
   --- The machines of the tailnet, or the exit node that still carries every site where this tab is not on one.
   function machines(self): Ask
-    local Commands = require("cmd.cosmic.tabos.commands")
     local me, _ = self:status()
     if me ~= nil then
-      return { joined = true, exit = "", machines = Json.array(Commands.machines(me)) }
+      return { joined = true, exit = "", machines = Json.array(require("cmd.cosmic.tabos.commands").machines(me)) }
     end
     return { joined = false, exit = self:way_out(), machines = Json.array({}) }
   end
@@ -1015,8 +996,8 @@ local class Desk
   function timed(self, ask: Ask): (Ask) | (nil, Failure)
     local began, name = Clock.monotonic_ns(), Json.string_of(ask["do"]) or ""
     local ok, done, why = pcall(self.act, self, ask)
-    -- Nobody may ever ask for them.
-    if name ~= "measured" and #self.took < TOOK_MOST then
+    -- Nobody may ever ask for them. A command waits for the person, so its time says nothing.
+    if name ~= "measured" and name ~= "command" and #self.took < TOOK_MOST then
       local one: Measure.Took = { name = name, ms = (Clock.monotonic_ns() - began) / 1000000, ok = ok and done ~= nil }
       self.took[#self.took + 1] = one
     end
