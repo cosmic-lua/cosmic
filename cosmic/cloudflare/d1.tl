@@ -10,7 +10,8 @@
 --- that may edit D1.
 ---
 --- Each call is a request over the network. There is no transaction that stays open between two: [`Database.batch`] runs
---- several statements as one. A parameter is of the type that it has in [`cosmic.sqlite`]. A row comes through JavaScript: an
+--- several statements as one. A parameter is of the type that it has in [`cosmic.sqlite`],
+--- and a blob has 1 MB at most: it goes as hex, and D1 takes 2 MB. A row comes through JavaScript: an
 --- integer past 2^53 is rounded, so read it with `CAST(id AS TEXT)`; a REAL with no fraction is an integer; an infinite one is NULL.
 --- @public
 
@@ -75,19 +76,24 @@ local function asked(sql: string, params?: {Sqlite.Param}): ({string: Json.Value
     values[i], makers[i] = sent(param)
   end
   local out: mut {string} = {}
+  -- The code since the last `;`, and whether the statement, a trigger, has others in it.
+  local piece: mut {string} = {}
   local at, last, ended, trigger = 1, 0, false, false
   while at <= #sql do
     local stop = sql:find("['\"`%[%-/?;]", at) or (#sql + 1)
     local code = sql:sub(at, stop - 1)
-    -- The body of a trigger has statements of its own.
-    trigger = trigger or code:upper():find("%f[%w_]TRIGGER%f[^%w_]") ~= nil
     local mark = sql:sub(stop, stop)
     local two = sql:sub(stop, stop + 1)
     local comment = two == "--" or two == "/*"
-    if ended and (code:find("%S") ~= nil or (mark ~= "" and mark ~= ";" and not comment)) and not trigger then
+    if ended and (code:find("%S") ~= nil or (mark ~= "" and mark ~= ";" and not comment)) then
       return nil, Failure.new("d1: the SQL has more than one statement: give each to `Database.batch`")
     end
+    if (" " .. code):find("[^%w_$][:@$][%a_]") ~= nil then
+      return nil, Failure.new("d1: the SQL has a parameter with a name: write `?1` for the first value")
+    end
     out[#out + 1] = code
+    piece[#piece + 1] = code
+    piece[#piece + 1] = if mark == ";" then "" elseif comment then " " else mark end
     if mark == "?" then
       local digits = sql:match("^%d+", stop + 1) or ""
       -- One with no number is the next after the highest so far.
@@ -103,7 +109,13 @@ local function asked(sql: string, params?: {Sqlite.Param}): ({string: Json.Value
       out[#out + 1] = sql:sub(stop, final)
       at = final + 1
     else
-      ended = ended or mark == ";"
+      if mark == ";" then
+        local text = table.concat(piece):upper():gsub("%s+", " "):gsub("^ ", "")
+        trigger = trigger or (text:gsub("^CREATE TEMP(O?R?A?R?Y?) ", "CREATE ")):find("^CREATE TRIGGER ") ~= nil
+        -- The one that a trigger ends with is after its END alone.
+        ended = ended or not trigger or text:find("^END ?$") ~= nil
+        piece = {}
+      end
       out[#out + 1] = mark
       at = stop + 1
     end

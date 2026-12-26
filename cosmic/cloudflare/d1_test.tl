@@ -65,7 +65,8 @@ end
 
 local function test_only_the_code_of_a_statement_is_changed()
   for _, kept in ipairs({ "SELECT '?1 '' ?1', \"?1\", `?1`, [?1] -- ?1", "SELECT 1 /* ?1 ; */ - 2 / 3; -- done; ?1\n ;", "SELECT 'open ?1",
-      "CREATE TRIGGER a AFTER INSERT ON b BEGIN DELETE FROM c; DELETE FROM d; END;" }) do
+      "CREATE TRIGGER a AFTER INSERT ON b BEGIN DELETE FROM c; DELETE FROM d; END;",
+      "/* a */ create temp trigger a AFTER INSERT ON b BEGIN SELECT CASE 1 WHEN 1 THEN 2 END; END -- b\n;", "SELECT a$b, ':a @a $a'" }) do
     local sql = gone(kept, { 7 })
     assert(sql == kept, sql)
   end
@@ -83,9 +84,14 @@ end
 
 local function test_what_cannot_go_is_refused_before_it_is_sent()
   local at, asked = sender({})
-  for _, two in ipairs({ "SELECT 1; SELECT 2", "SELECT 1; 'a'", "SELECT 1; /* a */ x", "SELECT 1; ?" }) do
+  for _, two in ipairs({ "SELECT 1; SELECT 2", "SELECT 1; 'a'", "SELECT 1; /* a */ x", "SELECT 1; ?",
+      "DROP TRIGGER a; DELETE FROM b", "SELECT 1 AS trigger; SELECT 2", "CREATE TRIGGER a AFTER INSERT ON b BEGIN DELETE FROM c; END; SELECT 1" }) do
     local none, why = D1.open(at):rows(two)
     assert(none == nil and tostring(why):find("more than one statement", 1, true) ~= nil, two)
+  end
+  for _, named in ipairs({ ":a", "$a", "1+@a" }) do
+    local none, why = D1.open(at):rows("SELECT " .. named, { 1 })
+    assert(none == nil and tostring(why):find("a parameter with a name", 1, true) ~= nil, named)
   end
   local ok, short = Kv.open(at):put("a", "b", { ttl_seconds = 5 })
   assert(ok == nil and tostring(short):find("60 or more", 1, true) ~= nil)
