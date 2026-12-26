@@ -52,7 +52,7 @@ const NOES_MOST = 8;
  *  pattern here takes a word that it does not name, so that what is asked is what runs, and none starts a program that starts another. */
 const NAME = '[\\w@+:.\\/-]+', LINES = [
   ['status', ''], ['store', ''], ['agent model', ''], ['(status|update|store|feedback|lock|unlock|erase|download|wireguard|hosts|key|agent) (--help|-h)', ''],
-  ['tailscale up', 'It asks you to sign in, and this tab then joins your tailnet.'], [`tailscale up --exit-node=${NAME}`, 'This tab then joins your tailnet, and all that it sends to the public goes by that machine.'],
+  ['tailscale up', 'This tab then joins your tailnet, once you sign in where it is not known there. Where you chose an exit node before, all that it sends to the public goes by that again.'], [`tailscale up --exit-node=${NAME}`, 'This tab then joins your tailnet, and all that it sends to the public goes by that machine.'],
   ['tailscale down', 'It takes this tab off your tailnet.'], ['wireguard down', 'It ends the tunnel that this tab sends through.'],
   ['lock', 'The files and keys of this tab then open with a passkey alone.'], ['unlock', 'The files and keys of this tab then open with no passkey.'],
   ['update', 'It ends what runs in this tab, and loads the page anew.'], [`agent model (?!-)${NAME}`, 'It chooses the model that answers from now on, and so what that costs you.'], ['agent model --clear', 'It forgets which model you chose.'],
@@ -75,8 +75,8 @@ export class Verbs {
   /** Whether `cosmic` with `words`, a line of this terminal's agent, runs as the person's own. It fails where no agent may run it, and asks the person
    *  first where they are to say. Any other line runs as the agent's. */
   async may(words) {
-    const {agent} = this, [verb, what] = words, said = words.join(' ');
-    if (!THEIRS.test(verb ?? '') || (verb === 'tailscale' && /^(status|whois)$/.test(what))) return false;
+    const {agent} = this, [verb, what] = words[0] === 'help' && words.length === 2 && THEIRS.test(words[1]) ? [words[1], '--help'] : words, said = words.join(' ');
+    if (!THEIRS.test(verb ?? '') || (verb === 'tailscale' && /^(status|whois|--help|-h)$/.test(what))) return false;
     const why = words.some(word => /\s/.test(word)) ? undefined : LINES.find(([line]) => line.test(said))?.[1];
     if (why === undefined) throw new Error(`\`cosmic ${plainly(said).slice(0, 80)}\` is the person's to run, in a terminal of their own: this one is an agent's`);
     if (!why) return true;
