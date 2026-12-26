@@ -1,6 +1,5 @@
 --- Middleware: how a stack of them is folded around a handler, the sink an
 --- app writes its lines to, and the access log.
---- @public
 
 local Clock = require("cosmic.clock")
 local Errors = require("cosmic.web.errors")
@@ -38,8 +37,7 @@ function Middleware.compose(stack: {Types.Middleware}, handler: Types.Handler): 
   return composed
 end
 
---- A sink that writes each line to standard error under `name`. `name`
---- is the program's name ("web" by default).
+--- See [`Web.stderr_sink`].
 function Middleware.stderr_sink(name?: string): Types.Sink
   local logger = Log.new(name or "web")
   return { line = function(_self: Types.Sink, text: string) logger:complain(text) end }
@@ -61,10 +59,7 @@ local function size_of(res: Types.Response): string
   return ("%.1fMB"):format(n / (1024 * 1024))
 end
 
---- Writes one line per request once its response is made:
---- `GET /items/42 200 3ms 1.2KB client=127.0.0.1`. The query string is
---- left out unless `log_query` asks for it. It sits where the app puts it,
---- first to time and see everything, including the router's 404s.
+--- See [`Web.access_log`].
 function Middleware.access_log(opts?: Middleware.AccessLogOptions): Types.Middleware
   opts = opts or {}
   return function(inner: Types.Handler): Types.Handler
