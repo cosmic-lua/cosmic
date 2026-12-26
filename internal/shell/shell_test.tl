@@ -632,6 +632,8 @@ $ sh -c '(kill $$); echo no'; echo $?; sh -c 'trap "echo T" TERM; (kill $$); ech
 143
 T
 yes
+$ PASS='x y' env A='b c d' sh -c 'sleep .1' "" $HOME plain & jobs; wait
+[1]  Running    env A='b c d' sh -c 'sleep .1' '' $HOME plain
 $ mkfifo p; { read x < p; echo "ran on"; } & sleep .1; kill $!; wait $!; echo $?; timeout .1 cat p; echo $?; (sleep .1; : > p) & cat p; echo ok
 143
 124

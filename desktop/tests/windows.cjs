@@ -29,9 +29,10 @@ await run('cat .place > /dev/windows/$WINDOWID/ctl');assert.deepEqual(await box(
 await run('echo label build > /dev/windows/$WINDOWID/ctl');{const {title,label}=await row(main);assert.deepEqual([title,label],['Terminal','build']);}assert.equal(await run(`grep -l '"label":"build"' /dev/windows/*/ctl`),`/dev/windows/${main}/ctl`);
 assert.equal(await p.locator('.window.first h2').textContent(),'Terminal (build)');
 await run('echo label > /dev/windows/$WINDOWID/ctl');assert.equal((await row(main)).label,undefined);assert.equal(await p.locator('.window.first h2').textContent(),'Terminal');
-// `run` asks for the terminal in front, which puts it there, so this line is waited for by its words.
+// `run` asks for the terminal in front, which puts it there, so this line is waited for by its words. Where the terminal begins
+// another part, its text has a line's end more.
 await p.locator('.live input').first().focus();await t.type(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl; echo fronted`);await p.waitForFunction(()=>/^fronted$/m.test(document.querySelector('.term').innerText));
-assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\nfronted$`,'m'));await t.idle();
+assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\n+fronted$`,'m'));await t.idle();
 for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/"x" is no size/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${main}/body`,/a terminal is only read here/],[`echo save > /dev/windows/${main}/ctl`,/only an editor is saved/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
@@ -70,6 +71,20 @@ const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>a
 // What the person typed in it is theirs, so an agent that writes the file next leaves it in .old/.
 await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
 assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&kept.ended,JSON.stringify(kept));
+// What runs in a window is told there, and ended there: a line of a terminal, and what was left behind its prompt.
+const other=await p.evaluate(async()=>{await tab.open('another');return Math.max(...tab.desk.windows().map(w=>w.id));}),second=p.locator('.window.front .live input');await second.waitFor();
+for(const [line,runs] of [['sleep 600','sleep 600'],[`cosmic -e 'while true do end' &`,`cosmic -e 'while true`],['sleep 600 & sleep 500','sleep 600 & sleep 500, sleep 600'],['(sleep 600; echo no) &','(']]){
+  await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill(line);await second.press('Enter');await p.waitForFunction(([id,runs])=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(', ').startsWith(runs),[other,runs]);
+  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));const read=async()=>JSON.parse(await p.evaluate(async id=>{const agent=tab.kernel.hand();try{return JSON.stringify(agent.look().windows.find(w=>w.window===id));}finally{agent.end();}},other));
+  const told=await read();assert(told.runs?.startsWith(runs),JSON.stringify(told));await p.evaluate(async id=>{const agent=tab.kernel.hand();try{await agent.act('shell',{line:`echo stop > /dev/windows/${id}/ctl`});}finally{agent.end();}},other);
+  await p.waitForFunction(id=>!tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).length,other);assert.equal((await read()).runs,undefined);
+}
+// A job is told with no secret in it, and one that is no text at all harms nothing.
+await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill("env DB_PASSWORD='correct horse battery' sleep 600 & sh -c 'sleep 601' $'\\xff' &");await second.press('Enter');await p.waitForFunction(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).length===2,other);
+const both=await p.evaluate(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(),other);assert(!/correct|horse|battery/.test(both)&&/sleep 601/.test(both),both);await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);
+// One that asks is stopped too, and the next line is a command again.
+await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill('cosmic key anthropic');await second.press('Enter');const asks=yes=>p.waitForFunction(yes=>!!document.querySelector('.window.front .live input[type=password]')===yes,yes);await asks(true);
+await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);await asks(false);await p.locator('.window.front .live input:visible').fill('echo a$((1+1))b');await p.keyboard.press('Enter');await p.waitForFunction(()=>/^a2b$/m.test(document.querySelector('.window.front .term').innerText));
 // Opened again, a text that is edited is the window that it has.
 const were=await ids();await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'one.txt'});}finally{agent.end();}});assert.deepEqual(await ids(),were);
 // Where both stand, the text follows its file, and the editor stays where it is.
