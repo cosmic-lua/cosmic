@@ -92,7 +92,7 @@ export function commenting(page) {
   return {
     remarks, show: got => { framed = got; return show(got); },
     // What is selected in a frame is known from what the frame said last.
-    chosen: async () => await selected(page) ?? (framed?.w.node.matches('.front') && framed.w.node.isConnected ? framed : null),
+    chosen: async () => await selected(page) ?? (framed?.w.node.matches('.front') && framed.frame.isConnected ? framed : null),
   };
 }
 

@@ -54,7 +54,7 @@ const PLAYED={content:`self.SpeechRecognition=class{constructor(){self.live=this
  await picks();await p.locator('#speak').tap();await p.waitForFunction(()=>document.querySelector('#said .about span').textContent==='heron');await field.fill('what is this');await p.screenshot({path:require('./lib.cjs').dir+'/speak-about.png'});await send.tap();await shut();
  await p.waitForFunction(()=>/what is this/.test(tab.desk.windows().find(w=>w.chat&&!w.terminal)?.chat.mine));assert.equal(await last(),'> heron\n("birds.txt", line 2)\n\nwhat is this');assert.equal(await p.evaluate(()=>!!document.querySelector('.front .say')),true);
  // One that is left out does not go, and one of a sheet that was closed with no words is gone the next time.
- const quote=p.locator('#said .about'),open=async want=>{await p.locator('#speak').tap();await p.waitForTimeout(300);assert.equal(await quote.isVisible(),want);},beside=async()=>{await p.touchscreen.tap(200,60);await shut();};
+ await p.evaluate(()=>{self.deaf=false;});const quote=p.locator('#said .about'),open=async want=>{await p.locator('#speak').tap();await p.waitForTimeout(300);assert.equal(await quote.isVisible(),want);},beside=async()=>{await p.touchscreen.tap(200,60);await shut();};
  await p.waitForFunction(()=>!tab.desk.windows().find(w=>w.chat&&!w.terminal).chat.busy);await picks();await open(true);assert.match(await p.innerText('#said .who'),/Chat.* gets it when you send it/);
  await p.locator('#said').getByRole('button',{name:'Leave the selected text out'}).tap();await field.fill('only words');await send.tap();await shut();await p.waitForFunction(()=>/only words/.test(tab.desk.windows().find(w=>w.chat&&!w.terminal).chat.mine));assert.equal(await last(),'only words');
  await picks();await open(true);await beside();await p.evaluate(()=>getSelection().removeAllRanges());await open(false);await field.fill('kept');await beside();
@@ -62,9 +62,17 @@ const PLAYED={content:`self.SpeechRecognition=class{constructor(){self.live=this
  await picks();await open(false);await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();
  await picks();await p.evaluate(()=>document.querySelector('#speak').addEventListener('pointerup',()=>getSelection().removeAllRanges(),{once:true}));await open(true);
  await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();
+ // What is selected in the frame of a page goes along too, and is gone with the page.
+ await p.evaluate(()=>tab.kernel.write('page.html',new TextEncoder().encode('<p>framed words</p>')));await p.evaluate(()=>tab.desk.view('page.html'));await p.waitForSelector('.front iframe');
+ const inside=async()=>{for(const one of p.frames())if(await one.evaluate(()=>/framed words/.test(document.body?.innerText??'')&&!document.querySelector('iframe')).catch(()=>false))return one;await p.waitForTimeout(100);return inside();},frame=await inside();
+ await p.locator('.front iframe').last().focus();await frame.evaluate(()=>getSelection().selectAllChildren(document.querySelector('p')));await p.waitForSelector('#comment:visible');
+ await open(true);assert.equal(await p.innerText('#said .about span'),'framed words');await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();
+ await p.evaluate(()=>document.querySelector('.front iframe').remove());await open(false);await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();
  // What a terminal shows goes to its own agent, at the prompt.
  await p.evaluate(()=>{tab.open('terminal');const w=tab.desk.windows().find(w=>w.terminal&&!w.agent);document.activeElement.blur();const walk=document.createTreeWalker(w.node.querySelector('.term'),NodeFilter.SHOW_TEXT);while(walk.nextNode()){const at=walk.currentNode.data.indexOf('ls the files');if(at>=0){getSelection().setBaseAndExtent(walk.currentNode,at,walk.currentNode,at+2);return;}}});
- await open(true);await field.fill('say more');await send.tap();await shut();await p.waitForFunction(()=>/✦ “ls” say more/.test(document.querySelector('.term').textContent));
+ await open(true);assert.match(await p.innerText('#said .who'),/Terminal.* gets it/);await field.fill('say more');
+ // It goes to nobody whose name was not shown: a terminal that is busy at the Send gets it at the next one.
+ await p.evaluate(()=>{const {terminal}=tab.desk.windows().find(w=>w.terminal&&!w.agent);terminal.queue.push('x');});await send.tap();await p.waitForFunction(()=>/This goes to .*Chat.* now/.test(document.querySelector('#said .bad').textContent));await p.evaluate(()=>{tab.desk.windows().find(w=>w.terminal&&!w.agent).terminal.queue.length=0;});await send.tap();await p.waitForFunction(()=>/This goes to .*Terminal.* now/.test(document.querySelector('#said .bad').textContent));await send.tap();await shut();await p.waitForFunction(()=>/✦ “ls” say more/.test(document.querySelector('.term').textContent));
  await p.evaluate(()=>{getSelection().removeAllRanges();tab.open('chat');});await p.waitForSelector('.front .say textarea');await p.evaluate(()=>document.activeElement.blur());await p.locator('#speak').tap();
  // One that refuses: the sound is recorded, and Send waits for its words.
  await p.evaluate(()=>{live.onerror({error:'service-not-allowed'});live.onend()});await p.waitForSelector('#said .ear.on');assert.match(await p.innerText('#said .who'),/^OpenRouter/);await p.waitForTimeout(600);await send.tap();await shut();
