@@ -67,7 +67,7 @@ local function asked(ask: Ask): (Sites.Ask) | (nil, Failure)
     if value is string then headers[name] = value end
   end
   return { url = url, method = if method is string then method:upper() else "GET" end, headers = headers,
-    body = if body is string then Codec.unbase64(body) else nil end, from = if from is string then from else "" end, page = ask["page"] == true, own = ask["own"] == true, at = if at is string then at else nil end, lost = false }
+    body = if body is string then Codec.unbase64(body) else nil end, from = if from is string then from else "" end, page = ask["page"] == true, at = if at is string then at else nil end, lost = false }
 end
 
 --- A question of the desktop's server that the page has not answered yet, or its answer.

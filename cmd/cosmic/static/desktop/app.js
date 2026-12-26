@@ -4,7 +4,7 @@ import {invitation, invitations, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, told, variables} from './look.js';
-import {Agent, Asker, Hosts, named, plainly, PRESS_MS, reached} from './agent.js';
+import {Agent, Asker, Hosts, named, plainly, reached} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
@@ -257,7 +257,7 @@ const tab = {
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
-    const app = [app_file(path), app_file(path, 'tl')].find(file => there.has(file));
+    const app = [app_file(path)].find(file => there.has(file));
     if (there.has(path)) await view(path); else if (app) await opened(app); else browse(what);
   },
   /** Whether messages may come to the terminals; `on` sets it. */
@@ -266,7 +266,7 @@ const tab = {
   /** Whether an agent writes the sessions in the folder `home`, which one program at a time may do; and a folder that is free. */
   talking: (home = SESSIONS) => talks().some(w => w.sessions === home && (w.chat.busy || w.due)) || in_terminal(home),
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
-  /** What acts at the desktop for a program or a page of the person's, as an agent may: whoever takes it ends it. */
+  /** What acts at the desktop for a program, an app, or a page that leads elsewhere, as an agent may: whoever takes it ends it. */
   hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
   /** Sends the words of `quote` to the chat with `remark`; without one, they wait there for what the person writes next. `terminal` ran the line. */
   async comment(quote, remark, terminal) {
@@ -290,7 +290,7 @@ function lent(agent) {
 /** Where the first chat and the terminals keep the sessions of agents. */
 const SESSIONS = '/home/tab/.local/share', in_terminal = home => [...agents.values()].some(agent => agent.terminal && agent.sessions === home);
 const events = new Events();
-events.heard = event => { if (event.what === 'opened' || event.what === 'closed') kernel.shows([...windows.values()].map(w => w.id)); for (const w of windows.values()) w.hears?.(event); };
+events.heard = event => { if (event.what === 'opened' || event.what === 'closed') kernel.shows([...windows.values()].map(w => w.id)); };
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
@@ -693,7 +693,7 @@ function reopen() {
   if (PHONE.matches && at !== document.activeElement && top?.node.contains(at)) at.focus({preventScroll: true});
 }
 /** Has each host asked for anew. */
-function forget_hosts() { for (const w of windows.values()) w.forgets?.(); return hosts.forget(); }
+function forget_hosts() { return hosts.forget(); }
 /** Closes the windows of sites: the next network may be another's, and hears nothing of the sites of this one. */
 function leaveSites() {
   later.length = 0;
@@ -758,16 +758,13 @@ const desk = {
   open: name => { open(name); return windows.get(name); },
   browse: (url, agent) => browse(url, 'agent', {agent}),
   /** Shows the page `html`, which is kept as a file too: whoever changes the file sees the page change. */
-  async draw(w, title, html, agent, app = false) {
+  async draw(w, title, html, agent) {
     const names = new Set((await tab.files()).map(file => file.path)), leaf = title.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'drawing';
-    if (app && w && !w.app) throw new Error('that window is a drawing already: draw the app without `window`');
-    let file = w?.file ?? (app ? app_file(leaf) : undefined);
-    const there = !w && app && [...windows.values()].find(w => w.file === file);
-    if (there) w = there;
+    let file = w?.file;
     for (let i = 1; !file; i++) { const name = `${leaf}${i > 1 ? '-' + i : ''}.html`; if (!names.has(name) && ![...windows.values()].some(w => w.file === name)) file = name; }
     if (w && !w.node.isConnected) throw new Error('that window is closed');
     if (w) { w.draws(title, html); front(w); } else w = browse('', undefined, {agent, title, html});
-    w.file = file; w.html = html; if (app) as_app(w);
+    w.file = file; w.html = html;
     await kernel.drawn(file, encoder.encode(html)).then(theirs => { if (theirs) agent?.changed([file]); }).catch(error => { w.file = undefined; note(`${file} was not kept: ${error.message}`); });
     return w;
   },
@@ -815,9 +812,9 @@ const desk = {
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   /** The source of the app `name`: the person's, or the desktop's own. */
   async app(name) {
-    for (const kind of Object.hasOwn(OWN, name) ? ['tl'] : ['html', 'tl']) { const file = app_file(name, kind), bytes = file && await kernel.bytes(file); if (bytes) return {file, text: decoder.decode(bytes), built_in: false}; }
+    const file = app_file(name), bytes = file && await kernel.bytes(file);
+    if (bytes) return {file, text: decoder.decode(bytes), built_in: false};
     if (!Object.hasOwn(OWN, name)) throw new Error(`there is no app ${name}: of the desktop's own there is ${Object.keys(OWN).join(', ')}`);
-    const file = app_file(name, 'tl');
     return {file, text: await own_text(file), built_in: true};
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
@@ -944,16 +941,6 @@ addEventListener('keydown', event => {
 });
 // An app that is in front has the keys that no field takes.
 addEventListener('keydown', event => { if (!event.defaultPrevented && (event.target === document.body || event.target.closest?.('.window.front')) && [...windows.values()].find(w => w.node.classList.contains('front'))?.takes_key?.(event)) event.preventDefault(); });
-const PAYS = /^(agent|tell)$/;
-/** Whether the person pressed something in the page of `w` just now, as frame.html tells. */
-const pressed = w => !w.trying?.() && Date.now() - w.pressed < PRESS_MS;
-// The keys that the pages of agents took.
-addEventListener('keydown', event => {
-  if (!event.ctrlKey && !event.altKey && !event.metaKey) return;
-  const name = [...['ctrl', 'alt', 'shift', 'meta'].filter(one => event[one + 'Key']), /^(Key|Digit)/.test(event.code) ? event.code.replace(/^Key|^Digit/, '').toLowerCase() : event.key.toLowerCase()].join('+');
-  const w = [...windows.values()].find(w => w.keys?.has(name));
-  if (w) { event.preventDefault(); event.stopPropagation(); front(w); w.presses(name); }
-}, true);
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
@@ -1317,21 +1304,21 @@ function chat(number = 1, name, model, starter) {
   if (!starter) w.chat.text.focus();
   return w;
 }
-/** The file of the app `name`: a page that stays, as `draw` with `app` keeps one or the person writes it. */
-const app_file = (name, kind = 'html') => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `apps/${name}.${kind}` : null, is_app = path => /^apps\/[\p{L}\p{N}_\-]+\.(html|tl)$/u.test(path);
-function as_app(w) { w.app = true; w.node.classList.remove('agents'); w.node.classList.add('apps'); return w; }
+/** The file of the app `name`. */
+const app_file = name => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `apps/${name}.tl` : null, is_app = path => /^apps\/[\p{L}\p{N}_\-]+\.tl$/u.test(path);
 /** Opens the app that is the file `file`, or brings it to the front. */
 async function opened(file) {
   const its = own_name(file); if (its) return own(its);
+  if (!is_app(file)) throw new Error(`${file} is no app: an app is a file apps/NAME.tl`);
   const there = [...windows.values()].find(w => w.file === file);
   if (there) { front(there); return there; }
   const bytes = await kernel.bytes(file);
   if (!bytes) throw new Error(`there is no app ${file}`);
   // Another may have opened it meanwhile.
   if ([...windows.values()].some(w => w.file === file)) return opened(file);
-  const html = decoder.decode(bytes), leaf = file.replace(/^apps\/|\.\w+$/g, ''), name = leaf[0].toUpperCase() + leaf.slice(1).replaceAll('-', ' ');
-  if (file.endsWith('.tl')) return teal(as_app(Object.assign(show('app ' + file, name, 460, 520), {file, name})));
-  return as_app(Object.assign(browse('', undefined, {title: /<title>([^<]{1,60})<\/title>/i.exec(html)?.[1].trim() || name, html}), {file, html}));
+  const leaf = file.slice('apps/'.length, -'.tl'.length), name = leaf[0].toUpperCase() + leaf.slice(1).replaceAll('-', ' ');
+  const w = show('app ' + file, name, 460, 520); w.node.classList.add('apps');
+  return teal(Object.assign(w, {file, name, app: true}));
 }
 /** What an app may have looked for. */
 const FIND_MOST = 200;
@@ -1354,7 +1341,7 @@ async function opens(hand, what, typing) {
   const path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
   if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
   if (Object.hasOwn(apps, what)) return void open(what);
-  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path, 'html'), app_file(path, 'tl')].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return view(file); }
+  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return view(file); }
   await hand.act('open', {what});
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
@@ -1407,17 +1394,16 @@ function log() {
 
 // --- pages of tailnet machines, each in a frame with an origin of its own ----------------------
 /** Reads `url`, of the tab's own files or of a site of the tailnet or the tunnel, as `init` says: method, headers, body, `from` (the
- *  site whose page asks, or `agent`, which is told by `leads` of another site that it is sent to) or `own` (it asks as a page of its own
- *  site), `page` (it is to be shown). An address as it was typed may lack the
+ *  site whose page asks, or `agent`, which is told by `leads` of another site that it is sent to), `page` (it is to be shown). An address as it was typed may lack the
  *  scheme, which cosmic finds. */
-async function read(url, {method, headers, body, from, own, page, at} = {}) {
+async function read(url, {method, headers, body, from, page, at} = {}) {
   const bare = !/^(\w+:\/\/|tab:)/.test(url), to = new URL(bare ? 'http://' + url.trim() : url);
   // As the browser reads it, an international name in its ASCII form, but with the port that was typed, also where it is http's own.
   const port = to.port || /^[/\\]*[^/?#\\]*:0*80(?=[/?#\\]|$)/.test(url.trim().replace(/[\t\r\n]/g, '')) ? ':' + (to.port || 80) : '', user = to.username || to.password ? `${to.username}:${to.password}@` : '';
   const href = bare ? user + to.hostname + port + to.pathname + to.search + to.hash : to.href;
   if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: new Uint8Array(await got.blob.arrayBuffer()), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
-  const got = await cosmic('fetch', {url: href, method: method === undefined ? undefined : String(method), headers, from, own, page, at, body: body == null ? undefined : to64(body)});
+  const got = await cosmic('fetch', {url: href, method: method === undefined ? undefined : String(method), headers, from, page, at, body: body == null ? undefined : to64(body)});
   // The node and the browser must read the address as the same site, or one could pass for another.
   if (new URL(got.url).origin !== got.site) throw new Error('an address that can be read in two ways: ' + got.url);
   return {status: got.status, type: got.type, bytes: from64(got.body), url: got.url, headers: got.headers, cookies: got.cookies, from: got.from, leads: got.leads};
@@ -1427,32 +1413,16 @@ const unsigned = url => url.replace(/^(\w+:\/\/)?[^/?#]*@/, '$1');
 /** Whether `host` opens here: the tailnet has it, or the WireGuard tunnel or an exit node carries it. */
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
-/** What a page of an agent's may do at a time: commands, the time of one, the letters of a message. */
-const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16, HAND_MS = 2000;
+/** The most letters of what a script that an agent tries gives back, and of a message to an agent. */
+const SENT_MOST = 1 << 16;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
-/** How many sources a page may follow. */
-const LIVES_MOST = 8;
 /** Whether the page `html` has the colors of the desktop from the start: it uses them, or has no style of its own. */
 const wears = html => /var\(--|<c-/.test(html) || !/<style|\sstyle\s*=|stylesheet/i.test(html);
-/** What the site at `url` answers to a page that follows it: as a part of that site alone, so a redirect leads to no other. */
-async function part(url) {
-  if (await kernel.route(plain(url.hostname), true) !== 'node') {
-    const answer = await fetch(url, {credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000)}).catch(() => { throw new Error(`${url.host}: the browser did not reach it, or the site does not let other pages read it (CORS)`); });
-    if (!answer.ok) throw new Error(`${url.host} answered ${answer.status}`);
-    const text = await answer.text();
-    if (text.length > BODY_MOST) throw new Error('the answer has more than 4 MB');
-    return text;
-  }
-  const got = await read(url.origin + url.pathname + url.search, {own: true});
-  if (got.status < 200 || got.status > 299) throw new Error(`${url.host} answered ${got.status}`);
-  if (got.bytes.length > BODY_MOST) throw new Error('the answer has more than 4 MB');
-  return decoder.decode(got.bytes);
-}
 /** How long a script may take that an agent tries in its drawing. */
 const TRY_MS = 10_000;
 told.add(() => { for (const w of windows.values()) w.dressed?.(); });
@@ -1473,9 +1443,7 @@ function browse(url, from, {agent, title, html} = {}) {
   // What the page has to say, where an agent wrote it: see `tool` in frame.html.
   let port_now = null, measured = null;
   w.problems = [];
-  w.hears = event => { if (event.what === 'file') for (const live of lives.values()) if (live.path === event.path) live.look(); if (w.tools) port_now?.postMessage({event}); };
   w.dressed = () => { if (w.tools) port_now?.postMessage({look: variables()}); };
-  w.keys = new Set(); w.presses = name => port_now?.postMessage({pressed: name});
   // A frame looks in its page itself. Another page in it gets no words that the person typed for the one before.
   let finds_in = null;
   w.framed = true;
@@ -1495,7 +1463,6 @@ function browse(url, from, {agent, title, html} = {}) {
     return out;
   };
   let tried = null, tries = 0;
-  w.trying = () => !!tried;
   /** Runs `js` in the page, and tells what it gives and what the page shows then. */
   w.tries = async js => {
     const got = await sent({js});
@@ -1524,107 +1491,13 @@ function browse(url, from, {agent, title, html} = {}) {
       return got;
     } finally { clearInterval(watch); if (tried?.id === id) tried = null; }
   };
-  const at = () => is_drawn && (!now || now.url === DRAWN) ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
-  const running = new Set();
-  let helper = null, waits = 0, noes = 0;
-  /** What acts for the page. */
-  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`, noes});
-  const allowed = () => { if (!w.runs_it) throw new Error('the scripts of this page do not run in this browser'); };
-  /** Runs `line` for the page, with no more rights than an agent's programs have. */
-  w.runs = async line => {
-    allowed();
-    if (running.size >= RUNS_MOST) throw new Error('too many commands of this page run already');
-    const mine = hand(); mine.talk = windows.get('chat')?.seen ?? null;
-    let program;
-    try {
-      let output = ''; const of = new TextDecoder();
-      program = kernel.start(['sh', '-c', line], {agent: mine, inside: true, env: {HOME: '/home/tab'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
-      running.add(program); program.end();
-      const late = setTimeout(() => program.kill(124), RUN_MS), status = await program.done;
-      clearTimeout(late); await kernel.saving;
-      return {output, status};
-    } finally { running.delete(program); if (!running.size) mine.unwaits(); }
-  };
-  /** Does `what` at the desktop for the page. What costs money needs a hand. */
-  w.acts = async (what, args) => {
-    if (what === 'wait') throw new Error('a page hears what happens by cosmic.on(kind, does)');
-    if (!PAYS.test(what)) { allowed(); return hand().act(what, args); }
-    // One press pays for one message.
-    const at = pressed(w) ? w.pressed : 0;
-    w.pressed = 0;
-    try { allowed(); return await hand().act(what, args, at > 0); } catch (error) { w.pressed ||= at; throw error; }
-  };
-  /** Keeps the page told of `source`, a file or an address, by `tell`: now, and as it changes. */
-  const lives = new Map();
-  w.lives = async (id, source, every, tell) => {
-    if (lives.size >= LIVES_MOST) throw new Error(`a page follows ${LIVES_MOST} sources at most`);
-    const live = {look() {}, tell}; lives.set(id, live);
-    const mine = frame, gone = () => lives.get(id) !== live || frame !== mine;
-    try {
-      allowed();
-      if (gone()) return;
-      const site = /^https?:/i.test(source), url = site ? new URL(source) : null, path = source.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
-      if (site && (url.username || url.password || url.href.length > 1000)) throw new Error('want the address of a site, with no password in it');
-      if (!site && /^\w+:/.test(source)) throw new Error('want the path of a file of the desktop, or an address http://…');
-      if (site) await hand().reach(...reached(url), {about: w.node, signal: now.over.signal});
-      if (gone()) return;
-      let was, looking = false, again = false;
-      live.look = async () => {
-        if (looking) { again = true; return; }
-        looking = true;
-        try {
-          do {
-            again = false;
-            let got;
-            try {
-              const text = site ? await part(url) : await kernel.bytes(path).then(bytes => { if (!bytes) throw new Error(`there is no file ${path}`); if (bytes.length > BODY_MOST) throw new Error('the file has more than 4 MB'); return decoder.decode(bytes); });
-              got = {text};
-            } catch (error) { got = {text: null, error: error.message}; }
-            if (gone()) return;
-            const now = JSON.stringify(got);
-            if (now !== was) { was = now; tell(got); }
-          } while (again);
-        } finally { looking = false; }
-      };
-      if (site) {
-        // Nobody sees it in a tab that is hidden: it is read once that shows again.
-        const ms = Math.max(5, Math.min(86_400, Number(every) || 60)) * 1000;
-        let last = Date.now();
-        live.timer = setInterval(() => { if (!document.hidden && Date.now() - last >= ms) { last = Date.now(); live.look(); } }, 1000);
-      } else { await kernel.saving; if (gone()) return; live.path = path; }
-      await live.look();
-    } catch (error) { if (!gone()) { w.quits(id); throw error; } }
-  };
-  /** The next network may be another's: what was let go for this one is not for that. */
-  w.forgets = () => { for (const [id, {timer, tell}] of [...lives]) if (timer) { w.quits(id); tell({text: null, error: 'this host is to be asked for anew: load the page again'}); } };
-  w.quits = id => { clearInterval(lives.get(id)?.timer); lives.delete(id); };
-  /** Takes the key `name` for the page, such as ctrl+j. */
-  w.takes = async name => {
-    allowed();
-    const parts = name.replaceAll('cmd', 'meta').split('+'), letter = parts.pop(), held = ['ctrl', 'alt', 'shift', 'meta'].filter(one => parts.includes(one));
-    if (!/^[a-z0-9]$/.test(letter) || held.length !== parts.length || !held.some(one => one !== 'shift') || held.includes('alt') || 'abcdefklnpqrtuvwxyz'.includes(letter)) throw new Error('want a key such as ctrl+j or ctrl+shift+m, with one of g h i j m o s or a digit: the others are the browser\'s or the shell\'s');
-    const whole = [...held, letter].join('+');
-    w.keys.add(whole); return whole;
-  };
-  /** Takes a message of the page: for the agent that listens, or else for the chat, if a hand made it. */
-  w.sends = async (json, by_hand) => {
-    allowed();
-    // Written anew, as the page may have sent what is no JSON.
-    json = JSON.stringify(JSON.parse(json));
-    if (json.length > SENT_MOST) throw new Error('a message holds 64 KB at most');
-    if (!by_hand || events.waits('message')) return events.tell('message', {window: w.id, title: w.name ?? w.heading(), json});
-    const its = () => [w.agent?.talk?.w, windows.get('chat'), ...talks()].find(one => one?.node.isConnected)?.chat, chat = its();
-    if (!chat) throw new Error('no chat is open: type `open chat`');
-    // A click counts for some seconds in a browser: what a page sends by itself in them is little, and no click is lost.
-    if (waits >= 3) throw new Error('too many messages at a time');
-    waits++;
-    const at = w.told = Math.max(Date.now(), (w.told ?? 0) + HAND_MS);
-    setTimeout(() => { waits--; if (w.node.isConnected) its()?.say(`${named(w)} says: ${json}`, true).catch(error => note(error.message)); }, at - Date.now());
-  };
+  /** Who asks the person where a page leads to another site. */
+  let helper = null, noes = 0;
+  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`, noes}), rests = () => { helper?.end(); noes = helper?.noes ?? noes; helper = null; };
   w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
-    const mine = ++turn;
+    const mine = ++turn; rests();
     where.value = next; w.title('Loading ' + unsigned(next)); keep.textContent = 'Keep';
     let page;
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
@@ -1648,15 +1521,13 @@ function browse(url, from, {agent, title, html} = {}) {
       if (mine !== turn) return;
     }
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
-    const wired = site === null && !page.failed && /html/.test(page.type), other = !now || decoder.decode(page.bytes) !== decoder.decode(now.bytes);
+    const wired = site === null && !page.failed && /html/.test(page.type);
     // From here on nothing waits until the frame is another: the page before never acts as this one.
     if (wired) await governed();
     if (mine !== turn) return;
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
     now?.over.abort();
-    // What the person let the page before do is not for this one.
-    if (other) { helper?.end(); noes = helper?.noes ?? noes; helper = null; }
     page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
@@ -1667,11 +1538,10 @@ function browse(url, from, {agent, title, html} = {}) {
     // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
     const opened = new Map(), heard = new Set();
     let asking = 0, leaving = false;
-    fresh.over = () => { for (const id of [...lives.keys()]) w.quits(id); for (const {stream} of opened.values()) if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
+    fresh.over = () => { for (const {stream} of opened.values()) if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
     fresh.onload = () => {
       fresh.onload = null;
-      const {port1: port, port2} = new MessageChannel(), {port1: hands, port2: hand} = new MessageChannel();
-      w.pressed = 0; hands.onmessage = () => { if (fresh === frame) w.pressed = Date.now(); };
+      const {port1: port, port2} = new MessageChannel();
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
         // Each is said once: a page that found its way to the port says no more by it.
@@ -1679,20 +1549,10 @@ function browse(url, from, {agent, title, html} = {}) {
         if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
+        if (data.ready) { port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
         // A page that takes the keyboard by this has it already.
         else if (data.finds) { if (document.activeElement === fresh && w.node.classList.contains('front')) seeks.open(w); }
         else if (data.found) finds_in?.({count: Number(data.found.count) || 0, now: Number(data.found.now) || 0, more: data.found.more === true});
-        else if (wired && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
-          const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
-          // The word of a press goes another way, and may be a little later.
-          if (counts && !pressed(w)) await new Promise(done => setTimeout(done, 50));
-          try { port.postMessage({id, ...(data.run !== undefined ? await w.runs(String(data.run)) : data.desk !== undefined ? {got: await w.acts(String(data.desk), JSON.parse(data.args))} : data.key !== undefined ? {name: await w.takes(String(data.key))} : await w.sends(String(data.send), pressed(w)))}); } catch (error) { port.postMessage({id, error: error.message}); }
-        }
-        else if (wired && data.live !== undefined) {
-          const id = Number(data.live), tell = got => port.postMessage({lives: id, ...got});
-          if (data.quit) w.quits(id); else w.lives(id, String(data.source), data.every, tell).catch(error => tell({text: null, error: error.message}));
-        }
         else if (data.problem) { if (wired && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
         else if (data.script) { if (tried?.id === data.script) tried.done(data); }
         else if (data.still && !w.runs_it) {
@@ -1758,21 +1618,20 @@ function browse(url, from, {agent, title, html} = {}) {
           } catch { port.postMessage({id: data.id, error: 'not reached'}); }
         }
       };
-      fresh.contentWindow.postMessage('open', '*', [port2, hand]);
+      fresh.contentWindow.postMessage('open', '*', [port2]);
     };
-    w.body.querySelector('.still')?.remove(); frame?.over(); frame?.remove(); halt(); frame = fresh; port_now = null; w.body.append(fresh);
+    w.body.querySelector('.still')?.remove(); frame?.over(); frame?.remove(); frame = fresh; port_now = null; w.body.append(fresh);
   }
   back.onclick = () => { if (past.length > 1) { past.pop(); const {url: to, from} = past.at(-1); go(to, {from}, false); } };
-  again.onclick = () => go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false);
-  where.onkeydown = event => { if (event.key === 'Enter') go(where.value); };
+  again.onclick = () => { rests(); noes = 0; go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false); };
+  where.onkeydown = event => { if (event.key === 'Enter') { rests(); noes = 0; go(where.value); } };
   keep.onclick = async () => {
     if (!now) return;
     const to = new URL(now.url), leaf = (to.hostname.split('.')[0] + to.pathname).replace(/\/$/, '').replace(/[^\w.\-]+/g, '-');
     const end = /html/.test(now.type) && !/\.html?$/.test(leaf) ? '.html' : /^text\/plain/.test(now.type) && !/\.\w+$/.test(leaf) ? '.txt' : '';
     try { await tab.write(leaf + end, now.bytes); keep.textContent = 'Kept'; } catch (error) { w.title(error.message); }
   };
-  const halt = () => { for (const program of running) program.kill(); };
-  w.gone = () => { turn++; frame?.over(); halt(); helper?.end(); };
+  w.gone = () => { turn++; frame?.over(); rests(); };
   w.body.append(tools);
   if (is_drawn) w.draws(title, html); else go(url, {from});
   return w;
