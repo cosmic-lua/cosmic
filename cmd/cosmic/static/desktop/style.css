@@ -84,8 +84,10 @@ body.asking iframe { pointer-events: none; }
 .wait { display: inline-flex; align-items: center; gap: .7em; color: var(--faint); } .wait .galaxy { width: 40px; margin: 0; flex: none; }
 @media (prefers-reduced-motion: reduce) { .galaxy svg { animation: none; } }
 
-#gate { position: relative; width: min(400px, calc(100% - 24px)); margin: min(18vh, 150px) auto 0; padding: 30px 32px 32px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+#gate { position: relative; width: min(400px, calc(100% - 24px)); margin: min(18vh, 150px) auto 0; padding: 30px 32px 24px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
+/* One size of letters, and one weight but for the title. */
+#gate h1 { margin-bottom: 12px; font-size: inherit; line-height: inherit; } #gate button { margin-bottom: 8px; padding: 8px 16px; font-weight: 400; } #over { border: 1px solid var(--edge); }
 #note { margin: 0 0 20px; color: var(--bad); } #note:empty { display: none; }
 .main { padding: 8px 16px; background: var(--blue); color: #0a0a0a; font-weight: 600; }
 .main:hover { background: #69b1ff; color: #0a0a0a; } .main:disabled { opacity: .6; cursor: default; }
@@ -229,7 +231,7 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
 #keys button { flex: 1 0 auto; min-width: 26px; height: 40px; padding: 0 6px; border-radius: 0; font: 15px var(--mono); color: var(--soft); } #keys .sign { display: none; } #desk:has(.window.front .editor) #keys .sign { display: block; } #keys button[aria-pressed=true] { background: var(--pick); color: var(--ink); }
 
 /* What a tap enters under a terminal: taps.js. */
-#words { display: none; flex: none; gap: 8px; padding: 6px 10px 8px; overflow-x: auto; scrollbar-width: none; user-select: none; -webkit-user-select: none; } #words button { flex: none; max-width: 100%; min-height: 40px; padding: 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; border: 1px solid var(--edge); border-radius: 20px; background: var(--bar); color: var(--link); font: 14px var(--mono); } #words.waits { opacity: .5; }
+#words { display: none; flex: none; gap: 8px; padding: 6px 10px 8px; overflow-x: auto; scrollbar-width: none; user-select: none; -webkit-user-select: none; } #words button { flex: none; max-width: 85%; min-height: 40px; padding: 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; border: 1px solid var(--edge); border-radius: 20px; background: var(--bar); color: var(--link); font: 14px var(--mono); } #words.waits { opacity: .5; }
 ::highlight(tapped) { background: var(--pick); color: var(--ink); }
 /* All windows, on a phone: phone.js. The button counts them, and lies over the bar of the one in front. */
 body { counter-reset: windows; } .window { counter-increment: windows; }
