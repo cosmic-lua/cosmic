@@ -3,7 +3,7 @@
 --- asks it only what it would ask the person (a connection to a host that no grant names, say), so a yes opens no more
 --- than the person's own yes would: the sandbox and its grants hold whatever it says.
 ---
---- It reads what the person said (all of the prompt, so what they pasted or piped into it too), the code that the agent
+--- It reads what the person said since they last cleared the session (all of the prompt, so what they pasted or piped into it too), the code that the agent
 --- ran before, what was allowed before, and the act. It reads nothing that a tool or a page gave the agent, nor the
 --- agent's own words, so a page that means to talk it round is not heard by it, but for what the agent wrote into its
 --- code, and for the commit messages and file names of a push. Its answer is yes, no, or ask, for the person. It
@@ -183,7 +183,8 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
   local sizes: mut {integer: integer} = {}
   local cut: mut {integer: boolean} = {}
   local codes = 0
-  for _, item in ipairs(messages) do
+  -- What was allowed for the talk before a clear is not allowed for the one after it.
+  for _, item in ipairs(Agent.since_clear(messages)) do
     local message = Json.object_of(item) or {}
     for _, text in ipairs(words_of(message)) do
       local words = shortened(text, MOST_SAID)

@@ -520,8 +520,10 @@ function Show.records(): Show.Records
           table.insert(out, called(answered(p.call), p, at))
         elseif p.kind == "clear" then
           -- A call from before it gets no result any more.
-          for n = #calls, 1, -1 do
-            table.remove(calls, n)
+          while true do
+            local one = table.remove(calls, 1)
+            if one == nil then break end
+            table.insert(out, called(one, nil, one.at))
           end
           table.insert(out, { kind = "clear", text = "", at = at })
         else

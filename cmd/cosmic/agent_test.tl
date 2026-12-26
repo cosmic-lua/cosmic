@@ -703,7 +703,12 @@ local function test_a_chat_begins_anew()
     { '{"type":"clear"}', '{"type":"prompt","text":"third"}', '{"type":"history"}' })
   assert(#a.sent == 1 and said(a, 1):find("second", 1, true) == nil, said(a, 1))
   assert(select(2, r.out:gsub('"type":"clear"', "")) == 3 and r.out:find('"past":true,"type":"clear"', 1, true) ~= nil, r.out)
-  r = cli({ "show" }, KEYED, {})
+  -- What is typed after a clear while a turn runs waits for it, and an abort leaves the clear.
+  r, a = cli({ "chat" }, KEYED, { text_reply("one"), text_reply("two") }, { "old", "/exit" }, { "/clear", "new" })
+  assert(#a.sent == 2 and said(a, 2):find("old", 1, true) == nil and said(a, 2):find("new", 1, true) ~= nil, r.err)
+  r = cli({ "rpc" }, KEYED, {}, { '{"type":"prompt","text":"go"}' }, { '{"type":"clear"}', '{"type":"abort"}' })
+  assert(r.out:find('"type":"clear"', 1, true) ~= nil, r.out)
+  r = cli({ "show", "--session", "1" }, KEYED, {})
   assert(r.out:find("> first\n\none\n\n---\n\n*The agent begins anew here.*\n\n> second\n", 1, true) ~= nil, r.out)
 end
 

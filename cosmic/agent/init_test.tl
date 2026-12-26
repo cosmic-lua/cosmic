@@ -17,6 +17,7 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
+local Codec = require("cosmic.codec")
 
 Test.policy{ env = { "TMPDIR" }, grants = { { path = "/bin/sh", letters = "r" } } }
 
@@ -539,6 +540,19 @@ local function test_a_clear_ends_an_unfinished_turn()
   assert(s:settle() == true and not s:unfinished() and #s.messages == 3)
   assert(s:prompt("new"))
   assert(said(a, 1) == '[{"content":"new","role":"user"}]', said(a, 1))
+end
+
+--- The pictures from before a clear, which no request sends again, leave their room.
+local function test_a_clear_leaves_room_for_pictures()
+  local big = Codec.base64(("x"):rep(16 * 1024 * 1024))
+  local old: {Json.Value} = { { role = "user", content = { { type = "image", source = { type = "base64", media_type = "image/png",
+    data = big } } } } }
+  local picture = assert(Attachment.new("\137PNG\r\n\26\n" .. ("y"):rep(3 * 1024 * 1024)))
+  local s, a = kept({ text_reply("ok") }, old)
+  assert(not s:prompt("look", { picture }))
+  assert(s:clear() == true)
+  assert(s:prompt("look", { picture }))
+  assert(#a.sent == 1)
 end
 
 --- At the efforts that think longest, a summary may be as long as the API asks for at the least.

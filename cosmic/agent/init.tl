@@ -756,6 +756,22 @@ local function begins_anew(message: {string: Json.Value}): boolean
   return false
 end
 
+--- Whether `m`, a message, is the mark of [`Agent.Session.clear`].
+local function cleared(m?: Json.Value): boolean
+  local message = Json.object_of(m)
+  local first = Json.object_of((Json.array_of(message and message["content"]) or {})[1])
+  return first ~= nil and first["type"] == "clear"
+end
+
+--- What of `messages`, a session's, came after its last clear ([`Agent.Session.clear`]): all of them where there was none.
+function Agent.since_clear(messages: {Json.Value}): mut {Json.Value}
+  local out: mut {Json.Value} = {}
+  for _, m in ipairs(messages) do
+    if cleared(m) then out = {} else table.insert(out, m) end
+  end
+  return out
+end
+
 --- Adds `message` to `s`, and keeps it where `s` is kept: nil and
 --- why, and `s` as it was, where it cannot be kept.
 local function add(s: Agent.Session, message: Json.Value, served?: string): (true) | (nil, Failure)
@@ -1003,13 +1019,6 @@ local function reply_tokens(s: Agent.Session, most: integer, reads: integer): in
   local least = if summary then LEAST_SUMMARY else LEAST_TOKENS end
   local share = if summary then math.min(context // 4, math.max(context // 8, SMALL_SUMMARY)) else context // 4 end
   return math.min(most, share, math.max(context - reads, least))
-end
-
---- Whether `m`, a message, is the mark of [`Agent.Session.clear`].
-local function cleared(m?: Json.Value): boolean
-  local message = Json.object_of(m)
-  local first = Json.object_of((Json.array_of(message and message["content"]) or {})[1])
-  return first ~= nil and first["type"] == "clear"
 end
 
 --- The last message of `s` that is not a summary alone: the user's, the model's, or the mark of a clear.
@@ -2098,7 +2107,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
               commands = s.commands, modules = s.modules,
               unseen = function(images: {Attachment.Item}): string?
                 if s.no_images == true then return "the model " .. s.model .. " takes no images" end
-                local room, no_room = Attachment.fits_session(s.messages, images)
+                local room, no_room = Attachment.fits_session(Agent.since_clear(s.messages), images)
                 return if room then nil else tostring(no_room) end
               end,
               guard = if s.before == nil then nil else function(host: string, args: Tools.Object): string?
@@ -2211,7 +2220,7 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
   end
   local fits, fit_why = Attachment.check(items)
   if not fits then return nil, fit_why end
-  local room, room_why = Attachment.fits_session(s.messages, items)
+  local room, room_why = Attachment.fits_session(Agent.since_clear(s.messages), items)
   if not room then return nil, room_why end
   s.stopped, s.spent, s.paused = false, false, false
   local marked, mark_why = mark(s, 0, false)
@@ -2349,7 +2358,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     worker = options.worker, mcp = options.mcp, github = github,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
-    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = nil,
+    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = if cleared(held[#held]) then "" else nil end,
     sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, no_images = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = sounds, summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,
