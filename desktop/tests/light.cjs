@@ -61,6 +61,13 @@ const f=n=>`local function f${n}(a)\n  local s = "see src/a${n}.tl now"`;
  // So it is in a chat, where a message is no part of the one before.
  await t.type('open chat');await p.waitForSelector('.front .say textarea');t.play.reply='The sky is blue. The sea is green.\n\n- a boat\n- a bird';await p.fill('.front .say textarea','what is there');await p.keyboard.press('Enter');await p.waitForFunction(()=>/a bird/.test(document.querySelector('.front .told').innerText)&&document.querySelector('.front > header > .stop').hidden,null,{timeout:20000});await p.waitForTimeout(500);
  assert.equal(await lit(),'');at=await place('sea is');await press(at,'The sky is blue. The sea is green.');await press(at,'The sea is green.');await press(await place('what is there'),'what is there');await press(await place('a boat'),'a boat');
+ // A character of two units is not cut: a press below such a text, and one long line of them.
+ await file('e.md','One.\n\n'+'😀'.repeat(30)+'\n');await view('e.md');const low=await place('😀',0);for(let i=0;i<8;i++){await p.mouse.click(low[0]+i*43,low[1]+300);await p.waitForTimeout(90);}
+ await file('e.txt','a'+'😀'.repeat(20000));await view('e.txt');await view('s.csv');await press(await place('Vega'),'Vega,25');
+ // A text that scrolls a little: after a press, the scroll alone reaches the first line and the last.
+ await file('k.txt',Array.from({length:22},(_,i)=>`row ${i}`).join('\n\n'));await view('k.txt');await press(await place('row 9'),'row 9');await roll(20);await p.waitForTimeout(100);await roll(-1e4);await is('row 0');await roll(1e4);await is('row 21');await roll(-1e4);await is('row 0');
+ // A new line before what was pressed: that press is over.
+ await press(await place('row 3'),'row 3');await until(row,/Comment/);await file('k.txt','new\n\n'+Array.from({length:22},(_,i)=>`row ${i}`).join('\n\n'));await until(row,'');
  // What the page hides is no part of the text, wide code does not make the page wider, and a drag and a double click select.
  await file('w.md','# Wide\n\n```\n'+'word '.repeat(200)+'\n```\n\nThe end.\n');await view('w.md');await press(await place('word'),/^word word/);assert.equal(await p.evaluate(()=>{const all=document.querySelector('.window.front .app');return all.scrollWidth-all.clientWidth;}),0);
  await file('h.md',Array.from({length:60},(_,i)=>`Part ${i}.`).join('\n\n')+'\n\nThe end.\n');await p.evaluate(()=>tab.desk.view('h.md'));await p.waitForFunction(()=>document.querySelector('.window.front .page')?.children.length===61);

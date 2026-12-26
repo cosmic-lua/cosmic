@@ -12,10 +12,14 @@ const TAKES = 'a, button, input, select, textarea, summary, label, video, audio,
 const TILE = 16_000, BESIDE = 6;
 /** How far a press may move, and how long a tap may last and has to come after a scroll. */
 const STILL = 10, TAP_MS = 320, ROLLS_MS = 120;
+/** For how long a press may keep the next one waiting. */
+const LATE_MS = 5000;
 /** After a press the light stands off its usual place: over how many pixels of scroll it goes back there. */
 const BACK = 300;
 
 const style = parent => { const {whiteSpace} = getComputedStyle(parent); return whiteSpace !== 'normal' && whiteSpace !== 'nowrap'; };
+/** The place `at` in `text`, or the one before it where a character of two units stands there: cosmic is never given half of one. */
+const whole = (text, at) => /[\uDC00-\uDFFF]/.test(text[at] ?? '') ? at - 1 : at;
 /** The text of `root`: `text`, with a blank line between two blocks; `parts`, which text of the page stands where in it, and `tiles`, the stretches of it that are
  *  asked for at once, prose or not. */
 function laid(root) {
@@ -40,7 +44,7 @@ function laid(root) {
   return {text, parts, of: new Map(parts.map(one => [one.node, one])), tiles: tiles.flatMap(({from, to, prose}) => {
     const out = [];
     // A long one is cut at the end of a line, if there is one, at the same place each time.
-    while (to - from > 2 * TILE) { const end = text.slice(from + TILE, from + 2 * TILE).indexOf('\n') + 1, at = from + TILE + (end || TILE); out.push({from, to: at, prose}); from = at; }
+    while (to - from > 2 * TILE) { const end = text.slice(from + TILE, from + 2 * TILE).indexOf('\n') + 1, at = whole(text, from + TILE + (end || TILE)); out.push({from, to: at, prose}); from = at; }
     return [...out, {from, to, prose}];
   })};
 }
@@ -72,17 +76,17 @@ export function lighting(desk, page) {
   /** The place in the text at a point of the window that the text itself is seen at, or -1. */
   const under = (x, y) => {
     const caret = document.caretPositionFromPoint?.(x, y), old = caret ? null : document.caretRangeFromPoint?.(x, y), part = here.of.get(caret?.offsetNode ?? old?.startContainer);
-    return part ? part.at + (caret?.offset ?? old.startOffset) : -1;
+    return part ? whole(here.text, part.at + (caret?.offset ?? old.startOffset)) : -1;
   };
   /** The letter that stands at the height `y` of the window: as `y` goes down through a line, the letters of it from the first to the last. */
   const at_height = y => {
     const {text, root} = here, view = root.getBoundingClientRect(), at = under(view.left + 20, y), there = at < 0 ? null : box(at);
     // The browser finds a line at once; what it does not name, such as a gap between two or what is under another window, is looked for.
-    if (there && there.top <= y && there.bottom >= y) { const last = Math.max(at + 1, under(view.right - 20, y)); return there.found + Math.floor((y - there.top) / there.height * .99 * Math.max(0, last - there.found)); }
+    if (there && there.top <= y && there.bottom >= y) { const last = Math.max(at + 1, under(view.right - 20, y)); return whole(text, there.found + Math.floor((y - there.top) / there.height * .99 * Math.max(0, last - there.found))); }
     const line = last_of(text.length, at => { const one = box(at); return !!one && one.bottom < y; }) + 1, one = box(line);
     if (!one) return here.last;
     const next = last_of(text.length, at => { const other = box(at); return !!other && other.bottom <= one.bottom + 2; }) + 1;
-    return one.found + Math.max(0, Math.floor(Math.min(.99, (y - one.top) / one.height) * (next - one.found)));
+    return whole(text, one.found + Math.max(0, Math.floor(Math.min(.99, (y - one.top) / one.height) * (next - one.found))));
   };
   /** How the text stands in its window: how far it is scrolled, with what a short text is moved by a wheel or a finger that scrolls nothing, and how far it can be. */
   const stand = () => {
@@ -94,6 +98,14 @@ export function lighting(desk, page) {
     // From the first line at the top to the last one at the foot, and between them a little above the middle.
     const usual = !all ? first : most < high ? first + (end - first) * at / all : top + part + (top < part ? (first + 4 - part) * (1 - top / part) : rest < high - part ? (end - most - 4 - part) * (1 - rest / (high - part)) : 0);
     return {view, zoom, top, most, more, at, all, usual, first, end, down, up: one => (one - top) * zoom + view.top};
+  };
+
+  /** Has a text that scrolls a little reach its first line at the top and its last at the end by the scroll alone. */
+  const follow = () => {
+    const {state, root} = here, top = root.scrollTop, was = state.top; state.top = top;
+    if (was === undefined || was === top) return;
+    const {more, most} = stand();
+    if (more) state.more = Math.max(0, Math.min(more, top < was ? state.more * top / was : more - (more - state.more) * (most - top) / Math.max(1, most - was)));
   };
 
   // --- what is lit -------------------------------------------------------------------------------
@@ -146,12 +158,12 @@ export function lighting(desk, page) {
     if (state.rules !== rules) { state.rules = rules; state.unit = null; }
     // At the end of a terminal nothing is lit, and what comes there is not read.
     const end = ended(root) && root.scrollHeight - root.clientHeight - root.scrollTop < 2;
-    if (end && !state.pressed) { here = {root, state, w, text: '', parts: [], tiles: []}; stale = true; state.unit = null; out(); return false; }
+    if (end && !state.pressed && !press) { here = {root, state, w, text: '', parts: [], tiles: []}; stale = true; state.unit = null; out(); return false; }
     if (stale) {
       const was = state.text; stale = false; here = {root, state, w, name: w.path ?? '', ...laid(root)}; here.last = Math.max(0, here.text.trimEnd().length - 1); state.text = here.text;
       if (was !== undefined && was !== here.text) {
         const {unit} = state;
-        if (unit && was.slice(0, unit.to) !== here.text.slice(0, unit.to)) state.unit = state.off = null;
+        if (unit && was.slice(0, unit.to) !== here.text.slice(0, unit.to)) { state.unit = state.off = null; if (state.pressed && !press) { state.pressed = false; page.pressed(); } }
         if (end && !press) { state.pressed = false; return read(); }
       }
     }
@@ -161,6 +173,7 @@ export function lighting(desk, page) {
   async function look() {
     const mine = ++turn;
     if (pressing || !read()) return;
+    follow();
     const {state} = here, now = stand();
     if (!state.unit || state.unit.stood !== now.at) {
       const {off} = state;
@@ -187,10 +200,10 @@ export function lighting(desk, page) {
   };
   async function press(x, y, shown) {
     const {state} = here;
-    const was = shown && state.unit; state.pressed = true;
-    if (!read(true)) return;
-    // What the person selected is let go, but not what they select while cosmic is asked.
-    if (!getSelection().isCollapsed) getSelection().removeAllRanges();
+    const was = shown && state.unit;
+    // What the person selected since the press stays.
+    if (!getSelection().isCollapsed || !read(true)) return;
+    follow();
     const now = stand(), at = place_at(x, y), top = now.down(y), {zoom, view} = now, left = (x - view.left) / zoom + here.root.scrollLeft;
     const inside = !!was && was === state.unit && seen.some(one => top >= one.top - BESIDE && top <= one.bottom + BESIDE && (state.step < 2 || (left >= one.left - BESIDE && left <= one.right + BESIDE))) && (state.step === 0 || (at >= was.from && at <= was.to));
     const tile = tile_at(at), {text} = here, to = Math.min(tile.to, Math.max(at, tile.from)), from = inside ? Math.max(tile.from, Math.min(was.from, to)) : to, end = inside ? Math.min(tile.to, Math.max(was.to, to)) : to;
@@ -208,9 +221,11 @@ export function lighting(desk, page) {
   /** What is selected, so that a click tells a drag from what was selected before it. */
   const marked = () => { const one = getSelection(); return one.isCollapsed ? [] : [one.anchorNode, one.anchorOffset, one.focusNode, one.focusOffset]; };
   const starts = (event, {clientX: x, clientY: y}) => { down = here && here.root.contains(event.target) && event.target.closest('.page, .text, .term') && !event.target.closest(TAKES) ? {x, y, time: event.timeStamp, root: here.root, shown: layer.isConnected, was: marked()} : null; };
-  const goes = ({root, shown}, x, y) => { presses = presses.then(() => {
+  const goes = ({root, shown}, x, y) => {
+    if (!getSelection().isCollapsed) getSelection().removeAllRanges();
+    presses = presses.then(() => {
     if (here?.root !== root) return;
-    pressing = true; return press(x, y, shown || layer.isConnected).finally(() => { pressing = false; soon(); });
+    pressing = true; return Promise.race([press(x, y, shown || layer.isConnected), new Promise(done => setTimeout(done, LATE_MS))]).finally(() => { pressing = false; soon(); });
   }).catch(() => {}); };
   // A finger: iOS makes no click of the second of two quick taps. At the end of a terminal a tap opens the keyboard.
   desk.addEventListener('touchstart', event => { down = null; finger = event.touches.length === 1 ? event.touches[0].clientY : null; if (finger !== null && event.timeStamp - rolled > ROLLS_MS && (layer.isConnected || chosen() || !here?.root.matches('.term'))) starts(event, event.touches[0]); }, {passive: true});
