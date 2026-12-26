@@ -182,6 +182,8 @@ What follows the `#` reaches no server, and the page takes it out of the address
 still hold it, so make a key that serves once and ends soon. [`tests/exit.cjs`] tests the link and the exit node.
 `https://use.cosmic.as/#invite=CODE`, which `cosmic store invite NAME` makes, offers to store the desktop.
 `https://use.cosmic.as/invite` opens the window that asks for one.
+`https://use.cosmic.as/try/cosmic.csv.decode` opens that example of the docs in an editor, and nothing runs until the person
+says so. Where the desktop is open in another tab, that one takes it.
 
 `cosmic wireguard up home.conf --relay=wss://relay.example.com/` brings up a tunnel to a plain WireGuard peer, with a
 tailnet or without one. A browser sends no UDP, so `cosmic wireguard relay` has to run on a machine that reaches the
