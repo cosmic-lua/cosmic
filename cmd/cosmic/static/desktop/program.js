@@ -26,6 +26,8 @@ function remote(url, stream, held = false, named = true) {
 const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
 const WINDOWS = '/dev/windows/', EVENTS = '/dev/events';
+/** Where a program of the person's writes what it measures of itself (cosmic/measure.tl), for the page. */
+const MEASURES = '/dev/measure';
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
 
 /** Where a build of cosmic's own tree keeps what it compiled. The page gives what is there at first (`builds` in kernel.js). */
@@ -76,6 +78,15 @@ function empties(names, stay) {
   for (const name of names) for (let at = name.endsWith('/') ? inside(name).slice(0, -1) : above(inside(name)); at.startsWith(HERE) && !has.get(at) && !kept.has(outside(at) + '/') && !stay.has(outside(at) + '/') && host.nodes.get(at)?.kind === 'dir'; at = above(at)) {
     host.nodes.delete(at); has.set(above(at), has.get(above(at)) - 1);
   }
+}
+
+/** Hands the page what the program measured since the last time. */
+function measures() {
+  const {bytes, size} = host.nodes.get(MEASURES)?.bytes ?? {};
+  if (!size) return;
+  send({measured: new TextDecoder().decode(bytes.subarray(0, size))});
+  // Its next write makes it again.
+  host.nodes.delete(MEASURES);
 }
 
 /** Tells the page what the program changed since the last time. */
@@ -144,6 +155,8 @@ self.onmessage = async ({data}) => {
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
+  // One that measures itself elsewhere goes on with that.
+  if (/\.tl$/.test(words[0]) && !env.COSMIC_MEASURE) env.COSMIC_MEASURE = MEASURES;
   // A window draws here, with no way by the page.
   if (env.COSMIC_WINDOW) surfaces = new Surfaces(line => host.stdin.push(encoder.encode(line + '\n')), text => send({out: encoder.encode(text + '\n'), fd: 2}), painted => send({painted}));
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
@@ -184,13 +197,13 @@ self.onmessage = async ({data}) => {
     return got;
   };
   stdin.back = bytes => { took -= bytes.length; back.call(stdin, bytes); };
-  const timer = setInterval(changes, 1000);
+  const timer = setInterval(() => { changes(); measures(); }, 1000);
   let status;
   try { status = await host.run(module); } catch (error) {
     send({out: encoder.encode(`${error?.message ?? error}\n`), fd: 2});
     status = 134;
   }
   clearInterval(timer);
-  changes();
-  send({exit: status, read: took});
+  changes(); measures();
+  send({exit: status, read: took, memory: host.memory?.buffer.byteLength});
 };

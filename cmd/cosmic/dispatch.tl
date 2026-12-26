@@ -193,6 +193,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   -- What [`Assets.default`] reads to serve a program's own `cmd/<name>/static/` from disk, as a built one carries it.
   source_run.main = name
   source_run.projection = database
+  standalone.measure()
   local load_module = require("internal.build.load_module")
   local entry = standalone.entry(load_module.run(name, words))
   if entry ~= nil then
