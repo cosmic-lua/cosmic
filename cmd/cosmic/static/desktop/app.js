@@ -84,7 +84,7 @@ async function stores() {
   return all.sort((a, b) => b.whole - a.whole || b.made - a.made);
 }
 const lines = [];
-function note(text) { lines.push(`${new Date().toLocaleTimeString()}  ${text}`); if (lines.length > 500) lines.shift(); refresh('log'); }
+function note(text) { lines.push(`${new Date().toLocaleTimeString()}  ${text}`); if (lines.length > 500) lines.shift(); windows.get('log')?.draw(); }
 /** The bytes of `answer`, which are more than its sender may give where they are over 2 MiB. */
 async function limited(answer) {
   const parts = []; let size = 0;
@@ -108,13 +108,13 @@ const on = {
   async up() {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
-    waiting?.done(s); waiting = null; refresh('machines');
+    waiting?.done(s); waiting = null; looks();
     reopen();
   },
   /** The WireGuard tunnel is up. Where the tab is on a tailnet too, the windows wait for that. */
   async tunnel() { if (await free()) reopen(); },
   down({why}) {
-    joining = up = false; link = null; refresh('machines');
+    joining = up = false; link = null; looks();
     cosmic('hello').then(({tunnel}) => { if (tunnel.up) reopen(); }).catch(() => {});
     if (waiting) { waiting.fail(new Error(why || 'given up')); waiting = null; } else if (why) note(why);
   },
@@ -166,10 +166,10 @@ async function join(control, key, name, auth_key, mine = given) {
 const tab = {
   hello: () => cosmic('hello'),
   async up({exit, ...how}) {
-    if (exit === '') { await cosmic('exit', {name: ''}); refresh('machines'); }
+    if (exit === '') { await cosmic('exit', {name: ''}); looks(); }
     const me = await this.join(how);
     if (!exit) return me;
-    await cosmic('exit', {name: exit}); refresh('machines');
+    await cosmic('exit', {name: exit}); looks();
     return cosmic('status');
   },
   async join({name, control, key, auth, login}) {
@@ -839,7 +839,7 @@ const desk = {
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
-  machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
+  machines: () => cosmic('machines'),
   /** The source of the app `name`: the person's, or the desktop's own. */
   async app(name) {
     const file = app_file(name), bytes = file && await kernel.bytes(file);
@@ -980,39 +980,12 @@ document.addEventListener('fullscreenchange', () => { if (document.fullscreenEle
 addEventListener('beforeunload', event => {
   if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines, files, search: () => search(), log, guide, chat: () => chat(), agent: async () => { if (!talk()) return void chat(); const number = await unused_chat(); try { chat(number, undefined, talk()?.model); } finally { choosing.delete(number); } }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
+const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log, guide, chat: () => chat(), agent: async () => { if (!talk()) return void chat(); const number = await unused_chat(); try { chat(number, undefined, talk()?.model); } finally { choosing.delete(number); } }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { if (/^chat \d+$/.test(name)) return void chat(Math.max(1, Number(name.slice(5)))); apps[name]()?.catch?.(error => note(error.message)); }
-function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
-
-function table(body, rows, none) {
-  if (!rows.length) return body.replaceChildren(el('p', none, {className: 'empty'}));
-  const list = el('table', null, {className: 'list'});
-  for (const [name, small, off, ...buttons] of rows) {
-    const row = list.insertRow(), cell = row.insertCell(), last = row.insertCell();
-    cell.append(name, el('small', small)); if (off) row.className = 'off';
-    for (const [text, act] of buttons) last.append(el('button', text, {onclick: act}));
-  }
-  body.replaceChildren(list);
-}
-
-function machines() {
-  const w = show('machines', 'Machines', 460, 340);
-  if (w.draw) return w.draw();
-  w.draw = async () => {
-    const {on, rows, exit} = await cosmic('machines');
-    if (on) return table(w.body, rows.map(one => [one.name, one.about, one.off, ...(one.exit ? [[one.exit, () => type(one.line)]] : []), ...(one.open ? [['Open', () => browse(one.open)]] : [])]), 'No other machine is visible to this tab.');
-    if (exit) return table(w.body, [[exit, 'the exit node, which carries every site, but this tab is not on its tailnet now', true, ['Stop as exit', () => cosmic('exit', {name: ''}).then(w.draw).catch(error => note(error.message))]]], '');
-    w.body.replaceChildren(el('p', 'This tab can be a machine on your Tailscale network: it then opens the sites of your other machines, and they can open the files here.', {className: 'empty'}),
-      el('button', 'Join a tailnet', {className: 'main', onclick: () => type('cosmic tailscale up')}));
-  };
-  w.draw();
-  const timer = setInterval(w.draw, 5000); w.gone = () => clearInterval(timer);
-}
 /** The windows of the desktop's own that are apps (apps/ beside this file), each with its title and size. The person's file of the same name,
  *  apps/NAME.tl, takes its place. */
-const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520]}, own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
+const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
 const own_text = file => fetch(new URL(file, import.meta.url)).then(got => { if (!got.ok) throw new Error(`${file} did not load: ${got.status}`); return got.text(); });
-function files() { return own('files'); }
 /** The search over all windows and files, for `text` where there is one: it is typed there. */
 async function search(text) {
   const w = own('search');
@@ -1023,20 +996,22 @@ async function search(text) {
   if (text && field) { field.value = text; field.dispatchEvent(new Event('input')); }
   if ((!PHONE.matches || !text) && w.node.classList.contains('front') && document.activeElement === document.body) field?.focus();
 }
+/** Has the window of machines show how the tailnet stands now. */
+function looks() { windows.get('machines')?.ticks?.(); }
 function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
-  if (there) { front(there); return there; }
+  if (there) { front(there); there.ticks?.(); return there; }
   const w = show(name, title, wide, tall);
   if (w.rest) { if (w.problems.length) w.draws(); return w; }
   return teal(Object.assign(w, {file: `apps/${name}.tl`, name: title}));
 }
-/** Runs the desktop's own apps before they are opened, once nothing else is to do, so that each shows at once. The person's file in the place of
+/** Runs those of the desktop's own apps that are opened most before they are opened, once nothing else is to do, so that each shows at once. The person's file in the place of
  *  one waits until they open it, as it may do anything. */
 async function readies() {
-  if (Object.keys(OWN).every(name => windows.has(name) || ahead.has(name))) return;
+  if (FIRST.every(name => windows.has(name) || ahead.has(name))) return;
   const there = await names();
   if (!loaded || PHONE.matches || PLAIN || tries > 2 || changing || document.hidden) return;
-  for (const name of Object.keys(OWN)) if (!windows.has(name) && !ahead.has(name) && !there.has(`apps/${name}.tl`)) ahead.set(name, teal(Object.assign(framed(name), {file: `apps/${name}.tl`, name: OWN[name][0]})));
+  for (const name of FIRST) if (!windows.has(name) && !ahead.has(name) && !there.has(`apps/${name}.tl`)) ahead.set(name, teal(Object.assign(framed(name), {file: `apps/${name}.tl`, name: OWN[name][0]})));
 }
 let readying, loaded = false;
 const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTimeout(() => readies().catch(error => note(error.message)), ms); };
@@ -1388,8 +1363,16 @@ async function opens(hand, what, typing) {
   const path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
   if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
   if (Object.hasOwn(apps, what)) return void open(what);
-  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return visit(file); }
-  await hand.act('open', {what});
+  // What the window of machines does, as the person who pressed there: it runs a command, or ends the way out. The name of a machine has a slash after it.
+  if (/^(cosmic tailscale up( --exit-node=[\w.:-]*)?|exit:)$/.test(what)) {
+    if (!hand.own || hand.page.key !== 'machines') throw new Error(`only the desktop's own window does that: type ${what === 'exit:' ? 'cosmic tailscale up --exit-node=' : what} in a terminal`);
+    if (what !== 'exit:') return void type(what);
+    await cosmic('exit', {name: ''}); return looks();
+  }
+  const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)*\/$/.test(what) ? `http://${what}` : null;
+  if (hand.own && (site || what.endsWith('/'))) return void browse(what);
+  if (!site) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return visit(file); }
+  await hand.act('open', {what: site});
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
 function linked(page, go) {

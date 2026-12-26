@@ -377,9 +377,9 @@ function Commands.run(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   return nil, Failure.new("no such command of the tab")
 end
 
---- The rows of the window of machines, from how the tailnet stands. `off` is one that is shown as not there, `exit` what its
---- button for the exit node says and `line` what that types, and `open` what its `Open` opens; each is "" for none.
-function Commands.rows(me: {string: Json.Value}): {{string: Json.Value}}
+--- The machines and sites of the tailnet, from how it stands. `open` is the address of its site, for a machine with no scheme, `exit` is "used" for
+--- the exit node and "offered" for one that may be it, and `line` is what makes it so, or ends that; each is "" for none.
+function Commands.machines(me: {string: Json.Value}): {{string: Json.Value}}
   local out: mut {{string: Json.Value}} = {}
   local ends = "cosmic tailscale up --exit-node="
   local carried = false
@@ -388,19 +388,17 @@ function Commands.rows(me: {string: Json.Value}): {{string: Json.Value}}
   end
   for _, one in ipairs(Json.array_of(me["services"]) or {}) do
     local service = Json.object_of(one) or {}
-    out[#out + 1] = { name = of(service, "name"), about = "a site of the tailnet", off = false, exit = "", line = "", open = "https://" .. of(service, "dns") .. "/" }
+    out[#out + 1] = { name = of(service, "name"), about = "a site of the tailnet", online = true, exit = "", line = "", open = "https://" .. of(service, "dns") .. "/" }
   end
   if of(me, "exit") ~= "" and not carried then
-    out[#out + 1] = { name = of(me, "exit"), about = "the exit node, which carries nothing: " .. of(me, "exit_why"), off = true, exit = "Stop as exit", line = ends, open = "" }
+    out[#out + 1] = { name = of(me, "exit"), about = "the exit node, which carries nothing: " .. of(me, "exit_why"), online = false, exit = "used", line = ends, open = "" }
   end
   for _, peer in ipairs(machines(me)) do
-    local online, exit = peer["online"] == true, of(peer, "exit")
-    local offers = exit == "offered" and online
-    local name = bare(of(peer, "dns"))
-    out[#out + 1] = { name = short(peer), about = of(peer, "address") .. "  " .. of(peer, "os") .. "  " .. of(peer, "user"), off = not online,
-      exit = if exit == "used" then "Stop as exit" elseif offers then "Use as exit" else "" end,
-      line = if exit == "used" then ends elseif offers then ends .. Commands.word(of(peer, "dns"), of(peer, "address")) else "" end,
-      open = if not online then "" elseif name ~= "" then name else of(peer, "name") end }
+    local online, exit, name = peer["online"] == true, of(peer, "exit"), Commands.word(of(peer, "dns"), of(peer, "address"))
+    if exit ~= "used" and not (exit == "offered" and online) then exit = "" end
+    out[#out + 1] = { name = short(peer), address = of(peer, "address"), os = of(peer, "os"), user = of(peer, "user"), online = online, exit = exit,
+      line = if exit == "used" then ends elseif exit == "offered" then ends .. name else "" end,
+      open = if not online or name == "" then "" elseif name:find(":", 1, true) ~= nil then "[" .. name .. "]/" else name .. "/" end }
   end
   return out
 end

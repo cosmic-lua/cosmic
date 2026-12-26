@@ -127,11 +127,7 @@ iframe { grid-area: 1 / 1; width: 100%; height: 100%; border: 0; background: #ff
 /* One that is not painted yet takes no press, as the person does not see what they would press. */
 .unseen { opacity: 0; pointer-events: none; }
 
-.list { width: 100%; border-collapse: collapse; font-size: 15px; } .list td { padding: 9px 15px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
-.list td:first-child { color: var(--ink); overflow-wrap: anywhere; } .list td:last-child { padding-right: 7px; text-align: right; white-space: nowrap; }
-.list small { display: block; margin-top: 1px; font-size: 14px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.list .off td { color: var(--faint); } .list button { color: var(--link); }
-.empty { max-width: 34em; margin: 0; padding: 20px 22px 4px; } .empty + button { align-self: flex-start; margin: 14px 22px; }
+.empty { max-width: 34em; margin: 0; padding: 20px 22px 4px; }
 .answers { display: flex; gap: 10px; margin: 18px 22px; }
 
 .guide { padding: 6px 24px 26px; }
