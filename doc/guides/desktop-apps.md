@@ -133,11 +133,11 @@ cosmic apps/notes.tl # exits 1
   no field, box, list or slider has the focus, for a game or a shortcut.
 - [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
   work only after a press of the person's.
-- [`cosmic.http`] reaches the network. The person is asked once for each host, each
-  time the app starts.
+- [`cosmic.http`] reaches the network. The person is asked once for each host,
+  and the yes is kept for all apps and agents.
   A public site answers only where it lets pages of a browser read it.
 
-- [`Ui.desk`] makes the calls that an agent has: `Ui.desk("look")` gives the
+- [`Ui.desk`] makes the calls that an agent has, all but `ask`, `script` and `picture`: `Ui.desk("look")` gives the
   windows, `Ui.desk("shell", { line = "ls" })` runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
   works once after each press of a button, or of Enter in a field.
@@ -172,9 +172,9 @@ or `desk arrange '{"tile": [1, 2]}'`.
   holds, and `app` gives the source of an app: `desk app name=files`.
 - `open`, `arrange` and `close` handle windows, and `shell` runs a line in a
   terminal.
-- `draw` shows a page of HTML that an agent wrote, in a frame that reaches no
-  network by itself. `script` and `picture` try such a page. An app in Teal is shorter,
-  and works in every browser.
+- `draw` shows a page of HTML that an agent wrote, such as a chart. Its scripts
+  reach no file, command or site, so what it shows is in it. `script` and
+  `picture` try such a page.
 - `style` changes the look: `desktop.css` is a file of yours, over the
   desktop's own style.
 - `wait` hears what happens. `agent`, `tell` and `agents` start and reach other
