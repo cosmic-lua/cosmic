@@ -101,23 +101,17 @@ local function ran(tmp: string, words: {string}): Child.Result
   return (assert(Child.run(started.argv, started.options)))
 end
 
---- `eval`, `version` and `run` are verbs as `cosmic help` lists them, each the same as its short form.
-local function test_eval_version_and_run_are_typed_by_their_names(tmp: string)
-  local e = ran(tmp, { "eval", 'print(...) return 3', "a" })
-  assert(e.code == 3 and e.stdout == "a\n", tostring(e.code) .. tostring(e.stdout) .. tostring(e.stderr))
-  local named, short = ran(tmp, { "version" }), ran(tmp, { "--version" })
-  assert(named.code == 0 and named.stdout == short.stdout and (named.stdout or ""):find("^cosmic %x+[^\n]*\n$") ~= nil,
-    tostring(named.stdout) .. tostring(named.stderr))
-  assert(Fs.write(tmp .. "/hi.tl", 'print("hi " .. tostring(arg[1]))\n'))
-  local runs: {{string}} = { { "run", "hi.tl", "x" }, { "run", "./hi.tl", "x" }, { "run", "--standalone", "hi.tl", "x" } }
-  for _, words in ipairs(runs) do
-    local r = ran(tmp, words)
-    assert(r.code == 0 and r.stdout == "hi x\n", table.concat(words, " ") .. ": " .. tostring(r.stderr))
-  end
-  local refused: {{string}} = { { "run" }, { "run", "--bogus" } }
-  for _, words in ipairs(refused) do
-    local r = ran(tmp, words)
-    assert(r.code == 2 and says(r, "run takes a file to run"), table.concat(words, " ") .. ": " .. tostring(r.stderr))
+--- `run`, `eval` and `version` are pages of `cosmic help` and no words of the command line: each is refused with what
+--- runs its page's command.
+local function test_run_eval_and_version_are_refused_with_what_replaced_them(tmp: string)
+  local spelled = { run = "`cosmic <file.tl> [args]`", eval = "`cosmic -e '<chunk>' [args]`", version = "`cosmic --version`" }
+  for word, now in pairs(spelled) do
+    for _, words in ipairs({ { word, "x.tl" }, { word, "--help" }, { word } }) do
+      local r = ran(tmp, words)
+      assert(r.code == 2 and says(r, "cosmic " .. word .. " was removed: ") and says(r, now),
+        table.concat(words, " ") .. ": " .. tostring(r.stderr))
+    end
+    assert(ran(tmp, { "help", word }).code == 0, word)
   end
 end
 
