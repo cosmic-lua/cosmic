@@ -688,15 +688,22 @@ local function folds(l: string): string?, boolean
   return rest, how ~= ""
 end
 
---- The line of the `</details>` for each line that begins a folded part, where it has one. A line in a fence is neither.
+--- The line of the `</details>` for each line that begins a folded part, where it has one. A line in a fence is neither,
+--- nor is one in a list's item, whose blocks are walked by themselves.
 local function folded(lines: {string}): {integer: integer}
   local ends: mut {integer: integer} = {}
   local open: mut {integer} = {}
   local fence: Fence? = nil
+  local item = 0
   for i, l in ipairs(lines) do
     if fence ~= nil then
       if closes_fence(l, fence) then fence = nil end
-    elseif l:find("^ ? ? ?</details>[ \t]*$") ~= nil then
+      continue
+    end
+    if item > 0 and (is_blank(l) or indent(l) >= item) then continue end
+    local m = if is_thematic(l) then nil else marker(l) end
+    item = if m ~= nil then m.width else 0 end
+    if l:find("^ ? ? ?</details>[ \t]*$") ~= nil then
       local start = table.remove(open)
       if start ~= nil then ends[start] = i end
     elseif folds(l) ~= nil then
@@ -815,7 +822,7 @@ function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string
         rows[#rows + 1] = "</tr>\n</thead>\n"
         i = i + 2
         local opened = false
-        while i <= n and not interrupts(at(lines, i)) do
+        while i <= n and ends[i] == nil and not interrupts(at(lines, i)) do
           if not opened then rows[#rows + 1] = "<tbody>\n" end
           opened = true
           rows[#rows + 1] = "<tr>\n"

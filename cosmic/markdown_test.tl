@@ -87,6 +87,11 @@ local function test_a_folded_part()
   assert(render("a\n<details open><summary>b</summary>\nc\n</details>") ==
       "<p>a</p>\n<details open>\n<summary>b</summary>\n<p>c</p>\n</details>\n")
   assert(render("<details>\n<details>\n\n</details>\n</details>") == "<details>\n<details>\n</details>\n</details>\n")
+  -- A fence in a list's item ends with it, and what it holds closes nothing.
+  has(render("- ```\n  x\n  ```\n\n<details>\nb\n</details>"), "</ul>\n<details>\n<p>b</p>\n</details>\n")
+  has(render("<details>\n- ```\n  </details>\n  ```\n\n</details>"), "&lt;/details&gt;\n</code></pre></li>\n</ul>\n</details>\n")
+  has(render("- a\n  <details>\n  b\n  </details>"), "<details>\n<p>b</p>\n</details></li>")
+  has(render("| a |\n|---|\n| b |\n<details>\nc\n</details>"), "</table>\n<details>\n<p>c</p>\n</details>\n")
   -- What does not close, holds more than that word or stands elsewhere is text.
   has(render("<details>\na"), "&lt;details&gt;")
   has(render("a\n</details>"), "&lt;/details&gt;")
