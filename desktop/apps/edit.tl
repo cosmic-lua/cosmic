@@ -73,7 +73,7 @@ Ui.run{
     end
     gone = false
     local now, why = read()
-    if now == kept then return end
+    if now == kept and unread == nil then return end
     text, kept, saved, unread = now or "", now or "", false, why
   end,
   draw = function(): Ui.Node

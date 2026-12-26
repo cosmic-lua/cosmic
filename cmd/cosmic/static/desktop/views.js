@@ -188,13 +188,14 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
   let live = null, next = null, turn = 0, first, title = w.name;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   const say = (text, ...more) => { keeps(); top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
-  /** The text of the editor that is not saved, `{value, from, to, top}`: it outlives the program, and the next one is told of it. An app has one
-   *  editor at most that keeps its text so. `tells`: whether the app says what is not saved. */
-  let kept = w.draft === undefined ? null : {value: w.draft, from: 0, to: 0, top: 0}, tells = true;
+  /** The text of the editor that is not saved, `{label, value, from, to, top}`: it outlives the program, and the next one is told of it. An app
+   *  has one editor at most that keeps its text so, and says by `unsaved` that it is to be kept. */
+  let kept = w.draft === undefined ? null : {label: w.path, value: w.draft, from: 0, to: 0, top: 0};
   const area = (at = top) => at.querySelector('.ui-editor textarea');
   const keeps = () => {
-    const text = top.isConnected && area(); if (!text) return kept;
-    return kept = w.unsaved || (!tells && text.parentNode.typed) ? {value: text.value, from: text.selectionStart, to: text.selectionEnd, top: text.scrollTop} : null;
+    if (!top.isConnected) return kept;
+    const text = area();
+    return kept = text && w.unsaved ? {label: text.ariaLabel, value: text.value, from: text.selectionStart, to: text.selectionEnd, top: text.scrollTop} : null;
   };
   /** That text, also where no program shows it now. */
   w.unkept = () => keeps()?.value;
@@ -228,13 +229,13 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
       if (fresh) {
         if (mine !== turn) return;
         const tried = el('div'); fill(tried, [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); keeps();
-        if (kept && !area(tried)) throw new Error('It shows no editor for the text that is not saved.');
+        if (kept && area(tried)?.ariaLabel !== kept.label) throw new Error('It shows no editor for the text that is not saved.');
         end(live); live = one; next = null; w.html = code; w.problems = problems;
       }
       // What was typed in the version before is told to this one, whose parts are where they were.
       const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
-      if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) { w.unsaved = now.unsaved === true; tells = typeof now.unsaved === 'boolean'; }
+      if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) w.unsaved = now.unsaved === true;
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
       if (!w.unsaved) w.sure = false;
       for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }

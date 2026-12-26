@@ -998,7 +998,7 @@ async function view(path, agent) {
 }
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'agent'); else open_out(to); }
-const TEXTS_MOST = 4, NOTHING_TO_FIND = {finds: () => ({look() {}, go() {}, drop() {}})};
+const TEXTS_MOST = 8 << 20, NOTHING_TO_FIND = {finds: () => ({look() {}, go() {}, drop() {}})};
 /** Opens `path` in the app `edit`. `typing`: the person asked for it, and types in it next. */
 async function edit(path, draft, typing = false) {
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
@@ -1013,21 +1013,21 @@ async function edit(path, draft, typing = false) {
     const field = () => area() ?? (() => { throw new Error(`the editor of ${path} does not run`); })();
     // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it. Where nothing
     // changed, an agent's text does not become the person's.
-    let wrote = null, typed = false, failed = '';
+    let wrote = null, typed = false, failed = '', writes = 0;
     // Who wrote the last texts that the app was told, as one may be kept while the next is typed.
     const sent = [], plain = text => text.replaceAll('\r\n', '\n');
-    w.sends = text => { const last = sent.at(-1); if (last?.text !== text) { if (sent.push({text, by: wrote, theirs: typed}) > TEXTS_MOST) sent.shift(); } else Object.assign(last, {by: wrote, theirs: typed}); };
+    w.sends = text => { const last = sent.at(-1); if (last?.text !== text) { sent.push({text, by: wrote, theirs: typed}); while (sent.length > 1 && sent.reduce((all, one) => all + one.text.length + 1000, 0) > TEXTS_MOST) sent.shift(); } else Object.assign(last, {by: wrote, theirs: typed}); };
     w.body.addEventListener('input', () => { typed = true; });
     w.keeps = async text => {
       // What it was never told is the app's own.
-      const bytes = encoder.encode(text), of = sent.findLast(one => one.text === plain(text)), {by, theirs} = of ?? {by: null, theirs: false};
+      const bytes = encoder.encode(text), of = sent.findLast(one => one.text === plain(text)), count = writes, {by, theirs} = of ?? {by: null, theirs: false};
       try {
         if (await tab.read(path).then(was => decoder.decode(was), () => null) !== text) {
           if ((by || !of) && await kernel.drawn(path, bytes)) by?.changed([path]);
           if (of && (!by || theirs)) await tab.write(path, bytes);
         }
       } catch (error) { failed = error.message; throw error; }
-      if (wrote === by) { wrote = null; if (area()?.value === of?.text) typed = false; }
+      if (count === writes) { wrote = null; if (area()?.value === of?.text) typed = false; }
       goes_on(path).catch(() => {});
     };
     w.saves = async () => {
@@ -1040,7 +1040,7 @@ async function edit(path, draft, typing = false) {
       const was = more && typed, had = document.activeElement, from = more ? text.value.length : 0;
       text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
       if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input', {bubbles: true})); }
-      wrote = by ?? (more ? wrote : null); typed = !by || was;
+      writes++; wrote = by ?? (more ? wrote : null); typed = !by || was;
       if (had !== text) { text.blur(); had?.focus({preventScroll: true}); }
     };
   }
