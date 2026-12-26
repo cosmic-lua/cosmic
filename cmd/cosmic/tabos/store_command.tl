@@ -168,10 +168,14 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if not on then
       return { text = "This desktop, " .. id .. ", is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` says how to open a stored one here.\n" }
     end
-    local at = store:known("store.last").at
+    local last = store:known("store.last")
+    -- The state is told without it, too.
+    local mark, _ = Carry.mark(store.keys, store.files)
+    local same = mark ~= nil and mark == last.mark
     local title, due = store:kept("store.title"), store:kept("store.due") ~= ""
-    return { at = at, text = "Stored as desktop " .. id .. ", sealed by your passkey" .. (if title ~= "" then " \"" .. title .. "\"" else "" end) .. ". The last save here was at {at}.\n" ..
-        (if split then "Another device saved since, so nothing is saved until you choose which one goes on: load the page again.\n" elseif trouble ~= "" then "The next one did not work yet: " .. trouble .. "\n" else "" end) ..
+    return { at = last.at, text = "Stored as desktop " .. id .. ", sealed by your passkey" .. (if title ~= "" then " \"" .. title .. "\"" else "" end) .. ". " .. (if last.at <= 0 then "It is still to be saved from here" else "The last save here was at {at}" end) ..
+        (if last.at > 0 and same then ", and nothing changed here since" elseif last.at > 0 and mark ~= nil then ". What changed here since is not saved yet" else "" end) .. ".\n" ..
+        (if split then "Another device saved since, so nothing is saved until you choose which one goes on: load the page again.\n" elseif trouble ~= "" and not same then "The next one did not work yet: " .. trouble .. "\n" else "" end) ..
         (if due then
           "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n"
           elseif title == "" then
@@ -214,7 +218,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if ok == nil then return nil, why end
     local id, unnamed = Carry.id(store.keys)
     if id == nil then return nil, unnamed end
-    return { text = "Stored. On another device, open " .. ADDRESS .. "/#" .. id .. " with your passkey.\n" }
+    return { text = "Stored. On another device, open " .. ADDRESS .. "/#" .. id .. " with your passkey.\nWhile this desktop is open, it saves by itself about once a minute, where something changed. `cosmic store` says when it last did.\n" }
   elseif verb == "save" then
     if not on then
       return nil, Failure.new("this desktop is not stored: `cosmic store on` begins")

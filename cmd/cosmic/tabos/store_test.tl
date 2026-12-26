@@ -454,7 +454,9 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     assert(run(mac, { "on" }, INVITE).passkey == "own")
     assert(run(mac, { "on" }, INVITE, ONE).text:find("^Stored") ~= nil)
     local stands = run(mac, {})
-    assert(stands.text:find("{at}", 1, true) ~= nil and stands.at! > 0)
+    assert(stands.text:find("{at}, and nothing changed here since.", 1, true) ~= nil and stands.at! > 0)
+    assert(mac.files:write("new.txt", "x"))
+    assert(run(mac, {}).text:find("{at}. What changed here since is not saved yet.", 1, true) ~= nil)
     assert(stands.text:find("no name of its own", 1, true) ~= nil)
     -- It names the passkey that has a door, not the one that locks this device; and only a title that the page made.
     local title = "cosmic k7f2, 2026-01-02 03:04:05, Mac"

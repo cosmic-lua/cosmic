@@ -159,7 +159,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - A browser keeps several desktops side by side ([`desks.js`]), each in a directory of its own, with its files, keys and lock, and one tab at a time has
   it. `/#ID` opens one, `/#new` makes another, and `/#open`, or an id that the browser does not have, brings one from the store. The plain address opens
-  the only one, or has the person pick. `cosmic desktops` lists them. [`tests/desks.cjs`] tests this.
+  the only one, or has the person pick. `cosmic desktops` lists them.
+  A page from before this erases every desktop but the one it opens: do not take the site back to a version without `desks.js`. [`tests/desks.cjs`] tests this.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   A desktop has an id of 4 letters, the same on each device. Each passkey is called by that id, when and on what it was made; the locked page
