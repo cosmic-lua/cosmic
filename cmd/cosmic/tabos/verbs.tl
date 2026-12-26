@@ -35,18 +35,33 @@ local function described(verb: string): Flags.Command?
   return nil
 end
 
---- `refusal` of the line `words` with no value that was typed there: `-auth-key=KEY` holds a key, and what a terminal shows is read by agents.
+--- `text` with "..." for each `part`.
+local function without(text: string, part: string): string
+  local from, to = text:find(part, 1, true)
+  while from ~= nil and to ~= nil do
+    text = text:sub(1, from - 1) .. "..." .. text:sub(to + 1)
+    from, to = text:find(part, from + 3, true)
+  end
+  return text
+end
+
+--- `refusal` of the line `words` with nothing that may be a secret that was typed there: `-auth-key=KEY` holds a key, and what a terminal
+--- shows is read by agents.
 local function masked(refusal: string, words: {string}): string
-  for i = 3, #words do
+  for i = 2, #words do
     local word = words[i]!
-    local value = if String.starts_with(word, "--") then word:match("=(.+)$") else word end
-    if value ~= nil and value ~= "" then
-      local from, to = refusal:find(value, 1, true)
-      while from ~= nil and to ~= nil do
-        refusal = refusal:sub(1, from - 1) .. "..." .. refusal:sub(to + 1)
-        from, to = refusal:find(value, from + 3, true)
+    if String.starts_with(word, "-") then
+      -- All that follows the option's name, whatever stands between.
+      local name = word:match("^%-+[%w-]*") or ""
+      local value = word:sub(#name + 1):gsub("^%p", "")
+      if value ~= "" then
+        refusal = without(refusal, word:sub(#name + 1))
+        if #value >= 6 then refusal = without(refusal, value) end
       end
+    elseif #word >= 16 then
+      refusal = without(refusal, word)
     end
+    if #word >= 6 and word:find("%d") ~= nil then refusal = without(refusal, word) end
   end
   return refusal
 end
@@ -78,7 +93,7 @@ function Verbs.run(words: {string}, does: function(read: verb_spec.Read): (strin
   end
   local refusal, read, help = verb_spec.read(verb, command, words)
   if refusal ~= "" then
-    refusal = if verb == "tailscale" then masked(refusal, words) else refusal end
+    refusal = masked(refusal, words)
     keeps("cosmic: " .. bare.escape(refusal, { strict_utf8 = true, keep_tab_newline = true }))
     return { out = "", err = err, why = refusal, status = bare.refused }
   end
@@ -102,7 +117,7 @@ function Verbs.run(words: {string}, does: function(read: verb_spec.Read): (strin
   local failure = why!
   local status = if failure.kind == "other" and failure.code ~= nil then failure.code else bare.undone end
   if status == bare.refused then
-    refuse(failure.message, table.unpack(path))
+    refuse(masked(failure.message, words), table.unpack(path))
   else
     complain(failure.message)
   end

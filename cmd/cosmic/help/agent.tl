@@ -59,7 +59,7 @@
 ---   terminal `key openrouter` also names a page to sign in at, and takes
 ---   the code that page gives in place of a key. The key
 ---   goes to `~/.config/cosmic/agent-keys.json`, which you alone can read
----   and the sandboxed tools cannot. `--clear` forgets it. With no provider it says
+---   and the sandboxed tools cannot. In a terminal of `cosmic desktop` the browser keeps it, and `--app` is refused. `--clear` forgets it. With no provider it says
 ---   which keys are set. `key github --app ID` signs in to GitHub, by the
 ---   code of a GitHub App whose client id is `ID`: enter the code it shows
 ---   on GitHub's page. The App is named the first time only. A run keeps

@@ -23,8 +23,9 @@
 ---   key and goes on from there, in a browser that has no desktop at this address yet. Whoever has the file and the key has all of it, and what
 ---   `pack` makes of the file holds it too. The two do not follow each other, and the new one is a new machine to a tailnet.
 --- - `hosts` prints the hosts that programs may reach. The first connection to a host asks, whichever program makes it, and a yes holds for
----   every program. A host after `plain` may be reached without encryption. `hosts forget` removes each yes; open connections stay.
----   `hosts auto` prints whether auto mode is on, and `on` or `off` sets it: a small model then answers for an agent,
+---   every program. A host after `plain` may be reached without encryption. `hosts forget` removes each yes, as
+---   another network does; open connections stay.
+---   `hosts auto` prints whether auto mode is on, and `on` or `off` sets it, until the other is typed: a small model then answers for an agent,
 ---   from what the agent was asked for and the code it runs. It allows one step, refuses it, or asks. It does not answer for a host that was refused
 ---   before, nor for an app.
 ---
@@ -81,7 +82,7 @@ local command: Flags.Command = {
       subcommands = {
         list = { typed = "", about = "the hosts that programs may reach", usage = "" },
         forget = { about = "ask again for each host", usage = "" },
-        auto = { about = "print or set whether a small model answers for an agent", usage = "[on|off]" },
+        auto = { about = "print or set whether a small model answers for an agent, until it is set off", usage = "[on|off]" },
       } },
     store = { about = "keep this desktop for other devices", usage = "[ask|invite|invites|key|off|on|open|save] ...",
       subcommands = {

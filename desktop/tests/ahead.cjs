@@ -31,16 +31,16 @@ const assert = require('node:assert/strict'), L = require('./lib.cjs');
   await does(['/bin/mesg'], 'is ', /\nis [yn]\n/);
   await does(['echo piped | cosmic --version', 'echo E1'], '\nE1\n', /\$ echo E1\nE1\n/);
   await does(["printf 'a\\nb\\n' | while read x; do cosmic --version; echo \"<$x>\"; done"], '<b>', /<a>\n[^]*<b>\n/);
+  // A command of the tab that asks for nothing leaves the next line alone.
+  await does(['cosmic desktop status', 'echo S1'], '\nS1\n', /\$ echo S1\nS1\n/);
   // But a key that is typed before its question is run by no one, wherever it goes.
   await t.type('cosmic agent key anthropic'); await t.type('echo sk-ant-early'); await p.waitForTimeout(3000);
   await p.keyboard.press('Control+c'); await t.idle(); await t.type('echo end'); await p.waitForTimeout(500);
   assert.doesNotMatch(await t.text(), /\nsk-ant-early\n/); assert.match(await t.text(), /\nend\n/); console.log('ok   a key before its question');
-  for (const line of ['cosmic agent key anthropc', 'cosmic agent key anthropc']) {
-    // Both at once, as a paste gives them: what comes after the prompt is back is the shell's.
-    await p.evaluate(lines => { const {terminal} = tab.desk.windows().find(w => w.terminal); terminal.queue.push(...lines); terminal.next(); }, [line, 'echo sk-ant-early']);
-    await p.waitForTimeout(1500); await t.idle();
-    assert.doesNotMatch(await t.text(), /\nsk-ant-early\n/, line);
-  }
+  // Both at once, as a paste gives them: what comes after the prompt is back is the shell's.
+  await p.evaluate(lines => { const {terminal} = tab.desk.windows().find(w => w.terminal); terminal.queue.push(...lines); terminal.next(); }, ['cosmic agent key anthropc', 'echo sk-ant-early']);
+  await p.waitForTimeout(1500); await t.idle();
+  assert.doesNotMatch(await t.text(), /\nsk-ant-early\n/);
   console.log('ok   nor one that is typed after a wrong name');
   await t.ctx.close(); console.log('PASS');
 })().catch(error => { console.log(error); process.exit(1); });
