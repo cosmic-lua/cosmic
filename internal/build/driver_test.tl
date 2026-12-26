@@ -1,5 +1,5 @@
 --- Tests of [`internal.build.driver`]: the names a tree's files go by, one program over a module graph through its
---- providers, each module's errors and warnings and type report, a test module's functions, and a module held to its
+--- providers, each module's errors and type report, a test module's functions, and a module held to its
 --- ceilings.
 local Ast = require("lang.ast")
 local Check = require("lang.check")
@@ -66,11 +66,11 @@ end
 local function test_one_program_is_built_over_modules_that_require_each_other_through_their_names()
   local build = build_of({
     { "box.tl", RECORD },
-    { "use.tl", "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nlocal bad: Box = { n = \"s\" }\nreturn b\n" },
+    { "use.tl", "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nlocal _bad: Box = { n = \"s\" }\nreturn b\n" },
   })
   local result = assert(build:result("use", true))
   assert(codes_of(result.bodies) == "not_assignable", codes_of(result.errors))
-  assert(result.errors[1] ~= nil and support.nth(result.errors, 1).stage == "checked" and support.nth(result.errors, 1).kind == "error")
+  assert(result.errors[1] ~= nil and support.nth(result.errors, 1).stage == "checked")
   assert(result.lowered ~= nil and result.checked ~= nil and not result.broken)
   -- the module it requires was lowered with it, and is the same program's
   local box = assert(build:parsed("box"))
@@ -177,7 +177,7 @@ local function test_a_module_a_provider_answers_with_text_is_lowered_for_its_typ
   local result = assert(build:result("use", true))
   assert(#result.errors == 0, codes_of(result.errors))
   local library = assert(build:result("cosmic.box", true))
-  assert(library.checked == nil and #library.bodies == 0 and #library.warnings == 0 and not library.source.checked)
+  assert(library.checked == nil and #library.bodies == 0 and not library.source.checked)
   -- stubs are consulted after the providers before them, and are no more checked
   local stubbed = build_of({ { "use.tl", "local Box = require(\"stub.box\")\nlocal b: Box = { n = 2 }\nreturn b\n" } })
   stubbed:provide(Driver.stubs({ ["stub.box"] = RECORD }))
@@ -240,17 +240,15 @@ local function test_the_globals_read_again_only_when_their_file_changes_and_a_ch
   assert(problems_against(alpha, uses_alpha) == 0, "Alpha is declared again")
 end
 
-local function test_a_module_has_its_errors_of_every_stage_in_source_order_and_its_warnings_apart()
+local function test_a_module_has_its_errors_of_every_stage_in_source_order()
   local build = build_of({
     { "m.tl", "local a: {number: integer} = {}\nlocal unused = 1\nlocal b: integer = 3.5\nreturn a\n" },
   })
   local result = assert(build:result("m", true))
-  assert(codes_of(result.errors) == "float_key not_assignable", codes_of(result.errors))
+  assert(codes_of(result.errors) == "float_key unused_variable unused_variable not_assignable", codes_of(result.errors))
   assert(support.nth(result.errors, 1).stage == "declared" and support.nth(result.errors, 2).stage == "checked")
-  assert(#result.declared == 1 and #result.bodies == 1 and #result.scope_errors == 0 and #result.syntax == 0)
-  assert(#result.warnings == 2 and result.warnings[1].kind == "unused" and result.warnings[1].stage == "warning" and
-      result.warnings[1].code == "unused_variable" and result.warnings[2].code == "unused_variable", codes_of(result.warnings))
-  assert(support.nth(result.errors, 1).y == 1 and support.nth(result.errors, 2).y == 3)
+  assert(#result.declared == 1 and #result.bodies == 3 and #result.scope_errors == 0 and #result.syntax == 0)
+  assert(support.nth(result.errors, 1).y == 1 and support.nth(result.errors, 4).y == 3)
 end
 
 local function test_a_module_without_the_bodies_asked_for_is_not_checked_and_asking_again_checks_it()
@@ -270,13 +268,13 @@ local function test_the_function_each_call_took_is_kept_by_the_id_of_the_call()
     "  n: integer",
     "  get: function(Box, integer): integer, string",
     "end",
-    "local b: Box = { n = 1, get = function(_: Box, i: integer): integer, string return i, '' end }",
+    "local b: Box = { n = 1, get = function(_: Box, _i: integer): integer, string return 1, '' end }",
     "local function make(): function(): boolean, string return function(): boolean, string return true, '' end end",
-    "local first = b:get(1)",
-    "local second = make()()",
-    "local third = Over.put('x')",
-    "local fourth = Over.put({ n = 1 })",
-    "local fifth = ipairs({ 1 })",
+    "local _first = b:get(1)",
+    "local _second = make()()",
+    "local _third = Over.put('x')",
+    "local _fourth = Over.put({ n = 1 })",
+    "local _fifth = ipairs({ 1 })",
     "More.run(function(a: string): string return a end)",
     "return b",
   }, "\n") .. "\n"
@@ -328,13 +326,13 @@ local function test_the_type_report_is_by_the_id_of_each_node_when_asked_for_and
   local lean = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, types = false })
   lean:provide(Driver.files(Driver.index(files, nothing)))
   assert(next(assert(lean:result("m", true)).types) == nil)
-  -- the hint that reads the type of what a method is called on does not wait for the report
+  -- the refusal that reads the type of what a method is called on does not wait for the report
   local method = "local record R\n  get: function(self: R): integer\nend\nlocal r: R = { get = function(self: R): integer return 1 end }\n" ..
-    "return r.get(r)\n"
+    "print(r.get(r))\n"
   local hinted = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, types = false })
   hinted:provide(Driver.files(Driver.index({ { "h.tl", method } }, nothing)))
   local warned = assert(hinted:result("h", true))
-  assert(#warned.warnings == 1 and warned.warnings[1].code == "method_dot", codes_of(warned.warnings))
+  assert(#warned.errors == 1 and warned.errors[1]!.code == "method_dot", codes_of(warned.errors))
   assert(next(warned.types) == nil)
 end
 
@@ -347,19 +345,19 @@ local function test_the_test_functions_of_a_test_module_are_called_from_outside_
   local tested = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, types = false })
   tested:provide(Driver.files(index))
   local discounted = assert(tested:result("w_test", true))
-  assert(#discounted.warnings == 1, codes_of(discounted.warnings))
-  assert(support.nth(discounted.warnings, 1).msg:find("helper", 1, true), support.nth(discounted.warnings, 1).msg)
+  assert(#discounted.errors == 1, codes_of(discounted.errors))
+  assert(support.nth(discounted.errors, 1).msg:find("helper", 1, true), support.nth(discounted.errors, 1).msg)
   local plain = assert(build:result("w", true))
-  assert(#plain.warnings == 2, "outside a test module a function nothing calls is unused: " .. codes_of(plain.warnings))
+  assert(#plain.errors == 2, "outside a test module a function nothing calls is unused: " .. codes_of(plain.errors))
 end
 
 --- Errors of the module `m`: four of `not_assignable` and a declaration's `float_key`, each on a line of its own.
-local FOUR <const> = "local a: integer = 1.5\nlocal b: integer = 2.5\nlocal c: integer = 3.5\nlocal d: integer = 4.5\n" ..
+local FOUR <const> = "local _a: integer = 1.5\nlocal _b: integer = 2.5\nlocal _c: integer = 3.5\nlocal _d: integer = 4.5\n" ..
   "local m: {number: integer} = {}\nreturn m\n"
 
 --- `FOUR`, each finding with the marker of its stage on its line.
-local FOUR_MARKED <const> = "local a: integer = 1.5 -- checked: not_assignable\nlocal b: integer = 2.5 -- checked: not_assignable\n" ..
-  "local c: integer = 3.5 -- checked: not_assignable\nlocal d: integer = 4.5 -- checked: not_assignable\n" ..
+local FOUR_MARKED <const> = "local _a: integer = 1.5 -- checked: not_assignable\nlocal _b: integer = 2.5 -- checked: not_assignable\n" ..
+  "local _c: integer = 3.5 -- checked: not_assignable\nlocal _d: integer = 4.5 -- checked: not_assignable\n" ..
   "local m: {number: integer} = {} -- declared: float_key\nreturn m\n"
 
 local function test_an_error_with_no_marker_is_refused_with_its_place_and_the_marker_it_lacks()
@@ -388,7 +386,7 @@ local function test_a_marker_on_the_line_of_an_error_holds_it_and_only_that_erro
   local told = Driver.texts(wrong:held(assert(wrong:result("m", true)), true))
   assert(#told > 0 and table.concat(told, "\n"):find("(float_key)", 1, true) ~= nil, table.concat(told, "\n"))
   -- one marker less leaves that line refused
-  local fewer = build_of({ { "m.tl", (FOUR_MARKED:gsub("local d: integer = 4.5 %-%- checked: not_assignable", "local d: integer = 4.5", 1)) } })
+  local fewer = build_of({ { "m.tl", (FOUR_MARKED:gsub("local _d: integer = 4.5 %-%- checked: not_assignable", "local _d: integer = 4.5", 1)) } })
   local left = Driver.texts(fewer:held(assert(fewer:result("m", true)), true))
   assert(#left == 2 and left[2]:find("on line 4, marked 0", 1, true) ~= nil, table.concat(left, "\n"))
 end
@@ -451,7 +449,7 @@ end
 
 local function test_the_driver_checks_what_the_checker_does_alone()
   -- the same program through the driver and through the checker's own entry point has the same errors
-  local source = "local record Box\n  n: integer\nend\nlocal b: Box = { n = \"s\" }\nlocal n: string = b.n\nreturn b\n"
+  local source = "local record Box\n  n: integer\nend\nlocal b: Box = { n = \"s\" }\nlocal _n: string = b.n\nreturn b\n"
   local run = Programs.run(source)
   local result = assert(build_of({ { "t.tl", source } }):result("t", true))
   local want: mut {string} = {}
@@ -670,8 +668,8 @@ local function test_a_test_module_is_a_file_that_ends_in_test_and_its_functions_
       not assert(index.by_module["a_tested"]).tests)
   local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(index))
-  assert(#assert(build:result("a_test", true)).warnings == 0)
-  assert(#assert(build:result("a", true)).warnings == 1)
+  assert(#assert(build:result("a_test", true)).errors == 0)
+  assert(#assert(build:result("a", true)).errors == 1)
 end
 
 local function test_a_module_whose_bodies_were_not_checked_is_told_so_by_held_and_a_declaration_file_is_not()
@@ -685,7 +683,7 @@ local function test_a_module_whose_bodies_were_not_checked_is_told_so_by_held_an
 end
 
 local function test_a_source_written_from_another_file_is_the_module_it_says_and_is_told_under_the_name_it_gives()
-  local text = "local record Box\n  n: integer\nend\nlocal bad: integer = 3.5\nreturn Box\n"
+  local text = "local record Box\n  n: integer\nend\nlocal _bad: integer = 3.5\nreturn Box\n"
   local index = Driver.index({
     { "doc/guides/x.md", text, "doc.guides.x" },
     { "gen/sys.d.tl", "local record Sys\n  n: {number: integer}\nend\nreturn Sys\n", "cosmic.sys", "core/sys.h" },
@@ -746,7 +744,7 @@ local function test_a_cast_does_not_make_the_middle_of_an_if_expression_never_fa
   assert(cast_if("7", "integer") == 7)
 end
 
-local USE <const> = "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nlocal s: string = string.upper(\"x\")\nreturn b\n"
+local USE <const> = "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nlocal _s: string = string.upper(\"x\")\nreturn b\n"
 local STRINGY <const> = "local record Box\n  n: string\nend\nreturn Box\n"
 
 local function test_replacing_a_module_keeps_what_is_lowered_of_the_modules_that_do_not_require_it()
@@ -923,7 +921,7 @@ end
 local function test_a_retired_module_is_forgotten_and_a_module_that_requires_it_is_checked_as_before()
   local build = build_of({
     { "box.tl", RECORD },
-    { "use.tl", "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nlocal s: string = b.n\nreturn b\n" },
+    { "use.tl", "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nlocal _s: string = b.n\nreturn b\n" },
   })
   build:lower({ "box" })
   local box = assert(build:result("box", true))
@@ -1061,7 +1059,7 @@ end
 
 local function test_a_problem_of_an_argument_keeps_the_call_the_checker_named_and_another_problem_keeps_none()
   local build = build_of({
-    { "m.tl", "local function put(n: integer): integer\n  return n\nend\nlocal a = put(\"s\")\nlocal b: integer = \"t\"\nlocal record M\n  n: integer\nend\nreturn M\n" },
+    { "m.tl", "local function put(n: integer): integer\n  return n\nend\nlocal _a = put(\"s\")\nlocal _b: integer = \"t\"\nlocal record M\n  n: integer\nend\nreturn M\n" },
   })
   local result = assert(build:result("m", true))
   assert(codes_of(result.errors) == "not_assignable not_assignable", codes_of(result.errors))

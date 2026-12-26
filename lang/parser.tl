@@ -1133,20 +1133,14 @@ parse_typeparams = function(): {Ast.TypeParam}
   while true do
     local first = S.pos
     local name = binding("a type parameter")
-    local constraints: mut {Ast.TypeName} = {}
+    local bound: Ast.TypeName? = nil
     if S.text == "is" then
       advance()
-      while true do
-        local cfirst = S.pos
-        local path = parse_path()
-        constraints[#constraints + 1] = { kind = "TypeName", id = 0, first = cfirst, last = S.pos - 1, path = path, args = {} }
-        if S.text ~= "&" then
-          break
-        end
-        advance()
-      end
+      local bfirst = S.pos
+      local path = parse_path()
+      bound = { kind = "TypeName", id = 0, first = bfirst, last = S.pos - 1, path = path, args = {} }
     end
-    list[#list + 1] = { kind = "TypeParam", id = 0, first = first, last = S.pos - 1, name = name, constraints = constraints }
+    list[#list + 1] = { kind = "TypeParam", id = 0, first = first, last = S.pos - 1, name = name, bound = bound }
     if S.text == "," then
       advance()
     else

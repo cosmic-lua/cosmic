@@ -76,7 +76,6 @@ local Lexer = require("lang.lexer")
 local LoadOrder = require("lang.load_order")
 local Relation = require("lang.relation")
 local Types = require("lang.types")
-local Warnings = require("lang.warnings")
 
 local type Type = Types.Type
 local type Fn = Types.Fn
@@ -114,6 +113,7 @@ local Lookup = require("lang.check.members")
 local ValueLists = require("lang.check.values")
 local TableLiterals = require("lang.check.table_literals")
 local Unfilled = require("lang.check.unfilled")
+local Unused = require("lang.check.unused")
 local Fields = require("lang.check.fields")
 local Places = require("lang.check.places")
 local Writes = require("lang.check.writes")
@@ -222,8 +222,6 @@ local record Check
     --- A method call has no node for its callee, so this is the only place its function type is kept
     --- ([`internal.build.syntax_contracts`] reads whether a method returns a reason). A call whose callee is no function has none.
     callees: {integer: Type}
-    --- The warnings ([`lang.warnings`]), in source order: the unused and unread names, and the `hint` ones.
-    warnings: {Warnings.Warning}
   end
 
   --- Checks `input`, which `program` has lowered into `lowered` ([`Declarations.Program.lower`]), and returns
@@ -1384,14 +1382,6 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
         ctx.consts[b.id] = literal.value
       else
         ctx.library[b.id] = Calls.library_value(ctx, literal) -- checked: nil_not_allowed
-        local ddl, given = Calls.schema_call(ctx, literal)
-        if ddl ~= nil and given ~= nil then
-          local refusal = require("lang.sql").schema(ddl)
-          if refusal ~= nil then
-            report(ctx, "sql_schema", given, "SQLite refuses the schema's DDL: " .. refusal,
-              "write DDL that SQLite runs, and that creates the tables alone", { refusal })
-          end
-        end
         local columns, many = Calls.result_columns(ctx, literal)
         if columns ~= nil then
           if many then
@@ -3144,7 +3134,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     said_operands = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, spelled = {},
     nil_starts = {}, nil_starts_n = 0,
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
@@ -3261,6 +3251,10 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   }
   block(ctx, input.chunk.body)
   Unfilled.finish(ctx)
+  Unused.finish(ctx)
+  for _, e in ipairs(ctx.spelled) do
+    ctx.errors[#ctx.errors + 1] = e
+  end
   Writes.move_stray(ctx)
   -- Source order; errors at one place stay in the order they were found.
   local position: mut {Codes.Error: integer} = {}
@@ -3291,15 +3285,6 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end
     return a.id < b.id
   end)
-  local warnings = ctx.warnings
-  for _, w in ipairs(Warnings.usage(ctx.filename, ctx.tokens, ctx.scoped, ctx.vars, function(t: Type): string
-    return Types.display(t, {})
-  end, ctx.discards)) do
-    warnings[#warnings + 1] = w -- checked: view_written
-  end
-  table.sort(warnings, function(a: Warnings.Warning, b: Warnings.Warning): boolean -- checked: overload_none -- untyped: call
-    return a.offset < b.offset
-  end)
   local boundaries: mut {Check.Boundary} = {}
   for _, b in pairs(ctx.boundaries) do
     boundaries[#boundaries + 1] = b
@@ -3315,7 +3300,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   end)
   return {
     errors = errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
-    types = ctx.types, callees = ctx.callees, warnings = warnings,
+    types = ctx.types, callees = ctx.callees,
   }
 end
 

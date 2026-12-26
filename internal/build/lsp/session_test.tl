@@ -1007,7 +1007,7 @@ local function test_a_test_file_is_not_warned_of_its_tests()
   local ran = served(root, { initialize(root), open(root, "it_test.tl", text), open(root, "it.tl", text) })
   local test_file, other = nth(ran, 1), nth(ran, 2)
   assert(#test_file == 0, messages_of(test_file))
-  assert(#other == 1, "a warning is published: " .. messages_of(other))
+  assert(#other == 1, "an unused name is published: " .. messages_of(other))
   assert(only(other).message:find("unused", 1, true), messages_of(other))
 end
 

@@ -83,7 +83,7 @@ function tree_ci.ci_testdata(root: string, files?: {Testdata}): {string}
           if line.count == nil and text ~= SourceParse.repaired_heading(name) then
             out[#out + 1] = if text:sub(1, #name + 1) == name .. ":" then file .. text:sub(#name + 1) else text end
           end
-        elseif not (testy and problem.kind == "unused") then
+        elseif not (testy and problem.code:find("^unused_") ~= nil) then
           findings[#findings + 1] = { code = problem.code, y = problem.y, x = problem.x, msg = problem.msg,
             fix = problem.fix }
           if seen[problem.code] ~= true then

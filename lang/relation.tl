@@ -58,8 +58,7 @@
 ---   such a parameter refuses. The function with those types in is then compared as
 ---   any other: any instance below the type wanted shows the generic function is. A generic
 ---   function type wanted is met only by itself.
---- - A type variable is below itself and what one of its bounds is below, or an interface whose fields its interface
----   bounds have together. The bounds are read from the
+--- - A type variable is below itself and what its bound is below. The bounds are read from the
 ---   binders [`Relation.Judge.enter`] has entered.
 --- - `any` is below `any` and nothing below it but `never`.
 ---
@@ -103,7 +102,7 @@ local record Relation
   ---   `mut_as_fixed`: the target declares fixed the field `field`, which a test may narrow, and the record of a literal
   ---   has it `mut`.
   ---   `declaration_value`: a declaration used as a value, the table of its
-  ---   functions, where a value of it is wanted, or the reverse. `variable`: a type variable, below only itself and its bounds.
+  ---   functions, where a value of it is wanted, or the reverse. `variable`: a type variable, below only itself and its bound.
   --- - `nil`: the source is `nil` and the target admits none. `number_for_integer`: a `number`
   ---   where an `integer` is wanted. `never_target`: nothing is below `never`.
   --- - `any_source`: the data of `any` is no other type. `any_sink`: a value reaches `any` only as
@@ -389,11 +388,8 @@ local function rewrite(
     local inside = if #t.tparams > 0 then level + 1 else level end
     local tparams: mut {Types.TParam} = {}
     for i, tp in ipairs(t.tparams) do
-      local bounds: mut {Type} = {}
-      for k, bound in ipairs(tp.bounds or {}) do
-        bounds[k] = rewrite(store, bound, inside, on_var, memo)
-      end
-      tparams[i] = { bounds = if #bounds > 0 then bounds else nil end }
+      local bound = tp.bound
+      tparams[i] = { bound = if bound ~= nil then rewrite(store, bound, inside, on_var, memo) else nil end }
     end
     local params: mut {Types.Param} = {}
     for i, p in ipairs(t.params) do
@@ -624,8 +620,8 @@ local function memo_of(j: Relation.Judge, a: Type, b: Type): {integer: boolean}
   return j.free
 end
 
---- The bounds of the type variable `v` under the binders entered, or nil where it has none.
-local function bounds_of(j: Relation.Judge, v: Var): {Type}?
+--- The bound of the type variable `v` under the binders entered, or nil where it has none.
+local function bound_of(j: Relation.Judge, v: Var): Type?
   local scope = j.scopes[#j.scopes - v.depth]
   if scope == nil then
     return nil
@@ -634,7 +630,7 @@ local function bounds_of(j: Relation.Judge, v: Var): {Type}?
   if tparam == nil then
     return nil
   end
-  return tparam.bounds
+  return tparam.bound
 end
 
 --- The ids of the members of a union.
@@ -963,10 +959,8 @@ end
 --- Whether a value of `sub` has every field of the interface `b` and of the interfaces it lists as they declare it: of
 --- exactly the type (a function field's receiver is the type that has it), `mut` exactly where it is, and omittable
 --- exactly where it is, the rule a listing with `is` is held to ([`lang.declarations`]). `sub` is a record, class or
---- interface, and `havers` holds it alone, or it is a type variable and `havers` holds its bounds, one of which has each
---- field: `T is Titled & Aged` is below an interface of `title` and `age`. `listed_by` is what `sub` lists. Nil where it does,
---- else the refusal naming the first field it lacks.
-local function conforms(j: Relation.Judge, sub: Type, havers: {Type}, b: Named, why: boolean, listed_by: {Type}): Relation.Refusal?
+--- interface, and `listed_by` is what it lists. Nil where it does, else the refusal naming the first field it lacks.
+local function conforms(j: Relation.Judge, sub: Named, b: Named, why: boolean, listed_by: {Type}): Relation.Refusal?
   local wanted, receivers = wanted_of(j, b)
   local bbody = b.decl.body
   if bbody ~= nil and bbody.array ~= nil then
@@ -976,25 +970,17 @@ local function conforms(j: Relation.Judge, sub: Type, havers: {Type}, b: Named, 
   end
   for _, x in ipairs(wanted) do
     for _, f in ipairs(own_fields(x)) do
-      local ok, named = false, false
-      local shown = f.type
-      for _, haver in ipairs(havers) do
-        if (haver.tag == "named") and not ok then
-          defined(haver)
-          local listed = Relation.as_listed(j.store, x, f.type, haver)
-          local expected = if listed ~= nil then with_receiver_of(j.store, listed, receivers, haver) else nil end
-          if expected ~= nil and haver == sub then
-            shown = expected
-          end
-          for _, s in ipairs(supplied(j, haver, f.name)) do
-            named = true
-            -- `invalid` stands for a mistake already reported, and for whatever type was meant.
-            local same = expected ~= nil and (s.type == expected or s.type.tag == "invalid" or expected.tag == "invalid")
-            if same and s.mut == (f.mut == true) and s.omittable == (f.omittable == true) then
-              ok = true
-              break
-            end
-          end
+      local ok = false
+      defined(sub)
+      local listed = Relation.as_listed(j.store, x, f.type, sub)
+      local expected = if listed ~= nil then with_receiver_of(j.store, listed, receivers, sub) else nil end
+      local has = supplied(j, sub, f.name)
+      for _, s in ipairs(has) do
+        -- `invalid` stands for a mistake already reported, and for whatever type was meant.
+        local same = expected ~= nil and (s.type == expected or s.type.tag == "invalid" or expected.tag == "invalid")
+        if same and s.mut == (f.mut == true) and s.omittable == (f.omittable == true) then
+          ok = true
+          break
         end
       end
       if not ok then
@@ -1003,7 +989,7 @@ local function conforms(j: Relation.Judge, sub: Type, havers: {Type}, b: Named, 
         end
         return {
           code = "not_listed", path = {}, sub = sub, super = b, lists = copy_of(listed_by),
-          field = { name = f.name, type = shown, mut = f.mut, omittable = f.omittable }, has_name = named,
+          field = { name = f.name, type = expected or f.type, mut = f.mut, omittable = f.omittable }, has_name = #has > 0,
         }
       end
     end
@@ -1179,7 +1165,7 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       if kind ~= "record" and kind ~= "class" and kind ~= "interface" and kind ~= "userdata" then
         return if why then { code = "not_listed", path = {}, sub = a, super = b, lists = copy_of(closure.list) } else j.none end
       end
-      return conforms(j, a, { a }, b, why, closure.list)
+      return conforms(j, a, b, why, closure.list)
     end
     if not a.value and not b.value and a_body ~= nil and a_body.schema ~= nil and lists(closure_of(j, a), b) then
       -- A handle of a `local schema` is a handle of [`cosmic.sqlite`], whose class it lists.
@@ -1479,7 +1465,7 @@ end
 
 --- The generic function `a` where the function type `b` is wanted: `a` with its type parameters taken from what `b` is
 --- called with and returns, below `b`. Each parameter of `a` is solved from the parameter of `b` in its place (the value
---- `b` passes is the one `a` takes), else from the values `b` returns, and has to meet its bounds.
+--- `b` passes is the one `a` takes), else from the values `b` returns, and has to meet its bound.
 local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Relation.Refusal?
   local solver = Generics.new(j.store, a, hooks_of(j))
   for i, p in ipairs(a.params) do
@@ -1544,7 +1530,8 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
     if solved == nil then
       return leaf(j, why, "generic_function", a, b)
     end
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       if rel(j, solved, bound, false) ~= nil then
         return leaf(j, why, "generic_function", a, b)
       end
@@ -1577,26 +1564,14 @@ local function from_fn(j: Relation.Judge, a: Fn, b: Type, why: boolean): Relatio
   return returns_below(j, a, b, why) or loop_fills(j, a, b, why)
 end
 
---- A variable is below what one of its bounds is below: `T is A & B` has the fields of both, and is below each.
+--- A variable is below what its bound is below.
 local function from_var(j: Relation.Judge, a: Var, b: Type, why: boolean): Relation.Refusal?
-  local bounds = bounds_of(j, a)
-  if bounds == nil or (b.tag == "var") then
+  local bound = bound_of(j, a)
+  if bound == nil or (b.tag == "var") then
     return leaf(j, why, "variable", a, b)
   end
-  local first: Relation.Refusal? = nil
-  for _, bound in ipairs(bounds) do
-    local r = rel(j, bound, b, why)
-    if r == nil then
-      return nil
-    end
-    if first == nil then
-      first = r
-    end
-  end
-  if #bounds > 1 and (b.tag == "named") and b.decl.kind == "interface" and #b.args == 0 then
-    return conforms(j, a, bounds, b, why, {})
-  end
-  return through(why, "bound", nil, (assert(first, "a type parameter with bounds has one")))
+  local r = rel(j, bound, b, why)
+  return if r ~= nil then through(why, "bound", nil, r) else nil end
 end
 
 --- Whether `a` is below the built-in bound `b`. `Numeric` holds `integer` and `number`, for which `+`, `-`, `*`, `%`,
@@ -1605,7 +1580,7 @@ end
 --- raises: a union of a number and a string is none, and a class that declares `__lt` and `__le` is one. `Numeric` is
 --- below `Ordered`. `Key` holds the types a map is
 --- keyed by ([`Types.keys_a_map`]), an interface among them. `Some` holds every type that is never nil
---- ([`Types.present`]), and each other bound. A type variable is below a bound where one of its own bounds is.
+--- ([`Types.present`]), and each other bound. A type variable is below a bound where its own bound is.
 local function into_builtin(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refusal?
   if (a.tag == "var") then
     return from_var(j, a, b, why)
@@ -1750,7 +1725,8 @@ function Variance.uses_in(j: Relation.Judge, t: Type, at: integer, level: intege
     local inside = level + (if #t.tparams > 0 then 1 else 0 end)
     local passed = compose(at, CONTRAVARIANT)
     for _, tp in ipairs(t.tparams) do
-      for _, bound in ipairs(tp.bounds or {}) do
+      local bound = tp.bound
+      if bound ~= nil then
         Variance.uses_in(j, bound, INVARIANT, inside, uses, self_decl, current)
       end
     end
@@ -1960,12 +1936,13 @@ function Relation.binder(decl: Types.Decl): {Types.TParam}
     error("relation: " .. decl.name .. " is not defined", 0)
   end
   for i, tp in ipairs(body.tparams) do
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       if not Types.holds(decl.owner, bound.owner) then
         error("relation: a type of another store", 2)
       end
     end
-    out[i] = { bounds = tp.bounds }
+    out[i] = { bound = bound }
   end
   return out
 end
@@ -2025,7 +2002,8 @@ local class Made is Relation.Judge
   function enter(self, tparams: {Types.TParam})
     local copied: mut {Types.TParam} = {}
     for i, tp in ipairs(tparams) do
-      for _, bound in ipairs(tp.bounds or {}) do
+      local bound = tp.bound
+      if bound ~= nil then
         owned(self, bound)
         -- The bound is read as it is, with no variable of a binder outside it to shift.
         if not Types.builtin_bound(bound) and (not ((bound.tag == "named")) or bound.decl.kind ~= "interface" or

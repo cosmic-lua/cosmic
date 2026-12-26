@@ -400,26 +400,9 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
   elseif (t.tag == "var") then
     local scope = ctx.bounds[#ctx.bounds - t.depth]
     local parameter = if scope ~= nil then scope[t.index + 1] else nil end
-    local bounds = if parameter ~= nil then parameter.bounds else nil end
-    if bounds ~= nil then
-      -- `T is A & B` has the fields of each: the first bound that declares one gives it.
-      for _, bound in ipairs(bounds) do
-        local index = if (bound.tag == "named") then members_index(ctx, bound.decl, false) else nil end
-        if index ~= nil and index.by_name[name] ~= nil then
-          return Fields.member_read(ctx, node, bound, name)
-        end
-      end
-      if #bounds == 1 then
-        return Fields.member_read(ctx, node, assert(bounds[1]), name)
-      end
-      report(ctx, "not_indexable", node, "the type parameter " .. tq(ctx, t) .. " has no field " .. quoted(name) ..
-          ": none of its bounds, " .. quoted(Types.bounds_text(bounds, function(b: Type): string
-            return show(ctx, b)
-          end)) ..
-          ", declares it",
-        "bound it by an interface that declares " .. quoted(name) .. " as well (`<" .. show(ctx, t) .. " is " ..
-          Types.bounds_text(bounds, function(b: Type): string return show(ctx, b) end) .. " & I>`)", { show(ctx, t) })
-      return ctx.invalid
+    local bound = if parameter ~= nil then parameter.bound else nil end
+    if bound ~= nil then
+      return Fields.member_read(ctx, node, bound, name)
     end
     report(ctx, "not_indexable", node, "the type parameter " .. tq(ctx, t) .. " has no field " .. quoted(name),
       "bound it by an interface that declares " .. quoted(name) .. " (`T is I`)", { show(ctx, t) })
