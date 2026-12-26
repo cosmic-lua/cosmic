@@ -297,6 +297,28 @@ local function offered(): integer
   print((string.gsub("beneath C: @", "@", function(): string
     return assert(Fs.read("/offered/word"))
   end)))
+  -- One whose bytes are long in coming is a pipe, for which a task waits while another runs.
+  print("lingers as a " .. assert(Fs.stat("/offered/news")).kind)
+  Poll.run(function()
+    local come = false
+    Poll.spawn(function()
+      local fd = assert(sys.open("/offered/news", sys.O_RDONLY | sys.O_NONBLOCK, 0))
+      local none, _, errno = sys.read(fd, 100)
+      print("nothing yet " .. tostring(none == nil and errno == sys.EAGAIN))
+      assert(Poll.readable(fd, Clock.seconds(5)))
+      come = true
+      print("news " .. assert(sys.read(fd, 100)))
+      local _, _ = sys.close(fd)
+    end)
+    Poll.spawn(function()
+      local turns = 0
+      while not come do
+        turns = turns + 1
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      print("others ran " .. tostring(turns > 3))
+    end)
+  end)
   return 0
 end
 

@@ -18,7 +18,6 @@ local function test_a_refusal_says_that_the_word_is_empty(tmp: string)
     { words = { "agent", "ask", "--run-text=", "hi" }, says = "agent: ask: --run-text: an empty value; usage: " },
     { words = { "agent", "policy", "--connect=" }, says = "agent: policy: --connect: an empty value; usage: " },
     { words = { "agent", "policy", "--grant=" }, says = "agent: policy: --grant: an empty value; usage: " },
-    { words = { "agent", "policy", "--uncap=" }, says = "agent: policy: --uncap: an empty value; usage: " },
     { words = { "archive", "create", "", "a.csv" }, says = "archive: create: an empty file name; usage: " },
     { words = { "bom", "cyclonedx", "-o", "" }, says = "bom: cyclonedx: -o: an empty file name; usage: " },
     { words = { "bom", "a", "" }, says = "bom: an empty word names no file" },

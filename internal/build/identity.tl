@@ -71,7 +71,6 @@ local record identity
     runtime_basis: string
     writer: string
     stamper: string
-    linker: string
   end
 end
 
@@ -363,9 +362,8 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- first dot, less a `_wuffs`: networks and TLS, child programs and the sandbox, the start of a program, and the parsers
 --- of formats that the build writes none of. Every other core C file counts as one that a projection's bytes pass through: its SQLite
 --- bindings and the SQL functions they add, the hashes and compressors, the decoders of JSON and base64, the regular
---- expressions, and the headers they share. A C-only edit to one of those moves [`identity.writer_code`] and the links'
---- code identity (`links_image`), so no projection is reused and no link stays resolved across it; an edit to a file
---- named here does not. A file of a new name counts until it is named here, so one that is forgotten costs time, never
+--- expressions, and the headers they share. A C-only edit to one of those moves [`identity.writer_code`], so no
+--- projection is reused across it; an edit to a file named here does not. A file of a new name counts until it is named here, so one that is forgotten costs time, never
 --- a stale projection.
 local apart_from_projections <const>: {string} = {
   "assertions", "bigint", "boot", "cache_owner", "cache_owner_test", "chunks", "cipher", "coverage",
@@ -380,13 +378,6 @@ local apart_from_projections <const>: {string} = {
 local projection_core <const> = "(path NOT GLOB 'core/*.*' OR " ..
   "replace(substr(path, 6, instr(path, '.') - 6), '_wuffs', '') NOT IN ('" ..
   table.concat(apart_from_projections, "', '") .. "'))"
-
---- The row of `meta` [`identity.record_fingerprint`] writes beside `image_hash`: the same hash with the core's own C
---- narrowed to `projection_core`, which the links' code identity ([`Identities.linker`]) holds in place of the image's.
---- Resolving a link runs no core C but that a projection's bytes pass through (the store, SQLite, the regular expressions
---- and decoders), so a C-only edit to any other core file keeps the links resolved ([`internal.build.link_index`]'s memo)
---- where it moves the image. It is the working database's alone: no projection carries it.
-local links_image <const> = "links_image"
 
 --- The rest of what the image hash holds beside the seed: how the core is built (build.zig, the zig pin) and laid out,
 --- and the vendored trees' pins and patches -- the SQLite and zstd whose bytes a projection holds.
@@ -495,11 +486,6 @@ function identity.record_fingerprint(db: Database, root: string): identity.Finge
   if image == nil then
     return nil, image_trouble
   end
-  local links, links_trouble = identity.hash_over(db, "(" .. core_sources .. " AND " .. projection_core .. ") OR " ..
-      image_rest)
-  if links == nil then
-    return nil, links_trouble
-  end
   -- Each seed file by its code text ([`internal.build.code_text`]), not its bytes: an edit to a comment of one moves no
   -- fingerprint, so it does not boot the tool.
   local lines: mut {string} = {}
@@ -518,13 +504,12 @@ function identity.record_fingerprint(db: Database, root: string): identity.Finge
   local seeded = table.concat(lines, "\n")
   if seeded ~= "" then seeded = "\n" .. seeded end
   image = Hash.hex_sha256(image .. seeded)
-  links = Hash.hex_sha256(links .. seeded)
   local built_from, built_trouble = tree.built_from(root)
   if built_from == nil then
     return nil, built_trouble
   end
   local fingerprints: {MetaRow} = { { key = "boot_hash", value = boot }, { key = "image_hash", value = image },
-    { key = links_image, value = links }, { key = "built_from", value = built_from } }
+    { key = "built_from", value = built_from } }
   for _, pair in ipairs(fingerprints) do
     local ok, why = db:run(
       "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
@@ -699,8 +684,7 @@ end
 
 --- The identities of code. The writer's holds the image, whose
 --- SQLite writes the bytes; the stamping code's ([`internal.build.stamps`] and all it requires) holds it as the writer's
---- does; the links' ([`internal.build.link_index`] and all it requires) holds the image less the core C no link runs
---- (`links_image`), so a C-only edit outside `projection_core` resolves no link again. An edit to a module outside the
+--- does. An edit to a module outside the
 --- writer's -- internal.build.todo_scan, the analyzer -- writes the same projection from the same rows, so it moves no
 --- signature.
 local recorded <const>: {Recorded} = {
@@ -712,12 +696,9 @@ local recorded <const>: {Recorded} = {
   { key = "stamper", modules = function(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
     return reach({ "internal.build.stamps" }, requires)
   end, extra = image },
-  { key = "linker", modules = function(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
-    return reach({ "internal.build.link_index" }, requires)
-  end, extra = "coalesce((SELECT value FROM meta WHERE key = '" .. links_image .. "'), '')" },
 }
 
---- The modules the identity `key` of [`Identities`] holds (writer, stamper or linker), sorted, as `requires`
+--- The modules the identity `key` of [`Identities`] holds (writer or stamper), sorted, as `requires`
 --- returns what a module of the tree requires; nil and why where the walk fails. Raises for another key.
 function identity.modules(key: string, requires: CodeWalk.Requires): ({string}) | (nil, Failure)
   for _, each in ipairs(recorded) do
@@ -823,7 +804,6 @@ function identity.record_identities(db: Database): identity.Identities?, string
     runtime_basis = basis,
     writer = found["writer"]!,
     stamper = found["stamper"]!,
-    linker = found["linker"]!,
   }, ""
 end
 

@@ -18,19 +18,42 @@ await run(`echo place 40 50 500 300 > /dev/windows/${one}/ctl`);const {x,y,width
 // `run` asks for the terminal in front, which puts it there, so this line is waited for by its words.
 await p.locator('.live input').first().focus();await t.type(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl; echo fronted`);await p.waitForFunction(()=>/^fronted$/m.test(document.querySelector('.term').innerText));
 assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\nfronted$`,'m'));await t.idle();
-for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/whole pixels/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${one}/body`,/only read here/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
+for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/whole pixels/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${main}/body`,/a terminal is only read here/],[`echo save > /dev/windows/${main}/ctl`,/only an editor is saved/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
 await run(`echo 'local Fs, Proc, Child = require("cosmic.fs"), require("cosmic.proc"), require("cosmic.child") local word = ... if word == "in" then local f = Fs.open_write("/dev/windows/${two}/ctl")! f:write("place 60 70 400 300")! f:close()! print(Fs.read("/dev/windows/${two}/body")!) else local argv, env, fds = Proc.relaunch_command({ "in" }) local ran = Child.run(argv!, { env = env, fds = fds, timeout_ns = 9000000000 })! print(ran.code) end' > child.tl`);
 const childs=await run('cosmic run child.tl');assert.match(childs,/^hello from two[^]*\n0$/,childs);assert.equal((await row(two)).x,60);
+// The text of an editor is another, in parts as they are written, kept by `save`, and Undo brings the old one back.
+const area=p.locator('textarea[data-path="two.txt"]');
+await run(`(echo 'né w'; echo more) > /dev/windows/${two}/body`);assert.equal(await area.inputValue(),'né w\nmore\n');assert.equal(await run('cat two.txt'),'hello from two.txt');
+assert(await p.evaluate(()=>document.activeElement.closest('.term')),'the caret stays in the terminal');
+assert.equal(await run(`tr a-z A-Z < /dev/windows/${two}/body > /dev/windows/${two}/body; echo save > /dev/windows/${two}/ctl; cat two.txt`),'Né W\nMORE');
+await run(`: > /dev/windows/${two}/body`);assert.equal(await area.inputValue(),'');
+await area.focus();for(let i=0;i<9&&await area.inputValue()!=='hello from two.txt\n';i++)await p.keyboard.press('ControlOrMeta+z');assert.equal(await area.inputValue(),'hello from two.txt\n');
+await run(`echo save > /dev/windows/${two}/ctl`);
+// A drawing is drawn once all of it is there.
+const drawn=await p.evaluate(async()=>{const agent=tab.kernel.hand();try{return (await agent.act('draw',{title:'Sums',html:'<p>one</p>'})).window;}finally{agent.end();}});
+await run(`(echo '<h1>Sums</h1>'; echo '<p>two</p>') > /dev/windows/${drawn}/body; cat /dev/windows/${drawn}/body`).then(said=>assert.match(said,/# Sums\s+two/));await run(`echo close > /dev/windows/${drawn}/ctl`);
 // Both ways at once is refused, and leaves the shell be; a page is read as its text.
 assert.match(await run(`cat <> /dev/windows/${two}/ctl || echo failed`),/not both[^]*failed$/);
 await run(`echo '<h1>Orders</h1><p>17 are <b>open</b></p>' > page.html`);await run('open page.html');const page=(await ids()).at(-1);assert.match(await run(`cat /dev/windows/${page}/body`),/# Orders\s+17 are \*\*open\*\*/);await run(`echo close > /dev/windows/${page}/ctl`);
 // A text of the person's that is not saved holds its window open.
 await p.locator('textarea[data-path="one.txt"]').fill('new words');assert.equal(await run(`cat /dev/windows/${one}/body`),'new words');assert.match(await run(`echo close > /dev/windows/${one}/ctl`),/not saved/);
 assert.equal(await run(`echo close > /dev/windows/${two}/ctl && echo closed`),'closed');assert.deepEqual(await ids(),[main,one]);assert.deepEqual(await lists(),[main,one]);
+// What happens comes as lines, while the shell goes on: the rest of a pipe works, and Ctrl-C ends it.
+await t.type(`cat /dev/events | grep opened | tr a-z A-Z`);await p.waitForTimeout(300);await p.evaluate(()=>tab.edit('three.txt'));await p.waitForFunction(()=>/"WHAT":"OPENED".*THREE.TXT/.test(document.querySelector('.term').innerText));
+await p.locator('.live input').first().focus();await p.keyboard.press('Control+c');await t.idle(5000);assert.equal(await run('echo free'),'free');assert.match(await run('echo x > /dev/events || echo failed'),/failed$/);
 // An agent reads the person's terminal by it, with no key in what it reads.
 await run('echo sk-or-v1-0123456789abcdef0123456789abcdef');
 const said=await p.evaluate(async line=>{const agent=tab.kernel.hand();try{return await agent.act('shell',{line});}finally{agent.end();}},`cat /dev/windows/${main}/body`);
+const heard=await p.evaluate(async()=>{const agent=tab.kernel.hand();agent.typed=false;try{await tab.kernel.write('news.txt',new TextEncoder().encode('x'));return await agent.act('shell',{line:'grep -m1 news.txt /dev/events'});}finally{agent.end();}});assert.match(heard.output,/"what":"file","path":"news.txt"/);
 assert.equal(said.status,0);assert.match(said.output,/hello from one/);assert(!/0123456789abcdef/.test(said.output),said.output);
+// What an agent saves leaves the old text, and what it reads of the events is still there for `wait`.
+const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const {window}=await agent.act('open',{what:'two.txt'});await tab.edit('two.txt');const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;
+  document.activeElement.blur();await line(`echo agents > /dev/windows/${id}/body; echo save > /dev/windows/${id}/ctl`);const free=document.activeElement===document.body;
+  const reads=line('grep -m1 nothing-like-it /dev/events > /dev/null');await new Promise(done=>setTimeout(done,500));tab.desk.events.tell('file',{path:'nothing-like-it'});await reads;
+  return {free,old:(await line('cat .old/two.txt')).output,now:(await line('cat two.txt')).output,ended:(await agent.act('wait',{what:['ended'],seconds:1})).events.length>0};}finally{agent.end();}});
+// What the person typed in it is theirs, so an agent that writes the file next leaves it in .old/.
+await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
+assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&kept.ended,JSON.stringify(kept));
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

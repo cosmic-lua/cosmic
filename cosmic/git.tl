@@ -27,7 +27,6 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Merge = require("cosmic.merge")
-local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -357,20 +356,6 @@ local record Git
     kept?: integer
   end
 
-  --- What git's config names on the file system ([`Git.config_paths`]).
-  record ConfigPaths
-    --- Each config file asked for and each that one of them includes,
-    --- whether it is there or not.
-    files: {string}
-    --- Each value of `core.hooksPath`, `~/` read as HOME: git takes a
-    --- relative one from the top of the worktree, or in a bare repository
-    --- from its own directory.
-    hooks: {string}
-    --- Each value of `core.worktree`: git takes a relative one from the
-    --- repository's own directory.
-    worktrees: {string}
-  end
-
   --- What [`Repo.fetch`] brought.
   record Fetched
     --- Each ref asked for, by its full name on the remote (`HEAD` as the
@@ -407,6 +392,9 @@ local record Git
     has: function(Repo, oid: string): boolean
     --- The commit `oid` names, parsed.
     commit_info: function(Repo, oid: string): (Commit) | (nil, Failure)
+    --- Whether the history ends at the commit `oid`, as a shallow clone records it: its parents are not followed, and what
+    --- [`pack`] makes of it holds all of its tree.
+    cut: function(Repo, oid: string): boolean
     --- The entries of the tree `oid` names, in the tree's order.
     tree: function(Repo, oid: string): ({TreeEntry}) | (nil, Failure)
     --- The oid a revision names: `HEAD`, a branch or tag (`main`,
@@ -505,14 +493,6 @@ local record Git
     --- no error names. It does not delete refs, push tags, follow
     --- redirects, or push to a shallow remote.
     push: function(Repo, url: string, updates: {Update}, opts: PushOptions): (true) | (nil, Failure)
-    --- The refs of the repository at `url` as a push sees them (its first
-    --- request, which `push` makes too): full ref name to oid, so a caller
-    --- learns before pushing whether a branch exists and where. Refused as
-    --- `push` refuses a URL with credentials, a status of 401, 403 or 404
-    --- ("refused the credentials, or there is no such repository (status
-    --- N)"), a redirect, and a server that is no smart-HTTP receive-pack.
-    --- `opts.script` and `opts.sent` serve this one request.
-    remote_refs: function(Repo, url: string, opts: PushOptions): ({string:string}) | (nil, Failure)
     --- Reads refs of the repository at `url` and the objects they reach
     --- that the store lacks, as `git fetch` does over smart HTTP (protocol
     --- version 0, no side band): each of `refs` is a full ref name,
@@ -942,16 +922,6 @@ local record ConfigSource
   branch?: string
   depth: integer
   included: IncludeCount
-  --- For [`Git.config_paths`]: each file an include names, in the order
-  --- met. Where set, every include is read whatever its condition, each
-  --- file once.
-  named?: IncludeNames
-end
-
---- The files includes named, as [`ConfigSource`] `named` keeps them.
-local record IncludeNames
-  files: mut {string}
-  seen: mut {string: integer}
 end
 
 --- How many files the includes of one open have read.
@@ -1044,34 +1014,22 @@ local function include_holds(cond: string, from: ConfigSource): boolean
   return false
 end
 
---- A path a config value names, for [`Git.config_paths`]: git 2.52's
---- `:(optional)` dropped, `~/` read as HOME, and `~name/` as the home the
---- account service gives `name`, this process's user too. One that still
---- starts with `~` names an account with no home that could be looked up.
-local function config_path(value: string): string
-  -- git's value ends at a NUL.
-  local path = value:gsub("%z.*$", ""):gsub("^:%(optional%)", "")
-  local name, rest = path:match("^~([^/]+)(.*)$")
-  if name ~= nil and rest ~= nil then
-    local user, _ = Proc.user(name)
-    local home = if user ~= nil then user.home else nil end
-    if home ~= nil then return home .. rest end
-  end
-  return expand_home(path)
-end
-
---- The most bytes of a config file [`Git.config_paths`] reads.
+--- The most bytes of a file read as a repository is opened, a config or one that names a directory.
 local MOST_CONFIG <const> = 1024 * 1024
 
---- The text of the config file `path`, false where no regular file that can
---- be read is there; refused past [`MOST_CONFIG`].
-local function config_text(path: string): (string | false) | (nil, Failure)
-  local st, _ = sys.stat(path)
-  -- A FIFO or a device a repository's config names would hold the read.
-  if st == nil or st.kind ~= "file" then return false end
-  local text, _ = Fs.read(path, MOST_CONFIG + 1)
-  if text == nil then return false end
-  if #text > MOST_CONFIG then return refuse("config is larger than 1 MiB", path) end
+--- The text of the file at `path`, read as a repository is opened: nil and why where no regular file is there, or where
+--- it is larger than [`MOST_CONFIG`]. A FIFO or a device, which another's repository may hold or name, is not waited for.
+local function opening_text(path: string): (string) | (nil, Failure)
+  local fd, _, errno = sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK)
+  if fd == nil then return nil, Failure.system(errno, path) end
+  local file <close> = Fs.from_fd(fd)
+  local st, _, st_errno = sys.fstat(fd)
+  if st == nil then return nil, Failure.system(st_errno, path) end
+  if st.kind ~= "file" then return refuse("not a regular file", path) end
+  local text, trouble = file:read(MOST_CONFIG + 1)
+  if text == nil then return nil, trouble end
+  if text == false then return "" end
+  if #text > MOST_CONFIG then return refuse("larger than 1 MiB", path) end
   return text
 end
 
@@ -1112,7 +1070,7 @@ end
 
 --- Reads the config text `text` into `into`, with the files it
 --- includes read in place. Refuses an include deeper than git allows and
---- a line git refuses; where `from.named` is set, passes over both.
+--- a line git refuses.
 local function parse_config(text: string, into: Config, from: ConfigSource): (true) | (nil, Failure)
   local section = ""
   for number, raw_line in ipairs(config_lines(text)) do
@@ -1120,13 +1078,13 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
     local line = raw_line:gsub("^%s+", "")
     while line:sub(1, 1) == "[" do
       local header = config_header(line)
-      if header == nil and from.named == nil then return nil, bad end
-      section, line = if header ~= nil then header.section else "" end, if header ~= nil then header.rest else "" end
+      if header == nil then return nil, bad end
+      section, line = header.section, header.rest
     end
     if line ~= "" and line:sub(1, 1) ~= "#" and line:sub(1, 1) ~= ";" then
       local key, rest = line:match("^(%a[%w%-]*)%s*(.*)$")
       if section == "" or key == nil or rest == nil or not (rest == "" or rest:find("^[=#;]") ~= nil) then
-        if from.named == nil then return nil, bad end
+        return nil, bad
       else
         local value = "true"
         if rest:sub(1, 1) == "=" then value = config_value((rest:sub(2):gsub("^%s+", ""))) end
@@ -1138,39 +1096,21 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
           list[#list + 1] = value
         end
         local cond = section:match("^includeif%.(.*)$")
-        local named = from.named
-        if key:lower() == "path" and (section == "include" or
-            (cond ~= nil and (named ~= nil or include_holds(cond, from)))) then
-          -- Where every include is followed, whether its condition holds or not, git may never get this deep; if it
-          -- does, it refuses the config and runs nothing.
-          if from.depth >= MAX_INCLUDE_DEPTH and named == nil then
+        if key:lower() == "path" and (section == "include" or (cond ~= nil and include_holds(cond, from))) then
+          if from.depth >= MAX_INCLUDE_DEPTH then
             return refuse("config includes nest deeper than git allows", from.file)
           end
-          local target = if named ~= nil then config_path(value) else expand_home(value) end
-          if named ~= nil and target:sub(1, 1) == "~" then
-            return refuse("an include under the home of an account that was not found: " .. target, from.file)
-          end
+          local target = expand_home(value)
           if target:sub(1, 1) ~= "/" then target = Fs.dirname(from.file) .. "/" .. target end
           from.included.files = from.included.files + 1
           if from.included.files > MAX_INCLUDED_FILES then
             return refuse("config includes read more than " .. tostring(MAX_INCLUDED_FILES) .. " in all", from.file)
           end
-          local included: string? = nil
-          if named == nil then
-            local read, _ = Fs.read(target)
-            included = read
-          elseif from.depth < MAX_INCLUDE_DEPTH and from.depth + 1 < (named.seen[target] or (MAX_INCLUDE_DEPTH + 1)) then
-            -- Read again where it is met less deep, since more of what it includes is then in reach.
-            if named.seen[target] == nil then named.files[#named.files + 1] = target end
-            named.seen[target] = from.depth + 1
-            local read, trouble = config_text(target)
-            if read == nil then return nil, trouble end
-            if read ~= false then included = read end
-          end
+          local included, _ = opening_text(target)
           if included ~= nil then
             local ok, trouble = parse_config(included, into, {
               file = target, gitdir = from.gitdir, branch = from.branch, depth = from.depth + 1,
-              included = from.included, named = named })
+              included = from.included })
             if not ok then return nil, trouble end
           end
         end
@@ -2139,57 +2079,81 @@ end
 local FILE_MODE <const> = 0x1b6
 local DIR_MODE <const> = 0x1ff
 
---- Takes `path`'s lock as git does: creates `path.lock`, which no
---- other writer may then create, and writes `data` to it. The lock is
---- committed with [`commit_lock`] or dropped with [`drop_lock`].
-local function take_lock(path: string, data: string): (string) | (nil, Failure)
-  local lock = path .. ".lock"
-  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
+--- A lock on a file as git takes one: `<path>.lock`, which no other writer may then create, and which becomes the file
+--- once it is committed. Held in a `<close>` local, it is dropped however the block ends.
+local class Lock
+  --- The file it locks.
+  path: string
+  --- The lock's own file, there while `held`.
+  file: string
+  mut held: boolean
+
+  --- Writes `data` in place of what the lock holds.
+  function write(self, data: string): (true) | (nil, Failure)
+    return Fs.write(self.file, data, FILE_MODE)
+  end
+
+  --- Puts what the lock holds in the place of the file it locks, on storage: a loss of power leaves the old file or the
+  --- new, never an empty one, which for a ref or the index is a repository that does not open. The new one is there to
+  --- stay unless `may_go`. Where that alone fails, the new file is in place all the same.
+  function commit(self, may_go?: boolean): (true) | (nil, Failure)
+    local opened, trouble = Fs.open_read(self.file)
+    if opened == nil then
+      self:drop()
+      return nil, trouble
+    end
+    local synced, strouble = opened:sync()
+    local _, _ = opened:close()
+    if not synced then
+      self:drop()
+      return nil, Failure.within(strouble, self.file)
+    end
+    local moved, mtrouble = Fs.rename(self.file, self.path)
+    if not moved then
+      self:drop()
+      return nil, mtrouble
+    end
+    self.held = false
+    if may_go == true then return true end
+    return Fs.sync_dir(Fs.dirname(self.path))
+  end
+
+  --- Leaves the file it locks as it is.
+  function drop(self)
+    if not self.held then return end
+    self.held = false
+    local _, _ = Fs.remove(self.file)
+  end
+
+  function __close(self)
+    self:drop()
+  end
+end
+
+--- Takes the lock on `path`, holding `data`.
+local function take_lock(path: string, data: string): (Lock) | (nil, Failure)
+  local file = path .. ".lock"
+  local fd, _, errno = sys.open(file, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
   if fd == nil then
     if errno == sys.EEXIST then
-      return refuse("another git process holds the lock; remove it if none runs", lock)
+      return refuse("another git process holds the lock; remove it if none runs", file)
     end
-    return nil, Failure.system(errno, lock)
+    return nil, Failure.system(errno, file)
   end
-  local file = Fs.from_fd(fd)
-  local ok, trouble = file:write(data)
-  local closed, ctrouble = file:close()
+  local lock: Lock = { path = path, file = file, held = true }
+  local out = Fs.from_fd(fd)
+  local ok, trouble = out:write(data)
+  local closed, ctrouble = out:close()
   if ok and closed then return lock end
-  local _, _ = Fs.remove(lock)
+  lock:drop()
   return nil, if not ok then trouble else ctrouble! end
 end
 
---- Puts what `lock` holds in the place of the file it locks, on storage: a loss of power leaves the old file or the
---- new, never an empty one, which for a ref or the index is a repository that does not open. The new one is there to
---- stay unless `may_go`. Where that alone fails, the new file is in place all the same.
-local function commit_lock(lock: string, may_go?: boolean): (true) | (nil, Failure)
-  local path = lock:sub(1, -6)
-  local function moved(): (true) | (nil, Failure)
-    local file, trouble = Fs.open_read(lock)
-    if file == nil then return nil, trouble end
-    local synced, strouble = file:sync()
-    local _, _ = file:close()
-    if not synced then return nil, Failure.within(strouble, lock) end
-    return Fs.rename(lock, path)
-  end
-  local ok, trouble = moved()
-  if not ok then
-    local _, _ = Fs.remove(lock)
-    return nil, trouble
-  end
-  if may_go == true then return true end
-  return Fs.sync_dir(Fs.dirname(path))
-end
-
-local function drop_lock(lock: string)
-  local _, _ = Fs.remove(lock)
-end
-
 --- Writes the index of `entries` to its held lock `lock`; see [`index_bytes`].
-local function write_index(lock: string, entries: {Entry}, smudged: {string:boolean}, version: integer,
+local function write_index(lock: Lock, entries: {Entry}, smudged: {string:boolean}, version: integer,
                            extensions: string): (true) | (nil, Failure)
-  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
-  if fd == nil then return nil, Failure.system(errno, lock) end
+  local fd, _, errno = sys.open(lock.file, sys.O_WRONLY | sys.O_TRUNC)
+  if fd == nil then return nil, Failure.system(errno, lock.file) end
   local file = Fs.from_fd(fd)
   local ok, trouble = file:write(index_bytes(entries, smudged, version, extensions))
   local closed, ctrouble = file:close()
@@ -2208,6 +2172,15 @@ end
 --- that name, one [`valid_ref`] takes, which holds no control character.
 local function upstream(name: string): string
   return "[branch " .. config_quoted(name)! .. "]\n\tremote = origin\n\tmerge = " .. config_quoted("refs/heads/" .. name)! .. "\n"
+end
+
+--- The full name of the branch `name`, refused where it cannot be one.
+local function branch_ref(name: string): (string) | (nil, Failure)
+  local ref = "refs/heads/" .. name
+  if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
+    return refuse("not a branch name: " .. name)
+  end
+  return ref
 end
 
 --- Removes the directory `path` and those in it, which hold no file: one that does is refused.
@@ -2234,33 +2207,25 @@ local function change_config(path: string, change: function(text: string): strin
   local link, _ = sys.lstat(path)
   if real == nil and link ~= nil then return refuse("a link to a file that is not there", path) end
   local file = real or path
-  local lock, ltrouble = take_lock(file, "")
-  if lock == nil then return nil, ltrouble end
+  local taken, ltrouble = take_lock(file, "")
+  if taken == nil then return nil, ltrouble end
+  local lock <close> = taken
   local text, trouble = Fs.read(file)
   if text == nil then
-    if trouble.errno ~= sys.ENOENT then
-      drop_lock(lock)
-      return nil, trouble
-    end
+    if trouble.errno ~= sys.ENOENT then return nil, trouble end
     text = ""
   end
   if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
   local old, _ = sys.stat(file)
   local mode = if old ~= nil then old.mode & 0x1FF else nil end
-  local wrote, wtrouble = Fs.write(lock, change(text), mode or FILE_MODE)
-  if not wrote then
-    drop_lock(lock)
-    return nil, wtrouble
-  end
-  local new, _ = sys.lstat(lock)
+  local wrote, wtrouble = Fs.write(lock.file, change(text), mode or FILE_MODE)
+  if not wrote then return nil, wtrouble end
+  local new, _ = sys.lstat(lock.file)
   if mode ~= nil and new ~= nil and (new.mode & 0x1FF) ~= mode then
-    local set, _, errno = sys.chmod(lock, mode)
-    if not set then
-      drop_lock(lock)
-      return nil, Failure.system(errno, lock)
-    end
+    local set, _, errno = sys.chmod(lock.file, mode)
+    if not set then return nil, Failure.system(errno, lock.file) end
   end
-  return commit_lock(lock)
+  return lock:commit()
 end
 
 ------------------------------------------------------------------
@@ -3250,6 +3215,131 @@ local function walked_before(a: Queued, b: Queued): boolean
   return a.turn < b.turn
 end
 
+--- A push whose updates the remote takes: what it is told, and the commits it is to be sent.
+local record Settled
+  remote: Remote
+  --- One line for each ref that moves: `<old> <new> <ref>`.
+  commands: {string}
+  --- The updates of `commands`, with the oid each ref has now.
+  moved: {Git.Update}
+  --- The commits of `commands`.
+  tips: {string}
+  --- What the remote holds: the object of each of its refs, and of its alternates.
+  there: {string}
+end
+
+--- Asks the repository at `url` for its refs, and holds each of `updates`, its `new` an oid, to them.
+local function settle_push(url: string, updates: {Git.Update}, opts: Git.PushOptions): (Settled) | (nil, Failure)
+  local r, why_not = remote_of(url, opts, "push to that URL")
+  if r == nil then return nil, why_not end
+  local ad, atrouble = remote_advertisement(r, "git-receive-pack")
+  if ad == nil then return nil, atrouble end
+  if ad.caps["report-status"] == nil then
+    return refuse(url .. " does not offer report-status")
+  end
+  if #updates > 1 and ad.caps["atomic"] == nil then
+    return refuse(url .. " does not offer atomic, so it could set some refs and not others; push one at a time")
+  end
+  local commands: mut {string} = {}
+  local moved: mut {Git.Update} = {}
+  local tips: mut {string} = {}
+  local named: mut {string:boolean} = {}
+  for _, u in ipairs(updates) do
+    if u.ref:find("^refs/") == nil or not valid_ref(u.ref) then
+      return refuse("not a full ref name: " .. u.ref)
+    end
+    if named[u.ref] ~= nil then return refuse(u.ref .. " is in the updates twice") end
+    named[u.ref] = true
+    local there = ad.refs[u.ref]
+    if there ~= u.old and there ~= u.new then
+      if there == nil then
+        return refuse(u.ref .. " is not on " .. url .. ", and the update expects " .. u.old!)
+      elseif u.old == nil then
+        return refuse(u.ref .. " is on " .. url .. " already, at " .. there)
+      end
+      return refuse(u.ref .. " is at " .. there .. " on " .. url .. ", not " .. u.old)
+    end
+    if there ~= u.new then
+      commands[#commands + 1] = (there or ZERO_OID) .. " " .. u.new .. " " .. u.ref
+      moved[#moved + 1] = { ref = u.ref, new = u.new, old = there }
+      tips[#tips + 1] = u.new
+    end
+  end
+  local held: mut {string} = {}
+  for _, oid in pairs(ad.refs) do
+    held[#held + 1] = oid
+  end
+  table.move(ad.haves, 1, #ad.haves, #held + 1, held)
+  return { remote = r, commands = commands, moved = moved, tips = tips, there = held }
+end
+
+--- Sends the push `settled` of the repository at `url` with its pack, in the parts `data`.
+local function send_push(url: string, settled: Settled, data: {string}): (true) | (nil, Failure)
+  local commands = settled.commands
+  local caps = "report-status agent=git/cosmic"
+  if #commands > 1 then
+    caps = "report-status atomic agent=git/cosmic"
+  end
+  local request: mut {string} = { pkt(commands[1]! .. "\0" .. caps) }
+  for i = 2, #commands do
+    request[#request + 1] = pkt(commands[i]!)
+  end
+  request[#request + 1] = "0000"
+  table.move(data, 1, #data, #request + 1, request)
+  local sent, strouble = remote_exchange(settled.remote, "/git-receive-pack", MAX_REPLY, table.concat(request),
+    "application/x-git-receive-pack-request", "application/x-git-receive-pack-result")
+  if sent == nil then return nil, strouble end
+  if sent.status ~= 200 then
+    return refuse(url .. " answered the push with status " .. tostring(sent.status))
+  end
+  local report, rtrouble = pkt_lines(sent.body, url .. "'s report")
+  if report == nil then return nil, rtrouble end
+  if report[1] ~= "unpack ok" then
+    return refuse(url .. " could not unpack the push: " .. (report[1] or "no report"))
+  end
+  local done: mut {string:boolean} = {}
+  local refused: mut {string} = {}
+  for i = 2, #report do
+    local line = report[i]!
+    if line == "" then break end
+    local ok_ref = line:match("^ok (.+)$")
+    local ng_ref, why = line:match("^ng (%S+) ?(.*)$")
+    if ok_ref ~= nil then
+      done[ok_ref] = true
+    elseif ng_ref ~= nil then
+      refused[#refused + 1] = ng_ref .. " (" .. (if why ~= nil and why ~= "" then why else "no reason given" end) .. ")"
+    end
+  end
+  for _, command in ipairs(commands) do
+    local ref = command:sub(83)
+    if done[ref] == nil and #refused == 0 then refused[#refused + 1] = ref .. " (no report)" end
+  end
+  if #refused > 0 then return refuse(url .. " refused " .. table.concat(refused, ", ")) end
+  return true
+end
+
+--- Who did something as `role`, `"author"` or `"committer"`, from the environment or the config `c`.
+local function identity_of(c: Config, role: string): (Git.Person) | (nil, Failure)
+  local upper = role:upper()
+  local name = Env.get("GIT_" .. upper .. "_NAME") or config_get(c, "user.name")
+  local email = Env.get("GIT_" .. upper .. "_EMAIL") or config_get(c, "user.email")
+  if name == nil or email == nil or name == "" then
+    return refuse("no " .. role .. " identity: git config --global user.name \"Your Name\" says who commits, and user.email the same way")
+  end
+  local time = Clock.now_ns() // NS
+  local tz = local_offset(time)
+  local date = Env.get("GIT_" .. upper .. "_DATE")
+  if date ~= nil then
+    local secs, zone = date:match("^@?(%d+) ([%+%-]%d%d%d%d)$")
+    if secs == nil or zone == nil then
+      return refuse("GIT_" .. upper .. "_DATE must be \"<seconds> <+zone>\"")
+    end
+    time = math.tointeger(tonumber(secs)) or time
+    tz = zone
+  end
+  return { name = name, email = email, time = time, tz = tz }
+end
+
 --- Commits that wait to be walked, newest first.
 local class CommitQueue
   mut heap: mut {integer:Queued}
@@ -3841,6 +3931,10 @@ local class Repository is Git.Repo
     return oid
   end
 
+  function cut(self, oid: string): boolean
+    return self:shallow_set()[oid] ~= nil
+  end
+
   function shallow_set(self): {string:boolean}
     local set = self.shallow_cache
     if set ~= nil then return set end
@@ -4383,13 +4477,11 @@ local class Repository is Git.Repo
   --- holds the lock, the index is no longer `index`, or a write fails, nothing is written and status goes on.
   function refresh_index(self, index: Index, fresh: {Entry})
     local path = self:index_path()
-    local lock, _ = take_lock(path, "")
-    if lock == nil then return end
+    local taken, _ = take_lock(path, "")
+    if taken == nil then return end
+    local lock <close> = taken
     local current, _ = read_index(path, self.gitdir)
-    if current == nil or current.bytes ~= index.bytes then
-      drop_lock(lock)
-      return
-    end
+    if current == nil or current.bytes ~= index.bytes then return end
     local by_path: mut {string:Entry} = {}
     for _, e in ipairs(fresh) do
       by_path[e.path] = e
@@ -4406,9 +4498,7 @@ local class Repository is Git.Repo
     local kept = extension("TREE", index.cache_tree) .. extension("REUC", index.resolve_undo) ..
       extension("UNTR", index.untracked_cache)
     if (write_index(lock, entries, smudged, index.version, kept)) then
-      local _, _ = commit_lock(lock, true)
-    else
-      drop_lock(lock)
+      local _, _ = lock:commit(true)
     end
   end
 
@@ -4666,22 +4756,16 @@ local class Repository is Git.Repo
   function add(self, paths: {string}, opts?: Git.AddOptions): (true) | (nil, Failure)
     local limit = if opts ~= nil then opts.timeout_ns else nil end
     local deadline = Clock.deadline(limit)
-    local lock, ltrouble = take_lock(self:index_path(), "")
-    if lock == nil then return nil, ltrouble end
-    -- Dropped where the work raises too, as it does with no memory left: a lock left there refuses each later `add`.
-    local held: string? = lock
-    local _ <close> = Defer.new(function()
-      local left = held
-      if left ~= nil then drop_lock(left) end
-    end)
+    local taken, ltrouble = take_lock(self:index_path(), "")
+    if taken == nil then return nil, ltrouble end
+    local lock <close> = taken
     local ok, trouble = self:add_held(lock, paths, nil, deadline)
     if not ok then return nil, trouble end
     -- The last file's own work can pass the limit.
     if deadline ~= nil and Clock.monotonic_ns() >= deadline then
       return nil, Failure.timeout("git: timed out", nil)
     end
-    held = nil
-    return commit_lock(lock)
+    return lock:commit()
   end
 
   --- What `add` does with the index's lock held: the new index is
@@ -4689,7 +4773,7 @@ local class Repository is Git.Repo
   --- for a checkout, holds the new entry of each of `paths` whose file it
   --- wrote and nothing touched since: none is read again. It ends with
   --- nothing written once `deadline` passes.
-  function add_held(self, lock: string, paths: {string}, written?: {string:Entry},
+  function add_held(self, lock: Lock, paths: {string}, written?: {string:Entry},
                     deadline?: integer): (true) | (nil, Failure)
     local index_file = self:index_path()
     local index, itrouble = read_index(index_file, self.gitdir)
@@ -4887,24 +4971,7 @@ local class Repository is Git.Repo
 
   --- Who did something, from the environment or the config.
   function identity(self, role: string): (Git.Person) | (nil, Failure)
-    local upper = role:upper()
-    local name = Env.get("GIT_" .. upper .. "_NAME") or config_get(self.config, "user.name")
-    local email = Env.get("GIT_" .. upper .. "_EMAIL") or config_get(self.config, "user.email")
-    if name == nil or email == nil or name == "" then
-      return refuse("no " .. role .. " identity: git config --global user.name \"Your Name\" says who commits, and user.email the same way")
-    end
-    local time = Clock.now_ns() // NS
-    local tz = local_offset(time)
-    local date = Env.get("GIT_" .. upper .. "_DATE")
-    if date ~= nil then
-      local secs, zone = date:match("^@?(%d+) ([%+%-]%d%d%d%d)$")
-      if secs == nil or zone == nil then
-        return refuse("GIT_" .. upper .. "_DATE must be \"<seconds> <+zone>\"")
-      end
-      time = math.tointeger(tonumber(secs)) or time
-      tz = zone
-    end
-    return { name = name, email = email, time = time, tz = tz }
+    return identity_of(self.config, role)
   end
 
   --- Moves `ref` from `old` (an oid, or nil for one that must not
@@ -4921,7 +4988,7 @@ local class Repository is Git.Repo
   --- Takes `ref`'s lock, holding `new`, once it is at `old` (nil: not
   --- there): the first half of [`update_ref`], for a caller that must
   --- know the ref will move before it changes anything else.
-  function lock_ref(self, ref: string, old: string?, new: string): (string) | (nil, Failure)
+  function lock_ref(self, ref: string, old: string?, new: string): (Lock) | (nil, Failure)
     if not valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
     local made, mtrouble = Fs.mkdirs(Fs.dirname(path), DIR_MODE)
@@ -4930,11 +4997,11 @@ local class Repository is Git.Repo
     if lock == nil then return nil, ltrouble end
     local current, ctrouble = self:ref_value(ref)
     if current == nil then
-      drop_lock(lock)
+      lock:drop()
       return nil, ctrouble
     end
     if (if current == false then nil else current end) ~= old then
-      drop_lock(lock)
+      lock:drop()
       return refuse(ref .. " moved while committing; nothing was changed")
     end
     return lock
@@ -4942,8 +5009,9 @@ local class Repository is Git.Repo
 
   --- Logs the move [`lock_ref`] locked and commits it: the lock is gone
   --- either way.
-  function finish_ref(self, lock: string, ref: string, old: string?, new: string, reason: string,
+  function finish_ref(self, taken: Lock, ref: string, old: string?, new: string, reason: string,
                       who: Git.Person, head_log?: boolean): (true) | (nil, Failure)
+    local lock <close> = taken
     -- The reflog is written under the lock, before the ref moves, as git
     -- does: a failure leaves the ref where it was.
     local line = (old or ZERO_OID) .. " " .. new .. " " .. format_person(who) .. "\t" ..
@@ -4956,59 +5024,65 @@ local class Repository is Git.Repo
       local present, _ = sys.lstat(log_path)
       if log_all or present ~= nil then
         local dir_ok, dtrouble = Fs.mkdirs(Fs.dirname(log_path), DIR_MODE)
-        if not dir_ok then
-          drop_lock(lock)
-          return nil, dtrouble
-        end
+        if not dir_ok then return nil, dtrouble end
         local logged, atrouble = Fs.append(log_path, line, FILE_MODE)
-        if not logged then
-          drop_lock(lock)
-          return nil, atrouble
-        end
+        if not logged then return nil, atrouble end
       end
     end
-    return commit_lock(lock)
+    return lock:commit()
   end
 
   function branch(self, name: string, given?: Git.Person): (true) | (nil, Failure)
-    local ref = "refs/heads/" .. name
-    if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
-      return refuse("not a branch name: " .. name)
-    end
-    local from, ftrouble = self:head_ref()
-    if from == nil then return nil, ftrouble end
+    local ref, ntrouble = branch_ref(name)
+    if ref == nil then return nil, ntrouble end
     local oid, otrouble = self:head()
     if oid == nil then return nil, otrouble end
     if oid == false then return refuse("HEAD has no commit yet to make a branch at") end
     local present, ptrouble = self:ref_value(ref)
     if present == nil then return nil, ptrouble end
     if present ~= false then return refuse("the branch " .. name .. " exists") end
-    local room, rtrouble = self:room_for(ref)
-    if not room then return nil, rtrouble end
-    local who = self:actor(given)
-    local head_path = self:ref_path("HEAD")
-    local lock, ltrouble = take_lock(head_path, "ref: " .. ref .. "\n")
-    if lock == nil then return nil, ltrouble end
-    -- The branch is made last but for HEAD, so a failure leaves no
-    -- branch, at most a line of HEAD's reflog.
-    local was = if from ~= false then from:gsub("^refs/heads/", "") else oid end
+    return self:enter_branch(ref, oid, oid, "HEAD", self:actor(given), function(): (true) | (nil, Failure)
+      return true
+    end)
+  end
+
+  --- Moves HEAD, at the commit `head`, to the branch `ref`, at `target`, once `change` has made the files its own; the
+  --- branch is made there first where `made_from` names what it is made from. Both locks are held from before `change`,
+  --- so that a branch that cannot be made leaves the files. The branch is made before HEAD's reflog gets its line and
+  --- HEAD moves, as git does it: a failure there leaves the branch made and HEAD where it was.
+  function enter_branch(self, ref: string, head: string, target: string, made_from: string?, who: Git.Person,
+                        change: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
+    local from, ftrouble = self:head_ref()
+    if from == nil then return nil, ftrouble end
+    if made_from ~= nil then
+      local room, rtrouble = self:room_for(ref)
+      if not room then return nil, rtrouble end
+    end
+    local taken, ltrouble = take_lock(self:ref_path("HEAD"), "ref: " .. ref .. "\n")
+    if taken == nil then return nil, ltrouble end
+    local head_lock <close> = taken
+    local made: Lock? = nil
+    if made_from ~= nil then
+      local lock, rtrouble = self:lock_ref(ref, nil, target)
+      if lock == nil then return nil, rtrouble end
+      made = lock
+    end
+    local _ <close> = Defer.new(function()
+      if made ~= nil then made:drop() end
+    end)
+    local changed, ctrouble = change()
+    if not changed then return nil, ctrouble end
+    if made ~= nil and made_from ~= nil then
+      local set, strouble = self:finish_ref(made, ref, nil, target, "branch: Created from " .. made_from, who, false)
+      if not set then return nil, strouble end
+    end
+    local was = if from ~= false then from:gsub("^refs/heads/", "") else head end
     local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs", DIR_MODE)
-    if not logs then
-      drop_lock(lock)
-      return nil, log_trouble
-    end
-    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", oid .. " " .. oid .. " " .. format_person(who) ..
-        "\tcheckout: moving from " .. was .. " to " .. name .. "\n", FILE_MODE)
-    if not logged then
-      drop_lock(lock)
-      return nil, atrouble
-    end
-    local made, mtrouble = self:update_ref(ref, nil, oid, "branch: Created from HEAD", who, false)
-    if not made then
-      drop_lock(lock)
-      return nil, mtrouble
-    end
-    return commit_lock(lock)
+    if not logs then return nil, log_trouble end
+    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", head .. " " .. target .. " " .. format_person(who) ..
+        "\tcheckout: moving from " .. was .. " to " .. ref:gsub("^refs/heads/", "") .. "\n", FILE_MODE)
+    if not logged then return nil, atrouble end
+    return head_lock:commit()
   end
 
   --- Refused where a worktree other than this one is on the branch `ref`:
@@ -5066,10 +5140,8 @@ local class Repository is Git.Repo
   end
 
   function switch(self, name: string, given?: Git.Person): (true) | (nil, Failure)
-    local ref = "refs/heads/" .. name
-    if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
-      return refuse("not a branch name: " .. name)
-    end
+    local ref, ntrouble = branch_ref(name)
+    if ref == nil then return nil, ntrouble end
     local from, ftrouble = self:head_ref()
     if from == nil then return nil, ftrouble end
     if from == ref then return true end
@@ -5080,71 +5152,26 @@ local class Repository is Git.Repo
     local head, htrouble = self:head()
     if head == nil then return nil, htrouble end
     if head == false then return refuse("HEAD has no commit yet to switch from") end
-    local who = self:actor(given)
     local target, ttrouble = self:resolve_ref(ref)
     if target == nil then return nil, ttrouble end
-    local made = false
+    local made_from: string? = nil
     if target == false then
       local tracked, trtrouble = self:resolve_ref("refs/remotes/origin/" .. name)
       if tracked == nil then return nil, trtrouble end
       if tracked == false then
         return refuse("no branch " .. name .. ", here or fetched from origin")
       end
-      local room, rtrouble = self:room_for(ref)
-      if not room then return nil, rtrouble end
       target = tracked
-      made = true
+      made_from = "origin/" .. name
     end
     local old, otrouble = self:files(head)
     if old == nil then return nil, otrouble end
-    local new, ntrouble = self:files(target)
-    if new == nil then return nil, ntrouble end
-    local index_lock, itrouble = take_lock(self:index_path(), "")
-    if index_lock == nil then return nil, itrouble end
-    local index_held = true
-    local _ <close> = Defer.new(function()
-      if index_held then drop_lock(index_lock) end
-    end)
-    local head_lock, ltrouble = take_lock(self:ref_path("HEAD"), "ref: " .. ref .. "\n")
-    if head_lock == nil then return nil, ltrouble end
-    local head_held = true
-    local _ <close> = Defer.new(function()
-      if head_held then drop_lock(head_lock) end
-    end)
-    -- Held before a file changes: a branch that cannot be made leaves them all.
-    local made_lock: string? = nil
-    if made then
-      local lock, rtrouble = self:lock_ref(ref, nil, target)
-      if lock == nil then return nil, rtrouble end
-      made_lock = lock
-    end
-    local _ <close> = Defer.new(function()
-      local lock = made_lock
-      if lock ~= nil then drop_lock(lock) end
-    end)
-    local wrote, wtrouble = self:checkout_tree(old, new, "switch", index_lock)
-    if wrote == nil then return nil, wtrouble end
-    if wrote then
-      index_held = false
-      local committed, ctrouble = commit_lock(index_lock)
-      if not committed then return nil, ctrouble end
-    end
-    if made_lock ~= nil then
-      local lock = made_lock
-      made_lock = nil
-      local set, strouble = self:finish_ref(lock, ref, nil, target, "branch: Created from origin/" .. name, who, false)
-      if not set then return nil, strouble end
-    end
-    local was = if from ~= false then from:gsub("^refs/heads/", "") else head end
-    local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs", DIR_MODE)
-    if not logs then return nil, log_trouble end
-    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", head .. " " .. target .. " " ..
-        format_person(who) .. "\tcheckout: moving from " .. was .. " to " .. name .. "\n", FILE_MODE)
-    if not logged then return nil, atrouble end
-    head_held = false
-    local there, there_trouble = commit_lock(head_lock)
-    if not there then return nil, there_trouble end
-    if not made or config_first(self.config, "branch." .. name .. ".merge") ~= nil then
+    local new, fitrouble = self:files(target)
+    if new == nil then return nil, fitrouble end
+    local entered, entrouble = self:enter_branch(ref, head, target, made_from, self:actor(given),
+      function(): (true) | (nil, Failure) return self:change_files(old, new, "switch") end)
+    if not entered then return nil, entrouble end
+    if made_from == nil or config_first(self.config, "branch." .. name .. ".merge") ~= nil then
       return true
     end
     local up, uptrouble = change_config(self.commondir .. "/config", function(text: string): string
@@ -5160,12 +5187,10 @@ local class Repository is Git.Repo
   --- `git add` changes the index between the tree written and HEAD
   --- moved.
   function commit(self, opts: Git.CommitOptions): (string) | (nil, Failure)
-    local lock, ltrouble = take_lock(self:index_path(), "")
-    if lock == nil then return nil, ltrouble end
-    local _ <close> = Defer.new(function() drop_lock(lock) end)
-    local oid, trouble = self:commit_held(opts)
-    if oid == nil then return nil, trouble end
-    return oid
+    local taken, ltrouble = take_lock(self:index_path(), "")
+    if taken == nil then return nil, ltrouble end
+    local _ <close> = taken
+    return self:commit_held(opts)
   end
 
   --- Refused in the middle of what git ends with a commit of its own: of
@@ -5219,12 +5244,8 @@ local class Repository is Git.Repo
     end
     local message = opts.message
     if message:find("%z") ~= nil then return refuse("a commit message may not hold a NUL") end
-    if message:sub(-1) ~= "\n" then message = message .. "\n" end
-    local lines: mut {string} = { "tree " .. tree }
-    if parent_oid ~= nil then lines[#lines + 1] = "parent " .. parent_oid end
-    lines[#lines + 1] = "author " .. format_person(author)
-    lines[#lines + 1] = "committer " .. format_person(committer)
-    local oid, wtrouble = self:write_object("commit", table.concat(lines, "\n") .. "\n\n" .. message)
+    local oid, wtrouble = self:commit_object(tree, if parent_oid ~= nil then { parent_oid } else {} end, author, committer,
+      message)
     if oid == nil then return nil, wtrouble end
     local reason = (if parent_oid == nil then "commit (initial): " else "commit: " end) .. message
     local ok, utrouble = self:update_ref(target, parent_oid, oid, reason, committer)
@@ -5497,116 +5518,36 @@ local class Repository is Git.Repo
   end
 
   function push(self, url: string, updates: {Git.Update}, opts: Git.PushOptions): (true) | (nil, Failure)
-    local r, why_not = remote_of(url, opts, "push to that URL")
-    if r == nil then return nil, why_not end
-    local ad, atrouble = remote_advertisement(r, "git-receive-pack")
-    if ad == nil then return nil, atrouble end
-    if ad.caps["report-status"] == nil then
-      return refuse(url .. " does not offer report-status")
-    end
-    if #updates > 1 and ad.caps["atomic"] == nil then
-      return refuse(url .. " does not offer atomic, so it could set some refs and not others; push one at a time")
-    end
-    local commands: mut {string} = {}
-    local tips: mut {string} = {}
-    local named: mut {string:boolean} = {}
+    local named: mut {Git.Update} = {}
     for _, u in ipairs(updates) do
-      if u.ref:find("^refs/") == nil or not valid_ref(u.ref) then
-        return refuse("not a full ref name: " .. u.ref)
-      end
-      if named[u.ref] ~= nil then return refuse(u.ref .. " is in the updates twice") end
-      named[u.ref] = true
       local new, ntrouble = self:rev(u.new)
       if new == nil then return nil, ntrouble end
       local peeled, ptrouble = self:peel(new)
       if peeled == nil then return nil, ptrouble end
       if peeled ~= new then return refuse("push sends commits, and " .. u.new .. " is a tag") end
-      local there = ad.refs[u.ref]
-      if there ~= u.old and there ~= new then
-        if there == nil then
-          return refuse(u.ref .. " is not on " .. url .. ", and the update expects " .. u.old!)
-        elseif u.old == nil then
-          return refuse(u.ref .. " is on " .. url .. " already, at " .. there)
-        end
-        return refuse(u.ref .. " is at " .. there .. " on " .. url .. ", not " .. u.old)
-      end
-      if there ~= new then
-        commands[#commands + 1] = (there or ZERO_OID) .. " " .. new .. " " .. u.ref
-        tips[#tips + 1] = new
-      end
+      named[#named + 1] = { ref = u.ref, new = new, old = u.old }
     end
-    if #commands == 0 then return true end
+    local settled, why = settle_push(url, named, opts)
+    if settled == nil then return nil, why end
+    if #settled.commands == 0 then return true end
     local haves: mut {string} = {}
     local _ = self:forget_moved_packs()
-    for _, oid in pairs(ad.refs) do
+    for _, oid in ipairs(settled.there) do
       if self:holds(oid) then
         local peeled, _ = self:peel(oid)
         if peeled ~= nil then haves[#haves + 1] = peeled end
       end
     end
-    for _, oid in ipairs(ad.haves) do
-      if self:holds(oid) then
-        local peeled, _ = self:peel(oid)
-        if peeled ~= nil then haves[#haves + 1] = peeled end
-      end
-    end
-    local carrier = r.carrier
+    local carrier = settled.remote.carrier
     if carrier ~= nil then
-      local oids, otrouble = self:pack_oids(tips, haves)
+      local oids, otrouble = self:pack_oids(settled.tips, haves)
       if oids == nil then return nil, otrouble end
-      local ref = commands[1]!:sub(83)
-      return carrier:send(self, oids, { ref = ref, old = ad.refs[ref], new = tips[1]! })
+      local update = settled.moved[1]!
+      return carrier:send(self, oids, update)
     end
-    local data, ptrouble = self:pack_parts(tips, haves)
+    local data, ptrouble = self:pack_parts(settled.tips, haves)
     if data == nil then return nil, ptrouble end
-    local caps = "report-status agent=git/cosmic"
-    if #commands > 1 then
-      caps = "report-status atomic agent=git/cosmic"
-    end
-    local request: mut {string} = { pkt(commands[1]! .. "\0" .. caps) }
-    for i = 2, #commands do
-      request[#request + 1] = pkt(commands[i]!)
-    end
-    request[#request + 1] = "0000"
-    table.move(data, 1, #data, #request + 1, request)
-    local sent, strouble = remote_exchange(r, "/git-receive-pack", MAX_REPLY, table.concat(request),
-      "application/x-git-receive-pack-request", "application/x-git-receive-pack-result")
-    if sent == nil then return nil, strouble end
-    if sent.status ~= 200 then
-      return refuse(url .. " answered the push with status " .. tostring(sent.status))
-    end
-    local report, rtrouble = pkt_lines(sent.body, url .. "'s report")
-    if report == nil then return nil, rtrouble end
-    if report[1] ~= "unpack ok" then
-      return refuse(url .. " could not unpack the push: " .. (report[1] or "no report"))
-    end
-    local done: mut {string:boolean} = {}
-    local refused: mut {string} = {}
-    for i = 2, #report do
-      local line = report[i]!
-      if line == "" then break end
-      local ok_ref = line:match("^ok (.+)$")
-      local ng_ref, why = line:match("^ng (%S+) ?(.*)$")
-      if ok_ref ~= nil then
-        done[ok_ref] = true
-      elseif ng_ref ~= nil then
-        refused[#refused + 1] = ng_ref .. " (" .. (if why ~= nil and why ~= "" then why else "no reason given" end) .. ")"
-      end
-    end
-    for _, command in ipairs(commands) do
-      local ref = command:sub(83)
-      if done[ref] == nil and #refused == 0 then refused[#refused + 1] = ref .. " (no report)" end
-    end
-    if #refused > 0 then return refuse(url .. " refused " .. table.concat(refused, ", ")) end
-    return true
-  end
-
-  function remote_refs(self, url: string, opts: Git.PushOptions): ({string:string}) | (nil, Failure)
-    local r, why_not = remote_of(url, opts, "use that URL")
-    if r == nil then return nil, why_not end
-    local ad, atrouble = remote_advertisement(r, "git-receive-pack")
-    if ad == nil then return nil, atrouble end
-    return ad.refs
+    return send_push(url, settled, data)
   end
 
   function index_pack(self, pack: string, limits?: Git.PackLimits): (integer) | (nil, Failure)
@@ -5973,20 +5914,15 @@ local class Repository is Git.Repo
   --- reflog, under its lock and packed-refs' lock, as `git update-ref -d`
   --- does.
   function delete_ref(self, ref: string, old: string): (true) | (nil, Failure)
-    local lock, ltrouble = self:lock_ref(ref, old, old)
-    if lock == nil then return nil, ltrouble end
+    local taken, ltrouble = self:lock_ref(ref, old, old)
+    if taken == nil then return nil, ltrouble end
+    local lock <close> = taken
     local packed_path = self.commondir .. "/packed-refs"
-    local plock, pltrouble = take_lock(packed_path, "")
-    if plock == nil then
-      drop_lock(lock)
-      return nil, pltrouble
-    end
+    local ptaken, pltrouble = take_lock(packed_path, "")
+    if ptaken == nil then return nil, pltrouble end
+    local plock <close> = ptaken
     local packed, ptrouble = self:packed_text()
-    if packed == nil then
-      drop_lock(plock)
-      drop_lock(lock)
-      return nil, ptrouble
-    end
+    if packed == nil then return nil, ptrouble end
     local kept: mut {string} = {}
     local dropped = false
     local skip_peel = false
@@ -6000,28 +5936,17 @@ local class Repository is Git.Repo
       end
     end
     if dropped then
-      local wrote, wtrouble = Fs.write(plock, table.concat(kept), FILE_MODE)
-      if not wrote then
-        drop_lock(plock)
-        drop_lock(lock)
-        return nil, wtrouble
-      end
-      local ok, ctrouble = commit_lock(plock)
-      if not ok then
-        drop_lock(lock)
-        return nil, ctrouble
-      end
-    else
-      drop_lock(plock)
+      local wrote, wtrouble = plock:write(table.concat(kept))
+      if not wrote then return nil, wtrouble end
+      local ok, ctrouble = plock:commit()
+      if not ok then return nil, ctrouble end
     end
+    plock:drop()
     local removed, rtrouble = Fs.remove(self:ref_path(ref))
     if removed then removed, rtrouble = Fs.sync_dir(Fs.dirname(self:ref_path(ref))) end
-    if not removed and rtrouble.errno ~= sys.ENOENT then
-      drop_lock(lock)
-      return nil, rtrouble
-    end
+    if not removed and rtrouble.errno ~= sys.ENOENT then return nil, rtrouble end
     local _, _ = Fs.remove(self.commondir .. "/logs/" .. ref)
-    drop_lock(lock)
+    lock:drop()
     -- Directories the ref and its log leave empty go too, up to refs/
     -- and logs/refs/, so a ref of that name can be made later.
     for _, top in ipairs({ self.commondir .. "/", self.commondir .. "/logs/" }) do
@@ -6038,15 +5963,15 @@ local class Repository is Git.Repo
   --- Adds the cuts `added` to the store's `shallow` file and takes out
   --- `removed`, as git keeps the commits a shallow history is cut at:
   --- read under its lock, which then holds what the file is to be, "" for
-  --- no file. [`commit_shallow`] puts it in place; [`drop_lock`] leaves the
+  --- no file. [`commit_shallow`] puts it in place; [`Lock.drop`] leaves the
   --- file as it was. Refused where a cut of `kept` is no longer there.
-  function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (string) | (nil, Failure)
+  function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (Lock) | (nil, Failure)
     local path = self.commondir .. "/shallow"
     local lock, ltrouble = take_lock(path, "")
     if lock == nil then return nil, ltrouble end
     local text, rtrouble = Fs.read(path)
     if text == nil and rtrouble.errno ~= sys.ENOENT then
-      drop_lock(lock)
+      lock:drop()
       return nil, rtrouble
     end
     local set: mut {string:boolean} = {}
@@ -6055,7 +5980,7 @@ local class Repository is Git.Repo
     end
     local gone = lost_cut(set, kept)
     if gone ~= nil then
-      drop_lock(lock)
+      lock:drop()
       return nil, gone
     end
     for _, oid in ipairs(added) do
@@ -6070,26 +5995,23 @@ local class Repository is Git.Repo
     end
     table.sort(cuts)
     if #cuts == 0 then return lock end
-    local wrote, wtrouble = Fs.write(lock, table.concat(cuts, "\n") .. "\n", FILE_MODE)
+    local wrote, wtrouble = lock:write(table.concat(cuts, "\n") .. "\n")
     if not wrote then
-      drop_lock(lock)
+      lock:drop()
       return nil, wtrouble
     end
     return lock
   end
 
-  --- Makes what [`stage_shallow`] left in `lock` the store's `shallow`
+  --- Makes what [`stage_shallow`] left in `taken` the store's `shallow`
   --- file, and drops the lock.
-  function commit_shallow(self, lock: string): (true) | (nil, Failure)
+  function commit_shallow(self, taken: Lock): (true) | (nil, Failure)
+    local lock <close> = taken
     self.shallow_cache = nil
-    local st, _, errno = sys.lstat(lock)
-    if st == nil then
-      drop_lock(lock)
-      return nil, Failure.system(errno, lock)
-    end
-    if st.size > 0 then return commit_lock(lock) end
-    local gone, gtrouble = Fs.remove(self.commondir .. "/shallow")
-    drop_lock(lock)
+    local st, _, errno = sys.lstat(lock.file)
+    if st == nil then return nil, Failure.system(errno, lock.file) end
+    if st.size > 0 then return lock:commit() end
+    local gone, gtrouble = Fs.remove(lock.path)
     if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
     return true
   end
@@ -6446,11 +6368,11 @@ local class Repository is Git.Repo
     -- refusal of the second, leaves a commit that is uncut and lacks its
     -- parents, as in git: [`reaches_whole`] keeps a ref from moving to it.
     if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
-    local staged_cuts: string? = nil
+    local staged_cuts: Lock? = nil
     local _ <close> = Defer.new(function()
       self.shallow_cache = nil
       local lock = staged_cuts
-      if lock ~= nil then drop_lock(lock) end
+      if lock ~= nil then lock:drop() end
     end)
     local added: mut {string} = {}
     local removed: mut {string} = {}
@@ -6557,7 +6479,6 @@ local class Repository is Git.Repo
       return nil, itrouble
     end
     local lock = staged_cuts
-    staged_cuts = nil
     if lock ~= nil then
       local cut, ctrouble = self:commit_shallow(lock)
       if not cut then return nil, ctrouble end
@@ -6646,10 +6567,7 @@ local class Repository is Git.Repo
     local brought, btrouble = self:bring(asking, opts)
     if brought == nil then return nil, btrouble end
     local arrived = brought.arrived
-    local who, _ = self:identity("committer")
-    if who == nil then
-      who = { name = "cosmic", email = "cosmic@localhost", time = Clock.now_ns() // NS, tz = "+0000" }
-    end
+    local who = self:actor()
     local pruned: mut {string} = {}
     if remote ~= nil then
       -- A branch is at a commit; one the remote puts elsewhere moves no ref.
@@ -6689,7 +6607,7 @@ local class Repository is Git.Repo
           local old: string? = if current is string and is_oid(current) then current else nil end
           if old ~= found[ref] then
             local moved, mtrouble = self:update_ref(tracking, old, found[ref]!,
-              "fetch: " .. (if old == nil then "storing head" else "forced-update" end), who!, false)
+              "fetch: " .. (if old == nil then "storing head" else "forced-update" end), who, false)
             if not moved then return nil, mtrouble end
           end
         end
@@ -6730,7 +6648,7 @@ local class Repository is Git.Repo
     for _, name in ipairs(new_tags) do
       local oid = ad.refs[name]!
       if follow or proven[oid] == true then
-        local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who!, false)
+        local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who, false)
         if not moved then return nil, mtrouble end
         set_tags[name] = oid
       end
@@ -6831,7 +6749,7 @@ local class Repository is Git.Repo
   --- renamed into place, can leave the worktree partly written; the staged
   --- names it holds are taken out where they can be.
   function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
-                         index_lock: string, fresh?: boolean): (boolean) | (nil, Failure)
+                         index_lock: Lock, fresh?: boolean): (boolean) | (nil, Failure)
     -- A worktree just made holds nothing to keep: its HEAD names the
     -- commit it is about to hold, which status would read as deleted.
     local st: Git.Status = { staged = {}, unstaged = {}, unmerged = {}, untracked = {}, filtered = {} }
@@ -7333,57 +7251,52 @@ local class Repository is Git.Repo
     return true
   end
 
+  --- Has [`checkout_tree`] make the worktree and the index `new`'s, with the index's lock held from before `ready`,
+  --- which is called first, to the end.
+  function change_files(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string, fresh?: boolean,
+                        ready?: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
+    local taken, ltrouble = take_lock(self:index_path(), "")
+    if taken == nil then return nil, ltrouble end
+    local lock <close> = taken
+    if ready ~= nil then
+      local ok, trouble = ready()
+      if not ok then return nil, trouble end
+    end
+    local wrote, trouble = self:checkout_tree(old, new, verb, lock, fresh)
+    if wrote == nil then return nil, trouble end
+    -- A lock nothing was written to holds no index.
+    if wrote then return lock:commit() end
+    return true
+  end
+
   --- Moves the worktree and the index from the files `old` to `new`, as
   --- [`checkout_tree`] does, and `ref` from `head` (nil: none yet) to
   --- `target`, holding the index's lock and the ref's from before the
   --- first change to the last, as git does: a `git add` meanwhile is
   --- refused, not lost, and a ref another program holds or moved is
   --- refused before the worktree changes. The index is committed first,
-  --- then the ref.
+  --- then the ref, as git commits them: a ref that then fails to move
+  --- leaves the worktree and the index agreeing.
   function move_head(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                      ref: string, head: string?, target: string, reason: string, who: Git.Person): (true) | (nil, Failure)
-    local index_lock, itrouble = take_lock(self:index_path(), "")
-    if index_lock == nil then return nil, itrouble end
-    local ref_lock, rtrouble = self:lock_ref(ref, head, target)
-    if ref_lock == nil then
-      drop_lock(index_lock)
-      return nil, rtrouble
-    end
-    -- Where HEAD was, as git keeps it for `git reset ORIG_HEAD`: written
-    -- first, as git writes it, so a failure to keep it changes nothing.
-    if head ~= nil then
-      local orig_lock, otrouble = take_lock(self.gitdir .. "/ORIG_HEAD", head .. "\n")
-      if orig_lock == nil then
-        drop_lock(ref_lock)
-        drop_lock(index_lock)
-        return nil, otrouble
-      end
-      local kept, ktrouble = commit_lock(orig_lock)
-      if not kept then
-        drop_lock(ref_lock)
-        drop_lock(index_lock)
-        return nil, ktrouble
-      end
-    end
-    local wrote, atrouble = self:checkout_tree(old, new, verb, index_lock)
-    if wrote == nil then
-      drop_lock(ref_lock)
-      drop_lock(index_lock)
-      return nil, atrouble
-    end
-    -- The index goes before the ref, as git commits them: a ref that
-    -- then fails to move leaves the worktree and the index agreeing.
-    -- An index lock nothing was written to holds no index.
-    if wrote then
-      local committed, ctrouble = commit_lock(index_lock)
-      if not committed then
-        drop_lock(ref_lock)
-        return nil, ctrouble
-      end
-    else
-      drop_lock(index_lock)
-    end
-    return self:finish_ref(ref_lock, ref, head, target, reason, who)
+    local ref_lock: Lock? = nil
+    local _ <close> = Defer.new(function()
+      local lock = ref_lock
+      if lock ~= nil then lock:drop() end
+    end)
+    local changed, ctrouble = self:change_files(old, new, verb, false, function(): (true) | (nil, Failure)
+      local lock, rtrouble = self:lock_ref(ref, head, target)
+      if lock == nil then return nil, rtrouble end
+      ref_lock = lock
+      if head == nil then return true end
+      -- Where HEAD was, as git keeps it for `git reset ORIG_HEAD`: written
+      -- first, as git writes it, so a failure to keep it changes nothing.
+      local orig, otrouble = take_lock(self.gitdir .. "/ORIG_HEAD", head .. "\n")
+      if orig == nil then return nil, otrouble end
+      return orig:commit()
+    end)
+    if not changed then return nil, ctrouble end
+    return self:finish_ref(ref_lock!, ref, head, target, reason, who)
   end
 
   --- Who a merge or rebase writes as: `given`, else the committer the
@@ -7977,19 +7890,8 @@ local class Repository is Git.Repo
     end
     local wt, otrouble = Late.open(top, { plain = true })
     if wt == nil then return undo(nil, otrouble) end
-    local lock, ktrouble = take_lock(wt:index_path(), "")
-    if lock == nil then return undo(nil, ktrouble!) end
-    local wrote, writrouble = wt:checkout_tree({}, files, "worktree add", lock, true)
-    if wrote == nil then
-      drop_lock(lock)
-      return undo(nil, writrouble)
-    end
-    if wrote then
-      local committed, cmtrouble = commit_lock(lock)
-      if not committed then return undo(nil, cmtrouble) end
-    else
-      drop_lock(lock)
-    end
+    local wrote, writrouble = wt:change_files({}, files, "worktree add", true)
+    if not wrote then return undo(nil, writrouble) end
     local unlocked, utrouble = Fs.remove(admin .. "/locked")
     if not unlocked then return undo(nil, utrouble) end
     return wt
@@ -8095,7 +7997,7 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
     return dot_git
   end
   if st.kind ~= "file" then return refuse("neither a directory nor a file", dot_git) end
-  local text, trouble = Fs.read(dot_git)
+  local text, trouble = opening_text(dot_git)
   if text == nil then return nil, trouble end
   local target = text:match("^gitdir: (.-)%s*$")
   if target == nil then return refuse("a .git file without a gitdir line", dot_git) end
@@ -8116,12 +8018,27 @@ local function user_config_files(): {string}
   return files
 end
 
---- The system's config files: git reads the one it was built to, which this
---- process cannot ask it for.
-local function system_config_files(): {string}
-  local given = Env.get("GIT_CONFIG_SYSTEM")
-  if given ~= nil and given ~= "" then return { given } end
-  return { "/etc/gitconfig", "/opt/homebrew/etc/gitconfig", "/usr/local/etc/gitconfig" }
+--- The user's own config, read for the repository of `gitdir` with its HEAD at `branch`, or for none.
+local function user_config(included: IncludeCount, gitdir?: string, branch?: string): (Config) | (nil, Failure)
+  local config: Config = {}
+  for _, file in ipairs(user_config_files()) do
+    local text, _ = opening_text(file)
+    if text ~= nil then
+      local ok, trouble = parse_config(text, config, { file = file, gitdir = gitdir, branch = branch, depth = 0, included = included })
+      if not ok then return nil, trouble end
+    end
+  end
+  return config
+end
+
+--- The directory that the worktrees of the repository share, as `gitdir` names it, by its real name; nil where `gitdir` is
+--- no linked worktree's.
+local function shared_dir(gitdir: string): string?
+  local text, _ = opening_text(gitdir .. "/commondir")
+  if text == nil then return nil end
+  local named = from_dir(gitdir, (text:gsub("%s+$", "")))
+  local real, _ = Fs.absolute(named)
+  return real or named
 end
 
 --- What [`Git.open`] does, its repository as this module makes it.
@@ -8172,30 +8089,18 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
     if named == nil then return nil, ntrouble end
     index_file = named
   end
-  local commondir = gitdir
-  local common_text, _ = Fs.read(gitdir .. "/commondir")
-  if common_text ~= nil then
-    local named = common_text:gsub("%s+$", "")
-    commondir = if named:sub(1, 1) == "/" then named else gitdir .. "/" .. named end
-    local real, _ = Fs.absolute(commondir)
-    if real ~= nil then commondir = real end
-  end
-  local config: Config = {}
-  local head_text, _ = Fs.read(gitdir .. "/HEAD")
+  local shared = shared_dir(gitdir)
+  local commondir = shared or gitdir
+  local head_text, _ = opening_text(gitdir .. "/HEAD")
   local branch: string? = if head_text ~= nil then head_text:match("^ref: refs/heads/(%S+)") else nil end
   local included: IncludeCount = { files = 0 }
   local function source(file: string): ConfigSource
     return { file = file, gitdir = gitdir, branch = branch, depth = 0, included = included }
   end
-  for _, file in ipairs(user_config_files()) do
-    local text, _ = Fs.read(file)
-    if text ~= nil then
-      local ok, trouble = parse_config(text, config, source(file))
-      if not ok then return nil, trouble end
-    end
-  end
+  local config, utrouble = user_config(included, gitdir, branch)
+  if config == nil then return nil, utrouble end
   local repo_config: Config = {}
-  local text, ctrouble = Fs.read(commondir .. "/config")
+  local text, ctrouble = opening_text(commondir .. "/config")
   if text == nil then
     -- Not passed on as it is: ENOENT says that there is no repository.
     if ctrouble.errno == sys.ENOENT then
@@ -8206,7 +8111,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   local parsed, ptrouble = parse_config(text, repo_config, source(commondir .. "/config"))
   if not parsed then return nil, ptrouble end
   if config_bool(repo_config, "extensions.worktreeconfig", false) then
-    local wt, _ = Fs.read(gitdir .. "/config.worktree")
+    local wt, _ = opening_text(gitdir .. "/config.worktree")
     if wt ~= nil then
       local ok, trouble = parse_config(wt, repo_config, source(gitdir .. "/config.worktree"))
       if not ok then return nil, trouble end
@@ -8231,7 +8136,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
       end
     end
   end
-  if config_bool(repo_config, "core.bare", false) and common_text == nil and not env_tree then
+  if config_bool(repo_config, "core.bare", false) and shared == nil and not env_tree then
     return refuse("a bare repository has no worktree", commondir)
   end
   -- git writes core.worktree in each submodule it makes, and may honor any
@@ -8240,7 +8145,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   -- main worktree's in a linked one, but not under extensions.worktreeConfig.
   local config_tree = config_get(repo_config, "core.worktree")
   if config_tree ~= nil and not env_tree and
-      (common_text == nil or config_bool(repo_config, "extensions.worktreeconfig", false)) then
+      (shared == nil or config_bool(repo_config, "extensions.worktreeconfig", false)) then
     local named, _ = sys.realpath(from_dir(gitdir, config_tree))
     local real_top, _ = sys.realpath(top)
     if named == nil or named ~= real_top then
@@ -8258,13 +8163,13 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
     end
   end
   -- Written with the umask's modes, a file would shut the others of the group out.
-  local shared = config_get(config, "core.sharedrepository")
-  if shared ~= nil and shared ~= "umask" and config_bool(config, "core.sharedrepository", true) then
-    return refuse("core.sharedRepository is " .. shared .. ", and this module shares no repository with a group; " ..
+  local group = config_get(config, "core.sharedrepository")
+  if group ~= nil and group ~= "umask" and config_bool(config, "core.sharedrepository", true) then
+    return refuse("core.sharedRepository is " .. group .. ", and this module shares no repository with a group; " ..
         "`git config core.sharedRepository umask` turns it off", commondir)
   end
   local object_dirs: mut {string} = { commondir .. "/objects" }
-  local alternates, _ = Fs.read(commondir .. "/objects/info/alternates")
+  local alternates, _ = opening_text(commondir .. "/objects/info/alternates")
   if alternates ~= nil then
     for line in alternates:gmatch("[^\n]+") do
       if line:sub(1, 1) ~= "#" then
@@ -8501,50 +8406,86 @@ function Git.set_config(path: string, name: string, value: string): (true) | (ni
   end)
 end
 
---- What the config `files` name on the file system that git obeys, with
---- what each includes: for a caller that keeps others from writing it.
---- Every `includeIf` is followed, whether its condition holds now or not,
---- since a branch switched to later may make it hold. `files` are read as
---- git reads them, one that is not there passed over; where nil, they are
---- the system's (GIT_CONFIG_SYSTEM, else /etc/gitconfig and Homebrew's) and
---- the user's own. What GIT_CONFIG_COUNT or a command line sets is not read.
---- A line git would refuse is passed over, and what the rest names is
---- given all the same. Refused are a file past 1 MiB and a path under the
---- home of an account that is not found (`~name/`).
+--- The refs of the repository at `url` as a push sees them (its first
+--- request, which [`Repo.push`] makes too): full ref name to oid, so a caller
+--- learns before pushing whether a branch exists and where. Refused as
+--- a push refuses a URL with credentials, a status of 401, 403 or 404
+--- ("refused the credentials, or there is no such repository (status
+--- N)"), a redirect, and a server that is no smart-HTTP receive-pack.
+--- `opts.script` and `opts.sent` serve this one request.
+function Git.remote_refs(url: string, opts: Git.PushOptions): ({string:string}) | (nil, Failure)
+  local r, why_not = remote_of(url, opts, "use that URL")
+  if r == nil then return nil, why_not end
+  local ad, atrouble = remote_advertisement(r, "git-receive-pack")
+  if ad == nil then return nil, atrouble end
+  return ad.refs
+end
+
+--- Does one update of [`Repo.push`] with a pack that something else made, such as a process that alone may read the
+--- repository: `pack` is given the objects the remote holds, and returns a pack (version 2) of what `update.new`, an oid, reaches and
+--- they do not. It is not asked where the remote has the update already.
+function Git.push_pack(url: string, update: Git.Update, pack: function(haves: {string}): (string) | (nil, Failure),
+                       opts: Git.PushOptions): (true) | (nil, Failure)
+  if not is_oid(update.new) then return refuse("not an object name: " .. update.new) end
+  if opts.carrier ~= nil then return refuse("a carrier takes no pack") end
+  local settled, why = settle_push(url, { update }, opts)
+  if settled == nil then return nil, why end
+  if #settled.commands == 0 then return true end
+  local made, pack_why = pack(settled.there)
+  if made == nil then return nil, pack_why end
+  return send_push(url, settled, { made })
+end
+
+--- The git directories outside the directory `top` that a worktree checked out there has: its own, and the one it shares
+--- with the repository's other worktrees, by their real names. None where `.git` is the worktree's own directory, or
+--- where they do not name `top` back as git writes it: a linked worktree's by its `gitdir` file, any other's (a
+--- submodule's) by `core.worktree`. The repository's format does not matter, so [`Git.open`] may refuse it.
 ---
----     local paths = assert(Git.config_paths({ ".git/config" }))
----     for _, dir in ipairs(paths.hooks) do print("hooks are run from " .. dir) end
-function Git.config_paths(files?: {string}): (Git.ConfigPaths) | (nil, Failure)
-  local asked: mut {string} = {}
-  for _, list in ipairs(if files ~= nil then { files } else { system_config_files(), user_config_files() } end) do
-    for _, file in ipairs(list) do
-      asked[#asked + 1] = file
-    end
+---     for _, dir in ipairs(Git.outside(".")) do
+---       print(dir)
+---     end
+function Git.outside(top: string): {string}
+  local real_top, _ = Fs.absolute(top)
+  if real_top == nil then return {} end
+  local named, _ = gitdir_of(real_top .. "/.git")
+  if named == nil or named == false then return {} end
+  local gitdir, _ = Fs.absolute(named)
+  if gitdir == nil or Fs.within(gitdir, real_top) then return {} end
+  local shared = shared_dir(gitdir)
+  if shared ~= nil then
+    if Fs.dirname(gitdir) ~= shared .. "/worktrees" then return {} end
+    local text, _ = opening_text(gitdir .. "/gitdir")
+    if text == nil then return {} end
+    local back, _ = Fs.absolute(from_dir(gitdir, (text:gsub("%s+$", ""))))
+    return if back == real_top .. "/.git" then { gitdir, shared } else {} end
   end
   local config: Config = {}
-  local named: IncludeNames = { files = {}, seen = {} }
   local included: IncludeCount = { files = 0 }
-  for _, file in ipairs(asked) do
-    if named.seen[file] ~= 0 then
-      if named.seen[file] == nil then named.files[#named.files + 1] = file end
-      named.seen[file] = 0
-      local text, why = config_text(file)
-      if text == nil then return nil, why end
-      if text ~= false then
-        local ok, trouble = parse_config(text, config, { file = file, depth = 0, included = included, named = named })
-        if not ok then return nil, trouble end
-      end
+  -- git moves core.worktree to the second file where it turns on extensions.worktreeConfig (git sparse-checkout).
+  for _, name in ipairs({ "/config", "/config.worktree" }) do
+    if name == "/config" or config_bool(config, "extensions.worktreeconfig", false) then
+      local text, _ = opening_text(gitdir .. name)
+      local parsed, _ = parse_config(text or "", config, { file = gitdir .. name, gitdir = gitdir, depth = 0, included = included })
+      if parsed == nil then return {} end
     end
   end
-  local hooks: mut {string} = {}
-  for _, dir in ipairs(config["core.hookspath"] or {}) do
-    local at = config_path(dir)
-    if at:sub(1, 1) == "~" then
-      return refuse("core.hooksPath under the home of an account that was not found: " .. dir)
-    end
-    if at ~= "" then hooks[#hooks + 1] = at end
-  end
-  return { files = named.files, hooks = hooks, worktrees = config["core.worktree"] or {} }
+  local tree = config_get(config, "core.worktree")
+  if tree == nil then return {} end
+  local back, _ = Fs.absolute(from_dir(gitdir, tree))
+  return if back == real_top then { gitdir } else {} end
+end
+
+--- Who a commit made in the directory `dir` names, from GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, or the config of the
+--- repository around it, or the user's own where it is in none. Nil and why where none says.
+---
+---     local who = assert(Git.author("."))
+---     print(who.name .. " <" .. who.email .. ">")
+function Git.author(dir: string): (Git.Person) | (nil, Failure)
+  local repo, _ = Late.open(dir, { plain = true })
+  if repo ~= nil then return repo:identity("author") end
+  local config, trouble = user_config({ files = 0 })
+  if config == nil then return nil, trouble end
+  return identity_of(config, "author")
 end
 
 return Git

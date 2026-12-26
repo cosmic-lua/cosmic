@@ -182,7 +182,7 @@ local function test_a_build_is_not_kept_for_an_edit_staged_beside_it(tmp: string
   local function stands(): boolean
     local next_run = assert(work.open(root))
     assert(work.stage(next_run, { own = false }))
-    local key = assert(run_stamp.key(next_run.db, root, false, tool, whole))
+    local key = assert(run_stamp.key(next_run.db, false, tool, whole))
     local held = run_stamp.holds(next_run.dir, key, whole, projection)
     assert(work.close(next_run))
     return held

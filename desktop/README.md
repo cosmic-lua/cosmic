@@ -33,7 +33,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait`
   hears of it.
 - [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
-  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. A browser that cannot pause a program (JSPI) has none of them.
+  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. What is written to the `body` of an editor or a
+  drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
+  `cosmic check > /dev/windows/3/body`, `cat /dev/events | grep opened`
+  (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
 - A page that an agent draws shows what is in it. Its scripts read nothing else: no file, no site, no command, and none of the calls above.
   A link asks the person each time, unless its host has a yes. A site of the tailnet or the tunnel then opens in its window, and any other
   in a tab of the browser. What goes
