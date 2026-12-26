@@ -43,6 +43,8 @@ local record plan
     content: string
     --- Whether it answers at workers.dev.
     open: boolean
+    --- Whether older versions answer there too, which no app asks for.
+    previews: boolean
   end
   --- What there is at Cloudflare.
   record Actual
@@ -227,7 +229,8 @@ local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There
   if there.open ~= open then
     changes[#changes + 1] = "its address on workers.dev, " .. (if open then "open" else "closed" end)
   end
-  return { worker = worker, content = content, first = false, changes = changes, upload = upload, address = there.open ~= open, open = open, secrets = secrets }
+  if there.previews then changes[#changes + 1] = "no address for each version" end
+  return { worker = worker, content = content, first = false, changes = changes, upload = upload, address = there.open ~= open or there.previews, open = open, secrets = secrets }
 end
 
 --- Why `app` cannot be put there, or nil.

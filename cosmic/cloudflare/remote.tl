@@ -39,6 +39,8 @@ local record remote
   record Address
     subdomain?: string
     enabled?: boolean
+    --- Whether each version has an address of its own too.
+    previews_enabled?: boolean
   end
 
   --- The annotation of a version that holds the hash of its content.
@@ -266,7 +268,7 @@ function remote.actual(send: remote.Send, app: Cloudflare.App, kind?: plan.Kind)
     local marks = plan.marks(script.tags or {})
     local bindings: {plan.Bound} = {}
     local last: {plan.Bound} = {}
-    local hash, open = "", false
+    local hash, open, previews = "", false, false
     if kind ~= nil or wanted[script.id] == true or marks.app == app.name then
       local ran, unknown = running(send, script.id)
       if ran == nil then return nil, unknown end
@@ -275,7 +277,7 @@ function remote.actual(send: remote.Send, app: Cloudflare.App, kind?: plan.Kind)
     if wanted[script.id] == true then
       local address, unheard = remote.address(send, "/workers/scripts/" .. script.id .. "/subdomain")
       if address == nil then return nil, unheard end
-      open = address.enabled == true
+      open, previews = address.enabled == true, address.previews_enabled == true
     end
     for _, given in ipairs({ bindings, last }) do
       for _, bound in ipairs(given) do
@@ -286,7 +288,7 @@ function remote.actual(send: remote.Send, app: Cloudflare.App, kind?: plan.Kind)
         end
       end
     end
-    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings, newest = last, content = hash, open = open }
+    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings, newest = last, content = hash, open = open, previews = previews }
   end
   local held: mut {plan.Kind:{string:string}} = {}
   for _, one in ipairs(plan.KINDS) do

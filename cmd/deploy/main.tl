@@ -3,6 +3,7 @@
 --- tree, with the desktop's files beside it.
 
 local Cloudflare = require("cosmic.cloudflare")
+local Fs = require("cosmic.fs")
 
 local app: Cloudflare.App = {
   name = "cosmic",
@@ -14,4 +15,12 @@ local app: Cloudflare.App = {
   },
 }
 
-return function(argv: {string}): integer return Cloudflare.main(app, argv) end
+return function(argv: {string}): integer
+  -- Any other folder there would take the desktop's place.
+  local page = Fs.read("../site/index.html")
+  if page == nil then
+    local _, _ = Fs.stderr:write("deploy: ../site is not the desktop: desktop/store/README.md says how to lay it out\n")
+    return 5
+  end
+  return Cloudflare.main(app, argv)
+end
