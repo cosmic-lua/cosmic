@@ -2238,19 +2238,6 @@ function Calls.joined_text(ctx: Ctx, e: Ast.Node): string?
   return Calls.literal_text(ctx, at)
 end
 
---- The DDL and its argument where `e` is `Sqlite.schema(ddl)` with a literal `ddl`; nil otherwise.
-function Calls.schema_call(ctx: Ctx, e: Ast.Node): string?, Ast.Node?
-  local at = peel(e)
-  if not (at.kind == "Call") or Calls.sqlite_function(ctx, at.callee) ~= "schema" then
-    return nil, nil
-  end
-  local given = at.args[1]
-  if given == nil then
-    return nil, nil
-  end
-  return Calls.joined_text(ctx, given), given
-end
-
 --- Reads the SQL of a call on a handle of a `local schema` (its receiver's type `recv`) against that schema: SQL that
 --- SQLite refuses there, and a values list written out whose length is not the number of values the SQL binds.
 function Calls.sql_arguments(ctx: Ctx, method: string, node: Ast.Node, args: {Ast.Exp}, recv_node: Ast.Node, recv: Type?)
