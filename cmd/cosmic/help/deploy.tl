@@ -2,6 +2,7 @@
 --- wasm, and folders of files, each as a Worker, and the D1 databases and KV namespaces that they use. It asks Cloudflare what is
 --- there, says what differs, and makes only that. So run it again after a change, or where one stopped halfway.
 --- `cosmic deploy --plan` says it and changes nothing. With no such file, `cosmic deploy cmd/<program>` puts one program there.
+--- A Worker that somebody changed by hand, or took back to an older version, is made again as the file says.
 ---
 --- It prints the address of each Worker, `https://<name>.<account's subdomain>.workers.dev`. Anybody can reach that: what is
 --- private needs a sign-in of the program's own.
@@ -13,7 +14,8 @@
 ---
 --- Nothing is deleted. What the file no longer names stays as it is, and a line that starts with `?` tells of it.
 --- `cosmic deploy --delete d1/<name>`, or `kv/` or `worker/`, deletes it, with all that it holds, and there is no way back. A
---- store that a Worker of the account still uses is refused. A database that no Worker uses any more is told of only once.
+--- store that a Worker of the account still uses is refused. A database that no Worker uses any more is told of only once,
+--- and what uses one outside of the account's Workers, as a Pages project, is not seen.
 ---
 --- What a program finds there:
 ---
@@ -30,7 +32,9 @@
 ---   of its own is not done while nobody asks.
 --- - It has 128 MB of memory, and no programs, users or sockets that others reach.
 ---
---- A Worker of that name that another way put there, or another app, is refused, never written over. So is a program of cosmic's own tree.
+--- A Worker of that name that another way put there, or another app, is refused, never written over. One that a line put there with
+--- no file is of no app: the same line puts another program in its place, and the first app that has a Worker of that name takes
+--- it over with its files. A program of cosmic's own tree is refused.
 --- @public
 
 local Flags = require("cosmic.flags")

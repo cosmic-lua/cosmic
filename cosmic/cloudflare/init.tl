@@ -69,12 +69,16 @@ local record Cloudflare
     html_handling?: HtmlHandling
     --- `none` when nil.
     not_found_handling?: NotFoundHandling
+
+    --- Whether anybody reaches it at its address on workers.dev: yes when nil. With `false`, only a route or a domain that
+    --- Cloudflare has for it leads there.
+    workers_dev?: boolean
   end
 
   --- What a project has at Cloudflare.
   record App
-    --- What tells its Workers from those of other projects in the account. Another name is another app: it takes over none of
-    --- the Workers of the old one.
+    --- What tells its Workers from those of other projects in the account. Keep it: another name is another app, which may not
+    --- touch the Workers of this one.
     name: string
     --- In the order in which they are put there.
     workers: {Worker}
@@ -145,9 +149,6 @@ end
 function Cloudflare.check(app: Cloudflare.App): (Cloudflare.App) | (nil, Failure)
   if not hostly(app.name) then
     return nil, Failure.new("cloudflare: the app's name has at most 63 lower-case letters, digits and hyphens, with no hyphen at an end")
-  end
-  if #app.workers == 0 then
-    return nil, Failure.new("cloudflare: the app " .. app.name .. " has no Worker")
   end
   local named: mut {string:boolean} = {}
   for _, worker in ipairs(app.workers) do

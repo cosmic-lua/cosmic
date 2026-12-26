@@ -1,8 +1,9 @@
 --- What `cosmic deploy` has to do: what an app says ([`cosmic.cloudflare`]) against what Cloudflare has. Nothing here asks or
 --- changes anything.
 ---
---- Nothing is kept of an earlier deploy but what each Worker carries: a tag with its app, and one with the hash of what was put
---- there. So Cloudflare is always asked what is there, and what somebody changed by hand is seen.
+--- Nothing is kept of an earlier deploy but what each Worker carries: a tag with its app, and on each version that a deploy made
+--- the hash of its content. So Cloudflare is always asked what is there. A version that somebody else made, or an older one that
+--- they went back to, has another hash or none.
 
 local type Cloudflare = require("cosmic.cloudflare")
 
@@ -24,9 +25,8 @@ local record plan
   end
   --- What the tags of a Worker say.
   record Marks
-    --- The app that it is of, and the hash of its content; "" where none is told.
+    --- The app that it is of; "" where none is told.
     app: string
-    content: string
     --- The tags that somebody else gave it.
     others: {string}
   end
@@ -35,8 +35,12 @@ local record plan
     marks: Marks
     --- Whether it answers with files.
     files: boolean
-    --- Read only of the Workers that the app is about.
+    --- The rest is read only of the Workers that the app is about.
     bindings: {Bound}
+    --- The hash of what runs; "" where no deploy put that there.
+    content: string
+    --- Whether it answers at workers.dev.
+    open: boolean
   end
   --- What there is at Cloudflare.
   record Actual
@@ -57,6 +61,9 @@ local record plan
     first: boolean
     --- What differs: nothing where it stays as it is.
     changes: {string}
+    --- Whether it has to go up, and whether its address has to be opened or closed.
+    upload: boolean
+    address: boolean
     --- The secrets whose values go with it.
     secrets: {string}
   end
@@ -82,27 +89,26 @@ plan.PROGRAM = "PROGRAM"
 plan.CLASS = "Program"
 plan.COPIES = "COPIES"
 
-local APP_TAG <const>, CONTENT_TAG <const> = "cosmic-app=", "cosmic-content="
+local APP_TAG <const> = "cosmic-app="
 
 --- What `tags` say.
 function plan.marks(tags: {string}): plan.Marks
-  local app, content = "", ""
+  local app = ""
   local others: mut {string} = {}
   for _, tag in ipairs(tags) do
     if tag:sub(1, #APP_TAG) == APP_TAG then
       app = tag:sub(#APP_TAG + 1)
-    elseif tag:sub(1, #CONTENT_TAG) == CONTENT_TAG then
-      content = tag:sub(#CONTENT_TAG + 1)
     else
       others[#others + 1] = tag
     end
   end
-  return { app = app, content = content, others = others }
+  return { app = app, others = others }
 end
 
---- The tags of a Worker of `app` with the content `content`, which had `others`.
-function plan.tags(app: string, content: string, others: {string}): {string}
-  local out: mut {string} = { APP_TAG .. app, CONTENT_TAG .. content }
+--- The tags of a Worker of `app`, which had `others`. One that a line put there with no file is of no app: "".
+function plan.tags(app: string, others: {string}): {string}
+  local out: mut {string} = {}
+  if app ~= "" then out[1] = APP_TAG .. app end
   for _, tag in ipairs(others) do
     out[#out + 1] = tag
   end
@@ -125,7 +131,7 @@ function plan.stores_of(worker: Cloudflare.Worker, kind: plan.Kind): {string:str
 end
 
 --- Whether a program of `cosmic deploy` is there.
-local function runs(there: plan.There): boolean
+function plan.runs(there: plan.There): boolean
   for _, bound in ipairs(there.bindings) do
     if bound.type == "durable_object_namespace" and bound.name == plan.PROGRAM and bound.class_name == plan.CLASS then
       return true
@@ -136,11 +142,13 @@ end
 
 --- Why `worker` of `app` may not take the place of what has its name, or nil.
 local function taken(app: string, worker: Cloudflare.Worker, there: plan.There): string?
-  local ran = runs(there)
-  -- One with a program and no tag is of a `cosmic deploy` that gave none.
-  if there.marks.app ~= app and (there.marks.app ~= "" or not ran) then
-    return "the account has a Worker " .. worker.name .. (if there.marks.app ~= "" then " of the app " .. there.marks.app else
-      " that `cosmic deploy` did not make" end) .. ": give this one another name"
+  local ran = plan.runs(there)
+  -- One with a program and no tag is of a line that named that program: the first app that has it takes it over.
+  if (there.marks.app == "" and not ran) or (there.marks.app ~= "" and there.marks.app ~= app) then
+    if there.marks.app ~= "" then
+      return "the Worker " .. worker.name .. " is of the app " .. there.marks.app .. ": deploy it from there, or give this one another name"
+    end
+    return "the account has a Worker " .. worker.name .. " that `cosmic deploy` did not make: give this one another name"
   end
   if ran and worker.files ~= nil then
     return worker.name .. " is a program there, whose files would be lost: give the Worker with files another name"
@@ -176,16 +184,17 @@ local function wanted(worker: Cloudflare.Worker): {string:string}
 end
 
 --- What is to be done with `worker`, whose content has the hash `content`. `anew` has the secrets to replace.
-local function step_of(worker: Cloudflare.Worker, there: plan.There?, stores: {plan.Kind:{string:string}}, content: string, anew: {string:boolean}): plan.Step
+local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There?, stores: {plan.Kind:{string:string}}, content: string, anew: {string:boolean}): plan.Step
   local secrets: mut {string} = {}
   if there == nil then
     for _, name in ipairs(worker.secrets or {}) do
       secrets[#secrets + 1] = name
     end
-    return { worker = worker, content = content, first = true, changes = { "new" }, secrets = secrets }
+    return { worker = worker, content = content, first = true, changes = { "new" }, upload = true, address = true, secrets = secrets }
   end
   local changes: mut {string} = {}
-  if there.marks.content ~= content then changes[1] = "its content" end
+  if there.marks.app ~= app then changes[1] = "of the app " .. app .. " from now on" end
+  if there.content ~= content then changes[#changes + 1] = "its content" end
   local has: mut {string:string} = {}
   local secret: mut {string:boolean} = {}
   for _, bound in ipairs(there.bindings) do
@@ -198,7 +207,8 @@ local function step_of(worker: Cloudflare.Worker, there: plan.There?, stores: {p
   local wants = wanted(worker)
   for _, name in ipairs(sorted(wants)) do
     if has[name] ~= wants[name] then
-      changes[#changes + 1] = if name == plan.COPIES then "copies = " .. (worker.copies or "one") else name end
+      changes[#changes + 1] = if name == plan.COPIES then "copies = " .. (worker.copies or "one") elseif secret[name] == true then
+        name .. " in place of the secret" else name end
     end
   end
   for _, name in ipairs(sorted(has)) do
@@ -210,7 +220,11 @@ local function step_of(worker: Cloudflare.Worker, there: plan.There?, stores: {p
       changes[#changes + 1] = "the secret " .. name
     end
   end
-  return { worker = worker, content = content, first = false, changes = changes, secrets = secrets }
+  local upload, open = #changes > 0, worker.workers_dev ~= false
+  if there.open ~= open then
+    changes[#changes + 1] = "its address on workers.dev, " .. (if open then "open" else "closed" end)
+  end
+  return { worker = worker, content = content, first = false, changes = changes, upload = upload, address = there.open ~= open, secrets = secrets }
 end
 
 --- Why `app` cannot be put there, or nil.
@@ -234,7 +248,7 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
   local used: mut {string:boolean} = {}
   for _, worker in ipairs(app.workers) do
     named[worker.name] = worker
-    steps[#steps + 1] = step_of(worker, actual.workers[worker.name], actual.stores, contents[worker.name] or "", anew)
+    steps[#steps + 1] = step_of(app.name, worker, actual.workers[worker.name], actual.stores, contents[worker.name] or "", anew)
   end
   for _, kind in ipairs(plan.KINDS) do
     local there: mut {string:boolean} = {}
@@ -255,22 +269,31 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
   end
 
   local workers: mut {string} = {}
-  for name in pairs(actual.workers) do
-    workers[#workers + 1] = name
+  -- A line that names a program does not say what else there should be.
+  if app.name ~= "" then
+    for name in pairs(actual.workers) do
+      workers[#workers + 1] = name
+    end
   end
   table.sort(workers)
   local function leave(what: string)
     if used[what] == true then return end
     used[what] = true
-    left[#left + 1] = what .. ": `cosmic deploy --delete " .. what .. "` deletes it, with all that it holds"
+    local word = if what:find("^[%w/_-]+$") ~= nil then what else "'" .. what .. "'" end
+    left[#left + 1] = what .. ": `cosmic deploy --delete " .. word .. "` deletes it, with all that it holds"
   end
   for _, name in ipairs(workers) do
     local there, worker = actual.workers[name]!, named[name]
     if worker ~= nil or there.marks.app == app.name then
       if worker == nil then leave("worker/" .. name) end
       local declared: mut {string:boolean} = {}
-      for _, secret in ipairs((worker and worker.secrets) or {}) do
-        declared[secret] = true
+      if worker ~= nil then
+        for variable in pairs(wanted(worker)) do
+          declared[variable] = true
+        end
+        for _, secret in ipairs(worker.secrets or {}) do
+          declared[secret] = true
+        end
       end
       for _, bound in ipairs(there.bindings) do
         local kind: plan.Kind? = if bound.type == "d1" then "d1" elseif bound.type == "kv_namespace" then "kv" else nil end

@@ -3,7 +3,6 @@ local Cloudflare = require("cosmic.cloudflare")
 local function test_what_cannot_be_is_refused_with_its_name()
   for json, why in pairs({
       ['{"name":"A","workers":[]}'] = "the app's name",
-      ['{"name":"a","workers":[]}'] = "has no Worker",
       ['{"name":"a","workers":[{"name":"b."}]}'] = "the Worker b.: its name",
       ['{"name":"a","workers":[{"name":"b"}]}'] = "one of `program` and `files`",
       ['{"name":"a","workers":[{"name":"b","program":"p","files":"f"}]}'] = "one of `program` and `files`",

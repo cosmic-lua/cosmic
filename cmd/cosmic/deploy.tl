@@ -76,7 +76,7 @@ local APP_FILE <const> = "cloudflare.tl"
 
 --- What the line asks for.
 local record Asked
-  --- The app of the one program that the line names; nil where the file has it.
+  --- The app of the one program that the line names, whose name is ""; nil where the file has it.
   app?: Cloudflare.App
   --- Only show what would be done.
   plan: boolean
@@ -105,7 +105,8 @@ local function asked_of(line: Flags.Parsed): Asked?, string
     if path ~= nil or line.set["--plan"] == true or next(anew) ~= nil then
       return nil, "--delete goes alone"
     end
-    if delete:match("^worker/[a-z0-9-]+$") == nil and delete:match("^d1/[%w_-]+$") == nil and delete:match("^kv/[%w_-]+$") == nil then
+    -- Somebody else gives a store any name.
+    if delete:match("^worker/[a-z0-9_-]+$") == nil and delete:match("^d1/.") == nil and delete:match("^kv/.") == nil then
       return nil, "--delete takes worker/NAME, d1/NAME or kv/NAME, not " .. bare.shown(delete)
     end
   end
@@ -130,7 +131,7 @@ local function asked_of(line: Flags.Parsed): Asked?, string
   if app == nil then
     return nil, (tostring(why):gsub("^cloudflare: ", "")) .. (if name == nil then ": give another with --name" else "" end)
   end
-  return { app = app, plan = line.set["--plan"] == true, anew = anew }, ""
+  return { app = { name = "", workers = app.workers }, plan = line.set["--plan"] == true, anew = anew }, ""
 end
 
 --- What goes up for a Worker.
@@ -184,7 +185,8 @@ end
 local function put(io: verb.Io, app: Cloudflare.App, step: deploy_plan.Step, content: Content, ids: {string:string}, others: {string}): string
   local worker = step.worker
   local path = "/workers/scripts/" .. worker.name
-  local tags = deploy_plan.tags(app.name, step.content, others)
+  local tags = deploy_plan.tags(app.name, others)
+  local annotations: {string:string} = { [api.CONTENT] = step.content }
   local parts: mut {api.Part} = {}
   local metadata: string? = nil
   local unwritten: Failure? = nil
@@ -192,7 +194,7 @@ local function put(io: verb.Io, app: Cloudflare.App, step: deploy_plan.Step, con
   if site ~= nil then
     local jwt, unsent = deploy_files.send(io.send, worker.name, site)
     if jwt == nil then return unsent end
-    metadata, unwritten = Json.encode_any({ compatibility_date = COMPATIBLE, tags = tags, assets = { jwt = jwt, config = {
+    metadata, unwritten = Json.encode_any({ compatibility_date = COMPATIBLE, tags = tags, annotations = annotations, assets = { jwt = jwt, config = {
       html_handling = worker.html_handling, not_found_handling = worker.not_found_handling, _headers = site.headers, _redirects = site.redirects,
     } } })
   else
@@ -211,7 +213,7 @@ local function put(io: verb.Io, app: Cloudflare.App, step: deploy_plan.Step, con
       bindings[#bindings + 1] = { type = "kv_namespace", name = name, namespace_id = ids["kv/" .. store]! }
     end
     metadata, unwritten = Json.encode_any({
-      main_module = SCRIPTS[1], compatibility_date = COMPATIBLE, tags = tags, bindings = bindings,
+      main_module = SCRIPTS[1], compatibility_date = COMPATIBLE, tags = tags, annotations = annotations, bindings = bindings,
       -- Nobody can read a secret back, so one that the file does not name is told of and not dropped.
       keep_bindings = { "secret_text" },
       -- What the program says, and not each request: its log would have the address of whoever asks.
@@ -226,14 +228,15 @@ local function put(io: verb.Io, app: Cloudflare.App, step: deploy_plan.Step, con
   end
   local body, content_type = api.form(parts)
   local said = api.ask(io.send, { method = "PUT", path = path, content_type = content_type, body = body })
-  if said.body == nil then return said.why end
-  if not step.first then return "" end
-  local opened = api.ask(io.send, { method = "POST", path = path .. "/subdomain", content_type = "application/json",
-    body = '{"enabled":true,"previews_enabled":false}' })
-  if opened.body == nil then
-    return worker.name .. " is in place, but has no address: " .. opened.why .. "; turn workers.dev on in its settings at Cloudflare"
-  end
-  return ""
+  return if said.body == nil then said.why else "" end
+end
+
+--- Opens or closes the address of `worker` on workers.dev: "", or why not.
+local function set_address(io: verb.Io, worker: Cloudflare.Worker): string
+  local said = api.ask(io.send, { method = "POST", path = "/workers/scripts/" .. worker.name .. "/subdomain", content_type = "application/json",
+    body = '{"enabled":' .. tostring(worker.workers_dev ~= false) .. ',"previews_enabled":false}' })
+  return if said.body == nil then worker.name .. " is in place, but its address is not as it should be: " .. said.why .. "; run it again" else
+    "" end
 end
 
 --- Deletes `what`, as `d1/notes`, unless something uses it: "", or why not.
@@ -253,13 +256,18 @@ local function delete(io: verb.Io, app: Cloudflare.App, what: string): string
       end
     end
   end
-  local actual, unknown = api.actual(io.send, app, store)
+  -- Of a Worker, what that one has says whether `cosmic deploy` made it.
+  local actual, unknown = api.actual(io.send, if store == nil then { name = app.name, workers = { { name = name } } } else app end, store)
   if actual == nil then return unknown end
   if store == nil then
     local there = actual.workers[name]
     if there == nil then return "the account has no Worker " .. name end
     if there.marks.app ~= app.name then
-      return "the Worker " .. name .. " is not of the app " .. app.name
+      return "the Worker " .. name .. " is " .. (if there.marks.app == "" then "of no app" else "of the app " .. there.marks.app end) .. ": " ..
+        (if there.marks.app == "" then "delete it where there is no " .. APP_FILE else "delete it from there" end)
+    end
+    if app.name == "" and not deploy_plan.runs(there) then
+      return "`cosmic deploy` did not make the Worker " .. name
     end
     local said = api.ask(io.send, { method = "DELETE", path = "/workers/scripts/" .. name })
     return if said.body == nil then said.why else "" end
@@ -298,14 +306,21 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
     complain("the project has a " .. APP_FILE .. ", which says what goes: run `cosmic deploy` with no program")
     return bare.refused
   end
-  if app == nil then
+  if app == nil and not file.there and asked.delete ~= nil then
+    app = { name = "", workers = {} }
+  elseif app == nil then
     if not file.there then
       complain("there is no " .. APP_FILE .. " here: write one, or name a program, as cmd/hello")
       return bare.refused
     end
     if file.text == nil then return file.code end
+    if file.text:sub(1, 1) ~= "{" then
+      return undone(APP_FILE .. ": it has to return a Cloudflare.App, and to print nothing")
+    end
     local read_app, unread = Cloudflare.decode(file.text)
-    if read_app == nil then return undone(APP_FILE .. ": " .. tostring(unread)) end
+    if read_app == nil then
+      return undone(APP_FILE .. ": " .. tostring(unread))
+    end
     app = read_app
     for name in pairs(asked.anew) do
       local known = false
@@ -347,7 +362,8 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
   -- Which secrets are missing does not depend on the content.
   for _, step in ipairs(deploy_plan.of(app, actual, {}, asked.anew).steps) do
     for _, name in ipairs(step.secrets) do
-      if io.env[name] == nil then
+      -- An empty one is most often one that CI does not have.
+      if (io.env[name] or "") == "" then
         return undone(name .. ", a secret of " .. step.worker.name .. ", is not set here" .. (if asked.anew[name] == true then "" else ", and the Worker has none" end))
       end
     end
@@ -384,19 +400,15 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
   for _, step in ipairs(plan.steps) do
     local name = step.worker.name
     local there = actual.workers[name]
-    if #step.changes > 0 then
+    if step.upload then
       local why = put(io, app, step, contents[name]!, ids, if there ~= nil then there.marks.others else {} end)
       if why ~= "" then return undone(why) end
     end
-    if there ~= nil then
-      -- Whoever has closed the address since then keeps it closed.
-      local open, unsaid = api.address(io.send, "/workers/scripts/" .. name .. "/subdomain")
-      if open == nil then return undone(name .. " is in place, but not its address: " .. unsaid) end
-      if open.enabled ~= true then
-        io.err("deploy: " .. name .. " is in place, but nobody reaches it at workers.dev: turn that on in its settings at Cloudflare to open it")
-        continue
-      end
+    if step.address then
+      local why = set_address(io, step.worker)
+      if why ~= "" then return undone(why) end
     end
+    if step.worker.workers_dev == false then continue end
     local wrote, lost = io.out("https://" .. name .. "." .. subdomain .. ".workers.dev\n")
     if not wrote then return bare.written(complain, wrote, lost) end
   end
@@ -489,7 +501,7 @@ verb.spec = {
     end
     return run(read, { out = bare.out, err = bare.err, env = env, send = send, file = file, build = built, script = script })
   end,
-  exits = "`deploy` prints the address of each Worker, or says that its owner has closed that, and exits 0 once all are in place, or, with --plan, once it has said what it would do; 2 when it refuses the command line, 4 where a file does not compile, and 5 where a variable is not set, a name is taken, Cloudflare refuses, or this cosmic has no core for wasm.",
+  exits = "`deploy` prints the address of each Worker and exits 0 once all are in place, or, with --plan, once it has said what it would do; 2 when it refuses the command line, 4 where a file does not compile, and 5 where a variable is not set, a name is taken, Cloudflare refuses, or this cosmic has no core for wasm.",
   passthrough = "it needs an account at Cloudflare, so its own test holds it (cmd/cosmic/deploy_test.tl)",
 }
 

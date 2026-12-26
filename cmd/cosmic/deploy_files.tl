@@ -46,8 +46,16 @@ local ANSWER <const> = Shape.record_of("Answer")
 
 --- The files under `root`, or nil and why they cannot go.
 function files.read(root: string): files.Site?, string
-  local names, unlisted = Fs.walk(root)
+  local refused = ""
+  local names, unlisted = Fs.walk(root, { skip = function(path: string, name: string, kind: string): boolean
+    -- What a site shows by accident is most often one of these: .env, .git.
+    local why = if name:sub(1, 1) == "." and name ~= ".well-known" then "a name that begins with a dot does not go there, but .well-known" elseif
+      kind ~= "file" and kind ~= "dir" then "it is no file, but a " .. kind else nil end
+    if why ~= nil and refused == "" then refused = bare.escape(path) .. ": " .. why end
+    return why ~= nil
+  end })
   if names == nil then return nil, tostring(unlisted) end
+  if refused ~= "" then return nil, refused end
   local manifest: mut {string: files.Listed} = {}
   local at: mut {string:string} = {}
   local all: mut {string} = {}

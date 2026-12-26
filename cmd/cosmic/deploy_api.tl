@@ -40,7 +40,12 @@ local record api
     subdomain?: string
     enabled?: boolean
   end
+
+  --- The annotation of a version that holds the hash of its content.
+  mut CONTENT: string
 end
+
+api.CONTENT = "workers/tag"
 
 --- What Cloudflare calls a Worker, or a subdomain, that is not there.
 local ABSENT <const> = 10007
@@ -75,6 +80,28 @@ local record Addressed
   result: api.Address
 end
 local ADDRESSED <const> = Shape.record_of("Addressed")
+--- A version of a Worker, and how many of the requests it gets.
+local record Part
+  version_id: string
+end
+local record Deployment
+  versions: {Part}
+end
+local record Deployments
+  deployments: {Deployment}
+end
+--- The newest deployment is the first.
+local record Deployed
+  result: Deployments
+end
+local DEPLOYED <const> = Shape.record_of("Deployed")
+local record Version
+  annotations?: {string:string}
+end
+local record Versioned
+  result: Version
+end
+local VERSIONED <const> = Shape.record_of("Versioned")
 --- A database, which has `uuid` and `name`, or a namespace, which has `id` and `title`.
 local record Store
   uuid?: string
@@ -171,6 +198,28 @@ local function stores(send: api.Send, kind: deploy_plan.Kind): {string:string}?,
   end
 end
 
+--- The hash that a deploy left on the version of the Worker `name` that runs, "" where there is none, or nil and why it is not
+--- known.
+local function content(send: api.Send, name: string): string?, string
+  local path = "/workers/scripts/" .. name
+  local said = api.ask(send, { method = "GET", path = path .. "/deployments" })
+  if said.body == nil then return nil, said.why end
+  local read, unread = DEPLOYED:decode_into(said.body)
+  if read == nil then
+    return nil, "Cloudflare's answer about the deployments of " .. name .. ": " .. tostring(unread)
+  end
+  local newest = read.result.deployments[1]
+  -- Where two versions share the requests, neither is what is there.
+  if newest == nil or #newest.versions ~= 1 then return "", "" end
+  local told = api.ask(send, { method = "GET", path = path .. "/versions/" .. newest.versions[1]!.version_id })
+  if told.body == nil then return nil, told.why end
+  local version, unsaid = VERSIONED:decode_into(told.body)
+  if version == nil then
+    return nil, "Cloudflare's answer about the version of " .. name .. ": " .. tostring(unsaid)
+  end
+  return (version.result.annotations or {})[api.CONTENT] or "", ""
+end
+
 --- What the account has that `app` is about: the bindings of each Worker of it, and the stores of a kind that it or one of them
 --- uses. The stores are not asked for else, as the token may have no right to them. With `kind`, it is all Workers and the
 --- stores of that kind.
@@ -192,7 +241,8 @@ function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind
   for _, script in ipairs(read.result) do
     local marks = deploy_plan.marks(script.tags or {})
     local bindings: {deploy_plan.Bound} = {}
-    if kind ~= nil or wanted[script.id] == true or marks.app == app.name then
+    local hash, open = "", false
+    if kind ~= nil or wanted[script.id] == true or (app.name ~= "" and marks.app == app.name) then
       local told = api.ask(send, { method = "GET", path = "/workers/scripts/" .. script.id .. "/settings" })
       local text = told.body
       if text == nil then return nil, told.why end
@@ -202,6 +252,13 @@ function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind
       end
       bindings = settings.result.bindings or {}
     end
+    if wanted[script.id] == true then
+      local ran, unknown = content(send, script.id)
+      if ran == nil then return nil, unknown end
+      local address, unheard = api.address(send, "/workers/scripts/" .. script.id .. "/subdomain")
+      if address == nil then return nil, unheard end
+      hash, open = ran, address.enabled == true
+    end
     for _, bound in ipairs(bindings) do
       if bound.type == "d1" then
         needed["d1"] = true
@@ -209,7 +266,7 @@ function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind
         needed["kv"] = true
       end
     end
-    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings }
+    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings, content = hash, open = open }
   end
   local held: mut {deploy_plan.Kind:{string:string}} = {}
   for _, one in ipairs(deploy_plan.KINDS) do

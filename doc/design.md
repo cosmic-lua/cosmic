@@ -292,9 +292,9 @@ are the same in a Worker and on a server. Each start has a new key for it, so
 an address that a visitor has the program fetch reaches no store.
 `cosmic deploy` keeps no record of what it put there: a record can be lost or
 wrong, and two people have two. It asks Cloudflare each time, finds a store by
-its name, and leaves on each Worker a tag with its app and one with the hash of
-its content. So it changes only what differs, and never a Worker that is not
-the app's. It deletes nothing unless a line names it.
+its name, and leaves on each Worker a tag with its app and on each version the
+hash of its content. So it changes only what differs, sees what somebody changed
+or took back by hand, and never touches a Worker that is not the app's. It deletes nothing unless a line names it.
 None of this needs JSPI. [`core/wasm/worker_check.mjs`] runs it in Cloudflare's
 own runtime, and stops that while it answers.
 
