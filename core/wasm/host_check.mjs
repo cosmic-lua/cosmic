@@ -472,6 +472,20 @@ function hides() {
   assert.equal(Buffer.concat(said).toString(), 'wss://relay.example/: refused\n');
 }
 
+/** A program that waits for room, with no end, goes on once the stream has sent its bytes, of which nothing tells. */
+async function drains() {
+  const host = new Host(), memory = new WebAssembly.Memory({initial: 1}), view = new DataView(memory.buffer);
+  let room = false;
+  host.memory = memory;
+  host.descriptors.set(9, {kind: 'stream', open: true, failed: 0, readable: () => false, writable: () => room});
+  // One descriptor, at 64, that waits for POLL_OUT of host.mjs.
+  view.setUint32(0, 64, true); view.setUint32(4, 1, true); view.setBigInt64(8, -1n, true);
+  view.setInt32(64, 9, true); view.setInt16(68, 2, true);
+  setTimeout(() => { room = true; }, 30);
+  const woke = await Promise.race([host.wait(0).then(() => true), new Promise(done => setTimeout(done, 5000, false))]);
+  assert(woke, 'a wait for room does not end');
+}
+
 /** A policy reads a host as the browser does, and leaves out what it does not know. */
 function policies() {
   const reaches = (connect, url, direct = true) => {
@@ -630,6 +644,7 @@ await tampering();
 mounts();
 marks();
 hides();
+await drains();
 policies();
 blobs();
 await calls();

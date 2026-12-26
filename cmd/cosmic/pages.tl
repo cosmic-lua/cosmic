@@ -38,6 +38,9 @@ local record Pages
     pages: {string: Page}
     --- Where each name is: a symbol, a module, a code, a guide or a verb, and the address of it.
     names: {string: string}
+    --- The programs of the examples that run in the desktop, by the module and the name of each, as in
+    --- cosmic.csv.decode.
+    programs: {string: string}
     --- Which cosmic it is of, in words.
     version: string
   end
@@ -68,6 +71,40 @@ local WIDTH <const> = 92
 
 --- The words of a guide's name that are not written as they are said.
 local WRITTEN <const>: {string: string} = { api = "API", http = "HTTP", mcp = "MCP", sql = "SQL" }
+
+--- The examples that need what a tab of a browser has not, such as a FIFO, a signal, a UDP socket or a file of cosmic's own
+--- tree. desktop/tests/try.cjs runs every other one there.
+local HOST <const>: {string: boolean} = {
+  ["cosmic.child.run"] = true,
+  ["cosmic.child.supervisor"] = true,
+  ["cosmic.clock.span"] = true,
+  ["cosmic.mdns.browse"] = true,
+  ["cosmic.mdns.found"] = true,
+  ["cosmic.mdns.group"] = true,
+  ["cosmic.mdns.resolve"] = true,
+  ["cosmic.mdns.responder"] = true,
+  ["cosmic.mdns.several"] = true,
+  ["cosmic.net.connect"] = true,
+  ["cosmic.net.datagram"] = true,
+  ["cosmic.net.interfaces"] = true,
+  ["cosmic.net.multicast"] = true,
+  ["cosmic.poll.readable"] = true,
+  ["cosmic.poll.spawn"] = true,
+  ["cosmic.poll.writable"] = true,
+  ["cosmic.proc.find"] = true,
+  ["cosmic.proc.user"] = true,
+  ["cosmic.signal.guard"] = true,
+  ["cosmic.signal.watch"] = true,
+  ["cosmic.sqlite.private_and_migrated"] = true,
+  ["cosmic.sqlite.snapshot"] = true,
+  ["cosmic.stream.from_fd"] = true,
+  ["cosmic.stream.to_fd"] = true,
+  ["cosmic.tls.certs"] = true,
+  ["cosmic.tls.client"] = true,
+  ["cosmic.tls.leaf"] = true,
+  ["cosmic.web.assets.embedded"] = true,
+  ["cosmic.wireguard.start"] = true,
+}
 
 --- A row of `docs`.
 local record Row
@@ -198,6 +235,7 @@ local record Making
   db: Sqlite.Handle
   pages: mut {string: Pages.Page}
   names: mut {string: string}
+  programs: mut {string: string}
   --- Where the names that the texts of a module link to are, by module.
   links: mut {string: mut {string: string}}
 end
@@ -246,14 +284,19 @@ local function rows_of(db: Sqlite.Handle, module: string): ({Row}) | (nil, Failu
 end
 
 --- The examples of `module`, as sections by the name each has.
-local function examples_of(db: Sqlite.Handle, module: string): (mut {string: string}, {string}) | (nil, Failure)
-  local found, why = db:rows("SELECT name, text, source FROM examples WHERE module = ?1 ORDER BY id", { { text = module } })
+local function examples_of(making: Making, module: string): (mut {string: string}, {string}) | (nil, Failure)
+  local found, why = making.db:rows("SELECT name, text, source FROM examples WHERE module = ?1 ORDER BY id", { { text = module } })
   if found == nil then return nil, why end
   local out: mut {string: string} = {}
   local order: mut {string} = {}
   for _, row in ipairs(found) do
     local name = row:text(1)
-    out[name] = link_text.unlinked(row:text(2)) .. "\n\n" .. fenced(program(row:text(3)), "teal")
+    local source, whole = program(row:text(3)), module .. "." .. name
+    out[name] = link_text.unlinked(row:text(2)) .. "\n\n" .. fenced(source, "teal")
+    if HOST[whole] == nil then
+      making.programs[whole] = source .. "\n"
+      out[name] = out[name]! .. "\n\n[Try it](/try/" .. whole .. ")"
+    end
     order[#order + 1] = name
   end
   return out, order
@@ -262,7 +305,7 @@ end
 --- The page of the module `module`: its text, then its functions with their examples, then its types.
 local function module_page(making: Making, module: string, rows: {Row}): (Pages.Page) | (nil, Failure)
   local to = making.links[module] or {}
-  local examples, order = examples_of(making.db, module)
+  local examples, order = examples_of(making, module)
   if examples == nil then return nil, order end
   local text = ""
   local file = if rows[1] ~= nil then rows[1].file else "" end
@@ -472,7 +515,7 @@ end
 
 --- Every page of the cosmic whose own database is `db`, or nil and why it cannot be read.
 function Pages.read(db: Sqlite.Handle): (Pages.Book) | (nil, Failure)
-  local making: Making = { db = db, pages = {}, names = {}, links = {} }
+  local making: Making = { db = db, pages = {}, names = {}, programs = {}, links = {} }
   local public, why = db:rows("SELECT path FROM public_modules WHERE path GLOB 'cosmic.*' ORDER BY path")
   if public == nil then return nil, why end
   local modules: mut {string} = {}
@@ -504,7 +547,7 @@ function Pages.read(db: Sqlite.Handle): (Pages.Book) | (nil, Failure)
     if added == nil then return nil, missing end
   end
   local stamp = Store.stamp()
-  return { pages = making.pages, names = making.names, version = if stamp ~= nil then "cosmic " .. stamp.version else "cosmic, built from its source" end }
+  return { pages = making.pages, names = making.names, programs = making.programs, version = if stamp ~= nil then "cosmic " .. stamp.version else "cosmic, built from its source" end }
 end
 
 --- The characters of `html`, as a browser reads them from what [`Html.escape`] made.
@@ -589,6 +632,8 @@ function Pages.file(book: Pages.Book, path: string): Pages.File?
   if path == "names.json" then
     return { type = "application/json", data = assert(Json.encode(book.names)) }
   end
+  local example = book.programs[path:match("^try/(.*)%.txt$") or ""]
+  if example ~= nil then return { type = "text/plain; charset=utf-8", data = example } end
   local page = book.pages[path]
   if page ~= nil then
     return { type = "text/html; charset=utf-8", data = document(book, path, page) }
@@ -600,7 +645,7 @@ end
 
 --- Whether `path`, without its first `/`, is of the pages: the list of a kind, a page of one, or the names.
 function Pages.holds(path: string): boolean
-  if path == "names.json" then return true end
+  if path == "names.json" or path:find("^try/.*%.txt$") ~= nil then return true end
   local kind = path:match("^(%w+)/") or path:gsub("%.md$", "")
   for _, one in ipairs(KINDS) do
     if one[1] == kind then return true end
@@ -642,6 +687,12 @@ function Pages.write(folder: string): (integer) | (nil, Failure)
       if wrote == nil then return nil, unwritten end
     end
     count = count + 1
+  end
+  local tries, untried = Fs.mkdirs(folder .. "/try")
+  if tries == nil then return nil, untried end
+  for name in pairs(book.programs) do
+    local wrote, unwritten = put("try/" .. name .. ".txt", "try/" .. name .. ".txt")
+    if wrote == nil then return nil, unwritten end
   end
   local wrote, unwritten = put("names.json", "names.json")
   if wrote == nil then return nil, unwritten end

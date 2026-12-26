@@ -110,7 +110,7 @@ local function test_a_desktop_opens_only_where_none_is(tmp: string)
   end
   assert(assert(Home.open(from)):write("secret.openrouter", "a key"))
   local key = assert(Carry.key())
-  local sealed = assert(Carry.sealed(from, tmp, key))
+  local sealed = assert(Carry.sealed(from, tmp, key, "k7f2"))
   local function unpack(with: string): {string}
     assert(Fs.write(tmp .. "/state.sealed", sealed))
     return answers(to, { { ["do"] = "empty" }, { ["do"] = "unpack", work = tmp, key = with, name = "one" }, { ["do"] = "secret", name = "openrouter" } })
@@ -120,7 +120,7 @@ local function test_a_desktop_opens_only_where_none_is(tmp: string)
   -- With no name the key alone is tried.
   assert(Fs.write(tmp .. "/state.sealed", sealed))
   got = answers(to, { { ["do"] = "unpack", work = tmp, key = key }, { ["do"] = "empty" } })
-  assert(got[1] == "{}" and got[2] == '{"empty":true}', table.concat(got, " "))
+  assert(got[1] == '{"id":"k7f2"}' and got[2] == '{"empty":true}', table.concat(got, " "))
   got = unpack(key)
   assert(got[1] == '{"empty":true}' and got[3] == '{"value":"a key"}', table.concat(got, " "))
   assert(assert(Home.open(to)):read("secret.carried") == "one")
