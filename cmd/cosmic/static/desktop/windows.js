@@ -18,6 +18,8 @@
 //
 // and /dev/events has a line of JSON for each thing that happens (events.js), as it comes. It has no end, so it is not among them.
 //
+// /dev/keys takes the keys that a program asks for, a name on each line, until it is closed (keys.js).
+//
 // They have no more rights than an agent's calls (agent.js), which does the work.
 import {HTML_MOST} from './agent.js';
 import {KINDS} from './events.js';
@@ -90,10 +92,18 @@ async function tells(events, agent, to, on) {
   while (!over.signal.aborted) for (const {n, ...one} of await events.next(KINDS, seen, 3_600_000, over.signal)) to({bytes: encoder.encode(JSON.stringify(one) + '\n')});
 }
 
+/** Has `asked` (keys.js) hold the keys that are written, until the file is closed. */
+function asks_keys(asked, to, on) {
+  on(bytes => { try { asked.add(decoder.decode(bytes)); to({done: true}); } catch (error) { to({why: error.message}); } }, () => asked.over());
+  to({opened: true});
+}
+
 /** Answers one opening of the file `rest`, as `k7f2/ctl?r`, by `hand`. `cosmic` asks the tab's own program, and `say` prints what
  *  failed once the file is closed. `agent` is the one whose program it is, if any. */
 export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'events?r') return tells(hand.desk.events, agent, to, on);
+  if (rest === 'keys?w') return asks_keys(hand.desk.keys(), to, on);
+  if (rest.startsWith('keys')) return to({why: 'keys are only written, and /dev/events tells of a press'});
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
   if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.does('remove', {window: gone})).then(() => to({opened: true}), fail); }
