@@ -119,7 +119,7 @@ function Whose.agents(line: string, place: Whose.Place): boolean
     if place.own[first] == true then return false end
     -- The desktop has these two for a window. A sentence that begins so goes on with a word.
     if known and (first == "tell" or first == "send") then
-      local second = bare:match("^%a+%s+(%S+)")
+      local second = bare:match("^%a+%s+([^%s;&|<>]*)")
       return second ~= nil and second:find("^[%w\x80-\xff]") ~= nil and second:find(WINDOW) == nil
     end
     if first == "time" and place.names[words[2] or ""] == true then return false end

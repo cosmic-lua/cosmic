@@ -246,7 +246,10 @@ export class Terminal {
   /** Whether `words` stand in the line that the person had this terminal run, so that no script says them. */
   by_hand(words) { const plain = text => text.replace(/["'\\]/g, '').replace(/\s+/g, ' ').trim(); return ` ${plain(this.whole ?? this.ran_line ?? '')} `.includes(` ${plain(words.join(' '))} `); }
   /** Whether `words` are a whole command of that line, and not only what it gives to another. */
-  whole_line(words) { const plain = text => text.replace(/["'\\]/g, '').replace(/\s+/g, ' ').trim(); return plain(this.whole ?? this.ran_line ?? '') === plain(words.join(' ')) || (this.whole ?? this.ran_line ?? '').split(/[;&|\n]+/).some(part => plain(part) === plain(words.join(' '))); }
+  whole_line(words) {
+    const plain = text => text.replace(/["'\\]/g, '').replace(/\s+/g, ' ').trim(), parts = (this.whole ?? this.ran_line ?? '').match(/(?:\\[^]|'[^']*'|"(?:\\[^]|[^"\\])*"|[^;&|\n])+/g) ?? [];
+    return parts.some(part => plain(part) === plain(words.join(' ')));
+  }
   /** The shell runs `whole`, which stands at the prompt, also where it was typed while something else ran. */
   runs(whole) {
     if (!this.shown) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '', this.ran_line = whole;
