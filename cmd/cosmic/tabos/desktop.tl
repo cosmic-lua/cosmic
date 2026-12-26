@@ -27,6 +27,8 @@ local record Window
   kind: string
   --- its title
   title: string
+  --- what someone called it, behind its title
+  label?: string
   --- its left edge, in pixels from the desktop's; none of the four where the windows are stacked
   x?: integer
   --- its top edge
@@ -37,7 +39,9 @@ local record Window
   front: boolean
   --- whether an agent opened it
   yours: boolean
-  --- the file that a drawing is kept in: a change to it shows in the window
+  --- true for the window that you answer in
+  here?: boolean
+  --- the file that it shows, or that a drawing is kept in
   file?: string
   --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit; empty where all is well
   problems: {string}
@@ -481,7 +485,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "event(id, start, at, kind, name, ms, more): what happened, with at in ms since 1970, start the id of the event `start` of that load of the page, and more a JSON " ..
         "object, as more->>'status'. time(start, hour, kind, name, under, count, failed, total, most): the summary's counts, by hour and by powers of two of ms. What the person stopped has not failed. The kinds: " ..
         "start (ms to the first prompt, none where the desktop's program ended before it; page, node, story, lingered and prompt say when each was there), program (its whole life, also where it waited for a person; started, first output, memory, status), request and connect, app and draw (a window's first view, and each one), " ..
-        "page (framed: ms that its frame stood empty), input (a key or press until it shows, where that took 16 ms or more), frame (a picture that took over 50 ms, by the script that held it), shift (what jumped, " ..
+        "page (framed: ms until its frame was there, while the page before it still stands), input (a key or press until it shows, where that took 16 ms or more), frame (a picture that took over 50 ms, by the script that held it), shift (what jumped, " ..
         "share of the page), turn (an agent's), call (these calls), ask (what the page asked the desktop's program) and node (the same from inside, with what it waited for), holds (memory, stored) and error (by its place in the code). " ..
         "It has no names of files or hosts and nothing that was typed.",
     }),

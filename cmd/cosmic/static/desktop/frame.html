@@ -216,9 +216,11 @@
     };
     inner.setAttribute('sandbox', ''); inner.referrerPolicy = 'no-referrer'; inner.style.cssText = 'position: fixed; inset: 0; width: 100%; height: 100%; border: 0;';
     show(look?.variables); worn_still = show;
+    const there = new Promise(done => { inner.onload = done; });
     document.body.append(inner);
     if (gone.scripts) say({still: true});
     say({title: title_of(read(made))});
+    return there;
   }
   let worn_still = null, stands = false;
 
@@ -548,6 +550,13 @@
     }});
   }
 
+  /** Tells the window once the browser has painted the page, so that the one before may go. The page may hinder this: the window waits for a while alone. */
+  const paints = requestAnimationFrame.bind(self);
+  async function painted() {
+    if (document.readyState !== 'complete') await new Promise(done => addEventListener('load', done, {once: true}));
+    paints(() => paints(() => say({painted: true})));
+  }
+
   let agents = false, drawn = Promise.resolve();
   const {apply} = Reflect, data_of = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get;
   addEventListener('message', event => {
@@ -558,7 +567,7 @@
       const data = event.isTrusted ? apply(data_of, event, []) : {};
       if (data.draw) {
         if (begun) return;
-        begun = true; agents = data.draw.tools; stands = !!data.draw.stands; drawn = draw(data.draw).catch(error => say({problem: String(error)})); return; }
+        begun = true; agents = data.draw.tools; stands = !!data.draw.stands; drawn = draw(data.draw).catch(error => say({problem: String(error)})); drawn.then(painted); return; }
       if (data.measure) return void measure();
       if (data.find) { drawn.then(() => { if (!stands) find(data.find); }); return; }
       // Not by what came of the drawing, which may have failed.

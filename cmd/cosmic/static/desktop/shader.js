@@ -49,6 +49,8 @@ export class Shaders {
       }).then(pipeline => { if (this.device !== device) return; this.all.set(code, pipeline); this.ready(); });
     return null;
   }
+  /** Whether `code` is not there yet, but may be soon. */
+  waits(code) { return this.device === null || (this.can && this.all.get(code) === null); }
   buffer(bytes, usage) {
     const buffer = this.device.createBuffer({size: Math.max(16, Math.ceil(bytes.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST, mappedAtCreation: true});
     new Uint8Array(buffer.getMappedRange()).set(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)); buffer.unmap();

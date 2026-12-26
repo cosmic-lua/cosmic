@@ -167,8 +167,9 @@ export class Kernel {
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
    *  `typed`: the shell of a terminal starts it, for the person.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
+   *  `paints(id)` hears that it has painted a canvas of its window for the first time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false}) {
+  start(words, {out, paints, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false, printed = 0;
     const began = performance.now(), took = {};
@@ -202,6 +203,7 @@ export class Kernel {
     worker.onmessage = ({data}) => {
       if (over) return;
       if (data.out) { took.first ??= performance.now() - began; printed += data.out.length; return void out(data.out, data.fd); }
+      if (data.painted) return void paints?.(data.painted);
       if (data.put) return void this.save(data.put, data.gone, say, program);
       // A program whose file was refused did not do what it says it did.
       if ('exit' in data) return void this.saving.then(() => { program.took = data.read; took.memory = data.memory; program.kill(data.exit || (program.lost.size ? 5 : 0)); });
