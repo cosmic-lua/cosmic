@@ -21,6 +21,7 @@
     <p id="note" role="alert"></p>
     <button class="main" id="act"></button> <button id="over" hidden>Start over</button>
   </section>
+  <button class="pencil" id="draw" aria-label="Draw on the screen"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5 3.3 10.4 11 2.7l2.3 2.3-7.7 7.7z"/></svg></button>
 </main>
 <div id="working" hidden><span role="status"></span><button id="stop">Stop</button></div>
 <section id="ask" role="alertdialog" aria-labelledby="ask-text" aria-describedby="ask-why" hidden>
@@ -29,7 +30,7 @@
 </section>
 <template id="window">
   <article class="window">
-    <header><h2></h2><button class="seek" aria-label="Find in this window"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button><button class="close" aria-label="Close">×</button></header>
+    <header><h2></h2><button class="pencil" aria-label="Draw on the screen"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5 3.3 10.4 11 2.7l2.3 2.3-7.7 7.7z"/></svg></button><button class="seek" aria-label="Find in this window"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button><button class="close" aria-label="Close">×</button></header>
     <div class="body"></div>
   </article>
 </template>
