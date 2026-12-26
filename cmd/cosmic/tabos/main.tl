@@ -287,6 +287,7 @@ local class Desk
     local line, column = got.line, got.column
     if line ~= nil then told["line"] = line end
     if column ~= nil then told["column"] = column end
+    if got.ruled == true then told["ruled"] = true end
     return told
   end
 

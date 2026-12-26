@@ -34,7 +34,7 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  await rules('{ match = [[note:a]], site = "https://b.example/" },');await until(()=>meant('note:a'),'site https://b.example/');
  await t.type('rm open.tl');await until(()=>meant('note:a'),'none');
  // On a phone a word with a digit or a sign is offered what its rule gives, once there are rules.
- await p.setViewportSize({width:390,height:760});await rules(String.raw`{ match = [[#(\d+)]], command = "echo pull $1" },`);await until(()=>meant('#7'),'command echo pull 7');await t.type("echo 'see #7'");await t.idle();
- await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await click('#7',false);await until(()=>p.locator('#words button').first().innerText(),'echo pull 7');
+ await p.setViewportSize({width:390,height:760});await rules(String.raw`{ match = [[#(\d+)]], command = "echo pull $1" },`);await until(()=>meant('#7'),'command echo pull 7');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await t.type("echo 'see #7'");await t.idle();
+ await click('#7',false);await until(()=>p.locator('#words button').first().innerText(),'echo pull 7');
  console.log('open ok');await t.ctx.close();
 })().catch(e=>{console.log(e);process.exit(1);});
