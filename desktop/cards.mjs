@@ -38,7 +38,7 @@ for (const one of all) {
 }
 const lacking = all.filter(({file}) => !fs.existsSync(path.join(to, file)));
 if (lacking.length) {
-  const {chromium} = createRequire(import.meta.url)('playwright'), browser = await chromium.launch();
+  const {chromium} = createRequire(import.meta.url)('playwright'), browser = await chromium.launch({executablePath: process.env.CHROME});
   const tab = await browser.newPage({viewport: {width: WIDE / 2, height: TALL / 2}, deviceScaleFactor: 2, reducedMotion: 'reduce'});
   for (const one of lacking) {
     await tab.route('http://card/**', route => { const {pathname} = new URL(route.request().url()); return pathname === '/' ? route.fulfill({contentType: 'text/html', body: picture(one)}) : route.fulfill({path: path.join(web, path.normalize(pathname))}); });

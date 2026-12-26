@@ -22,7 +22,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.match(await t.run('cosmic wireguard up nothere.conf '+URL_),/no such file/);
  // A wrong token: told, and nothing is up or wanted.
  assert.match(await up('home.conf '+URL_,'wrong-token-0123456789abcdef01234567'),/relay/);assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);
- await t.type('open log');await p.waitForFunction(()=>/took no WebSocket|the connection failed/.test([...document.querySelectorAll('.window pre.out')].at(-1)?.innerText??''));
+ await t.type('open log');await p.waitForFunction(()=>/took no WebSocket|the connection failed/.test(JSON.stringify(tab.desk.log())));
  const quiet=async()=>assert(!(await p.evaluate(()=>document.documentElement.outerHTML)).match(/token\.|relay-token|wrong-token/));await quiet();
  // Up: by address, by the config's own name, and in a window. What else there is goes the browser's way.
  assert.match(await up('home.conf '+URL_),/tunnel is up\.[^]*10\.77\.0\.2[^]*rm home\.conf/);

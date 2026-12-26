@@ -141,6 +141,7 @@ local function open(w: World, numbers: {integer}, ...: string)
     w.get["commits/" .. head .. "/check-runs?check_name=gate&filter=latest&per_page=100"] =
       CHECK:format("success", "github-actions")
     w.get["commits/" .. head .. "/check-runs?check_name=macos&filter=latest&per_page=100"] = '{"check_runs":[]}'
+    w.get["commits/" .. head .. "/check-runs?check_name=desktop&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["pulls/" .. tostring(number)] = pull(number)
     w.git["rev-parse refs/train/" .. tostring(number)] = head .. "\n"
     w.git["rev-list --count --no-merges HEAD.." .. head] = "1\n"
@@ -508,8 +509,8 @@ local function test_the_newest_gate_decides()
   end
 end
 
---- A head with a check of macOS boards once the newest passed; one that was cancelled, or still runs, did not.
-local function test_a_check_of_macos_must_have_passed()
+--- A head with a check of macOS or of the desktop boards once the newest passed; one that was cancelled, or still runs, did not.
+local function test_a_check_of_some_paths_must_have_passed()
   local one <const> = '{"status":"%s","conclusion":%s,"started_at":"2026-12-22T0%d:00:00Z","app":{"slug":"github-actions"}}'
   local passed, failed = one:format("completed", '"success"', 1), one:format("completed", '"failure"', 1)
   local cases: {{string|boolean}} = {
@@ -522,14 +523,16 @@ local function test_a_check_of_macos_must_have_passed()
     { passed .. "," .. one:format("completed", '"skipped"', 2), true },
     { failed:gsub("github%-actions", "another-app"), true },
   }
-  for i, case in ipairs(cases) do
-    local w = world()
-    w.get["git/matching-refs/heads/train/run-"] = "[]"
-    open(w, { 1 })
-    w.get["commits/aa1/check-runs?check_name=macos&filter=latest&per_page=100"] = '{"check_runs":[' .. tostring(case[1]) .. "]}"
-    local said = step(w)
-    assert((said:find("holds 1: #1", 1, true) ~= nil) == case[2], "case " .. tostring(i))
-    assert((said:find("its macOS check has not passed", 1, true) == nil) == case[2], "case " .. tostring(i) .. ": " .. said)
+  for name, waits in pairs({ macos = "its macOS check has not passed", desktop = "the desktop's browser tests have not passed" }) do
+    for i, case in ipairs(cases) do
+      local w = world()
+      w.get["git/matching-refs/heads/train/run-"] = "[]"
+      open(w, { 1 })
+      w.get["commits/aa1/check-runs?check_name=" .. name .. "&filter=latest&per_page=100"] = '{"check_runs":[' .. tostring(case[1]) .. "]}"
+      local said = step(w)
+      assert((said:find("holds 1: #1", 1, true) ~= nil) == case[2], "case " .. tostring(i))
+      assert((said:find(waits, 1, true) == nil) == case[2], name .. ", case " .. tostring(i) .. ": " .. said)
+    end
   end
 end
 
