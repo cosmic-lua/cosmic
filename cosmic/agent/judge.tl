@@ -36,6 +36,8 @@ local record Judge
     done?: {Sessions.Allowed}
     --- The code that does it; nil where nothing more is known.
     code?: string
+    --- What the person wrote that `messages` does not hold, in a few words, so that the judge knows that a limit may be missing; nil for nothing.
+    left_out?: string
   end
 
   --- What was answered.
@@ -200,6 +202,11 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
     oldest = at
   end
   local out: mut {string} = {}
+  if act.left_out ~= nil then
+    local text, why = line({ left_out = act.left_out })
+    if text == nil then return nil, why end
+    out[1] = text
+  end
   local code, left_out = 0, 0
   for at, fields in ipairs(said) do
     local kept: boolean

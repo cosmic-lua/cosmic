@@ -17,7 +17,7 @@ const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.ope
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
-const DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
+const DESKTOP = '/run/desktop.sock', JUDGE = '/run/judge.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
 const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
@@ -224,6 +224,8 @@ export class Kernel {
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
         if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else this.desktop(agent ?? program.hand, to, on);
       }
+      // The agent itself, which holds the talk with the person: nothing that it started answers for it.
+      else if (kind === 'unix' && rest === JUDGE && agent && !inside) agent.judge(to, on);
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
@@ -247,7 +249,7 @@ export class Kernel {
         if (builds) given[BUILDS] = new Uint8Array(await builds.arrayBuffer());
       }
       // What an agent starts asks no model.
-      if (inside) for (const name of Object.keys(MODELS)) delete env[name];
+      if (inside) for (const name of Object.keys(MODELS)) delete env[name]; else if (agent) env.COSMIC_AGENT_JUDGE = JUDGE;
       await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, policies, windows: this.windows});
       if (over) return this.command.stop(worker);
       live = true;

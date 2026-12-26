@@ -30,8 +30,11 @@ This tab goes on as it is, and the two do not follow each other.
 Your tailnet sees the other one as a new machine, once you join there.
 `,
   hosts: `usage: cosmic hosts [forget]
+       cosmic hosts auto [on|off]
 
 Lists the hosts that you let agents and apps reach. You are asked once for each, and a yes is for all of them.
+Auto mode asks you less: a small model of the company whose key you gave reads what you asked the agent for and the code that it runs.
+It lets a host by for that step alone, refuses it, or leaves it to you. It is on until \`cosmic hosts auto off\`. Apps always ask you.
 \`cosmic hosts forget\` takes every yes back, and so does another network. What is connected stays so.
 \`plain\` stands before a host whose connection may not be encrypted.
 `,
@@ -64,6 +67,9 @@ export class Verbs {
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
     if (verb === 'hosts' && rest.length === 1 && rest[0] === 'forget') { await tab.forget_hosts(); io.out('Agents and apps ask you for each host again.\n'); return; }
+    if (verb === 'hosts' && rest[0] === 'auto' && (rest.length === 1 || (rest.length === 2 && /^(on|off)$/.test(rest[1])))) {
+      io.out(await tab.auto(rest[1]) ? 'Auto mode is on: it answers for an agent that wants to reach a host, and asks you where it is not sure.\n' : 'Auto mode is off: you are asked for each host.\n'); return;
+    }
     if (verb === 'hosts' && !rest.length) { io.out((await tab.hosts()).map(name => name + '\n').join('') || 'You let no agent and no app reach a host yet.\n'); return; }
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no such words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
     if (/^(store|feedback)$/.test(which ?? '')) return this.stored(verb === 'help' ? [which, '--help'] : words, io);
