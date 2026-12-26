@@ -105,10 +105,10 @@
 --- .git too: they run git, commit, clone and make repositories. So a
 --- command may leave a hook, or a setting such as core.fsmonitor, that
 --- your next git command there runs outside the sandbox, with your
---- rights. So does what builds or starts a project: in a checkout of
---- cosmic, the next bin/cosmic runs what the commands wrote to it.
---- Look at .git/hooks and .git/config after a run you do not
---- trust, or run with --sandbox read. In a git worktree, whose .git is a
+--- rights. So does a script or a source that they changed, when you next
+--- run or build the project: in a checkout of cosmic, bin/cosmic builds
+--- itself from them. After a run you do not trust, look at .git/hooks,
+--- .git/config and what changed, or run with --sandbox read. In a git worktree, whose .git is a
 --- file ("gitdir: path"), or a submodule, the git directories it names are
 --- granted as the working directory is, where they are named as git names
 --- them (.git, name.git, .bare, or within one) and name the worktree back;
@@ -116,7 +116,7 @@
 ---
 --- The program that runs the agent is read and run: where the working
 --- directory holds it (./bin/cosmic), what holds it there (./bin) is
---- capped to rx, so a snippet cannot change what the next run runs.
+--- capped to rx, so a snippet cannot change that program.
 ---
 --- A command's process group ends when it ends, times out, or the turn
 --- is stopped; on Linux, so does what it started outside the group,

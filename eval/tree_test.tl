@@ -85,7 +85,7 @@ local function test_the_agent_is_held_to_the_runs_budget()
   local o = options({ "--arm", "a=HEAD", "--effort", "low", "--provider", "openrouter", "--run-usd", "0.25", "--round-usd",
     "1", "--out", "/o" })
   assert(table.concat(Tree.command(o.arms[1]!, o, "do it"), " ") == "bin/cosmic agent ask --model sonnet --commands " ..
-      "--commands --budget cost=0.2500 --provider openrouter --effort low do it")
+      "--budget cost=0.2500 --provider openrouter --effort low do it")
 end
 
 local function test_every_arm_of_a_task_runs_before_the_next_task()
