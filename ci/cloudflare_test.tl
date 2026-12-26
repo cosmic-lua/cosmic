@@ -5,7 +5,7 @@ local Http = require("cosmic.http")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 
-Test.policy{ grants = { { path = "desktop/store/", letters = "r" } } }
+Test.policy{}
 
 local record Listed
   hash: string

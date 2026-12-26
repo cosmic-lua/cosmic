@@ -30,17 +30,19 @@ public key, and lets in only what that key signed. It has no mail addresses and 
   only after those.
 
 What it does see: when a box is asked for and from where, its kind and invite, the names that the owner gave the invites, and how large its pieces are and which of them changed.
-Anyone can use up the requests that the free plan has for a day, 100,000 for the account: the store then answers no one until midnight UTC.
+Anyone can use up the requests that the free plan has for a day, 100,000 for the account: the store then answers no one until midnight UTC. The same holds for
+the 100,000 rows that all programs of the account may write in a day: a piece of 1 MB is about 20, and a small one or a new number 2 to 5.
 The desktop goes on without it.
 
-The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass. The first time, and to give it another
-`OWNER`, a person does so, with an API token of Cloudflare's as [web-deploy.md] says:
+The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass. The site waits where the store does not answer. The first time, and to give it another
+`OWNER`, a person puts it there, with an API token of Cloudflare's as [web-deploy.md] says:
 
     sh desktop/store/lay.sh /tmp/store && cd /tmp/store
     OWNER=... cosmic deploy --name cosmic-boxes --env OWNER cmd/boxes
 
 On a machine of one's own, `cosmic build cmd/boxes` there makes a program that listens at PORT of the loopback and keeps its files where it is
-started. [`boxes_test.tl`] tests it, and [`../tests/store.cjs`] with two browsers.
+started. [`boxes_test.tl`] tests it, and [`../tests/store.cjs`] with two browsers, in
+Cloudflare's own runtime where WRANGLER names that program.
 
 [`../tests/store.cjs`]: ../tests/store.cjs
 [`boxes.tl`]: boxes.tl

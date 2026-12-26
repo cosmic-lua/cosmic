@@ -11,5 +11,5 @@ for _ in 1 2 3 4 5 6; do
   [ "$code" != 401 ] || break
   sleep 10
 done
-[ "$code" = 401 ] || { echo "the store answers $code"; cat "$RUNNER_TEMP/answer"; exit 1; }
+[ "$code" = 401 ] || { echo "the store answers $code; desktop/store/README.md says how a person gives it OWNER"; cat "$RUNNER_TEMP/answer"; exit 1; }
 CONFIG=$SITE/wrangler.json cosmic-ci cloudflare-deploy

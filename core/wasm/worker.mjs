@@ -59,12 +59,20 @@ export class Program extends DurableObject {
     const kept = way => Object.assign((url, stream) => {
       const handler = way(url, stream), {write} = handler;
       // What the program tells others is not to be ahead of what it keeps.
-      return Object.assign(handler, {write: bytes => { this.files?.commit(); write(bytes); }});
+      return Object.assign(handler, {write: bytes => { this.commit(); write(bytes); }});
     }, {direct: true});
     this.host = new Host({args: ['program'], env: {HOME: '/data', ...Object.fromEntries(words), ...store.words, PWD: '/data'}, schemes: {tcp: kept(tcp), tls: kept(fetched)}, out: log()});
     this.host.parents('/data/');
     if (this.files) this.host.mount('/data', this.files);
     ctx.blockConcurrencyWhile(() => this.started());
+  }
+  /** Keeps what the program wrote. Where Cloudflare refuses that, the program holds more in memory than its files have, so the next request starts it anew from those. */
+  commit() {
+    try { this.files?.commit(); } catch (error) {
+      console.error(String(error?.stack ?? error));
+      this.ctx.abort('its files could not be kept');
+      throw error;
+    }
   }
   /** Runs the program, and resolves once it listens. */
   async started() {
@@ -83,7 +91,7 @@ export class Program extends DurableObject {
   }
   async fetch(request) {
     const [port] = this.host.shared.ports.keys();
-    return ask(this.host, port, request, () => this.files?.commit());
+    return ask(this.host, port, request, () => this.commit());
   }
 }
 

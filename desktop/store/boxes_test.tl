@@ -1,5 +1,6 @@
 --- Holds [`desktop.store.boxes`] with less room, and a clock of the test's own.
 local Boxes = require("desktop.store.boxes")
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -56,12 +57,16 @@ local function pair(): Key.Secret
   return Key.generate("ed25519")
 end
 
+--- What `by` signs, of a body with that `hash`.
+local function authorization(by: Key.Secret, host: string, method: string, path: string, now: integer, hash: string): string
+  local time = string.format("%d", now)
+  return table.concat({ "Cosmic", time, hash, Codec.hex(by:sign(table.concat({ "cosmic store 1", host, method, path, time, hash, "" }, "\n"))) }, " ")
+end
+
 local function ask(it: It, by: Key.Secret, method: string, at?: string, body?: string, bent?: Bent): Web.TestResponse
   local path, how, words = "/1/" .. Codec.hex(by.public.bytes) .. (at or ""), bent or {}, body or ""
-  local time, hash = string.format("%d", how.time or it.now), Hash.hex_sha256(words)
-  local text = table.concat({ "cosmic store 1", how.host or "store.example", method, path, time, hash, "" }, "\n")
   return it.client:request(method, path, { body = how.body or words, peer = how.peer, headers = { Host = "store.example",
-    Authorization = table.concat({ "Cosmic", time, hash, Codec.hex((how.key or by):sign(text)) }, " ") } })
+    Authorization = authorization(how.key or by, how.host or "store.example", method, path, how.time or it.now, Hash.hex_sha256(words)) } })
 end
 
 --- What an answer of `status` said.
@@ -314,6 +319,47 @@ local function test_a_box_holds_what_came_last_and_before(tmp: string)
   is(ask(it, mine, "DELETE"), 200)
   is(make(it, mine, "desk"), 409)
   is(ask(it, desk(it), "GET", "/invites"), 200)
+end
+
+local function test_a_piece_that_comes_again_as_it_was_to_go_stays(tmp: string)
+  local it = server(tmp)
+  local mine = desk(it)
+  local piece = put(it, mine, "cut off")
+  it.now = it.now + 13 * 60 * MINUTE
+  assert(put(it, mine, "cut off") == piece)
+  is(hold(it, mine, 1, { piece }), 201)
+  assert(ask(it, mine, "GET", "/piece/" .. piece).body == "cut off")
+end
+
+local function test_no_body_is_waited_for_in_vain(tmp: string)
+  local now = Clock.now_ns() // 1000000
+  local it = server(tmp)
+  it.now = now
+  local sam = desk(it)
+  local app = assert(Boxes.app{ dir = it.dir, owner = Hash.hex_sha256(OWNER) })
+  local piece = Hash.hex_sha256("a piece")
+  -- The head of a request alone, which says that a body comes.
+  local function head(by: Key.Secret): string
+    local path = "/1/" .. Codec.hex(by.public.bytes) .. "/piece/" .. piece
+    return "PUT " .. path .. " HTTP/1.1\r\nHost: store.example\r\nContent-Length: 7\r\nAuthorization: " .. authorization(by, "store.example", "PUT", path, now, piece) .. "\r\n\r\n"
+  end
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    why(assert(client:raw(head(pair()), "PUT")), 404, "no such box")
+  end)
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local waiting: mut {Net.Conn} = {}
+    for i = 1, 16 do
+      local conn = assert(Net.connect(client.conn:peer()!))
+      assert(conn:write(head(sam)))
+      waiting[i] = conn
+    end
+    -- They came once a request after them is answered.
+    assert(assert(client:get("/")).status == 404)
+    why(assert(client:raw(head(sam), "PUT")), 429, "at once")
+    for _, conn in ipairs(waiting) do
+      assert(conn:close())
+    end
+  end)
 end
 
 local function test_a_box_takes_so_much_in_a_day(tmp: string)

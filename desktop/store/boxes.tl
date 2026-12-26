@@ -107,6 +107,8 @@ local MADE_MOST <const> = 100
 local ASKED_SIZE <const> = 16 << 10
 --- How often what waits for a time of its own is looked at, where requests come.
 local TIDY_MS <const> = 3600000
+--- The bodies that one network may have on their way at a time.
+local COMING_MOST <const> = 16
 --- The letters of a key that seals feedback.
 local HEARS <const> = 2368
 local NOBODY <const> = "the store has no owner now who could read it: try again another day"
@@ -313,15 +315,19 @@ local class Store
     self:run("DELETE FROM ask WHERE at < ?1", now - self.limits.asked_ms)
     self:run("UPDATE ask SET network = '' WHERE at <= ?1 AND network <> ''", now - DAY_MS)
   end
-  --- Drops what was sent and never held, and what is to be forgotten: every hour, where requests come.
+  --- Drops what was sent and never held, and what is to be forgotten: every hour, where requests come. It is whole by itself, before the
+  --- request, as the files that it drops go last, and the request may bring one of them again.
   function tidy(self)
     local now = self.now()
     if now - self.tidied < TIDY_MS then return end
     self.tidied = now
-    self:forget()
-    for _, row in ipairs(self:rows("SELECT DISTINCT box FROM piece WHERE at < ?1", now - DAY_MS // 2)) do
-      self:clean(row:text(1), now - DAY_MS // 2)
-    end
+    self:whole(function(): Web.Response
+      self:forget()
+      for _, row in ipairs(self:rows("SELECT DISTINCT box FROM piece WHERE at < ?1", now - DAY_MS // 2)) do
+        self:clean(row:text(1), now - DAY_MS // 2)
+      end
+      return say(200, {})
+    end)
   end
 
   --- The key that seals feedback, or nil where nobody would read it.
@@ -469,11 +475,11 @@ end
 
 local function take(store: Store, asked: Asked): Web.Response
   local hash = part(asked, "hash")
-  if hash ~= Hash.hex_sha256(asked.body) then
-    return refuse(400, "the piece has another name than its hash")
-  end
-  if asked.body == "" then return refuse(400, "the piece is empty") end
   return in_box(store, asked, function(box: Box): Web.Response
+    if hash ~= Hash.hex_sha256(asked.body) then
+      return refuse(400, "the piece has another name than its hash")
+    end
+    if asked.body == "" then return refuse(400, "the piece is empty") end
     local there = store:count("SELECT count(*) FROM piece WHERE box = ?1 AND hash = ?2", box.key, hash) > 0
     local size = if there then 0 else #asked.body end
     -- What is held now and before, and what comes to be held.
@@ -702,10 +708,12 @@ local function ask(store: Store, asked: Asked): Web.Response
   return say(201, {})
 end
 
---- Has `work` answer what the box's own key signed, and nothing else.
-local function with_key(store: Store, requests: Attempts.Tally, work: function(Store, Asked): Web.Response): Web.Handler
+--- Has `work` answer what the box's own key signed, and nothing else. The body of who has no box is read only with `strangers`: all share the
+--- room of one program, so nobody is to fill it with bodies that wait.
+local function with_key(store: Store, requests: Attempts.Tally, coming: mut {string: integer}, strangers: boolean, work: function(Store, Asked): Web.Response): Web.Handler
   return function(req: Web.Request): Web.Response
-    if requests:add(Attempts.client_key(req), 1) > store.limits.minute then
+    local client = Attempts.client_key(req)
+    if requests:add(client, 1) > store.limits.minute then
       return refuse(429, "too many requests", { wait = 60 })
     end
     local key = req.params["key"] or ""
@@ -722,12 +730,26 @@ local function with_key(store: Store, requests: Attempts.Tally, work: function(S
     if math.abs(store.now() - math.tointeger(tonumber(time))!) > SKEW_MS then
       return refuse(401, "the request is of another time", { now = store.now() })
     end
-    local body = assert(req:bytes())
+    store:tidy()
+    local box = store:box(key)
+    if not strangers and (box == nil or box.gone) then
+      -- No work goes on without a box, so each says why not.
+      return store:whole(function(): Web.Response
+        return work(store, { req = req, key = key, body = "" })
+      end)
+    end
+    if (coming[client] or 0) >= COMING_MOST then
+      return refuse(429, "too many requests at once", { wait = 60 })
+    end
+    coming[client] = (coming[client] or 0) + 1
+    local body, _ = req:bytes()
+    local left = coming[client]! - 1
+    if left > 0 then coming[client] = left else coming[client] = nil end
+    if body == nil then return refuse(400, "the body did not come") end
     if Hash.hex_sha256(body) ~= hash then
       return refuse(400, "the body is not the one that was signed")
     end
     return store:whole(function(): Web.Response
-      store:tidy()
       return work(store, { req = req, key = key, body = body })
     end)
   end
@@ -761,8 +783,9 @@ function Boxes.app(spec: Boxes.Spec): (Web.App) | (nil, Failure)
     end
   end
   local requests = Attempts.tally{ window_ns = Clock.minutes(1) }
+  local coming: mut {string: integer} = {}
   local function route(method: string, path: string, work: function(Store, Asked): Web.Response, most?: integer): Web.Route
-    return Web.route(method, "/1/:key" .. path, with_key(store, requests, work), { body_limit = most or ASK_MOST })
+    return Web.route(method, "/1/:key" .. path, with_key(store, requests, coming, work == make or work == ask, work), { body_limit = most or ASK_MOST })
   end
   return Web.app{
     routes = {

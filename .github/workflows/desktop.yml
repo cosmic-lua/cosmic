@@ -80,6 +80,7 @@
           name: "fetch Playwright and wrangler",
           run: "mkdir \"$RUNNER_TEMP/playwright\" && cp desktop/tests/package.json desktop/tests/package-lock.json \"$RUNNER_TEMP/playwright\" && cd \"$RUNNER_TEMP/playwright\" && npm ci --ignore-scripts --no-audit --no-fund && printf '%s\\n' \"CHROME=$(command -v google-chrome)\" \"NODE_PATH=$RUNNER_TEMP/playwright/node_modules\" \"WRANGLER=$RUNNER_TEMP/playwright/node_modules/.bin/wrangler\" >> \"$GITHUB_ENV\" && google-chrome --version",
         },
+        {name: "run the tests of the store", "timeout-minutes": 5, run: "bin/cosmic test desktop/store"},
         {
           name: "run the tests of a program as a Worker",
           "timeout-minutes": 5,
