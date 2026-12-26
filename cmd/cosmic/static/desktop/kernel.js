@@ -392,17 +392,17 @@ export class Kernel {
     }, () => stop.abort());
     to({opened: true});
     try {
-      const head = await came.head(), body = await came.whole(head);
-      if (!stop.signal.aborted) await this.fetched(site, head, body, to, stop.signal);
+      const head = await came.head(), body = await came.whole(head), [method, path] = head.first.split(' ');
+      if (!stop.signal.aborted) await this.fetched(site, {method, path, headers: [...head.headers]}, body, to, stop.signal);
     } catch (error) { if (!stop.signal.aborted) to({why: error.message}); }
   }
-  async fetched({host, port, agent, keyed, inside, git, leads}, {first, headers}, body, to, signal) {
-    const [method, path] = first.split(' '), began = performance.now(), took = {sent: body.length, got: 0, ok: false};
+  async fetched({host, port, agent, keyed, inside, git, leads}, {method, path, headers}, body, to, signal) {
+    const began = performance.now(), took = {sent: body?.length, got: 0, ok: false};
     try {
       // A path that does not begin as one would go on with the host's name.
       if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
       const url = new URL(`https://${host.includes(':') ? `[${host}]` : host}:${port}${path}`), kept = new Headers();
-      const own = [...headers].filter(([name]) => !OWN_HEADERS.test(name));
+      const own = headers.filter(([name]) => !OWN_HEADERS.test(name));
       // The tab's own program puts a key in, where the program holds the word for one and may send it there. A request with none of the
       // headers that it looks at goes as it is: a clone sends thousands.
       const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, method, query: git && url.pathname === '/graphql' && !url.search ? decoder.decode(body) : undefined, git, keyed, inside, headers: own});
