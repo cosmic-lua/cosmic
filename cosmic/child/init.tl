@@ -5245,7 +5245,15 @@ function Child.run(argv: {string}, opts: Options): (Result) | (nil, Failure)
   if opts.stdin == "stream" or opts.stdout == "stream" or opts.stderr == "stream" then
     error("child: a \"stream\" is read or written while the child runs: use Child.start", 2)
   end
-  return run_checked(argv, opts)
+  local Measured = require("internal.cosmic.measured")
+  local began = if Measured.tell ~= nil then Clock.monotonic_ns() else 0 end
+  local result, why = run_checked(argv, opts)
+  local tell = Measured.tell
+  if tell ~= nil then
+    tell("child", Fs.basename(argv[1] or ""), began, result == nil or result.code ~= 0)
+  end
+  if result == nil then return nil, why end
+  return result
 end
 
 return Child

@@ -7,7 +7,11 @@
 // Names and values are words of this code and numbers. What a person typed, what a file or a host is called and what an error
 // says stay out, as any of it may be a secret. The one exception is what a person's own programs and apps are called: the tab's
 // own program keeps the name of a .tl file, and turns any other first word into a command that it knows, or into "other".
-const EVERY_MS = 10_000, HOLDS_MS = 300_000, EVENTS_MOST = 500, MINUTE_MOST = 30, LEFT = 'measured', SHIFT_LEAST = 0.02, INPUT_LEAST = 200, FELT_LEAST = 50;
+const EVERY_MS = 10_000, HOLDS_MS = 300_000, EVENTS_MOST = 500, MINUTE_MOST = 30, LEFT = 'measured', SHIFT_LEAST = 0.02, INPUT_LEAST = 200, FELT_LEAST = 50, PROGRAM_MOST = 1000, BYTES_MOST = 400_000;
+/** What each program named so far: past NAMES_MOST, its next is `other`. */
+const NAMES_MOST = 500, names = new Map();
+/** A few words and numbers of `more`. */
+const few = more => Object.fromEntries(Object.entries(more ?? {}).filter(([key, value]) => /^\w{1,40}$/.test(key) && (Number.isFinite(value) || typeof value === 'boolean' || typeof value === 'string' && value.length <= 80)).slice(0, 8));
 /** What a jump may have happened in, the narrowest first. */
 const SPOTS = ['.talk', '.term', '.app', '.tools', '.body', '.window'];
 let events = [], times = new Map(), keep = null, started = false, handed = null, minute = 0, many = new Map();
@@ -22,10 +26,39 @@ export function time(kind, name, ms, failed = false) {
   if (!one) times.set(key, one = {kind, name, count: 0, failed: 0, total: 0, most: 0});
   one.count++; one.failed += failed ? 1 : 0; one.total += ms; one.most = Math.max(one.most, ms);
 }
+/** Adds `calls` of one kind of work that a program counted by itself. */
+function add(kind, name, {under, count, failed, total, most}) {
+  if (![count, failed].every(Number.isSafeInteger) || ![under, total, most].every(Number.isFinite) || !(under > 0) || !(failed >= 0 && failed <= count && count <= 1e7) || !(total >= 0 && total <= 1e10) || !(most >= 0 && most <= 1e10)) return;
+  const key = `${kind} ${name} ${under}`, one = times.get(key);
+  if (!one) return void times.set(key, {kind, name, count, failed, total, most});
+  one.count += count; one.failed += failed; one.total += total; one.most = Math.max(one.most, most);
+}
+/** Takes what the person's program `called` measured of itself, in lines as cosmic/measure.tl writes them. Its spans and events have the names that it gave
+ *  them. Its SQL and what else the library told of may hold more than the program's own words, so they have the program's name alone. */
+export function from(called, text) {
+  called = called.replace(/^(\/home\/tab|\.)\//, '');
+  if (!names.has(called)) names.set(called, new Set());
+  const known = names.get(called), named = ({kind, name}) => {
+    if (/^(sql|serve|child)$/.test(kind)) return called;
+    if (!/^(span|event)$/.test(kind) || typeof name !== 'string') return null;
+    const it = `${called} ${name.slice(0, 80)}`;
+    return known.has(it) || known.size < NAMES_MOST && known.add(it) ? it : 'other';
+  };
+  let [times, events] = [PROGRAM_MOST, PROGRAM_MOST];
+  // A line that the limit cuts is no JSON any more.
+  for (const line of text.slice(0, BYTES_MOST).split('\n')) if (line) try {
+    const {time: one, event: it} = JSON.parse(line), name = named(one ?? it);
+    if (name && one && times-- > 0) add(one.kind, name, one);
+    if (name && it && events-- > 0) note(Number.isSafeInteger(it.at) ? it.at : Date.now(), it.kind, name, Number.isFinite(it.ms) ? it.ms : undefined, few(it.more));
+  } catch { /* It is none of them. */ }
+}
 /** Notes that `kind` happened, and how long it took where that is known. More of one kind than MINUTE_MOST a minute are only counted. */
 export function event(kind, name, ms, more = {}) {
   if (ms !== undefined) time(kind, name, ms, more.ok === false);
-  const at = Date.now(), now = Math.floor(at / 60_000);
+  note(Date.now(), kind, name, ms, more);
+}
+function note(at, kind, name, ms, more) {
+  const now = Math.floor(Date.now() / 60_000);
   if (now !== minute) { minute = now; many.clear(); }
   many.set(kind, (many.get(kind) ?? 0) + 1);
   if (many.get(kind) > MINUTE_MOST || events.length >= EVENTS_MOST) return;
@@ -118,7 +151,7 @@ export function begin(take, more, counts) {
 function put_by() {
   if (!events.length && !times.size) return;
   if (!started) start(undefined, {});
-  const bare = one => ({...one, ...(/^(program|app|view|draw)$/.test(one.kind) ? {name: 'other'} : {}), ...(one.more ? {more: {...one.more, app: undefined}} : {})}), before = left();
+  const bare = one => ({...one, ...(/^(program|app|view|draw|span|event|sql|serve|child)$/.test(one.kind) ? {name: 'other'} : {}), ...(one.more ? {more: {...one.more, app: undefined}} : {})}), before = left();
   const batch = {events: [...before?.events ?? [], ...events.map(bare)].slice(-EVENTS_MOST), times: [...before?.times ?? [], ...[...times.values()].map(bare)].slice(-EVENTS_MOST)};
   events = []; times = new Map();
   try { localStorage[LEFT] = JSON.stringify(batch); } catch { /* No room. */ }
