@@ -138,6 +138,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`hear.js`] takes what the person says after a press on the microphone. On an iPhone the browser's own recognition hears it, by Apple,
   and the words come while they are said. Elsewhere, and where an iPhone does not let the page have that, a recording goes to
   OpenRouter or OpenAI, by the key that the tab holds. The words come into the message field, to be read before they are sent.
+- A computer with a graphics chip that its browser lends to pages can write down speech by itself, and the words come while they are said ([`voice.js`]). The chat offers that
+  beside the first recording, and what it takes, some 310 to 330 MB, is loaded only at a press there: Cohere Transcribe 2 Nano, by Hugging Face, and ONNX Runtime, which runs it.
+  The program of that runtime is not in the page, so [`voice-worker.js`] runs it only if it has the sum that `voice.js` names, as with every file. It reads what was said last
+  again each 0.3 s, as Earshot (github.com/rjwittams/earshot) does, so a word may still change after it is shown. A phone does without: the model takes about 1 GB of its memory.
+  [`tests/voice.cjs`] plays the worker, and [`tests/voice-chip.cjs`] measures the real one, by hand.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
@@ -264,6 +269,10 @@ token: those go by the browser. The config and the token lie with the node's key
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`frames.js`]: ../cmd/cosmic/static/desktop/frames.js
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
+[`voice.js`]: ../cmd/cosmic/static/desktop/voice.js
+[`voice-worker.js`]: ../cmd/cosmic/static/desktop/voice-worker.js
+[`tests/voice.cjs`]: tests/voice.cjs
+[`tests/voice-chip.cjs`]: tests/voice-chip.cjs
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`layout.js`]: ../cmd/cosmic/static/desktop/layout.js
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
