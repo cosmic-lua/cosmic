@@ -268,8 +268,8 @@ const tab = {
   hosts: async () => [...await hosts.list()].sort(), forget_hosts, write: (path, bytes) => kernel.write(path, bytes),
   /** What `text` names, read in the directory `at` (cmd/cosmic/tabos/meant.tl): {kind, to, line, column}, or null. `home`: where nothing is
    *  there, the home directory and the apps count too. */
-  async meant(text, at = '~', home = true) { const got = await cosmic('meant', {text, at, home}); return got.kind ? got : null; },
-  async open(what) { const got = await tab.meant(what); if (got && got.kind !== 'site') await goes(got); else if (got || !await reopened(what)) browse(what); },
+  async meant(text, at = '~', home = true) { await ruled(); const got = await cosmic('meant', {text, at, home}); return got.kind ? got : null; },
+  async open(what, got) { got ??= await tab.meant(what); if (got && got.kind !== 'site') await goes(got); else if (got || !await reopened(what)) browse(got?.to ?? what); },
   /** Whether messages may come to the terminals; `on` sets it. */
   messages: async on => !await word('mute', on === undefined ? undefined : !on),
   /** The person chose the model `name`, or none, by `cosmic agent model`. */
@@ -307,7 +307,7 @@ function shows() { kernel.shows([...[...windows.values()].map(w => w.id), ...clo
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { if (path === DEFAULTS) { offered = null; for (const w of windows.values()) w.lists?.(); } if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of [...windows.values(), ...ahead.values()]) w.follows?.(path, from); if (own_name(path)) unready(); ready_soon(); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { if (path === RULES) { rules = null; ruled(); } if (path === DEFAULTS) { offered = null; for (const w of windows.values()) w.lists?.(); } if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of [...windows.values(), ...ahead.values()]) w.follows?.(path, from); if (own_name(path)) unready(); ready_soon(); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -1424,6 +1424,29 @@ function painted() {
 }
 /** Types `line`, which speaks of the files as this page names them: in a terminal that has gone elsewhere, for the home directory. */
 const run_here = line => type(line, true);
+/** Puts `line` at the prompt of a terminal where nothing runs and nothing is typed, and enters nothing. */
+function puts(line) {
+  const w = stack().find(w => w.terminal?.idle && !w.agent && !w.terminal.input.value) ?? shellWindow(true), {input} = w.terminal;
+  front(w); input.value = line; input.dispatchEvent(new Event('input', {bubbles: true})); input.focus();
+}
+/** Has the rules of the person's open.tl be known, which runs once and again when it has changed. Where it fails, those of before stay, and the log says why. */
+let rules = null, rules_run = 0;
+const RULES = 'open.tl', RULES_MOST_MS = 15_000;
+function ruled() {
+  return rules ??= (async () => {
+    const run = ++rules_run;
+    let said = '', wrong = '';
+    if (await kernel.bytes(RULES)) {
+      const hand = Object.assign(tab.hand(), {from: RULES}), text = [new TextDecoder(), new TextDecoder()];
+      const program = kernel.start([RULES], {agent: hand, inside: true, env: {HOME: '/home/tab'}, out: (bytes, fd) => { const more = text[fd - 1].decode(bytes, {stream: true}); if (fd === 1) said = (said + more).slice(0, 1 << 20); else wrong = (wrong + more).slice(-2000); }});
+      const late = setTimeout(() => { wrong = 'it took too long'; program.kill(); }, RULES_MOST_MS);
+      try { if (await program.done) wrong ||= 'it failed'; else wrong = ''; } finally { clearTimeout(late); hand.end(); }
+    }
+    if (run !== rules_run) return;
+    if (!wrong) await cosmic('rules', {text: said}).catch(error => { wrong = error.message; });
+    if (wrong) note(`${RULES}: ${wrong.trim()}`);
+  })().catch(error => note(`${RULES}: ${error.message}`));
+}
 /** Types `line` in a terminal where nothing runs, and enters it. */
 function type(line, home = false) {
   const idle = stack().find(w => w.terminal?.idle && !w.agent);
@@ -1632,22 +1655,25 @@ async function opens(hand, what, typing) {
     if (what !== 'exit:') return void type(what);
     await cosmic('exit', {name: ''}); return looks();
   }
-  const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)*\/$/.test(what) ? `http://${what}` : null;
-  if (hand.own && (site || what.endsWith('/'))) return void browse(what);
+  const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)*\/$/.test(what) ? `http://${what}` : got?.kind === 'site' ? got.to : null;
+  if (hand.own && (site || what.endsWith('/'))) return void browse(got?.kind === 'site' ? site : what);
   if (site) return void await hand.act('open', {what: site});
   if (got) return goes(got);
   throw new Error(`there is no file ${what}`);
 }
 /** Opens `got`, which is no site, and gives its window. */
-async function goes(got) {
+async function goes(got, line = got.to) {
+  if (got.kind === 'command') return void puts(got.to);
+  if (got.kind === 'comment') return void await tab.comment({words: line, most: 8000, from: 'the line that was pressed'}, got.to, stack().find(w => w.terminal)?.terminal);
   if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder`);
   return visit(got.to, undefined, got);
 }
 /** Opens the name that a person pressed with Cmd or Ctrl, in what `w` shows. `spot` is the text around that place. */
 async function follows(w, {before, after, at}) {
+  await ruled();
   const got = await cosmic('meant', {before, after, at: at ?? `~/${shows_file(w)?.replace(/[^/]*$/, '') ?? ''}`});
   // A program may have printed it: the address may tell the site what that program read.
-  if (got.kind === 'site') { if (await asker.ask(`Go to ${got.to.slice(0, 1000)} ?`, `${named(w)} shows this address.`, {about: w.node})) await browseOut(got.to); } else if (got.kind) await goes(got);
+  if (got.kind === 'site') { if (await asker.ask(`Go to ${got.to.slice(0, 1000)} ?`, `${named(w)} shows this address.`, {about: w.node})) await browseOut(got.to); } else if (got.kind) await goes(got, before + after);
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
 function linked(page, go) {
@@ -2016,7 +2042,7 @@ async function arrive() {
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
-phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: () => [...windows.values()].find(w => w.node.classList.contains('front')), offer: tapped => cosmic('tap', tapped)}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {hear, say: says_to_agent}); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: () => [...windows.values()].find(w => w.node.classList.contains('front')), offer: async tapped => { await ruled(); return cosmic('tap', tapped); }}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {hear, say: says_to_agent}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

@@ -236,6 +236,21 @@ file in an editor, where Save sets them. What new editors and apps begin with is
 echo '*.md: wrap off' >> ~/.config/cosmic/settings
 ```
 
+You also say what a text opens. Put rules in the file `open.tl`, and a click with Cmd or Ctrl, a tap on a phone, and `open` go by them first:
+
+```teal
+local Open = require("cosmic.open")
+Open.run({
+  { match = [[#(\d+)]], site = "https://github.com/cosmic-lua/cosmic/pull/$1" },
+  { match = [[note:(\w+)]], file = "notes/$1.md" },
+  { match = [[commit ([0-9a-f]{7,})]], command = "git show $1" },
+  { match = [[ask: (.+)]], comment = "Look into this: $1" },
+})
+```
+
+A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` goes to the agent with the line.
+`cosmic docs cosmic.open` tells more.
+
 A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that
 is not saved. `grep -il heron /dev/windows/*/body` finds an old talk, `open k7f2` brings that window back, and `rm -r /dev/windows/k7f2`
 removes it for good. What looks like a key is not shown there.

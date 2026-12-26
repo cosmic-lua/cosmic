@@ -33,13 +33,17 @@ local function quoted(name: string): string?
   return if name:sub(1, 1) == "-" then "'./" .. name .. "'" else "'" .. name .. "'" end
 end
 
---- What `tapped` offers, among the files `paths`, or nil where the word is nothing that a line can take.
-function Tap.offer(tapped: Tap.Word, paths: {string}): Tap.Offer?
+--- What `tapped` offers, among the files `paths`, where a rule of the person's makes it `ruled`, or nil where the word is nothing that a line can take.
+function Tap.offer(tapped: Tap.Word, paths: {string}, ruled?: Meant.Target): Tap.Offer?
   -- A line that was entered runs again, as it is.
   local lines: mut {string} = {}
   if tapped.line ~= "" then lines[1] = tapped.line end
   local spot = tapped.spot
-  local got = Meant.find(spot, paths)
+  local got = ruled or Meant.find(spot, paths)
+  if got ~= nil and (got.kind == "command" or got.kind == "comment") then
+    lines[#lines + 1] = (if got.kind == "comment" then "✦ " else "" end) .. got.to
+    return { word = "", lines = lines, left = got.left, right = got.right }
+  end
   local word: string? = nil
   if got ~= nil then
     -- The prompt may stand elsewhere by now than where the name was printed.

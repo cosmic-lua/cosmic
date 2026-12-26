@@ -318,6 +318,7 @@ export class Agent {
     }
     const got = await desk.meant(what), back = !got && await desk.reopened(what);
     if (back) { desk.did(this, `opened “${back.name ?? back.heading()}” again`, back); return placed(back); }
+    if (got && /^com/.test(got.kind)) throw new Error(`a rule of the person's open.tl makes this ${got.kind} of it: ${got.to}`);
     if (got && got.kind !== 'site') {
       if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder: open a file`);
       const w = await desk.view(got.to, this, got);
@@ -327,6 +328,7 @@ export class Agent {
       const problems = w.app && await w.check();
       return {...this.row(w), ...(problems ? {problems, ms: w.ms} : {})};
     }
+    if (got) what = got.to;
     if (!/^\w+:/.test(what)) throw new Error(`there is no file ${what}; a site is named http://…`);
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');

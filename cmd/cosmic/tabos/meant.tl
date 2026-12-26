@@ -1,6 +1,8 @@
 --- What a text means on the desktop: a file or a folder that is there, a line of a file, a site, or an app. A tap, a click
 --- with Cmd or Ctrl, `open` and `edit` all ask this, so a word leads to the same place wherever it stands.
 
+local Open = require("cosmic.open")
+
 local record Meant
   --- A place in a line of text, as a click gives it.
   record Spot
@@ -14,9 +16,9 @@ local record Meant
 
   --- What was meant.
   record Target
-    --- an `app` is one that was called by its name alone
-    kind: "file" | "folder" | "site" | "app"
-    --- the name of the file, or of the app's file, or of the folder, which is empty for the home directory; or the address of the site
+    --- an `app` is one that was called by its name alone; a `command` and a `comment` are what a rule of the person's gave
+    kind: "file" | "folder" | "site" | "app" | "command" | "comment"
+    --- the name of the file, or of the app's file, or of the folder, which is empty for the home directory; or the address of the site, the line of the command, or the words for the agent
     to: string
     --- the line of the file, from 1
     line?: integer
@@ -168,6 +170,27 @@ local function site_in(left: string, right: string): Meant.Target?
     end
     from = math.max(last, first) + 1
   end
+end
+
+--- What the person's `rules` ([`cosmic.open`]) make of the place between `before` and `after`, or of all of `after` where `whole`: the first that
+--- fits, and whose file is one of `paths`.
+function Meant.ruled(rules: {Open.Rule}, before: string, after: string, whole: boolean, paths: {string}): Meant.Target?
+  for _, one in ipairs((if whole then Open.find_whole(rules, after) else Open.find(rules, before, after) end)) do
+    local got: Meant.Target? = nil
+    if one.kind == "file" then
+      got = lined(one.to, "~", there(paths), true)
+    elseif one.kind == "site" then
+      if site(one.to) then
+        got = { kind = "site", to = one.to, name = one.to, home = false, left = "", right = "" }
+      end
+    else
+      got = { kind = if one.kind == "command" then "command" else "comment" end, to = one.to, name = one.to, home = false, left = "", right = "" }
+    end
+    if got ~= nil and got.kind ~= "folder" then
+      return { kind = got.kind, to = got.to, line = got.line, column = got.column, name = got.name, home = got.home, left = one.left, right = one.right }
+    end
+  end
+  return nil
 end
 
 --- What the whole of `text` means, among the files `paths`, read in the directory `at`. `home` looks from the home directory
