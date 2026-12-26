@@ -15,7 +15,8 @@
 ---
 ---     sessions      id, cwd, started (Unix time), model (the last used),
 ---                   restarts and ended (of the last turn)
----     messages      session, seq (from 1), message (JSON)
+---     messages      session, seq (from 1), message (JSON), at (when it came,
+---                   Unix ms), model (of a reply)
 ---     outputs       id, session, tool, input (JSON), text (the whole
 ---                   output), is_error, call (the tool_use id), shown
 ---                   (what the model read, where less than text)
@@ -59,7 +60,8 @@
 ---                   block, and `carried`: from then on a request sends
 ---                   the summary, the `carried` messages before that one,
 ---                   and what follows, and the request for a summary what
----                   came before those
+---                   came before those. A message that holds a `clear`
+---                   block marks that a request sends only what follows
 ---
 --- A database of an older version is brought up to date as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
@@ -71,6 +73,7 @@
 --- 0700: it holds what the tools read. Read it with sqlite3, and
 --- delete it to forget every session.
 
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
@@ -125,27 +128,19 @@ local record Sessions
     is_error?: boolean
   end
 
-  --- What the request that made a message cost.
-  record Usage
-    --- The message its reply made.
+  --- A message as it is kept ([`Sessions.since`]).
+  record Kept
+    --- Its place in the session, from 1.
     seq: integer
-    --- The model that served it.
-    model: string
-    --- How long it took, in milliseconds.
-    mut ms: integer
-    --- Input tokens not read from or written to the cache.
-    mut input_tokens: integer
-    --- Output tokens.
-    mut output_tokens: integer
-    --- Input tokens read from the cache.
-    mut cache_read: integer
-    --- Input tokens written to the cache.
-    mut cache_write: integer
-    --- What it cost, in USD: nil for a model with no known price.
-    mut cost?: number
+    --- The message, as the API takes it.
+    message: Json.Value
+    --- When it came, as [`Clock.now_ns`] gives it; nil where an older cosmic kept it and no request tells.
+    at?: integer
+    --- The model that wrote it, where it is a reply.
+    model?: string
   end
 
-  --- One message of a session, as [`Sessions.read`] gives it.
+  --- One message of a session, as [`Sessions.messages`] gives it.
   record Message
     --- Its place in the session, from 1.
     seq: integer
@@ -153,24 +148,6 @@ local record Sessions
     role: string
     --- Its pieces, in order.
     parts: {Sessions.Part}
-    --- What its request cost, for a message a request's reply made.
-    mut usage?: Sessions.Usage
-  end
-
-  --- A session read for showing: its messages, as typed pieces, with what each reply cost.
-  record History
-    --- Its id.
-    id: integer
-    --- The directory it ran in.
-    cwd: string
-    --- When it started, as UTC.
-    started: string
-    --- The model it used last.
-    model: string
-    --- What all its requests cost, in USD, those that failed too: more than its messages' costs add to.
-    cost: number
-    --- Its messages, in order.
-    messages: {Sessions.Message}
   end
 
   --- One tool call's output, as [`Sessions.output`] keeps it.
@@ -294,6 +271,25 @@ CREATE TABLE allowed (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCE
   given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
 ]]
 
+--- What version 7 adds: when each message came, and the model of a reply. What was kept before has them from the requests: a reply and
+--- the message that it answers have the time of the request.
+local CAME <const> = [[
+ALTER TABLE messages ADD COLUMN at INTEGER;
+ALTER TABLE messages ADD COLUMN model TEXT;
+CREATE TEMP TABLE replied AS SELECT session, seq, min(started) AS started, coalesce(served, model) AS model
+  FROM requests WHERE seq IS NOT NULL AND status = 200 GROUP BY session, seq;
+CREATE INDEX temp.replied_by ON replied (session, seq);
+UPDATE messages SET
+  at = coalesce((SELECT started FROM replied r WHERE r.session = messages.session AND r.seq = messages.seq),
+    (SELECT started FROM replied r WHERE r.session = messages.session AND r.seq = messages.seq + 1)),
+  model = (SELECT model FROM replied r WHERE r.session = messages.session AND r.seq = messages.seq
+    AND messages.message ->> '$.role' = 'assistant');
+DROP TABLE replied;
+]]
+
+--- Version 8 adds no table: a message may be the mark of a clear, which a cosmic that does not know it would send.
+local CLEARS <const> = "SELECT 1"
+
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -375,7 +371,7 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -409,7 +405,7 @@ function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: str
     local id = db:last_insert_rowid()
     made = id
     for _, copy in ipairs({
-        "INSERT INTO messages (session, seq, message) SELECT ?2, seq, message FROM messages WHERE session = ?1",
+        "INSERT INTO messages (session, seq, message, at, model) SELECT ?2, seq, message, at, model FROM messages WHERE session = ?1",
         "INSERT INTO outputs (session, tool, input, text, is_error, call, shown) " ..
           "SELECT ?2, tool, input, text, is_error, call, shown FROM outputs WHERE session = ?1 ORDER BY id",
         "INSERT INTO pushed (session, repo, branch, oid) SELECT ?2, repo, branch, oid FROM pushed WHERE session = ?1",
@@ -469,15 +465,23 @@ function Sessions.keep_allowed(db: Sqlite.Handle, id: integer, does: string, giv
   return true
 end
 
+--- Forgets what auto mode let by in session `id`, as the talk that asked for it is over.
+function Sessions.forget_allowed(db: Sqlite.Handle, id: integer): (true) | (nil, Failure)
+  local ok, why = db:run("DELETE FROM allowed WHERE session = ?1", { { integer = id } })
+  if not ok then return nil, why end
+  return true
+end
+
 --- Keeps `message` as the next of session `id`, and `model` as the
---- session's last, in one transaction.
-function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model: string): (true) | (nil, Failure)
+--- session's last, in one transaction. It came at `at`, as [`Clock.now_ns`] gives it; now, with none.
+--- A reply was written by `served`, where that is another model than the one asked.
+function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model: string, at?: integer, served?: string): (true) | (nil, Failure)
   local text, why = Json.encode(message)
   if text == nil then return nil, why end
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
-    local ok, run_why = db:run([[INSERT INTO messages (session, seq, message)
-      SELECT ?1, coalesce(max(seq), 0) + 1, ?2 FROM messages WHERE session = ?1]],
-      { { integer = id }, { text = text } })
+    local ok, run_why = db:run([[INSERT INTO messages (session, seq, message, at, model)
+      SELECT ?1, coalesce(max(seq), 0) + 1, ?2, ?3, CASE WHEN ?2 ->> '$.role' = 'assistant' THEN ?4 END FROM messages WHERE session = ?1]],
+      { { integer = id }, { text = text }, { integer = (at or Clock.now_ns()) // Clock.ms(1) }, { text = served or model } })
     if not ok then return nil, run_why end
     return db:run("UPDATE sessions SET model = ?2 WHERE id = ?1", { { integer = id }, { text = model } })
   end)
@@ -521,6 +525,31 @@ function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil
     out[#out + 1] = m
   end
   return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }
+end
+
+--- When session `id` was started, in Unix seconds, or false where it is not there. An id is given again once its session is deleted, so
+--- the two together say which session it is.
+function Sessions.began(db: Sqlite.Handle, id: integer): (integer | false) | (nil, Failure)
+  local rows, why = db:rows("SELECT started FROM sessions WHERE id = ?1", { { integer = id } })
+  if rows == nil then return nil, why end
+  local row = rows[1]
+  if row == nil then return false end
+  return row:integer(1)
+end
+
+--- The messages of session `id` that came after the one at place `after` (0 for all), in order: none yet, where nothing more came.
+function Sessions.since(db: Sqlite.Handle, id: integer, after: integer): ({Sessions.Kept}) | (nil, Failure)
+  local rows, why = db:rows("SELECT seq, message, at, model FROM messages WHERE session = ?1 AND seq > ?2 ORDER BY seq",
+    { { integer = id }, { integer = after } })
+  if rows == nil then return nil, why end
+  local out: mut {Sessions.Kept} = {}
+  for _, row in ipairs(rows) do
+    local message, bad = Json.decode(row:text(2), { null_value = Json.null })
+    if message == nil then return nil, Failure.within(bad, "session " .. tostring(id)) end
+    table.insert(out, { seq = row:integer(1), message = message, at = if row:null(3) then nil else row:integer(3) * Clock.ms(1) end,
+      model = if row:null(4) then nil else row:text(4) end })
+  end
+  return out
 end
 
 --- Keeps the whole output of a tool's call in session `id`: its id,
@@ -685,7 +714,8 @@ local function part_of(b: Json.Value): Sessions.Part?
   return { kind = kind, text = "" }
 end
 
---- `messages`, as the API takes them and [`Sessions.load`] gives them, each broken into parts, with no usage.
+--- `messages`, as the API takes them and [`Sessions.load`] gives them, each broken into parts (text, thinking, tool calls
+--- and their results).
 ---
 ---     print(Sessions.messages({ { role = "user", content = "hi" } })[1]!.parts[1]!.text) -- hi
 function Sessions.messages(messages: {Json.Value}): mut {Sessions.Message}
@@ -708,57 +738,6 @@ function Sessions.messages(messages: {Json.Value}): mut {Sessions.Message}
     table.insert(out, { seq = seq, role = who, parts = parts })
   end
   return out
-end
-
---- Session `id` as typed records for showing: its messages in order, each broken into parts (text, thinking,
---- tool calls and their results), and what each reply cost; or nil and why, where there is no such session.
----
----     local db = assert(Sessions.open(":memory:"))
----     local id = assert(Sessions.start(db, "/", "m", 0))
----     assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
----     local history = assert(Sessions.read(db, id))
----     print(history.messages[1]!.parts[1]!.text) -- hi
-function Sessions.read(db: Sqlite.Handle, id: integer): (Sessions.History) | (nil, Failure)
-  local found, why = db:rows([[SELECT cwd, datetime(started, 'unixepoch'), model,
-      coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0)
-    FROM sessions s WHERE id = ?1]], { { integer = id } })
-  if found == nil then return nil, why end
-  local row = found[1]
-  if row == nil then return nil, Failure.new("no session " .. tostring(id)) end
-  local loaded, load_why = Sessions.load(db, id)
-  if loaded == nil then return nil, load_why end
-  local usages, usage_why = db:map([[SELECT seq, coalesce(served, model), ms, coalesce(input_tokens, 0),
-      coalesce(output_tokens, 0), coalesce(cache_read, 0), coalesce(cache_write_5m, 0) + coalesce(cache_write_1h, 0),
-      cost FROM requests WHERE session = ?1 AND seq IS NOT NULL ORDER BY id]], { { integer = id } },
-    function(r: Sqlite.Row): Sessions.Usage
-      local usage: Sessions.Usage = { seq = r:integer(1), model = r:text(2), ms = r:integer(3), input_tokens = r:integer(4),
-        output_tokens = r:integer(5), cache_read = r:integer(6), cache_write = r:integer(7) }
-      if not r:null(8) then usage.cost = r:number(8) end
-      return usage
-    end)
-  if usages == nil then return nil, usage_why end
-  local by_seq: mut {integer: Sessions.Usage} = {}
-  -- A reply asked for again (a retry, a resumed turn) adds to the message's usage.
-  for _, u in ipairs(usages) do
-    local before = by_seq[u.seq]
-    if before == nil then
-      by_seq[u.seq] = u
-    else
-      before.ms = before.ms + u.ms
-      before.input_tokens = before.input_tokens + u.input_tokens
-      before.output_tokens = before.output_tokens + u.output_tokens
-      before.cache_read = before.cache_read + u.cache_read
-      before.cache_write = before.cache_write + u.cache_write
-      local a, b = before.cost, u.cost
-      if a ~= nil and b ~= nil then before.cost = a + b elseif b ~= nil then before.cost = b end
-    end
-  end
-  local messages = Sessions.messages(loaded.messages)
-  for _, m in ipairs(messages) do
-    if m.role == "assistant" then m.usage = by_seq[m.seq] end
-  end
-  return { id = id, cwd = row:text(1), started = row:text(2), model = row:text(3), cost = row:number(4),
-    messages = messages }
 end
 
 return Sessions

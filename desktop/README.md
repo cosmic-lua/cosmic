@@ -7,6 +7,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `programs.sh` makes its program in `out/`, which is not kept here: cosmic, as `core.wasm` and its database in parts of 256 KB. The pages a start reads lie in the first parts,
   so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
+- `/docs`, `/errors`, `/guides` and `/help` are pages to read, one for each name: `/docs/cosmic.csv`, `/errors/nil_not_allowed`,
+  `/guides/sql`, `/help/test`. They are there at once, with no script and no desktop, and with `.md` after the address each is
+  Markdown. [`cmd/cosmic/pages.tl`] makes them of the database that a cosmic carries: `cosmic desktop` as they are asked for,
+  `programs.sh` as files. [`tests/pages.cjs`] tests them.
 - `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet: `cosmic desktop --node`, which the page starts.
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
   the file `key`, or, once `cosmic lock` has run, sealed by a passkey in the file `lock`. So a lock changes these two alone. A store
@@ -34,7 +38,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   hears of it.
 - [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
   `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
-  terminal's own. What is written to the `body` of an editor or a
+  terminal's own. Where something runs in a window, its row says what (`runs`), and `echo stop > …/ctl` ends it, as Ctrl-C or
+  Stop does. What is written to the `body` of an editor or a
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/3/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
@@ -56,7 +61,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   thing that nothing keeps it from is to hold the graphics card, which all windows share, for one frame; it is not drawn again after that.
   [`apps/darkroom.tl`] changes the colors of a photo so, and [`tests/shader.cjs`] tests it.
 - [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
-- The windows of files and of machines are such apps as well, [`apps/files.tl`] and [`apps/machines.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
+- The windows of files, of machines and of the log are such apps as well, [`apps/files.tl`], [`apps/machines.tl`] and [`apps/log.tl`], and so is what shows a picture, a text or Markdown, [`apps/view.tl`], and what edits one, [`apps/edit.tl`], one program for each file, which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
   was, which says why. The window of files and that of search run before they are opened, but not
@@ -74,8 +79,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - A window that is drawn again does not flash: the page before stays below the new one, seen but `inert`, until [`frame.html`] tells
   that the new one is painted, for 2 seconds at most. A page of another site leaves at once. The canvas of an app whose program is another now
   stays in the same way. [`tests/smooth.cjs`] looks at the screen for it.
-- `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
-  desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
+- `picture` gives the agent an image of a window, or of the whole desktop, with what the pen drew over it. The page copies itself into an SVG
+  image and draws that ([`picture.js`]). What looks like a key is left out of all but a drawn page, which makes its own picture in its frame.
+  The site of a machine gives none. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
   the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
@@ -120,8 +126,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
   its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
-- `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand; `cosmic update`
-  loads the newer one. A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
+- `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand, and what runs in
+  each window; `cosmic update` loads the newer one, and asks first where that ends something. `doing` in `app.js` says what runs, for all of these;
+  the shell of a terminal tells it of its jobs (`&`). A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
   person's to run ([`cmd/cosmic/tabos/commands.tl`]).
 - The desktop measures itself. [`measure.js`] notes what happens and how long it takes: starts, programs, requests, windows, slow frames and keys,
   what jumps, errors by their place in the code. Every ten seconds [`cmd/cosmic/tabos/measure.tl`] keeps that in `measure.db`, a SQLite database of its own
@@ -153,13 +160,17 @@ token: those go by the browser. The config and the token lie with the node's key
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
 [`apps/darkroom.tl`]: apps/darkroom.tl
+[`apps/edit.tl`]: apps/edit.tl
 [`apps/files.tl`]: apps/files.tl
+[`apps/log.tl`]: apps/log.tl
 [`apps/machines.tl`]: apps/machines.tl
 [`apps/plot.tl`]: apps/plot.tl
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
+[`apps/view.tl`]: apps/view.tl
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
@@ -182,6 +193,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
+[`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
@@ -196,6 +208,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/find.cjs`]: tests/find.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
+[`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs
