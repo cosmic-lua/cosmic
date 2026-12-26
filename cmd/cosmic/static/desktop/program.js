@@ -30,8 +30,27 @@ const WINDOWS = '/dev/windows/', EVENTS = '/dev/events';
 const MEASURES = '/dev/measure';
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
 
-/** Where a build of cosmic's own tree keeps what it compiled. The page gives what is there at first (`builds` in kernel.js). */
-const BUILDS = '/root/.cache/cosmic/build/cache.db';
+/** Where builds keep what they made. The page has it between two programs (`built` in kernel.js). */
+const MADE = ['/tmp/cosmic/', '/root/.cache/cosmic/build/'];
+let made = new Map();
+/** Puts there what the last build left: each a path, that of a directory ending in a slash, a Blob, and what `place` has too. */
+function builds(files) {
+  for (const [path, blob, mode, at, ino] of files) {
+    const bare = path.replace(/\/$/, ''), node = blob ? host.node('file', new BlobBytes(blob), host.store(path).store, mode) : host.node('dir', null, host.store(path).store, mode);
+    host.parents(path);
+    if (at) node.time = node.changed = at;
+    if (ino) node.inode = ino;
+    host.nodes.set(bare, node);
+    if (blob) made.set(path, known(node));
+  }
+}
+/** What is there now for the next program, or null where this one left it as it was. */
+function left() {
+  const nodes = [...host.nodes].filter(([path, node]) => MADE.some(root => (path + '/').startsWith(root)) && (node.kind === 'dir' || (node.kind === 'file' && node.bytes)));
+  const files = nodes.filter(([, node]) => node.kind === 'file');
+  if (files.length === made.size && files.every(([path, node]) => same(node, made.get(path)))) return null;
+  return nodes.map(([path, {kind, bytes, mode, changed, inode}]) => kind === 'dir' ? [path + '/', null, mode, changed, inode] : [path, bytes.blob ?? new Blob([bytes.bytes.subarray(0, bytes.size)]), mode, changed, inode]);
+}
 
 const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
 /** What each file and each empty directory was when the page last had it, by its name for the page: `bytes` and `count`, how
@@ -41,22 +60,25 @@ const same = (node, was) => !!was && node.bytes === was.bytes && node.bytes?.cha
 
 /** The mode of a file for which nobody chose one: a program is one that runs. */
 const usual = blob => new FileReaderSync().readAsText(blob.slice(0, 16)) === 'SQLite format 3\0' ? 0o755 : 0o644;
-/** Puts the file or the empty directory `name` of the page in the program's memory, with `mode`, or null where nobody chose one. */
-function place(name, blob, mode) {
+/** Puts the file or the empty directory `name` of the page in the program's memory, with `mode`, or null where nobody chose one. `at` and
+ *  `ino` are when it changed and its number, by which git and a build know a file that they have read. */
+function place(name, blob, mode, at, ino, row) {
   const path = inside(name);
   host.parents(path);
   if (name.endsWith('/')) return void kept.set(name, {});
-  const node = host.node('file', new BlobBytes(blob), host.store(path).store, mode ?? usual(blob));
+  const node = host.node('file', new BlobBytes(blob, row), host.store(path).store, mode ?? usual(blob));
+  if (at) node.time = node.changed = at;
+  if (ino) node.inode = ino;
   host.nodes.set(path, node); kept.set(name, known(node));
 }
 /** Takes a file that another program wrote, or removed, but leaves one that this program has open or has changed. It has the
  *  mode that it had where `mode` is undefined. */
-function take(name, blob, mode) {
+function take(name, blob, mode, at, ino) {
   const node = host.nodes.get(inside(name)), was = kept.get(name);
   if (!name.endsWith('/') && node && (node.kind !== 'file' || node.users > 0 || !same(node, was))) return;
   if (blob) {
     const chose = was && node && node.mode !== was.mode;
-    place(name, blob, mode === undefined ? node?.mode : mode);
+    place(name, blob, mode === undefined ? node?.mode : mode, at, ino);
     // A mode that this program chose meanwhile stays, and is still to be told.
     if (chose) host.nodes.get(inside(name)).mode = node.mode;
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
@@ -103,7 +125,7 @@ function changes() {
     if (empty ? was : same(node, was) && was.mode === node.mode) continue;
     const {bytes, size} = node.bytes ?? {};
     // A mode is told where the program chose it: another may have chosen since.
-    put.push([name, empty ? new Blob([]) : node.bytes.blob ?? new Blob([bytes.subarray(0, size)]), ...(empty || was?.mode === node.mode ? [] : [node.mode])]);
+    put.push([name, empty ? new Blob([]) : node.bytes.blob ?? new Blob([bytes.subarray(0, size)]), ...(empty ? [] : [was?.mode === node.mode ? undefined : node.mode, node.changed, node.inode])]);
     kept.set(name, empty ? {} : known(node));
   }
   for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); gone.push(name); }
@@ -150,7 +172,7 @@ self.onmessage = async ({data}) => {
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
-  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal, policies = []} = data, schemes = {};
+  const {module, database: {index, parts}, args: [name, ...words], env, files, built, given = {}, terminal, policies = []} = data, schemes = {};
   for (const name of ['unix', 'interrupt', 'complete', 'jobs', 'drawn', 'prompt', 'window']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
@@ -177,12 +199,10 @@ self.onmessage = async ({data}) => {
   }});
   host.parents(HERE); host.parents(HOME);
   for (const path of page) host.nodes.get(path).mode = 0o755;
-  if (given[BUILDS]) {
-    host.nodes.get(BUILDS).mode = 0o600;
-    for (let at = BUILDS.lastIndexOf('/'); at > HOME.length; at = BUILDS.lastIndexOf('/', at - 1)) host.nodes.get(BUILDS.slice(0, at)).mode = 0o700;
-  }
+  builds(built);
   // A database may be a program, which starts only with a mode that lets it.
-  for (const [name, blob, mode] of files) place(name, blob, mode);
+  const row = [];
+  for (const [name, blob, mode, at, ino] of files) place(name, blob, mode, at, ino, row);
   windows(data.windows);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
@@ -205,5 +225,5 @@ self.onmessage = async ({data}) => {
   }
   clearInterval(timer);
   changes(); measures();
-  send({exit: status, read: took, memory: host.memory?.buffer.byteLength});
+  send({exit: status, read: took, built: left(), memory: host.memory?.buffer.byteLength});
 };

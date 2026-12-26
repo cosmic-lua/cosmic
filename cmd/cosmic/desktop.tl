@@ -157,8 +157,9 @@ local function answering(core: string, say: function(line: string)): function(Se
       return { status = 405, headers = { ["Allow"] = "GET, HEAD" }, body = "" }
     end
     local path = request.path:sub(2)
-    -- /your/NAME is the same page for any name, which reads its own address: see cmd/cosmic/tabos/story.tl.
-    if path == "" or path == "your" or path:find("^your[/-]") ~= nil then
+    -- /your/NAME is the same page for any name, which reads its own address: see cmd/cosmic/tabos/story.tl. So is
+    -- /invite, which opens the window that asks for an invite to the store.
+    if path == "" or path == "invite" or path == "your" or path:find("^your[/-]") ~= nil then
       local host = request.headers["host"] or ""
       if named(host) ~= host then
         local asked = if request.query == "" then path else path .. "?" .. request.query end
