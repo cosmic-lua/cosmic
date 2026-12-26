@@ -987,11 +987,11 @@ function framed(key) {
   const node = $('window').content.firstElementChild.cloneNode(true), head = node.firstElementChild;
   let says = '';
   const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => says,
-    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; head.firstElementChild.textContent = w.label ? `${text} (${w.label})` : text; w.warn(''); },
+    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; w.warn(''); w.labels(w.label); },
     /** What the bar says after the title, until the next one. */
     warned: '', warn: text => { w.warned = head.firstElementChild.dataset.warned = text; },
     // What someone called it, by /dev/windows/N/ctl. No question to the person names it so.
-    labels: label => { w.label = label; w.title(says); }};
+    labels: label => { w.label = label; head.firstElementChild.textContent = label ? `${says} (${label})` : says; }};
   return w;
 }
 /** The window `key`, made where there is none, `right` at the right edge. */

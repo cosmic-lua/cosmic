@@ -74,6 +74,8 @@ export class Terminal {
     this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) { this.hues.draw(); this.aim(); } };
     // Some keyboards enter a line with no key that says so.
     this.open.onbeforeinput = event => { if (/^insert(LineBreak|Paragraph)$/.test(event.inputType)) { event.preventDefault(); if (!this.pasting) this.send(); } };
+    // A textarea takes a line's end, which nobody would see: lines that come in another way than a paste are one line, which the person enters.
+    this.open.addEventListener('input', event => { if (/[\r\n]/.test(this.open.value) && !event.isComposing) { const at = this.open.selectionEnd; this.open.value = this.open.value.replace(/[\r\n]/g, ' '); this.open.setSelectionRange(at, at); } }, true);
     this.open.onpaste = this.secret.onpaste = event => {
       const text = event.clipboardData.getData('text');
       if (!text.includes('\n')) return;
