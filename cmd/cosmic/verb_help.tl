@@ -15,7 +15,7 @@ end
 
 verb_help.groups = {
   { "Running code", "run", "standalone", "eval", "repl", "sh", "version", "sandbox", "agent" },
-  { "Project", "test", "check", "fix", "build", "deploy", "lsp" },
+  { "Project", "test", "check", "fix", "build", "lsp" },
   { "Quick tools", "sql", "json", "codec", "archive", "fetch", "time", "qr", "image", "git", "profile", "acme", "tailscale", "wireguard", "desktop", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
   { "This binary", "pack", "bom", "release", "cache" },
@@ -48,7 +48,6 @@ verb_help.commands = {
   check = function(): Flags.Command return require("cmd.cosmic.help.check") end,
   fix = function(): Flags.Command return require("cmd.cosmic.help.fix") end,
   build = function(): Flags.Command return require("cmd.cosmic.help.build") end,
-  deploy = function(): Flags.Command return require("cmd.cosmic.help.deploy") end,
   lsp = function(): Flags.Command return require("cmd.cosmic.help.lsp") end,
   sql = function(): Flags.Command return require("cmd.cosmic.help.sql") end,
   json = function(): Flags.Command return require("cmd.cosmic.help.json") end,

@@ -1,12 +1,12 @@
---- How `cosmic deploy` asks Cloudflare, and reads what is there.
+--- How a deploy asks Cloudflare, and reads what is there.
 
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Shape = require("cosmic.shape")
-local type Cloudflare = require("cosmic.cloudflare")
-local deploy_plan = require("cmd.cosmic.deploy_plan")
+local type Cloudflare = require("cosmic.cloudflare.definition")
+local plan = require("cosmic.cloudflare.plan")
 
-local record api
+local record remote
   --- A request to Cloudflare.
   record Request
     method: string
@@ -18,7 +18,7 @@ local record api
     token?: string
   end
   --- Sends a request: the response, or nil and why none came.
-  type Send = function(api.Request): Http.Reply?, string
+  type Send = function(remote.Request): Http.Reply?, string
   --- What Cloudflare said to a request.
   record Said
     --- The body, where it took the request.
@@ -39,13 +39,15 @@ local record api
   record Address
     subdomain?: string
     enabled?: boolean
+    --- Whether each version has an address of its own too.
+    previews_enabled?: boolean
   end
 
   --- The annotation of a version that holds the hash of its content.
   mut CONTENT: string
 end
 
-api.CONTENT = "workers/tag"
+remote.CONTENT = "workers/tag"
 
 --- What Cloudflare calls a Worker, or a subdomain, that is not there.
 local ABSENT <const> = 10007
@@ -70,10 +72,10 @@ local record Scripts
 end
 local SCRIPTS <const> = Shape.record_of("Scripts")
 local record Addressed
-  result: api.Address
+  result: remote.Address
 end
 local record Settings
-  bindings?: {deploy_plan.Bound}
+  bindings?: {plan.Bound}
 end
 local record Set
   result: Settings
@@ -96,7 +98,7 @@ local record Deployed
 end
 local DEPLOYED <const> = Shape.record_of("Deployed")
 local record Resources
-  bindings?: {deploy_plan.Bound}
+  bindings?: {plan.Bound}
 end
 local record Version
   annotations?: {string:string}
@@ -108,8 +110,8 @@ end
 local VERSIONED <const> = Shape.record_of("Versioned")
 local record Running
   content: string
-  bindings: {deploy_plan.Bound}
-  newest: {deploy_plan.Bound}
+  bindings: {plan.Bound}
+  newest: {plan.Bound}
 end
 --- A database, which has `uuid` and `name`, or a namespace, which has `id` and `title`.
 local record Store
@@ -128,10 +130,10 @@ end
 local MADE <const> = Shape.record_of("Made")
 
 --- Where Cloudflare has the stores of a kind.
-local AT <const>: {deploy_plan.Kind:string} = { d1 = "/d1/database", kv = "/storage/kv/namespaces" }
+local AT <const>: {plan.Kind:string} = { d1 = "/d1/database", kv = "/storage/kv/namespaces" }
 
 --- Sends the request `asked` to Cloudflare.
-function api.ask(send: api.Send, asked: api.Request): api.Said
+function remote.ask(send: remote.Send, asked: remote.Request): remote.Said
   local reply, why = send(asked)
   if reply == nil then return { why = why, absent = false } end
   if reply.status >= 200 and reply.status <= 299 then
@@ -153,7 +155,7 @@ function api.ask(send: api.Send, asked: api.Request): api.Said
 end
 
 --- `parts` as a body of multipart/form-data, and its Content-Type.
-function api.form(parts: {api.Part}): string, string
+function remote.form(parts: {remote.Part}): string, string
   local bodies: mut {string} = {}
   for i, part in ipairs(parts) do
     bodies[i] = part.body
@@ -172,8 +174,8 @@ function api.form(parts: {api.Part}): string, string
 end
 
 --- What Cloudflare says of the address at `path`, or nil and why it does not say. It is empty where there is none.
-function api.address(send: api.Send, path: string): api.Address?, string
-  local said = api.ask(send, { method = "GET", path = path })
+function remote.address(send: remote.Send, path: string): remote.Address?, string
+  local said = remote.ask(send, { method = "GET", path = path })
   local body = said.body
   if body == nil then
     if said.absent then return {}, "" end
@@ -185,11 +187,11 @@ function api.address(send: api.Send, path: string): api.Address?, string
 end
 
 --- The stores of a kind that the account has, their names by id, or nil and why not.
-local function stores(send: api.Send, kind: deploy_plan.Kind): {string:string}?, string
+local function stores(send: remote.Send, kind: plan.Kind): {string:string}?, string
   local out: mut {string:string} = {}
   local page = 1
   while true do
-    local said = api.ask(send, { method = "GET", path = AT[kind]! .. "?per_page=" .. tostring(PAGE) .. "&page=" .. tostring(page) })
+    local said = remote.ask(send, { method = "GET", path = AT[kind]! .. "?per_page=" .. tostring(PAGE) .. "&page=" .. tostring(page) })
     local body = said.body
     if body == nil then return nil, said.why end
     local read, unread = STORES:decode_into(body)
@@ -209,16 +211,16 @@ end
 
 --- What runs as the Worker `name`: the hash that a deploy left on it, "" where there is none, and what it is given; and what its
 --- newest version is given, which its settings tell, as somebody may have gone back to another. Or nil and why that is not known.
-local function running(send: api.Send, name: string): Running?, string
+local function running(send: remote.Send, name: string): Running?, string
   local path = "/workers/scripts/" .. name
-  local asked = api.ask(send, { method = "GET", path = path .. "/settings" })
+  local asked = remote.ask(send, { method = "GET", path = path .. "/settings" })
   if asked.body == nil then return nil, asked.why end
   local set, unset = SET:decode_into(asked.body)
   if set == nil then
     return nil, "Cloudflare's answer about the settings of " .. name .. ": " .. tostring(unset)
   end
   local last = set.result.bindings or {}
-  local said = api.ask(send, { method = "GET", path = path .. "/deployments" })
+  local said = remote.ask(send, { method = "GET", path = path .. "/deployments" })
   if said.body == nil then return nil, said.why end
   local read, unread = DEPLOYED:decode_into(said.body)
   if read == nil then
@@ -227,9 +229,9 @@ local function running(send: api.Send, name: string): Running?, string
   local newest = read.result.deployments[1]
   if newest == nil then return { content = "", bindings = last, newest = last }, "" end
   local hash = ""
-  local bindings: mut {deploy_plan.Bound} = {}
+  local bindings: mut {plan.Bound} = {}
   for _, part in ipairs(newest.versions) do
-    local told = api.ask(send, { method = "GET", path = path .. "/versions/" .. part.version_id })
+    local told = remote.ask(send, { method = "GET", path = path .. "/versions/" .. part.version_id })
     if told.body == nil then return nil, told.why end
     local version, unsaid = VERSIONED:decode_into(told.body)
     if version == nil then
@@ -239,7 +241,7 @@ local function running(send: api.Send, name: string): Running?, string
       bindings[#bindings + 1] = bound
     end
     -- Where two versions share the requests, neither is what is there.
-    hash = if #newest.versions == 1 then (version.result.annotations or {})[api.CONTENT] or "" else "" end
+    hash = if #newest.versions == 1 then (version.result.annotations or {})[remote.CONTENT] or "" else "" end
   end
   return { content = hash, bindings = bindings, newest = last }, ""
 end
@@ -247,35 +249,35 @@ end
 --- What the account has that `app` is about: the bindings of each Worker of it, and the stores of a kind that it or one of them
 --- uses. The stores are not asked for else, as the token may have no right to them. With `kind`, it is all Workers and the
 --- stores of that kind.
-function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind): deploy_plan.Actual?, string
-  local said = api.ask(send, { method = "GET", path = "/workers/scripts" })
+function remote.actual(send: remote.Send, app: Cloudflare.App, kind?: plan.Kind): plan.Actual?, string
+  local said = remote.ask(send, { method = "GET", path = "/workers/scripts" })
   local body = said.body
   if body == nil then return nil, said.why end
   local read, unread = SCRIPTS:decode_into(body)
   if read == nil then return nil, "Cloudflare's list of Workers: " .. tostring(unread) end
-  local workers: mut {string: deploy_plan.There} = {}
-  local needed, wanted: mut {deploy_plan.Kind:boolean}, mut {string:boolean} = {}, {}
+  local workers: mut {string: plan.There} = {}
+  local needed, wanted: mut {plan.Kind:boolean}, mut {string:boolean} = {}, {}
   if kind ~= nil then needed[kind] = true end
   for _, worker in ipairs(app.workers) do
     wanted[worker.name] = true
-    for _, one in ipairs(deploy_plan.KINDS) do
-      if next(deploy_plan.stores_of(worker, one)) ~= nil then needed[one] = true end
+    for _, one in ipairs(plan.KINDS) do
+      if next(plan.stores_of(worker, one)) ~= nil then needed[one] = true end
     end
   end
   for _, script in ipairs(read.result) do
-    local marks = deploy_plan.marks(script.tags or {})
-    local bindings: {deploy_plan.Bound} = {}
-    local last: {deploy_plan.Bound} = {}
-    local hash, open = "", false
-    if kind ~= nil or wanted[script.id] == true or (app.name ~= "" and marks.app == app.name) then
+    local marks = plan.marks(script.tags or {})
+    local bindings: {plan.Bound} = {}
+    local last: {plan.Bound} = {}
+    local hash, open, previews = "", false, false
+    if kind ~= nil or wanted[script.id] == true or marks.app == app.name then
       local ran, unknown = running(send, script.id)
       if ran == nil then return nil, unknown end
       bindings, last, hash = ran.bindings, ran.newest, ran.content
     end
     if wanted[script.id] == true then
-      local address, unheard = api.address(send, "/workers/scripts/" .. script.id .. "/subdomain")
+      local address, unheard = remote.address(send, "/workers/scripts/" .. script.id .. "/subdomain")
       if address == nil then return nil, unheard end
-      open = address.enabled == true
+      open, previews = address.enabled == true, address.previews_enabled == true
     end
     for _, given in ipairs({ bindings, last }) do
       for _, bound in ipairs(given) do
@@ -286,10 +288,10 @@ function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind
         end
       end
     end
-    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings, newest = last, content = hash, open = open }
+    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings, newest = last, content = hash, open = open, previews = previews }
   end
-  local held: mut {deploy_plan.Kind:{string:string}} = {}
-  for _, one in ipairs(deploy_plan.KINDS) do
+  local held: mut {plan.Kind:{string:string}} = {}
+  for _, one in ipairs(plan.KINDS) do
     held[one] = {}
     if needed[one] == true then
       local got, why = stores(send, one)
@@ -301,9 +303,9 @@ function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind
 end
 
 --- Makes a store: its id, or nil and why not.
-function api.make(send: api.Send, kind: deploy_plan.Kind, name: string): string?, string
-  -- A name of a store has no character that JSON escapes ([`Cloudflare.check`]).
-  local said = api.ask(send, { method = "POST", path = AT[kind]!, content_type = "application/json",
+function remote.make(send: remote.Send, kind: plan.Kind, name: string): string?, string
+  -- A name of a store has no character that JSON escapes ([`definition.check`]).
+  local said = remote.ask(send, { method = "POST", path = AT[kind]!, content_type = "application/json",
     body = '{"' .. (if kind == "d1" then "name" else "title" end) .. '":"' .. name .. '"}' })
   local body = said.body
   if body == nil then return nil, said.why end
@@ -316,9 +318,9 @@ function api.make(send: api.Send, kind: deploy_plan.Kind, name: string): string?
 end
 
 --- Deletes the store `id` with all that it holds: "", or why not.
-function api.delete_store(send: api.Send, kind: deploy_plan.Kind, id: string): string
-  local said = api.ask(send, { method = "DELETE", path = AT[kind]! .. "/" .. id })
+function remote.delete_store(send: remote.Send, kind: plan.Kind, id: string): string
+  local said = remote.ask(send, { method = "DELETE", path = AT[kind]! .. "/" .. id })
   return if said.body == nil then said.why else "" end
 end
 
-return api
+return remote
