@@ -52,8 +52,8 @@ local function test_what_is_no_value_is_refused()
   end
   says(sets("city " .. string.rep("x", 201)), "city has 200 bytes at most at line 1")
   -- Yet what is there may be written back.
-  local odd: {Settings.Setting} = { { name = "size", value = "5", least = 10 }, { name = "color", value = "#f00" }, { name = "two words", value = "x" } }
-  says(Settings.text(odd), "size 5      # 10 or more\ncolor #f00\n")
+  local odd: {Settings.Setting} = { { name = "size", value = "5", least = 10 }, { name = "color", value = "#f00" }, { name = "two words", value = "x" }, { name = "sign", value = "# x" } }
+  says(Settings.text(odd), "size 5      # 10 or more\ncolor #f00\nsign x\n")
   local changes = Settings.changes(odd, Settings.text(odd) .. "color #0f0\ncolor  # none")!
   assert(#changes == 1 and changes[1]!.value == "")
   local _, why = Settings.changes({}, "wrap on")

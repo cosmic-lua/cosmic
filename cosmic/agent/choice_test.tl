@@ -35,4 +35,7 @@ local function test_a_file_behind_a_link_stays_there(tmp: string)
   assert(Choice.keep(path, "haiku"))
   assert(assert(Fs.read(real)) == "# mine\neditor: wrap off\nagent: model haiku\n")
   assert(assert(Fs.lstat(path)).kind == "link" and (assert(Fs.stat(real)).mode & 0x1ff) == 0x1a4)
+  assert(Fs.remove(real))
+  local none, why = Choice.keep(path, "opus")
+  assert(none == nil and tostring(why):find("not there", 1, true) ~= nil and assert(Fs.lstat(path)).kind == "link")
 end

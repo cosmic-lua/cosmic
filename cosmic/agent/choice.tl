@@ -80,7 +80,13 @@ function Choice.keep(path: string, name?: string): (true) | (nil, Failure)
   -- The person may keep it elsewhere, behind a link, and lets others read it or not.
   local status, status_why = Fs.status(path)
   if status == nil then return nil, status_why end
-  if status.stat == nil then return Fs.save(path, now, 0x180) end
+  if status.stat == nil then
+    local link, _ = Fs.readlink(path)
+    if link ~= nil then
+      return nil, Failure.new(path .. " is a link to " .. link .. ", which is not there")
+    end
+    return Fs.save(path, now, 0x180)
+  end
   local real, real_why = Fs.absolute(path)
   if real == nil then return nil, real_why end
   return Fs.save(real, now, status.stat.mode & 0x1ff)

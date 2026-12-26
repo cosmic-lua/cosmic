@@ -670,7 +670,7 @@ async function kept() {
 function shape() {
   // What an agent opened ends with it, or was its drawing: neither comes back as the person's.
   const all = stack().reverse().filter(w => !w.agent || w.app).map(record);
-  return JSON.stringify({name: NAME, all: [...later, ...skipped.filter(one => !all.some(({key, app, page}) => one.app ? app === one.app : one.page ? page?.url === one.page.url : key === one.key)), ...all, ...devices, ...[...closed.values()].flatMap(({writing, whole}) => writing ? [whole] : [])]});
+  return JSON.stringify({name: NAME, all: [...later, ...skipped.filter(one => !all.some(({key, app, page}) => one.app ? app === one.app : one.page ? page?.url === one.page.url : key === one.key)), ...all, ...devices.filter(({key}) => !windows.has(key)), ...[...closed.values()].flatMap(({writing, whole}) => writing ? [whole] : [])]});
 }
 /** What brings `w` back, but for the text of an editor that was saved. */
 function record(w) {
@@ -811,11 +811,18 @@ let placing = false;
 /** The editors of settings that were open, until the windows are there whose settings they show. */
 const devices = [];
 async function show_devices() {
-  for (const one of devices.splice(0)) {
+  await Promise.all(devices.map(async one => {
     const path = one.key.slice('edit '.length), [, id] = DEVICE.exec(path);
     for (let left = 50; left && ![...windows.values()].some(w => w.id === id); left--) await new Promise(done => setTimeout(done, 200));
-    try { await edit(path, one.draft); placedAs(windows.get(one.key), one); } catch (error) { note(`${path}: ${error.message}`); }
-  }
+    // Behind the window that is in use by now.
+    const top = stack()[0];
+    try {
+      placing = true; let opens; try { opens = edit(path, one.draft); } finally { placing = false; }
+      const w = windows.get(one.key); if (w) { placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }
+      await opens;
+    } catch (error) { note(`${path}: ${error.message}`); }
+    devices.splice(devices.indexOf(one), 1);
+  }));
 }
 function anew(one) {
   if (one.app) { opened(one.app).then(w => placedAs(w, one)).catch(error => note(error.message)); return null; }
@@ -1219,15 +1226,15 @@ async function edit(path, draft, typing = false, at = null) {
   let ready; const there = new Promise(done => { ready = done; });
   const base = {wrap: 'on', numbers: /\.tl$/.test(path) ? 'on' : 'off'}, rows = Object.entries(base).map(([name, value]) => ({name, value, choices: ['on', 'off']}));
   const of = name => w.chosen?.[name] ?? base[name];
-  w.settings = async () => { await there; return rows.map(one => ({...one, value: of(one.name), change: value => { w.chosen = {...w.chosen, [one.name]: value}; w.sets(); }})); };
-  for (const {name, value} of await begins(['editor', path, path.replace(/^.*\//, '')], rows)) base[name] = value;
+  w.settings = async () => { await there; return rows.map(one => ({...one, value: of(one.name), change: value => { w.chosen = {...w.chosen, [one.name]: value}; w.sets?.(); }})); };
+  try { for (const {name, value} of await begins(['editor', path, path.replace(/^.*\//, '')], rows)) base[name] = value; } finally { ready(); }
   const got = device || (await cosmic('files')).files.some(file => file.path === path) ? await read() : own_name(path) ? encoder.encode(await own_text(path)) : new Uint8Array();
   // The bar of a search is for the editor that goes.
   seeks.gone(w);
   const {node, text, draw, reveal, finds} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.addEventListener('fit', reveal);
   w.sets = () => { node.classList.toggle('numbered', of('numbers') === 'on'); node.classList.toggle('long', of('wrap') === 'off'); };
-  w.sets(); ready();
+  w.sets();
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
   // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it.
   let wrote = null, typed = false;
@@ -1497,7 +1504,7 @@ function picker(w) {
   let rows = [], model = null;
   const draws = () => {
     // The one that a fresh chat asks, where none has answered yet.
-    const now = rows.find(row => row.model === model) ?? (model ? {name: model, model, provider: 'This chat'} : rows.find(row => row.fresh));
+    const now = rows.find(row => row.model === model || row.name === model) ?? (model ? {name: model, model, provider: 'This chat'} : rows.find(row => row.fresh));
     const all = now && !rows.includes(now) ? [now, ...rows] : rows, groups = new Map();
     for (const {name, model, provider} of all) {
       if (!groups.has(provider)) groups.set(provider, el('optgroup', null, {label: {anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter'}[provider] ?? provider}));

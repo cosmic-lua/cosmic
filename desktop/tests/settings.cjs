@@ -27,7 +27,7 @@ Ui.run({ title = "Dial", draw = function(): Ui.Node return Ui.text("size " .. to
   settings = function(): {Ui.Setting}
     return { { name = "size", value = tostring(size), least = 10, most = 30, change = function(value: string) size = math.tointeger(tonumber(value)) or 0 end } }
   end })
-`)));await run('open dial');await p.getByText('size 14',{exact:true}).waitFor();const dial=await p.evaluate(()=>tab.desk.windows().find(w=>w.app).id);
+`)));await run('open dial');await p.getByText('size 14',{exact:true}).waitFor();let dial=await p.evaluate(()=>tab.desk.windows().find(w=>w.app).id);
 await run(`echo size 20 > /dev/windows/${dial}/settings`);await p.getByText('size 20',{exact:true}).waitFor();assert.match(await run(`echo size 40 > /dev/windows/${dial}/settings`),/10 to 30/);assert.match(await run(`cat /dev/windows/${dial}/settings`),/^size 20 +# 10 to 30$/);
 // Two writes at once, and one that goes back to what it had before; and an editor of the file follows.
 assert.equal(await p.evaluate(async id=>{const {EDIT}={EDIT:'/dev/windows/'+id+'/settings'};await tab.edit(EDIT);return document.querySelector(`[data-path="${EDIT}"]`).value.slice(0,7);},dial),'size 20');
@@ -46,6 +46,12 @@ await run('open chat');await p.waitForSelector('.say textarea');await wait(1500)
 await run(`echo model two/small > /dev/windows/${chat}/settings`);assert.equal(await p.locator('header select.model').inputValue(),'two/small');assert.equal(await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').chat.next),'two/small');
 await run('cosmic agent model three/other');assert.match(await run('cat .config/cosmic/settings'),/dial: size 12\n# agent: model one\/big\nagent: model three\/other/);
 assert.match(await run(`echo model four > /dev/windows/${chat}/settings`),/model is one of/);
-// It lasts with no word said.
+// A draft in the file of an app's settings outlives two reloads, behind the terminal that is in use, and an app that stands still holds up no reload.
+dial=await p.evaluate(()=>tab.desk.windows().find(w=>w.app).id);await p.evaluate(id=>tab.edit(`/dev/windows/${id}/settings`),dial);await p.locator(`textarea[data-path="/dev/windows/${dial}/settings"]`).fill('size 29');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await wait(3000);
+for(const ms of [600,2500]){await p.reload();await t.idle();await wait(ms);}assert.equal(await shows(),'size 29');assert(await p.evaluate(()=>tab.desk.windows().find(w=>w.main).node.classList.contains('front')));
+// What is written to an app that just opened is no default's.
+await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings')).shut());await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings'))?.shut());await p.evaluate(()=>tab.desk.windows().find(w=>w.app).shut());
+await p.evaluate(async()=>{await tab.desk.view('apps/dial.tl');const w=tab.desk.windows().find(w=>w.app);await (await w.settings())[0].change('21');});await wait(800);await p.getByText('size 21',{exact:true}).waitFor();
+// The model lasts with no word said.
 await wait(3000);await p.reload();await t.idle();await wait(2000);assert.match(await run(`cat /dev/windows/${chat}/settings`),/^model two\/small/);
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

@@ -1040,17 +1040,19 @@ local class Desk
         local chosen = Json.object_of(ask["chosen"]) or {}
         local wanted: mut {Settings.Change} = {}
         local out, wrong: mut {Json.Value}, mut {Json.Value} = {}, {}
-        for _, one in ipairs(Settings.defaults(if found ~= nil then found else "" end, names)) do
-          if chosen[one.name] == nil then
-            -- Each by itself: one that is wrong takes no other with it.
-            local set, why = Settings.set(list, { one })
-            if set == nil then wrong[#wrong + 1] = why.message else wanted[#wanted + 1] = one end
-          end
-        end
+        local had: mut {string: boolean} = {}
         for name, value in pairs(chosen) do
           -- The app may have another now, or none of that name.
           if value is string and Settings.set(list, { { name = name, value = value } }) ~= nil then
             wanted[#wanted + 1] = { name = name, value = value }
+            had[name] = true
+          end
+        end
+        for _, one in ipairs(Settings.defaults(if found ~= nil then found else "" end, names)) do
+          if had[one.name] == nil then
+            -- Each by itself: one that is wrong takes no other with it.
+            local set, why = Settings.set(list, { one })
+            if set == nil then wrong[#wrong + 1] = why.message else wanted[#wanted + 1] = one end
           end
         end
         local set, why = Settings.set(list, wanted)

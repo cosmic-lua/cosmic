@@ -108,9 +108,10 @@ end
 
 --- `text` on one line, without what would begin a comment.
 local function plain(text: string): string
-  local line = text:gsub("%c+", " ")
-  while (line .. " "):find("%s#%s") ~= nil do
-    line = (line .. " "):gsub("%s#%s", " ")
+  -- A name stands before it, and maybe a comment after it.
+  local line = " " .. text:gsub("%c+", " ") .. " "
+  while line:find("%s#%s") ~= nil do
+    line = line:gsub("%s#%s", " ")
   end
   return String.trim(line)
 end

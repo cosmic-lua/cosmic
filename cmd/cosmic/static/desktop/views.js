@@ -196,12 +196,12 @@ export function runs_app(w, kernel, {text, hand, opens, note, begins, keeps}) {
       const answered = one.asked.filter(ask => ask.left <= 0); one.asked = one.asked.filter(ask => ask.left > 0);
       const had = settings; settings = Array.isArray(now.settings) ? now.settings : [];
       // It begins with what it had, or with the person's defaults. What is another later, also by a button of its own, is kept.
-      if (fresh && settings.length) begins(settings).then(all => { for (const {name, value} of all) if (one === live) one.send({setting: name, value}); }).catch(error => note(`${title}: ${error.message}`));
-      else if (!fresh) for (const {name, value} of settings) if (had.some(one => one.name === name && one.value !== value)) keeps(name, value);
+      const begun = fresh && settings.length ? begins(settings).then(all => one === live && Promise.all(all.map(({name, value}) => one.sets(name, value)))).catch(error => note(`${title}: ${error.message}`)) : null;
+      if (!fresh) for (const {name, value} of settings) if (had.some(one => one.name === name && one.value !== value)) keeps(name, value);
       for (const {done} of answered) done();
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
-      done();
+      if (begun) begun.then(done); else done();
     };
     const fails = why => { errors = why; one.program.kill(1); };
     const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
@@ -262,7 +262,8 @@ export function runs_app(w, kernel, {text, hand, opens, note, begins, keeps}) {
     } catch (error) { if (mine === turn) over(error.message); } finally { done?.(); }
   };
   if (w.app) w.kind = () => 'app';
-  w.settings = async () => { await first; return live ? settings.map(({name, value, choices, least, most}) => ({name, value, choices, least, most, change: value => live?.sets(name, value)})) : []; };
+  const answers = work => Promise.race([work, new Promise((done, fail) => setTimeout(fail, FIRST_MS, new Error('the app does not answer')))]);
+  w.settings = async () => { await answers(first); return live ? settings.map(({name, value, choices, least, most}) => ({name, value, choices, least, most, change: value => answers(live?.sets(name, value))})) : []; };
   // One that is folded away on a phone has no text as it is seen.
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
   /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */
