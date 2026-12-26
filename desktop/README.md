@@ -24,7 +24,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary: the page asks before it opens
-  a site or reaches a host, and the models are the only hosts it has unasked. A yes is for all agents and apps: the secret `hosts` keeps
+  a site or reaches a host, and the models are the only hosts it has unasked. Auto mode is on until `cosmic hosts auto off`: the
+  agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
+  where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
+  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
   it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
@@ -173,6 +176,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/wireguard.cjs`] tests it.
 
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
+[`agent_auto.tl`]: ../cmd/cosmic/agent_auto.tl
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
 [`apps/darkroom.tl`]: apps/darkroom.tl
 [`apps/edit.tl`]: apps/edit.tl
