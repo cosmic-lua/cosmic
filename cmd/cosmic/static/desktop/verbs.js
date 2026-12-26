@@ -21,10 +21,12 @@ export class Verbs {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
     if (verb === 'wireguard' || (verb === 'desktop' && /^(lock|unlock|erase|store|feedback)$/.test(rest[0] ?? '')) || rest.includes('key')) io.asks?.();
-    // A key in a line that names no command well is not told again, which the tab's own program sees to.
-    const keyed = verb === 'tailscale' && rest.some(word => /^-+auth-?key/.test(word));
-    // Its help is that of every cosmic.
-    if ((TAB.test(`${verb} ${rest[0]}`) || keyed) && !rest.some(word => /^(--help|-h)$/.test(word))) return this.talks(words, io);
+    // A line may hold a key where a command should stand, which the tab's own program does not tell again.
+    const first = rest[0] ?? '', helps = word => /^(--help|-h)$/.test(word);
+    const keyed = (verb === 'tailscale' && ((/^[^a-z]/.test(first) && !helps(first)) || rest.some(word => /^-+auth-?key/.test(word))))
+      || (/^(tailscale|agent)$/.test(verb ?? '') && /tskey-|^sk-|^gh[a-z]_|^github_pat_/.test(first));
+    // The help of a command is that of every cosmic.
+    if (keyed || (TAB.test(`${verb} ${first}`) && !rest.some(helps))) return this.talks(words, io);
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
     if (works && !(await tab.hello()).models.length && !rest.includes('--help')) { io.err('cosmic: agent: there is no key for a model: cosmic agent key keeps one\n'); return 5; }
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');

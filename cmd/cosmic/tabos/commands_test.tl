@@ -130,7 +130,7 @@ local function test_a_join_is_the_pages()
   _, did = run({ ["tab.control"] = "https://x" }, { "tailscale", "up" }, nil, standing(""))
   assert(#did == 1 and did[1] == "join {}", "a machine that is there already keeps no new secret")
   for _, words in ipairs({ { "tskey-1" }, { "--bogus" }, { "--hostname" }, { "-auth-key=tskey-1" }, { "--auth-key", "-tskey-1" }, { "--bogus=tskey-1" },
-      { "--auth-key:tskey-1" }, { "-key=sk-or-v1-tskey-1" }, { "-token=tskey-1" }, { "--hostname=a", "--bogus" }, { "--hostname=Bad_Name" }, { "--hostname=a-" },
+      { "--auth-key:tskey-1" }, { "-key=sk-or-v1-tskey-1" }, { "-token=tskey-1" }, { "--hostname=cosmic", "--bogus" }, { "--auth-key", "-tskey-auth-abcdefghijklm" }, { "--hostname=Bad_Name" }, { "--hostname=a-" },
       { "--login-server=ftp://x" } }) do
     local said = run({}, { "tailscale", "up", table.unpack(words) })
     assert(said:find("; usage: cosmic tailscale up [options]\n", 1, true) ~= nil and said:find("tskey") == nil, said)
