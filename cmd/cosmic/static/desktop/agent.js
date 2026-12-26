@@ -517,7 +517,7 @@ export class Agent {
     this.put(w, place);
     this.desk.did(this, `placed “${w.heading()}”`, w);
   }
-  /** Closes a window, whoever asks. What was not saved stays with it (`puts_by` in app.js); where it cannot, the window stays. `lost`: nothing
+  /** Closes a window, whoever asks. What was not saved stays with it (`puts_by` in shape.js); where it cannot, the window stays. `lost`: nothing
    *  of it is kept. */
   close({window, lost = false}) {
     const w = this.window(window), title = w.name ?? w.heading();

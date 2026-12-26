@@ -296,6 +296,10 @@ keeps to this:
 - A stream of events holds it in memory, and Cloudflare counts that time. A
   WebSocket does not reach it.
 
+One copy runs for the whole world, as it holds the files. With `--near` each
+of Cloudflare's locations where people come in has a copy of its own, as near to them as
+it hosts them. These keep no file, so what is to stay goes to a store that they share.
+
 ## the tests
 
 The tests check the fingerprint, the settings, and what the proxy and https
