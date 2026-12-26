@@ -113,7 +113,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   what jumps, errors by their place in the code. Every ten seconds [`cmd/cosmic/tabos/measure.tl`] keeps that in `measure.db`, a SQLite database of its own
   beside the files, whose size has a limit. `desk measure` shows where the time went, and `desk measure sql='SELECT …'` asks for anything else; agents and
   apps have the same call. It holds no line that was typed, no name of a host or a file, but for the person's own programs and apps, and no text of an error, and it stays in this browser:
-  `cosmic download` and `cosmic store` leave it out. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
+  `cosmic download` and `cosmic store` leave it out. A program of the person's, a file `.tl`, tells of itself by [`cosmic.measure`], through the file `/dev/measure` that [`program.js`] takes for it. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
@@ -154,6 +154,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
+[`cosmic.measure`]: ../cosmic/measure.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
@@ -164,6 +165,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
+[`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js

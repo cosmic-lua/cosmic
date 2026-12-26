@@ -22,6 +22,9 @@
 ---
 --- What was measured is written at most once a second, with the next call that is measured, and as the program ends. A program
 --- that a signal ends may lose what waited.
+---
+--- In the desktop of `cosmic desktop`, each program of the person's is measured so from its start, into the desktop's own measures:
+--- `desk measure`.
 
 local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
@@ -45,6 +48,31 @@ local record Keeper
   --- moment for another process that writes.
   put: function(events: {Tables.Event}, times: {string: Tables.Bucket}, last: boolean): boolean
   shut: function()
+end
+
+--- The file that a desktop takes the measures of its programs from (cmd/cosmic/static/desktop/program.js), and keeps them itself.
+local DESKTOP <const> = "/dev/measure"
+
+--- Hands the measures to the desktop that the program runs in, a line of JSON for each count and event.
+local function to_desktop(): Keeper
+  return {
+    put = function(events: {Tables.Event}, times: {string: Tables.Bucket}, _: boolean): boolean
+      -- A start waits for neither.
+      local Fs, Encoder = require("cosmic.fs"), require("cosmic.json")
+      local lines: mut {string} = {}
+      for _, one in pairs(times) do
+        local line, _ = Encoder.encode_any({ time = one })
+        if line ~= nil then lines[#lines + 1] = line .. "\n" end
+      end
+      for _, one in ipairs(events) do
+        local line, _ = Encoder.encode_any({ event = one })
+        if line ~= nil then lines[#lines + 1] = line .. "\n" end
+      end
+      local _, _ = Fs.append(DESKTOP, table.concat(lines))
+      return true
+    end,
+    shut = function() end,
+  }
 end
 
 --- Keeps the measures in the SQLite file `path`, as a start of their own.
@@ -200,8 +228,14 @@ function Measure.begin(path?: string): (true) | (nil, Failure)
   local file = path or require("cosmic.env").get("COSMIC_MEASURE") or ""
   if file == "" then return true end
   Measure.stop()
-  local keeper, why = in_file(file)
-  if keeper == nil then return nil, why end
+  local keeper: Keeper
+  if file == DESKTOP then
+    keeper = to_desktop()
+  else
+    local opened, why = in_file(file)
+    if opened == nil then return nil, why end
+    keeper = opened
+  end
   local now: Waiting = { keeper = keeper, events = {}, times = {}, wrote = Clock.monotonic_ns(), names = {}, named = 0 }
   state.kept = now
   Measured.tell = function(kind: string, name: string, began: integer, failed: boolean)
