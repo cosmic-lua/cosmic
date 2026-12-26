@@ -158,8 +158,8 @@ local function answering(core: string, say: function(line: string)): function(Se
     end
     local path = request.path:sub(2)
     -- /your/NAME is the same page for any name, which reads its own address: see cmd/cosmic/tabos/story.tl. So is
-    -- /invite, which opens the window that asks for an invite to the store.
-    if path == "" or path == "invite" or path == "your" or path:find("^your[/-]") ~= nil then
+    -- /invite, which opens the window that asks for an invite to the store, and /try/NAME, which opens an example.
+    if path == "" or path == "invite" or (path:find("^try/[%w_.-]+$") ~= nil and path:find("%.txt$") == nil) or path == "your" or path:find("^your[/-]") ~= nil then
       local host = request.headers["host"] or ""
       if named(host) ~= host then
         local asked = if request.query == "" then path else path .. "?" .. request.query end

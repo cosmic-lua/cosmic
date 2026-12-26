@@ -24,6 +24,8 @@ const KEY_HEADERS = /^(authorization|x-api-key|x-github-api-version)$/;
 const MEETS_MS = 30_000, DESKTOP = '/run/desktop.sock', JUDGE = '/run/judge.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
 /** What a build left is kept up to this many bytes. */
 const BUILT_MOST = 1 << 30;
+/** What goes on from the builds before it. The others do not wait for what is on the disk. */
+const BUILDING = /^(build|cache|check|compile|docs|fix|lsp|pack|profile|sql|test|todos|uses)$|\.tl$/;
 const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
 
 /** The mode of a symbolic link (program.js). */
@@ -64,6 +66,29 @@ class Run {
   }
   input(bytes) { if (this.program) this.program.input(bytes); else this.early.push(bytes); }
   end() { this.over = true; this.stop(); }
+}
+
+/** What the person's builds left, on the disk: a worker of its own (built.js) reads and writes it. */
+class Built {
+  constructor(pool, secret) { Object.assign(this, {store: {pool, secret, published: BUILDS}, heard: []}); }
+  /** What the worker answers to `message`. It starts with the first, as most who open the page build nothing. */
+  ask(message) {
+    if (!this.worker) {
+      this.worker = new Worker(new URL('built.js', import.meta.url), {type: 'module'});
+      this.worker.onmessage = ({data}) => { const [done, fail] = this.heard.shift(); if (data.error) fail(new Error(data.error)); else done(data.files); };
+      this.worker.onerror = () => { for (const [, fail] of this.heard.splice(0)) fail(new Error('its worker ended')); };
+      this.ask(this.store).catch(() => {});
+    }
+    return new Promise((done, fail) => { this.heard.push([done, fail]); this.worker.postMessage(message); });
+  }
+  /** Keeps `files`, or what a later build leaves while others are written. */
+  async write(files) {
+    this.next = files;
+    if (this.writing) return;
+    this.writing = true;
+    try { while (this.next) { const now = this.next; this.next = null; await this.ask({files: now}); } } catch (error) { console.error(`what the build left is not kept: ${error.message}`); } finally { this.writing = false; }
+  }
+  end() { this.worker?.terminate(); }
 }
 
 export class Kernel {
@@ -153,6 +178,15 @@ export class Kernel {
     });
   }
 
+  /** Has what the person's builds leave kept on the disk, in the store `pool`, whose key is `secret`; or with none, no more. */
+  keeps(pool, secret) { this.disk?.end(); this.disk = pool ? new Built(pool, secret) : null; this.before = null; }
+  /** What the person's builds left, those before the page loaded too: what is on the disk goes before what a program that did not wait
+   *  for it left since, as a state is one whole. */
+  async left() {
+    await (this.before ??= this.disk?.ask({}).catch(error => { console.error(`what the last build left does not open: ${error.message}`); return []; }).then(was => { if (was.length) this.built = was; }));
+    return this.built;
+  }
+
   /** What was compiled of cosmic's own tree, or null where the page has none: without it `cosmic test` there takes minutes.
    *  It goes to a program where no build before it left its own. */
   builds() {
@@ -220,6 +254,8 @@ export class Kernel {
       if (data.painted) return void paints?.(data.painted);
       if (data.put) return void this.save(data.put, data.gone, say, program);
       if (data.built && keeper) keeper.built = data.built.reduce((sum, [, blob]) => sum + (blob?.size ?? 0), 0) > BUILT_MOST ? null : data.built;
+      // What was kept is read before it is written over.
+      if (data.built && keeper === this && this.before) this.left().then(built => this.disk?.write(built ?? []));
       // A program whose file was refused did not do what it says it did.
       if ('exit' in data) return void this.saving.then(() => { program.took = data.read; took.memory = data.memory; program.kill(data.exit || (program.lost.size ? 5 : 0)); });
       if (data.start) {
@@ -261,7 +297,7 @@ export class Kernel {
         given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about(files.map(([path]) => path), words.some(word => /^(resume|--(continue|session|fork)(=.*)?)$/.test(word)))}}}));
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
       }
-      const built = [...keeper?.built ?? []];
+      const built = [...(keeper === this && BUILDING.test(words[0]) ? await this.left() : keeper?.built) ?? []];
       if (env.COSMIC_BUILD_CACHE === BUILDS && !built.some(([path]) => path === BUILDS)) built.push(...await this.builds() ?? []);
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name]; else if (agent?.by_person) env.COSMIC_AGENT_JUDGE = JUDGE;

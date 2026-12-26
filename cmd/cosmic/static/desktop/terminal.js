@@ -48,7 +48,7 @@ const words_of = node => node.classList.contains('talk') ? Talk.words(node) : no
 
 export class Terminal {
   constructor(body) {
-    Object.assign(this, {past: [], entered: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], asks: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
+    Object.assign(this, {past: [], entered: [], advised: '', at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], asks: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
@@ -186,7 +186,12 @@ export class Terminal {
     }
   }
   /** Prints what the tab has to say while a line is being typed. */
-  say(text, kind) { const tail = this.idle ? this.tail : ''; if (this.idle) this.tail = ''; this.print(text, kind); if (tail) this.print(tail); }
+  say(text, kind) { const tail = this.idle ? this.tail : ''; if (this.idle) this.tail = ''; this.print(text, kind); if (tail) this.print(tail); if (kind === 'hint') this.advises(text); }
+  /** Keeps the line that `text` sets apart to be clicked, or none. cosmic itself says it, and no program: a phone has a button for it (taps.js) until it is entered. */
+  advises(text) {
+    this.advised = /^ +\x1b\]8;;type:\x07([^\x1b\n]+)\x1b\]8;;\x07$/m.exec(text)?.[1] ?? '';
+    this.node.dispatchEvent(new Event('advised', {bubbles: true}));
+  }
   /** Takes the numbers of one escape: bold, dim, and the sixteen colors. */
   colored(codes) {
     const colors = new Set(this.colors), color = number => { for (const name of colors) if (/^c\d$/.test(name)) colors.delete(name); if (number != null) colors.add('c' + number); };
@@ -216,11 +221,11 @@ export class Terminal {
     const end = () => { const whole = line.map(([, part]) => part).join(''), said = masked(whole); if (said !== whole) put(line[0][0], said); else for (const [name, part] of line) put(name, part); line = []; };
     for (const [name, part] of all.reverse()) for (const piece of part.split(/(?<=\n)/)) { line.push([name, piece]); if (piece.endsWith('\n')) end(); }
     end();
-    return {text, past: this.past.slice(-200).map(masked), entered: this.entered.slice(-20).filter(line => masked(line) === line)};
+    return {text, past: this.past.slice(-200).map(masked), entered: this.entered.slice(-20).filter(line => masked(line) === line), advised: this.advised};
   }
-  back({text, past, entered = []}) {
+  back({text, past, entered = [], advised = ''}) {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
-    this.past = past.map(String); this.entered = entered.map(String); this.at = this.past.length; this.down();
+    this.past = past.map(String); this.entered = entered.map(String); this.advised = String(advised); this.at = this.past.length; this.down();
   }
   /** The shell is to prompt, after a line that ended with `status`, or for the rest of one in which `quote` is open. */
   rest(status, quote) {
@@ -338,7 +343,7 @@ export class Terminal {
     this.program?.input(encoder.encode(line + '\n'));
   }
   /** Keeps `line`, which the person entered at the prompt of the shell, or with a star, said to the agent. `past` also has what a program read. */
-  enters(line) { line = line.trimEnd(); if (line && !line.endsWith('\\')) this.entered.push(line); }
+  enters(line) { line = line.trimEnd(); if (line === this.advised) this.advised = ''; if (line && !line.endsWith('\\')) this.entered.push(line); }
   /** Whether a line typed now may be the agent's: at the prompt of the shell, and nowhere else. */
   open_to_words() { return !!this.talk?.on && this.idle && !this.goes_on && !this.asking && !this.quiet && !this.queue.length && !this.holds; }
   /** Finds out whose the line at the prompt is, and shows it before it is entered. */
