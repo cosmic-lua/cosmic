@@ -2606,6 +2606,8 @@ function Calls.method_dot(ctx: Ctx, n: Ast.Call, callee: Type, object: Type)
   local call = who .. ":" .. field.name .. "(" .. table.concat(rest, ", ") .. ")"
   report(ctx, "method_dot", n, quoted(field.name) .. " is a method of " .. tq(ctx, object) .. ", called with `.` and its " ..
       "receiver as the first argument", "write " .. quoted(call) .. " and pass the receiver once")
+  -- It leaves every type known, so it stays out of the count by which a caller asks if a part of the program was refused.
+  table.insert(ctx.spelled, table.remove(ctx.errors)!)
 end
 
 return Calls

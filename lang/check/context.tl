@@ -535,6 +535,8 @@ local record Ctx
   --- The field read last in a chain and the type of the value it was read from, for the refusal of a method called with `.`.
   mut field_node: Ast.Node?
   mut field_base: Type?
+  --- The errors that leave every type known, kept apart from `errors` until the module is checked.
+  spelled: mut {Codes.Error}
   mut unite: function(Type, Type): Type
   mut covers: function(Type, Type): boolean
   --- What [`lang.generics`] reads types through, made when a generic call first needs it.

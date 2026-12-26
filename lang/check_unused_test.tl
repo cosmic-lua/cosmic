@@ -173,6 +173,17 @@ local function test_unused_names_stand_in_source_order_among_the_other_errors()
     table.concat(codes, " "))
 end
 
+--- A `method_dot` in the value of two locals, or in a function that is checked late, takes nothing from what is known of
+--- the types around it, and hides no other error.
+local function test_a_method_called_with_a_dot_leaves_the_types_around_it_known()
+  local tied = "local record Box\n  get: function(self: Box): Box\n  fetch: function(self: Box): (string) | (nil, string)\nend\n" ..
+    "local function go(b: Box): integer\n  local v, err = b.get(b):fetch()\n  if err ~= nil then return 0 end\n  return #v\nend\nprint(go)\n"
+  assert(Programs.codes(Programs.run(tied)) == "method_dot", Programs.codes(Programs.run(tied)))
+  local late = "local record Box\n  get: function(self: Box): integer\nend\nlocal function pair<A, B>(f: function(): A | {B}): integer\n" ..
+    "  print(f)\n  return 1\nend\nlocal function go(b: Box): integer\n  return pair(function(): integer return b.get(b) end)\nend\nprint(go)\n"
+  assert(Programs.codes(Programs.run(late)) == "cannot_infer method_dot", Programs.codes(Programs.run(late)))
+end
+
 --- The value of the `index`th local statement of the program `run` and the checker's result.
 local function value_of(run: Programs.Run, index: integer): Ast.Exp
   local seen = 0
