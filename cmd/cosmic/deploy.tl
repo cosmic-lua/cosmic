@@ -62,7 +62,9 @@ local BINDING <const>, CLASS <const> = "PROGRAM", "Program"
 --- The variable that says to worker.mjs which copies of the program there are: `one`, or one `near` whoever asks.
 local COPIES <const> = "COPIES"
 --- The scripts that go up beside the program: each is a file of core/wasm.
-local SCRIPTS <const>: {string} = { "worker.mjs", "worker_files.mjs", "worker_http.mjs", "host.mjs" }
+local SCRIPTS <const>: {string} = { "worker.mjs", "worker_files.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }
+--- The name of a variable.
+local VARIABLE <const> = "^[%a_][%w_]*$"
 --- What Cloudflare calls a Worker, or a subdomain, that is not there.
 local ABSENT <const> = 10007
 
@@ -79,6 +81,9 @@ local record Bound
   name: string
   class_name?: string
   text?: string
+  --- Of a D1 database, and of a KV namespace.
+  id?: string
+  namespace_id?: string
 end
 local record Settings
   bindings?: {Bound}
@@ -162,6 +167,8 @@ local record Asked
   name: string
   --- Whether a copy runs near whoever asks, and keeps no files.
   near: boolean
+  --- The stores it is given.
+  stores: {Bound}
   --- The names of the variables it gets from here.
   variables: {string}
 end
@@ -180,15 +187,36 @@ local function asked_of(line: Flags.Parsed): Asked?, string
       " at most 63 lower-case letters, digits and hyphens, with no hyphen at an end, not " .. bare.shown(name)
   end
   local variables = line.all["--env"] or {}
-  for _, variable in ipairs(variables) do
-    if variable:match("^[%a_][%w_]*$") == nil then
-      return nil, "--env takes the name of a variable that has its value here, not " .. bare.shown((variable:gsub("=.*", "=...")))
+  local named: mut {string:boolean} = { [BINDING] = true, [COPIES] = true, HOME = true, PWD = true, CLOUDFLARE_STORES_KEY = true }
+  -- Why `wanted`, which the option `option` gives, may not be a variable of the program, or "".
+  local function astray(option: string, wanted: string): string
+    if wanted:match(VARIABLE) == nil then
+      return option .. " takes the name of a variable, not " .. bare.shown((wanted:gsub("=.*", "=...")))
     end
-    if variable == BINDING or variable == COPIES or variable == "HOME" or variable == "PWD" then
-      return nil, "--env " .. variable .. ": the Worker gives this name itself"
+    if named[wanted] == true then
+      return option .. " " .. wanted .. ": the Worker gives this name itself, or the line gives it twice"
+    end
+    named[wanted] = true
+    return ""
+  end
+  for _, variable in ipairs(variables) do
+    local why = astray("--env", variable)
+    if why ~= "" then return nil, why end
+  end
+  local stores: mut {Bound} = {}
+  for _, option in ipairs({ "--d1", "--kv" }) do
+    for _, given in ipairs(line.all[option] or {}) do
+      local variable, id = given:match("^([^=]*)=([%x-]+)$")
+      if variable == nil or id == nil then
+        return nil, option .. " takes NAME=<id>, as DB=0a1b..., not " .. bare.shown(given)
+      end
+      local why = astray(option, variable)
+      if why ~= "" then return nil, why end
+      stores[#stores + 1] = if option == "--d1" then { type = "d1", name = variable, id = id } else
+        { type = "kv_namespace", name = variable, namespace_id = id } end
     end
   end
-  return { path = path, program = program, name = name, near = line.set["--near"] == true, variables = variables }, ""
+  return { path = path, program = program, name = name, near = line.set["--near"] == true, variables = variables, stores = stores }, ""
 end
 
 --- The values that `variables` have in `env`, as secrets of a Worker, or nil and which has none.
@@ -239,11 +267,14 @@ end
 local function upload(io: verb.Io, asked: Asked, secrets: {Bound}, program: string, first: boolean): verb.Request?, string
   local bindings: mut {Bound} = { { type = "durable_object_namespace", name = BINDING, class_name = CLASS },
     { type = "plain_text", name = COPIES, text = if asked.near then "near" else "one" end } }
-  for _, secret in ipairs(secrets) do
-    bindings[#bindings + 1] = secret
+  for _, bound in ipairs(secrets) do
+    bindings[#bindings + 1] = bound
+  end
+  for _, bound in ipairs(asked.stores) do
+    bindings[#bindings + 1] = bound
   end
   local metadata, unwritten = Json.encode_any({
-    main_module = SCRIPTS[1], compatibility_date = COMPATIBLE, bindings = bindings, keep_bindings = { "secret_text", "plain_text" },
+    main_module = SCRIPTS[1], compatibility_date = COMPATIBLE, bindings = bindings, keep_bindings = { "secret_text", "plain_text", "d1", "kv_namespace" },
     observability = { enabled = true },
     migrations = if first then { new_tag = "v1", new_sqlite_classes = { CLASS } } else nil end,
   })

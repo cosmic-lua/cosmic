@@ -1,0 +1,32 @@
+file: std/heap/BrkAllocator.zig
+note: On wasm the allocator asks for memory in steps of an eighth of what there is, rather than 64 KiB at a time. To a browser each step is a new buffer as large as the whole memory, and V8 collects its garbage for every few of them: 1,400 collections, 2 of the 13 seconds, in a build of cosmic's own tree. Where the larger step is refused, what is needed alone is asked for.
+--- find
+        const page_index = @wasmMemoryGrow(0, pow2_pages * pages_per_bigpage);
+        if (page_index == -1) return 0;
+        return @as(usize, @intCast(page_index)) * page_size;
+--- replace
+        const spare = struct {
+            var page: usize = 0;
+            var pages: usize = 0;
+        };
+        const needed = pow2_pages * pages_per_bigpage;
+        if (spare.pages < needed) {
+            var step = @max(needed, @wasmMemorySize(0) / 8);
+            var page_index = @wasmMemoryGrow(0, step);
+            if (page_index == -1) {
+                step = needed;
+                page_index = @wasmMemoryGrow(0, step);
+                if (page_index == -1) return 0;
+            }
+            // Memory that something else grew lies between: what was spare is left.
+            if (@as(usize, @intCast(page_index)) != spare.page + spare.pages) {
+                spare.page = @intCast(page_index);
+                spare.pages = 0;
+            }
+            spare.pages += step;
+        }
+        const addr = spare.page * page_size;
+        spare.page += needed;
+        spare.pages -= needed;
+        return addr;
+--- end

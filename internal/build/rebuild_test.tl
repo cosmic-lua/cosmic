@@ -5,6 +5,7 @@
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Store = require("cosmic.store")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
 local importer = require("internal.build.importer")
@@ -191,6 +192,43 @@ local function test_a_build_is_not_kept_for_an_edit_staged_beside_it(tmp: string
   assert(Fs.write(root .. "/a.tl", before))
   assert(rebuild.stage(root))
   assert(stands(), "the tree the build was of is not")
+end
+
+--- A build that a stale tool left for the tool it makes ([`run_stamp.leave`]) is one that tool takes as its own, and an
+--- edit after it is not.
+local function test_a_build_left_for_the_new_tool_stands(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/a.tl", "--- A.\nlocal record A\nend\n\nreturn A\n"))
+  local tool, whole = run_stamp.own_tool(), run_stamp.whole
+  local projection = build_paths.resolve(root).projection
+  --- Whether a run of the tree as it stands takes the projection there.
+  local function stands(): boolean
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = false }))
+    local held = run_stamp.holds(handle.dir, assert(run_stamp.key(handle.db, false, tool, whole)), whole, projection)
+    assert(work.close(handle))
+    return held
+  end
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  local result = assert(importer.compile(handle, tool))
+  assert(writer.write_result(handle, projection, result))
+  local signed = writer.signed()
+  assert(work.close(handle))
+  -- The projection of the tool's own tree names what the tool made of it is; that of a project does not.
+  local db = assert(Sqlite.open(projection, { writable = true }))
+  assert(db:exec("DELETE FROM meta WHERE key IN ('boot_hash', 'image_hash', 'runtime_basis', 'writer')"))
+  for name, value in pairs({ boot_hash = Store.meta("boot_hash"), image_hash = Store.meta("image_hash"),
+      runtime_basis = Store.meta("runtime_basis"), writer = Store.meta("writer") }) do
+    assert(db:run("INSERT INTO meta (key, value) VALUES (?1, ?2)", { { text = name }, { text = value } }))
+  end
+  assert(db:close())
+  assert(not stands(), "a build nobody kept is taken")
+  run_stamp.leave(handle.dir, projection, tool, signed.rows, signed.links, signed.signature)
+  assert(stands(), "the build left for the tool is not taken")
+  assert(Fs.write(root .. "/a.tl", "--- A, edited.\nlocal record A\nend\n\nreturn A\n"))
+  assert(not stands(), "an edit after it is taken as built")
 end
 
 --- A build that failed between two passing ones leaves the next unchanged build all modules cached.

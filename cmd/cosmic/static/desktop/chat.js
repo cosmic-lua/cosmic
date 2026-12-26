@@ -9,7 +9,7 @@ import {bare} from './terminal.js';
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTES_MOST = 6;
+const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTES_MOST = 6, JUDGED_MOST = 12;
 
 /** The words of a message, as the model's API takes one. */
 const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
@@ -24,7 +24,7 @@ export class Chat {
    *  `models()`; `key(name)`, which asks for one; `front(w)`; `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page) {
-    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0, picked: null});
+    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], wanted: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0, picked: null});
     this.log = el('div', 'talk'); this.log.role = 'log'; this.end = ends(this.log);
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
@@ -85,6 +85,8 @@ export class Chat {
     }
     for (const choice of question.choices.length ? question.choices : ['Send']) { const button = el('button', question.choices.length ? '' : 'main', choice); button.value = choice; buttons.append(button); }
     card.append(buttons);
+    // A script's click makes a submit event that counts as trusted, so it ends here. Enter in a field is a trusted click.
+    buttons.onclick = event => { if (!event.isTrusted) event.preventDefault(); };
     card.onsubmit = event => {
       event.preventDefault();
       // It may have come up under a finger that meant something else.
@@ -215,11 +217,12 @@ export class Chat {
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
-    const steers = this.busy; if (!alone) this.unsaid = [];
+    const steers = this.busy, own = !page && !answers; if (!alone) this.unsaid = [];
     // A program has the keys that there were when it began.
     if (this.picked && !steers && this.program && this.signed !== String(signed)) { this.drop(); mine = this.epoch; }
     if (!this.program) this.signed = String(signed);
-    this.sent.push({text, steers, page, node: this.add(el('div', 'mine', text))}); this.down();
+    if (steers && own) this.wanted.push(text);
+    this.sent.push({text, steers, page, own, answers, node: this.add(el('div', 'mine', text))}); this.down();
     // What a page or another agent says answers no question of the person's.
     this.question?.keeps();
     if (!steers) this.work();
@@ -234,9 +237,12 @@ export class Chat {
   }
   /** The turn begins: its line says what goes on. */
   work() {
+    // An answer to its question goes on with what they asked for before.
+    const own = this.sent.filter(one => one.own).map(one => one.text);
+    if (own.length || !this.sent.at(-1)?.answers) this.wanted = own;
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now()};
+    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), asked: this.wanted, code: ''};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -246,6 +252,18 @@ export class Chat {
     if (this.turn.did.at(-1) !== said) this.turn.did.push(said);
     if (w) this.turn.windows.add(w);
     this.turn.says.textContent = said;
+  }
+  /** What auto mode said, {does, answer, why}. The person can tell the owner of the store that it was wrong: a refusal has a button for
+   *  that in sight, and the others have theirs in the turn's line. */
+  judged({does, answer, why}) {
+    const {turn} = this, said = `Auto mode ${{yes: 'let it', no: 'refused to'}[answer] ?? 'asked you before it could'} ${does}`, key = `${answer} ${does} ${why}`;
+    // A program may try the same again and again, and what was let by takes no room from what was refused.
+    if (!turn || turn.judged.has(key) || [...turn.judged].filter(one => one.startsWith(answer)).length >= JUDGED_MOST) return;
+    turn.judged.add(key);
+    const row = el('p', 'judged', `${said}: ${why} `), button = el('button', '', 'Was this wrong?'), parts = {request: turn.asked.join('\n\n'), code: turn.code};
+    button.onclick = event => { if (event.isTrusted) this.page.report({does, answer, why, ...parts}); };
+    row.append(button);
+    this.page.reports().then(may => { if (!may) return; if (answer === 'no') this.add(row); else turn.line.append(row); }, () => {});
   }
   /** The files that were there before, which the agent changed. */
   changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else { this.add(this.undos(names)); this.down(); } }
@@ -336,9 +354,11 @@ export class Chat {
       this.live?.remove(); this.live = null;
       if (text.trim()) this.said = text;
       if (text.trim()) this.theirs(text, past ? at_end : turn?.line ?? null);
-      for (const {id, input} of blocks_of(content, 'tool_use')) {
+      const uses = blocks_of(content, 'tool_use'), code_of = input => typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2);
+      if (turn && !past && uses.length) turn.code = uses.map(({input}) => code_of(input)).join('\n\n');
+      for (const {id, input} of uses) {
         if (!turn || past) continue;
-        const code = el('pre', '', typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2));
+        const code = el('pre', '', code_of(input));
         const title = typeof input?.title === 'string' ? input.title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MOST) : '';
         // Each run stands under what the agent says it is for.
         if (title) { const run = el('details', 'run'); run.append(el('summary', '', title), code); turn.line.append(run); turn.titles.push(title); } else turn.line.append(code);

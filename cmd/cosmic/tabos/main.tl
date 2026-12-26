@@ -326,7 +326,7 @@ local class Desk
     end
   end
 
-  --- What the page asks of the store by itself. `stands`: whether the desktop is stored and its passkey opens it. `feedback`: what one is told of feedback, and of an invite that was asked for. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
+  --- What the page asks of the store by itself. `stands`: whether the desktop is `stored`, and is `on`: its passkey opens it. `feedback`: what one is told of feedback, and of an invite that was asked for. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
   --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
   --- whether there was one. `door`: the passkey of `secret` opens it too, and `due` comes before
   --- that passkey locks this tab. What the person is to be told is `said`, which a `settle` before a `reload` leaves for the `look` after it.
@@ -340,7 +340,7 @@ local class Desk
       return { on = self:kept("store.on") ~= "", said = said }
     end
     if self:kept("store.on") == "" then return { on = false } end
-    if what == "stands" then return { on = self:kept("store.due") == "" } end
+    if what == "stands" then return { on = self:kept("store.due") == "", stored = true } end
     if what == "save" then
       self:save()
       return { on = true }
@@ -1115,6 +1115,16 @@ local class Desk
       local text, why = require("cmd.cosmic.tabos.desktop").said(kind, body)
       if text == nil then return nil, why end
       return { text = text }
+    elseif what == "line" then
+      local text, folder, at = ask["words"], ask["folder"], ask["at"]
+      if not (text is string and folder is string and at is string) then
+        return nil, Failure.new("line takes words, a folder and where the prompt stands")
+      end
+      local line = require("cmd.cosmic.tabos.line").of(text, folder, at)
+      return if line ~= nil then { line = line.text, runs = line.runs } else {} end
+    elseif what == "row" then
+      local commands = require("cmd.cosmic.tabos.line").row(Json.string_of(ask["tag"]) or "", Json.string_of(ask["file"]))
+      return { commands = Json.array(commands) }
     elseif what == "settings" then
       -- The text of the settings `list`, or with a `text`, what that sets among them, or with `names`, what a new window of these names
       -- begins with: what the person's file of defaults gives it, and before that what was `chosen` for it, a value by its name.

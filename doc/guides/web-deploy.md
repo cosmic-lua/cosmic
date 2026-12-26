@@ -298,7 +298,16 @@ keeps to this:
 
 One copy runs for the whole world, as it holds the files. With `--near` each
 of Cloudflare's locations where people come in has a copy of its own, close to them. These
-keep no file, so what is to stay goes to a store that they share.
+keep no file, so what is to stay goes to a store that they share: a D1 database
+([`cosmic.cloudflare.d1`]), which is SQLite, or a KV namespace
+([`cosmic.cloudflare.kv`]) for what is read often and written seldom:
+
+```text
+cosmic deploy --near --d1 DB=<database id> --kv CACHE=<namespace id> cmd/hello
+```
+
+`D1.named("DB")` and `Kv.named("CACHE")` open them. Both modules also work on
+a server: there `DB` holds the store's address at Cloudflare's API.
 
 ## the tests
 
@@ -390,6 +399,8 @@ test: 5 tests passed
 [`Assets.directory`]: ../../cosmic/web/assets.tl
 [`Assets.embedded`]: ../../cosmic/web/assets.tl
 [`Assets.memory`]: ../../cosmic/web/assets.tl
+[`cosmic.cloudflare.d1`]: ../../cosmic/cloudflare/d1.tl
+[`cosmic.cloudflare.kv`]: ../../cosmic/cloudflare/kv.tl
 [`cosmic.web`]: ../../cosmic/web/init.tl
 [`Dev.app`]: ../../cosmic/web/dev.tl
 [`Server.ServeSpec.compress`]: ../../cosmic/http/server.tl

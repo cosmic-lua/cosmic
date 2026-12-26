@@ -1,4 +1,5 @@
---- `cosmic deploy [--near] [--name <name>] [--env NAME]... cmd/<program>`: builds a web server of the project for wasm and puts it at
+--- `cosmic deploy [--near] [--name <name>] [--env NAME]... [--d1 NAME=<id>]... [--kv NAME=<id>]... cmd/<program>`:
+--- builds a web server of the project for wasm and puts it at
 --- Cloudflare as a Worker, at `https://<name>.<account's subdomain>.workers.dev`, which it prints. Run it again to put a new
 --- build in the old one's place, with the same files. Anybody can reach the address: what is private needs a sign-in of the program's own.
 ---
@@ -13,7 +14,8 @@
 --- - One copy of it runs for the whole world. It keeps its files in /data, its working directory and HOME,
 ---   and a SQLite database works there. All else is gone at the next start.
 --- - With `--near`, each place where people come in at Cloudflare has a copy of its own close by, so an answer has a short way.
----   No file is kept, in /data neither: what is to stay goes to a store that the copies share, by https. Every deploy says
+---   No file is kept, in /data neither: what is to stay goes to a store that the copies share: a D1 database ([`cosmic.cloudflare.d1`]) with `--d1`, or a
+---   KV namespace ([`cosmic.cloudflare.kv`]) with `--kv`. Later deploys keep both. Every deploy says
 ---   which it is: one with no `--near` after it is one copy again, with the files that it had.
 --- - It is stopped with no signal soon after its last request, and starts again with the next. So work that waits for a time
 ---   of its own is not done while nobody asks.
@@ -26,7 +28,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "put a web server at Cloudflare, as a Worker",
-  usage = "[--near] [--name <name>] [--env <NAME>]... cmd/<program>",
+  usage = "[--near] [--name <name>] [--env <NAME>]... [--d1 <NAME=id>]... [--kv <NAME=id>]... cmd/<program>",
   examples = {
     { line = "cmd/hello", about = "put it at https://hello.<subdomain>.workers.dev" },
     { line = "--name hello-trial --env HELLO_KEYS cmd/hello", about = "by another name, with the value HELLO_KEYS has here" },
@@ -34,6 +36,8 @@ local command: Flags.Command = {
   spec = {
     ["--near"] = { about = "run a copy near whoever asks, with no files kept" },
     ["--name"] = { value = "name", about = "the Worker's name: lower-case letters, digits and hyphens; the program's when not given" },
+    ["--d1"] = { value = "NAME=id", about = "give the program a D1 database, which D1.named(NAME) opens; repeat for more" },
+    ["--kv"] = { value = "NAME=id", about = "give the program a KV namespace, which Kv.named(NAME) opens; repeat for more" },
     ["--env"] = { value = "NAME", about = "give the program this variable, as a secret that later deploys keep; repeat for more" },
   },
 }
