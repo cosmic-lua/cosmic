@@ -196,6 +196,104 @@ To time a part of the app by itself, give it a name with [`Measure.span`]. It is
 then the kind `span`, as `apps/notes.tl parse`. The kind `sql` has the time that
 the app spent in SQLite.
 
+## run a program from the start
+
+`desktop.tl`, beside `apps`, is a program with no window. It starts with the
+desktop, and again when you save it, and may run for as long as the desktop is
+open. What it prints, and why it ended, is in the Log. There is no list of rules
+for windows and no table of keys: what you want to happen is Teal.
+
+- `/dev/events` gives a line of JSON for each thing that happens. Its
+  `what` is `opened`, `closed`, `front`, `placed`, `resized`, `key`, `ended`, `file`
+  or `agent`.
+- `/dev/keys` takes the keys that the program asks for, a name on each line:
+  `alt+h`, `ctrl+shift+left`, `f5`. `alt` is Option, and `meta` is Cmd. They are the
+  program's until it closes the file, and each press is an event `key`. A key that
+  types a letter needs `ctrl`, `alt` or `meta`. Some keys the browser keeps, such as
+  Cmd-T, and a site or a drawn page that you typed in last has them all.
+- `/dev/windows/ID/ctl` tells where a window is, and takes `place` and `front`.
+
+This one shares the desktop between the windows, side by side. Option-H and
+Option-L go to the window at the left and at the right:
+
+```teal file=desktop.tl
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+
+--- The open windows, from the left.
+local function windows(): {string}
+  local at: mut {string: number} = {}
+  local ids: mut {string} = {}
+  for _, id in ipairs(Fs.list("/dev/windows")!) do
+    -- One that closes meanwhile has no file any more.
+    local text = Fs.read("/dev/windows/" .. id .. "/ctl")
+    if text ~= nil then
+      local row = Json.decode_object(text)!
+      if row["open"] == true then
+        at[id] = tonumber(row["x"]) or 0
+        table.insert(ids, id)
+      end
+    end
+  end
+  table.sort(ids, function(a: string, b: string): boolean
+    if at[a] == at[b] then return a < b end
+    return (at[a] or 0) < (at[b] or 0)
+  end)
+  return ids
+end
+
+local function tell(id: string, line: string)
+  local _, _ = Fs.write_output("/dev/windows/" .. id .. "/ctl", line)
+end
+
+local function tile()
+  local ids = windows()
+  local wide = 100 / #ids
+  for i, id in ipairs(ids) do
+    tell(id, string.format("place %.2f%% 0 %.2f%% 100%%", (i - 1) * wide, wide))
+  end
+end
+
+local keys <close> = Fs.open_write("/dev/keys")!
+assert(keys:write("alt+h\nalt+l\n"))
+local events <close> = Fs.open_read("/dev/events")!
+local front = ""
+tile()
+while true do
+  local lines = events:read(100000)!
+  if lines == false then break end
+  for line in lines:gmatch("[^\n]+") do
+    local event = Json.decode_object(line)!
+    local what = event["what"]
+    if what == "front" then
+      front = tostring(event["window"])
+    elseif what == "key" then
+      local ids = windows()
+      for i, id in ipairs(ids) do
+        local next_one = ids[i + (if event["key"] == "alt+h" then -1 else 1 end)]
+        if id == front and next_one ~= nil then tell(next_one, "front") end
+      end
+    elseif what == "opened" or what == "closed" or what == "resized" then
+      tile()
+    end
+  end
+end
+```
+
+Away from a desktop there are no such files, so it ends at once:
+
+```sh
+cosmic desktop.tl # exits 1
+```
+
+```output
+```
+
+`by` in an event `placed` says who moved the window: the `person`, a `program`,
+or the `layout` of the desktop itself. Leave out the setting `layout columns`
+where a program does this. An address that ends in `?plain` opens the desktop
+without your `desktop.tl`, your style and your apps, to mend one that is in the way.
+
 ## for an agent, and for scripts
 
 An agent on the desktop writes `apps/NAME.tl` and opens it, like you. Where there
