@@ -166,7 +166,10 @@ try {
   // Less room, so that blocks leave memory and come back.
   const files = readFileSync(`${here}/worker_files.mjs`, 'utf8'), small = files.replace('DIRTY_MOST = 128, HELD_MOST = 384', 'DIRTY_MOST = 4, HELD_MOST = 6');
   assert.notEqual(small, files);
-  writeFileSync(`${folder}/worker/worker_files.mjs`, small);
+  // As Cloudflare does where the day has no more room.
+  const refusing = small.replace('  put() {\n', "  put() {\n    if ([...this.changed].some(({path}) => /refused$/.test(path))) throw new Error('no more today');\n");
+  assert.notEqual(refusing, small);
+  writeFileSync(`${folder}/worker/worker_files.mjs`, refusing);
   copyFileSync(`${folder}/out/worker`, `${folder}/worker/program.wasm`);
   const config = {name: 'check', main: 'worker.mjs', compatibility_date: '2026-12-01', vars: {GIVEN: 'given'},
     durable_objects: {bindings: [{name: 'PROGRAM', class_name: 'Program'}]}, migrations: [{tag: '1', new_sqlite_classes: ['Program']}],
@@ -243,6 +246,11 @@ try {
     answered = count;
   }
   ok(`visits, over stops: ${answered}`);
+
+  assert.equal((await get('/refused')).status, 502);
+  assert.equal(await text('/there'), 'false', 'a file that could not be kept');
+  answered = Number(await text('/visit'));
+  ok('what could not be kept is not there, and the rest goes on');
 
   assert.equal(await text('/end'), 'it ends');
   await sleep(500);

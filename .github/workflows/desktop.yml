@@ -41,7 +41,7 @@
   },
 
   jobs: {
-    # It holds no secret. All it runs from elsewhere is Playwright, and Cloudflare's wrangler for the store and for a program as a Worker, by the digests
+    # It holds no secret. All it runs from elsewhere is Playwright, and Cloudflare's wrangler for a program as a Worker, by the digests
     # of their lock file, in the Chrome of the runner's image, which is what a visitor has. The program that goes up is made in a job without them (`site`).
     desktop: {
       name: "desktop",
@@ -80,12 +80,7 @@
           name: "fetch Playwright and wrangler",
           run: "mkdir \"$RUNNER_TEMP/playwright\" && cp desktop/tests/package.json desktop/tests/package-lock.json \"$RUNNER_TEMP/playwright\" && cd \"$RUNNER_TEMP/playwright\" && npm ci --ignore-scripts --no-audit --no-fund && printf '%s\\n' \"CHROME=$(command -v google-chrome)\" \"NODE_PATH=$RUNNER_TEMP/playwright/node_modules\" \"WRANGLER=$RUNNER_TEMP/playwright/node_modules/.bin/wrangler\" >> \"$GITHUB_ENV\" && google-chrome --version",
         },
-        {
-          name: "run the tests of the store",
-          "timeout-minutes": 5,
-          # reads: desktop/store/test.mjs
-          run: "node desktop/store/test.mjs \"$WRANGLER\"",
-        },
+        {name: "run the tests of the store", "timeout-minutes": 5, run: "bin/cosmic test desktop/store"},
         {
           name: "run the tests of a program as a Worker",
           "timeout-minutes": 5,
@@ -162,6 +157,21 @@
           with: {
             name: "programs",
             path: "desktop/out",
+            "retention-days": 1,
+            "if-no-files-found": "error",
+            overwrite: true,
+          },
+        },
+        {
+          name: "lay out the store with the cosmic that deploys it",
+          # reads: desktop/store/lay.sh
+          run: "mkdir \"$RUNNER_TEMP/store\" && sh desktop/store/lay.sh \"$RUNNER_TEMP/store/project\" && bin/cosmic pack -o \"$RUNNER_TEMP/store/cosmic\"",
+        },
+        {
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "store",
+            path: "${{ runner.temp }}/store",
             "retention-days": 1,
             "if-no-files-found": "error",
             overwrite: true,
@@ -256,7 +266,7 @@
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "cloudflare-site",
-            path: "desktop/cloudflare/wrangler.json\ndesktop/cloudflare/out\ndesktop/store/wrangler.json\ndesktop/store/server.js\n",
+            path: "desktop/cloudflare/wrangler.json\ndesktop/cloudflare/out\n",
             "retention-days": 1,
             "if-no-files-found": "error",
             overwrite: true,
@@ -304,6 +314,25 @@
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {name: "cloudflare-site", path: "${{ runner.temp }}/site"},
         },
+        {
+          name: "download the store",
+          id: "store-download",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "store", path: "${{ runner.temp }}/store"},
+        },
+        {
+          name: "download the store: wait before the second try",
+          if: "steps.store-download.outcome == 'failure'",
+          shell: "sh",
+          run: "rm -rf \"${{ runner.temp }}/store\"; sleep 30",
+        },
+        {
+          name: "download the store: second try",
+          if: "steps.store-download.outcome == 'failure'",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "store", path: "${{ runner.temp }}/store"},
+        },
         # A run that is started once more, or this job of it alone, keeps its commit, and a newer one may be up since. What no
         # longer is in main's history holds nothing back.
         {
@@ -311,24 +340,20 @@
           env: {GH_TOKEN: "${{ github.token }}"},
           run: "cd \"$RUNNER_TEMP\"; code=$(curl -sS --retry 5 -o up -w '%{http_code}' https://use.cosmic.as/commit.txt); [ \"$code\" != 404 ] || { echo 'what is up names no commit'; exit 0; }; [ \"$code\" = 200 ]; up=$(tr -cd 0-9a-f < up | cut -c1-40); how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$up...$GITHUB_SHA\" --jq .status 2> why) || { cat why; grep -q 'HTTP 404' why; how=unknown; }; echo \"$GITHUB_SHA is $how of $up\"; [ \"$how\" != behind ]",
         },
-        # The store first, as the page may ask what only the newer one knows.
         {
           name: "put it at Cloudflare",
           "working-directory": "ci",
           env: {
             CLOUDFLARE_ACCOUNT_ID: "${{ vars.CLOUDFLARE_ACCOUNT_ID }}",
             CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}",
+            STORE: "${{ runner.temp }}/store",
             SITE: "${{ runner.temp }}/site",
           },
-          run: "CONFIG=\"$SITE/store/wrangler.json\" cosmic-ci cloudflare-deploy && CONFIG=\"$SITE/cloudflare/wrangler.json\" cosmic-ci cloudflare-deploy",
-        },
-        {
-          name: "see the store refuse who does not sign",
-          run: "for try in 1 2 3 4 5 6; do code=$(curl -sS --max-time 20 -o answer -w '%{http_code}' \"https://cosmic-store.cosmic-as.workers.dev/1/$(printf '%064d' 0)\") || true; [ \"$code\" = 401 ] && exit 0; sleep 10; done; echo \"it answers $code\"; cat answer; exit 1",
+          run: "sh desktop-deploy.sh",
         },
         {
           name: "see it at its address",
-          env: {SITE: "${{ runner.temp }}/site/cloudflare/out/index.html"},
+          env: {SITE: "${{ runner.temp }}/site/out/index.html"},
           run: "version=$(grep -o '[0-9a-f]\\{10\\}/app.js' \"$SITE\"); for try in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -s \"https://use.cosmic.as/?$GITHUB_RUN_ID-$try\" | grep -q \"$version\" && echo \"$version is up\" && exit 0; sleep 10; done; echo \"use.cosmic.as does not show $version\"; exit 1",
         },
       ],

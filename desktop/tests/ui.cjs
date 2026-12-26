@@ -78,13 +78,17 @@ print(w.file, table.concat(w.problems, "; "))`;
   await side.locator('h2').click();await p.keyboard.press('j');ok('it takes a key',await panel(/KEYj/),await all('.window.apps'));
   await side.locator('button',{hasText:/^go$/}).click();await wait(1500);await rest();ok('and starts one where I click',await panel(/started/)&&(await all('.window h2')).some(x=>/^Bob/.test(x)),[await all('.window.apps'),await all('.window h2')]);
   // The app that the calls give as an example is one that works.
-  const told=await p.evaluate(()=>tab.cosmic('calls').then(got=>got.text)),example=told.slice(told.indexOf('Fs.mkdirs("apps")!'),told.indexOf('.problems, "\\n"))')+'.problems, "\\n"))'.length);
+  const told=await p.evaluate(()=>tab.cosmic('calls').then(got=>got.text)),part=(from,to)=>told.slice(told.indexOf(from),told.indexOf(to,told.indexOf(from))+to.length),example=part('Fs.mkdirs("apps")!','.problems, "\\n"))');
   await say('books','local Fs = require("cosmic.fs")\n'+example);await rest();const books=p.locator('.window.apps',{has:p.locator('h2',{hasText:'Books'})});
   await books.locator('input').fill('Emma');await books.locator('input').press('Enter');await books.locator('.app').getByText('Emma').waitFor({timeout:8000}).catch(()=>{});
   ok('the example of an app works',/^\s*$/.test(last())&&/Emma/.test(await books.locator('.app').innerText()),[last(),example.slice(0,300)]);await books.locator('.close').click();
-  // The agent tries what it drew; the page has the look of the desktop, and another as that changes.
-  await say('tries','local w = d.draw({title="Tried", html="<style>#c{color:var(--link)}</style><h1 id=tried>none</h1><p id=c>c</p><button id=b>b</button><script>onkeydown = e => tried.textContent = e.code + e.keyCode + e.isTrusted;</script>"})\nlocal r = d.script({window=w.window, js="await press(\'ArrowRight\'); const one = tried.textContent; return {one}"})\nprint(#w.problems, r.value, r.text)\nprint(pcall(d.script, {window=w.window, js="nope()"}))\nprint(pcall(d.script, {window="FIRST", js="1"}))'.replace('FIRST',await p.evaluate(()=>tab.desk.windows().find(w=>w.main).id)));await rest();
-  ok('an agent tries its page',/^0\s+\{"one":"ArrowRight39false"\}\s+ArrowRight39false/.test(last())&&/nope is not defined/.test(last())&&/no drawing of yours/.test(last()),last());
+  // And so does that of a surface, which moves once it is pressed.
+  await say('ball',part('Host.write("apps/ball.tl"','\n]=])')+'\nprint(table.concat(d.open({ what = "ball" }).problems, "\\n"))');await rest();const ball=p.locator('.window.apps',{has:p.locator('h2',{hasText:'Ball'})}),field=ball.locator('canvas:not(.unseen)').last();
+  const looked=async()=>(await field.screenshot()).toString('base64'),stands=[await looked()];await wait(400);stands.push(await looked());await field.click();await wait(300);stands.push(await looked());await wait(300);stands.push(await looked());
+  ok('and that of one with a surface',/^\s*$/.test(last())&&stands[0]===stands[1]&&new Set(stands).size===3,[last(),stands.map(x=>x.length)]);await ball.locator('.close').click();
+  // A page of the agent's stands still, and it is told so. It has the look of the desktop, and another as that changes.
+  await say('tries','local w = d.draw({title="Tried", html="<style>#c{color:var(--link)}</style><h1 id=tried>none</h1><p id=c>c</p><button onclick=\\"tried.textContent=1\\">b</button><script>tried.textContent = 2</script>"})\nprint(#w.problems, w.problems[1])');await rest();
+  ok('an agent is told that its scripts do not run',/^1\s+its scripts do not run.*as an app, apps\/NAME\.tl/.test(last())&&await (await inner('#tried')).locator('#tried').textContent()==='none',last());
   let f=await inner('#tried');const looks=()=>f.evaluate(()=>[getComputedStyle(document.documentElement).backgroundColor,getComputedStyle(c).color].join());
   ok('a page has the look of the desktop',await looks()==='rgb(17, 17, 17),rgb(105, 177, 255)',await looks());
   await say('look','local s = d.style({css=":root { --paper: #221100; --link: #ffcc66; }"})\nprint(s.variables["--paper"], #s.problems, d.style({css=""}).variables["--paper"], d.style({css=":root { --paper: #221100; }"}).css)');await rest();
@@ -94,8 +98,8 @@ print(w.file, table.concat(w.problems, "; "))`;
   // A name with an escape would end the <style> of each page.
   await say('sheet','local s = d.style({css=":root { --x\\\\3c\\\\2fstyle\\\\3e: 1; --open: (a; } :root { --y: 2 }"})\nlocal odd = 0\nfor name in pairs(s.variables) do if name:find("<", 1, true) ~= nil then odd = odd + 1 end end\nprint(odd, s.variables["--open"], s.variables["--sky"] ~= nil, d.style({css=":root { --pick: #e0a030 }"}).problems[1])\nd.style({css=""})');await rest();
   ok('no variable ends a style',/^0\s+nil\s+true\s+text is hard to read: --ink on --pick/.test(last()),last());
-  await say('html','local w = d.draw({title="Light", html="<style>@layer base { html{--text:#222;background:#fff} }</style><p id=light>l</p>"})\nprint(d.script({window=w.window, js="return getComputedStyle(document.documentElement).backgroundColor + getComputedStyle(light).color"}).value, body(w.window))\nprint(pcall(d.script, {window=w.window, js="return \'x\'.repeat(70000)"}))\nprint(d.script({window=w.window, js="return 1"}).text)');await rest();
-  ok('a style of the page wins',/^"rgb\(255, 255, 255\)rgb\(34, 34, 34\)"/.test(last())&&/more than 64 KB/.test(last()),last());
+  await say('html','local w = d.draw({title="Light", html="<style>@layer base { html{--text:#222;background:#fff} }</style><p id=light>l</p>"})\nprint(body(w.window))');await rest();f=await inner('#light');
+  const light=await f.evaluate(()=>getComputedStyle(document.documentElement).backgroundColor+getComputedStyle(document.querySelector('#light')).color);ok('a style of the page wins',light==='rgb(255, 255, 255)rgb(34, 34, 34)',light);
   const chats=()=>p.locator('.window:has(.told)').count(),many=await chats();
   await say('bad','print(pcall(d.agent, {say=" "}))\nprint(#d.agents().agents)');await rest();ok('one that says nothing leaves no chat',await chats()===many,await chats());
   // What a terminal says in the sessions of the chat is there after the chat goes on.
