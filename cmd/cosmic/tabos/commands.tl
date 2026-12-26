@@ -1,4 +1,4 @@
---- The commands of the tab's terminal that are the tab's own work: `cosmic tailscale` and `cosmic key`. It reads their
+--- The commands of the tab's terminal that are the tab's own work: `cosmic tailscale`, `cosmic key`, `cosmic status` and `cosmic update`. It reads their
 --- words and says theirs. What only the page can do, a passkey and a join, it asks of the page.
 
 local Carry = require("cmd.cosmic.tabos.carry")
@@ -7,6 +7,7 @@ local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Ways = require("cmd.cosmic.tabos.ways")
+local type HttpClient = require("cosmic.http")
 
 --- What the tab's program has for a command.
 local record Desk
@@ -18,6 +19,16 @@ local record Desk
   serve: function(on: boolean): (true) | (nil, Failure)
   --- Whether a WireGuard tunnel carries every site.
   tunneled: function(): boolean
+  --- Where this machine is to be approved while it joins its tailnet, "" where it only waits, and nil where it does not join.
+  joining: function(): string?
+  --- How the WireGuard tunnel stands, in words; nil where the tab has none.
+  tunnel: function(): string?
+  --- Why the stored desktop is behind this one, "" where nothing is wrong.
+  trouble: function(): string
+  --- The release or the commit that this cosmic is of, where it knows.
+  build: function(): string?
+  --- The page as its site has it now.
+  page: function(): (HttpClient.Reply) | (nil, Failure)
   --- The page where a person signs in to OpenRouter for a key, and gets a code.
   sign_in: function(): (string) | (nil, Failure)
   --- The key that such a code, or a key, stands for.
@@ -34,6 +45,8 @@ local record Asked
   typed: string
   --- Whether a passkey seals the store.
   locked: boolean
+  --- The version of the page that runs, "" where it was not published as one.
+  page: string
 end
 
 --- What the page does then.
@@ -53,6 +66,8 @@ local record Answer
   join?: {string: string}
   --- What of the page's own ends with the tailnet: `down` or `logout`.
   ends?: string
+  --- Whether it loads itself anew, for a newer version.
+  update?: boolean
 end
 
 local record Commands
@@ -63,6 +78,17 @@ end
 
 local TAILSCALE <const> = "cosmic tailscale up [--hostname=NAME] [--login-server=URL] [--control-key=KEY] [--auth-key=KEY] [--exit-node=NAME], down, logout or serve [on|off]"
 local KEY <const> = "cosmic key anthropic|openai|openrouter|github [--clear | --other]; the key is asked for, so that no history holds it. --other uses the one of another device that gave way to this one"
+
+local STATUS <const> = [[cosmic status
+
+Says which version of the desktop runs and whether there is a newer one, whether a passkey locks
+this tab, and how its tailnet, its WireGuard tunnel and its store stand.
+]]
+local UPDATE <const> = [[cosmic update
+
+Loads the newest version of the desktop, where this is not it. Your windows and files come back, and
+a locked tab asks for its passkey. What runs in a terminal ends, and what you typed into a site is lost.
+]]
 
 --- The string `name` of `one`, "" for none.
 local function of(one: {string: Json.Value}, name: string): string
@@ -259,6 +285,77 @@ local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
         end) }
 end
 
+--- The version of the page that its site has now.
+local function newest(desk: Desk): (string) | (nil, Failure)
+  local got, why = desk.page()
+  if got == nil then return nil, why end
+  local version = if got.status == 200 then got.body:match('src="/(%x%x%x%x%x%x%x%x%x%x)/app%.js"') else nil end
+  if version == nil then
+    return nil, Failure.new("the site did not say which version it has (status " .. tostring(got.status) .. ")")
+  end
+  return version
+end
+
+--- How the tailnet stands, in words.
+local function tailnet(desk: Desk): string
+  local me, _ = desk.status()
+  local approve = desk.joining()
+  if me == nil then
+    if approve == nil then
+      return if desk.read("tab.control") == "" then "off: `cosmic tailscale up` joins one" else "off: `cosmic tailscale up` brings this machine back" end
+    end
+    return if approve ~= "" then "waits for your approval at " .. approve else "joining" end
+  end
+  local name, exit = bare(of(me, "dns")), of(me, "exit")
+  return (if name ~= "" then name else of(me, "name") end) .. ", " .. of(me, "address") ..
+    (if exit ~= "" then ", with the exit node " .. exit else "" end) ..
+    (if me["serving"] == true then "; its machines see the files of this tab" else "" end) ..
+    (if (approve or "") ~= "" then "; it must be approved again at " .. approve! else "" end)
+end
+
+--- How the stored desktop stands, in words. `cosmic store` says more.
+local function stored(desk: Desk): string
+  local trouble = desk.trouble()
+  if desk.read("store.on") == "" then
+    return if desk.read("store.key") == "" then "off: this desktop is on this device alone" else "a part of this desktop is stored: see `cosmic store`" end
+  end
+  if trouble ~= "" then return "on, but not up to date: " .. trouble end
+  return if desk.read("store.due") ~= "" then "on, but your passkey does not open it yet: `cosmic store on` mends that" else "on: your other devices can open this desktop" end
+end
+
+local function status(desk: Desk, asked: Asked): Answer
+  local build, page, news = desk.build(), asked.page, ""
+  if page == "" then
+    news = "a cosmic on a computer serves this page: a newer cosmic there brings a newer desktop"
+  else
+    local there, why = newest(desk)
+    news = if there == nil then "not known: " .. why.message elseif there == page then "none: this is the newest version" else "there is a newer version: `cosmic update` loads it" end
+  end
+  local rows: {{string}} = {
+    { "version", (build or "of no release") .. (if page ~= "" then ", page " .. page else "" end) },
+    { "updates", news },
+    { "lock", if asked.locked then "on: your passkey opens this tab" else "off: `cosmic lock` has your passkey open this tab" end },
+    { "tailnet", tailnet(desk) },
+    { "wireguard", desk.tunnel() or "off" },
+    { "store", stored(desk) },
+  }
+  local out: mut {string} = {}
+  for i, row in ipairs(rows) do
+    out[i] = ("%-10s %s\n"):format(row[1]!, row[2]!)
+  end
+  return { text = table.concat(out) }
+end
+
+local function update(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
+  if asked.page == "" then
+    return nil, Failure.new("a cosmic on a computer serves this page: start a newer cosmic there, then load the page again")
+  end
+  local there, why = newest(desk)
+  if there == nil then return nil, why end
+  if there == asked.page then return { text = "This is the newest version.\n" } end
+  return { text = "There is a newer version.\n", update = true }
+end
+
 --- Does what `asked` says.
 function Commands.run(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   local verb = asked.words[1]
@@ -268,6 +365,14 @@ function Commands.run(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
     end
     if verb == "key" then return key(desk, asked) end
     return tailscale(desk, asked)
+  end
+  if verb == "status" or verb == "update" then
+    if Flags.asks_help(asked.words, 2, {}) then
+      return { text = "usage: " .. (if verb == "status" then STATUS else UPDATE end) }
+    end
+    if #asked.words > 1 then return nil, Failure.new("cosmic " .. verb .. " takes no words") end
+    if verb == "status" then return status(desk, asked) end
+    return update(desk, asked)
   end
   return nil, Failure.new("no such command of the tab")
 end

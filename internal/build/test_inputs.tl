@@ -202,7 +202,7 @@ local corpora <const> = "testdata/fuzz/"
 ---
 --- The declarations of the globals and of the standard library -- `lang.prelude` and `lang.stdlib` -- are no module
 --- of it, though [`internal.build.checker_declarations`] reads them by name rather than by `require`: a key over the closure holds
---- them in the bytes of the closure store that carries them beside it ([`internal.build.closure_store`]'s `declared_beside`).
+--- them in the address of the closure store that carries them beside it ([`internal.build.closure_store`]'s `declared_beside`).
 local function closure(m: Module, by_path: {string:Module},
                        declarations: {string:string},
                        type_only?: {string:{string:boolean}},

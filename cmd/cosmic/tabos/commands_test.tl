@@ -3,6 +3,7 @@
 local Commands = require("cmd.cosmic.tabos.commands")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local type HttpClient = require("cosmic.http")
 
 --- How a tailnet with an exit node, a machine that is away and a site stands.
 local function standing(exit: string): {string: Json.Value}
@@ -13,7 +14,7 @@ local function standing(exit: string): {string: Json.Value}
 end
 
 --- What `words` do with the store `kept`: the answer's text, or why there is none.
-local function run(kept: mut {string: string}, words: {string}, typed?: string, status?: {string: Json.Value}): string, Commands.Answer?
+local function run(kept: mut {string: string}, words: {string}, typed?: string, status?: {string: Json.Value}, page?: string): string, Commands.Answer?
   local got, why = Commands.run({ read = function(name: string): string return kept[name] or "" end,
     write = function(name: string, value: string): (true) | (nil, Failure)
       kept[name] = value
@@ -25,11 +26,19 @@ local function run(kept: mut {string: string}, words: {string}, typed?: string, 
     end,
     serve = function(_on: boolean): (true) | (nil, Failure) return true end,
     tunneled = function(): boolean return false end,
+    joining = function(): string? return kept["joining"] end,
+    tunnel = function(): string? return kept["tunnel"] end,
+    trouble = function(): string return kept["trouble"] or "" end,
+    build = function(): string? return "20261225-abc" end,
+    page = function(): (HttpClient.Reply) | (nil, Failure)
+      if kept["site"] == nil then return nil, Failure.new("x did not answer") end
+      return { status = 200, headers = {}, body = '<script type="module" src="/' .. kept["site"]! .. '/app.js"></script>' }
+    end,
     sign_in = function(): (string) | (nil, Failure) return "https://openrouter.ai/auth?x" end,
     signed_in = function(pasted: string): (string) | (nil, Failure)
       if pasted == "no-code" then return nil, Failure.new("status 400") end
       return if pasted == "a-code" then "sk-or-v1-9876543210" else pasted end
-    end }, { words = words, again = typed ~= nil, typed = typed or "", locked = kept["locked"] ~= nil })
+    end }, { words = words, again = typed ~= nil, typed = typed or "", locked = kept["locked"] ~= nil, page = page or "" })
   if got == nil then return why.message, nil end
   return got.text, got
 end
@@ -84,6 +93,52 @@ local function test_the_other_words()
   assert(run({}, { "tailscale", "serve", "on" }, nil, standing("")) == "Your tailnet sees the files of this tab at http://cosmic.tail1.ts.net/\n")
   assert(run({}, { "tailscale", "serve" }, nil, standing("")) == "on: your tailnet sees the files of this tab\n" and run({}, { "tailscale", "serve" }) == "off")
   assert(run({}, { "tailscale", "serve", "x" }):find("serve [on|off]", 1, true) ~= nil)
+end
+
+local function test_the_status_says_how_the_tab_stands()
+  local old <const>, new <const> = "0123456789", "abcdef0123"
+  assert(run({}, { "status" }) == [[
+version    20261225-abc
+updates    a cosmic on a computer serves this page: a newer cosmic there brings a newer desktop
+lock       off: `cosmic lock` has your passkey open this tab
+tailnet    off: `cosmic tailscale up` joins one
+wireguard  off
+store      off: this desktop is on this device alone
+]])
+  assert(run({ site = new, locked = "yes", tunnel = "up", ["store.on"] = "yes" }, { "status" }, nil, standing("nas"), old) == [[
+version    20261225-abc, page 0123456789
+updates    there is a newer version: `cosmic update` loads it
+lock       on: your passkey opens this tab
+tailnet    cosmic.tail1.ts.net, 100.64.0.9, with the exit node nas; its machines see the files of this tab
+wireguard  up
+store      on: your other devices can open this desktop
+]])
+  local function says(kept: mut {string: string}, line: string, status?: {string: Json.Value})
+    local said = run(kept, { "status" }, nil, status, old)
+    assert(said:find(line, 1, true) ~= nil, said)
+  end
+  says({ site = old }, "updates    none: this is the newest version\n")
+  says({}, "updates    not known: x did not answer\n")
+  says({ site = "nothing" }, "updates    not known: the site did not say which version it has (status 200)\n")
+  says({ joining = "" }, "tailnet    joining\n")
+  says({ joining = "https://a.example/1" }, "tailnet    waits for your approval at https://a.example/1\n")
+  says({ joining = "https://a.example/1" }, "; it must be approved again at https://a.example/1\n", standing(""))
+  says({ ["tab.control"] = "https://x" }, "tailnet    off: `cosmic tailscale up` brings this machine back\n")
+  says({ ["store.key"] = "00" }, "store      a part of this desktop is stored")
+  says({ ["store.on"] = "yes", ["store.due"] = "yes" }, "store      on, but your passkey does not open it yet")
+  says({ ["store.on"] = "yes", trouble = "status 500" }, "store      on, but not up to date: status 500\n")
+end
+
+local function test_an_update_is_loaded_where_there_is_one()
+  local old <const>, new <const> = "0123456789", "abcdef0123"
+  local said, got = run({ site = new }, { "update" }, nil, nil, old)
+  assert(said == "There is a newer version.\n" and got!.update == true)
+  said, got = run({ site = old }, { "update" }, nil, nil, old)
+  assert(said == "This is the newest version.\n" and got!.update ~= true)
+  assert(run({}, { "update" }, nil, nil, old) == "x did not answer")
+  assert(run({ site = new }, { "update" }):find("start a newer cosmic there", 1, true) ~= nil)
+  assert(run({ site = new }, { "update", "now" }, nil, nil, old) == "cosmic update takes no words")
+  assert(run({ site = new }, { "update", "--help" }, nil, nil, old):find("^usage: cosmic update\n") ~= nil)
 end
 
 local function test_the_machines()

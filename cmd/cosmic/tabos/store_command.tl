@@ -41,30 +41,116 @@ local record StoreCommand
   type Answer = Answer
 end
 
-local USAGE <const> = [[usage: cosmic store [on | save | open | off]
+--- Where the page is that a link opens.
+local ADDRESS <const> = "https://use.cosmic.as"
+
+local USAGE <const> = [=[usage: cosmic store [on | save | open | off | invites | invite NAME [--drop]]
 
 Keeps your desktop at cosmic's own server, sealed on this device: the server cannot open it. Your passkey opens it on your
 other devices. On its own, it says how the store stands.
 
-  on    begins. It takes an invite code, as there is little room yet.
+  on    begins. It takes an invite code, as there is little room yet. A link that you were sent does the same.
   save  saves now. While the desktop is open, it saves by itself about once a minute, where something changed.
   open  on another device: brings your desktop there.
   off   deletes the stored desktop. What each device has stays there.
+
+For the owner of the server:
+
+  invite NAME         makes a link that lets one person store a desktop. It works for 7 days, and once. NAME is for you alone.
+                      Again, it makes another link in the place of one that was not used.
+  invite NAME --drop  ends that invite, and deletes the desktop that it stored.
+  invites             says what came of each.
 
 It takes your files, your keys and your windows. The keys of a tailnet's machine stay on their device.
 Where two devices changed apart, you say which one goes on, and the files that changed on the other are kept in a folder. Where
 both have a key for the same service, that of the one that goes on is used, and `cosmic key NAME --other` uses the other.
 The passkey locks the desktop on this device too, as `cosmic lock` does. If you lose it, nobody can open your desktop, there
 or here: not you, either.
-]]
+]=]
+
+--- `ms` milliseconds in words.
+local function long(ms: integer): string
+  local count, what = ms // 60000, "minute"
+  if count >= 2880 then
+    count, what = count // 1440, "day"
+  elseif count >= 120 then
+    count, what = count // 60, "hour"
+  end
+  return if count < 1 then "less than a minute" else tostring(count) .. " " .. what .. (if count == 1 then "" else "s" end) end
+end
+
+--- What came of an invite.
+local function came_of(one: Stored.Invite): string
+  local since, size = one.since, one.size
+  if since ~= nil and size ~= nil then
+    return (if size < 100000 then "under 0.1 MB" else ("%.1f MB"):format(size / 1e6) end) .. ", saved " .. long(since) .. " ago"
+  end
+  if one.used then return "used, and nothing is stored" end
+  return if one.left < 0 then "not used in time" else "not used yet, ends in " .. long(one.left) end
+end
+
+--- `cosmic store invite` and `cosmic store invites`.
+local function invites(store: Stored.Store, asked: Asked): (Answer) | (nil, Failure)
+  local name: string? = nil
+  local drop = false
+  for i = 2, #asked.words do
+    local word = asked.words[i]!
+    if word == "--drop" and not drop then
+      drop = true
+    elseif name == nil then
+      name = word
+    else
+      return nil, Failure.new("cosmic store invite takes one name")
+    end
+  end
+  if asked.words[1] == "invites" then
+    if #asked.words > 1 then return nil, Failure.new("cosmic store invites takes nothing more") end
+    local all, why = Stored.invites(store)
+    if all == nil then return nil, why end
+    if #all == 0 then
+      return { text = "Nobody is invited. `cosmic store invite NAME` makes a link for one person.\n" }
+    end
+    local wide, size = 0, 0
+    for _, one in ipairs(all) do
+      wide, size = math.max(wide, #one.name), size + (one.size or 0)
+    end
+    local out: mut {string} = {}
+    for i, one in ipairs(all) do
+      out[i] = one.name .. (" "):rep(wide - #one.name + 2) .. came_of(one) .. "\n"
+    end
+    return { text = table.concat(out) .. ("%d in all, %.1f MB\n"):format(#all, size / 1e6) }
+  end
+  if name == nil or #name > 40 or name:find("^[a-z0-9][a-z0-9-]*$") == nil then
+    return nil, Failure.new("cosmic store invite takes a name of a to z, 0 to 9 and -, 40 at most: cosmic store invite sam")
+  end
+  if not drop then
+    local link, why = Stored.invite(store, name)
+    if link == nil then return nil, why end
+    return { text = "Send this link to one person. It works for 7 days, and once:\n" .. ADDRESS .. "/#invite=" .. link.code .. "\n" ..
+        (if link.replaced then "The link that you made for " .. name .. " before does not work any more.\n" else "" end) }
+  end
+  if asked.typed == nil then
+    local one, why = Stored.invited(store, name)
+    if one == nil then return nil, why end
+    if one.used then
+      return { text = name .. ": " .. came_of(one) .. ". This deletes what is stored. The devices of that person keep what they have.\n", question = "Delete it? Type yes: " }
+    end
+  elseif asked.typed ~= "yes" then
+    return { text = "Nothing was deleted.\n" }
+  end
+  local ok, why = Stored.drop(store, name)
+  if ok == nil then return nil, why end
+  return { text = "The invite of " .. name .. " is gone.\n" }
+end
 
 --- Does what `asked` says. `trouble` is why the last save did not work, "" where it did, and `split` whether another device saved
 --- apart.
 function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, split: boolean): (Answer) | (nil, Failure)
   local verb, typed, secret = asked.words[1], asked.typed, asked.secret
   if Flags.asks_help(asked.words, 1, {}) then return { text = USAGE } end
+  if verb == "invite" or verb == "invites" then return invites(store, asked) end
   if #asked.words > 1 or (verb ~= nil and verb ~= "on" and verb ~= "save" and verb ~= "open" and verb ~= "off") then
-    return nil, Failure.new("cosmic store takes one word at most: on, save, open or off")
+    return nil, Failure.new("cosmic store takes on, save, open, off, invites or invite NAME")
   end
   local on = store:on()
   if verb == nil then
