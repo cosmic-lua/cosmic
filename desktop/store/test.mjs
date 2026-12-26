@@ -13,7 +13,7 @@ fs.writeFileSync(`${dir}/server.js`, code);
 fs.writeFileSync(`${dir}/.dev.vars`, `OWNER=${hash(invite)}\n`);
 const server = spawn(process.argv[2] ?? 'wrangler', ['dev', '--port', PORT], {cwd: dir, detached: true, env: {...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1'}});
 let log = ''; for (const out of [server.stdout, server.stderr]) out.on('data', text => { log += text; });
-const over = why => { try { process.kill(-server.pid); } catch { /* It ended. */ } fs.rmSync(dir, {recursive: true, force: true}); if (why) { console.log(log.slice(-3000)); console.error(why); } process.exit(why ? 1 : 0); };
+const over = why => { try { process.kill(-server.pid); } catch { /* It ended. */ } fs.rmSync(dir, {recursive: true, force: true, maxRetries: 20, retryDelay: 200}); if (why) { console.log(log.slice(-3000)); console.error(why); } process.exit(why ? 1 : 0); };
 
 const pair = () => { const {privateKey, publicKey} = generateKeyPairSync('ed25519'); return {privateKey, name: Buffer.from(publicKey.export({format: 'jwk'}).x, 'base64url').toString('hex')}; };
 /** Asks the box of `by`, signed, with what `more` changes in that. */
