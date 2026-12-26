@@ -12,7 +12,6 @@ local NearNames = require("lang.near_names")
 local Relation = require("lang.relation")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
-local Warnings = require("lang.warnings")
 local type Sql = require("lang.sql")
 local type Type = Types.Type
 local type Alt = Types.Alt
@@ -468,7 +467,7 @@ local record Ctx
   --- The parameters of the functions checked, by the id of the binding of the parameter, and the return values and fields
   --- written, by the id of the value's expression or the target's.
   boundaries: mut {integer: Boundary}
-  --- The type of each expression typed, by the id of its node, and the warnings found.
+  --- The type of each expression typed, by the id of its node.
   types: mut {integer: Type}
   --- The function each call took, by the id of the call node ([`Check.Checked.callees`]).
   callees: mut {integer: Type}
@@ -501,7 +500,7 @@ local record Ctx
   --- read as the key of its name ([`lang.check.unfilled`]).
   field_maps: mut {integer: boolean}
   --- The statement that drops every value of the call on purpose, by the id of the one local that a call which may return a
-  --- failure is given to: what the warning of one that nothing reads names.
+  --- failure is given to: what the error of one that nothing reads names.
   discards: mut {integer: string}
   --- The lists of each call whose first value alone was kept, by the id of its node ([`ValueLists.kept_value`]).
   kept: mut {integer: {Types.Alt}}
@@ -533,10 +532,9 @@ local record Ctx
   moves: mut {integer: Ast.Node}
   --- Whether the type of each node is kept in `types`.
   typed: boolean
-  --- The field read last in a chain and the type of the value it was read from, for the hint of a method called with `.`.
+  --- The field read last in a chain and the type of the value it was read from, for the refusal of a method called with `.`.
   mut field_node: Ast.Node?
   mut field_base: Type?
-  warnings: {Warnings.Warning}
   mut unite: function(Type, Type): Type
   mut covers: function(Type, Type): boolean
   --- What [`lang.generics`] reads types through, made when a generic call first needs it.

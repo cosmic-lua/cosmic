@@ -11,8 +11,8 @@
 ---
 --- A module is lexed, parsed and scoped when first asked for, lowered ([`lang.declarations`]) after what it requires
 --- (modules that require one another are lowered together, in the order of their names, whichever is asked for) and checked
---- ([`lang.check`]) on request. Each [`Driver.Outcome`] carries the errors of every stage and the warnings
---- ([`lang.warnings`]), each in source order, and the type of every node the checker typed, by the id of the node:
+--- ([`lang.check`]) on request. Each [`Driver.Outcome`] carries the errors of every stage,
+--- in source order, and the type of every node the checker typed, by the id of the node:
 --- the report that [`internal.build.syntax_receivers`], [`internal.build.syntax_shape_specs`] and [`internal.build.syntax_contracts`] read. A module that is not checked (a library, a stub, a binding) is lowered and has no body errors.
 ---
 --- An error about a name cosmic removed (`os`, `package.path`) has the replacement as its fix
@@ -57,7 +57,7 @@ local record Driver
   --- What reads the text of a `cosmic.*` module for [`Driver.standard`]: its source or its stub, nil where there is none.
   type Reader = function(module: string): string?
 
-  --- An error or a warning of a module ([`internal.build.source_parse`]).
+  --- An error of a module ([`internal.build.source_parse`]).
   type Problem = SourceParse.Problem
   --- What a source read gives: its syntax, errors and splices ([`SourceParse.read`]).
   type Read = SourceParse.Read
@@ -69,7 +69,7 @@ local record Driver
     bodies: {Problem}
   end
 
-  --- A line that refuses a module, and what it tells: an error or a warning, how many errors a line has
+  --- A line that refuses a module, and what it tells: an error, how many errors a line has
   --- ([`Ceilings.Count`]), or neither, where another part of the build words it.
   record Told
     --- The line as a build prints it.
@@ -104,9 +104,8 @@ local record Driver
     mut scope_errors: mut {Problem}
     declared: mut {Problem}
     bodies: mut {Problem}
-    --- Every error, in source order, and the warnings.
+    --- Every error, in source order.
     mut errors: {Problem}
-    warnings: mut {Problem}
     --- The type of each node the checker typed (an expression) or lowered (a type), by the id of the node.
     mut types: {integer: Types.Type}
     --- The function each call and method call took, by the id of the call node ([`Check.Checked.callees`]).
@@ -423,9 +422,9 @@ local record Entry
   mut bodies: boolean
 end
 
-local function problem_of(kind: string, stage: string, code: string, msg: string, fix: string, y: integer, x: integer,
+local function problem_of(stage: string, code: string, msg: string, fix: string, y: integer, x: integer,
                           offset: integer, length: integer, other?: Scopes.Place): Driver.Problem
-  return { kind = kind, stage = stage, code = code, msg = msg, fix = fix, y = y, x = x, offset = offset, length = length,
+  return { stage = stage, code = code, msg = msg, fix = fix, y = y, x = x, offset = offset, length = length,
     other = other, removed = false }
 end
 
@@ -518,7 +517,7 @@ local function error_of(result: Driver.Outcome, stage: string, code: string, msg
     msg, fix = in_file(result, msg), in_file(result, fix)
   end
   return {
-    kind = "error", stage = stage, code = code, msg = msg, fix = instead or fix, y = y, x = x, offset = offset,
+    stage = stage, code = code, msg = msg, fix = instead or fix, y = y, x = x, offset = offset,
     length = length, other = other, removed = instead ~= nil, argument = argument, rewrite = rewrite, cause = cause,
     tree_offset = tree_offset,
   }
@@ -850,12 +849,12 @@ function Driver.new(options: Driver.Options): Driver.Build
           other = { y = to.y, x = to.x, offset = to.offset, length = to.length }
         end
       end
-      syntax[#syntax + 1] = problem_of("error", "syntax", tostring(e.code), e.msg, e.fix, y, x, offset, length, other)
+      syntax[#syntax + 1] = problem_of("syntax", tostring(e.code), e.msg, e.fix, y, x, offset, length, other)
     end
     local result: Driver.Outcome = {
       module = source.module, source = source, text = read.text, splices = read.splices, chunk = read.chunk,
       scoped = scoped, broken = #syntax > 0, lowered = nil, checked = nil, syntax = syntax, scope_errors = {},
-      declared = {}, bodies = {}, errors = {}, warnings = {}, types = {}, callees = {},
+      declared = {}, bodies = {}, errors = {}, types = {}, callees = {},
     }
     local held: mut {integer: boolean} = {}
     if options.project ~= true and source.pinned == "" and Markers.mentions(read.text) then
@@ -880,7 +879,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     local result: Driver.Outcome = {
       module = old.module, source = old.source, text = old.text, splices = old.splices, chunk = old.chunk,
       scoped = old.scoped, broken = old.broken, lowered = nil, checked = nil, syntax = old.syntax, scope_errors = {},
-      declared = {}, bodies = {}, errors = {}, warnings = {}, types = {}, callees = {},
+      declared = {}, bodies = {}, errors = {}, types = {}, callees = {},
     }
     return {
       result = result, lowered = false, closed = false, checked = false, bodies = false, input = entry.input,
@@ -1407,7 +1406,14 @@ function Driver.new(options: Driver.Options): Driver.Build
         local checked = Check.check(build.program, entry.input, lowered, options.types)
         timing.check = timing.check + Clock.monotonic_ns() - started
         result.checked = checked
+        local exempt: {integer: boolean} = {}
+        if source.tests then
+          exempt = test_functions(result.scoped, result.chunk.tokens)
+        end
         for _, e in ipairs(checked.errors) do
+          if e.code == "unused_function" and exempt[e.offset] == true then
+            continue
+          end
           local code = tostring(e.code)
           local msg = e.msg
           if code == "require_unknown" then
@@ -1415,21 +1421,6 @@ function Driver.new(options: Driver.Options): Driver.Build
           end
           table.insert(result.bodies, error_of(result, "checked", code, msg, e.fix, e.y, e.x, e.offset, e.length,
             e.argument, e.other, e.rewrite, e.cause))
-        end
-        local exempt: {integer: boolean} = {}
-        if source.tests then
-          exempt = test_functions(result.scoped, result.chunk.tokens)
-        end
-        for _, w in ipairs(checked.warnings) do
-          if not (w.code == "unused_function" and exempt[w.offset] == true) then
-            local at = Driver.placed(result, w.offset, w.length)
-            local tree_offset = if moved(result) then w.offset else nil end
-            result.warnings[#result.warnings + 1] = {
-              kind = w.kind, stage = "warning", code = w.code, msg = w.msg, fix = w.fix, y = at.y, x = at.x,
-              offset = at.offset, length = at.length, removed = false,
-              tree_offset = tree_offset,
-            }
-          end
         end
         if options.types then
           local types = checked.types

@@ -156,7 +156,7 @@ local function test_an_error_with_no_marker_is_refused_with_the_words_of_the_che
   assert(generated("local n: string = 1 -- checked: not_assignable*2\nreturn n\n") ~= nil)
 end
 
-local function test_a_warning_refuses_a_module_with_the_checkers_words()
+local function test_an_unused_name_refuses_a_module_with_the_checkers_words()
   local made, why = generated(marked("local unused = 1\nreturn 2\n", EXPORT))
   assert(made == nil and why:find("^m.tl: the compiler refused it\nm.tl:1:7: ") ~= nil, tostring(why))
   assert(why:find("(unused_variable)", 1, true) ~= nil, why)
@@ -359,12 +359,11 @@ local function test_a_lone_file_may_return_at_more_than_one_place()
       told:find("(export_not_declared)", 1, true) == nil, tostring(told))
 end
 
-local function test_a_lone_file_is_refused_for_an_error_a_warning_and_a_syntax_error_in_the_checkers_words()
+local function test_a_lone_file_is_refused_for_an_error_an_unused_name_and_a_syntax_error_in_the_checkers_words()
   local code, why = Pipeline.lone("bad.tl", "local n: string = 1\nreturn n\n", options())
   assert(code == nil and why:find("^bad.tl:1:") ~= nil and why:find("(not_assignable)", 1, true) ~= nil, tostring(why))
   -- a file alone has no marker to add: its refusal never speaks of one, and counts no errors
   assert(why:find("marker", 1, true) == nil and why:find("1 error of", 1, true) == nil, why)
-  -- a warning refuses as an error does
   local warned, warning = Pipeline.lone("warn.tl", "local unused = 1\nreturn 2\n", options())
   assert(warned == nil and warning:find("^warn.tl:1:7: ") ~= nil and warning:find("(unused_variable)", 1, true) ~= nil, tostring(warning))
   -- the entry point is the one error allowed: another beside it is told
@@ -737,7 +736,7 @@ local function test_a_review_gives_each_line_the_problem_or_the_count_it_tells()
     return table.concat(out, ", ")
   end
   local bad = shape_of("local a: integer = \"x\"\nlocal unused = 1\nreturn a -- checked: export_not_declared\n")
-  assert(bad == "checked not_assignable 1, 1 of not_assignable on 1, warning unused_variable 2", bad)
+  assert(bad == "checked not_assignable 1, 1 of not_assignable on 1, checked unused_variable 2, 1 of unused_variable on 2", bad)
   local broken = shape_of("local a = = 1\n")
   assert(broken:find("^syntax [%l_]+ 1") ~= nil, broken)
   local untyped = shape_of("local sys = require(\"cosmic.untyped\") -- checked: unchecked_binding\n" ..
@@ -1072,7 +1071,7 @@ local function test_a_program_refused_for_its_types_is_refused_with_the_checkers
 end
 
 --- A finding after a call the build completes is told at its place in the file, not in the text with the call completed: an
---- error, a warning, the place a message names, and the problem beside the line.
+--- error, the place a message names, and the problem beside the line.
 local function test_a_finding_after_a_completed_call_is_told_at_the_files_column()
   local head = "local Shape = require(\"cosmic.shape\")\nlocal record R\n  n: integer\nend\n"
   local call = 'local spec = Shape.record_of("R") '
@@ -1270,7 +1269,7 @@ local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places
       local offset, y, x = p[1]!, p[2]!, p[3]!
       local msg = "`bad` is refused, declared at " .. named .. "; rename it (declared at " .. named .. ")"
       told[#told + 1] = { text = "f.tl:" .. tostring(y) .. ":" .. tostring(x) .. ": " .. msg, file = "f.tl", problem = {
-        kind = "error", stage = "checked", code = "c", msg = msg, fix = "", y = y, x = x, offset = offset, length = 3, removed = false } }
+        stage = "checked", code = "c", msg = msg, fix = "", y = y, x = x, offset = offset, length = 3, removed = false } }
       edits[#edits + 1] = { code = "c", y = y, x = x, offset = offset, length = 3, before = "", after = "" }
     end
     return Pipeline.refused(told, edits)

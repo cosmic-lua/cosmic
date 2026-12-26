@@ -1,6 +1,6 @@
---- A module's errors and warnings from the checker ([`internal.build.driver`]), as the lines a build prints.
+--- A module's errors from the checker ([`internal.build.driver`]), as the lines a build prints.
 ---
---- One line for each problem, the errors first and then the warnings, each in source order:
+--- One line for each problem, in source order:
 ---
 ---     file:line:column: what is wrong (code): the change that fixes it
 ---
@@ -47,10 +47,10 @@ local record ErrorRender
   --- parameter's type refused (`not_assignable`) or a field it refused that a worked example teaches; "" for any other problem.
   pointers: function(result: Driver.Outcome, problem: Driver.Problem, hints: Hints): string
 
-  --- The lines for the errors and then the warnings of `result`, with the pointers `hints` finds when it is given.
+  --- The lines for the errors of `result`, with the pointers `hints` finds when it is given.
   lines: function(result: Driver.Outcome, hints?: Hints): {string}
 
-  --- [`ErrorRender.lines`] as one string, a line each: "" where the module has no error and no warning.
+  --- [`ErrorRender.lines`] as one string, a line each: "" where the module has no error.
   complain: function(result: Driver.Outcome, hints?: Hints): string
 
   --- `text`, a report a person reads, with the source line under each line of it that names a place and a code
@@ -151,21 +151,18 @@ function ErrorRender.lines(result: Driver.Outcome, hints?: ErrorRender.Hints): {
   local out: mut {string} = {}
   local first: mut {string: integer} = {}
   local repeats: mut {integer: integer} = {}
-  local groups: {{Driver.Problem}} = { result.errors, result.warnings }
-  for _, group in ipairs(groups) do
-    for _, problem in ipairs(group) do
-      local pointers = ""
-      if hints ~= nil then
-        pointers = ErrorRender.pointers(result, problem, hints)
-      end
-      local at = first[problem.fix]
-      if at ~= nil then
-        repeats[at] = (repeats[at] or 0) + 1
-        out[#out + 1] = head_of(file, problem) .. pointers
-      else
-        first[problem.fix] = #out + 1
-        out[#out + 1] = ErrorRender.line(file, problem) .. pointers
-      end
+  for _, problem in ipairs(result.errors) do
+    local pointers = ""
+    if hints ~= nil then
+      pointers = ErrorRender.pointers(result, problem, hints)
+    end
+    local at = first[problem.fix]
+    if at ~= nil then
+      repeats[at] = (repeats[at] or 0) + 1
+      out[#out + 1] = head_of(file, problem) .. pointers
+    else
+      first[problem.fix] = #out + 1
+      out[#out + 1] = ErrorRender.line(file, problem) .. pointers
     end
   end
   local lines: mut {string} = {}

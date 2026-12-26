@@ -16,7 +16,10 @@ local record Programs
   --- What checking one source gave.
   record Run
     program: Declarations.Program
+    --- What the checker refuses, less the names that nothing uses: a small program has some that it is not about.
     errors: {Codes.Error}
+    --- The names that nothing uses (`unused_*`, `unread`).
+    unused: {Codes.Error}
     result: Check.Checked
     chunk: Ast.Chunk
     scoped: Scopes.Scoped
@@ -311,12 +314,21 @@ local function lower(program: Declarations.Program, module: string, source: stri
   for _, e in ipairs(lowered.errors) do
     before[#before + 1] = e.code
   end
-  local result: Check.Checked = { errors = {}, vars = {}, literals = {}, spreads = {}, tags = {}, receivers = {}, narrowed = {}, boundaries = {}, types = {}, callees = {}, warnings = {} }
+  local result: Check.Checked = { errors = {}, vars = {}, literals = {}, spreads = {}, tags = {}, receivers = {}, narrowed = {}, boundaries = {}, types = {}, callees = {} }
   if dialect == "tl" then
     result = Check.check(program, input, lowered)
   end
+  local errors: mut {Codes.Error} = {}
+  local unused: mut {Codes.Error} = {}
+  for _, e in ipairs(result.errors) do
+    if e.code == "unread" or tostring(e.code):find("^unused_") ~= nil then
+      unused[#unused + 1] = e
+    else
+      errors[#errors + 1] = e
+    end
+  end
   return {
-    program = program, errors = result.errors, result = result, chunk = parsed.chunk, scoped = scoped,
+    program = program, errors = errors, unused = unused, result = result, chunk = parsed.chunk, scoped = scoped,
     lowered = lowered, before = before, required = required,
   }
 end

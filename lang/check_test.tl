@@ -607,6 +607,12 @@ local CASES <const>: {Case} = {
     msg = "an element of this literal may be nil, and an array is dense", fix = "use a map `{integer: T}` for sparse data",
   },
   {
+    code = "method_dot", at = { line = 5, column = 7 },
+    source = "local record R\n  get: function(self: R): integer\nend\nlocal r: R = { get = function(_self: R): integer return 1 end }\nprint(r.get(r))\n",
+    msg = "`get` is a method of `R`, called with `.` and its receiver as the first argument",
+    fix = "write `r:get()` and pass the receiver once",
+  },
+  {
     -- A test module returns nothing to bind; the fix says how it is run.
     code = "unchecked_binding", source = "local t = require(\"stock_test\")\n",
     modules = { stock_test = "local function test_one() assert(true) end\n" },
@@ -817,7 +823,10 @@ local function test_each_case_has_its_error_with_place_message_and_fix()
   end
   assert(#problems == 0, table.concat(problems, "\n"))
   for _, code in ipairs(Check.codes) do
-    assert(seen[code] == true, code .. " has no case")
+    -- The names nothing uses have a test of their own (lang/check_unused_test.tl).
+    if code ~= "unread" and tostring(code):find("^unused_") == nil then
+      assert(seen[code] == true, code .. " has no case")
+    end
   end
 end
 

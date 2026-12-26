@@ -835,8 +835,8 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
     end
     local diagnostic: protocol.Diagnostic = {
       range = protocol.range(lines.position(text_lines, offset, encoding), lines.position(text_lines, stop, encoding)),
-      -- A build refuses a warning as it does an error; the editor shows which it is.
-      severity = if refusal.severity == "warning" then 2 elseif refusal.severity == "hint" then 4 else 1 end,
+      -- An error, as a build refuses each.
+      severity = 1,
       source = "cosmic",
       message = refusal.message,
       code = refusal.code,

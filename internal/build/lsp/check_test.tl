@@ -807,7 +807,7 @@ local function test_a_checker_diagnostic_carries_its_span_its_other_place_and_it
     tostring(start.character) .. "-" .. tostring(stop.character))
   assert(wrong.severity == 1, tostring(wrong.severity))
   local unused = assert(by_code["unused_variable"], messages_of(told))
-  assert(unused.severity == 2, tostring(unused.severity))
+  assert(unused.severity == 1, tostring(unused.severity))
   local shadows = assert(by_code["shadows"], messages_of(told))
   local related = assert((shadows.relatedInformation or {})[1], "no related place")
   local first = assert(related.location.range["start"])

@@ -4,7 +4,6 @@ local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Flow = require("lang.flow")
 local Types = require("lang.types")
-local Warnings = require("lang.warnings")
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local TableLiterals = require("lang.check.table_literals")
@@ -13,7 +12,6 @@ local ValueLists = require("lang.check.values")
 local type Type = Types.Type
 local type Named = Types.Named
 local type Ctx = Context.Ctx
-local base_of = Context.base_of
 local below = Context.below
 local members_of = Context.members_of
 local nilable = Context.nilable
@@ -40,8 +38,6 @@ local record Tests
   drop_is: function(ctx: Ctx, cur: Type, tested: Type): Type
   by_literal: function(ctx: Ctx, cur: Type, lit: string, keep: boolean): Type
   record_tag: function(ctx: Ctx, value: Type, r: Type): {string}?
-  --- Adds the warning `code` on the tokens of `node`; none in a pass that reports nothing.
-  warn: function(ctx: Ctx, code: Warnings.Code, node: Ast.Node, msg: string, fix: string)
   --- Reports `(x) is T` where `x` is a place, which the parentheses make a value.
   parenthesized: function(ctx: Ctx, node: Ast.IsTest)
   --- The place `e` counts, if `e` is `#place` and the place holds an array.
@@ -98,14 +94,6 @@ local record Tests
   closes: function(ctx: Ctx)
   --- A scope entered with `closers` open is left: the handlers of its `<close>` locals have run.
   leaves: function(ctx: Ctx, closers: integer)
-end
-
-function Tests.warn(ctx: Ctx, code: Warnings.Code, node: Ast.Node, msg: string, fix: string)
-  if ctx.quiet > 0 then
-    return
-  end
-  local b = base_of(node)
-  Warnings.add(ctx.warnings, ctx.filename, ctx.tokens, code, b.first, b.last, msg, fix)
 end
 
 function Tests.parenthesized(ctx: Ctx, node: Ast.IsTest)

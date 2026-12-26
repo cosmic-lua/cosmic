@@ -128,8 +128,7 @@ local record compile_grammar
   --- Compiles `sources` together. The result holds one entry for each, in order. After a syntax error in
   --- any file no file has Lua and the other stages did not run. With `facts` the Lua checks the conclusions of the
   --- checker about the places a test narrowed. With `standalone` a `cosmic.*` module that no source is comes from it. Where no
-  --- source is a declaration file either, its globals are those of every file, and a warning is reported with the errors, as a
-  --- standalone run refuses it. A name a module of `standalone` reads that the declaration files given lack is `invalid` there.
+  --- source is a declaration file either, its globals are those of every file. A name a module of `standalone` reads that the declaration files given lack is `invalid` there.
   --- The checker keeps no type of a node, so an `if` expression is written by its syntax alone ([`Truthy.never_false`]): this
   --- is the seed's compile too ([`internal.build.seed`]), whose Lua the boot holds to the pinned seed's.
   compile: function(sources: {Source}, facts?: boolean, standalone?: Standalone): {Compiled}
@@ -396,11 +395,7 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
       end
     end
     if alone ~= nil then
-      -- A standalone check refuses a warning as it does an error, and what a project may not say
-      -- ([`internal.build.project_refusals`]), which it holds a standalone file to.
-      for _, p in ipairs(result.warnings) do
-        errors[#errors + 1] = reported(p)
-      end
+      -- A standalone check refuses what a project may not say too ([`internal.build.project_refusals`]).
       if not source.declaration then
         for _, p in ipairs(alone.refusals(result.chunk, result.scoped)) do
           local at = Driver.placed(result, p.offset, 0)

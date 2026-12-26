@@ -154,7 +154,7 @@ BuildCodes.catalog = {
 
 function BuildCodes.placed(code: BuildCodes.Code, at: Lexer.Place, msg: string, fix: string): SourceParse.Problem
   return {
-    kind = "error", stage = "build", code = tostring(code), msg = msg, fix = fix, y = at.y, x = at.x,
+    stage = "build", code = tostring(code), msg = msg, fix = fix, y = at.y, x = at.x,
     offset = at.offset, length = at.length, removed = false,
   }
 end

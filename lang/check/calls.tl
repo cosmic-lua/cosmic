@@ -2588,7 +2588,8 @@ function Calls.method_dot(ctx: Ctx, n: Ast.Call, callee: Type, object: Type)
   end
   -- The receiver named twice: the first argument is the object the method was read from. Only a place that reads the same
   -- twice (a name, or fields of one) is: `mk().get(mk())` makes two objects, and `mk():get()` would make one.
-  if not Calls.plain_place(field.object) then
+  -- A pass that reports nothing is not told of a refusal that no type depends on.
+  if ctx.quiet > 0 or not Calls.plain_place(field.object) then
     return
   end
   local who = text_of(ctx, field.object)
@@ -2603,7 +2604,7 @@ function Calls.method_dot(ctx: Ctx, n: Ast.Call, callee: Type, object: Type)
     end
   end
   local call = who .. ":" .. field.name .. "(" .. table.concat(rest, ", ") .. ")"
-  Tests.warn(ctx, "method_dot", n, quoted(field.name) .. " is a method of " .. tq(ctx, object) .. ", called with `.` and its " ..
+  report(ctx, "method_dot", n, quoted(field.name) .. " is a method of " .. tq(ctx, object) .. ", called with `.` and its " ..
       "receiver as the first argument", "write " .. quoted(call) .. " and pass the receiver once")
 end
 
