@@ -73,8 +73,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - A window that is drawn again does not flash: the page before stays below the new one, seen but `inert`, until [`frame.html`] tells
   that the new one is painted, for 2 seconds at most. A page of another site leaves at once. The canvas of an app whose program is another now
   stays in the same way. [`tests/smooth.cjs`] looks at the screen for it.
-- `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
-  desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
+- `picture` gives the agent an image of a window, or of the whole desktop, with what the pen drew over it. The page copies itself into an SVG
+  image and draws that ([`picture.js`]). What looks like a key is left out of all but a drawn page, which makes its own picture in its frame.
+  The site of a machine gives none. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
   the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
@@ -182,6 +183,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
+[`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
