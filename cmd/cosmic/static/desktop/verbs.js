@@ -157,6 +157,7 @@ export class Verbs {
     try { status = await program.done; } finally { own?.end(); if (typed) this.terminal.hues.by(null); }
     this.terminal.named?.('');
     await this.kernel.saving;
+    if (status === 0 && verb === 'agent' && rest[0] === 'model' && rest[1] && rest[1] !== '--json') tab.chosen(rest[1] === '--clear' ? null : rest[1]);
     return status;
   }
 

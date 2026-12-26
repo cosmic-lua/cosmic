@@ -275,7 +275,7 @@ local class Judged
 end
 
 --- How the desktop begins a message that somebody else than the person wrote to an agent: `desk.say` of the page (app.js).
-local OTHERS <const> = { "^From the agent in window %d+, \u{201c}", "^From the app \u{201c}", "^From the page \u{201c}", "^From a program, \u{201c}", "^From a line in a terminal:" }
+local OTHERS <const> = { "^From the agent in window %w+, \u{201c}", "^From the app \u{201c}", "^From the page \u{201c}", "^From a program, \u{201c}", "^From a line in a terminal:", "^From open%.tl:" }
 
 --- What begins an answer to a question of the agent's, which wrote its buttons and what stood in its fields: chat.js.
 local ANSWERED <const> = "(What was pressed and filled in, in your question. "

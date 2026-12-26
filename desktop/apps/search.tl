@@ -27,7 +27,7 @@ local record Kept
 end
 
 local record Window
-  window: integer
+  window: string
   kind: string
   title: string
 end
@@ -79,7 +79,7 @@ end
 
 --- A window, and what it held when it was last read.
 local record Held
-  window: integer
+  window: string
   title: string
   text: string
 end
@@ -181,7 +181,7 @@ local function results(): {Ui.Node}
   for _, one in ipairs(windows) do
     local lines, count = lines_with(one.text, pattern)
     if count > 0 or pattern:find(one.title) ~= nil then
-      all[#all + 1] = result("window " .. tostring(one.window), one.title, "window", lines, count, function()
+      all[#all + 1] = result("window " .. one.window, one.title, "window", lines, count, function()
         Ui.show(one.window, if count > 0 then { find = words } else {} end)
       end)
     end
