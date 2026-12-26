@@ -1,3 +1,4 @@
+// run.mjs: parts 2
 // The examples of the pages to read: each runs in the desktop, "Try it" opens one in an editor, and a second tab hands it to the desktop that is open.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert'),URL0=(process.env.URL??'http://localhost:8090/').replace(/\/$/,'');(async()=>{const part=Number(process.env.PART??0),d=process.env.PROF??L.dir+'/try';fs.rmSync(d,{recursive:true,force:true});
 const t=await L.open(d),there=()=>t.p.evaluate(()=>[...document.querySelectorAll('.window h2')].map(one=>one.textContent)),files=()=>t.p.evaluate(()=>tab.cosmic('files').then(({files})=>files.map(file=>file.path)));await t.idle();
