@@ -538,6 +538,7 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
     assert(assert(run(sam, {}, "no", shown.held)).text == "Nothing was sent.\n" and it.told == 0)
     assert(assert(run(sam, {}, "yes", shown.held)).text:find("^Sent") ~= nil)
     assert(assert(run(sam, { "all", "good" }, "short", "all good")).text:find("^Sent") ~= nil and it.told == 2)
+    refused("too long", sam, {}, "short", ("a"):rep(200000))
     for _, body in ipairs(it.seen) do
       assert(body:find("broke", 1, true) == nil and body:find("a browser", 1, true) == nil)
     end
@@ -553,6 +554,9 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
     refused("takes a number", mac, { "good", "work" })
     it.feedback[2] = it.feedback[2]!:sub(1, -2) .. string.char(it.feedback[2]!:byte(-1)! ~ 1)
     refused("not sealed for this desktop", mac, { "2" })
+    -- What the page sends for the owner comes to them too.
+    assert(assert(run(mac, {}, "short", "my own")).text:find("^Sent") ~= nil)
+    assert(assert(run(mac, { "3" })).text:find("> my own\n$") ~= nil)
   end)
 end
 

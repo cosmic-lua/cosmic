@@ -9,7 +9,7 @@ import {bare} from './terminal.js';
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTES_MOST = 6;
+const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTES_MOST = 6, JUDGED_MOST = 12;
 
 /** The words of a message, as the model's API takes one. */
 const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
@@ -208,6 +208,7 @@ export class Chat {
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
+    if (!page && !answers) this.asked = text;
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
     // What a page or another agent says answers no question of the person's.
@@ -224,7 +225,7 @@ export class Chat {
   work() {
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now()};
+    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), code: ''};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -234,6 +235,18 @@ export class Chat {
     if (this.turn.did.at(-1) !== said) this.turn.did.push(said);
     if (w) this.turn.windows.add(w);
     this.turn.says.textContent = said;
+  }
+  /** What auto mode said, {does, answer, why}. The person can tell the owner of the store that it was wrong: a refusal has a button for
+   *  that in sight, and the others have theirs in the turn's line. */
+  judged({does, answer, why}) {
+    const {turn} = this, said = `Auto mode ${{yes: 'let it', no: 'refused to'}[answer] ?? 'asked you before it could'} ${does}`, key = `${said} ${why}`;
+    // A program may try the same again and again.
+    if (!turn || turn.judged.has(key) || turn.judged.size >= JUDGED_MOST) return;
+    turn.judged.add(key);
+    const row = el('p', 'judged', `${said}: ${why} `), button = el('button', '', 'Was this wrong?'), parts = {request: this.asked, code: turn.code};
+    button.onclick = event => { if (event.isTrusted) this.page.report({does, answer, why, ...parts}); };
+    row.append(button);
+    this.page.reports().then(may => { if (!may) return; if (answer === 'no') this.add(row); else turn.line.append(row); }, () => {});
   }
   /** The files that were there before, which the agent changed. */
   changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else { this.add(this.undos(names)); this.down(); } }
@@ -295,7 +308,7 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  fresh() { this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
+  fresh() { this.asked = ''; this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
   shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
@@ -329,7 +342,7 @@ export class Chat {
         const title = typeof input?.title === 'string' ? input.title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MOST) : '';
         // Each run stands under what the agent says it is for.
         if (title) { const run = el('details', 'run'); run.append(el('summary', '', title), code); turn.line.append(run); turn.titles.push(title); } else turn.line.append(code);
-        turn.ran++; this.calls.set(id, code);
+        turn.ran++; turn.code = code.textContent; this.calls.set(id, code);
         if (title || !turn.did.length) turn.says.textContent = title ? title + '…' : 'Working…';
       }
       return;

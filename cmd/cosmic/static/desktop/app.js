@@ -237,6 +237,8 @@ const tab = {
   },
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
+  /** Whether what the person says can reach the owner of the store. */
+  reports: async () => (await cosmic('store', {what: 'stands'})).on === true,
   /** Asks for an invite to the store, in a window. */
   ask_for_invite: () => ask_here(),
   /** Locks this tab with a passkey that was given. */
@@ -623,6 +625,26 @@ async function ask_here() {
     } catch (error) { wrong.textContent = `That did not work: ${error.message}`; send.disabled = false; }
   };
   tools.append(send); w.body.append(words, el('p', 'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', {className: 'empty'}), wrong, tools); words.focus();
+}
+/** A window to tell the owner of the store that auto mode was wrong. All that goes stands in its field, where the person writes, and cuts what
+ *  they keep to themselves: what it said of `does`, and, where they add them, their `request` and the agent's `code`. */
+function report_judge({does, answer, why, request, code}) {
+  const w = show('report', 'Was auto mode wrong?', 560, 540), aside = text => el('p', text, {className: 'empty'}), whole = text => bare(text.length > REPORT_MOST ? text.slice(0, REPORT_MOST) + '\n…' : text);
+  const words = el('textarea', whole(`What should it have done?\n\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${does}.\nIts reason: ${why}`), {className: 'words', rows: 11, maxLength: 3 * REPORT_MOST});
+  const wrong = aside(''), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
+  const more = (says, head, text) => { if (text) { const button = el('button', says, {onclick: () => { button.remove(); words.value += `\n\n${head}:\n${whole(text)}`; words.scrollTop = words.scrollHeight; }}); tools.append(button); } };
+  more('Add what I asked for', 'I asked for', request); more("Add the agent's code", "The agent's code", code);
+  let warned;
+  send.onclick = async event => {
+    const held = words.value;
+    if (!event.isTrusted || !held.trim()) return;
+    if (bare(held) !== held && warned !== held) { warned = held; wrong.textContent = 'This may hold a key or a password. It is not sent yet. If it holds none, press again.'; return; }
+    send.disabled = words.readOnly = true;
+    try { w.body.replaceChildren(aside((await tab.store({words: ['feedback'], typed: 'short', held})).text)); } catch (error) { wrong.textContent = `That did not work: ${error.message}`; send.disabled = words.readOnly = false; }
+  };
+  tools.append(send);
+  w.body.replaceChildren(aside('This goes to the owner of the store, and only they can read it. The server sees your invite, the time and the size. Change the text, or cut what you do not want to send.'), words, wrong, tools);
+  words.focus(); words.setSelectionRange(26, 26); words.scrollTop = 0;
 }
 /** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
 async function keep_here() {
@@ -1304,7 +1326,7 @@ commenting({
 /** What the page does for the talk of `w`: `number` and `held`, the name it is kept by, are those of a chat, and `titled` its title. */
 function talked(w, {number, held, titled}) {
   const seen = {
-    w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about),
+    w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about), judged: one => w.chat.judged(one),
     /** Takes the question `node` in, and says whether it is seen whole. */
     takes(node, forward) {
       if (!w.node.isConnected || !w.chat.busy) return false;
@@ -1317,6 +1339,7 @@ function talked(w, {number, held, titled}) {
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
     models: async () => (await cosmic('hello')).models, hear, key: name => type(`cosmic key ${name}`), front, working, title: model => titled && w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
+    reports: () => tab.reports(), report: report_judge,
     undo: path => kernel.undo(path), remember: id => { if (held) tab.secret(held, String(id)).catch(error => note(error.message)); },
     asked: text => { if (held) tab.secret(held + '.asks', text).catch(error => note(error.message)); }, question: async () => { if (!held) return null; try { return JSON.parse((await tab.secret(held + '.asks')).value || 'null'); } catch { return null; } },
     elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
@@ -1481,6 +1504,8 @@ const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 /** The most letters of what a script that an agent tries gives back, and of a message to an agent. */
 const SENT_MOST = 1 << 16;
+/** The most letters of one part of a report, which the store takes three of. */
+const REPORT_MOST = 20000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
@@ -1786,4 +1811,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {whole: tab, edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
