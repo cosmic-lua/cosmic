@@ -204,7 +204,7 @@ local function test_the_product_answers_help_without_the_reboot_guard(tmp: strin
   local product = Fixture.placed("product")
   local diagnostics = tmp .. "/logs"
   Fixture.mkdir(tmp .. "/run")
-  local asks: {{string}} = { { "help" }, { "help", "hash" }, { "hash", "--help" } }
+  local asks: {{string}} = { { "help" }, { "help", "json" }, { "json", "--help" } }
   for slot, words in ipairs(asks) do
     local argv: mut {string} = { product .. "/cosmic" }
     for _, word in ipairs(words) do
@@ -214,7 +214,7 @@ local function test_the_product_answers_help_without_the_reboot_guard(tmp: strin
     local helped = Fixture.run("help-profiled-" .. tostring(slot), argv,
       tmp .. "/run", diagnostics, { COSMIC_PORTABLE_CACHE = tmp .. "/cache", COSMIC_PROFILE = profile })
     local shown = table.concat(words, " ")
-    Fixture.contains(helped.out, if #words == 1 then "cosmic help" else "cosmic hash" end)
+    Fixture.contains(helped.out, if #words == 1 then "cosmic help" else "cosmic json" end)
     assert(loaded(profile, "cmd.cosmic.dispatch"), shown .. "'s profile names no load of cmd.cosmic.dispatch")
     for _, name in ipairs({ "internal.build.reboot", "internal.build.writer", "internal.build.test", "internal.build.fix" }) do
       assert(not loaded(profile, name), "the product's " .. shown .. " loaded " .. name)

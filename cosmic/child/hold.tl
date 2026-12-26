@@ -36,7 +36,7 @@ local record Held
   --- The child's whole environment.
   env: mut {string:string}
   --- What spawn is handed to hold the child to it.
-  sandbox: raw_process.Sandbox
+  mut sandbox: raw_process.Sandbox
   --- The temporary directory made for the child, "" for none: made by
   --- [`make_tmp`], the last step before the spawn.
   mut tmp: string
@@ -140,7 +140,7 @@ function Hold.ungranted(files: {string}, grants: {Rules.Path}, cwd?: string): st
     for _, letter in ipairs({ "r", "x" }) do
       local given = false
       for _, held in ipairs(reals) do
-        if beneath(file, held[1]) and held[2]:find(letter, 1, true) ~= nil then given = true end -- checked: index_may_be_nil, nil_not_allowed
+        if beneath(file, held[1]!) and held[2]!:find(letter, 1, true) ~= nil then given = true end
       end
       if not given then missing[#missing + 1] = letter end
     end
@@ -905,12 +905,12 @@ function Hold.relaunch_from(start: Proc.Relaunch, user: MappedUser?, database?: 
       env[DATABASE_FD_NAME] = tostring(DATABASE_SLOT)
       fds[DATABASE_SLOT] = held
     end
-    launched = { argv = { launched.argv[1], "--database", real }, -- checked: index_may_be_nil
+    launched = { argv = { launched.argv[1]!, "--database", real },
       env = env, fds = fds, cwd = launched.cwd }
     portable = false
   end
   if user == nil then return launched, "" end
-  local copy, trouble = shared_core(launched.argv[1]) -- checked: index_may_be_nil
+  local copy, trouble = shared_core(launched.argv[1]!)
   if copy == nil then return nil, trouble end
   if not portable then
     local argv: mut {string} = { copy }
@@ -1175,7 +1175,7 @@ function Hold.relay_held(held: Held, port: integer, token: string): string
   options.relay_port = port
   local profile, trouble = require("cosmic.sandbox.seatbelt").compile(assert(held.seatbelt_policy), options)
   if profile == nil then return tostring(trouble) end
-  assert(held.sandbox.seatbelt).profile = profile.text -- checked: field_fixed
+  held.sandbox = { ...held.sandbox, seatbelt = { ...assert(held.sandbox.seatbelt), profile = profile.text } }
   for name, value in pairs(require("internal.cosmic.relay_config").proxy_env({}, port, token, held.relay)) do
     held.env[name] = value
   end
@@ -1320,17 +1320,26 @@ function Hold.make_tmp(held: Held): string
   held.tmp = real
   if held.seatbelt == true then
     -- The profile grants the directory through a parameter, left for this.
-    assert(held.sandbox.seatbelt).parameters[assert(held.tmp_parameter)] = real -- checked: view_written
+    local seatbelt = assert(held.sandbox.seatbelt)
+    local parameters: mut {string: string} = { [assert(held.tmp_parameter)] = real }
+    for name, value in pairs(seatbelt.parameters) do
+      if parameters[name] == nil then parameters[name] = value end
+    end
+    held.sandbox = { ...held.sandbox, seatbelt = { ...seatbelt, parameters = parameters } }
   elseif held.page ~= nil then
     local paths = held.page.paths
     paths[#paths + 1] = { path = real, letters = "rwc" }
   else
-    local grants = assert(held.sandbox.grants)
-    grants[#grants + 1] = { path = real, access = "rwcn" } -- checked: view_written
+    local grants: mut {raw_process.Grant} = {}
+    for _, grant in ipairs(assert(held.sandbox.grants)) do
+      grants[#grants + 1] = grant
+    end
+    grants[#grants + 1] = { path = real, access = "rwcn" }
+    held.sandbox = { ...held.sandbox, grants = grants }
     local layer = held.layer
     if layer ~= nil then layer[#layer + 1] = { path = real, access = "rwc" } end
   end
-  if not held.keeps_tmpdir then held.env.TMPDIR = real end -- checked: map_field
+  if not held.keeps_tmpdir then held.env["TMPDIR"] = real end
   return ""
 end
 

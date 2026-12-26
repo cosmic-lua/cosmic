@@ -22,6 +22,9 @@ function lines(text, start, end) {
   return first === last ? `line ${first}` : `lines ${first} to ${last}`;
 }
 
+/** The text that `node` belongs to, as one: a message, a page, a file, a terminal, or what else a window shows. */
+export const place_of = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.theirs, .mine, .page, .text, .term, .window > .body');
+
 /** What is selected, and where it is from: `{words, raw, from, w, at, folder, range}`, or null: `words` has no keys in it, and `folder` is where the line ran
  *  that printed it in a terminal. `page` tells of the windows. */
 async function selected(page) {
@@ -32,10 +35,9 @@ async function selected(page) {
     return {words: page.bare(value.slice(start, end)), raw: value.slice(start, end), from: `${JSON.stringify(w.key.replace(/^edit /, ''))}, ${lines(value, start, end)}`, w, at: null, field};
   }
   if (!chosen.rangeCount || chosen.isCollapsed) return null;
-  const range = chosen.getRangeAt(0), of = node => (node.nodeType === 1 ? node : node.parentElement)?.closest('.theirs, .mine, .page, .text, .term, .window > .body');
-  const within = of(range.startContainer), w = within && page.holds(within), words = chosen.toString();
+  const range = chosen.getRangeAt(0), within = place_of(range.startContainer), w = within && page.holds(within), words = chosen.toString();
   // Words of two messages, or of two windows, have no one place.
-  if (!w || of(range.endContainer) !== within || !words.trim()) return null;
+  if (!w || place_of(range.endContainer) !== within || !words.trim()) return null;
   const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = from => ({words: page.bare(words), raw: words, from, w, at, range: range.cloneRange(), folder: ran_in(range.startContainer, range.startOffset)});
   if (within.matches('.talk *') && !within.closest('.term')) return said(within.matches('.mine') ? (/^(“[^]*?” says: |From [^]*?:\n\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that') : 'you wrote that');
   // In a chat the person's words are a quote, and a quote of the agent's stands in another.
