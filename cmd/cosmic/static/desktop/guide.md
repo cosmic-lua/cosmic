@@ -38,6 +38,9 @@ Mend it, and press Run:
 edit lost.tl
 ```
 
+A click with Cmd, or Ctrl where this is no Mac, opens what a word names: on `lost.tl:3` in the answer above, the editor opens at that line.
+It works in every window, for files, their lines and sites.
+
 ## 3. Ask a file a question
 
 CSV, JSON and SQLite files all answer SQL.

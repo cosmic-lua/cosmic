@@ -237,6 +237,46 @@ local class Desk
     return made
   end
 
+  --- What a text means that the page was given: of the whole `text`, or of the text `before` and `after` a place, where it was
+  --- clicked. For a `tap`, the lines that a phone offers for it.
+  function meant(self, what: string, ask: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
+    local list, why = self.files:list()
+    if list == nil then return nil, why end
+    local paths: mut {string} = {}
+    for i, f in ipairs(list) do
+      paths[i] = f.path
+    end
+    local at, text = ask["at"], ask["text"]
+    if not (at is string) then return nil, Failure.new(what .. " takes a directory") end
+    local Meant = require("cmd.cosmic.tabos.meant")
+    local got: Meant.Target? = nil
+    if text is string then
+      got = Meant.named(text, at, paths, ask["home"] == true)
+    else
+      local before, after = ask["before"], ask["after"]
+      if not (before is string) or not (after is string) then
+        return nil, Failure.new(what .. " takes the text around a place")
+      end
+      local spot: Meant.Spot = { before = before, after = after, at = at }
+      if what == "tap" then
+        local line, now = ask["line"], ask["now"]
+        if not (line is string) or not (now is string) then
+          return nil, Failure.new("tap takes a line and the directory of the prompt")
+        end
+        local offer = require("cmd.cosmic.tabos.tap").offer({ spot = spot, line = line, at = now }, paths)
+        if offer == nil then return { lines = Json.array({}) } end
+        return { word = offer.word, lines = Json.array(offer.lines), left = offer.left, right = offer.right }
+      end
+      got = Meant.find(spot, paths)
+    end
+    if got == nil then return {} end
+    local told: mut {string: Json.Value} = { kind = got.kind, to = got.to, left = got.left, right = got.right }
+    local line, column = got.line, got.column
+    if line ~= nil then told["line"] = line end
+    if column ~= nil then told["column"] = column end
+    return told
+  end
+
   --- Saves what changed, where the desktop is stored. Where another device saved since, the page asks the person which one goes on, and
   --- nothing is saved until then.
   function save(self)
@@ -1125,19 +1165,9 @@ local class Desk
       end
       return self:hear(sound, kind)
     elseif what == "tap" then
-      local word, line, at = ask["word"], ask["line"], ask["at"]
-      if not (word is string) or not (line is string) or not (at is string) then
-        return nil, Failure.new("tap takes a word, its line and a directory")
-      end
-      local list, why = self.files:list()
-      if list == nil then return nil, why end
-      local paths: mut {string} = {}
-      for i, f in ipairs(list) do
-        paths[i] = f.path
-      end
-      local got = require("cmd.cosmic.tabos.tap").offer({ word = word, line = line, at = at }, paths)
-      if got == nil then return { lines = Json.array({}) } end
-      return { word = got.word, lines = Json.array(got.lines) }
+      return self:meant("tap", ask)
+    elseif what == "meant" then
+      return self:meant("meant", ask)
     elseif what == "components" then
       -- Those that the pages of agents have, and with `html`, a page that is made whole.
       local Components = require("cmd.cosmic.tabos.components")

@@ -140,8 +140,9 @@ export class Shell {
         if (words[0] === 'chat' && /^\d+$/.test(words[1] ?? '')) return void await tab.window('chat ' + words[1]);
         // An agent opens a window by its name, as `desk open` does.
         if (WINDOWS.has(words[0])) return void await tab.window(this.agent ? words[0] : words[0] === 'terminal' ? 'another' : words[0] === 'guide' && words[1] === 'home' ? 'home' : words[0]);
-        const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
-        return void await tab.open(file ? path : words[0]);
+        const got = await tab.meant(words[0], cwd);
+        if (got?.kind === 'folder') throw new Error(`${words[0]} is a folder`);
+        return void await tab.open(got ? [got.to, got.line, got.column].filter(Boolean).join(':') : words[0]);
       }
       case 'desk': {
         // What an agent may do at the desktop, for scripts too: `desk look`, `desk open what=files`, `desk arrange '{"tile": [1, 2]}'`.
@@ -165,7 +166,11 @@ export class Shell {
         if (!text.trim()) throw new Error('nothing came in');
         return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal);
       }
-      case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
+      case 'edit': {
+        if (!words[0]) throw new Error('edit FILE[:LINE]');
+        const got = await tab.meant(words[0], cwd, false);
+        return void await tab.edit(got?.kind === 'file' ? got.to : this.path(words[0], cwd), got);
+      }
       case 'hint': io.out(await tab.hint()); return;
       case 'install': io.out(await tab.install() + '\n'); return;
       case 'mesg':
@@ -175,5 +180,4 @@ export class Shell {
     }
     throw new Error('no such command; `help` lists them');
   }
-  near(name, cwd) { try { return this.path(name, cwd); } catch { return null; } }
 }
