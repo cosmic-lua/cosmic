@@ -7,8 +7,9 @@ local Mime = require("cosmic.mime")
 local Ui = require("cosmic.ui")
 local Url = require("cosmic.url")
 
---- How much of a text it shows: a window holds no more than a few megabytes.
-local MOST <const> = 1 << 20
+--- How much of a text it shows: a window holds no more than a few megabytes. Where more of it is left out, that is so by steps, so that
+--- what is shown of a text that grows is mostly what was shown before.
+local MOST <const>, STEP <const>, LINE_MOST <const> = 1 << 20, 1 << 18, 1 << 12
 
 local path = ... or ""
 
@@ -19,6 +20,9 @@ end
 
 --- What became of the last link, where it led nowhere.
 local lost = ""
+
+--- Whether the end of a long text is shown, and not its start.
+local ending = false
 
 --- Whether `bytes` are a picture. A file with the name of one may hold words, such as a pointer of Git LFS.
 local function pictured(bytes: string): boolean
@@ -52,14 +56,31 @@ Ui.run{
       local about = if info ~= nil then ("%d × %d, %s"):format(info.width, info.height, info.format) else "" end
       return Ui.column{ Ui.image(path, path), Ui.text(about, "soft") }
     end
-    local text = bytes:sub(1, MOST)
+    local from, over = 1, #bytes - MOST
+    if over > 0 and ending then
+      from = -(-over // STEP) * STEP + 1
+      -- A line begins there, or at least a letter.
+      local line = bytes:find("\n", from, true)
+      from = if line ~= nil and line < from + LINE_MOST then line + 1 else bytes:find("[^\x80-\xbf]", from) or from end
+    end
+    local text = bytes:sub(from, from + MOST - 1)
     local shown = if path:lower():find("%.md$") ~= nil then Ui.markdown(text, follow) else Ui.code(text, path) end
     local parts: mut {Ui.Node} = {}
     if lost ~= "" then parts[1] = Ui.text(lost, "bad") end
-    parts[#parts + 1] = shown
-    if #bytes > #text then
-      parts[#parts + 1] = Ui.text(("The rest is not shown: the file has %d bytes."):format(#bytes), "soft")
+    local function turn()
+      ending = not ending
     end
-    return if #parts == 1 then shown else Ui.column(parts) end
+    if from > 1 then
+      parts[#parts + 1] = Ui.text(("The first %d bytes are not shown."):format(from - 1), "soft")
+      parts[#parts + 1] = Ui.button("Show the start", turn)
+      shown.at = -1
+    end
+    -- It stays the same part whatever is said beside it, and so its reader's place.
+    parts[#parts + 1] = Ui.keyed(if from > 1 then "end" else "start" end, shown)
+    if from == 1 and #bytes > #text then
+      parts[#parts + 1] = Ui.text(("The rest is not shown: the file has %d bytes."):format(#bytes), "soft")
+      parts[#parts + 1] = Ui.button("Show the end", turn)
+    end
+    return Ui.column(parts)
   end,
 }

@@ -13,15 +13,18 @@ export function said(node, parts = [node]) {
 }
 
 /** Keeps the end of `node`, which scrolls, in sight for whoever reads there, also as what comes in sight turns out higher
- *  than it was held to be. `down()` goes there, and `watch(one)` is for each thing in it that may change its height. */
-export function ends(node) {
-  let there = true;
-  const down = () => { node.scrollTop = node.scrollHeight; there = true; };
-  const look = () => { there = node.scrollHeight - node.scrollTop - node.clientHeight < 2; };
-  node.addEventListener('scroll', look); node.addEventListener('toggle', look, true);
+ *  than it was held to be. `down()` goes there, and `watch(one)` is for each thing in it that may change its height.
+ *  `wants` says whether `node` is one to keep so now. */
+export function ends(node, wants = () => true) {
+  let there = true, last = 0;
+  const down = () => { node.scrollTop = node.scrollHeight; last = node.scrollTop; there = true; };
+  const at_end = () => node.scrollHeight - node.scrollTop - node.clientHeight < 2;
+  // The browser tells of a scroll later: what came since is below, and only one who goes up leaves the end.
+  node.addEventListener('scroll', () => { there = at_end() || there && node.scrollTop >= last; last = node.scrollTop; });
+  node.addEventListener('toggle', () => { if (at_end()) there = true; }, true);
   // What the person opens grows below them, and moves nothing.
   node.addEventListener('click', event => { if (event.target.closest('summary')) there = false; }, true);
-  const sizes = new ResizeObserver(() => { if (there) down(); });
+  const sizes = new ResizeObserver(() => { if (there && wants()) down(); });
   sizes.observe(node);
   return {down, watch: one => sizes.observe(one)};
 }
