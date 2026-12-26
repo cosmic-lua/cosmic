@@ -68,6 +68,17 @@ local record Text
   next?: integer
 end
 
+local record Logged
+  --- the time of day, as the person's browser writes it
+  at: string
+  text: string
+end
+
+local record Log
+  --- the last 500, the newest at the end
+  lines: {Logged}
+end
+
 local record Machine
   name: string
   --- these three of a machine alone; of a site of the tailnet, and of an exit node that carries nothing, `about` says what it is
@@ -476,6 +487,8 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
       "Runs a line in a terminal of yours that the person sees: `help` lists the commands, `cosmic help` those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
     asks(ask, "machines", nothing, Shape.record_of("Machines"),
       "The machines and sites of the person's tailnet, whether this tab is on one, and which of them carries every site, as the exit node."),
+    asks(ask, "log", nothing, Shape.record_of("Log"),
+      "What the desktop logged: what agents and apps did, and what failed in an app."),
   }
 end
 
