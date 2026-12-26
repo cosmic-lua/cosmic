@@ -1,7 +1,8 @@
 // The pages of sites, of files and of what an agent drew, each in a frame with an origin of its own (frame.html), and what they ask
 // of the desktop: another address, a request of their own site, a stream, a cookie.
 import {el} from './dom.js';
-import {from64, plain, to64} from './kernel.js';
+import {from64, to64} from './bytes.js';
+import {plain} from './kernel.js';
 import {told, variables} from './look.js';
 import {named, reached} from './agent.js';
 import {beside} from './parts.js';

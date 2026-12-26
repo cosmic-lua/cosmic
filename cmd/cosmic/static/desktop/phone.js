@@ -1,4 +1,5 @@
 // What a phone needs that a computer does not: its keyboard lies over the page, which is not told to be smaller.
+import {made as make} from './dom.js';
 import {covered} from './look.js';
 
 /** Where windows have no room beside each other: style.css asks the same. */
@@ -63,7 +64,6 @@ function plain(event) {
   target.setRangeText([...typed].map(one => PLAIN[one] ?? one).join(''), from, at, 'end');
 }
 
-const make = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
 /** What comes from below over the whole page, with `inside` at its end: a tap beside that closes it, and reaches nothing else. No style of
  *  the person's or an agent's is laid over it (look.js), so what it says and sends is what is seen. */
 export function sheet(id, inside) {

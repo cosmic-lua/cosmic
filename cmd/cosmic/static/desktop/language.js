@@ -1,6 +1,6 @@
 // What `cosmic lsp` says of a file in an editor as the person types: each place that a build would refuse, and why. One server runs for
 // each project, from the first key in one of its files until a while after its last editor closed.
-import {el} from './highlight.js';
+import {classed as el} from './dom.js';
 import {Hints, part} from './hints.js';
 const HERE = '/home/tab/', QUIET_MS = 250, LEFT_MS = 60_000, LOOK_MS = 10_000, STARTS = 3, encoder = new TextEncoder(), decoder = new TextDecoder();
 const address = path => 'file://' + path.split('/').map(encodeURIComponent).join('/');

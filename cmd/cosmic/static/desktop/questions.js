@@ -2,7 +2,7 @@
 // owner of the store.
 import {el} from './dom.js';
 import {invitation, stores as invited_to_store} from './invite.js';
-import {to64} from './kernel.js';
+import {to64} from './bytes.js';
 import {covered} from './look.js';
 import {bare} from './terminal.js';
 
