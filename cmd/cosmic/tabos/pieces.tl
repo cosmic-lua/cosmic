@@ -106,11 +106,20 @@ function Pieces.next(yours: {Open.Size}, text: string, start: integer, stop: int
   -- What is selected, but for white space at its ends, which no step adds or takes by itself.
   local chosen: Pieces.Piece = { name = "", start = start, stop = stop }
   if not none then chosen = trimmed(text, chosen) or chosen end
-  -- Spaces have no piece: the place is then the first word that is selected. But a press on the right half of a letter is before the byte after it.
+  -- Spaces have no piece. A press on the right half of a word's last letter has its place after it, so the place is then that of the word before, where
+  -- one is selected and no space is between, and else that of the next one.
   local place = at
-  if not none and not (at > start and text:find("^%S", at - 1) ~= nil) and (place > stop or text:find("^%s", place) ~= nil) then
-    local first = text:find("%S", if place > stop then start else place end) or start
-    place = if first <= stop then first else (text:find("%S", start) or start) end
+  if not none and (place > stop or text:find("^%s", place) ~= nil) then
+    local before = at - 1
+    while before >= start and text:find("^[^%s%w_\"`\128-\255]", before) ~= nil do
+      before = before - 1
+    end
+    if before >= start and text:find("^%S", before) ~= nil then
+      place = before + 1
+    else
+      local first = text:find("%S", if place > stop then start else place end) or start
+      place = if first <= stop then first else (text:find("%S", start) or start) end
+    end
   end
   local function shorter(piece: Pieces.Piece, than?: Pieces.Piece): boolean
     return than == nil or piece.stop - piece.start < than.stop - than.start

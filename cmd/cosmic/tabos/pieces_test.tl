@@ -64,6 +64,7 @@ end
 local function test_a_place_after_the_last_letter_is_that_of_the_word_before()
   same(steps("the [[heron]] waits", 2, nil, false, 10), "Line=the heron waits|Word=heron")
   same(steps("one [[two]]\nthree four", 3, nil, false, 8), "Line=one two|Block=one two/three four|Word=two")
+  same(steps("[[one,]] two", 3, nil, false, 5), "Line=one, two|Word=one|Line=one, two")
   same(steps("one two [[three]]", 2, nil, false, 14), "Line=one two three|Word=three")
 end
 

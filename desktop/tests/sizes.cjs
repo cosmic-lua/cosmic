@@ -50,6 +50,8 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  // The keyboard goes, as iOS shows no selection beside a field that has the focus.
  await q.evaluate(()=>{const field=document.createElement('input');document.querySelector('.window.front').append(field);field.focus();});await tap(await spot('heron'),'heron');assert.equal(await q.evaluate(()=>document.activeElement.matches('input')),false);
  await q.evaluate(()=>document.querySelector('.window.front > input').remove());await q.waitForTimeout(400);await q.touchscreen.tap(...await spot('list'));await until(()=>q.evaluate(()=>document.querySelector('.window.front pre.text, .window.front .editor textarea')?1:0),1);
+ // A field that is no editor is the browser's: a tap gives it the focus.
+ await q.evaluate(()=>{const say=document.createElement('textarea');say.className='probe';say.value='some words';document.querySelector('.window.front').prepend(say);});await q.touchscreen.tap(...await q.evaluate(()=>{const b=document.querySelector('.probe').getBoundingClientRect();return[b.x+20,b.y+10];}));await until(()=>q.evaluate(()=>document.activeElement.className),'probe');await q.evaluate(()=>document.querySelector('.probe').remove());
  // A field: the word by a long press, here set, and more by a tap in it.
  await q.evaluate(()=>tab.kernel.write('c.tl',new TextEncoder().encode('local s = "the heron"\n')));await q.evaluate(()=>tab.edit('c.tl'));await q.waitForSelector('.window.front .editor textarea');await q.waitForTimeout(500);
  const typed=()=>q.evaluate(()=>{const field=document.querySelector('.window.front .editor textarea');return field.value.slice(field.selectionStart,field.selectionEnd);});

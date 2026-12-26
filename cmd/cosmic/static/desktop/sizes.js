@@ -76,9 +76,9 @@ export function sizing(desk, sizes) {
     down = event.target.closest?.(TAKES) ? null : {x, y, time: event.timeStamp, target: event.target, was: field && event.target.selectionEnd > event.target.selectionStart ? {start: event.target.selectionStart, stop: event.target.selectionEnd} : null};
   };
   // The finger: iOS makes no click of the second of two quick taps, and would drop the selection, so the tap is taken as the finger goes up.
-  desk.addEventListener('touchstart', event => { if (event.target.matches?.('.editor textarea')) return; down = null; if (event.touches.length === 1 && event.timeStamp - rolled > ROLLS_MS) starts(event, event.touches[0]); }, {passive: true});
+  desk.addEventListener('touchstart', event => { if (event.target.matches?.('textarea')) return; down = null; if (event.touches.length === 1 && event.timeStamp - rolled > ROLLS_MS) starts(event, event.touches[0]); }, {passive: true});
   desk.addEventListener('touchend', event => {
-    if (event.target.matches?.('.editor textarea')) return;
+    if (event.target.matches?.('textarea')) return;
     const it = down, [{clientX: x, clientY: y}] = event.changedTouches; down = null;
     if (!it || !event.cancelable || event.timeStamp - it.time > TAP_MS || Math.hypot(x - it.x, y - it.y) > STILL) return;
     const there = text_at(it.target, x, y), on = there && inside(there);
