@@ -80,7 +80,7 @@ local class Conversation
 
   --- Shows a complaint of `verb` at once, as a program writes it to standard error.
   function warn(self, verb: string, text: string)
-    self:say("cosmic: " .. verb .. ": " .. text .. "\n")
+    local _, _ = self:does("warn", { text = "cosmic: " .. verb .. ": " .. text .. "\n" })
   end
 
   --- Asks `question`, which y or yes agrees to; any other answer ends the command, with `left`, which says what was not done.

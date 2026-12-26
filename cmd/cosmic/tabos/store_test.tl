@@ -543,7 +543,7 @@ local function test_the_owner_invites(tmp: string)
     end
     assert(run({ "invite", "kim-2" }) ~= link)
     local _, told = talked(mac, { "invite", "kim-2" }, {})
-    assert(told == "say cosmic: desktop: store: the last link for kim-2 no longer works\n", told)
+    assert(told == 'warn {"text":"cosmic: desktop: store: the last link for kim-2 no longer works\\n"}', told)
     it.invites["sam"]!.size = 1250000
     assert(run({ "invites" }) == "kim-2  not used yet, ends in 2 hours\nsam    1.2 MB, saved 3 minutes ago\n", run({ "invites" }))
     -- One that nobody used goes at once, and one with a desktop once the person says so.

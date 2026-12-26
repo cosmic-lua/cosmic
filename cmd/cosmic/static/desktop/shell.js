@@ -132,6 +132,8 @@ export class Shell {
     const io = {out: say(1), err: say(tty[1] && tty[2] ? 1 : 2), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, asks: () => { run.asked = true; }, begun: program => run.begun(program)};
     if (name !== 'cosmic' && Object.hasOwn(USAGE, name) && words[0] === '--help') { io.out(usage(name)); return 0; }
     try { return await this.command(name, words, io, cwd) ?? 0; } catch (error) {
+      // Ctrl-C, which needs no complaint.
+      if (error.status === 130) return 130;
       io.err(`${name}: ${error.message}\n${error.refused ? usage(name) : ''}`);
       return error.refused ? 2 : 1;
     }

@@ -20,11 +20,13 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
-    if (/^(desktop|wireguard)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
+    if (verb === 'wireguard' || (verb === 'desktop' && /^(lock|unlock|erase|store|feedback)$/.test(rest[0] ?? '')) || rest.includes('key')) io.asks?.();
+    // A key in a line that names no command well is not told again, which the tab's own program sees to.
+    const keyed = verb === 'tailscale' && rest.some(word => /^-+auth-?key/.test(word));
     // Its help is that of every cosmic.
-    if (TAB.test(`${verb} ${rest[0]}`) && !rest.some(word => /^(--help|-h)$/.test(word))) return this.talks(words, io);
+    if ((TAB.test(`${verb} ${rest[0]}`) || keyed) && !rest.some(word => /^(--help|-h)$/.test(word))) return this.talks(words, io);
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
-    if (works && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model: `cosmic agent key anthropic`, `cosmic agent key openai` or `cosmic agent key openrouter` keeps one');
+    if (works && !(await tab.hello()).models.length && !rest.includes('--help')) { io.err('cosmic: agent: there is no key for a model: cosmic agent key keeps one\n'); return 5; }
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // Auto mode believes what the person wrote: what a script says, or a file that is read in, is not that.
     const by_person = works && !this.agent && io.terminal && this.terminal.by_hand(words);
@@ -38,7 +40,7 @@ export class Verbs {
     let sessions = given;
     // One program at a time writes the sessions: where another does, a new one has its own.
     if ((goes_on || works) && tab.talking?.(given)) {
-      if (goes_on || given !== usual) throw new Error('an agent works on these sessions already, in a chat or in another terminal: stop it first');
+      if (goes_on || given !== usual) { io.err('cosmic: agent: another agent works on these sessions, in a chat or a terminal; stop it first\n'); return 5; }
       sessions = tab.beside(); io.err(`Another agent works, so this session is kept apart: XDG_DATA_HOME=${sessions} cosmic agent resume\n`);
     }
     const own = works && !this.agent ? tab.agent(this.terminal) : null;
@@ -62,7 +64,7 @@ export class Verbs {
     // What is typed ahead of a question is not shown, and goes to nothing else.
     const hush = on => { hushed = on; if (on) io.asks?.(); terminal.hush(on); }, say = text => terminal.print(text);
     const place = {
-      terminal, say: ({text}) => say(text), link: ({url}) => terminal.link(url), hush: ({on}) => hush(on), holds: () => { this.stop = null; },
+      terminal, say: ({text}) => say(text), warn: ({text}) => io.err(text), link: ({url}) => terminal.link(url), hush: ({on}) => hush(on), holds: () => { this.stop = null; },
       state: () => ({locked: tab.locked(), offered: io.terminal && tab.unsealed()}),
       // Words are typed in sight, and several lines of them are one answer.
       async ask({question, hidden, by_hand, words}) {

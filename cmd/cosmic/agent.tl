@@ -2994,7 +2994,7 @@ local function key(r: Run, got: Flags.Parsed): integer
     local fault = Keys.fault(provider, trimmed)
     if fault ~= nil then
       r.complain(KeyWords.refused(fault))
-      return bare.refused
+      return bare.undone
     end
   end
   local kept, why = Keys.keep(path, provider, given)

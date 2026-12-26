@@ -100,6 +100,13 @@ local function up(desk: Desk, asked: Asked): (string) | (nil, Failure)
     local value = given[option]
     if value ~= nil then join[name] = value end
   end
+  local name, server = given["--hostname"], given["--login-server"]
+  if name ~= nil and (#name > 42 or name:find("^[a-z0-9][a-z0-9-]*$") == nil or String.ends_with(name, "-")) then
+    return Talk.refused("--hostname takes small letters, digits and -")
+  end
+  if server ~= nil and server:find("^https?://[^%s/]+/*$") == nil then
+    return Talk.refused("--login-server takes an address such as https://headscale.example.com")
+  end
   if desk.read("tab.control") == "" then
     talk:hush(true)
     local early, over = talk:offer("")
@@ -115,8 +122,8 @@ local function up(desk: Desk, asked: Asked): (string) | (nil, Failure)
       "the WireGuard tunnel carries every site, so the exit node carries none until `cosmic wireguard down`"
       else "sites go through the exit node " .. of(me, "exit") .. ", which sees each one" end)
   end
-  local name = bare_name(of(me, "dns"))
-  return of(me, "address") .. "  " .. (if name ~= "" then name else of(me, "name") end) .. "\n"
+  local called = bare_name(of(me, "dns"))
+  return of(me, "address") .. "  " .. (if called ~= "" then called else of(me, "name") end) .. "\n"
 end
 
 local function serve(desk: Desk, asked: Asked): (string) | (nil, Failure)
@@ -258,7 +265,7 @@ local function key(desk: Desk, asked: Asked): (string) | (nil, Failure)
   else
     fault = Keys.fault(id, typed)
   end
-  if fault ~= nil then return Talk.refused(KeyWords.refused(fault)) end
+  if fault ~= nil then return nil, Failure.new(KeyWords.refused(fault)) end
   local ok, why = desk.write("secret." .. id, typed)
   if ok == nil then return nil, why end
   return KeyWords.kept(id, PLACE)

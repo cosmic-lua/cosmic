@@ -31,7 +31,7 @@ const picture = ({name, line, types}) => `<!doctype html><meta charset="utf-8"><
 <script type="module">import {sky} from './stars.js'; sky(document.querySelector('canvas')).open(); await Promise.all(['400 20px "Plex Mono"', '600 20px Plex'].map(one => document.fonts.load(one))); document.title = 'drawn';</script>`;
 
 /** The window that asks for an invite to the store (`ask_here` in questions.js), which has no scene. */
-const INVITE = {name: 'invite', title: 'Ask for an invite', line: 'Keep your desktop for your other devices, sealed so that nobody else reads it. Ask for an invite.', types: 'cosmic desktop store ask'};
+const INVITE = {name: 'invite', title: 'Ask for an invite', line: 'Keep your desktop for your other devices, encrypted so that nobody else reads it. Ask for an invite.', types: 'cosmic desktop store ask'};
 const all = [['', {title: said(plain, 'title'), motd: said(plain, 'motd')}], ...SCENES.map(([name, scene]) => ['your/' + name, scene])].map(card).concat(INVITE), looks = ['style.css', 'stars.js'].map(name => fs.readFileSync(web + name));
 for (const folder of ['cards', 'your']) fs.mkdirSync(path.join(to, folder), {recursive: true});
 for (const one of all) {
