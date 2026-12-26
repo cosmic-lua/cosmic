@@ -126,7 +126,7 @@ local function ask(io: verb.Io, asked: verb.Request): Said
     if trouble.code == ABSENT then absent = true end
     said[#said + 1] = (trouble.message or "") .. " (" .. tostring(trouble.code) .. ")"
   end
-  return { absent = absent and reply.status == 404, why = "Cloudflare refused " .. asked.method .. " " .. asked.path .. ": HTTP " .. tostring(reply.status) ..
+  return { absent = absent, why = "Cloudflare refused " .. asked.method .. " " .. asked.path .. ": HTTP " .. tostring(reply.status) ..
       (if #said > 0 then ": " .. table.concat(said, "; ") else "" end) ..
       (if reply.status == 401 or reply.status == 403 then
         "; CLOUDFLARE_API_TOKEN must be a token that may edit Workers Scripts in the account CLOUDFLARE_ACCOUNT_ID" else "" end) }
@@ -218,11 +218,14 @@ local function standing(io: verb.Io, name: string): boolean?, string
   return nil, "the account has a Worker " .. name .. " that `cosmic deploy` did not make: give another name with --name"
 end
 
---- What Cloudflare says of the address at `path`, or nil and why it says none.
+--- What Cloudflare says of the address at `path`, or nil and why it does not say. It is empty where there is none.
 local function addressed(io: verb.Io, path: string): Address?, string
   local said = ask(io, { method = "GET", path = path })
   local body = said.body
-  if body == nil then return nil, said.why end
+  if body == nil then
+    if said.absent then return {}, "" end
+    return nil, said.why
+  end
   local read, unread = ADDRESSED:decode_into(body)
   if read == nil then return nil, "Cloudflare's answer about the address: " .. tostring(unread) end
   return read.result, ""
