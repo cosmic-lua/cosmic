@@ -22,7 +22,7 @@ cd out
 https://cosmic-desktop.cosmic-as.workers.dev/*
   X-Robots-Tag: noindex
 END
-  for page in / /index.html '/your/*' '/your-*' /voice/; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
+  for page in / /index.html '/your/*' '/your-*' /voice/ '/docs*' '/errors*' '/guides*' '/help*'; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
   for old in ??????????; do
     [ -f "$old/app.js" ] || continue
     printf '/%s/*\n  Cache-Control: public, max-age=31536000, immutable\n' "$old"
@@ -30,7 +30,7 @@ END
     printf '/%s/frame.html\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable, no-transform\n' "$old"
   done
 } > _headers
-# A folder's page and an address without .html, as GitHub Pages answers them. The last line is for a name that has no page of its
+# A folder's page and an address without .html, as GitHub Pages answers them. `/your/:name` is for a name that has no page of its
 # own, and would take the pages that lie there too.
 {
   find . -name index.html ! -path './??????????/*' | sed 's|^\.\(.*/\)index\.html$|\1 &|; s| \.| |; s|$| 200|'
@@ -38,5 +38,7 @@ END
   [ ! -f voice/index.html ] || echo '/voice /voice/ 301'
   for page in your/*.html; do echo "/$page /$page 200"; done
   echo '/your/:name /index.html 200'
+  # The pages to read are too many for a line each. A name that has none is answered with 404.html of its folder, as 404.
+  for kind in docs errors guides help; do printf '/%s/ /%s 301\n/%s/:name.md /%s/:name.md 200\n/%s/:name /%s/:name.html 200\n' $kind $kind $kind $kind $kind $kind; done
 } > _redirects
 echo "$version"
