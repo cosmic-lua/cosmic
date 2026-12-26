@@ -152,12 +152,12 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     try { link = invitation(); } catch (error) { ends(); return say(`The link that opened this page cannot be used: ${error.message}.`); }
     if ((await cosmic('store', {what: 'stands'})).on) { ends(); return say('This desktop is stored already. The link that opened this page was not used.'); }
     if (gone) return;
-    const place = {say: ({text}) => say(text), ask: () => ({typed: link.code}), passed() { passed = true; }};
+    const place = {say: ({text}) => say(text), passed() { passed = true; }};
     const no = el('button', 'Not now', {onclick: () => { w.node.querySelector('.close').click(); }}), yes = el('button', 'Keep it, with a passkey', {className: 'main', disabled: true}), tools = el('div', null, {className: 'answers'});
     yes.onclick = async () => {
       say('One moment…'); passed = false;
       try {
-        const text = await tab.command(['store', 'on'], place, {signal});
+        const text = await tab.command(['store', 'on'], place, {signal, written: link.code});
         if (gone) return note(text);
         say(text); ends();
       } catch (error) {

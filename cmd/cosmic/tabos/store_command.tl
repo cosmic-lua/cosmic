@@ -15,6 +15,8 @@ local record Asked
   talk: Talk.Conversation
   --- The person's time of day, as the end of a folder's name.
   stamp: string
+  --- The invite code that a link brought, where one did.
+  written?: string
 end
 
 local record StoreCommand
@@ -50,8 +52,8 @@ The passkey locks the desktop on this device too, as `cosmic lock` does. If you 
 or here: not you, either.
 ]=]
 
---- A question whose answer is the person's alone: the shell that an agent drives types nothing that is hidden.
-local BY_HAND <const>: Talk.Asking = { hidden = true }
+--- How a question is asked that takes the person's own yes.
+local BY_HAND <const>: Talk.Asking = { by_hand = true }
 
 --- What came of an invite.
 local function came_of(one: Stored.Invite): string
@@ -155,7 +157,8 @@ local function stands(store: Stored.Store, talk: Talk.Conversation, trouble: str
   return text
 end
 
-local function begin(store: Stored.Store, talk: Talk.Conversation): (string) | (nil, Failure)
+--- `cosmic store on`, with the invite code that a link `brought`, or "".
+local function begin(store: Stored.Store, talk: Talk.Conversation, brought: string): (string) | (nil, Failure)
   if store:on() then
     if store:kept("store.due") == "" then
       return nil, Failure.new("this desktop is stored already")
@@ -169,8 +172,12 @@ local function begin(store: Stored.Store, talk: Talk.Conversation): (string) | (
     if ok == nil then return nil, why end
     return "This passkey opens the stored desktop now.\n"
   end
-  local code, unasked = Feedback.granted(store)
-  if code == nil then return nil, unasked end
+  local code = brought
+  if code == "" then
+    local granted, unasked = Feedback.granted(store)
+    if granted == nil then return nil, unasked end
+    code = granted
+  end
   if code == "" then
     talk:say("`cosmic store ask` asks for an invite, if you have none.\n")
     local typed, over = talk:ask("Invite code: ", { hidden = true })
@@ -257,7 +264,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
   if #asked.words <= (if here then 2 else 1 end) then
     if verb == nil then return stands(store, asked.talk, trouble, split) end
     if verb == "ask" then return Feedback.ask(store, asked.talk) end
-    if verb == "on" then return begin(store, asked.talk) end
+    if verb == "on" then return begin(store, asked.talk, asked.written or "") end
     if here then return open(store, asked) end
     if verb == "off" then return off(store, asked.talk) end
     if verb == "open" then

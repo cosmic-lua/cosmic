@@ -460,7 +460,7 @@ local class Desk
           return body
         end })
     elseif verb == "store" then
-      text, why = require("cmd.cosmic.tabos.store_command").run(self:store(), { words = rest, talk = talk, stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
+      text, why = require("cmd.cosmic.tabos.store_command").run(self:store(), { words = rest, talk = talk, stamp = Json.string_of(ask["stamp"]) or "", written = Json.string_of(ask["written"]) }, self.unsaved, self.split)
     elseif verb == "feedback" then
       text, why = require("cmd.cosmic.tabos.feedback").run(self:store(), { words = rest, talk = talk, written = Json.string_of(ask["written"]),
         about = "cosmic " .. (require("cmd.cosmic.version").build_name() or "of no release") .. (if page ~= "" then ", page " .. page else "" end) .. ", " .. (Json.string_of(ask["browser"]) or "") })

@@ -1,5 +1,5 @@
 --- What a command of the terminal says to the person and asks of them while it runs, where it is the tab's own work. The page does each
---- (static/desktop/talk.js): in the terminal, or in the window that the command was begun in.
+--- (static/desktop/commands.js): in the terminal, or in the window that the command was begun in.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -7,9 +7,11 @@ local Json = require("cosmic.json")
 
 local type Ask = {string: Json.Value}
 
---- How a line is asked for: one that is `hidden` as it is typed, or `words`, whose lines are one answer where several are pasted.
+--- How a line is asked for: one that is `hidden` as it is typed; one that is `by_hand`, which the shell of an agent does not answer, as it does no hidden
+--- one; or `words`, whose lines are one answer where several are pasted.
 local record Asking
   hidden?: boolean
+  by_hand?: boolean
   words?: boolean
 end
 
@@ -57,7 +59,7 @@ local class Conversation
   --- What the person types at `question`, with no blanks around it.
   function ask(self, question: string, how?: Asking): (string) | (nil, Failure)
     local with: Asking = how or {}
-    local got, why = self.page("ask", { question = question, hidden = with.hidden == true, words = with.words == true })
+    local got, why = self.page("ask", { question = question, hidden = with.hidden == true, by_hand = with.by_hand == true, words = with.words == true })
     if got == nil then return nil, why end
     return (Json.string_of(got["typed"]) or ""):match("^%s*(.-)%s*$") or ""
   end

@@ -442,9 +442,9 @@ local function test_who_may_begin_and_what_ends(tmp: string)
 end
 
 --- What `cosmic store` with `words` says to `person` at the end, or why it did not go; and what the page did for it.
-local function talked(on: Stored.Store, words: {string}, person: TalkFixture.Person): string, string
+local function talked(on: Stored.Store, words: {string}, person: TalkFixture.Person, written?: string): string, string
   local played = TalkFixture.play(person)
-  local got, why = StoreCommand.run(on, { words = words, talk = played.talk, stamp = "2026-01-02-0304" }, "", false)
+  local got, why = StoreCommand.run(on, { words = words, talk = played.talk, stamp = "2026-01-02-0304", written = written }, "", false)
   return got or why!.message, table.concat(played.did, "|")
 end
 
@@ -459,6 +459,9 @@ local function test_a_desktop_is_stored_and_opened_by_a_talk(tmp: string)
     said, did = talked(mac, { "on" }, {})
     assert(said == "stopped" and did:find("|ask hidden Invite code: $") ~= nil and not mac:on(), did)
     assert(talked(mac, { "on" }, { typed = { "" } }) == "Nothing was stored.\n")
+    -- The code of a link is asked for nowhere.
+    said, did = talked(mac, { "on" }, { refuses = { passkey = "refused" } }, INVITE)
+    assert(said == "refused" and did:find("Invite code", 1, true) == nil and not mac:on(), did)
     said, did = talked(mac, { "on" }, { typed = { INVITE }, refuses = { passkey = "refused" } })
     assert(said == "refused" and did:find('it locks this one too: a lost passkey means lost files.\n|passkey {"which":"own"}', 1, true) ~= nil and not mac:on(), did)
     assert(talked(mac, { "on" }, { typed = { INVITE }, secret = ONE }):find("^Stored") ~= nil)
@@ -495,7 +498,7 @@ local function test_a_desktop_is_stored_and_opened_by_a_talk(tmp: string)
     said, did = talked(phone, { "open", "--here" }, { typed = { "yes" }, secret = ONE, refuses = { seal = "no lock" } })
     assert(said == "no lock" and not phone:on())
     said, did = talked(phone, { "open", "--here" }, { typed = { "yes" }, secret = ONE, title = title })
-    assert(said == "" and did:find("|ask hidden Open it here? Type yes: |replace {}|seal {}|say Your desktop is here.\n|reload {}", 1, true) ~= nil, did)
+    assert(said == "" and did:find("|ask by hand Open it here? Type yes: |replace {}|seal {}|say Your desktop is here.\n|reload {}", 1, true) ~= nil, did)
     assert(phone:on() and phone:kept("store.title") == title)
     -- A desktop has the same id on each device.
     local id = assert(Carry.id(mac.keys))
@@ -541,7 +544,7 @@ local function test_the_owner_invites(tmp: string)
     -- One that nobody used goes at once, and one with a desktop once the person says so.
     assert(run({ "invite", "--drop", "kim-2" }) == "The invite of kim-2 is gone.\n" and it.invites["kim-2"] == nil)
     local said, did = talked(mac, { "invite", "sam", "--drop" }, {})
-    assert(said == "stopped" and did:find("^say sam: 1%.2 MB.*|ask hidden Delete it%? Type yes: $") ~= nil and it.invites["sam"] ~= nil, did)
+    assert(said == "stopped" and did:find("^say sam: 1%.2 MB.*|ask by hand Delete it%? Type yes: $") ~= nil and it.invites["sam"] ~= nil, did)
     assert(run({ "invite", "sam", "--drop" }, "no"):find("^Nothing") ~= nil and it.invites["sam"] ~= nil)
     assert(run({ "invite", "sam", "--drop" }, "yes"):find("is gone", 1, true) ~= nil and it.invites["sam"] == nil)
     refused("no such invite", { "invite", "sam", "--drop" })

@@ -2,8 +2,7 @@
 // other is cosmic itself, a program of its own.
 
 /** The verbs that the tab's own program does, and those of others that it does (cmd/cosmic/tabos). */
-const TAB = /^(desktops|download|erase|feedback|hosts|key|lock|status|store|unlock|update)$/;
-const OF = {tailscale: ['up', 'down', 'logout', 'serve'], wireguard: ['up', 'down', 'status']};
+const TAB = /^(desktops|download|erase|feedback|hosts|key|lock|status|store|unlock|update)$/, OF = /^(tailscale (up|down|logout|serve)|wireguard (up|down|status))$/;
 
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
@@ -24,7 +23,7 @@ export class Verbs {
     if (/^(key|lock|unlock|erase|wireguard|store|feedback)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
     // Here the page keeps the keys, as no program in the tab is to read one.
     const asked = verb === 'help' && rest.length === 1 ? [rest[0], '--help'] : verb === 'agent' && rest[0] === 'key' ? rest : words;
-    if (TAB.test(asked[0] ?? '') || (OF[verb]?.includes(rest[0]) && !(verb === 'wireguard' && (rest.includes('--help') || rest.includes('-h'))))) return this.talks(asked, io);
+    if (TAB.test(asked[0] ?? '') || (OF.test(`${verb} ${rest[0]}`) && !(verb === 'wireguard' && (rest.includes('--help') || rest.includes('-h'))))) return this.talks(asked, io);
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
     if (works && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
@@ -67,10 +66,10 @@ export class Verbs {
       terminal, say: ({text}) => say(text), link: ({url}) => terminal.link(url), hush: ({on}) => hush(on), holds: () => { this.stop = null; },
       state: () => ({locked: tab.locked(), offered: io.terminal && tab.unsealed()}),
       // Words are typed in sight, and several lines of them are one answer.
-      async ask({question, hidden, words}) {
-        if (!hidden) return {typed: await terminal.ask(question, false, words)};
+      async ask({question, hidden, by_hand, words}) {
+        if (!hidden && !by_hand) return {typed: await terminal.ask(question, false, words)};
         const was = hushed; hush(true);
-        try { return {typed: await terminal.ask(question, true)}; } finally { hush(was); }
+        try { return {typed: await terminal.ask(question, hidden)}; } finally { hush(was); }
       },
       login(url) { say('To add this tab to your tailnet, sign in and approve it:\n\n  '); terminal.link(url); say('\n\nWaiting for the approval. Ctrl-C gives up.\n'); },
     };

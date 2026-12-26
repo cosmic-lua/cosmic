@@ -28,16 +28,18 @@ export function commands({cosmic, tab, reach, leaves, answers, given}) {
     },
     async lock() { await until(this.signal, () => tab.lock(), tab.unask); },
     async seal() { await tab.sealed_by(this.given); },
-    unlock: () => tab.unlock(), 'leave open': () => tab.leave_open(),
+    unlock() { return until(this.signal, () => tab.unlock(), tab.unask); }, 'leave open': () => tab.leave_open(),
     async join(how) { await until(this.signal, () => tab.up({...how, login: url => this.login(url)}), () => tab.down().catch(() => {})); },
-    async down() { await tab.down(); }, logout: () => tab.logout(), async leave() { await leaves(); },
+    async down() { await tab.down(); }, logout: () => tab.logout(),
     reach({url}) { return reach(url, this.signal); },
     async let({text, why}) {
       const hand = tab.hand();
       try { return {yes: !!await hand.leave(text, why, undefined, {signal: this.signal})}; } finally { hand.end(); }
     },
     runs() { return {runs: tab.runs(this.terminal)}; }, update() { return tab.update(this.terminal); },
-    idle: () => tab.idle(), reload: () => tab.again(), erase: () => tab.erase(),
+    idle: () => tab.idle(), reload: () => tab.again(),
+    // It ends the program that does the command, so the command waits for this.
+    erase() { return this.last = tab.erase(); },
     // This desktop stands still until the command is over.
     replace() { this.holds?.(); return new Promise((done, fail) => { tab.still(() => { done(); return this.over; }).catch(fail); }); },
     async download() { return {saved: !!await tab.download()}; },
@@ -48,6 +50,8 @@ export function commands({cosmic, tab, reach, leaves, answers, given}) {
   /** What the program has the page do for the command `talk`. */
   function hears({ask, talk, what, with: args}) {
     answers(ask, async () => {
+      // The network is another one already, also where nobody waits for the command any more.
+      if (what === 'leave') { await leaves(); return {}; }
       const one = all.get(talk);
       if (!one) throw new Error('stopped');
       return await until(one.signal, () => one[what](args)) ?? {};
@@ -60,6 +64,9 @@ export function commands({cosmic, tab, reach, leaves, answers, given}) {
     all.set(talk, one);
     try {
       return (await until(signal, () => cosmic('command', {...more, ...given(), words, talk}), () => { if (words[0] === 'wireguard') cosmic('wireguard cancel').catch(() => {}); })).text;
+    } catch (error) {
+      if (!one.last) throw error;
+      await one.last; return '';
     } finally { all.delete(talk); ends(); }
   }
   return {hears, command};

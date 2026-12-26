@@ -42,7 +42,7 @@ function TalkFixture.play(person: Person): Played
     if what == "say" then
       did[#did + 1] = "say " .. text
     elseif what == "ask" then
-      did[#did + 1] = "ask " .. (if with["hidden"] == true then "hidden " elseif with["words"] == true then "words " else "" end) .. text
+      did[#did + 1] = "ask " .. (if with["hidden"] == true then "hidden " elseif with["by_hand"] == true then "by hand " elseif with["words"] == true then "words " else "" end) .. text
     elseif what ~= "state" and what ~= "time" and what ~= "runs" then
       local more = assert(Json.encode(with))
       did[#did + 1] = what .. " " .. more
