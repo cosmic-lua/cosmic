@@ -539,34 +539,21 @@ local function test_a_suite_stands_on_verdicts_in_a_push_or_a_pull_request()
     "a train with a base and a harness change")
 end
 
---- ci.yml holds the markers of the tree to the merge base with main in the job that runs the format check (the platform leg
---- that runs it, a train's among them): a step finds it (driver.tl ceilings-base) and another names it COSMIC_CEILINGS_BASE.
-local function test_the_format_check_holds_the_markers_to_the_merge_base_with_main()
-  local text = assert(Fs.read(".github/workflows/ci.yml"))
-  local workflow = CiWorkflow.parse(text)
-  for _, name in ipairs({ "platform" }) do
-    local job = assert(workflow.jobs[name], name)
-    local found = false
-    local named = false
-    for _, step in ipairs(job.steps or {}) do
+--- The job of ci.yml that runs the format check finds the merge base of its commit with main (driver.tl merge-base).
+local function test_the_format_check_finds_the_merge_base_with_main()
+  local workflow = CiWorkflow.parse(assert(Fs.read(".github/workflows/ci.yml")))
+  local found = false
+  for _, step in ipairs(assert(workflow.jobs["platform"]).steps or {}) do
+    if step.id == "merge-base" then
+      found = true
       local env = step.env or {}
-      if step.id == "ceilings-base" then
-        found = true
-        assert(step.run == "cosmic-ci ceilings-base", name .. ": " .. tostring(step.run))
-        assert(env["SHA"] == "${{ github.sha }}" and env["REF"] == "${{ github.ref }}",
-          name .. ": the step is not told the commit and the ref it is of")
-        assert(env["PR_BASE_REF"] == "${{ github.base_ref }}", name .. ": the step is not told the branch a pull request is for")
-      end
-      if step.run ~= nil and step.run:find("COSMIC_CEILINGS_BASE", 1, true) ~= nil then
-        named = true
-        assert(env["BASE"] == "${{ steps.ceilings-base.outputs.sha }}", name .. ": COSMIC_CEILINGS_BASE is named from " ..
-            tostring(env["BASE"]))
-      end
+      assert(step.run == "cosmic-ci merge-base", tostring(step.run))
+      assert(env["SHA"] == "${{ github.sha }}" and env["REF"] == "${{ github.ref }}",
+        "the step is not told the commit and the ref it is of")
+      assert(env["PR_BASE_REF"] == "${{ github.base_ref }}", "the step is not told the branch a pull request is for")
     end
-    assert(found and named, name .. " names no base for the markers")
-    local env = job.env or {}
-    assert(env["COSMIC_CEILINGS_BASE"] == nil, name .. " sets COSMIC_CEILINGS_BASE in its environment")
   end
+  assert(found, "no step finds the base")
 end
 
 --- The portable suite keeps its verdicts in the native suite's file,
