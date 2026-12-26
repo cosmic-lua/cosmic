@@ -48,7 +48,7 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 40,
       env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl", COSMIC_CI_EVENT: "pull_request"},
-      outputs: {digest: "${{ steps.programs.outputs.digest }}"},
+      outputs: {program: "${{ steps.programs.outputs.program }}"},
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
@@ -73,8 +73,8 @@
         {
           name: "make the page's program",
           id: "programs",
-          # reads: desktop/programs.sh desktop/digest.sh
-          run: "sh desktop/programs.sh && echo \"digest=$(sh desktop/digest.sh)\" >> \"$GITHUB_OUTPUT\"",
+          # reads: desktop/programs.sh desktop/site.tl
+          run: "sh desktop/programs.sh && bin/cosmic desktop/site.tl digest >> \"$GITHUB_OUTPUT\"",
         },
         {
           name: "fetch Playwright and wrangler",
@@ -115,7 +115,7 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 40,
       env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl", COSMIC_CI_EVENT: "pull_request"},
-      outputs: {digest: "${{ steps.made.outputs.digest }}"},
+      outputs: {whole: "${{ steps.made.outputs.whole }}"},
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
@@ -144,8 +144,8 @@
         {
           name: "name what is made",
           id: "made",
-          # reads: desktop/digest.sh
-          run: "echo \"digest=$(sh desktop/digest.sh all)\" >> \"$GITHUB_OUTPUT\"",
+          # reads: desktop/site.tl
+          run: "bin/cosmic desktop/site.tl digest >> \"$GITHUB_OUTPUT\"",
         },
         {
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
@@ -209,42 +209,56 @@
           id: "previews-download",
           "continue-on-error": true,
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
-          with: {name: "previews", path: "site/cards"},
+          with: {name: "previews", path: "desktop/cloudflare/out/cards"},
         },
         {
           name: "download the previews: wait before the second try",
           if: "steps.previews-download.outcome == 'failure'",
           shell: "sh",
-          run: "rm -rf \"site/cards\"; sleep 30",
+          run: "rm -rf \"desktop/cloudflare/out/cards\"; sleep 30",
         },
         {
           name: "download the previews: second try",
           if: "steps.previews-download.outcome == 'failure'",
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
-          with: {name: "previews", path: "site/cards"},
+          with: {name: "previews", path: "desktop/cloudflare/out/cards"},
+        },
+        {
+          name: "download the cosmic that lays it out",
+          id: "store-download",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "store", path: "${{ runner.temp }}/store"},
+        },
+        {
+          name: "download the cosmic that lays it out: wait before the second try",
+          if: "steps.store-download.outcome == 'failure'",
+          shell: "sh",
+          run: "rm -rf \"${{ runner.temp }}/store\"; sleep 30",
+        },
+        {
+          name: "download the cosmic that lays it out: second try",
+          if: "steps.store-download.outcome == 'failure'",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "store", path: "${{ runner.temp }}/store"},
         },
         {
           name: "hold what goes up to what was tested",
-          env: {TESTED: "${{ needs.desktop.outputs.digest }}", MADE: "${{ needs.site.outputs.digest }}"},
-          # reads: desktop/digest.sh
-          run: "made=$(sh desktop/digest.sh); echo \"tested $TESTED, made $made\"; [ \"$TESTED\" = \"$made\" ] && [ \"$MADE\" = \"$(sh desktop/digest.sh all)\" ] && [ -z \"$(find site/cards ! -type d ! \\( -type f -name '*.png' \\))\" ]",
+          env: {TESTED: "${{ needs.desktop.outputs.program }}", MADE: "${{ needs.site.outputs.whole }}"},
+          # reads: desktop/site.tl
+          run: "chmod +x \"$RUNNER_TEMP/store/cosmic\"; made=$(\"$RUNNER_TEMP/store/cosmic\" desktop/site.tl digest); echo \"tested $TESTED, whole $MADE; here: $made\"; [ \"$made\" = \"$(printf 'program=%s\\nwhole=%s' \"$TESTED\" \"$MADE\")\" ] && [ -z \"$(find desktop/cloudflare/out/cards ! -type d ! \\( -type f -name '*.png' \\))\" ]",
         },
         {
           name: "lay out the site",
-          # reads: desktop/publish.sh
-          run: "sh desktop/publish.sh site && echo \"$GITHUB_SHA\" > site/commit.txt",
+          # reads: desktop/site.tl
+          run: "\"$RUNNER_TEMP/store/cosmic\" desktop/site.tl lay desktop/cloudflare/out && echo \"$GITHUB_SHA\" > desktop/cloudflare/out/commit.txt",
         },
         # Without it, who has the page of that version open starts anew: no reason to hold a mend back.
         {
           name: "keep the version that is up now beside it",
           "continue-on-error": true,
-          # reads: desktop/before.mjs
-          run: "node desktop/before.mjs site https://use.cosmic.as/",
-        },
-        {
-          name: "add the rules for Cloudflare",
-          # reads: desktop/cloudflare/lay.sh
-          run: "sh desktop/cloudflare/lay.sh site",
+          # reads: desktop/site.tl
+          run: "\"$RUNNER_TEMP/store/cosmic\" desktop/site.tl keep desktop/cloudflare/out https://use.cosmic.as/",
         },
         {
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
