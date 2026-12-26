@@ -35,9 +35,11 @@ await p.evaluate(()=>{self.hand=tab.kernel.hand();hand.reach('example.com',443,t
 await t.type('cosmic key openrouter');await p.waitForFunction(()=>document.activeElement.type==='password');await p.keyboard.press('F6');await p.keyboard.press('Control+c');await t.idle();assert.equal((await since()).length,2);
 // It keeps nothing from being copied or replaced, and goes on after that.
 await p.evaluate(()=>tab.whole.idle());const saw=await p.evaluate(()=>tab.whole.still(async()=>[...tab.kernel.live].filter(one=>one.words[0]==='desktop.tl').length));assert.equal(saw,0);await until(runs,1);
+// After two starts that did not come up it is left out, and the log says so.
+await p.waitForTimeout(6500);await p.evaluate(()=>tab.whole.secret('trying','2'));await p.reload();await t.idle();await until(async()=>(await log('desktop.tl does not run: the last starts')).length,1);assert.equal(await runs(),0);await p.waitForTimeout(6500);await p.reload();await t.idle();await until(runs,1);const count=(await told()).length;
 // Without the file nothing runs, and the keys are free again.
-await p.evaluate(()=>tab.kernel.remove('desktop.tl'));await until(runs,0);await p.keyboard.press('F6');await p.waitForTimeout(200);assert.equal((await since()).length,2);
+await p.evaluate(()=>tab.kernel.remove('desktop.tl'));await until(runs,0);await p.keyboard.press('F6');await p.waitForTimeout(200);assert.equal((await told()).length,count);
 // From the shell they are held as long as the file is open.
-await t.run('echo alt+j > /dev/keys');await p.keyboard.press('Alt+j');await p.waitForTimeout(200);assert.equal((await since()).length,2);
+await t.run('echo alt+j > /dev/keys');await p.keyboard.press('Alt+j');await p.waitForTimeout(200);assert.equal((await told()).length,count);
 assert.match(await t.run('echo alt+nothing > /dev/keys'),/is no key/);assert.match(await t.run('cat /dev/keys'),/only written/);
 await t.ctx.close();console.log('ok');})().catch(e=>{console.log('FAIL',e);process.exit(1);});
