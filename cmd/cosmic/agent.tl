@@ -431,7 +431,7 @@ local record Run
   --- Where the session runs unheld: the session, once it is there.
   mut judged?: Agent.Session
   --- Writes a message of the session to the file of `--transcript`.
-  mut transcript?: function(message: Json.Value, at?: integer)
+  mut transcript?: function(message: Json.Value, at?: integer, model?: string)
 end
 
 --- The variable that names the descriptor by which a held session writes its transcript, and that descriptor in it.
@@ -481,7 +481,8 @@ end
 
 --- Begins the transcript of `s` in `file`, with what was said before, and tells the run to go on with it. The file was left as it
 --- was until here, where the session is sure to start and to be this run's alone.
-local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File, times: {integer: integer})
+--- `path` ending in `.jsonl` asks for the records, and any other for Markdown.
+local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File, path: string, times: {integer: Sessions.Came})
   -- A held session that is started again finds the file with all that was said.
   local there = r.again_id ~= nil and r.io.env("COSMIC_AGENT_HELD") == "1"
   local lost = false
@@ -494,13 +495,22 @@ local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File
     local emptied, why = sys.ftruncate(file.fd, 0)
     if not emptied then loses(why) end
   end
-  local write = Show.transcript(function(text: string)
+  local function put(text: string)
     if lost or there then return end
     local ok, why = file:write(text)
     if not ok then loses(tostring(why)) end
-  end, { most_lines = 40, zone = zone_of(r) })
+  end
+  local zone, read = zone_of(r), Show.records()
+  local show = if path:find("%.jsonl$") ~= nil then function(one: Show.Record) put(Show.line(one, zone) .. "\n") end else
+    Show.transcript(put, { most_lines = 40, zone = zone }) end
+  local function write(message: Json.Value, came?: integer, model?: string)
+    for _, one in ipairs(read(message, came, model)) do
+      show(one)
+    end
+  end
   for i, message in ipairs(s.messages) do
-    write(message, times[i])
+    local came = times[i]
+    write(message, came and came.at, came and came.model)
   end
   there = false
   r.transcript = write
@@ -1430,7 +1440,7 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
       if file ~= false then
         -- With no times the transcript has no dividers for what was said before.
         local times, _ = Sessions.times(db, opened.session.id or 0)
-        transcribes(r, name, opened.session, file, times or {})
+        transcribes(r, name, opened.session, file, got.values["--transcript"] or "", times or {})
       end
       code = go(opened.session)
       if file ~= false then local _, _ = file:close() end
@@ -1472,7 +1482,7 @@ local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), 
   local was_on, was_steering, was_stopping = s.on, s.steering, s.stopping
   local write = r.transcript
   s.on = if write == nil then on else function(event: Agent.Event)
-    if event.kind == "message" then write(event.message, Clock.now_ns()) end
+    if event.kind == "message" then write(event.message, Clock.now_ns(), s.model) end
     on(event)
   end end
   s.steering = function(): {string}

@@ -213,7 +213,9 @@
 ---   its long programs and outputs
 ---   cut (`cosmic agent show --full` has them whole). The file
 ---   holds what the tools read, so you alone can read it. A rule and
----   the time stand at a new day and after an hour's pause.
+---   the time stand at a new day and after an hour's pause. A file named
+---   `.jsonl` gets the records instead, one a line and nothing cut
+---   ([`cosmic.agent.show`]'s `Record`), for a program that shows them.
 --- - A run that ends mid-turn loses nothing: `cosmic agent resume` takes
 ---   the turn up again (`cosmic docs cosmic.agent`).
 --- - A program runs the loop itself with [`cosmic.agent`].
@@ -258,7 +260,7 @@ local run_text: Flags.Option = { value = "file",
 
 local transcript: Flags.Option = { value = "file",
   about = "keep the whole session in this file as Markdown, each part added as it is done, what the agent did in <details>, " ..
-    "cut where it is long; a file that is there is replaced" }
+    "cut where it is long, or, where its name ends in .jsonl, as a JSON object a line; a file that is there is replaced" }
 
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}

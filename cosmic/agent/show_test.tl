@@ -225,10 +225,39 @@ local function test_session_holds_no_control_or_forged_heading()
   assert(db:close())
 end
 
+--- [`Show.transcript`] over what [`Show.records`] makes of each message.
+local function transcript(out: function(text: string), options?: Show.SessionOptions): function(message: Json.Value, at?: integer)
+  local read, write = Show.records(), Show.transcript(out, options)
+  return function(message: Json.Value, at?: integer)
+    for _, one in ipairs(read(message, at)) do
+      write(one)
+    end
+  end
+end
+
+--- A record as a line: who, when, the model that asked for a call, and all of a long output.
+local function test_records_as_lines()
+  local read = Show.records()
+  local lines: mut {string} = {}
+  local long = ("x\n"):rep(100) .. "y"
+  local function add(message: Json.Value, model?: string)
+    for _, one in ipairs(read(message, 0, model)) do
+      table.insert(lines, Show.line(one))
+    end
+  end
+  add({ role = "user", content = "hi\n" })
+  add({ role = "assistant", content = { { type = "text", text = "> a" },
+    { type = "tool_use", id = "a", name = "run", input = { code = "print(1)", title = "Count" } } } }, "m")
+  add({ role = "user", content = { { type = "tool_result", tool_use_id = "a", content = long, is_error = true } } })
+  local at = '"at":"1970-01-01T00:00:00+00:00"'
+  assert(table.concat(lines, "\n") == "{" .. at .. ',"kind":"user","text":"hi"}\n{' .. at .. ',"kind":"agent","model":"m","text":"> a"}\n{' .. at ..
+      ',"code":"print(1)","failed":true,"kind":"call","model":"m","text":"' .. long:gsub("\n", "\\n") .. '","title":"Count","tool":"run"}', table.concat(lines, "\n"))
+end
+
 --- A transcript has the user's words as a quote, the agent's plain, and each call with its result folded, written as it comes.
 local function test_transcript_folds_what_the_agent_did()
   local wrote: mut {string} = {}
-  local write = Show.transcript(function(text: string) table.insert(wrote, text) end)
+  local write = transcript(function(text: string) table.insert(wrote, text) end)
   write({ role = "user", content = "count\n\n```\nall" })
   assert(table.concat(wrote) == "> count\n>\n> ```\n> all\n", table.concat(wrote))
   write({ role = "assistant", content = { { type = "text", text = "I look.\n ```sh\nls\n```\n```\nopen" },
@@ -248,7 +277,7 @@ end
 --- A divider stands at the start, at a new day of the zone and after an hour, and not where nothing is written.
 local function test_transcript_divides_the_days_and_the_pauses()
   local wrote = ""
-  local write = Show.transcript(function(part: string) wrote = wrote .. part end, { zone = assert(Time.zone("America/Los_Angeles")) })
+  local write = transcript(function(part: string) wrote = wrote .. part end, { zone = assert(Time.zone("America/Los_Angeles")) })
   local function at(text: string): integer return assert(Time.parse_rfc3339(text)) end
   write({ role = "user", content = "old" })
   write({ role = "user", content = "a" }, at("2026-12-25T23:58:00.5-08:00"))
@@ -259,7 +288,7 @@ local function test_transcript_divides_the_days_and_the_pauses()
   assert(wrote == "> old\n\n---\n\n*2026-12-25T23:58:00-08:00*\n\n> a\n\nb\n\n---\n\n*2026-12-26T00:00:01-08:00*\n\n> c\n\n" ..
       "---\n\n*2026-12-26T01:00:01-08:00*\n\n> d\n", wrote)
   wrote = ""
-  Show.transcript(function(part: string) wrote = wrote .. part end)({ role = "user", content = "a" }, 0)
+  transcript(function(part: string) wrote = wrote .. part end)({ role = "user", content = "a" }, 0)
   assert(wrote == "*1970-01-01T00:00:00+00:00*\n\n> a\n", wrote)
 end
 
@@ -281,13 +310,13 @@ local function test_transcript_keeps_the_agents_quotes_apart()
       ["**a** b\n> c"] = "**a** b\n> > c",
   }) do
     local wrote = ""
-    local write = Show.transcript(function(part: string) wrote = wrote .. part end)
+    local write = transcript(function(part: string) wrote = wrote .. part end)
     write({ role = "assistant", content = { { type = "text", text = "x\n\n" .. text } } })
     assert(wrote == "x\n\n" .. want .. "\n", wrote)
   end
   -- The user's first line may be code; and the budget's notes, which the harness adds, are not the user's words.
   local wrote = ""
-  local write = Show.transcript(function(part: string) wrote = wrote .. part end)
+  local write = transcript(function(part: string) wrote = wrote .. part end)
   write({ role = "user", content = { { type = "text", text = "\n    a\n    b\n" }, { type = "text", text = "This turn's budget: 5 requests. The turn ends when the first of these is spent, so plan to finish within it." } } })
   assert(wrote == ">     a\n>     b\n", wrote)
 end

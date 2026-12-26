@@ -416,6 +416,9 @@ local function test_sessions_are_kept_and_go_on()
   assert(Fs.symlink("other", talk))
   r = cli({ "ask", "--transcript", talk, "z" }, KEYED, { text_reply("c") })
   assert(r.code == 5 and r.err:find("it is a link", 1, true) ~= nil and Fs.read(home .. "/other") == "kept", r.err)
+  local records = home .. "/talk.jsonl"
+  r = cli({ "chat", "--transcript", records }, KEYED, { text_reply("a") }, { "x" })
+  assert(r.code == 0 and assert(Fs.read(records)):find('^{"at":"[^"]+","kind":"user","text":"x"}\n{"at":"[^"]+","kind":"agent","model":"[^"]+","text":"a"}\n$') ~= nil, r.err)
   r = cli({ "ask", "--transcript", home .. "/no/talk.md", "x" }, KEYED, {})
   assert(r.code == 5 and r.err:find("ask: --transcript: ", 1, true) ~= nil, r.err)
   -- The refusal of --new says what a run does without it.

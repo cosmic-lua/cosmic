@@ -126,6 +126,14 @@ local record Sessions
     is_error?: boolean
   end
 
+  --- When a message came ([`Sessions.times`]).
+  record Came
+    --- As [`Clock.now_ns`] gives it.
+    at: integer
+    --- The model that wrote it, where it is a reply.
+    model?: string
+  end
+
   --- What the request that made a message cost.
   record Usage
     --- The message its reply made.
@@ -524,23 +532,22 @@ function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil
   return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }
 end
 
---- About when the messages of session `id` came, by their place, as [`Clock.now_ns`] gives it: a reply and the message that it answers
---- have the time of the request. A summary and the message before it have the
---- time of its own. The others have none, such as those that a fork copied.
-function Sessions.times(db: Sqlite.Handle, id: integer): ({integer: integer}) | (nil, Failure)
-  local out: mut {integer: integer} = {}
-  local made, why = db:map("SELECT seq, started FROM requests WHERE session = ?1 AND seq IS NOT NULL ORDER BY summary, seq, id",
-    { { integer = id } }, function(r: Sqlite.Row): {integer}
-      return { r:integer(1), r:integer(2) }
+--- About when the messages of session `id` came, by their place, and the model that wrote a reply. A reply and the message that it
+--- answers have the time of the request. A summary and the message before it have the time of its own. The others have none, such as
+--- those that a fork copied.
+function Sessions.times(db: Sqlite.Handle, id: integer): ({integer: Sessions.Came}) | (nil, Failure)
+  local out: mut {integer: Sessions.Came} = {}
+  local made, why = db:map([[SELECT seq, started, coalesce(served, model) FROM requests WHERE session = ?1 AND seq IS NOT NULL
+    ORDER BY summary, seq, id]], { { integer = id } }, function(r: Sqlite.Row): {seq: integer, at: integer, model: string}
+      return { seq = r:integer(1), at = r:integer(2) * Clock.ms(1), model = r:text(3) }
     end)
   if made == nil then return nil, why end
   for _, one in ipairs(made) do
-    local seq, started = one[1], one[2]
-    if seq ~= nil and started ~= nil then
-      -- A request that was made again leaves the first one's time. One for a summary is last: where it failed, the next message has its seq.
-      for i = math.max(1, seq - 1), seq do
-        if out[i] == nil then out[i] = started * Clock.ms(1) end
-      end
+    -- A request that was made again leaves the first one's time. One for a summary is last: where it failed, the next message has its seq.
+    local before, reply = out[one.seq - 1], out[one.seq]
+    if before == nil and one.seq > 1 then out[one.seq - 1] = { at = one.at } end
+    if reply == nil or reply.model == nil then
+      out[one.seq] = { at = if reply ~= nil then reply.at else one.at end, model = one.model }
     end
   end
   return out

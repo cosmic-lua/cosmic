@@ -213,7 +213,14 @@ local function test_when_the_messages_came()
     assert(Sessions.request(db, id, { seq = if one[1] ~= 0 then one[1] else nil end, started = one[2] or 0, ms = 5, model = "m", effort = "low",
       max_tokens = 1, betas = "", system = "s", status = 200, headers = "{}", shape = "{}" }))
   end
-  local times = assert(Sessions.times(db, id))
+  local function times_of(): {integer: integer}
+    local out: mut {integer: integer} = {}
+    for seq, came in pairs(assert(Sessions.times(db, id))) do
+      out[seq] = came.at
+    end
+    return out
+  end
+  local times = times_of()
   assert(times[1] == 1000000000 and times[2] == times[1] and times[3] == 2000000000 and times[4] == times[3] and times[5] == nil and times[6] == nil and
       times[7] == 4000000000)
   -- The prompt 3, its summary 4 and the reply 5; then a summary 8 that failed, before the message 8 and the reply 9.
@@ -222,8 +229,10 @@ local function test_when_the_messages_came()
     assert(Sessions.request(db, id, { seq = seq, started = started, ms = 5, model = "m", effort = "low", max_tokens = 1, betas = "",
       system = "s", status = 200, headers = "{}", shape = "{}" }))
   end
-  times = assert(Sessions.times(db, id))
+  times = times_of()
   assert(times[3] == 2000000000 and times[4] == 3500000000 and times[8] == 9000000000 and times[9] == times[8])
+  local all = assert(Sessions.times(db, id))
+  assert(all[9]!.model == "m" and all[8]!.model == "m" and all[3]!.model == nil)
 end
 
 --- A session is found by a mark in its first prompt, and not by one that comes later.

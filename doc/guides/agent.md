@@ -706,6 +706,9 @@ these, so its counts differ:
   are plain text (a quote of its own is two levels deep), and what it did is folded in `<details>`. A rule and the time stand at each new day
   and after an hour's pause. With `--continue` the file begins with what was said
   before. A file that is there is replaced.
+  `--transcript talk.jsonl` writes a JSON object a line instead, with nothing cut:
+  `kind` (`user`, `agent`, `thought`, `call` or `other`), `text`, `at`, `model`, and a call's
+  `title`, `tool`, `code` or `input`, and `failed`.
 - A tool output too long to give the model is cut, and a note atop it
   names the output's id. In a `run` program, `Host.output(id)` reads
   it back as the database keeps it, and `Host.history(query)` runs one

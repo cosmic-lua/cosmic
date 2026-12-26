@@ -39,6 +39,32 @@ local record Show
     --- The zone of the times in a transcript; nil for UTC.
     zone?: Time.Zone
   end
+
+  --- What a record of a session is: the user's words, the agent's, what it thought, a call of a tool with its result, or the note that
+  --- something else was sent, such as an image.
+  enum RecordKind "user" "agent" "thought" "call" "other" end
+
+  --- One thing that happened in a session ([`Show.records`]).
+  record Record
+    --- What it is.
+    kind: Show.RecordKind
+    --- The words, whole. A call's are what it returned, and another's the API's name for it.
+    text: string
+    --- When its message came, as [`Clock.now_ns`] gives it, where that is known.
+    at?: integer
+    --- The model, where the agent made it and the model is known.
+    model?: string
+    --- A call's tool.
+    tool?: string
+    --- What a call does, in a line.
+    title?: string
+    --- A call's program.
+    code?: string
+    --- A call's input as JSON, where it is no program.
+    input?: string
+    --- Whether a call failed.
+    failed?: boolean
+  end
 end
 
 --- `text` cut to one line of at most 80 bytes.
@@ -445,43 +471,16 @@ local function quoted(text: string): string
   return "> " .. text:gsub("\n", "\n> "):gsub("> \n", ">\n")
 end
 
---- What writes each message of a session, as the API takes it, to `out` as Markdown, for a transcript that grows: the user's words are
---- a block quote, the agent's are plain, with its own quotes two levels deep or more, and each call with its result is a `<details>` whose summary is the call's title. A call is
---- written once its result is there. Its input and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text, and
---- [`Show.session`] tells what each request cost too.
+--- What takes each message of a session, as the API takes it, with when it came and who answers, where they are known, and gives
+--- what happened, in order. A call is given once its result is there. For a program that shows a session in its own way:
+--- `cosmic agent --transcript talk.jsonl` writes each as a line of JSON ([`Show.line`]).
 ---
---- What it returns takes a message and, where it is known, when it came, as [`Clock.now_ns`] gives it. A divider, a rule and the time in
---- `zone` as RFC 3339 writes it, stands before the first message, the first of a new day, and one that comes an hour or more after the one before.
----
----     local write = Show.transcript(function(text: string) io.write(text) end)
----     write({ role = "user", content = "hi" }) -- writes > hi
-function Show.transcript(out: function(text: string), options?: Show.SessionOptions): function(message: Json.Value, at?: integer)
-  local most = options and options.most_lines
-  local zone = (options and options.zone) or Time.UTC
-  local begun = false
-  local calls: mut {string: Sessions.Part} = {}
-  -- When the message came that is written, and the one before it.
-  local came: integer? = nil
-  local last: integer? = nil
-  local function put(text: string)
-    local time, before = came, last
-    if time ~= nil then
-      if before == nil or time - before >= Clock.hours(1) or Time.format_date(before, zone) ~= Time.format_date(time, zone) then
-        -- A rule at the very start would open front matter.
-        out((if begun then "\n---\n\n" else "" end) .. "*" .. Time.format_rfc3339(time - time % Clock.seconds(1), zone) .. "*\n")
-        begun = true
-      end
-      last = time
-    end
-    out((if begun then "\n" else "" end) .. text .. "\n")
-    begun = true
-  end
-  local function fold(summary: string, parts: {string})
-    local line = safe(summary):gsub("%s+", " "):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
-    put("<details>\n<summary>" .. line .. "</summary>\n\n" .. table.concat(parts, "\n\n") .. "\n\n</details>")
-  end
-  return function(message: Json.Value, at?: integer)
-    came = at
+---     local read = Show.records()
+---     print(read({ role = "user", content = "hi" })[1]!.text) -- hi
+function Show.records(): function(message: Json.Value, at?: integer, model?: string): {Show.Record}
+  local calls: mut {string: {part: Sessions.Part, model?: string}} = {}
+  return function(message: Json.Value, at?: integer, model?: string): {Show.Record}
+    local out: mut {Show.Record} = {}
     for _, m in ipairs(Sessions.messages({ message })) do
       for _, p in ipairs(m.parts) do
         -- The first line keeps its indent, which may be that of code.
@@ -489,27 +488,95 @@ function Show.transcript(out: function(text: string), options?: Show.SessionOpti
         if p.kind == "text" then
           -- A note on the budget has the user's role and is not the user's.
           if words ~= "" and not (m.role == "user" and Agent.is_budget_note(p.text)) then
-            put(if m.role == "user" then quoted(words) else said(words) end)
+            table.insert(out, if m.role == "user" then { kind = "user", text = words, at = at } else
+              { kind = "agent", text = words, at = at, model = model } end)
           end
         elseif p.kind == "thinking" then
-          if words ~= "" then fold("Thought", { quoted(words) }) end
+          if words ~= "" then
+            table.insert(out, { kind = "thought", text = words, at = at, model = model })
+          end
         elseif p.kind == "tool_use" then
-          calls[p.call or ""] = p
+          calls[p.call or ""] = { part = p, model = model }
         elseif p.kind == "tool_result" then
-          local call = calls[p.call or ""]
-          local input = Json.object_of((Json.decode((call and call.input) or "{}"))) or {}
+          local asked = calls[p.call or ""]
+          local call = asked and asked.part
+          local given = (call and call.input) or "{}"
+          local input = Json.object_of((Json.decode(given))) or {}
           local name = (call and call.name) or "?"
           local code = input["code"]
-          local parts: mut {string} = {}
-          table.insert(parts, if code is string then fence(code, "teal", most) else fence((call and call.input) or "{}", "json", most) end)
-          if p.text ~= "" then
-            table.insert(parts, fence(p.text, if p.is_error == true then "error" else "output" end, most))
-          end
-          fold(Show.title(input) or (if name == "run" then "Ran a program" else name .. " " .. Show.input(input) end), parts)
+          table.insert(out, { kind = "call", text = safe(p.text), at = at, model = asked and asked.model, tool = name,
+            title = safe(Show.title(input) or (if name == "run" then "Ran a program" else name .. " " .. Show.input(input) end)),
+            code = if code is string then safe(code) else nil end, input = if code is string then nil else given end,
+            failed = p.is_error == true })
         else
-          put((if m.role == "user" then "> (" else "(" end) .. safe(p.kind) .. ")")
+          table.insert(out, { kind = "other", text = safe(p.kind), at = at })
         end
       end
+    end
+    return out
+  end
+end
+
+--- `one` as a line of JSON, with no line break. Its time is as RFC 3339 writes it in `zone`, UTC with none.
+function Show.line(one: Show.Record, zone?: Time.Zone): string
+  local out: mut {string: Json.Value} = { kind = one.kind, text = one.text }
+  local at, failed = one.at, one.failed
+  if at ~= nil then out["at"] = Time.format_rfc3339(at, zone or Time.UTC) end
+  if failed ~= nil then out["failed"] = failed end
+  for name, value in pairs({ model = one.model, tool = one.tool, title = one.title, code = one.code, input = one.input }) do
+    out[name] = value
+  end
+  return assert(Json.encode(out))
+end
+
+--- What writes each record of a session to `out` as Markdown, for a transcript that grows: the user's words are a block quote, the
+--- agent's are plain, with its own quotes two levels deep or more, and each call is a `<details>` whose summary is its title. Its input
+--- and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text, and [`Show.session`] tells what each request cost too.
+---
+--- A divider, a rule and the time in `zone` as RFC 3339 writes it, stands before the first record that has a time, the first of a new
+--- day, and one that comes an hour or more after the one before.
+---
+---     local write = Show.transcript(function(text: string) io.write(text) end)
+---     write({ kind = "user", text = "hi" }) -- writes > hi
+function Show.transcript(out: function(text: string), options?: Show.SessionOptions): function(one: Show.Record)
+  local most = options and options.most_lines
+  local zone = (options and options.zone) or Time.UTC
+  local begun = false
+  local last: integer? = nil
+  local function put(text: string)
+    out((if begun then "\n" else "" end) .. text .. "\n")
+    begun = true
+  end
+  local function fold(summary: string, parts: {string})
+    local line = summary:gsub("%s+", " "):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+    put("<details>\n<summary>" .. line .. "</summary>\n\n" .. table.concat(parts, "\n\n") .. "\n\n</details>")
+  end
+  return function(one: Show.Record)
+    local time, before = one.at, last
+    if time ~= nil then
+      if before == nil or time - before >= Clock.hours(1) or Time.format_date(before, zone) ~= Time.format_date(time, zone) then
+        -- A rule at the very start would open front matter.
+        if begun then put("---") end
+        put("*" .. Time.format_rfc3339(time - time % Clock.seconds(1), zone) .. "*")
+      end
+      last = time
+    end
+    if one.kind == "user" then
+      put(quoted(one.text))
+    elseif one.kind == "agent" then
+      put(said(one.text))
+    elseif one.kind == "thought" then
+      fold("Thought", { quoted(one.text) })
+    elseif one.kind == "call" then
+      local code = one.code
+      local parts: mut {string} = {}
+      table.insert(parts, if code ~= nil then fence(code, "teal", most) else fence(one.input or "{}", "json", most) end)
+      if one.text ~= "" then
+        table.insert(parts, fence(one.text, if one.failed == true then "error" else "output" end, most))
+      end
+      fold(one.title or "", parts)
+    else
+      put("> (" .. one.text .. ")")
     end
   end
 end
