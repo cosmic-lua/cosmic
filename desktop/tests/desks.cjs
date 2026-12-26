@@ -33,7 +33,7 @@ await r.locator('.live .entry').last().fill('cosmic erase');await r.keyboard.pre
 await r.evaluate(()=>{location.hash='zzzz';});await gate(r,'Desktop zzzz');await gate(r,'It is not in this browser');await r.click('#gate .other');await gate(r,'Which one');await r.close();
 await p.close();await q.evaluate(a=>{location.hash=a;},a);await q.waitForFunction(a=>self.gate?.hidden&&location.hash==='#'+a,a);await up(q);assert.equal(await read(q,'which.txt'),'the first');
 // A page from before several desktops holds all of them: this one stays away.
-await q.close();const old=await ctx.newPage();await old.goto(AT+'files.json');await old.evaluate(()=>new Promise(done=>navigator.locks.request('tab-os',()=>{done();return new Promise(()=>{});})));const late=await page('#'+a);await gate(late,'is open in another tab');
+await q.close();const old=await ctx.newPage();await old.goto(AT+'icon-192.png');await old.evaluate(()=>new Promise(done=>navigator.locks.request('tab-os',()=>{done();return new Promise(()=>{});})));const late=await page('#'+a);await gate(late,'is open in another tab');
 await ctx.close();
 // Two tabs at a first visit make one desktop.
 fs.rmSync(dir,{recursive:true,force:true});const two=await require('playwright').chromium.launchPersistentContext(dir);const both=[await two.newPage(),await two.newPage()];await Promise.all(both.map(p=>p.goto(AT)));await Promise.all(both.map(p=>p.waitForFunction(()=>document.querySelector('.term')||!gate.hidden,null,{timeout:30000})));assert.equal((await Promise.all(both.map(p=>p.evaluate(()=>gate.hidden)))).filter(Boolean).length,1);await two.close();
