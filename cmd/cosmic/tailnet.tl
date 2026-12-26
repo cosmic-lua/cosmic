@@ -37,6 +37,7 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
+local Router = require("cosmic.net.router")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Rand = require("cosmic.rand")
 local TerminalText = require("internal.build.terminal_text")
@@ -354,7 +355,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   local pac = function(): string
     return if out then Proxy.pac_all(plan.shown) else Proxy.pac(plan.shown, node:suffix()) end
   end
-  local dial = Proxy.dial(node, { exit = out })
+  local dial = Router.new({ Router.tailnet{ node = node, exit = out } }):dialer()
   local stats: NetProxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   -- A peer's name is its owner's to choose, and `curl` may show it to a terminal.
   local function shown(page: string): string

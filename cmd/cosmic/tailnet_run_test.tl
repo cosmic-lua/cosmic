@@ -9,7 +9,8 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local NetProxy = require("cosmic.net.proxy")
-local Proxy = require("cosmic.tailnet.proxy")
+local Router = require("cosmic.net.router")
+local type Tailscale = require("cosmic.tailscale")
 local bare = require("internal.build.bare")
 local sys = require("cosmic.sys")
 local tailnet = require("cmd.cosmic.tailnet")
@@ -34,7 +35,7 @@ local function far_side(conn: Net.Conn)
 end
 
 --- A stand-in for the node.
-local record Stand is Proxy.Node
+local record Stand is Router.Node
 end
 
 --- A stand-in for a node a command starts.
@@ -58,6 +59,9 @@ local function with_node(tmp: string, body: function(state: string, dialed: {str
         return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = WAIT })
       end,
       suffix = function(_: Stand): string return "example.ts.net" end,
+      whois = function(_: Stand, _: string, _at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+        return false
+      end,
     }
     local listener = assert(shared.listen(root .. "/state"))
     local serving = Poll.spawn(function()
@@ -66,7 +70,7 @@ local function with_node(tmp: string, body: function(state: string, dialed: {str
         if conn == nil then return end
         local _ = Poll.spawn(function()
           local held <close> = conn
-          NetProxy.serve(held, { dial = Proxy.dial(near) })
+          NetProxy.serve(held, { dial = Router.new({ Router.tailnet{ node = near } }):dialer() })
         end)
       end
     end)
@@ -163,6 +167,9 @@ local function maker(farm: Farm, far: integer): shared.Make
       end,
       close = function(_: Joined) farm.closed = farm.closed + 1 end,
       suffix = function(_: Joined): string return "example.ts.net" end,
+      whois = function(_: Joined, _: string, _at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+        return false
+      end,
     }
     return node
   end
@@ -202,7 +209,7 @@ local function test_two_commands_share_a_node(tmp: string)
     assert(second.borrowed and not first.borrowed and farm.made == 1)
     assert(greeting(first) == "hello\n" and greeting(second) == "hello\n")
     local outside, why = second:reach("example.com", 80, WAIT)
-    assert(outside == nil and tostring(why):find("reaches the tailnet alone", 1, true) ~= nil, tostring(why))
+    assert(outside == nil and tostring(why):find("nothing else is reached here", 1, true) ~= nil, tostring(why))
     local tunnel <close> = assert(second:reach("hub.example.ts.net", 22, WAIT))
     tunnel:set_timeout(WAIT)
     assert(tunnel:read(6) == "hello\n")
@@ -238,7 +245,7 @@ local function test_a_shared_exit_node_is_remembered(tmp: string)
           if conn == nil then return end
           local _ = Poll.spawn(function()
             local held <close> = conn
-            NetProxy.serve(held, { dial = Proxy.dial(near, { exit = exit }) })
+            NetProxy.serve(held, { dial = Router.new({ Router.tailnet{ node = near, exit = exit } }):dialer() })
           end)
         end
       end)
@@ -371,7 +378,7 @@ local function test_the_socket_of_a_proxy_asks_for_no_password(tmp: string)
   local state = tmp .. "/state"
   Net.with_loopback(far_side, function(far: integer)
     local node = maker(farm, far)({ hostname = "laptop" }, function(_: string) end)
-    local opts: NetProxy.Options = { dial = Proxy.dial(node), password = "sesame" }
+    local opts: NetProxy.Options = { dial = Router.new({ Router.tailnet{ node = node } }):dialer(), password = "sesame" }
     local port = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local doors = assert(tailnet.doors({ listen = port.address, shown = "", hostname = "laptop", state = state,
       ephemeral = false }, port, function(_: string) end))
