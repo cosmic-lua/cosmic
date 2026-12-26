@@ -220,7 +220,7 @@ export class Kernel {
       else if ((kind === 'window' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
-        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on); else this.desktop(agent ?? program.hand, to, on);
+        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else this.desktop(agent ?? program.hand, to, on);
       }
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');

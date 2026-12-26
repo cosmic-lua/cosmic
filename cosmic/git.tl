@@ -2079,57 +2079,81 @@ end
 local FILE_MODE <const> = 0x1b6
 local DIR_MODE <const> = 0x1ff
 
---- Takes `path`'s lock as git does: creates `path.lock`, which no
---- other writer may then create, and writes `data` to it. The lock is
---- committed with [`commit_lock`] or dropped with [`drop_lock`].
-local function take_lock(path: string, data: string): (string) | (nil, Failure)
-  local lock = path .. ".lock"
-  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
+--- A lock on a file as git takes one: `<path>.lock`, which no other writer may then create, and which becomes the file
+--- once it is committed. Held in a `<close>` local, it is dropped however the block ends.
+local class Lock
+  --- The file it locks.
+  path: string
+  --- The lock's own file, there while `held`.
+  file: string
+  mut held: boolean
+
+  --- Writes `data` in place of what the lock holds.
+  function write(self, data: string): (true) | (nil, Failure)
+    return Fs.write(self.file, data, FILE_MODE)
+  end
+
+  --- Puts what the lock holds in the place of the file it locks, on storage: a loss of power leaves the old file or the
+  --- new, never an empty one, which for a ref or the index is a repository that does not open. The new one is there to
+  --- stay unless `may_go`. Where that alone fails, the new file is in place all the same.
+  function commit(self, may_go?: boolean): (true) | (nil, Failure)
+    local opened, trouble = Fs.open_read(self.file)
+    if opened == nil then
+      self:drop()
+      return nil, trouble
+    end
+    local synced, strouble = opened:sync()
+    local _, _ = opened:close()
+    if not synced then
+      self:drop()
+      return nil, Failure.within(strouble, self.file)
+    end
+    local moved, mtrouble = Fs.rename(self.file, self.path)
+    if not moved then
+      self:drop()
+      return nil, mtrouble
+    end
+    self.held = false
+    if may_go == true then return true end
+    return Fs.sync_dir(Fs.dirname(self.path))
+  end
+
+  --- Leaves the file it locks as it is.
+  function drop(self)
+    if not self.held then return end
+    self.held = false
+    local _, _ = Fs.remove(self.file)
+  end
+
+  function __close(self)
+    self:drop()
+  end
+end
+
+--- Takes the lock on `path`, holding `data`.
+local function take_lock(path: string, data: string): (Lock) | (nil, Failure)
+  local file = path .. ".lock"
+  local fd, _, errno = sys.open(file, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
   if fd == nil then
     if errno == sys.EEXIST then
-      return refuse("another git process holds the lock; remove it if none runs", lock)
+      return refuse("another git process holds the lock; remove it if none runs", file)
     end
-    return nil, Failure.system(errno, lock)
+    return nil, Failure.system(errno, file)
   end
-  local file = Fs.from_fd(fd)
-  local ok, trouble = file:write(data)
-  local closed, ctrouble = file:close()
+  local lock: Lock = { path = path, file = file, held = true }
+  local out = Fs.from_fd(fd)
+  local ok, trouble = out:write(data)
+  local closed, ctrouble = out:close()
   if ok and closed then return lock end
-  local _, _ = Fs.remove(lock)
+  lock:drop()
   return nil, if not ok then trouble else ctrouble! end
 end
 
---- Puts what `lock` holds in the place of the file it locks, on storage: a loss of power leaves the old file or the
---- new, never an empty one, which for a ref or the index is a repository that does not open. The new one is there to
---- stay unless `may_go`. Where that alone fails, the new file is in place all the same.
-local function commit_lock(lock: string, may_go?: boolean): (true) | (nil, Failure)
-  local path = lock:sub(1, -6)
-  local function moved(): (true) | (nil, Failure)
-    local file, trouble = Fs.open_read(lock)
-    if file == nil then return nil, trouble end
-    local synced, strouble = file:sync()
-    local _, _ = file:close()
-    if not synced then return nil, Failure.within(strouble, lock) end
-    return Fs.rename(lock, path)
-  end
-  local ok, trouble = moved()
-  if not ok then
-    local _, _ = Fs.remove(lock)
-    return nil, trouble
-  end
-  if may_go == true then return true end
-  return Fs.sync_dir(Fs.dirname(path))
-end
-
-local function drop_lock(lock: string)
-  local _, _ = Fs.remove(lock)
-end
-
 --- Writes the index of `entries` to its held lock `lock`; see [`index_bytes`].
-local function write_index(lock: string, entries: {Entry}, smudged: {string:boolean}, version: integer,
+local function write_index(lock: Lock, entries: {Entry}, smudged: {string:boolean}, version: integer,
                            extensions: string): (true) | (nil, Failure)
-  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
-  if fd == nil then return nil, Failure.system(errno, lock) end
+  local fd, _, errno = sys.open(lock.file, sys.O_WRONLY | sys.O_TRUNC)
+  if fd == nil then return nil, Failure.system(errno, lock.file) end
   local file = Fs.from_fd(fd)
   local ok, trouble = file:write(index_bytes(entries, smudged, version, extensions))
   local closed, ctrouble = file:close()
@@ -2148,6 +2172,15 @@ end
 --- that name, one [`valid_ref`] takes, which holds no control character.
 local function upstream(name: string): string
   return "[branch " .. config_quoted(name)! .. "]\n\tremote = origin\n\tmerge = " .. config_quoted("refs/heads/" .. name)! .. "\n"
+end
+
+--- The full name of the branch `name`, refused where it cannot be one.
+local function branch_ref(name: string): (string) | (nil, Failure)
+  local ref = "refs/heads/" .. name
+  if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
+    return refuse("not a branch name: " .. name)
+  end
+  return ref
 end
 
 --- Removes the directory `path` and those in it, which hold no file: one that does is refused.
@@ -2174,33 +2207,25 @@ local function change_config(path: string, change: function(text: string): strin
   local link, _ = sys.lstat(path)
   if real == nil and link ~= nil then return refuse("a link to a file that is not there", path) end
   local file = real or path
-  local lock, ltrouble = take_lock(file, "")
-  if lock == nil then return nil, ltrouble end
+  local taken, ltrouble = take_lock(file, "")
+  if taken == nil then return nil, ltrouble end
+  local lock <close> = taken
   local text, trouble = Fs.read(file)
   if text == nil then
-    if trouble.errno ~= sys.ENOENT then
-      drop_lock(lock)
-      return nil, trouble
-    end
+    if trouble.errno ~= sys.ENOENT then return nil, trouble end
     text = ""
   end
   if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
   local old, _ = sys.stat(file)
   local mode = if old ~= nil then old.mode & 0x1FF else nil end
-  local wrote, wtrouble = Fs.write(lock, change(text), mode or FILE_MODE)
-  if not wrote then
-    drop_lock(lock)
-    return nil, wtrouble
-  end
-  local new, _ = sys.lstat(lock)
+  local wrote, wtrouble = Fs.write(lock.file, change(text), mode or FILE_MODE)
+  if not wrote then return nil, wtrouble end
+  local new, _ = sys.lstat(lock.file)
   if mode ~= nil and new ~= nil and (new.mode & 0x1FF) ~= mode then
-    local set, _, errno = sys.chmod(lock, mode)
-    if not set then
-      drop_lock(lock)
-      return nil, Failure.system(errno, lock)
-    end
+    local set, _, errno = sys.chmod(lock.file, mode)
+    if not set then return nil, Failure.system(errno, lock.file) end
   end
-  return commit_lock(lock)
+  return lock:commit()
 end
 
 ------------------------------------------------------------------
@@ -4452,13 +4477,11 @@ local class Repository is Git.Repo
   --- holds the lock, the index is no longer `index`, or a write fails, nothing is written and status goes on.
   function refresh_index(self, index: Index, fresh: {Entry})
     local path = self:index_path()
-    local lock, _ = take_lock(path, "")
-    if lock == nil then return end
+    local taken, _ = take_lock(path, "")
+    if taken == nil then return end
+    local lock <close> = taken
     local current, _ = read_index(path, self.gitdir)
-    if current == nil or current.bytes ~= index.bytes then
-      drop_lock(lock)
-      return
-    end
+    if current == nil or current.bytes ~= index.bytes then return end
     local by_path: mut {string:Entry} = {}
     for _, e in ipairs(fresh) do
       by_path[e.path] = e
@@ -4475,9 +4498,7 @@ local class Repository is Git.Repo
     local kept = extension("TREE", index.cache_tree) .. extension("REUC", index.resolve_undo) ..
       extension("UNTR", index.untracked_cache)
     if (write_index(lock, entries, smudged, index.version, kept)) then
-      local _, _ = commit_lock(lock, true)
-    else
-      drop_lock(lock)
+      local _, _ = lock:commit(true)
     end
   end
 
@@ -4735,22 +4756,16 @@ local class Repository is Git.Repo
   function add(self, paths: {string}, opts?: Git.AddOptions): (true) | (nil, Failure)
     local limit = if opts ~= nil then opts.timeout_ns else nil end
     local deadline = Clock.deadline(limit)
-    local lock, ltrouble = take_lock(self:index_path(), "")
-    if lock == nil then return nil, ltrouble end
-    -- Dropped where the work raises too, as it does with no memory left: a lock left there refuses each later `add`.
-    local held: string? = lock
-    local _ <close> = Defer.new(function()
-      local left = held
-      if left ~= nil then drop_lock(left) end
-    end)
+    local taken, ltrouble = take_lock(self:index_path(), "")
+    if taken == nil then return nil, ltrouble end
+    local lock <close> = taken
     local ok, trouble = self:add_held(lock, paths, nil, deadline)
     if not ok then return nil, trouble end
     -- The last file's own work can pass the limit.
     if deadline ~= nil and Clock.monotonic_ns() >= deadline then
       return nil, Failure.timeout("git: timed out", nil)
     end
-    held = nil
-    return commit_lock(lock)
+    return lock:commit()
   end
 
   --- What `add` does with the index's lock held: the new index is
@@ -4758,7 +4773,7 @@ local class Repository is Git.Repo
   --- for a checkout, holds the new entry of each of `paths` whose file it
   --- wrote and nothing touched since: none is read again. It ends with
   --- nothing written once `deadline` passes.
-  function add_held(self, lock: string, paths: {string}, written?: {string:Entry},
+  function add_held(self, lock: Lock, paths: {string}, written?: {string:Entry},
                     deadline?: integer): (true) | (nil, Failure)
     local index_file = self:index_path()
     local index, itrouble = read_index(index_file, self.gitdir)
@@ -4973,7 +4988,7 @@ local class Repository is Git.Repo
   --- Takes `ref`'s lock, holding `new`, once it is at `old` (nil: not
   --- there): the first half of [`update_ref`], for a caller that must
   --- know the ref will move before it changes anything else.
-  function lock_ref(self, ref: string, old: string?, new: string): (string) | (nil, Failure)
+  function lock_ref(self, ref: string, old: string?, new: string): (Lock) | (nil, Failure)
     if not valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
     local made, mtrouble = Fs.mkdirs(Fs.dirname(path), DIR_MODE)
@@ -4982,11 +4997,11 @@ local class Repository is Git.Repo
     if lock == nil then return nil, ltrouble end
     local current, ctrouble = self:ref_value(ref)
     if current == nil then
-      drop_lock(lock)
+      lock:drop()
       return nil, ctrouble
     end
     if (if current == false then nil else current end) ~= old then
-      drop_lock(lock)
+      lock:drop()
       return refuse(ref .. " moved while committing; nothing was changed")
     end
     return lock
@@ -4994,8 +5009,9 @@ local class Repository is Git.Repo
 
   --- Logs the move [`lock_ref`] locked and commits it: the lock is gone
   --- either way.
-  function finish_ref(self, lock: string, ref: string, old: string?, new: string, reason: string,
+  function finish_ref(self, taken: Lock, ref: string, old: string?, new: string, reason: string,
                       who: Git.Person, head_log?: boolean): (true) | (nil, Failure)
+    local lock <close> = taken
     -- The reflog is written under the lock, before the ref moves, as git
     -- does: a failure leaves the ref where it was.
     local line = (old or ZERO_OID) .. " " .. new .. " " .. format_person(who) .. "\t" ..
@@ -5008,59 +5024,65 @@ local class Repository is Git.Repo
       local present, _ = sys.lstat(log_path)
       if log_all or present ~= nil then
         local dir_ok, dtrouble = Fs.mkdirs(Fs.dirname(log_path), DIR_MODE)
-        if not dir_ok then
-          drop_lock(lock)
-          return nil, dtrouble
-        end
+        if not dir_ok then return nil, dtrouble end
         local logged, atrouble = Fs.append(log_path, line, FILE_MODE)
-        if not logged then
-          drop_lock(lock)
-          return nil, atrouble
-        end
+        if not logged then return nil, atrouble end
       end
     end
-    return commit_lock(lock)
+    return lock:commit()
   end
 
   function branch(self, name: string, given?: Git.Person): (true) | (nil, Failure)
-    local ref = "refs/heads/" .. name
-    if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
-      return refuse("not a branch name: " .. name)
-    end
-    local from, ftrouble = self:head_ref()
-    if from == nil then return nil, ftrouble end
+    local ref, ntrouble = branch_ref(name)
+    if ref == nil then return nil, ntrouble end
     local oid, otrouble = self:head()
     if oid == nil then return nil, otrouble end
     if oid == false then return refuse("HEAD has no commit yet to make a branch at") end
     local present, ptrouble = self:ref_value(ref)
     if present == nil then return nil, ptrouble end
     if present ~= false then return refuse("the branch " .. name .. " exists") end
-    local room, rtrouble = self:room_for(ref)
-    if not room then return nil, rtrouble end
-    local who = self:actor(given)
-    local head_path = self:ref_path("HEAD")
-    local lock, ltrouble = take_lock(head_path, "ref: " .. ref .. "\n")
-    if lock == nil then return nil, ltrouble end
-    -- The branch is made last but for HEAD, so a failure leaves no
-    -- branch, at most a line of HEAD's reflog.
-    local was = if from ~= false then from:gsub("^refs/heads/", "") else oid end
+    return self:enter_branch(ref, oid, oid, "HEAD", self:actor(given), function(): (true) | (nil, Failure)
+      return true
+    end)
+  end
+
+  --- Moves HEAD, at the commit `head`, to the branch `ref`, at `target`, once `change` has made the files its own; the
+  --- branch is made there first where `made_from` names what it is made from. Both locks are held from before `change`,
+  --- so that a branch that cannot be made leaves the files. The branch is made before HEAD's reflog gets its line and
+  --- HEAD moves, as git does it: a failure there leaves the branch made and HEAD where it was.
+  function enter_branch(self, ref: string, head: string, target: string, made_from: string?, who: Git.Person,
+                        change: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
+    local from, ftrouble = self:head_ref()
+    if from == nil then return nil, ftrouble end
+    if made_from ~= nil then
+      local room, rtrouble = self:room_for(ref)
+      if not room then return nil, rtrouble end
+    end
+    local taken, ltrouble = take_lock(self:ref_path("HEAD"), "ref: " .. ref .. "\n")
+    if taken == nil then return nil, ltrouble end
+    local head_lock <close> = taken
+    local made: Lock? = nil
+    if made_from ~= nil then
+      local lock, rtrouble = self:lock_ref(ref, nil, target)
+      if lock == nil then return nil, rtrouble end
+      made = lock
+    end
+    local _ <close> = Defer.new(function()
+      if made ~= nil then made:drop() end
+    end)
+    local changed, ctrouble = change()
+    if not changed then return nil, ctrouble end
+    if made ~= nil and made_from ~= nil then
+      local set, strouble = self:finish_ref(made, ref, nil, target, "branch: Created from " .. made_from, who, false)
+      if not set then return nil, strouble end
+    end
+    local was = if from ~= false then from:gsub("^refs/heads/", "") else head end
     local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs", DIR_MODE)
-    if not logs then
-      drop_lock(lock)
-      return nil, log_trouble
-    end
-    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", oid .. " " .. oid .. " " .. format_person(who) ..
-        "\tcheckout: moving from " .. was .. " to " .. name .. "\n", FILE_MODE)
-    if not logged then
-      drop_lock(lock)
-      return nil, atrouble
-    end
-    local made, mtrouble = self:update_ref(ref, nil, oid, "branch: Created from HEAD", who, false)
-    if not made then
-      drop_lock(lock)
-      return nil, mtrouble
-    end
-    return commit_lock(lock)
+    if not logs then return nil, log_trouble end
+    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", head .. " " .. target .. " " .. format_person(who) ..
+        "\tcheckout: moving from " .. was .. " to " .. ref:gsub("^refs/heads/", "") .. "\n", FILE_MODE)
+    if not logged then return nil, atrouble end
+    return head_lock:commit()
   end
 
   --- Refused where a worktree other than this one is on the branch `ref`:
@@ -5118,10 +5140,8 @@ local class Repository is Git.Repo
   end
 
   function switch(self, name: string, given?: Git.Person): (true) | (nil, Failure)
-    local ref = "refs/heads/" .. name
-    if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
-      return refuse("not a branch name: " .. name)
-    end
+    local ref, ntrouble = branch_ref(name)
+    if ref == nil then return nil, ntrouble end
     local from, ftrouble = self:head_ref()
     if from == nil then return nil, ftrouble end
     if from == ref then return true end
@@ -5132,71 +5152,26 @@ local class Repository is Git.Repo
     local head, htrouble = self:head()
     if head == nil then return nil, htrouble end
     if head == false then return refuse("HEAD has no commit yet to switch from") end
-    local who = self:actor(given)
     local target, ttrouble = self:resolve_ref(ref)
     if target == nil then return nil, ttrouble end
-    local made = false
+    local made_from: string? = nil
     if target == false then
       local tracked, trtrouble = self:resolve_ref("refs/remotes/origin/" .. name)
       if tracked == nil then return nil, trtrouble end
       if tracked == false then
         return refuse("no branch " .. name .. ", here or fetched from origin")
       end
-      local room, rtrouble = self:room_for(ref)
-      if not room then return nil, rtrouble end
       target = tracked
-      made = true
+      made_from = "origin/" .. name
     end
     local old, otrouble = self:files(head)
     if old == nil then return nil, otrouble end
-    local new, ntrouble = self:files(target)
-    if new == nil then return nil, ntrouble end
-    local index_lock, itrouble = take_lock(self:index_path(), "")
-    if index_lock == nil then return nil, itrouble end
-    local index_held = true
-    local _ <close> = Defer.new(function()
-      if index_held then drop_lock(index_lock) end
-    end)
-    local head_lock, ltrouble = take_lock(self:ref_path("HEAD"), "ref: " .. ref .. "\n")
-    if head_lock == nil then return nil, ltrouble end
-    local head_held = true
-    local _ <close> = Defer.new(function()
-      if head_held then drop_lock(head_lock) end
-    end)
-    -- Held before a file changes: a branch that cannot be made leaves them all.
-    local made_lock: string? = nil
-    if made then
-      local lock, rtrouble = self:lock_ref(ref, nil, target)
-      if lock == nil then return nil, rtrouble end
-      made_lock = lock
-    end
-    local _ <close> = Defer.new(function()
-      local lock = made_lock
-      if lock ~= nil then drop_lock(lock) end
-    end)
-    local wrote, wtrouble = self:checkout_tree(old, new, "switch", index_lock)
-    if wrote == nil then return nil, wtrouble end
-    if wrote then
-      index_held = false
-      local committed, ctrouble = commit_lock(index_lock)
-      if not committed then return nil, ctrouble end
-    end
-    if made_lock ~= nil then
-      local lock = made_lock
-      made_lock = nil
-      local set, strouble = self:finish_ref(lock, ref, nil, target, "branch: Created from origin/" .. name, who, false)
-      if not set then return nil, strouble end
-    end
-    local was = if from ~= false then from:gsub("^refs/heads/", "") else head end
-    local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs", DIR_MODE)
-    if not logs then return nil, log_trouble end
-    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", head .. " " .. target .. " " ..
-        format_person(who) .. "\tcheckout: moving from " .. was .. " to " .. name .. "\n", FILE_MODE)
-    if not logged then return nil, atrouble end
-    head_held = false
-    local there, there_trouble = commit_lock(head_lock)
-    if not there then return nil, there_trouble end
-    if not made or config_first(self.config, "branch." .. name .. ".merge") ~= nil then
+    local new, fitrouble = self:files(target)
+    if new == nil then return nil, fitrouble end
+    local entered, entrouble = self:enter_branch(ref, head, target, made_from, self:actor(given),
+      function(): (true) | (nil, Failure) return self:change_files(old, new, "switch") end)
+    if not entered then return nil, entrouble end
+    if made_from == nil or config_first(self.config, "branch." .. name .. ".merge") ~= nil then
       return true
     end
     local up, uptrouble = change_config(self.commondir .. "/config", function(text: string): string
@@ -5212,12 +5187,10 @@ local class Repository is Git.Repo
   --- `git add` changes the index between the tree written and HEAD
   --- moved.
   function commit(self, opts: Git.CommitOptions): (string) | (nil, Failure)
-    local lock, ltrouble = take_lock(self:index_path(), "")
-    if lock == nil then return nil, ltrouble end
-    local _ <close> = Defer.new(function() drop_lock(lock) end)
-    local oid, trouble = self:commit_held(opts)
-    if oid == nil then return nil, trouble end
-    return oid
+    local taken, ltrouble = take_lock(self:index_path(), "")
+    if taken == nil then return nil, ltrouble end
+    local _ <close> = taken
+    return self:commit_held(opts)
   end
 
   --- Refused in the middle of what git ends with a commit of its own: of
@@ -5271,12 +5244,8 @@ local class Repository is Git.Repo
     end
     local message = opts.message
     if message:find("%z") ~= nil then return refuse("a commit message may not hold a NUL") end
-    if message:sub(-1) ~= "\n" then message = message .. "\n" end
-    local lines: mut {string} = { "tree " .. tree }
-    if parent_oid ~= nil then lines[#lines + 1] = "parent " .. parent_oid end
-    lines[#lines + 1] = "author " .. format_person(author)
-    lines[#lines + 1] = "committer " .. format_person(committer)
-    local oid, wtrouble = self:write_object("commit", table.concat(lines, "\n") .. "\n\n" .. message)
+    local oid, wtrouble = self:commit_object(tree, if parent_oid ~= nil then { parent_oid } else {} end, author, committer,
+      message)
     if oid == nil then return nil, wtrouble end
     local reason = (if parent_oid == nil then "commit (initial): " else "commit: " end) .. message
     local ok, utrouble = self:update_ref(target, parent_oid, oid, reason, committer)
@@ -5945,20 +5914,15 @@ local class Repository is Git.Repo
   --- reflog, under its lock and packed-refs' lock, as `git update-ref -d`
   --- does.
   function delete_ref(self, ref: string, old: string): (true) | (nil, Failure)
-    local lock, ltrouble = self:lock_ref(ref, old, old)
-    if lock == nil then return nil, ltrouble end
+    local taken, ltrouble = self:lock_ref(ref, old, old)
+    if taken == nil then return nil, ltrouble end
+    local lock <close> = taken
     local packed_path = self.commondir .. "/packed-refs"
-    local plock, pltrouble = take_lock(packed_path, "")
-    if plock == nil then
-      drop_lock(lock)
-      return nil, pltrouble
-    end
+    local ptaken, pltrouble = take_lock(packed_path, "")
+    if ptaken == nil then return nil, pltrouble end
+    local plock <close> = ptaken
     local packed, ptrouble = self:packed_text()
-    if packed == nil then
-      drop_lock(plock)
-      drop_lock(lock)
-      return nil, ptrouble
-    end
+    if packed == nil then return nil, ptrouble end
     local kept: mut {string} = {}
     local dropped = false
     local skip_peel = false
@@ -5972,28 +5936,17 @@ local class Repository is Git.Repo
       end
     end
     if dropped then
-      local wrote, wtrouble = Fs.write(plock, table.concat(kept), FILE_MODE)
-      if not wrote then
-        drop_lock(plock)
-        drop_lock(lock)
-        return nil, wtrouble
-      end
-      local ok, ctrouble = commit_lock(plock)
-      if not ok then
-        drop_lock(lock)
-        return nil, ctrouble
-      end
-    else
-      drop_lock(plock)
+      local wrote, wtrouble = plock:write(table.concat(kept))
+      if not wrote then return nil, wtrouble end
+      local ok, ctrouble = plock:commit()
+      if not ok then return nil, ctrouble end
     end
+    plock:drop()
     local removed, rtrouble = Fs.remove(self:ref_path(ref))
     if removed then removed, rtrouble = Fs.sync_dir(Fs.dirname(self:ref_path(ref))) end
-    if not removed and rtrouble.errno ~= sys.ENOENT then
-      drop_lock(lock)
-      return nil, rtrouble
-    end
+    if not removed and rtrouble.errno ~= sys.ENOENT then return nil, rtrouble end
     local _, _ = Fs.remove(self.commondir .. "/logs/" .. ref)
-    drop_lock(lock)
+    lock:drop()
     -- Directories the ref and its log leave empty go too, up to refs/
     -- and logs/refs/, so a ref of that name can be made later.
     for _, top in ipairs({ self.commondir .. "/", self.commondir .. "/logs/" }) do
@@ -6010,15 +5963,15 @@ local class Repository is Git.Repo
   --- Adds the cuts `added` to the store's `shallow` file and takes out
   --- `removed`, as git keeps the commits a shallow history is cut at:
   --- read under its lock, which then holds what the file is to be, "" for
-  --- no file. [`commit_shallow`] puts it in place; [`drop_lock`] leaves the
+  --- no file. [`commit_shallow`] puts it in place; [`Lock.drop`] leaves the
   --- file as it was. Refused where a cut of `kept` is no longer there.
-  function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (string) | (nil, Failure)
+  function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (Lock) | (nil, Failure)
     local path = self.commondir .. "/shallow"
     local lock, ltrouble = take_lock(path, "")
     if lock == nil then return nil, ltrouble end
     local text, rtrouble = Fs.read(path)
     if text == nil and rtrouble.errno ~= sys.ENOENT then
-      drop_lock(lock)
+      lock:drop()
       return nil, rtrouble
     end
     local set: mut {string:boolean} = {}
@@ -6027,7 +5980,7 @@ local class Repository is Git.Repo
     end
     local gone = lost_cut(set, kept)
     if gone ~= nil then
-      drop_lock(lock)
+      lock:drop()
       return nil, gone
     end
     for _, oid in ipairs(added) do
@@ -6042,26 +5995,23 @@ local class Repository is Git.Repo
     end
     table.sort(cuts)
     if #cuts == 0 then return lock end
-    local wrote, wtrouble = Fs.write(lock, table.concat(cuts, "\n") .. "\n", FILE_MODE)
+    local wrote, wtrouble = lock:write(table.concat(cuts, "\n") .. "\n")
     if not wrote then
-      drop_lock(lock)
+      lock:drop()
       return nil, wtrouble
     end
     return lock
   end
 
-  --- Makes what [`stage_shallow`] left in `lock` the store's `shallow`
+  --- Makes what [`stage_shallow`] left in `taken` the store's `shallow`
   --- file, and drops the lock.
-  function commit_shallow(self, lock: string): (true) | (nil, Failure)
+  function commit_shallow(self, taken: Lock): (true) | (nil, Failure)
+    local lock <close> = taken
     self.shallow_cache = nil
-    local st, _, errno = sys.lstat(lock)
-    if st == nil then
-      drop_lock(lock)
-      return nil, Failure.system(errno, lock)
-    end
-    if st.size > 0 then return commit_lock(lock) end
-    local gone, gtrouble = Fs.remove(self.commondir .. "/shallow")
-    drop_lock(lock)
+    local st, _, errno = sys.lstat(lock.file)
+    if st == nil then return nil, Failure.system(errno, lock.file) end
+    if st.size > 0 then return lock:commit() end
+    local gone, gtrouble = Fs.remove(lock.path)
     if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
     return true
   end
@@ -6418,11 +6368,11 @@ local class Repository is Git.Repo
     -- refusal of the second, leaves a commit that is uncut and lacks its
     -- parents, as in git: [`reaches_whole`] keeps a ref from moving to it.
     if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
-    local staged_cuts: string? = nil
+    local staged_cuts: Lock? = nil
     local _ <close> = Defer.new(function()
       self.shallow_cache = nil
       local lock = staged_cuts
-      if lock ~= nil then drop_lock(lock) end
+      if lock ~= nil then lock:drop() end
     end)
     local added: mut {string} = {}
     local removed: mut {string} = {}
@@ -6529,7 +6479,6 @@ local class Repository is Git.Repo
       return nil, itrouble
     end
     local lock = staged_cuts
-    staged_cuts = nil
     if lock ~= nil then
       local cut, ctrouble = self:commit_shallow(lock)
       if not cut then return nil, ctrouble end
@@ -6618,10 +6567,7 @@ local class Repository is Git.Repo
     local brought, btrouble = self:bring(asking, opts)
     if brought == nil then return nil, btrouble end
     local arrived = brought.arrived
-    local who, _ = self:identity("committer")
-    if who == nil then
-      who = { name = "cosmic", email = "cosmic@localhost", time = Clock.now_ns() // NS, tz = "+0000" }
-    end
+    local who = self:actor()
     local pruned: mut {string} = {}
     if remote ~= nil then
       -- A branch is at a commit; one the remote puts elsewhere moves no ref.
@@ -6661,7 +6607,7 @@ local class Repository is Git.Repo
           local old: string? = if current is string and is_oid(current) then current else nil end
           if old ~= found[ref] then
             local moved, mtrouble = self:update_ref(tracking, old, found[ref]!,
-              "fetch: " .. (if old == nil then "storing head" else "forced-update" end), who!, false)
+              "fetch: " .. (if old == nil then "storing head" else "forced-update" end), who, false)
             if not moved then return nil, mtrouble end
           end
         end
@@ -6702,7 +6648,7 @@ local class Repository is Git.Repo
     for _, name in ipairs(new_tags) do
       local oid = ad.refs[name]!
       if follow or proven[oid] == true then
-        local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who!, false)
+        local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who, false)
         if not moved then return nil, mtrouble end
         set_tags[name] = oid
       end
@@ -6803,7 +6749,7 @@ local class Repository is Git.Repo
   --- renamed into place, can leave the worktree partly written; the staged
   --- names it holds are taken out where they can be.
   function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
-                         index_lock: string, fresh?: boolean): (boolean) | (nil, Failure)
+                         index_lock: Lock, fresh?: boolean): (boolean) | (nil, Failure)
     -- A worktree just made holds nothing to keep: its HEAD names the
     -- commit it is about to hold, which status would read as deleted.
     local st: Git.Status = { staged = {}, unstaged = {}, unmerged = {}, untracked = {}, filtered = {} }
@@ -7305,57 +7251,52 @@ local class Repository is Git.Repo
     return true
   end
 
+  --- Has [`checkout_tree`] make the worktree and the index `new`'s, with the index's lock held from before `ready`,
+  --- which is called first, to the end.
+  function change_files(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string, fresh?: boolean,
+                        ready?: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
+    local taken, ltrouble = take_lock(self:index_path(), "")
+    if taken == nil then return nil, ltrouble end
+    local lock <close> = taken
+    if ready ~= nil then
+      local ok, trouble = ready()
+      if not ok then return nil, trouble end
+    end
+    local wrote, trouble = self:checkout_tree(old, new, verb, lock, fresh)
+    if wrote == nil then return nil, trouble end
+    -- A lock nothing was written to holds no index.
+    if wrote then return lock:commit() end
+    return true
+  end
+
   --- Moves the worktree and the index from the files `old` to `new`, as
   --- [`checkout_tree`] does, and `ref` from `head` (nil: none yet) to
   --- `target`, holding the index's lock and the ref's from before the
   --- first change to the last, as git does: a `git add` meanwhile is
   --- refused, not lost, and a ref another program holds or moved is
   --- refused before the worktree changes. The index is committed first,
-  --- then the ref.
+  --- then the ref, as git commits them: a ref that then fails to move
+  --- leaves the worktree and the index agreeing.
   function move_head(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                      ref: string, head: string?, target: string, reason: string, who: Git.Person): (true) | (nil, Failure)
-    local index_lock, itrouble = take_lock(self:index_path(), "")
-    if index_lock == nil then return nil, itrouble end
-    local ref_lock, rtrouble = self:lock_ref(ref, head, target)
-    if ref_lock == nil then
-      drop_lock(index_lock)
-      return nil, rtrouble
-    end
-    -- Where HEAD was, as git keeps it for `git reset ORIG_HEAD`: written
-    -- first, as git writes it, so a failure to keep it changes nothing.
-    if head ~= nil then
-      local orig_lock, otrouble = take_lock(self.gitdir .. "/ORIG_HEAD", head .. "\n")
-      if orig_lock == nil then
-        drop_lock(ref_lock)
-        drop_lock(index_lock)
-        return nil, otrouble
-      end
-      local kept, ktrouble = commit_lock(orig_lock)
-      if not kept then
-        drop_lock(ref_lock)
-        drop_lock(index_lock)
-        return nil, ktrouble
-      end
-    end
-    local wrote, atrouble = self:checkout_tree(old, new, verb, index_lock)
-    if wrote == nil then
-      drop_lock(ref_lock)
-      drop_lock(index_lock)
-      return nil, atrouble
-    end
-    -- The index goes before the ref, as git commits them: a ref that
-    -- then fails to move leaves the worktree and the index agreeing.
-    -- An index lock nothing was written to holds no index.
-    if wrote then
-      local committed, ctrouble = commit_lock(index_lock)
-      if not committed then
-        drop_lock(ref_lock)
-        return nil, ctrouble
-      end
-    else
-      drop_lock(index_lock)
-    end
-    return self:finish_ref(ref_lock, ref, head, target, reason, who)
+    local ref_lock: Lock? = nil
+    local _ <close> = Defer.new(function()
+      local lock = ref_lock
+      if lock ~= nil then lock:drop() end
+    end)
+    local changed, ctrouble = self:change_files(old, new, verb, false, function(): (true) | (nil, Failure)
+      local lock, rtrouble = self:lock_ref(ref, head, target)
+      if lock == nil then return nil, rtrouble end
+      ref_lock = lock
+      if head == nil then return true end
+      -- Where HEAD was, as git keeps it for `git reset ORIG_HEAD`: written
+      -- first, as git writes it, so a failure to keep it changes nothing.
+      local orig, otrouble = take_lock(self.gitdir .. "/ORIG_HEAD", head .. "\n")
+      if orig == nil then return nil, otrouble end
+      return orig:commit()
+    end)
+    if not changed then return nil, ctrouble end
+    return self:finish_ref(ref_lock!, ref, head, target, reason, who)
   end
 
   --- Who a merge or rebase writes as: `given`, else the committer the
@@ -7949,19 +7890,8 @@ local class Repository is Git.Repo
     end
     local wt, otrouble = Late.open(top, { plain = true })
     if wt == nil then return undo(nil, otrouble) end
-    local lock, ktrouble = take_lock(wt:index_path(), "")
-    if lock == nil then return undo(nil, ktrouble!) end
-    local wrote, writrouble = wt:checkout_tree({}, files, "worktree add", lock, true)
-    if wrote == nil then
-      drop_lock(lock)
-      return undo(nil, writrouble)
-    end
-    if wrote then
-      local committed, cmtrouble = commit_lock(lock)
-      if not committed then return undo(nil, cmtrouble) end
-    else
-      drop_lock(lock)
-    end
+    local wrote, writrouble = wt:change_files({}, files, "worktree add", true)
+    if not wrote then return undo(nil, writrouble) end
     local unlocked, utrouble = Fs.remove(admin .. "/locked")
     if not unlocked then return undo(nil, utrouble) end
     return wt

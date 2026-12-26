@@ -685,8 +685,8 @@ input to the build, never to the runtime. one database holds:
   ([`internal/build/link_index.tl`]). a row holds what the link names (a
   symbol, a file, or a heading of one) and where it is. A parse keeps
   each link as written. it is resolved as the database is written,
-  when every module is known. what the files it names said signs the
-  database. `cosmic uses` lists links beside the uses, marked `link`,
+  when every module is known, from the files the build found, never from
+  the disk. `cosmic uses` lists links beside the uses, marked `link`,
   and lists them for a file's path too. `cosmic docs` counts them on a
   page.
 - **examples**: one row per worked example. an example is a

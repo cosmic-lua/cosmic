@@ -663,22 +663,6 @@ local function test_a_run_whose_projection_is_gone_builds_again(tmp: string)
   assert(builds_of(root) == built + 1, "a run whose projection was gone did not build the tree")
 end
 
---- A link of a file the stage does not hold, resolved by the disk, is read again on every run: a directory it names
---- made since the last good run builds the tree again.
-local function test_a_link_answered_by_the_disk_builds_again_when_the_disk_moves(tmp: string)
-  local root = tree_of(tmp, "linked", { ["lib.tl"] = LIB_ONE, ["main.tl"] = 'local lib = require("lib")\nprint(lib.word)\n',
-    ["README.md"] = "# linked\n\nSee [the data](data/).\n" })
-  local first = run_in(root, "main.tl")
-  assert(first.code == 0 and first.stdout == "one\n", tostring(first.stdout) .. tostring(first.stderr))
-  local built = builds_of(root)
-  local same = run_in(root, "main.tl")
-  assert(same.code == 0 and builds_of(root) == built, "a run of an unchanged tree built it: " .. tostring(same.stderr))
-  assert(Fs.mkdirs(root .. "/data"))
-  local moved = run_in(root, "main.tl")
-  assert(moved.code == 0 and moved.stdout == "one\n", tostring(moved.stdout) .. tostring(moved.stderr))
-  assert(builds_of(root) == built + 1, "a run after the disk moved under a link did not build the tree")
-end
-
 --- A record type written in braces is one type in every file of a tree: a module's function that takes and returns
 --- `{x: number, y: number}` meets the braces its caller writes, in any order of the fields, and a literal of no written
 --- type fits it by its fields.
