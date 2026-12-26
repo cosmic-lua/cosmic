@@ -367,14 +367,14 @@ export class Kernel {
   ends(conn) { this.conns.delete(conn); this.cosmic('send', {conn}).catch(() => {}); }
   /** A connection by the tab's node, to a machine of the tailnet, or through the WireGuard tunnel or the exit node, which speaks TLS there where `tls` is set. */
   tcp(site, to, on, tls = false) {
-    const called = Measure.timed('connect', 'node', () => this.cosmic('dial', {...site, tls})).then(({conn}) => conn), fail = error => to({why: error.message});
+    const called = Measure.timed('connect', 'node', () => this.cosmic('dial', {...site, tls})), fail = error => to({why: error.message});
     let closed = false, turn = called;
-    on(bytes => { turn = turn.then(async () => this.sends(await called, bytes)); turn.catch(fail); }, () => {
+    on(bytes => { turn = turn.then(async () => this.sends((await called).conn, bytes)); turn.catch(fail); }, () => {
       closed = true;
       // It is heard no more at once, and ends once what was written is on its way.
-      called.then(conn => { this.conns.delete(conn); const ends = () => this.ends(conn); turn.then(ends, ends); }, () => {});
+      called.then(({conn}) => { this.conns.delete(conn); const ends = () => this.ends(conn); turn.then(ends, ends); }, () => {});
     });
-    called.then(conn => { if (closed) return; this.heard(conn, to); to({opened: true}); }, fail);
+    called.then(({conn}) => { if (closed) return; this.heard(conn, to); to({opened: true}); }, fail);
   }
 
   /** An https request, in the words of HTTP/1.1, which the browser makes: one for each stream. */
