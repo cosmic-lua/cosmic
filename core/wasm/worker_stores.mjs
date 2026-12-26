@@ -29,6 +29,7 @@ async function kv(space, request, path, query) {
     return value === null ? refusal(404, 'key not found') : new Response(value);
   }
   if (request.method === 'DELETE') await space.delete(key);
+  else if (request.method !== 'PUT') return refusal(405, `no ${request.method} here`);
   else await space.put(key, await request.arrayBuffer(), query.has('expiration_ttl') ? {expirationTtl: Number(query.get('expiration_ttl'))} : {});
   return json({});
 }

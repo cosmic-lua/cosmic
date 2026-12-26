@@ -44,6 +44,8 @@ end
 
 --- The host by which a Worker reaches its stores, and the variable with what it proves itself by there.
 local WORKER <const>, WORKER_KEY <const> = "stores.internal", "CLOUDFLARE_STORES_KEY"
+--- The most bytes of a reply: a value of KV has 25 MiB at most.
+local REPLY_BYTES <const> = 32 << 20
 --- Cloudflare's API, and the variable with a token for it.
 local API <const>, API_TOKEN <const> = "api.cloudflare.com", "CLOUDFLARE_API_TOKEN"
 
@@ -72,7 +74,7 @@ end
 function Store.ask(module: string, at: Store.Options, ask: Store.Ask, also?: integer): (Http.Reply) | (nil, Failure)
   local reply, why = JsonApi.send({ module = module, method = ask.method, url = at.url .. ask.path, label = ask.label,
     token = at.token, headers = ask.headers, body = ask.body, content_type = ask.content_type,
-    timeout_ns = at.timeout_ns or Clock.seconds(30), request = at.request })
+    timeout_ns = at.timeout_ns or Clock.seconds(30), max_bytes = REPLY_BYTES, request = at.request })
   if reply == nil then return nil, why end
   if reply.status == 200 or reply.status == also then return reply end
   local said: mut {string} = {}

@@ -47,13 +47,34 @@ local function test_a_token_goes_to_its_own_host_alone()
   assert(none == nil and tostring(why):find("CLOUDFLARE_API_TOKEN is not set", 1, true) ~= nil)
 end
 
-local function test_values_and_rows_keep_their_types()
-  local at, asked = sender({ said(200, '{"result":[{"results":{"columns":["a"],"rows":[[1,1.5,"x",null,[0,255]],[2,2,"y",null,[]]]}}]}') })
-  local rows = assert(D1.open(at):rows("SELECT ?1", { 1, true, Sqlite.NULL, Sqlite.blob("\0\xff"), "é" }))
+--- The text and the parameters that go for `sql` with `params`.
+local function gone(sql: string, params?: {Sqlite.Param}): (string, string)
+  local at, asked = sender({ said(200, '{"result":[{"results":{"rows":[]}}]}') })
+  assert(D1.open(at):rows(sql, params))
   local body = asked[1]!.opts.body
   assert(type(body) == "string")
-  local sent = assert(Json.decode_object(body, { null_value = Json.null }))
-  assert(assert(Json.encode(sent["params"]!)) == '[1,1,null,[0,255],"é"]')
+  local sent = assert(Json.decode_object(body))
+  return assert(Json.string_of(sent["sql"])), assert(Json.encode(sent["params"]!))
+end
+
+local function test_a_parameter_goes_as_text_and_is_made_its_type()
+  local sql, params = gone("SELECT ?1, ?, ?3, ?, ?05, ?6, ?7", { math.mininteger, 0.1, true, Sqlite.NULL, Sqlite.blob("\0\xff"), "é", math.huge })
+  assert(sql == "SELECT (+CAST(?1 AS INTEGER)), (+CAST(? AS REAL)), (+CAST(?3 AS INTEGER)), nullif(?, ''), unhex(?05), ?6, (+CAST(?7 AS REAL))", sql)
+  assert(params == '["-9223372036854775808","0.10000000000000001","1","","00ff","é","9e999"]', params)
+end
+
+local function test_only_the_code_of_a_statement_is_changed()
+  for _, kept in ipairs({ "SELECT '?1 '' ?1', \"?1\", `?1`, [?1] -- ?1", "SELECT 1 /* ?1 ; */ - 2 / 3; -- done; ?1\n ;", "SELECT 'open ?1",
+      "CREATE TRIGGER a AFTER INSERT ON b BEGIN DELETE FROM c; DELETE FROM d; END;" }) do
+    local sql = gone(kept, { 7 })
+    assert(sql == kept, sql)
+  end
+  assert((gone("SELECT '--', ?1, ?2", { 7 })) == "SELECT '--', (+CAST(?1 AS INTEGER)), ?2")
+end
+
+local function test_rows_keep_their_types()
+  local at = sender({ said(200, '{"result":[{"results":{"columns":["a"],"rows":[[1,1.5,"x",null,[0,255]],[2,2,"y",null,[]]]}}]}') })
+  local rows = assert(D1.open(at):rows("SELECT * FROM t"))
   assert(#rows == 2)
   local row = rows[1]!
   assert(row:count() == 5 and row:integer(1) == 1 and row:number(2) == 1.5 and row:text(3) == "x" and row:null(4) and row:blob(5) == "\0\xff")
@@ -62,8 +83,10 @@ end
 
 local function test_what_cannot_go_is_refused_before_it_is_sent()
   local at, asked = sender({})
-  local none, why = D1.open(at):rows("SELECT ?1", { 1 << 53 })
-  assert(none == nil and tostring(why):find("2^53", 1, true) ~= nil)
+  for _, two in ipairs({ "SELECT 1; SELECT 2", "SELECT 1; 'a'", "SELECT 1; /* a */ x", "SELECT 1; ?" }) do
+    local none, why = D1.open(at):rows(two)
+    assert(none == nil and tostring(why):find("more than one statement", 1, true) ~= nil, two)
+  end
   local ok, short = Kv.open(at):put("a", "b", { ttl_seconds = 5 })
   assert(ok == nil and tostring(short):find("60 or more", 1, true) ~= nil)
   for _, key in ipairs({ "", ".", "..", ("k"):rep(513) }) do
@@ -91,12 +114,18 @@ local function test_a_batch_says_what_each_statement_did()
 end
 
 local function test_keys_are_escaped_and_listed_over_pages()
-  local at, asked = sender({ said(200, "v"), said(404, "{}"), said(200, '{"result":[{"name":"a"}],"result_info":{"cursor":"c&1"}}'),
+  local at, asked = sender({ said(200, "v"), said(404, '{"errors":[{"message":"get: \'key not found\'"}]}'), said(200, '{"result":[{"name":"a"}],"result_info":{"cursor":"c&1"}}'),
     said(200, '{"result":[{"name":"b"}],"result_info":{"cursor":""}}') })
   local space = Kv.open(at)
   assert(space:get("a/b ?")! == "v")
   assert(space:get("none")! == false)
   assert(table.concat(assert(space:keys("p&")), " ") == "a b")
   assert(asked[1]!.url == API .. "/values/a%2Fb%20%3F", asked[1]!.url)
+  assert(assert(asked[1]!.opts.max_bytes) > (25 << 20))
   assert(asked[4]!.url:find("prefix=p%%26&cursor=c%%261$") ~= nil, asked[4]!.url)
+end
+
+local function test_a_namespace_that_is_not_there_is_no_missing_key()
+  local none, why = Kv.open((sender({ said(404, '{"errors":[{"message":"namespace not found"}]}') }))):get("a")
+  assert(none == nil and tostring(why):find("namespace not found", 1, true) ~= nil)
 end

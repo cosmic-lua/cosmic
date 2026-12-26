@@ -42,7 +42,11 @@ local class Namespace
     if path == nil then return nil, bad end
     local reply, why = Store.ask("kv", self.at, { method = "GET", path = path, label = "a value" }, 404)
     if reply == nil then return nil, why end
-    if reply.status == 404 then return false end
+    if reply.status == 404 then
+      -- A namespace that is not there is a 404 too.
+      if reply.body:find("key not found", 1, true) ~= nil then return false end
+      return nil, Failure.new("kv: there is no such namespace: " .. reply.body:sub(1, 200))
+    end
     return reply.body
   end
 

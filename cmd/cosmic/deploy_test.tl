@@ -11,7 +11,7 @@ local record Bound
   type: string
   name: string
   class_name?: string
-  id?: string
+  database_id?: string
   namespace_id?: string
   text?: string
 end
@@ -174,7 +174,7 @@ local function test_a_store_is_bound_by_its_id()
   local _, metadata = upload(run({ "--near", "--d1", "DB=0a-1b", "--kv=CACHE=2c", "cmd/hello" }))
   assert(#metadata.bindings == 4)
   local db, cache = metadata.bindings[3]!, metadata.bindings[4]!
-  assert(db.type == "d1" and db.name == "DB" and db.id == "0a-1b")
+  assert(db.type == "d1" and db.name == "DB" and db.database_id == "0a-1b")
   assert(cache.type == "kv_namespace" and cache.name == "CACHE" and cache.namespace_id == "2c")
   for _, kept in ipairs({ "d1", "kv_namespace" }) do
     assert((" " .. table.concat(metadata.keep_bindings, " ") .. " "):find(" " .. kept .. " ", 1, true) ~= nil, kept)

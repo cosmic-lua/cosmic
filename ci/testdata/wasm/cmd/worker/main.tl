@@ -93,6 +93,9 @@ local function d1(): string
   for i = 1, row:count() do
     cells[i] = row:kind(i) .. " " .. (if row:kind(i) == "blob" then Codec.hex(row:blob(i)) else row:as_text(i) or "" end)
   end
+  -- What is kept is what a file of SQLite keeps: a whole number stays one.
+  local kinds = assert(db:rows("SELECT typeof(?1), 'n' || ?1, 7 / ?2, typeof(?), ?4 = -1e300 * 1e10, typeof(?5), CAST(?6 AS TEXT) -- ?9",
+    { 7, 2, 2.0, -math.huge, Sqlite.NULL, math.maxinteger }))[1]!:texts()
   -- Two columns of one name are two.
   local same = assert(db:rows("SELECT 'a' AS x, 'a' AS x"))[1]!:texts()
   local done = assert(db:run("INSERT INTO t (body) VALUES (?1)", { "one" }))
@@ -101,7 +104,7 @@ local function d1(): string
   assert(half == nil)
   local count = assert(db:rows("SELECT count(*) FROM t"))[1]!:integer(1)
   local stale = assert(db:rows("SELECT count(*) FROM t", nil, { stale = true }))[1]!:integer(1)
-  return table.concat(cells, " ") .. " | " .. table.concat(same, " ") .. " | changes " .. tostring(done.changes) .. " id " ..
+  return table.concat(cells, " ") .. " | " .. table.concat(same, " ") .. " | " .. table.concat(kinds, " ") .. " | changes " .. tostring(done.changes) .. " id " ..
     tostring(done.last_insert_rowid) .. " | " .. (if bad == nil then "refused" else "taken" end) .. " | nothing of a batch that fails: " ..
     tostring(count) .. " | stale " .. tostring(stale)
 end
@@ -113,6 +116,9 @@ local function kv(): string
   assert(cache:put("a/b?", "é\0\xc3\xbf", { ttl_seconds = 60 }))
   local kept = cache:get("a/b?")!
   assert(cache:put("c0", "x"))
+  assert(cache:put("big", ("x"):rep(17 << 20)))
+  assert(#(cache:get("big")! or "") == 17 << 20)
+  assert(cache:delete("big"))
   local keys = assert(cache:keys())
   assert(cache:delete("a/b?"))
   return before .. " | " .. tostring(kept) .. " kept | " .. table.concat(keys, " ") .. " | " .. tostring(cache:get("a/b?")!)

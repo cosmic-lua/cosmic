@@ -10,10 +10,11 @@
 --- that may edit D1.
 ---
 --- Each call is a request over the network. There is no transaction that stays open between two: [`Database.batch`] runs
---- several statements as one. Values and rows are those of [`cosmic.sqlite`], but for integers past 2^53, which Cloudflare
---- rounds, so one as a parameter is refused.
+--- several statements as one. A parameter is of the type that it has in [`cosmic.sqlite`]. A row comes through JavaScript: an
+--- integer past 2^53 is rounded, so read it with `CAST(id AS TEXT)`; a REAL with no fraction is an integer; an infinite one is NULL.
 --- @public
 
+local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
@@ -23,7 +24,7 @@ local Store = require("cosmic.cloudflare.store")
 local record Statement
   --- One statement of SQL.
   sql: string
-  --- The value of each `?N`, in order.
+  --- The value of each `?N`, or of each `?` in turn.
   params?: {Sqlite.Param}
 end
 
@@ -42,42 +43,72 @@ local record QueryOptions
   stale?: boolean
 end
 
---- The largest whole number that JavaScript, and so Cloudflare, holds with every one below it.
-local EXACT <const> = 9007199254740991
-
---- `param` as JSON has it, or nil and why it cannot go.
-local function sent(param: Sqlite.Param): (Json.Value) | (nil, Failure)
+--- `param` as text, and what makes its value of that text in SQL, where `@` is its place. JSON and JavaScript have one kind of
+--- number, so 7 would be kept as 7.0 in a column with no type or one of text. The `+` leaves the value with no affinity, as
+--- that of a parameter has none.
+local function sent(param: Sqlite.Param): (string, string)
   local held: (string | number | boolean)? = nil
   if param is string or param is number or param is boolean then
     held = param
   else
     local blob = param.blob
-    if blob ~= nil then
-      local bytes: mut {Json.Value} = {}
-      for i = 1, #blob do
-        bytes[#bytes + 1] = blob:byte(i)!
-      end
-      return Json.array(bytes)
-    end
+    if blob ~= nil then return Codec.hex(blob), "unhex(@)" end
     held = param.integer or param.number or param.text
-    if held == nil then return Json.null end
   end
-  if held is boolean then return if held then 1 else 0 end end
-  if held is integer and (held > EXACT or held < -EXACT) then
-    return nil, Failure.new("d1: " .. tostring(held) .. " is past 2^53, where D1 rounds an integer: give it as text")
-  end
-  return held
+  -- SQLite holds a number that is none as NULL too.
+  if held == nil or held ~= held then return "", "nullif(@, '')" end
+  if held is string then return held, "@" end
+  if held is boolean then return if held then "1" else "0" end, "(+CAST(@ AS INTEGER))" end
+  if held is integer then return tostring(held), "(+CAST(@ AS INTEGER))" end
+  local text = if held == math.huge then "9e999" elseif held == -math.huge then "-9e999" else string.format("%.17g", held) end
+  return text, "(+CAST(@ AS REAL))"
 end
 
---- `statement` as Cloudflare's API takes it.
+--- What ends a part of SQL that starts so and is no code.
+local ENDS <const>: {string:string} = { ["'"] = "'", ['"'] = '"', ["`"] = "`", ["["] = "]", ["-"] = "\n", ["/"] = "*/" }
+
+--- `statement` as Cloudflare's API takes it, or nil and why it cannot go: it is more than one, which the API and a Worker would
+--- answer differently.
 local function asked(sql: string, params?: {Sqlite.Param}): ({string: Json.Value}) | (nil, Failure)
-  local values: mut {Json.Value} = {}
-  for _, param in ipairs(params or {}) do
-    local value, why = sent(param)
-    if value == nil then return nil, why end
-    values[#values + 1] = value
+  local values, makers: mut {Json.Value}, mut {string} = {}, {}
+  for i, param in ipairs(params or {}) do
+    values[i], makers[i] = sent(param)
   end
-  return { sql = sql, params = Json.array(values) }
+  local out: mut {string} = {}
+  local at, last, ended, trigger = 1, 0, false, false
+  while at <= #sql do
+    local stop = sql:find("['\"`%[%-/?;]", at) or (#sql + 1)
+    local code = sql:sub(at, stop - 1)
+    -- The body of a trigger has statements of its own.
+    trigger = trigger or code:upper():find("%f[%w_]TRIGGER%f[^%w_]") ~= nil
+    local mark = sql:sub(stop, stop)
+    local two = sql:sub(stop, stop + 1)
+    local comment = two == "--" or two == "/*"
+    if ended and (code:find("%S") ~= nil or (mark ~= "" and mark ~= ";" and not comment)) and not trigger then
+      return nil, Failure.new("d1: the SQL has more than one statement: give each to `Database.batch`")
+    end
+    out[#out + 1] = code
+    if mark == "?" then
+      local digits = sql:match("^%d+", stop + 1) or ""
+      -- One with no number is the next after the highest so far.
+      local place = if digits == "" then last + 1 else math.tointeger(tonumber(digits)) or 0 end
+      last = math.max(last, place)
+      local maker = makers[place] or "@"
+      out[#out + 1] = (maker:gsub("@", "?" .. digits))
+      at = stop + 1 + #digits
+    elseif comment or (mark ~= "" and mark ~= "-" and mark ~= "/" and mark ~= ";") then
+      local over = ENDS[mark]!
+      local _, final = sql:find(over, stop + (if comment then 2 else 1 end), true)
+      final = final or #sql
+      out[#out + 1] = sql:sub(stop, final)
+      at = final + 1
+    else
+      ended = ended or mark == ";"
+      out[#out + 1] = mark
+      at = stop + 1
+    end
+  end
+  return { sql = table.concat(out), params = Json.array(values) }
 end
 
 --- `value` of an answer as a cell.
@@ -160,7 +191,7 @@ local class Database
         last_insert_rowid = Json.integer_of(meta and meta["last_row_id"]) or 0 }
     end
     if #out ~= #statements then
-      return nil, Failure.new("d1: the answer is of another count of statements")
+      return nil, Failure.new("d1: the answer is of another count of statements, which may have run")
     end
     return out
   end

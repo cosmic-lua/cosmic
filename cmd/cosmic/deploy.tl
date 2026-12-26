@@ -82,7 +82,7 @@ local record Bound
   class_name?: string
   text?: string
   --- Of a D1 database, and of a KV namespace.
-  id?: string
+  database_id?: string
   namespace_id?: string
 end
 local record Settings
@@ -212,7 +212,7 @@ local function asked_of(line: Flags.Parsed): Asked?, string
       end
       local why = astray(option, variable)
       if why ~= "" then return nil, why end
-      stores[#stores + 1] = if option == "--d1" then { type = "d1", name = variable, id = id } else
+      stores[#stores + 1] = if option == "--d1" then { type = "d1", name = variable, database_id = id } else
         { type = "kv_namespace", name = variable, namespace_id = id } end
     end
   end
