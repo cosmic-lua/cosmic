@@ -5,7 +5,7 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  const until=async(does,want)=>{let got;for(let i=0;i<150;i++){got=await does().catch(error=>error.message);if(want instanceof RegExp?want.test(got):got===want)return;await p.waitForTimeout(100);}assert.fail(`${JSON.stringify(got)} is not ${want}`);};
  const file=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);
  const rules=text=>file('open.tl',`local Open = require("cosmic.open")\nOpen.run({\n${text}\n})\n`),log=()=>p.evaluate(()=>tab.desk.windows().find(w=>w.key==='log')?.node.innerText??'');
- const typed=()=>p.locator('.live input').first().inputValue(),meant=what=>p.evaluate(async what=>{const got=await tab.cosmic('meant',{text:what,at:'~',home:true});return got.kind?`${got.kind} ${got.to}`:'none';},what);
+ const typed=()=>p.locator('.live .entry').first().inputValue(),meant=what=>p.evaluate(async what=>{const got=await tab.cosmic('meant',{text:what,at:'~',home:true});return got.kind?`${got.kind} ${got.to}`:'none';},what);
  /** Clicks the last `word` of the terminal, with Ctrl. */
  const click=async(word,held=true)=>{const at=await p.evaluate(word=>{let found;for(const walk=document.createTreeWalker(document.querySelector('.term'),4);walk.nextNode();){const {currentNode:node}=walk,i=node.data.lastIndexOf(word);if(i>=0&&!node.parentElement.closest('.live')){const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+word.length);const box=range.getBoundingClientRect();found={x:box.x+box.width/2,y:box.y+box.height/2};}}return found;},word);assert(at,word);if(held)await p.keyboard.down('Control');await p.mouse.click(at.x,at.y);await p.keyboard.up('Control');};
  await file('notes/a.md','# A\n');assert.equal(await meant('note:a'),'none');
@@ -23,7 +23,7 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  // So does `open` for an address that a rule made of a name, and it is made once.
  await file('fine.md','# F\n');await t.type("open '#13'");await p.waitForSelector('#ask .no');assert.match(await p.locator('#ask').innerText(),/https:\/\/a\.example\/13/);await p.click('#ask .no');await t.idle();
  // A line stands at the prompt, and nothing ran.
- await click('grep it is');await until(typed,"grep -rn 'it is' .");await p.waitForTimeout(300);assert.equal(await typed(),"grep -rn 'it is' .");await p.locator('.live input').first().fill('');
+ await click('grep it is');await until(typed,"grep -rn 'it is' .");await p.waitForTimeout(300);assert.equal(await typed(),"grep -rn 'it is' .");await p.locator('.live .entry').first().fill('');
  // Words go to the agent, with the line.
  await click('the heron');await until(()=>p.locator('.say textarea').inputValue(),'Look into the heron');assert.match(await p.locator('.quotes p span').innerText(),/ask: the heron/);assert.equal(await p.locator('.talk .mine').count(),0,'nothing was sent');
  // What an agent opens by a rule is a file or a site, no line.
