@@ -357,8 +357,8 @@ git clone URL                   someone's code, to change       (cosmic key gith
 open chat                       someone who writes programs   (cosmic key openrouter)
 open agent                      one more of them, with a chat of its own
 LINE | comment WORDS            asks them about what a line prints
-tell WINDOW WORDS               says it to the agent of that window
-send                            sends your notes, from Comment beside selected words
+tell WINDOW WORDS               says it to the agent there
+send                            sends the notes that you kept by Comment
 cosmic tailscale up             your other machines
 cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
 cosmic lock                     a lock that only your passkey opens
