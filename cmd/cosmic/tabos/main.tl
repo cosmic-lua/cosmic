@@ -18,6 +18,7 @@ local type McpServer = require("cosmic.mcp.server")
 local type Net = require("cosmic.net")
 local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
+local Router = require("cosmic.net.router")
 local Sites = require("cmd.cosmic.tabos.sites")
 local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
@@ -164,10 +165,16 @@ local class Desk
   --- What carries a connection now: the tailnet, the tunnel, or both.
   function ways(self): (Tunnels.Ways) | (nil, Failure)
     local node, why = self:online()
-    if node == nil and not self.tunnel:wanted() then return nil, why end
-    local on = self:kept("tab.control") ~= "" and self:kept("tab.down") == ""
-    return Tunnels.ways(self.tunnel, { node = node, tailnet = if node ~= nil then Ways.suffix("x." .. node:suffix()) else self:kept("secret.suffix") end,
-      away = if node == nil and on then why else nil end, exits = self:way_out() ~= "" })
+    local tunnel = self.tunnel:network()
+    local networks: mut {Router.Network} = {}
+    local out = self:way_out() ~= ""
+    if node ~= nil or out or (self:kept("tab.control") ~= "" and self:kept("tab.down") == "") then
+      networks[1] = Router.tailnet{ node = node, suffix = self:kept("secret.suffix"), away = why, exit = out }
+    end
+    -- Last, so that a tunnel for everything goes before an exit node.
+    if tunnel ~= nil then networks[#networks + 1] = tunnel end
+    if node == nil and #networks == 0 then return nil, why end
+    return Tunnels.ways(networks, node)
   end
 
   --- Tells the page that the node is up, and keeps what its tailnet's names end in, which a start with no network knows by.
@@ -196,18 +203,11 @@ local class Desk
     if Ways.own(host, if held["tab.control"] ~= "" then held["secret.suffix"] or "" else "" end) then
       return "node"
     end
-    -- The tunnel's own hosts, up or not, are no one else's: the public is not asked.
-    if self.tunnel:claims(host) or self:address(host) ~= "" then return "node" end
-    -- The names that an agent asks for do not go into the tunnel, whose DNS would hear and answer them.
-    if agent then return "browser" end
-    if held["tab.down"] == "" and held["tab.exit"] ~= "" then return "node" end
-    return if self.tunnel:carries_all() or self.tunnel:lookup(host) ~= "" then "node" else "browser" end
-  end
-
-  --- The address of `host` in the tailnet, "" for none.
-  function address(self, host: string): string
     local ways, _ = self:ways()
-    return if ways ~= nil then ways:lookup(host) or "" else "" end
+    if ways == nil then return "browser" end
+    -- The names that an agent asks for do not go into the tunnel, whose DNS would hear and answer them.
+    local led = ways.router:way(host, { quiet = agent })
+    return if led.own or (led.network ~= nil and not agent) then "node" else "browser" end
   end
 
   --- Has the browser send a request of the tab's own.
@@ -643,9 +643,9 @@ local class Desk
       if name == host or name:match("^[^.]+") == host then service = true end
     end
     -- What an exit node or the tunnel carries, and what is no one's but the public's: a name of the tailnet's or the tunnel's may have no https.
-    local public = (self:way_out() ~= "" or self.tunnel:carries_all()) and self:address(host) == "" and
-      not Ways.own(host, self:kept("secret.suffix")) and not self.tunnel:claims(host) and
-      (self.tunnel:carries_all() or self.tunnel:lookup(host) == "")
+    local ways, _ = self:ways()
+    local led = if ways ~= nil then ways.router:way(host) else nil end
+    local public = led ~= nil and led.network ~= nil and not led.own and not Ways.own(host, self:kept("secret.suffix"))
     return Ways.sites(typed, service, public)
   end
 
@@ -753,11 +753,8 @@ local class Desk
     end
     local ways, why = self:ways()
     if ways == nil then return nil, why end
-    local suffix = ways:suffix()
-    if tls and ways:lookup(host) ~= nil and suffix ~= "" and host:find("[.:]") == nil then
-      host = host .. "." .. suffix
-    end
-    local conn, why2 = ways:dial(host, port, { timeout_ns = WAIT })
+    if tls then host = ways:full(host) end
+    local conn, why2 = ways.router:dial(host, port, WAIT)
     if conn == nil then return nil, why2 end
     if tls then
       local client, why3 = Tls.client({ classical = true, ca = if self.sites.ca ~= "" then self.sites.ca else nil end })
