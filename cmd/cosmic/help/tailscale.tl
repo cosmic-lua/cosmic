@@ -74,11 +74,23 @@
 --- public hosts the same way, and none once that proxy has ended. A `run`
 --- that starts its own node has no exit node.
 ---
+--- `--wireguard home.conf` brings up the WireGuard tunnel of that config
+--- too (`cosmic wireguard proxy` serves one alone), and the one proxy
+--- reaches both. The tailnet keeps its own names and addresses. The tunnel
+--- takes the names under the domains of the config's `DNS` line, the
+--- addresses of its `AllowedIPs`, and each other name that its `DNS`
+--- servers have such an address for: they are asked for every name that
+--- the tailnet lacks. One whose `AllowedIPs` take most addresses
+--- (`0.0.0.0/0`) carries public hosts, so it goes with no `--exit-node`.
+--- A `run`, `connect` or `forward` that shares the node reaches the tailnet
+--- alone, not the tunnel. The PAC file knows the domains and the IPv4 addresses: name a
+--- domain in the `DNS` line for a browser to send its names here.
+---
 --- `http://127.0.0.1:1080/proxy.pac` is a PAC file. Give it to a browser
 --- or to the system's automatic proxy setting: it sends full names under
 --- the tailnet's suffix (`wiki.example.ts.net`), every short name
---- (`wiki`) and the tailnet's addresses to the proxy, and the rest
---- direct. The proxy refuses a short name the tailnet lacks, a local
+--- (`wiki`), the tailnet's addresses and what is the tunnel's to the
+--- proxy, and the rest direct. The proxy refuses a short name the tailnet lacks, a local
 --- network's among them. Write a short name as `wiki/` in Chrome's
 --- location bar, or it searches.
 ---
@@ -102,9 +114,10 @@
 ---
 --- It serves at most 128 clients at once; one more waits until one ends.
 --- It runs until it is stopped (Ctrl-C, SIGTERM). Exit 0 is a stop, 2 a
---- command line it refuses, 5 a node that could not join, a port that
---- could not be listened at, or a password file that could not be read,
---- that holds none, or that its group or others may read; for `browse`, also no browser
+--- command line it refuses, 5 a node that could not join, a tunnel that did
+--- not come up, a port that could not be listened at, or a password file or
+--- a WireGuard config that could not be read, that holds none, or that its
+--- group or others may read; for `browse`, also no browser
 --- found, or a managed policy that sets its proxy. `run` exits with the
 --- program's status, 126 where it cannot be run and 127 where it is not
 --- there; `connect` exits 5 where the connection failed.
@@ -215,6 +228,7 @@ local command: Flags.Command = {
     { line = "proxy", about = "serve a proxy into the tailnet at 127.0.0.1:1080, with no Tailscale installed" },
     { line = "proxy --hostname work-laptop", about = "the node's name on the tailnet" },
     { line = "proxy --exit-node home", about = "reach the internet through the tailnet's node `home` too" },
+    { line = "proxy --wireguard home.conf", about = "reach a WireGuard network by the same proxy" },
     { line = "browse", about = "serve the proxy and open a browser of its own into the tailnet" },
     { line = "run git clone https://code.example.ts.net/will/app", about = "run a program with the tailnet in reach" },
     { line = "connect hub 22", about = "a pipe to one port, for ssh's ProxyCommand" },
@@ -352,6 +366,7 @@ local command: Flags.Command = {
         ["--ephemeral"] = { about = "keep no state: the tailnet forgets the node once it stops" },
         ["--password-file"] = { value = "file",
           about = "a file holding the password every client gives; needed off the loopback" },
+        ["--wireguard"] = { value = "file", about = "the config of a WireGuard tunnel to go through too (default none)" },
         ["--exit-node"] = { value = "name", about = "a node of the tailnet to reach public hosts through (default none)" },
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
       },
