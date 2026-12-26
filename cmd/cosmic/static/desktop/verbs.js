@@ -21,9 +21,9 @@ export class Verbs {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
     if (verb === 'wireguard' || (verb === 'desktop' && /^(lock|unlock|erase|store|feedback)$/.test(rest[0] ?? '')) || rest.includes('key')) io.asks?.();
-    // Its help is that of every cosmic.
     // A key in a line that names no command well is not told again, which the tab's own program sees to.
     const keyed = verb === 'tailscale' && rest.some(word => /^-+auth-?key/.test(word));
+    // Its help is that of every cosmic.
     if ((TAB.test(`${verb} ${rest[0]}`) || keyed) && !rest.some(word => /^(--help|-h)$/.test(word))) return this.talks(words, io);
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
     if (works && !(await tab.hello()).models.length && !rest.includes('--help')) { io.err('cosmic: agent: there is no key for a model: cosmic agent key keeps one\n'); return 5; }
