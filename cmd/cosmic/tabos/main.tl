@@ -277,6 +277,8 @@ local class Desk
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
     if what == "feedback" then
+      -- Every start asks this. A desktop that never asked for an invite loads nothing for it: a part of cosmic that cannot load ends the node.
+      if self:kept("store.on") == "" and self:kept("store.ask") == "" then return { on = false } end
       local said, why = require("cmd.cosmic.tabos.feedback").news(self:store())
       if said == nil then return nil, why end
       return { on = self:kept("store.on") ~= "", said = said }
