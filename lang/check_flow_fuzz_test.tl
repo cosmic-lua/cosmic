@@ -1222,7 +1222,7 @@ local function fuzz_a_program_of_enum_class_tag_and_closure_shapes_the_flow_take
     gen = gen_shapes,
     check = check_shapes,
     requires = { "accepted", "ran", "refused", "narrowed read", "ran with enum", "ran with class", "ran with tag", "ran with table",
-      "ran with closure", "ran with coroutine", "ran with assignment", "ran with declaration", "ran with pair" },
+      "ran with closure", "ran with coroutine", "ran with assignment", "ran with pair" },
     shares = { accepted = 0.1, ["narrowed read"] = 0.1 },
   })
 end

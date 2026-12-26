@@ -310,15 +310,15 @@ local function relation_type(c: Cursor, depth: integer): Type
     rest = relation_type(c, depth + 1)
   end
   local alts: {Types.Alt} = {}
-  local shape = pick(c, 6)
+  local shape = pick(c, 5)
   if shape == 0 then
     alts = {}
-  elseif shape == 2 then
+  elseif shape == 1 then
     alts = { { items = { relation_type(c, depth + 1), relation_type(c, depth + 1) } },
       { items = { relation_type(c, depth + 1), relation_type(c, depth + 1) } } }
-  elseif shape == 3 then
+  elseif shape == 2 then
     alts = { { items = { relation_type(c, depth + 1) }, tail = relation_type(c, depth + 1) } }
-  elseif shape == 4 then
+  elseif shape == 3 then
     alts = { { items = {} } }
   else
     alts = { { items = { relation_type(c, depth + 1) } } }
@@ -340,6 +340,9 @@ local function relation_pool(w: World, draws: {integer}, count: integer, vars: b
   for _ = 1, count do
     add(relation_type(c, 0))
   end
+  -- Two uses of a declaration that takes its argument exactly, which the draws alone seldom make twice.
+  add(use(w, "List", { relation_type(c, 3) }))
+  add(use(w, "List", { relation_type(c, 3) }))
   if vars then
     for depth = 0, 1 do
       for index = 0, 1 do
