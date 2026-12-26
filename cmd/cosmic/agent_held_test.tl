@@ -16,6 +16,7 @@ local Keys = require("cosmic.agent.keys")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
+local Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
 local agent_fixture = require("internal.build.agent_fixture")
 local Test = require("cosmic.test")
@@ -23,6 +24,7 @@ local searchable = require("internal.build.searchable")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
+local Flags = require("cosmic.flags")
 
 Test.policy{
   profiles = { "system", "cosmic" },
@@ -79,8 +81,7 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
 end
 
---- A key that `cosmic agent key` kept signs the requests, of a session held and of one that is not, which both write their
---- `--transcript` where a held one does not reach; a snippet of either
+--- A key that `cosmic agent key` kept signs the requests, of a session held and of one that is not; a snippet of either
 --- finds no key in its environment.
 local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   local key <const> = "sk-ant-0123456789abcdef"
@@ -102,7 +103,7 @@ local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
       body = agent_fixture.streamed(assert(Json.encode(replies[(#bodies - 1) % 2 + 1]!))) }
   end }, function(address: Net.Address)
     for _, mode in ipairs({ "write", "off" }) do
-      local ran = agent(tmp, { "ask", "--sandbox", mode, "--transcript", "../" .. mode .. ".md", "hi" },
+      local ran = agent(tmp, { "ask", "--sandbox", mode, "hi" },
         { ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
       rans[#rans + 1] = ran
     end
@@ -115,11 +116,6 @@ local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   assert(table.concat(signed, " ") == key .. " " .. key .. " " .. key .. " " .. key, table.concat(signed, " "))
   for _, body in ipairs(bodies) do
     assert(body:find(key, 1, true) == nil, body)
-  end
-  for _, mode in ipairs({ "write", "off" }) do
-    local wrote = assert(Fs.read(base .. "/" .. mode .. ".md"))
-    assert(wrote:find("^> hi\n\n<details>\n<summary>Ran a program</summary>\n") ~= nil and
-        wrote:sub(-6) == "\ndone\n", wrote)
   end
   assert(bodies[2]!:find("PATH=", 1, true) ~= nil and bodies[4]!:find("HOME=", 1, true) ~= nil, bodies[4])
 end
@@ -460,6 +456,57 @@ local function with_rpc(tmp: string, address: Net.Address,
   assert(assert(child:wait()).code == 0)
 end
 
+--- `show --follow --json` of a session that holds one message, its database and its id.
+local function followed(base: string): (Child.Handle, Sqlite.Handle, integer)
+  local home = base .. "/home"
+  assert(Fs.mkdirs(home))
+  local db = assert(Sessions.open(home .. "/.local/share/cosmic/agent/sessions.db"))
+  local id = assert(Sessions.start(db, base, "m", 0))
+  assert(Sessions.add(db, id, { role = "user", content = "one" }, "m"))
+  local env = Test.environment()
+  env["HOME"] = home
+  local started = Test.cosmic({ "agent", "show", "--follow", "--json", "--session", tostring(id) }, { env = env, cwd = base,
+    timeout_ns = Child.FOREVER, stdin = "null", stdout = "stream", stderr = "inherit" })
+  return assert(Child.start(started.argv, started.options)), db, id
+end
+
+--- `show --follow` gives what the session holds, and each message that comes later, kept by another process.
+local function test_show_follows_a_session(tmp: string)
+  local base = assert(Fs.absolute(tmp))
+  local child <close>, db, id = followed(base)
+  local lines = Stream.lines(assert(child.stdout_stream))
+  local first, _ = lines:next()
+  assert(first is string and first:find('"content":"one"', 1, true) ~= nil)
+  assert(Sessions.add(db, id, { role = "assistant", content = "two" }, "m"))
+  local second, _ = lines:next()
+  assert(second is string and second:find('"content":"two"', 1, true) ~= nil)
+  -- It ends where its session is deleted, though another has its id by then.
+  assert(db:exec("DELETE FROM messages; DELETE FROM sessions"))
+  assert(Sessions.start(db, base, "m", 1) == id)
+  assert(assert(child:wait(Clock.seconds(20))).code == Flags.UNDONE)
+end
+
+--- `show --follow` ends where the database is deleted, which forgets every session.
+local function test_show_ends_with_its_database(tmp: string)
+  local base = assert(Fs.absolute(tmp))
+  local child <close>, _, _ = followed(base)
+  local first, _ = Stream.lines(assert(child.stdout_stream)):next()
+  assert(first is string)
+  assert(Fs.remove(base .. "/home/.local/share/cosmic/agent/sessions.db"))
+  assert(assert(child:wait(Clock.seconds(20))).code == Flags.UNDONE)
+end
+
+--- `show --follow` ends where its reader goes, though nothing more is said.
+local function test_show_ends_with_its_reader(tmp: string)
+  local base = assert(Fs.absolute(tmp))
+  local child <close>, _, _ = followed(base)
+  local out = assert(child.stdout_stream)
+  local first, _ = Stream.lines(out):next()
+  assert(first is string)
+  assert(out:close())
+  assert(assert(child:wait(Clock.seconds(20))).code == 0)
+end
+
 --- An API whose first `calls` replies each run `code`, and whose later ones end the turn: how many it was asked for
 --- while `go` ran with its address.
 local function api_of(calls: integer, code: string, go: function(address: Net.Address)): integer
@@ -777,7 +824,7 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   }
   local judges: mut {string} = {}
   local seen: mut {string} = {}
-  local ran, _ = asked(tmp, { "ask", "--auto", "--transcript", "../talk.md", "PERSON-WORDS" }, function(body: string): string
+  local ran, _ = asked(tmp, { "ask", "--auto", "PERSON-WORDS" }, function(body: string): string
     if body:find("You decide whether an act", 1, true) ~= nil then
       judges[#judges + 1] = body
       return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "yes"}')))
@@ -794,10 +841,6 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   assert(third:find("INSIDE", 1, true) == nil and third:find("PERSON-WORDS", 1, true) ~= nil, third)
   assert(fourth:find("INSIDE\\tnil\\tnil", 1, true) ~= nil, fourth)
   assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
-  -- The transcript goes on in the file that the first start had.
-  local talk = assert(Fs.read(base .. "/talk.md"))
-  assert(select(2, talk:gsub("PERSON%-WORDS", "")) == 1 and select(2, talk:gsub("\n<details>\n", "")) == 5 and
-      select(2, talk:gsub("\n</details>\n", "")) == 5 and talk:find("INSIDE\tnil\tnil", 1, true) ~= nil, talk)
   -- One to be written is the person's to open, whatever the judge would say, one that is open to read too.
   for _, dir in ipairs({ "other", "data" }) do
     assert(seen[5]!:find("--grant " .. base .. "/home/" .. dir .. ":rwc", 1, true) ~= nil, seen[5])

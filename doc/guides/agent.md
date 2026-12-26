@@ -701,12 +701,11 @@ these, so its counts differ:
   goes on with the newest one in the directory, `--session <id>` with
   any session, and `--fork` in a copy.
 - `cosmic agent show` prints the newest session as Markdown, and
-  `--session <id>` another.
-- `--transcript talk.md` writes the session to a file as Markdown while
-  it runs, for `tail -f`, an editor or a viewer. Each part is added at
-  the end once it is done. Your words are a block quote, the agent's
-  are plain text (a quote of its own is two levels deep), and what it did is folded in `<details>`. With `--continue` the file begins with what was said
-  before. A file that is there is replaced.
+  `--session <id>` another. Your words are a block quote, the agent's
+  are plain text, and what it did is folded in `<details>`. With
+  `--follow` it goes on as the session does: `cosmic agent show
+  --follow > talk.md` keeps the talk in a file. `--json` prints each
+  message as a line of JSON, for a program.
 - A tool output too long to give the model is cut, and a note atop it
   names the output's id. In a `run` program, `Host.output(id)` reads
   it back as the database keeps it, and `Host.history(query)` runs one
