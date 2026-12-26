@@ -33,13 +33,13 @@ const TAILSCALE = 'https://controlplane.tailscale.com';
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
 /** What the page's address names, such as `database`: see cmd/cosmic/tabos/story.tl. */
 const NAME = spoken(location.pathname);
-/** The name in the path `at`: `database` in /your/database and in the older /your-database, none in the plain address, null where nothing is. */
+/** The name in the path `at`: `database` in /your/database and in the older /your-database, none in the plain address and in /invite, null where nothing is. */
 function spoken(at) {
   const found = /^\/(?:index|invite|your(?:[-/](.*?)\/?)?)?$/.exec(at.replace(/\.html$/, ''));
   return found && (found[1] ?? '').toLowerCase();
 }
 /** Whether the address is /invite, which opens the window that asks for an invite. */
-let asks = /^\/invite(\.html)?\/?$/.test(location.pathname);
+const ASKS = /^\/invite(\.html)?$/.test(location.pathname);
 if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history.state, '', `/your/${NAME}${location.search}${location.hash}`);
 /** The first store, and any later one: see `stores`. */
 const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
@@ -545,7 +545,7 @@ async function desktop(make) {
   document.title = scene.title; if (scene.why) note(scene.why); heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); localStorage['galaxy.seen'] = 'yes';
+  Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); if (!ASKS) localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
   if (untold) { [...windows.values()].find(w => w.main)?.terminal.say(untold, 'hint'); untold = ''; }
@@ -555,8 +555,9 @@ async function desktop(make) {
     else { ready_soon(); ask_elsewhere(); }
   });
   await resume();
-  // A link that brings something is answered first, and the window opens once: loaded again, this is the desktop.
-  if (asks && !invited()) { asks = false; history.replaceState(history.state, '', '/' + location.search); ask_here().catch(error => note(error.message)); }
+  // Loaded again, this is the desktop. What a link brings is answered in place of the window.
+  if (ASKS) history.replaceState(history.state, '', '/' + location.search);
+  if (ASKS && !invited()) ask_here().catch(error => note(error.message));
   invitations(() => invite().catch(error => note(error.message)));
   // For the owner of the store, and for who asked for an invite. One that does not answer is no news.
   cosmic('store', {what: 'feedback'}).then(({said}) => { if (said) shellWindow().terminal.say(said, 'hint'); }).catch(() => {});
@@ -1740,10 +1741,10 @@ function browse(url, from, {agent, title, html} = {}) {
   return w;
 }
 
-/** How long the galaxy turns before the desktop is there, in milliseconds: on a first visit, and for whoever has seen it. */
+/** How long the galaxy turns before the desktop is there, in milliseconds: on a first visit, and for whoever has seen it or comes to ask for an invite. */
 const LINGER = 6600, LINGER_AGAIN = 900;
 const seen_before = localStorage['galaxy.seen'] === 'yes';
-let hurry = seen_before || asks;
+let hurry = seen_before || ASKS;
 if (!seen_before) $('loading').classList.add('first');
 /** Over once the galaxy has turned for a while, however fast the page loads: at once for whoever presses a key or taps, and where nothing moves. */
 const lingered = new Promise(done => {

@@ -22,7 +22,7 @@ cd out
 https://cosmic-desktop.cosmic-as.workers.dev/*
   X-Robots-Tag: noindex
 END
-  for page in / /index.html /invite '/your/*' '/your-*' /voice/ '/docs*' '/errors*' '/guides*' '/help*'; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
+  for page in / /index.html /invite /invite.html '/your/*' '/your-*' /voice/ '/docs*' '/errors*' '/guides*' '/help*'; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
   for old in ??????????; do
     [ -f "$old/app.js" ] || continue
     printf '/%s/*\n  Cache-Control: public, max-age=31536000, immutable\n' "$old"

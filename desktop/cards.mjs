@@ -1,4 +1,4 @@
-// The previews of the addresses in chat apps: for each scene of cmd/cosmic/tabos/story.tl, and for the bare address, a picture of the
+// The previews of the addresses in chat apps: for each scene of cmd/cosmic/tabos/story.tl, for the bare address and for /invite, a picture of the
 // sky and a terminal with the scene's first line and command, and the tags that name it. `node cards.mjs DIR INDEX`
 // draws what DIR/cards lacks and writes DIR/your/NAME.html for each, and DIR/your-NAME.html for its older address, from the page INDEX, and DIR/invite.html.
 //
