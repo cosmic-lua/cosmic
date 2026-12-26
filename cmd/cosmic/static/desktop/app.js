@@ -818,7 +818,7 @@ const desk = {
     const {taken, problems} = await dressed(css);
     if (!taken) { await dressed(); return {css: await look(), variables: variables(), problems, theirs: []}; }
     if (!await kernel.bytes(LOOK)) await kernel.write(LOOK, new Uint8Array());
-    return {css, variables: variables(), problems, theirs: await kernel.drawn(LOOK, encoder.encode(css)) ? [LOOK] : []};
+    return {css, variables: variables(), problems, theirs: await kernel.drawn(LOOK, encoder.encode(css))};
   },
   windows: stack,
   /** What the query `sql` finds in what the desktop measured of itself, up to now. */
@@ -834,7 +834,7 @@ const desk = {
     if (w && !w.node.isConnected) throw new Error('that window is closed');
     if (w) { w.draws(title, html); front(w); } else w = browse('', undefined, {agent, title, html});
     w.file = file; w.html = html;
-    await kernel.drawn(file, encoder.encode(html)).then(theirs => { if (theirs) agent?.changed([file]); }).catch(error => { w.file = undefined; note(`${file} was not kept: ${error.message}`); });
+    await kernel.drawn(file, encoder.encode(html)).then(theirs => { if (theirs.length) agent?.changed(theirs); }).catch(error => { w.file = undefined; note(`${file} was not kept: ${error.message}`); });
     return w;
   },
   shell(agent) {
@@ -1114,7 +1114,7 @@ async function edit(path, draft, typing = false) {
       const bytes = encoder.encode(text), of = sent.findLast(one => one.text === plain(text)), count = writes, {by, theirs} = of ?? {by: null, theirs: false};
       try {
         if (await tab.read(path).then(was => decoder.decode(was), () => null) !== text) {
-          if ((by || !of) && await kernel.drawn(path, bytes)) by?.changed([path]);
+          if (by || !of) { const theirs = await kernel.drawn(path, bytes); if (theirs.length) by?.changed(theirs); }
           if (of && (!by || theirs)) await tab.write(path, bytes);
         }
       } catch (error) { failed = error.message; throw error; }
@@ -1449,7 +1449,7 @@ async function shown_file(path) {
   const w = [...windows.values()].find(w => w.file === path && w.path === undefined);
   if (w) return front(w);
   await kernel.saving;
-  const wrote = (await cosmic('files')).files.find(file => file.path === path)?.agent;
+  const real = (await kernel.held(path))?.path, wrote = (await cosmic('files')).files.find(file => file.path === real)?.agent;
   await visit(path, wrote ? talk()?.agent ?? undefined : undefined);
 }
 /** Shows a file that changed anew in the windows where it is. */

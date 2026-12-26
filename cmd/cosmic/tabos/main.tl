@@ -1232,7 +1232,7 @@ local class Desk
       local file = "/tmp/read." .. tostring(ask["id"])
       local wrote, why = Fs.write(file, body)
       if wrote == nil then return nil, why end
-      local got: mut {string: Json.Value} = { file = file, type = kind, at = at, ino = ino }
+      local got: mut {string: Json.Value} = { file = file, path = path, type = kind, at = at, ino = ino }
       if mode ~= nil then got["mode"] = mode end
       return got
     elseif what == "save" then

@@ -98,8 +98,8 @@ local record Saved
 end
 
 --- The mode of a symbolic link, whose bytes are the path that it leads to, as git keeps one. How many links a path may go through,
---- and the directory of a program that the files are in.
-local LINK <const>, LINKS <const>, HERE <const> = 0xA1FF, 40, "/home/tab"
+--- and the directories of a program that the files, and those below .root/, are in.
+local LINK <const>, LINKS <const>, HERE <const>, HOME <const> = 0xA1FF, 40, "/home/tab", "/root"
 
 local NAME <const> = "a file's name has 1 to 200 bytes and no control characters"
 --- Whether a file may have the name `path`.
@@ -153,7 +153,13 @@ local class Files
     for _, row in ipairs(rows) do
       links[row:text(1)] = row:blob(2)
     end
-    local at, rest, followed = HERE, path, 0
+    --- The name of the file that a program finds at `at`, or nil where that is none of these.
+    local function named(at: string): string?
+      if at:sub(1, #HERE + 1) == HERE .. "/" then return at:sub(#HERE + 2) end
+      return if at:sub(1, #HOME + 1) == HOME .. "/" then ".root/" .. at:sub(#HOME + 2) else nil end
+    end
+    local own = path:sub(1, 6) == ".root/"
+    local at, rest, followed = if own then HOME else HERE end, if own then path:sub(7) else path end, 0
     while rest ~= "" do
       local part, more = rest:match("^([^/]*)/*(.*)$")
       rest = more or ""
@@ -161,8 +167,8 @@ local class Files
         at = at:match("^(.*)/[^/]*$") or ""
       elseif part ~= nil and part ~= "" and part ~= "." then
         at = at .. "/" .. part
-        local target = links[at:sub(#HERE + 2)]
-        if at:sub(1, #HERE + 1) == HERE .. "/" and target ~= nil then
+        local target = links[named(at) or ""]
+        if target ~= nil then
           followed = followed + 1
           if followed > LINKS then
             return nil, Failure.new(path .. " goes through too many links")
@@ -172,10 +178,10 @@ local class Files
         end
       end
     end
-    if at:sub(1, #HERE + 1) ~= HERE .. "/" then
-      return nil, Failure.new(path .. " leads out of the files")
-    end
-    return at:sub(#HERE + 2)
+    local name = named(at)
+    if name == nil then return nil, Failure.new(path .. " leads out of the files") end
+    -- The name of an empty directory ends in a slash.
+    return if path:sub(-1) == "/" then name .. "/" else name end
   end
 
   --- Writes a file `at` that time, now where nil, for an `agent` or somebody else. It keeps the mode that it has where `mode`

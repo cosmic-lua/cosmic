@@ -20,10 +20,11 @@ end
 local function test_a_link_leads_to_its_file(tmp: string)
   local _, files = assert(Home.open(tmp))
   assert(files:real("a/b.tl") == "a/b.tl")
-  for path, to in pairs({ ["one.tl"] = "a/b.tl", ["l"] = "a", ["a/up"] = "../l/b.tl", ["all"] = "/home/tab/a", ["round"] = "round", ["out"] = "../x", ["away"] = "/etc" }) do
+  for path, to in pairs({ ["one.tl"] = "a/b.tl", ["l"] = "a", ["a/up"] = "../l/b.tl", ["all"] = "/home/tab/a", ["round"] = "round", ["out"] = "../x", ["away"] = "/etc", ["notes"] = "/root/notes", [".root/back"] = "../home/tab/l/b.tl" }) do
     assert(files:write(path, to, 0xA1FF))
   end
-  for path, to in pairs({ ["one.tl"] = "a/b.tl", ["l/new"] = "a/new", ["l/up"] = "a/b.tl", ["all/b.tl"] = "a/b.tl", ["a/../l/."] = "a" }) do
+  for path, to in pairs({ ["one.tl"] = "a/b.tl", ["l/new"] = "a/new", ["l/up"] = "a/b.tl", ["all/b.tl"] = "a/b.tl", ["a/../l/."] = "a", ["l/new/"] = "a/new/", ["notes"] = ".root/notes",
+      [".root/back"] = "a/b.tl" }) do
     assert(files:real(path) == to, path)
   end
   for _, path in ipairs({ "round", "out/y", "away/passwd" }) do
