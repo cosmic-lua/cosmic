@@ -43,10 +43,12 @@ Carry.PATH = "desktop/state.sealed"
 Carry.OTHER = ".other"
 
 --- What a sealed part begins with, which its seal is bound to.
-local MAGIC <const> = "cosmic desktop 1\n"
+local MAGIC <const> = "cosmic desktop 2\n"
 --- The letters of a key: 32 that are not taken for one another.
 local LETTERS <const> = "abcdefghjkmnpqrstuvwxyz023456789"
 local LENGTH <const>, GROUP <const> = 25, 5
+--- How many of them a desktop's id has.
+local ID <const> = 4
 --- The most bytes of files that go along, as some copies of them are in memory at once, the most that is unpacked, and the
 --- bytes that are copied at a time.
 local FILES_MOST <const>, MOST <const>, PIECE <const> = 200 * 1000 * 1000, 1 << 28, 1 << 20
@@ -76,7 +78,7 @@ local function read_key(typed: string): (string) | (nil, Failure)
 end
 
 --- What of the keys comes along and changes as the desktop is only looked at: where its windows are, and what its story has told.
-local PASSING <const> = "name LIKE 'secret.story.%' OR name IN ('secret.desk', 'secret.seen', 'secret.painting', 'secret.trying', 'secret.prompt.keyed', 'secret.carried')"
+local PASSING <const> = "name LIKE 'secret.story.%' OR name IN ('secret.id', 'secret.desk', 'secret.seen', 'secret.painting', 'secret.trying', 'secret.prompt.keyed', 'secret.carried')"
 --- What of the secrets belongs to this machine: the sites that a page may read, the names of its tailnet, and which cosmic brought it.
 local MACHINE <const> = "name IN ('secret.hosts', 'secret.suffix', 'secret.carried')"
 
@@ -143,6 +145,33 @@ local function value_of(db: Sqlite.Handle, from: string, name: string): (string)
   return if row ~= nil then row:blob(1) else "" end
 end
 
+--- What tells this desktop from the person's others: 4 letters, the same on each device that has it. It is no secret, and the server never hears it.
+function Carry.id(keys: Home.Keys): (string) | (nil, Failure)
+  local held, why = value_of(keys.db, "keep", "secret.id")
+  if held == nil then return nil, why end
+  if held ~= "" then return held end
+  local on, why4 = value_of(keys.db, "keep", "store.on")
+  if on == nil then return nil, why4 end
+  local stored, why2 = value_of(keys.db, "keep", "store.key")
+  if stored == nil then return nil, why2 end
+  -- One that was stored before it had an id gets the same one on every device.
+  local bytes: string
+  if on ~= "" and stored ~= "" then
+    bytes = Hash.hkdf("sha256", stored, "", "cosmic desktop id", ID)
+  else
+    local random, why3 = Rand.entropy(ID)
+    if random == nil then return nil, why3 end
+    bytes = random
+  end
+  local id = bytes:gsub(".", function(one: string): string
+    local at = one:byte()! % #LETTERS + 1
+    return LETTERS:sub(at, at)
+  end)
+  local ok, why5 = keys:write("secret.id", id)
+  if ok == nil then return nil, why5 end
+  return id
+end
+
 --- What stands for all that `keys` and `files` have and that comes along, but for what changes as the desktop is only looked at: it is
 --- another once any of it changed. What is typed in an editor and not saved counts.
 function Carry.mark(keys: Home.Keys, files: Home.Files): (string) | (nil, Failure)
@@ -173,8 +202,8 @@ function Carry.mark(keys: Home.Keys, files: Home.Files): (string) | (nil, Failur
   return Hash.hex_sha256(table.concat(parts))
 end
 
---- All that the store in the directory `from` keeps and that comes along, sealed under `key`. It works in the directory `work`.
-function Carry.sealed(from: string, work: string, key: string): (string) | (nil, Failure)
+--- All that the store in the directory `from` keeps and that comes along, sealed under `key`, after the desktop's `id`. It works in the directory `work`.
+function Carry.sealed(from: string, work: string, key: string, id: string): (string) | (nil, Failure)
   local cipher_key, bad = read_key(key)
   if cipher_key == nil then return nil, bad end
   local path = work .. "/state.db"
@@ -187,11 +216,11 @@ function Carry.sealed(from: string, work: string, key: string): (string) | (nil,
   if packed == nil then return nil, why2 end
   local nonce, why3 = Rand.entropy(Cipher.extended_nonce_length)
   if nonce == nil then return nil, why3 end
-  return MAGIC .. nonce .. Cipher.seal("xchacha20-poly1305", cipher_key, nonce, packed, MAGIC)
+  return MAGIC .. nonce .. Cipher.seal("xchacha20-poly1305", cipher_key, nonce, id .. packed, MAGIC)
 end
 
---- What `sealed` holds, still packed, where `key` opens it.
-local function unsealed(sealed: string, key: string): (string) | (nil, Failure)
+--- The id of the desktop that `sealed` holds, and all of it, still packed, where `key` opens it.
+local function unsealed(sealed: string, key: string): (string, string) | (nil, Failure)
   local cipher_key, bad = read_key(key)
   if cipher_key == nil then return nil, bad end
   if sealed:sub(1, #MAGIC) ~= MAGIC then
@@ -205,14 +234,14 @@ local function unsealed(sealed: string, key: string): (string) | (nil, Failure)
   if packed == nil then
     return nil, Failure.mismatch("the key does not open this desktop, or the file is damaged")
   end
-  return packed
+  return packed:sub(1, ID), packed:sub(ID + 1)
 end
 
---- Whether `key` opens `sealed`: true, or why not.
-function Carry.opens(sealed: string, key: string): (true) | (nil, Failure)
-  local packed, why = unsealed(sealed, key)
-  if packed == nil then return nil, why end
-  return true
+--- The id of the desktop in `sealed`, where `key` opens it.
+function Carry.opens(sealed: string, key: string): (string) | (nil, Failure)
+  local id, why = unsealed(sealed, key)
+  if id == nil then return nil, why end
+  return id
 end
 
 --- Puts the rows of the table `name` of the database at `path` in that of `db`, with `more` rows, all or none.
@@ -232,8 +261,8 @@ end
 --- Opens `sealed`, which `name` names, with `key` in the store in the directory `to`, which holds nothing of the person's yet: all
 --- of it, or none.
 function Carry.open(sealed: string, key: string, name: string, to: string, work: string): (true) | (nil, Failure)
-  local packed, bad = unsealed(sealed, key)
-  if packed == nil then return nil, bad end
+  local id, packed = unsealed(sealed, key)
+  if id == nil then return nil, packed end
   local whole, why = Compress.decode("zstd", packed, { max_bytes = MOST })
   if whole == nil then return nil, why end
   local path = work .. "/state.db"
