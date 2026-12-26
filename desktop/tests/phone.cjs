@@ -70,7 +70,16 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await key('Line before');assert.equal(await line.inputValue(),'open terminal');await line.fill('');
  await t.p.evaluate(()=>{const at=document.activeElement;for(const one of ['echo ','\u201c','a','\u201d',' ','\u2014'])document.execCommand('insertText',false,one)});
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
+ // Lines that are dropped, or that a keyboard puts in at once, are one line that waits, with nothing unseen in it.
+ await line.fill('');await line.evaluate(node=>{node.value='echo one\ntouch unseen.txt';node.dispatchEvent(new InputEvent('input',{inputType:'insertFromDrop',bubbles:true}));});
+ assert.equal(await line.inputValue(),'echo one touch unseen.txt');assert(!await t.p.evaluate(()=>tab.kernel.bytes('unseen.txt').then(x=>!!x,()=>false)));
+ // A keyboard that enters a line with no key for it does so once.
+ await line.fill('echo x >> lines.txt');assert(await line.evaluate(node=>!node.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertLineBreak',bubbles:true,cancelable:true}))));await t.p.waitForTimeout(500);
+ assert.equal(await t.p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('lines.txt'))),'x\n');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
+ // What is chosen in the text has the focus alone: iOS would else bring its keyboard back over it.
+ await t.p.evaluate(()=>getSelection().selectAllChildren(document.querySelector('.first .out')));await t.p.waitForFunction(()=>document.activeElement===document.body);
+ assert(await t.p.evaluate(()=>getSelection().toString().length>0),'the choice stays');await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();
  // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
  await swipe(-80);
  assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['TEXTAREA','Terminal 2']);

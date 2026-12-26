@@ -308,9 +308,9 @@ const tab = {
   install: () => install(), edit: path => edit(path, undefined, true), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
 };
-/** What the shell of `agent`'s terminal may ask of the tab: no more than the agent itself. */
+/** What the shell of `agent`'s terminal may ask of the tab: no more than the agent itself. `own` is for a line that is let run as the person's (`may` in verbs.js), and for no other. */
 function lent(agent) {
-  return {help: tab.help, files: tab.files, colors: tab.colors, locked: tab.locked, window: name => agent.act('open', {what: name}), edit: path => edit(path), open: what => agent.act('open', {what})};
+  return {own: () => tab, help: tab.help, files: tab.files, colors: tab.colors, locked: tab.locked, window: name => agent.act('open', {what: name}), edit: path => edit(path), open: what => agent.act('open', {what})};
 }
 
 /** Where the first chat and the terminals keep the sessions of agents. */
@@ -987,11 +987,11 @@ function framed(key) {
   const node = $('window').content.firstElementChild.cloneNode(true), head = node.firstElementChild;
   let says = '';
   const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => says,
-    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; head.firstElementChild.textContent = w.label ? `${text} (${w.label})` : text; w.warn(''); },
+    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; w.warn(''); w.labels(w.label); },
     /** What the bar says after the title, until the next one. */
     warned: '', warn: text => { w.warned = head.firstElementChild.dataset.warned = text; },
     // What someone called it, by /dev/windows/N/ctl. No question to the person names it so.
-    labels: label => { w.label = label; w.title(says); }};
+    labels: label => { w.label = label; head.firstElementChild.textContent = label ? `${says} (${label})` : says; }};
   return w;
 }
 /** The window `key`, made where there is none, `right` at the right edge. */

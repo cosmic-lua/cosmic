@@ -60,8 +60,11 @@ export function finder(root, says, moved = () => {}) {
   const near = () => {
     if (!marks.length) return -1;
     const [one] = scrolls(marks[0].startContainer), top = one ? view(one).top : 0;
-    let from = 0, to = marks.length - 1;
-    while (from < to) { const half = (from + to) >> 1; if (rect(marks[half]).bottom > top) to = half; else from = half + 1; }
+    // The notes of the pen come after all text, wherever they lie.
+    const notes = marks.findIndex(mark => mark.startContainer.parentElement?.closest('.marks')), below = mark => rect(mark).bottom > top;
+    let from = 0, to = notes < 0 ? marks.length - 1 : Math.max(notes - 1, 0);
+    while (from < to) { const half = (from + to) >> 1; if (below(marks[half])) to = half; else from = half + 1; }
+    if (notes >= 0) for (let at = notes; at < marks.length; at++) if (below(marks[at]) && (!below(marks[from]) || rect(marks[at]).top < rect(marks[from]).top)) from = at;
     return from;
   };
   const tell = () => { paint('found', marks); paint('found-now', marks.slice(now, now + 1)); says({count: marks.length, now: now + 1, more: marks.length === MOST}); };

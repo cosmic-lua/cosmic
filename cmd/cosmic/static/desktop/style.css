@@ -104,7 +104,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window.front h2 { color: var(--ink); } .window h2:not([data-warned=""])::after { content: '  ' attr(data-warned); font-weight: 400; color: var(--bad); }
 .window :is(.seek, .pencil) { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body .picture)) .seek, .window:not(.front) .pencil { visibility: hidden; }
 /* The pen, and what it drew: marks.js. A question of the page lies under no mark. */
-#marks, .marks { user-select: none; -webkit-user-select: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; font-family: var(--sans); stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 1px #000); } #marks { z-index: 2147481000; } body:is(.asking, .gazing) :is(#marks, .marks), .whole .marks { display: none; } .term { position: relative; } .marks text::highlight(found-now) { fill: #ffde80; }
+#marks, .marks { user-select: none; -webkit-user-select: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; font-family: var(--sans); stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 1px #000); } #marks { z-index: 2147481000; } body:is(.asking, .gazing) :is(#marks, .marks), .whole .marks { display: none; } .term { position: relative; } .term > .marks { filter: none; } .term > .marks [data-mark] { filter: drop-shadow(0 0 1px #000); } .marks text::highlight(found-now) { fill: #ffde80; }
 .pen :is(#marks, .marks) [data-mark] > * { pointer-events: visiblePainted; } #draw { position: absolute; right: 12px; bottom: 10px; padding: 4px; color: var(--faint); }
 #pen { position: fixed; inset: 0; z-index: 2147482500; outline: none; user-select: none; -webkit-user-select: none; } body.asking #pen { display: none; } #pen > svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; } #pen[data-tool=Text] > svg { cursor: text; }
 #pen > p { position: absolute; left: 12px; right: 12px; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); margin: 0; text-align: center; color: var(--ember); pointer-events: none; }
@@ -254,7 +254,7 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
   body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
   body:not(.typing) #words { display: flex; touch-action: pan-x; }
   /* While the keyboard is open, the text has the room. */
-  .typing .window > header { display: none; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
+  .typing .window > header { display: none; height: 36px; padding-bottom: 0; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
   #keys { position: absolute; z-index: 2147482000; left: 0; right: 0; bottom: 0; }
   /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades, at both ends: the padding keeps the first line and the last clear of that. */
   .window:has(> .body > .term), .painted #desk .window.window:has(> .body > .term), .painted #desk:has(> .window ~ .window) .window.window:has(> .body > .term) { background: rgb(10 10 10 / .84); }
