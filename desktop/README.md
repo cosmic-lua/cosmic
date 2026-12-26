@@ -254,6 +254,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`frames.js`]: ../cmd/cosmic/static/desktop/frames.js
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
+[`layout.js`]: ../cmd/cosmic/static/desktop/layout.js
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
@@ -265,7 +266,6 @@ token: those go by the browser. The config and the token lie with the node's key
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`session.js`]: ../cmd/cosmic/static/desktop/session.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
-[`layout.js`]: ../cmd/cosmic/static/desktop/layout.js
 [`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
