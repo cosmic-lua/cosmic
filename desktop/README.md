@@ -122,6 +122,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand; `cosmic update`
   loads the newer one. A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
   person's to run ([`cmd/cosmic/tabos/commands.tl`]).
+- The desktop measures itself. [`measure.js`] notes what happens and how long it takes: starts, programs, requests, windows, slow frames and keys,
+  what jumps, errors by their place in the code. Every ten seconds [`cmd/cosmic/tabos/measure.tl`] keeps that in `measure.db`, a SQLite database of its own
+  beside the files, whose size has a limit. `desk measure` shows where the time went, and `desk measure sql='SELECT …'` asks for anything else; agents and
+  apps have the same call. It holds no line that was typed, no name of a host or a file, but for the person's own programs and apps, and no text of an error, and it stays in this browser:
+  `cosmic download` and `cosmic store` leave it out. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
@@ -159,6 +164,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
+[`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
@@ -172,6 +178,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
+[`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
@@ -186,6 +193,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
+[`tests/measure.cjs`]: tests/measure.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs

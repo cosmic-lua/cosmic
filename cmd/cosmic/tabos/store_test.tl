@@ -63,10 +63,15 @@ local record Server
   mut hears?: string
   feedback: mut {integer: string}
   mut told: integer
+  --- The hash that who asks for an invite sent, and whether the owner said yes.
+  mut wish?: string
+  mut yes: boolean
+  --- Who asked, by their keys.
+  askers: mut {string}
 end
 
 local function server(): Server
-  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false, hears = nil, feedback = {}, told = 0 }
+  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false, hears = nil, feedback = {}, told = 0, wish = nil, yes = false, askers = {} }
 end
 
 local function answer(status: integer, value: {string: Json.Value}): Stored.Reply
@@ -89,11 +94,19 @@ local function served(it: Server, method: string, url: string, headers: {string:
   local box = it.boxes[name]
   if method == "POST" and rest == "" then
     local said = assert(Json.decode_object(body))
-    if said["invite"] ~= INVITE and said["invite"] ~= SECOND then
+    if said["invite"] ~= INVITE and said["invite"] ~= SECOND and not (it.yes and Hash.hex_sha256(Json.string_of(said["invite"])!) == it.wish) then
       return answer(403, { why = "no such invite" })
     end
     if box ~= nil then return answer(409, { why = "that key has or had a box" }) end
     it.boxes[name] = { invite = Json.string_of(said["invite"])!, kind = Json.string_of(said["kind"])!, held = {}, pieces = {}, gone = false }
+    return answer(201, {})
+  end
+  if rest == "/ask" and method == "GET" then
+    return answer(200, { key = it.hears or Json.null, waits = it.wish ~= nil and not it.yes, yes = it.yes })
+  elseif rest == "/ask" then
+    it.wish, it.told = body:sub(1, 64), it.told + 1
+    table.insert(it.askers, name)
+    it.feedback[it.told] = body:sub(65)
     return answer(201, {})
   end
   local says = it.says
@@ -125,6 +138,10 @@ local function served(it: Server, method: string, url: string, headers: {string:
     if method == "DELETE" then
       it.feedback[at] = nil
       return answer(200, {})
+    end
+    if method == "PUT" then
+      it.yes = true
+      return answer(201, {})
     end
     return { status = 200, body = one }
   end
@@ -445,7 +462,7 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     assert(run(phone, { "off" }, "no").text:find("Nothing was deleted", 1, true) ~= nil and phone:on())
     assert(run(phone, { "off" }, "yes").text:find("^Deleted") ~= nil and not phone:on())
     local got, why = StoreCommand.run(phone, { words = { "away" }, locked = false, stamp = "" }, "", false)
-    assert(got == nil and why.message:find("takes on, save, open, off", 1, true) ~= nil)
+    assert(got == nil and why.message:find("takes ask, on, save, open, off", 1, true) ~= nil)
   end)
 end
 
@@ -536,6 +553,52 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
     refused("takes a number", mac, { "good", "work" })
     it.feedback[2] = it.feedback[2]!:sub(1, -2) .. string.char(it.feedback[2]!:byte(-1)! ~ 1)
     refused("not sealed for this desktop", mac, { "2" })
+  end)
+end
+
+local function test_who_asks_is_invited(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, sam = device(it, tmp, "mac"), device(it, tmp, "sam")
+    local function run(on: Stored.Store, words: {string}, typed?: string, held?: string, secret?: string): StoreCommand.Answer
+      return assert(StoreCommand.run(on, { words = words, typed = typed, held = held, secret = secret, locked = true, stamp = "" }, "", false))
+    end
+    assert(StoreCommand.run(sam, { words = { "ask" }, locked = true, stamp = "" }, "", false) == nil)
+    assert(Stored.begin(mac, INVITE, ONE))
+    assert(Feedback.news(mac) == "")
+    local first = run(sam, { "ask" })
+    assert(first.question ~= nil and first.words == true)
+    local shown = run(sam, { "ask" }, "I am sam")
+    assert(shown.text:find("I am sam", 1, true) ~= nil and shown.held == "I am sam")
+    assert(run(sam, { "ask" }, "no", shown.held).text == "Nothing was sent.\n" and it.wish == nil and Feedback.granted(sam) == "")
+    assert(run(sam, { "ask" }, "yes", shown.held).text:find("^Sent") ~= nil and it.wish ~= nil)
+    for _, body in ipairs(it.seen) do
+      assert(body:find("I am sam", 1, true) == nil)
+    end
+    assert(run(sam, { "ask" }).text:find("asked already", 1, true) ~= nil and Feedback.granted(sam) == "")
+    assert(run(sam, { "on" }).question == "Invite code: " and Feedback.news(sam) == "")
+    assert(Feedback.run(mac, { words = { "1", "--invite", "Sam" }, about = "" }) == nil)
+    -- The owner reads it and says yes; then the desktop has its code, which nobody sent.
+    local asked = { words = { "1" }, about = "" }
+    assert(assert(Feedback.run(mac, asked)).text:find("> I am sam\n$") ~= nil)
+    assert(assert(Feedback.run(mac, { words = { "1", "--invite", "sam" }, about = "" })).text:find("^Invited") ~= nil)
+    local code = assert(Feedback.granted(sam))
+    assert(#code == 25 and Hash.hex_sha256(code) == it.wish)
+    for _, body in ipairs(it.seen) do
+      assert(body:find(code, 1, true) == nil)
+    end
+    assert(assert(Feedback.news(sam)):find("^You are invited") ~= nil)
+    assert(run(sam, { "ask" }).text:find("^You are invited") ~= nil)
+    -- An invite that serves no more is none, and one may ask again.
+    it.wish, it.yes = nil, false
+    assert(run(sam, { "on" }).question == "Invite code: " and run(sam, { "ask" }).question ~= nil)
+    run(sam, { "ask" }, "yes", "me again")
+    assert(it.wish ~= nil and it.wish ~= Hash.hex_sha256(code) and #it.askers == 2 and it.askers[1] ~= it.askers[2])
+    it.yes = true
+    assert(assert(Feedback.granted(sam)) ~= code)
+    assert(run(sam, { "on" }).passkey == "own")
+    assert(run(sam, { "on" }, nil, nil, OTHER).text:find("^Stored") ~= nil and sam:on() and Feedback.granted(sam) == "")
+    assert(StoreCommand.run(sam, { words = { "ask" }, locked = true, stamp = "" }, "", false) == nil)
   end)
 end
 
