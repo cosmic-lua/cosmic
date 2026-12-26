@@ -43,6 +43,8 @@ local record Env
     "COSMIC_WEB_BOOT"
     --- "1" is development mode.
     "COSMIC_WEB_DEV"
+    --- The file that a program keeps its measures in.
+    "COSMIC_MEASURE"
     --- The roots clients trust by default.
     "COSMIC_CA_ROOTS"
     --- The lock's path, handed to a child that would take it.
