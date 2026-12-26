@@ -238,7 +238,7 @@ const tab = {
   again: () => { leaving = true; location.reload(); },
   /** Loads the page anew, which brings the newest version. What is typed and the windows come back. */
   async update() {
-    const w = talks().find(w => w.chat.text.value.trim());
+    const w = talks().find(w => !w.terminal && w.chat.text.value.trim());
     if (w) throw new Error(`${named(w)} has a message that is not sent: send it or clear it first`);
     await change(async () => { await typed_kept(); leaving = true; });
     location.reload();
