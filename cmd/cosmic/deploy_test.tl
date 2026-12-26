@@ -25,8 +25,14 @@ local record Metadata
 end
 local METADATA <const> = Shape.record_of("Metadata")
 
-local function reply(body: string, status?: integer): Http.Reply
-  return { status = status or 200, headers = {}, body = body }
+--- What Cloudflare answers where it does what it is asked.
+local function took(body: string): Http.Reply
+  return { status = 200, headers = {}, body = body }
+end
+
+--- What it answers where it does not.
+local function refusal(status: integer, body: string): Http.Reply
+  return { status = status, headers = {}, body = body }
 end
 
 local NONE <const> = '{"result":null,"success":false,"errors":[{"code":10007,"message":"This Worker does not exist."}]}'
@@ -57,10 +63,10 @@ local function run(words: {string}, answers?: {string: Http.Reply}, env?: {strin
           local given = answers and answers[request.method .. " " .. request.path]
           if given ~= nil then return given, "" end
           if request.path == "/workers/subdomain" then
-            return reply('{"result":{"subdomain":"mine"}}'), ""
+            return took('{"result":{"subdomain":"mine"}}'), ""
           end
-          if request.path:find("/settings$") ~= nil then return reply(NONE, 404), "" end
-          return reply('{"result":{"enabled":true}}'), ""
+          if request.path:find("/settings$") ~= nil then return refusal(404, NONE), "" end
+          return took('{"result":{"enabled":true}}'), ""
         end,
         build = function(_: {string}, path: string, name: string): deploy.Built
           built[#built + 1] = path .. " " .. name
@@ -117,7 +123,7 @@ local function test_a_first_deploy_makes_the_class_and_opens_the_address()
 end
 
 local function test_a_later_deploy_keeps_the_class_the_secrets_and_a_closed_address()
-  local there = { ["GET /workers/scripts/hello/settings"] = reply(OURS) }
+  local there = { ["GET /workers/scripts/hello/settings"] = took(OURS) }
   local came = run({ "cmd/hello" }, there)
   assert(came.ran.code == 0 and came.ran.out == "https://hello.mine.workers.dev\n", came.ran.err)
   local _, metadata = upload(came)
@@ -126,22 +132,22 @@ local function test_a_later_deploy_keeps_the_class_the_secrets_and_a_closed_addr
   for _, request in ipairs(came.requests) do
     assert(request.method ~= "POST")
   end
-  came = run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] = reply(OURS),
-    ["GET /workers/scripts/hello/subdomain"] = reply('{"result":{"enabled":false}}') })
-  assert(came.ran.code == 0 and came.ran.out == "" and came.ran.err:find("address is closed", 1, true) ~= nil, came.ran.err)
+  came = run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] = took(OURS),
+    ["GET /workers/scripts/hello/subdomain"] = took('{"result":{"enabled":false}}') })
+  assert(came.ran.code == 0 and came.ran.out == "" and came.ran.err:find("turn that on", 1, true) ~= nil, came.ran.err)
 end
 
 local function test_another_worker_is_never_written_over()
   for _, other in ipairs({ '{"result":{"bindings":[]}}', '{"result":{}}',
       '{"result":{"bindings":[{"type":"durable_object_namespace","name":"PROGRAM","class_name":"Other"}]}}' }) do
-    local came = run({ "--name", "site", "cmd/hello" }, { ["GET /workers/scripts/site/settings"] = reply(other) })
+    local came = run({ "--name", "site", "cmd/hello" }, { ["GET /workers/scripts/site/settings"] = took(other) })
     refused(came, 5, "did not make")
     assert(#came.built == 0)
   end
   -- Nor where Cloudflare does not say whether there is one.
-  refused(run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] = reply("no", 500) }), 5, "HTTP 500")
-  refused(run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] = reply("no", 404) }), 5, "HTTP 404")
-  refused(run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] = reply("{}") }), 5, "answer about hello")
+  refused(run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] = refusal(500, "no") }), 5, "HTTP 500")
+  refused(run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] = refusal(404, "no") }), 5, "HTTP 404")
+  refused(run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] = took("{}") }), 5, "answer about hello")
 end
 
 local function test_a_variable_goes_up_as_a_secret()
@@ -172,10 +178,11 @@ end
 local function test_a_failure_says_what_failed()
   refused(run({ "cmd/hello" }, nil, nil, 4), 4, "")
   refused(run({ "cmd/hello" }, { ["GET /workers/scripts/hello/settings"] =
-      reply('{"errors":[{"code":10000,"message":"Authentication error"}]}', 403) }), 5, "Authentication error (10000); CLOUDFLARE_API_TOKEN must")
-  refused(run({ "cmd/hello" }, { ["GET /workers/subdomain"] = reply(NONE, 404) }), 5, "workers.dev subdomain")
-  local came = run({ "cmd/hello" }, { ["PUT /workers/scripts/hello"] = reply('{"errors":[{"code":10027,"message":"too large"}]}', 413) })
+      refusal(403, '{"errors":[{"code":10000,"message":"Authentication error"}]}') }), 5, "Authentication error (10000); CLOUDFLARE_API_TOKEN must")
+  refused(run({ "cmd/hello" }, { ["GET /workers/subdomain"] = refusal(404, NONE) }), 5, "no workers.dev subdomain")
+  refused(run({ "cmd/hello" }, { ["GET /workers/subdomain"] = took('{"result":{}}') }), 5, "no workers.dev subdomain")
+  local came = run({ "cmd/hello" }, { ["PUT /workers/scripts/hello"] = refusal(413, '{"errors":[{"code":10027,"message":"too large"}]}') })
   assert(came.ran.code == 5 and came.ran.err:find("too large", 1, true) ~= nil and came.ran.out == "", came.ran.err)
-  came = run({ "cmd/hello" }, { ["POST /workers/scripts/hello/subdomain"] = reply("", 500) })
+  came = run({ "cmd/hello" }, { ["POST /workers/scripts/hello/subdomain"] = refusal(500, "") })
   assert(came.ran.code == 5 and came.ran.err:find("is in place, but has no address", 1, true) ~= nil, came.ran.err)
 end

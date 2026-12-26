@@ -276,7 +276,10 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
   local there, taken = standing(io, asked.name)
   if there == nil then return undone(taken) end
   local account, homeless = addressed(io, "/workers/subdomain")
-  if account == nil then return undone("the account's workers.dev subdomain: " .. homeless) end
+  local subdomain = if account ~= nil then account.subdomain or "" else "" end
+  if subdomain == "" then
+    return undone("the account has no workers.dev subdomain: " .. homeless)
+  end
   local made = io.build(read.argv, asked.path, asked.program)
   local program = made.bytes
   if program == nil then return made.code end
@@ -293,7 +296,7 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
       return undone(asked.name .. " is in place, but not its address: " .. unknown)
     end
     if open.enabled ~= true then
-      io.err("deploy: " .. asked.name .. " is in place; its workers.dev address is closed")
+      io.err("deploy: " .. asked.name .. " is in place, but nobody reaches it at workers.dev: turn that on in its settings at Cloudflare to open it")
       return bare.ok
     end
   else
@@ -303,7 +306,7 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
       return undone(asked.name .. " is in place, but has no address: " .. opened.why .. "; turn workers.dev on in its settings at Cloudflare")
     end
   end
-  local wrote, lost = io.out("https://" .. asked.name .. "." .. (account.subdomain or "") .. ".workers.dev\n")
+  local wrote, lost = io.out("https://" .. asked.name .. "." .. subdomain .. ".workers.dev\n")
   return bare.written(complain, wrote, lost)
 end
 
@@ -367,7 +370,7 @@ verb.spec = {
     end
     return run(read, { out = bare.out, err = bare.err, env = env, send = send, build = built, script = script })
   end,
-  exits = "`deploy` prints the program's address and exits 0 once it is in place, 2 when it refuses the command line, 4 where a file does not compile, and 5 where a variable is not set, Cloudflare refuses, or this cosmic has no core for wasm.",
+  exits = "`deploy` prints the program's address, or says that its owner has closed that, and exits 0 once it is in place, 2 when it refuses the command line, 4 where a file does not compile, and 5 where a variable is not set, Cloudflare refuses, or this cosmic has no core for wasm.",
   passthrough = "it needs an account at Cloudflare, so its own test holds it (cmd/cosmic/deploy_test.tl)",
 }
 
