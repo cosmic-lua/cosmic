@@ -1038,6 +1038,8 @@ local class Desk
       local text = ask["text"]
       if not (text is string) then return nil, Failure.new("markdown takes a text") end
       return { html = Html.raw(Markdown.html(text)) }
+    elseif what == "marks" then
+      return require("cmd.cosmic.tabos.marks").answer(ask)
     elseif what == "highlight" then
       local text, name = ask["text"], ask["name"]
       if not (text is string) or not (name is string) then

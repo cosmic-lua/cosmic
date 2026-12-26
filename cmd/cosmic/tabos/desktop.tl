@@ -364,7 +364,9 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
   local nothing, desktop = Shape.record_of("Nothing"), Shape.record_of("Desktop")
   return {
     asks(ask, "look", nothing, desktop,
-      "The desktop now: its size, and its windows, the one in front first. `window` is the number of one, which each call takes and gives by that name."),
+      "The desktop now: its size, and its windows, the one in front first. `window` is the number of one, which each call takes and gives by that name. " ..
+        "What the person draws or writes over them with the pen is the file marks.svg: the title of each mark says in words what it is on. You may add shapes there, to point at something: " ..
+        "a <g data-window=\"WINDOW\"> counts from the upper left corner of that window, and any other from that of the desktop."),
     McpServer.structured_tool(Shape.record_of("Read"), Shape.record_of("Text"), {
       name = "read",
       description = "All that a window holds, as text: a terminal with everything it printed. A long text comes in parts of 100 KB, and goes on at from = next. " ..

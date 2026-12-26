@@ -27,7 +27,7 @@ const taken = io => new Promise(done => {
   io.begun(one);
 });
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
-const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'search', 'terminal']);
+const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'pen', 'search', 'terminal']);
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
@@ -136,7 +136,7 @@ export class Shell {
     switch (name) {
       case 'cosmic': return this.verbs.run(words, io);
       case 'open': {
-        if (!words[0]) throw new Error('open URL|FILE, or open agent|chat|files|guide|log|machines|terminal');
+        if (!words[0]) throw new Error('open URL|FILE, or open agent|chat|files|guide|log|machines|pen|terminal');
         if (words[0] === 'chat' && /^\d+$/.test(words[1] ?? '')) return void await tab.window('chat ' + words[1]);
         // An agent opens a window by its name, as `desk open` does.
         if (WINDOWS.has(words[0])) return void await tab.window(this.agent ? words[0] : words[0] === 'terminal' ? 'another' : words[0] === 'guide' && words[1] === 'home' ? 'home' : words[0]);
