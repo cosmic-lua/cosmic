@@ -235,6 +235,8 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
 
 /* What a tap enters under a terminal: taps.js. */
 #words { display: none; flex: none; gap: 8px; padding: 6px 10px 8px; overflow-x: auto; scrollbar-width: none; user-select: none; -webkit-user-select: none; } #words button { flex: none; max-width: 85%; min-height: 40px; padding: 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; border: 1px solid var(--edge); border-radius: 20px; background: var(--bar); color: var(--link); font: 14px var(--mono); } #words.waits { opacity: .5; }
+.light { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; pointer-events: none; user-select: none; -webkit-user-select: none; } :is(.app, .term):has(> .light) { position: relative; }
+.light > i { position: absolute; box-sizing: content-box; border-radius: 3px; background: rgb(0 159 255 / .22); box-shadow: 0 0 0 2px rgb(0 159 255 / .22); } .light.block > i { margin: -4px -8px; padding: 4px 8px; border-left: 3px solid var(--blue); border-radius: 2px 5px 5px 2px; background: rgb(0 159 255 / .13); box-shadow: none; }
 ::highlight(noted) { background: #3a3200; text-decoration: underline var(--link); } ::highlight(tapped) { background: var(--pick); color: var(--ink); }
 /* All windows, on a phone: phone.js. The button counts them, and lies over the bar of the one in front. */
 body { counter-reset: windows; } .window { counter-increment: windows; }

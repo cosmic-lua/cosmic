@@ -57,7 +57,9 @@ const PLAYED={content:`self.SpeechRecognition=class{constructor(){self.live=this
  await p.evaluate(()=>{self.deaf=false;});const quote=p.locator('#said .about'),open=async want=>{await p.locator('#speak').tap();await p.waitForTimeout(300);assert.equal(await quote.isVisible(),want);},beside=async()=>{await p.touchscreen.tap(200,60);await shut();};
  await p.waitForFunction(()=>!tab.desk.windows().find(w=>w.chat&&!w.terminal).chat.busy);await picks();await open(true);assert.match(await p.innerText('#said .who'),/Chat.* gets it when you send it/);
  await p.locator('#said').getByRole('button',{name:'Leave the selected text out'}).tap();await field.fill('only words');await send.tap();await shut();await p.waitForFunction(()=>/only words/.test(tab.desk.windows().find(w=>w.chat&&!w.terminal).chat.mine));assert.equal(await last(),'only words');
- await picks();await open(true);await beside();await p.evaluate(()=>getSelection().removeAllRanges());await open(false);await field.fill('kept');await beside();
+ await picks();await open(true);await beside();await p.evaluate(()=>getSelection().removeAllRanges());await open(true);assert.equal(await p.innerText('#said .about span'),'one the heron','what is lit');await beside();
+ // At the end of a chat nothing is lit.
+ await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));await p.waitForTimeout(200);await open(false);await field.fill('kept');await beside();
  // Words that were kept are not about what is selected later. The press itself may drop the selection.
  await picks();await open(false);await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();
  await picks();await p.evaluate(()=>document.querySelector('#speak').addEventListener('pointerup',()=>getSelection().removeAllRanges(),{once:true}));await open(true);
