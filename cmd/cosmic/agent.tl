@@ -2262,7 +2262,7 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   end
   if gives(open) then return nil, real ~= nil and gives(covered(now, real)) end
   -- A grant below another takes its place there, so it gives what that one gave too.
-  local wanted, why = AgentGrant.wanted(request.path, request.letters .. (open or ""), here, r.io.env("HOME"), r.io.env("PATH"))
+  local wanted, why = AgentGrant.wanted(request.path, request.letters .. (open or ""), here, r.io.env("HOME"))
   if wanted == nil then return tostring(why), false end
   local grant = wanted.path .. ":" .. wanted.letters
   local refused_before = openings.refused[grant]

@@ -766,7 +766,8 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
     'local ok, why = pcall(Host.request_access, "../home/.hidden", "r")\nprint(ok, why)',
     'Host.request_access("../home/data", "r")\nprint((require("cosmic.fs").read("../home/data/a.txt")))',
     'local Fs = require("cosmic.fs")\nprint((Fs.read("../home/data/a.txt")), (Fs.write("../home/data/b.txt", "b")), (Fs.read("../home/other/a.txt")))',
-    'Host.request_access("../home/other", "rwc")\nHost.reply("ANSWER")',
+    'print(pcall(Host.request_access, "../home/other", "rwc"))',
+    'Host.reply("ANSWER")',
   }
   local judges: mut {string} = {}
   local seen: mut {string} = {}
@@ -779,14 +780,16 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
     return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(#seen), name = "run",
       input = { code = steps[#seen] or "" } } }, stop_reason = "tool_use" }))
   end)
-  assert(ran.code == 0 and #seen == 4 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. " " .. tostring(#seen) .. ": " .. ran.err)
-  assert(#judges == 2 and judges[1]:find("read the directory", 1, true) ~= nil and judges[1]:find("/home/data", 1, true) ~= nil and
+  assert(ran.code == 0 and #seen == 5 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. " " .. tostring(#seen) .. ": " .. ran.err)
+  assert(#judges == 1 and judges[1]:find("read the directory", 1, true) ~= nil and judges[1]:find("/home/data", 1, true) ~= nil and
       judges[1]:find("PERSON-WORDS", 1, true) ~= nil, judges[1])
   local second, third, fourth = seen[2], seen[3], seen[4]
   assert(second:find("nobody is there to ask", 1, true) ~= nil, second)
   assert(third:find("INSIDE", 1, true) == nil and third:find("PERSON-WORDS", 1, true) ~= nil, third)
   assert(fourth:find("INSIDE\\tnil\\tnil", 1, true) ~= nil, fourth)
   assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
+  -- One to be written is the person's to open, whatever the judge would say.
+  assert(seen[5]!:find("--grant " .. base .. "/home/other:rwc", 1, true) ~= nil, seen[5])
   assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
 end
 
