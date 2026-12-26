@@ -18,6 +18,11 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   ok('goes on with the newest session, and shows a message once',(await all('.mine')).join()==='one'||(await all('.mine')).join()==='first,one',await talk());
   ok('an answer',(await all('.theirs')).at(-1)==='done',await talk());
   ok('one line for what ran, which opens',(await all('.did summary')).at(-1)==='Ran a program'&&/print\("x"\)/.test(await p.evaluate(()=>[...document.querySelectorAll('.told details')].at(-1).textContent)),await talk());
+  // Lines are broken with a look ahead, but not where words still come, also while words of mine wait below them.
+  const breaks=()=>p.evaluate(()=>[...document.querySelectorAll('.told .page p')].map(x=>getComputedStyle(x).textWrapStyle)),tells=(busy,...all)=>p.evaluate(([busy,all])=>{const {chat}=tab.desk.windows().find(w=>w.chat&&!w.terminal);chat.busy=busy;for(const one of all)chat.tells(one);chat.page.working();},[busy,all]);
+  await tells(true,{type:'turn',on:true},{type:'delta',text:'One.\n\nTwo'},{type:'sent',text:'Three'});await p.waitForFunction(()=>/Two[^]*Three/.test(document.querySelector('.told').innerText));
+  ok('the lines of what the agent says now stay',(await breaks()).slice(-4).join()==='pretty,auto,auto,pretty',await breaks());
+  await tells(false,{type:'heard',count:1},{type:'turn',on:false});await rest();ok('others are broken with a look ahead',(await breaks()).every(x=>x==='pretty'),await breaks());
   // What the person wrote stands as they typed it, and a long word costs nothing.
   const typed='look at __init__.py and   a*b*c, <b>x</b>\n    indented\n# Title';await say(typed);await rest();ok('my words are no Markdown',(await all('.mine')).at(-1).replace('\u00a0',' ')===typed,(await all('.mine')).at(-1));
   await say('x'.repeat(60000));const long=Date.now();await rest();ok('a long word holds nothing up',Date.now()-long<4000,Date.now()-long);
