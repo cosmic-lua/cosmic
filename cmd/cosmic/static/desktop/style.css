@@ -256,6 +256,8 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
   #keys { position: absolute; z-index: 2147482000; left: 0; right: 0; bottom: 0; }
   /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades. */
   .window:has(> .body > .term), .painted #desk .window.window:has(> .body > .term), .painted #desk:has(> .window ~ .window) .window.window:has(> .body > .term) { background: rgb(10 10 10 / .84); }
+  /* The page has nothing to scroll: a swipe that goes past the end of a window moves neither it nor the browser's bars. */
+  html { overscroll-behavior: none; }
   .term { overscroll-behavior: contain; -webkit-mask-image: linear-gradient(#0000, #000 16px); mask-image: linear-gradient(#0000, #000 16px); }
   /* A cursor that shows before the keyboard is open too. */
   .live input:placeholder-shown { background: linear-gradient(var(--blue), var(--blue)) 0 / .6em 100% no-repeat; }
