@@ -36,7 +36,6 @@ local PackIndex = require("internal.cosmic.git_pack_index")
 local Heap = require("internal.cosmic.heap")
 local HeldTree = require("internal.cosmic.held_tree")
 local RelativeName = require("internal.cosmic.relative_name")
-local Wasm = require("internal.cosmic.wasm")
 
 local record Git
   --- What an object is.
@@ -8256,8 +8255,7 @@ function Git.init(path: string, branch?: string): (Git.Repo) | (nil, Failure)
     local gone, gtrouble = Fs.remove(gitdir .. "/link")
     if not gone then return undo(nil, gtrouble) end
   end
-  -- A web page's program can make a link, but the page keeps none once it ends: git would call it deleted.
-  if not linked or Wasm.here then config = config .. "\tsymlinks = false\n" end
+  if not linked then config = config .. "\tsymlinks = false\n" end
   -- A file system that folds case finds the file by another spelling.
   local folded, _ = sys.lstat(gitdir .. "/CoNfIg")
   if folded ~= nil then config = config .. "\tignorecase = true\n" end

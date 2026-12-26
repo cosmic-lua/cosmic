@@ -17,14 +17,17 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   from before this that no passkey locks is not opened: the page offers to start over.
 - [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages. `New` opens another chat, and `open chat` the last one again. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
-  the question is kept, in the window's folder until they say something. The list in its bar holds the models that
+  the question is kept in the window's folder until they say something. The list in its bar holds the models that
   `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
 - [`prompt.js`] has a terminal's prompt take plain words for the agent beside commands, once there is a key. The shell says whose
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary: the page asks before it opens
-  a site or reaches a host, and the models are the only hosts it has unasked. A yes is for all agents and apps: the secret `hosts` keeps
+  a site or reaches a host, and the models are the only hosts it has unasked. Auto mode is on until `cosmic hosts auto off`: the
+  agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
+  where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
+  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
   it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
@@ -50,6 +53,12 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `w.settings()`, and an app by [`cosmic/ui.tl`]'s `settings`: an editor has `wrap` and `numbers`, a chat has `model`. What a new window begins with
   is in `~/.config/cosmic/settings`, as `editor: wrap off`, `*.md: numbers on` or `NAME: size 20` for the app `NAME`; `agent: model haiku` there is what
   `cosmic agent model` keeps. What was set of an editor or an app stays with its window. [`tests/settings.cjs`] tests this.
+- [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
+  to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
+  for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
+- `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
+  change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
+  for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
 - A window keeps what is its own in `.local/share/windows/ID`: the sessions of its agent, and, once it is closed, what it showed. So a closed
   chat or terminal, or a text that was not saved, is still in `/dev/windows`, with `"open":false` in its `ctl`, until `rm -r /dev/windows/ID`
   removes it with that folder; an agent asks first. `open ID` opens it again. A window that only shows a file leaves nothing.
@@ -71,6 +80,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   thing that nothing keeps it from is to hold the graphics card, which all windows share, for one frame; it is not drawn again after that.
   [`apps/darkroom.tl`] changes the colors of a photo so, and [`tests/shader.cjs`] tests it.
 - [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
+- `language.js` keeps one `cosmic lsp` for each project with a `.tl` file that a person types in, in any app's editor. It shows what a build would
+  refuse, in place and in a list, and `hints.js` the names that fit and the help of a name. Both are read at the first key, so no start waits for them.
 - The windows of files, of machines and of the log are such apps as well, [`apps/files.tl`], [`apps/machines.tl`] and [`apps/log.tl`], and so is what shows a picture, a text or Markdown, [`apps/view.tl`], and what edits one, [`apps/edit.tl`], one program for each file, which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
@@ -176,6 +187,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/wireguard.cjs`] tests it.
 
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
+[`agent_auto.tl`]: ../cmd/cosmic/agent_auto.tl
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
 [`apps/darkroom.tl`]: apps/darkroom.tl
 [`apps/edit.tl`]: apps/edit.tl
@@ -201,6 +213,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic.measure`]: ../cosmic/measure.tl
+[`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
 [`desktop.yml`]: ../.github/workflows/desktop.yml
@@ -213,6 +226,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
+[`net.js`]: ../cmd/cosmic/static/desktop/net.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
@@ -232,6 +246,8 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
 [`tests/models.cjs`]: tests/models.cjs
+[`tests/net.cjs`]: tests/net.cjs
+[`tests/open.cjs`]: tests/open.cjs
 [`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/settings.cjs`]: tests/settings.cjs

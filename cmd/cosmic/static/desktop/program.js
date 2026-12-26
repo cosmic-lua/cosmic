@@ -10,7 +10,7 @@ let next = 0, agent = false, host, database, surfaces = null;
 function remote(url, stream, held = false, named = true) {
   const id = ++next;
   let unsent = 0;
-  streams.set(id, stream);
+  streams.set(id, stream); stream.breaks = url === 'interrupt:';
   send({open: id, url, held, named});
   return {
     // Of an offered file, whose page says when it has done what was written.
@@ -36,7 +36,7 @@ let made = new Map();
 /** Puts there what the last build left: each a path, that of a directory ending in a slash, a Blob, and what `place` has too. */
 function builds(files) {
   for (const [path, blob, mode, at, ino] of files) {
-    const bare = path.replace(/\/$/, ''), node = blob ? host.node('file', new BlobBytes(blob), host.store(path).store, mode) : host.node('dir', null, host.store(path).store, mode);
+    const bare = path.replace(/\/$/, ''), node = blob ? host.node(mode === LINK ? 'link' : 'file', new BlobBytes(blob), host.store(path).store, mode === LINK ? 0o777 : mode) : host.node('dir', null, host.store(path).store, mode);
     host.parents(path);
     if (at) node.time = node.changed = at;
     if (ino) node.inode = ino;
@@ -46,16 +46,18 @@ function builds(files) {
 }
 /** What is there now for the next program, or null where this one left it as it was. */
 function left() {
-  const nodes = [...host.nodes].filter(([path, node]) => MADE.some(root => (path + '/').startsWith(root)) && (node.kind === 'dir' || (node.kind === 'file' && node.bytes)));
-  const files = nodes.filter(([, node]) => node.kind === 'file');
+  const nodes = [...host.nodes].filter(([path, node]) => MADE.some(root => (path + '/').startsWith(root)) && (node.kind === 'dir' || node.bytes));
+  const files = nodes.filter(([, node]) => node.kind !== 'dir');
   if (files.length === made.size && files.every(([path, node]) => same(node, made.get(path)))) return null;
-  return nodes.map(([path, {kind, bytes, mode, changed, inode}]) => kind === 'dir' ? [path + '/', null, mode, changed, inode] : [path, bytes.blob ?? new Blob([bytes.bytes.subarray(0, bytes.size)]), mode, changed, inode]);
+  return nodes.map(([path, node]) => { const {bytes, mode, changed, inode} = node; return node.kind === 'dir' ? [path + '/', null, mode, changed, inode] : [path, bytes.blob ?? new Blob([bytes.bytes.subarray(0, bytes.size)]), mode_of(node), changed, inode]; });
 }
 
 const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
 /** What each file and each empty directory was when the page last had it, by its name for the page: `bytes` and `count`, how
  *  often they had changed, and the `mode`. */
-const known = node => ({bytes: node.bytes, count: node.bytes?.changes, mode: node.mode});
+/** The page keeps a symbolic link as a file of its target, with this mode, as git does. */
+const LINK = 0o120777, mode_of = node => node.kind === 'link' ? LINK : node.mode;
+const known = node => ({bytes: node.bytes, count: node.bytes?.changes, mode: mode_of(node)});
 const same = (node, was) => !!was && node.bytes === was.bytes && node.bytes?.changes === was.count;
 
 /** The mode of a file for which nobody chose one: a program is one that runs. */
@@ -66,7 +68,7 @@ function place(name, blob, mode, at, ino, row) {
   const path = inside(name);
   host.parents(path);
   if (name.endsWith('/')) return void kept.set(name, {});
-  const node = host.node('file', new BlobBytes(blob, row), host.store(path).store, mode ?? usual(blob));
+  const node = host.node(mode === LINK ? 'link' : 'file', new BlobBytes(blob, row), host.store(path).store, mode === LINK ? 0o777 : mode ?? usual(blob));
   if (at) node.time = node.changed = at;
   if (ino) node.inode = ino;
   host.nodes.set(path, node); kept.set(name, known(node));
@@ -75,10 +77,10 @@ function place(name, blob, mode, at, ino, row) {
  *  mode that it had where `mode` is undefined. */
 function take(name, blob, mode, at, ino) {
   const node = host.nodes.get(inside(name)), was = kept.get(name);
-  if (!name.endsWith('/') && node && (node.kind !== 'file' || node.users > 0 || !same(node, was))) return;
+  if (!name.endsWith('/') && node && (!/^(file|link)$/.test(node.kind) || node.users > 0 || !same(node, was))) return;
   if (blob) {
-    const chose = was && node && node.mode !== was.mode;
-    place(name, blob, mode === undefined ? node?.mode : mode, at, ino);
+    const chose = was && node?.kind === 'file' && mode_of(node) !== was.mode;
+    place(name, blob, mode === undefined && node?.kind === 'file' ? node.mode : mode, at, ino);
     // A mode that this program chose meanwhile stays, and is still to be told.
     if (chose) host.nodes.get(inside(name)).mode = node.mode;
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
@@ -94,6 +96,15 @@ function windows(rows) {
   // What is said there may be long in coming.
   for (const [id, names] of rows) for (const name of names) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`, name === 'session');
   for (const [id] of rows) host.offer_removal(WINDOWS + id, `window:${id}`);
+}
+
+/** Offers the tailnet as files (net.js): how it stands, and the `machines` that it has now, or null where the tab is on none. */
+function net(machines) {
+  if (!Host.PAUSES) return;
+  if (!host.nodes.has('/net/status')) host.offer('/net/status', 'net:status');
+  for (const path of [...host.nodes.keys()]) if (path.startsWith('/net/peers/') ? !machines?.includes(path.split('/')[3]) : !machines && path.startsWith('/net/listen')) host.nodes.delete(path);
+  for (const name of machines ?? []) if (!host.nodes.has(`/net/peers/${name}`)) { host.offer(`/net/peers/${name}/status`, `net:peers/${name}/status`); host.offer_numbers(`/net/peers/${name}/tcp`, `net:peers/${name}/tcp`); }
+  if (machines) host.offer_numbers('/net/listen', 'net:listen');
 }
 
 /** Removes the folders that are empty now that another program took `names` out of them, but for those in `stay`. */
@@ -121,14 +132,14 @@ function changes() {
   for (const [path, node] of host.nodes) {
     // A directory is kept while it is empty, as a name that ends in a slash.
     const empty = node.kind === 'dir' && path.startsWith(HERE) && !parents.has(path);
-    const name = empty ? outside(path) + '/' : node.kind === 'file' && node.bytes ? outside(path) : null;
+    const name = empty ? outside(path) + '/' : /^(file|link)$/.test(node.kind) && node.bytes ? outside(path) : null;
     if (!name) continue;
     seen.add(name);
     const was = kept.get(name);
-    if (empty ? was : same(node, was) && was.mode === node.mode) continue;
+    if (empty ? was : same(node, was) && was.mode === mode_of(node)) continue;
     const {bytes, size} = node.bytes ?? {};
     // A mode is told where the program chose it: another may have chosen since.
-    put.push([name, empty ? new Blob([]) : node.bytes.blob ?? new Blob([bytes.subarray(0, size)]), ...(empty ? [] : [was?.mode === node.mode ? undefined : node.mode, node.changed, node.inode])]);
+    put.push([name, empty ? new Blob([]) : node.bytes.blob ?? new Blob([bytes.subarray(0, size)]), ...(empty ? [] : [node.kind === 'file' && was?.mode === node.mode ? undefined : mode_of(node), node.changed, node.inode])]);
     kept.set(name, empty ? {} : known(node));
   }
   for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); gone.push(name); }
@@ -161,6 +172,7 @@ self.onmessage = async ({data}) => {
     return;
   }
   if (data.windows && host) return windows(data.windows);
+  if ('machines' in data && host) return net(data.machines);
   if (data.from) {
     const heard = others.get(data.from);
     if (data.bytes) return heard?.said(data.fd, data.bytes);
@@ -171,12 +183,12 @@ self.onmessage = async ({data}) => {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();
     if (data.done) stream?.handler.done();
-    if (data.bytes) stream?.push(data.bytes);
+    if (data.bytes) { if (stream?.breaks) host.breaks(); stream?.push(data.bytes); }
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, built, given = {}, terminal, policies = []} = data, schemes = {};
-  for (const name of ['unix', 'interrupt', 'complete', 'jobs', 'drawn', 'prompt', 'window']) schemes[name] = remote;
+  for (const name of ['unix', 'interrupt', 'complete', 'jobs', 'drawn', 'prompt', 'window', 'net']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
@@ -206,7 +218,7 @@ self.onmessage = async ({data}) => {
   // A database may be a program, which starts only with a mode that lets it.
   const row = [];
   for (const [name, blob, mode, at, ino] of files) place(name, blob, mode, at, ino, row);
-  windows(data.windows);
+  windows(data.windows); net(data.machines);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.

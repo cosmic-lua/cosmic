@@ -148,7 +148,8 @@ export class Shell {
         if (WINDOWS.has(words[0])) return void await tab.window(this.agent ? words[0] : words[0] === 'terminal' ? 'another' : words[0] === 'guide' && words[1] === 'home' ? 'home' : words[0]);
         const got = await tab.meant(words[0], cwd);
         if (got?.kind === 'folder') throw new Error(`${words[0]} is a folder`);
-        return void await tab.open(got ? [got.to, got.line, got.column].filter(Boolean).join(':') : words[0]);
+        if (got?.kind === 'command') throw new Error(`a rule of open.tl makes this line of it: ${got.to}`);
+        return void await tab.open(!this.agent || !got || got.ruled ? words[0] : [got.to, got.line, got.column].filter(Boolean).join(':'), got);
       }
       case 'desk': {
         // What an agent may do at the desktop, for scripts too: `desk look`, `desk open what=files`, `desk arrange tile=k7f2,b3x9`.
@@ -168,10 +169,10 @@ export class Shell {
         // What came in goes to the chat, with where it is from and the person's words.
         if (io.terminal) throw new Error('LINE | comment [WORDS…], or comment [WORDS…] < FILE');
         // A line in the background may be long gone from the prompt when its input ends.
-        const line = this.terminal.ran_line, text = await taken(io);
+        const line = this.terminal.ran_line, by_hand = this.terminal.by_hand([name, ...words]), text = await taken(io);
         if (text === null) return 130;
         if (!text.trim()) throw new Error('nothing came in');
-        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal);
+        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal, by_hand);
       }
       case 'edit': {
         if (!words[0]) throw new Error('edit FILE[:LINE]');

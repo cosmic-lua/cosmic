@@ -6,7 +6,7 @@ import {bare} from './terminal.js';
 
 const LINES_MOST = 5, LONG = 60, LONGEST = 200, NEAR = 8, FIRST = ['ls', 'hint'];
 /** A word that may name a file or a site. Any other has a tap open the keyboard, which the browser lets no answer from elsewhere do. */
-const NAMES = /[\w)][./][\w(]|\/$|^~\/./, ENTERED = /^~(?:\/.*?)? \$ (.*\S)\s*$/;
+const NAMES = /[\w)][./][\w(]|\/$|^~\/./, SIGNS = /[\d#:@=]/, ENTERED = /^~(?:\/.*?)? \$ (.*\S)\s*$/;
 /** A line of the prompt, which names the directory that what follows was printed in. */
 const RAN = /^(~(?:\/[^\n]*?)?) [$✦] /gm, BLOCKS = '.part, pre, p, li, td, th, h1, h2, h3, h4, .mine, .theirs, .window > .body', LINE = 1000;
 /** Whether a button can show all of `line`: no sign in it that is not seen, and no gap that has its end look like another line. */
@@ -53,8 +53,8 @@ export function follow(desk, go) {
   });
 }
 
-/** Keeps the row in the terminal in front: `front()` is its window, and `offer({before, after, at, line, now})` what a word gives, {word, lines, left, right}. */
-export function taps(desk, {front, offer}) {
+/** Keeps the row in the terminal in front: `front()` is its window, `ruled()` whether the person has rules, which a word with a digit or a sign may be for, and `offer({before, after, at, line, now})` what a word gives, {word, lines, left, right}. */
+export function taps(desk, {front, offer, ruled}) {
   const row = Object.assign(document.createElement('div'), {id: 'words'});
   let offered = null, count = 0;
   const mark = range => { if (!self.CSS?.highlights) return; if (range) CSS.highlights.set('tapped', new Highlight(range)); else CSS.highlights.delete('tapped'); };
@@ -88,7 +88,7 @@ export function taps(desk, {front, offer}) {
     if (!PHONE.matches || !terminal || w.agent || event.target.closest('.types, .talk, a, button') || !getSelection().isCollapsed) return;
     const met = terminal.idle ? word_at(event) : null, typing = document.body.classList.contains('typing');
     const again = met?.line.match(ENTERED)?.[1], line = shown(again ?? '', LONGEST) && terminal.entered.includes(again) ? again : '';
-    if (!met || !(NAMES.test(met.word) || (!typing && line))) { if (offered) { offered = null; mark(); draw(); } return; }
+    if (!met || !(NAMES.test(met.word) || (ruled() && SIGNS.test(met.word)) || (!typing && line))) { if (offered) { offered = null; mark(); draw(); } return; }
     // The terminal would open the keyboard. Where it is open, it stays.
     event.stopPropagation(); if (typing) terminal.input.focus({preventScroll: true});
     const now = terminal.prompt.textContent.replace(/\s*\S\s*$/, '');

@@ -243,6 +243,8 @@ export class Terminal {
   ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); this.turns(); }
   /** Tells whoever asks that a line runs now, or that one has ended. */
   turns() { this.node.dispatchEvent(new Event('turn', {bubbles: true})); }
+  /** Whether `words` stand in the line that the person had this terminal run, so that no script says them. */
+  by_hand(words) { const plain = text => text.replace(/["'\\]/g, '').replace(/\s+/g, ' ').trim(); return ` ${plain(this.whole ?? this.ran_line ?? '')} `.includes(` ${plain(words.join(' '))} `); }
   /** The shell runs `whole`, which stands at the prompt, also where it was typed while something else ran. */
   runs(whole) {
     if (!this.shown) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '', this.ran_line = whole;
