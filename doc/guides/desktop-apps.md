@@ -131,9 +131,7 @@ cosmic apps/notes.tl # exits 1
   again.
 - `key` is called with each key that is pressed while the window is in front and
   no field, box, list or slider has the focus, for a game or a shortcut.
-- [`Ui.offer`] puts a line at the prompt of a terminal, which the person runs
-  with Enter: for what an app may not do, such as `cosmic tailscale up`.
-- [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. All three
+- [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
   work only after a press of the person's.
 - [`cosmic.http`] reaches the network. The person is asked once for each host,
   and the yes is kept for all apps and agents.
@@ -199,7 +197,6 @@ or `desk arrange '{"tile": [1, 2]}'`.
 [`Ui.hear`]: ../../cosmic/ui.tl
 [`Ui.keyed`]: ../../cosmic/ui.tl
 [`Ui.meter`]: ../../cosmic/ui.tl
-[`Ui.offer`]: ../../cosmic/ui.tl
 [`Ui.open`]: ../../cosmic/ui.tl
 [`Ui.Pen`]: ../../cosmic/ui.tl
 [`Ui.picture`]: ../../cosmic/ui.tl

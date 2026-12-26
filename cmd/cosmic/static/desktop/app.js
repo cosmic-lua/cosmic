@@ -105,13 +105,13 @@ const on = {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
-    waiting?.done(s); waiting = null;
+    waiting?.done(s); waiting = null; looks();
     reopen();
   },
   /** The WireGuard tunnel is up. Where the tab is on a tailnet too, the windows wait for that. */
   async tunnel() { if (await free()) reopen(); },
   down({why}) {
-    joining = up = false; link = null; who('');
+    joining = up = false; link = null; who(''); looks();
     cosmic('hello').then(({tunnel}) => { if (tunnel.up) reopen(); }).catch(() => {});
     if (waiting) { waiting.fail(new Error(why || 'given up')); waiting = null; } else if (why) note(why);
   },
@@ -164,10 +164,10 @@ async function join(control, key, name, auth_key, mine = given) {
 const tab = {
   hello: () => cosmic('hello'),
   async up({exit, ...how}) {
-    if (exit === '') await cosmic('exit', {name: ''});
+    if (exit === '') { await cosmic('exit', {name: ''}); looks(); }
     const me = await this.join(how);
     if (!exit) return me;
-    await cosmic('exit', {name: exit});
+    await cosmic('exit', {name: exit}); looks();
     return cosmic('status');
   },
   async join({name, control, key, auth, login}) {
@@ -950,9 +950,11 @@ async function search(text) {
   if (text && field) { field.value = text; field.dispatchEvent(new Event('input')); }
   if ((!PHONE.matches || !text) && w.node.classList.contains('front') && document.activeElement === document.body) field?.focus();
 }
+/** Has the window of machines show how the tailnet stands now. */
+function looks() { windows.get('machines')?.ticks?.(); }
 function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
-  if (there) { front(there); return there; }
+  if (there) { front(there); there.ticks?.(); return there; }
   const w = show(name, title, wide, tall);
   if (w.rest) { if (w.problems.length) w.draws(); return w; }
   return teal(Object.assign(w, {file: `apps/${name}.tl`, name: title}));
@@ -1156,12 +1158,6 @@ function type(line, home = false) {
   const w = idle ?? shellWindow(true);
   front(w); w.terminal.input.focus(); w.terminal.enter(home && idle && w.terminal.prompt.textContent.trim() !== '~ $' ? `(cd ~ && ${line})` : line);
 }
-/** Puts `line` at the prompt of a terminal of the person's, who runs it with Enter: an app wrote it. */
-function offers(line) {
-  if (line.length > LINE_MOST || /[\p{Cc}\p{Cf}]/u.test(line)) throw new Error('that is no line to type');
-  const w = stack().find(w => w.terminal?.idle && !w.agent && !w.terminal.unsent()) ?? shellWindow(true);
-  front(w); w.terminal.offer(line);
-}
 /** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
 const rendered = async text => (await cosmic('markdown', {text})).html;
 /** The terminal makes room for `w`, at the right edge, where there is some: it goes to the left, and is narrower where it must be. */
@@ -1276,8 +1272,7 @@ function teal(w) {
   const {file} = w;
   runs_app(w, kernel, {note,
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
-    opens: async (hand, {what, edit: typing, window, find, line}) => {
-      if (line !== undefined) return offers(String(line));
+    opens: async (hand, {what, edit: typing, window, find}) => {
       const at = window === undefined ? await opens(hand, String(what), typing === true) : [...windows.values()].find(w => w.id === window);
       if (!at && window !== undefined) throw new Error('that window is closed');
       if (window !== undefined) front(at);
@@ -1291,9 +1286,14 @@ async function opens(hand, what, typing) {
   const path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
   if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
   if (Object.hasOwn(apps, what)) return void open(what);
-  // The name of a machine has a slash after it, and no file has. The desktop's own window opens it as the person does, who pressed there.
-  const site = /^https?:/.test(what) ? what : /^[^/]+\/$/.test(what) ? `http://${what}` : null;
-  if (site && hand.own) return void browse(what);
+  // What the window of machines does, as the person who pressed there: it runs a command, or ends the way out. The name of a machine has a slash after it.
+  if (/^(cosmic |exit:$)/.test(what)) {
+    if (!hand.own) throw new Error(`only the desktop's own window does that: type ${what === 'exit:' ? 'cosmic tailscale up --exit-node=' : what} in a terminal`);
+    if (what !== 'exit:') return void type(what);
+    await cosmic('exit', {name: ''}); return looks();
+  }
+  const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)+\/$/.test(what) ? `http://${what}` : null;
+  if (hand.own && (site || what.endsWith('/'))) return void browse(what);
   if (!site) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return view(file); }
   await hand.act('open', {what: site});
 }
@@ -1368,8 +1368,6 @@ const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 /** The most letters of what a script that an agent tries gives back, and of a message to an agent. */
 const SENT_MOST = 1 << 16;
-/** The longest line that an app may put at a prompt. */
-const LINE_MOST = 1000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */

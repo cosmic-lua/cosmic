@@ -153,6 +153,8 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   /** Ends what runs here, and resolves once that is so, also for a window of this file that was closed. */
   const rest = async () => { turn++; end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
 
+  /** Has the app look now at what it looks at every few seconds. */
+  w.ticks = () => { if (live && live.timer !== null && !live.owed) live.send({tick: true}); };
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
   const run = (code, own, mine, done) => {
     const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(own), problems = [];

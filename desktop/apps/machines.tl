@@ -1,5 +1,6 @@
 --- The machines of your tailnet. This window is the desktop's own; as apps/machines.tl among your files it is yours, and yours is
---- what `open machines` shows: type `edit apps/machines.tl`, change it, and save. Remove that file, and this one is back.
+--- what `open machines` shows: type `edit apps/machines.tl`, change it, and save. Remove that file, and this one is back. The commands that
+--- this one runs with [`Ui.open`] are for the desktop's own window alone: yours says in the log what to type.
 local Json = require("cosmic.json")
 local Ui = require("cosmic.ui")
 
@@ -17,7 +18,7 @@ local function row(one: {string: Json.Value}): {Ui.Node}
   local does: mut {Ui.Node} = {}
   if exit ~= "" then
     does[1] = Ui.button(if exit == "used" then "Stop as exit" else "Use as exit" end, function()
-      Ui.offer(of(one, "line"))
+      Ui.open(of(one, "line"))
     end)
   end
   if open ~= "" then does[#does + 1] = Ui.button("Open", function() Ui.open(open) end) end
@@ -39,11 +40,11 @@ Ui.run{
       local exit = of(now, "exit")
       if exit ~= "" then
         return Ui.table({}, { row({ name = exit, about = "the exit node, which carries every site, but this tab is not on its tailnet now",
-          exit = "used", line = "cosmic tailscale up --exit-node=" }) })
+          exit = "used", line = "exit:" }) })
       end
       return Ui.column{
         Ui.text("This tab can be a machine on your Tailscale network: it then opens the sites of your other machines, and they can open the files here.", "soft"),
-        Ui.button("Join a tailnet", function() Ui.offer("cosmic tailscale up") end, { main = true }),
+        Ui.button("Join a tailnet", function() Ui.open("cosmic tailscale up") end, { main = true }),
       }
     end
     local rows: mut {{Ui.Node}} = {}

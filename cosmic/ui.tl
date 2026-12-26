@@ -446,7 +446,6 @@ end
 
 --- What is to open: see [`Ui.open`].
 local record Opened
-  line?: string
   what?: string
   edit?: boolean
   window?: integer
@@ -475,12 +474,6 @@ end
 --- Brings the window to the front whose number is `window`, as `look` of the desktop's server says them.
 function Ui.show(window: integer, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { window = window, find = if opts ~= nil then opts.find else nil end }
-end
-
---- Puts `line` at the prompt of a terminal, where the person reads it and runs it with Enter, with their own rights: for what an app
---- may not do itself, such as `cosmic tailscale up`. It is one line of 1,000 letters at most.
-function Ui.offer(line: string)
-  opened[#opened + 1] = { line = line }
 end
 
 --- Opens the file `path` in the desktop's editor, as [`Ui.open`] opens one to be read.

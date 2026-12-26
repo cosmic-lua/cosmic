@@ -52,7 +52,8 @@ export class Terminal {
       const line = event.target.closest('.types')?.textContent;
       if (line === undefined || !this.writes() || this.asking || this.quiet || !getSelection().isCollapsed) return;
       // What is being typed stays.
-      if (!this.unsent()) this.offer(line);
+      if (this.input.value && this.input.value !== this.offered) return;
+      this.input.value = this.offered = line; this.hues.draw(); this.aim(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
     };
     this.node.onmouseup = event => { if (!event.target.closest('.talk') && getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
     this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) { this.hues.draw(); this.aim(); } };
@@ -297,10 +298,6 @@ export class Terminal {
   /** Gives the lines typed to `program` until it is null. */
   attach(program) { this.breaks++; this.later = []; this.program = program; this.next(); }
 
-  /** Whether the person has typed something that they have not entered. */
-  unsent() { return !!this.input.value && this.input.value !== this.offered; }
-  /** Puts `line` at the prompt, for the person to enter. */
-  offer(line) { this.input.value = this.offered = line; this.hues.draw(); this.aim(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down(); }
   next() { while (this.queue.length && !this.holds && (this.asking || (!this.quiet && (this.program || this.idle)))) this.enter(this.queue.shift()); }
   enter(line) {
     const hidden = this.asking?.hidden;
