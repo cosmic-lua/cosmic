@@ -198,17 +198,6 @@ local function test_alternatives_display_as_a_union_of_lists_with_true_before_fa
   same(shown(s:fn({ rets = { { items = { s:union({ s.string, s.integer }) } } } })), "function(): integer | string")
 end
 
-local function test_a_narrowing_declaration_names_its_parameter_by_position()
-  local w = world()
-  local s = w.store
-  local reader = named(w, "Stream.Reader")
-  same(shown(s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = reader, asserts = false } } } })),
-    "function(p1: any): p1 is Stream.Reader")
-  same(shown(s:fn({ params = { { type = s:optional(reader) }, { type = s.string } },
-    rets = { { items = {}, narrows = { param = 2, to = s.string, asserts = true } } } })),
-    "function(Stream.Reader?, p2: string): asserts p2 is string")
-end
-
 local function test_a_generic_function_names_its_variables_by_binder_and_bound()
   local w = world()
   local s = w.store
@@ -479,31 +468,6 @@ local function test_an_omittable_parameter_is_typed_optional_inside()
   assert(f ~= s:fn({ params = { { type = s:optional(s.string) } } }), "string? is required, name?: string is not")
 end
 
-local function test_a_narrowing_declaration_answers_a_boolean_or_nothing()
-  local s = Types.new()
-  local is_string = s:fn({ params = { { type = s.any } }, rets = { { items = { s.integer }, narrows = { param = 1, to = s.string, asserts = false } } } })
-  local alt = a_fn(is_string).rets[1]
-  assert(alt ~= nil and #alt.items == 1 and alt.items[1] == s.boolean, "the store fills the value list in")
-  local asserts_string = s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = s.string, asserts = true } } } })
-  local asserting = a_fn(asserts_string).rets[1]
-  assert(asserting ~= nil and #asserting.items == 0)
-  assert(is_string ~= asserts_string)
-  assert(raises(function()
-    local _ = s:fn({ rets = { { items = {}, narrows = { param = 0, to = s.string, asserts = true } } } })
-  end, "parameter"))
-  assert(raises(function()
-    local _ = s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 2, to = s.string, asserts = true } } } })
-  end, "names parameter 2 of 1"))
-end
-
-local function test_a_narrowing_declaration_is_the_whole_return_list()
-  local s = Types.new()
-  assert(raises(function()
-    local _ = s:fn({ params = { { type = s.any } }, rets = { { items = { s.string } },
-      { items = {}, narrows = { param = 1, to = s.string, asserts = true } } } })
-  end, "whole return list"))
-end
-
 local function test_a_function_type_holds_no_parameter_names()
   local s = Types.new()
   assert(s:fn({ params = { { type = s.string } } }) == s:fn({ params = { { type = s.string } } }))
@@ -585,8 +549,6 @@ local function test_the_text_of_each_form_is_the_draft_s()
     "(fn (tp _) ((opt (union string nil)) (rest integer)) (rets (string (... integer))))")
   same(Types.encode(s:fn({ rets = {} })), "(fn (tp) () (rets))")
   same(Types.encode(s:fn({})), "(fn (tp) () (rets ()))")
-  same(Types.encode(s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = s.string, asserts = true } } } })),
-    "(fn (tp) (any) (rets ((asserts 1 string))))")
 end
 
 local function test_the_plans_example_of_alternatives_is_the_text_of_a_function()
@@ -1397,9 +1359,6 @@ local function test_the_parameter_names_of_a_field_are_kept_and_shown_but_are_no
   local box_there, box_why = second:decode_declaration(box_text)
   local read_back = assert(assert(assert(assert(box_there, box_why).body).methods[1]).params)
   assert(read_back[1] == "self" and read_back[2] == "by")
-  -- A narrowing return names the parameter as its declaration does.
-  local is_text = s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = s.string, asserts = false } } } })
-  same(Types.display(is_text, nil, nil, { "v" }), "function(v: any): v is string")
 end
 
 local function test_a_layered_store_finds_the_base_types_and_keeps_its_own_from_the_base()

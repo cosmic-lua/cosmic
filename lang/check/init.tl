@@ -43,8 +43,8 @@
 --- **Flow.** The walk keeps what is known at the point it has reached ([`lang.flow`]): a place a test narrowed, a local
 --- not yet assigned, and whether control reaches the point. A place is a local, or a path of fixed fields (not `mut`) of
 --- a record, class or interface from one; it is narrowed by `x ~= nil`, `x == nil` and the truthiness of an optional,
---- `v is T`, `type(v) == "..."`, a tag compared with a literal (`v.kind == "a"`), a call of a function declared `v is T`,
---- `not`, `and` and `or` of these, `assert(c)` and a call of a function declared `asserts v is T`, and by a branch
+--- `v is T`, `type(v) == "..."`, a tag compared with a literal (`v.kind == "a"`),
+--- `not`, `and` and `or` of these, `assert(c)`, and by a branch
 --- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). An `if` meets
 --- the ends of its arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
 --- a function declared `(T) | (nil, E)`) are tied, and a test of one (`ok`, `not ok`, `ok == true`, `ok == nil`) narrows the
@@ -54,8 +54,7 @@
 --- type where that is below the declared type (an initializer likewise). A function
 --- starts from the facts of the code around it except those of a local assigned after the function is made
 --- ([`Scopes.Capture.after`]). The flow gives `missing_return`, `not_assigned` (a local declared with no value, read
---- or named by a function made before every path assigns it), `unreachable` and `narrowing_dropped`; a function
---- declared to narrow must show it where it returns (`narrows_unproved`).
+--- or named by a function made before every path assigns it), `unreachable` and `narrowing_dropped`.
 ---
 --- **What it leaves.** A global the declarations lack, and a required module that returns nothing the checker has a type
 --- for, are typed `invalid` and reported (`unchecked_binding`), so that no `invalid` is silent: the one that stands for a
@@ -152,7 +151,6 @@ local merge = Places.merge
 local merge_all = Places.merge_all
 local module_value = Names.module_value
 local name_value = Names.name_value
-local narrows_proved = Functions.narrows_proved
 local place_of = Places.place_of
 local plural = Calls.plural
 local put_in = Lookup.put_in
@@ -295,7 +293,7 @@ Check.advice = Refusals.advice
 
 --- The edges of the condition `e` in the state `f`: the states where it is true and where it is false. The test of a
 --- place narrows it; `not`, `and` and `or` combine what their operands say, the right operand under the left's edge;
---- a call that narrows an argument says it, and a literal `true` or `false` leaves one edge unreachable.
+--- a literal `true` or `false` leaves one edge unreachable.
 local function edges(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.State, Flow.State
   local at = peel(e)
   if (at.kind == "Unary") then
@@ -330,12 +328,6 @@ local function edges(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.State, Flow.Sta
     end
   elseif (at.kind == "Name") or (at.kind == "Field") or (at.kind == "Index") then
     return Narrowing.truthy_edges(ctx, f, at)
-  elseif (at.kind == "Call") or (at.kind == "MethodCall") then
-    local g = ctx.guards[at.id]
-    local p = if g ~= nil then place_of(ctx, f, g.arg) else nil end
-    if g ~= nil and p ~= nil then
-      return Narrowing.is_edges(ctx, f, p, g.to)
-    end
   elseif (at.kind == "Boolean") then
     if at.value then
       return f, Flow.dead(f)
@@ -354,18 +346,9 @@ end
 -- Generic calls ----------------------------------------------------------------------------------
 
 --- What a call that has returned shows. A function declared `never` does not return, so the state after it is
---- unreachable. `assert(c)` returns only where `c` holds, and a function declared `asserts v is T` only where `v` is a
---- `T`: the state after is the one where the argument is. A function declared `v is T` is a test of its argument, which
---- [`edges`] reads from `ctx.guards`.
---
--- TODO: drop the special case of `assert` here, once a narrowing declaration can say that a function returns only where
--- its argument holds and returns it (`asserts v` without a type, which the grammar leaves out): `asserts v is T`
--- narrows a place to a type and returns nothing, while `assert(x ~= nil)` and `local s = assert(find())` narrow by the
--- condition and return the value. The type of the call is the declaration's (a generic function, solved as any is); only
--- what follows it is this.
-local function after_call(ctx: Ctx, node: Ast.Node, callee: Ast.Exp?, alts: {Alt}, args: {Ast.Exp},
-                          receiver: Ast.Exp?)
-  ctx.guards[base_of(node).id] = nil
+--- unreachable. `assert(c)` returns only where `c` holds, and `must(v)` only where `v` is not nil: the state after is
+--- that one. No other function narrows what it is given.
+local function after_call(ctx: Ctx, node: Ast.Node, callee: Ast.Exp?, alts: {Alt}, args: {Ast.Exp})
   local id = base_of(node).id
   if #alts == 0 then
     ctx.inert[id] = nil
@@ -407,28 +390,6 @@ local function after_call(ctx: Ctx, node: Ast.Node, callee: Ast.Exp?, alts: {Alt
       end
     end
     ctx.flow = yes
-    return
-  end
-  local alt = alts[1]
-  local narrows = if #alts == 1 then alt.narrows else nil end -- checked: nil_not_allowed
-  if narrows == nil then
-    return
-  end
-  local target: Ast.Exp? = args[narrows.param]
-  if receiver ~= nil then
-    target = if narrows.param == 1 then receiver else args[narrows.param - 1] end
-  end
-  if target == nil then
-    return
-  end
-  if narrows.asserts then
-    local p = place_of(ctx, ctx.flow, target)
-    if p ~= nil then
-      local yes, _ = Narrowing.is_edges(ctx, ctx.flow, p, narrows.to)
-      ctx.flow = yes
-    end
-  else
-    ctx.guards[base_of(node).id] = { arg = target, to = narrows.to }
   end
 end
 
@@ -665,7 +626,7 @@ local function apply(ctx: Ctx, n: Ast.Exp, t: Type, expected: Type?, wants_lists
         Writes.move_refuse(ctx, n)
       end
     end
-    after_call(ctx, n, n.callee, alts, n.args, nil)
+    after_call(ctx, n, n.callee, alts, n.args)
     if object ~= nil then
       Calls.method_dot(ctx, n, t, object)
     end
@@ -679,7 +640,7 @@ local function apply(ctx: Ctx, n: Ast.Exp, t: Type, expected: Type?, wants_lists
     ctx.inert[n.id] = nil
     local alts = apply_method(ctx, n, t, expected)
     ctx.lenient = saved
-    after_call(ctx, n, nil, alts, n.args, n.object)
+    after_call(ctx, n, nil, alts, n.args)
     if wants_lists then
       return ctx.invalid, alts
     end
@@ -2249,14 +2210,12 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     short .. "return the values of one of the lists the function declares, `" .. Returned.lists_text(ctx, alts) .. "`")
 end
 
---- A `return`: checked against the list the function declares, and the end of the path. A function that declares a
---- narrowing must show it here.
+--- A `return`: checked against the list the function declares, and the end of the path.
 local function return_statement(ctx: Ctx, s: Ast.Return)
   check_return(ctx, s)
   if ctx.within == 0 then
     ctx.handed = true
   end
-  narrows_proved(ctx, s, s.values[1])
   ctx.flow = Flow.dead(ctx.flow)
 end
 
@@ -3185,7 +3144,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     said_operands = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     nil_starts = {}, nil_starts_n = 0,
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
@@ -3297,9 +3256,8 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end
   end
   ctx.frames[1] = {
-    alts = {}, rest = store.string, chunk = true, declared = false, owner = "", narrows = nil, narrowed_id = 0, narrowed_name = "", unsure = false,
+    alts = {}, rest = store.string, chunk = true, declared = false, owner = "", unsure = false,
     returned = {}, miscounted = {},
-    narrowed_type = nil,
   }
   block(ctx, input.chunk.body)
   Unfilled.finish(ctx)
