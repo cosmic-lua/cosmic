@@ -3,7 +3,7 @@
 // what the person said: what leaves the tab waits for a yes, which no window can cover or draw.
 import {KINDS} from './events.js';
 import {covered} from './look.js';
-import {models, place} from './kernel.js';
+import {place} from './kernel.js';
 import {bare} from './terminal.js';
 import {timed} from './measure.js';
 

@@ -1,4 +1,5 @@
 // Runs cosmic, away from the page's own thread, and passes its lines both ways.
+import {to64} from './bytes.js';
 import {Host, PartedBytes, PrivateFiles} from './host.mjs';
 
 /** Takes the file `path` out of the program's memory. */
@@ -8,7 +9,7 @@ function taken(path) {
   host.nodes.delete(path);
   return new Blob([bytes.bytes.subarray(0, bytes.size)], {type: 'application/octet-stream'});
 }
-const to64 = bytes => btoa(String.fromCharCode(...bytes)), encoder = new TextEncoder(), decoder = new TextDecoder();
+const encoder = new TextEncoder(), decoder = new TextDecoder();
 let stream, left = '';
 const waiting = [];
 const say = message => self.postMessage(message);

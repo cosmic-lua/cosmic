@@ -556,12 +556,12 @@ local CASES <const>: {Case} = {
       "mode?: integer): string`; its other members: readlink, reads",
   },
   {
-    -- So does a function statement's, an optional one's, and a narrowing return's.
+    -- So does a function statement's, and an optional one's.
     code = "field_unknown", source = "local Fs = require(\"cosmic.fs\")\nlocal r = Fs.read_file\n",
-    modules = { ["cosmic.fs"] = "local record Fs\n  read_is: function(v: any): v is string\nend\n" ..
+    modules = { ["cosmic.fs"] = "local record Fs\n  read_is: function(v: any): boolean\nend\n" ..
         "function Fs.read(path: string, n?: integer): string return path end\nreturn Fs\n" },
     msg = "`Fs` has no field `read_file`",
-    fix = "`Fs` has `read: function(path: string, n?: integer): string`, `read_is: function(v: any): v is string`",
+    fix = "`Fs` has `read: function(path: string, n?: integer): string`, `read_is: function(v: any): boolean`",
   },
   {
     -- A field whose function may be nil, written either way.
@@ -654,11 +654,6 @@ local CASES <const>: {Case} = {
       "  return #s\nend\n",
     msg = "(a test showed it was not nil, and the assignment at 7:3 dropped that)",
     fix = "test `s` again after the assignment at 7:3 (`if s == nil then error(\"s is missing\") end`)",
-  },
-  {
-    code = "narrows_unproved", source = "local function is_text(v: any): v is string\n  return true\nend\n", at = { line = 2, column = 3 },
-    msg = "this function is declared `v is string`, and `true` does not show it when true: `v` is then `any`",
-    fix = "return a test that decides `string` (`return v is T`",
   },
   {
     code = "iterator_extra", at = { line = 5, column = 23 },

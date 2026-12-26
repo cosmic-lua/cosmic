@@ -39,7 +39,7 @@ local record Ast
     "Fn" "Rets" "Param" "Binding"
     -- types
     "TypeName" "TypeBool" "TypeString" "TypeNil" "TypeError" "TypeArray" "TypeMap" "TypeRecord" "TypeUnion"
-    "TypeOptional" "TypeMut" "TypeFunction" "PType" "Narrows" "TypeParam"
+    "TypeOptional" "TypeMut" "TypeFunction" "PType" "TypeParam"
     -- declarations
     "Record" "Interface" "Class" "Enum" "EnumValue" "Alias" "Import" "FieldDecl" "Method" "Userdata"
     -- a failed production
@@ -327,7 +327,7 @@ local record Ast
   --- `(true, T...) | (false, string)`.
   record Rets is Base
     kind: "Rets"
-    lists: {{RType}}
+    lists: {{Type}}
     variadic: {boolean}
   end
   --- `name` is nil for the rest parameter `...: T`, which has `variadic`.
@@ -405,13 +405,6 @@ local record Ast
     optional: boolean
     variadic: boolean
     type: Type
-  end
-  --- A return item `v is T` or `asserts v is T`.
-  record Narrows is Base
-    kind: "Narrows"
-    param: string
-    type: Type
-    asserts: boolean
   end
   record TypeParam is Base
     kind: "TypeParam"
@@ -518,8 +511,6 @@ local record Ast
   type Item = Positional | Spread | Named | Keyed
   type Type = TypeName | TypeBool | TypeString | TypeNil | TypeError | TypeArray | TypeMap | TypeRecord | TypeUnion |
     TypeOptional | TypeMut | TypeFunction
-  --- An item of a return list.
-  type RType = Type | Narrows
   type Member = FieldDecl | Record | Interface | Class | Enum | TypeAlias | Import | Method | Userdata | Error
   --- Every kind of node. A flat union: a test `is Ast.Node` against nested aliases would test only that
   --- the value is a table.
@@ -528,7 +519,7 @@ local record Ast
     Nil | Boolean | Integer | Float | String | Vararg | Paren | FunctionLit | Table | Positional | Spread | Named |
     Keyed | Field | Index | Call | MethodCall | Unary | Binary | IsTest | Cast | IfExp | ExpArm | Fn |
     Rets | Param | Binding | TypeName | TypeBool | TypeString | TypeNil | TypeError | TypeArray | TypeMap | TypeRecord |
-    TypeUnion | TypeOptional | TypeMut | TypeFunction | PType | Narrows | TypeParam | Record | Interface | Class |
+    TypeUnion | TypeOptional | TypeMut | TypeFunction | PType | TypeParam | Record | Interface | Class |
     Enum | EnumValue | TypeAlias | Import | FieldDecl | Method | Userdata | Error
 
   --- The fields of each kind that hold a node, a list of nodes or a scalar
@@ -589,7 +580,7 @@ local SPEC <const>: {string: string} = {
   TypeName = "path* args*", TypeBool = "value", TypeString = "value", TypeNil = "", TypeError = "",
   TypeArray = "element", TypeMap = "key value", TypeRecord = "fields*", TypeUnion = "members*",
   TypeOptional = "inner", TypeMut = "inner", TypeFunction = "typeparams* params* rets",
-  PType = "name optional variadic type", Narrows = "param type asserts",
+  PType = "name optional variadic type",
   TypeParam = "name constraints*",
   Record = "scope name typeparams* array supers* members*",
   Interface = "scope name typeparams* supers* members*",
@@ -952,11 +943,6 @@ local WALK <const>: {string: function(Ast.Node, Visit)} = {
   end,
   PType = function(n: Ast.Node, visit: Visit)
     if n.kind == "PType" then
-      visit(n.type)
-    end
-  end,
-  Narrows = function(n: Ast.Node, visit: Visit)
-    if n.kind == "Narrows" then
       visit(n.type)
     end
   end,

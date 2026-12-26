@@ -53,10 +53,8 @@
 --- **Functions.** A function type holds no parameter names: they are in the syntax tree, and
 --- a signature is the same type whatever its parameters were called. A field or method keeps the
 --- names it was declared with beside its type ([`Field.params`]), for a message to show. Its returns are a set
---- of alternatives, kept without repeats and in digest order. A narrowing declaration is an
---- alternative with `narrows`, and the only one, since the grammar makes it the whole return
---- list. Display names a parameter `p<position>` where a spelling needs a name (an
---- omittable parameter and the one a narrowing declaration names) and it was given none.
+--- of alternatives, kept without repeats and in digest order. Display names an omittable parameter
+--- `p<position>` where it was given no name.
 ---
 --- **Text.** [`Types.encode`] writes a type as canonical text, an S-expression that names
 --- a declaration by its path, and [`Store.decode`] reads it into any store, in normal form
@@ -202,22 +200,10 @@ local record Types
     omittable?: boolean
   end
 
-  --- A narrowing declaration `v is T` or `asserts v is T`, which is a function's whole return
-  --- list.
-  record Narrows
-    --- The position of the parameter, from 1.
-    param: integer
-    to: Type
-    asserts: boolean
-  end
-
-  --- One value list a function may return: `items`, then any number of `tail`. A narrowing
-  --- declaration has `narrows` and no `tail`; it is the function's only alternative, and its `items`
-  --- are the one `boolean` of an `is` and none for an `asserts`, which the store fills in.
+  --- One value list a function may return: `items`, then any number of `tail`.
   record Alt
     items: {Type}
     tail?: Type
-    narrows?: Narrows
   end
 
   --- The parts [`Store.fn`] builds a function type from.
@@ -655,10 +641,6 @@ end
 
 --- The text of an alternative, its parts written by `sub`.
 local function render_alt(alt: Alt, sub: function(Type): string): string
-  local narrows = alt.narrows
-  if narrows ~= nil then
-    return "((" .. (if narrows.asserts then "asserts " else "is " end) .. tostring(narrows.param) .. " " .. sub(narrows.to) .. "))"
-  end
   local parts: mut {string} = {}
   for _, item in ipairs(alt.items) do
     parts[#parts + 1] = sub(item)
@@ -752,10 +734,6 @@ local function add_signature(parts: mut {Type}, f: Fn)
     local tail = alt.tail
     if tail ~= nil then
       parts[#parts + 1] = tail
-    end
-    local narrows = alt.narrows
-    if narrows ~= nil then
-      parts[#parts + 1] = narrows.to
     end
   end
 end
@@ -1129,14 +1107,7 @@ local function show_item(t: Type, names: Names): string
   return show(t, names, false)
 end
 
---- `given` names the parameters of the function the alternative is of, as [`Names.params`] does.
-local function show_alt(alt: Alt, names: Names, given?: {string}): string
-  local narrows = alt.narrows
-  if narrows ~= nil then
-    local declared = if given ~= nil then given[narrows.param] or "" else "" end
-    local param = if declared ~= "" then declared else "p" .. tostring(narrows.param) end
-    return (if narrows.asserts then "asserts " else "" end) .. param .. " is " .. show(narrows.to, names, false)
-  end
+local function show_alt(alt: Alt, names: Names): string
   local parts: mut {string} = {}
   for _, item in ipairs(alt.items) do
     parts[#parts + 1] = show_item(item, names)
@@ -1167,7 +1138,7 @@ end
 local function show_rets(f: Fn, names: Names): string
   local alts: mut {SortedAlt} = {}
   for _, alt in ipairs(f.rets) do
-    local text = show_alt(alt, names, if f == names.root then names.params else nil end)
+    local text = show_alt(alt, names)
     alts[#alts + 1] = { text = text, order = alt_order(alt, text) }
   end
   if #alts == 0 then
@@ -1243,15 +1214,7 @@ local function show_fn(f: Fn, names: Names): string
     end
     header = header .. "<" .. table.concat(declared, ", ") .. ">"
   end
-  -- A parameter the type must name is written `p<position>`: an optional one, and one a
-  -- narrowing return names.
-  local named: mut {integer: boolean} = {}
-  for _, alt in ipairs(f.rets) do
-    local narrows = alt.narrows
-    if narrows ~= nil then
-      named[narrows.param] = true
-    end
-  end
+  -- An optional parameter, which the type must name, is written `p<position>`.
   local params: mut {string} = {}
   local rest = f.rest
   local given_names = if f == names.root then names.params else nil end
@@ -1261,7 +1224,7 @@ local function show_fn(f: Fn, names: Names): string
     local name = if given ~= "" then given else "p" .. tostring(i) end
     if p.omittable == true then
       params[#params + 1] = name .. "?: " .. show_without_nil(p.type, names, last)
-    elseif named[i] == true or given ~= "" then
+    elseif given ~= "" then
       params[#params + 1] = name .. ": " .. show_element(p.type, names, last)
     else
       params[#params + 1] = show_element(p.type, names, last)
@@ -1634,18 +1597,6 @@ end
 
 --- The alternative as the store keeps it, or nil where it has a `never` in it and is no list.
 local function normal_alt(store: Store, alt: Alt): Alt?
-  local narrows = alt.narrows
-  if narrows ~= nil then
-    owned(store, narrows.to)
-    if narrows.param < 1 then
-      error("types: a narrowing declaration names a parameter from 1", 3)
-    end
-    local items: mut {Type} = {}
-    if not narrows.asserts then
-      items[1] = store.boolean
-    end
-    return { items = items, narrows = { param = narrows.param, to = narrows.to, asserts = narrows.asserts } }
-  end
   local items: mut {Type} = {}
   for i, item in ipairs(alt.items) do
     owned(store, item)
@@ -2408,24 +2359,18 @@ local function read_alt(r: Reader): Alt
   open(r)
   local items: mut {Type} = {}
   local tail: Type?
-  local narrows: Types.Narrows?
   while peek(r) ~= ")" do
     local word = head(r)
     if word == "..." then
       expect(r, "...")
       tail = read_type(r)
       close(r)
-    elseif word == "is" or word == "asserts" then
-      expect(r, word)
-      local param = integer(r)
-      narrows = { param = param, to = read_type(r), asserts = word == "asserts" }
-      close(r)
     else
       items[#items + 1] = read_type(r)
     end
   end
   close(r)
-  return { items = items, tail = tail, narrows = narrows }
+  return { items = items, tail = tail }
 end
 
 local function read_fn(r: Reader): Type
@@ -2875,13 +2820,6 @@ local class Made is Types.Store
     local keyed: mut {Keyed} = {}
     local given: {Alt} = spec.rets or { { items = {} } }
     for _, alt in ipairs(given) do
-      local narrows = alt.narrows
-      if narrows ~= nil and #given > 1 then
-        error("types: a narrowing declaration is the whole return list", 2)
-      end
-      if narrows ~= nil and narrows.param > #params then
-        error("types: a narrowing declaration names parameter " .. tostring(narrows.param) .. " of " .. tostring(#params), 2)
-      end
       local normal = normal_alt(self, alt)
       if normal ~= nil then
         keyed[#keyed + 1] = { text = render_alt(normal, digest_text), alt = normal }

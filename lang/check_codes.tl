@@ -158,8 +158,6 @@ local record Codes
     "unreachable"
     -- a value that may be nil because an assignment dropped what a test had shown
     "narrowing_dropped"
-    -- a function declared to narrow an argument whose body does not show it
-    "narrows_unproved"
     -- a local assigned twice by one statement
     "assign_repeated"
     -- a generic `for` with a fourth expression after `in`, which Lua takes as the value to close
@@ -575,7 +573,7 @@ Codes.catalog = {
   },
   {
     code = "cast_refused", rule = "no casts",
-    why = "a type changes only by a check the checker can see: `is`, a guard, a narrowing declaration or a validator",
+    why = "a type changes only by a check the checker can see: `is`, a guard or a validator",
     fix = "validate the value, test it with `is`, or delete the cast",
   },
   {
@@ -715,14 +713,6 @@ Codes.catalog = {
     fix = "test it again after the assignment, or keep the value in a new local that is not assigned and test that",
   },
   {
-    code = "narrows_unproved", rule = "narrowing declarations",
-    why = "a callee's declaration `v is T` or `asserts v is T` tells every caller what to assume of its argument, so " ..
-      "a function in Teal that makes it returns a test of the parameter that decides `T`, and one that asserts it " ..
-      "returns only where the parameter is a `T`",
-    fix = "return a test that decides <type> (`return v is T`, `return v.kind == \"...\"`), or declare the function " ..
-      "`boolean`",
-  },
-  {
     code = "assign_repeated", rule = "narrowing only what nothing else can change",
     why = "`x, x = a, b` leaves the order of the two assignments open in Lua, so the value of `x` after it, and the fact " ..
       "a test held of it, would depend on an order the program does not fix",
@@ -804,7 +794,7 @@ Codes.catalog = {
     fix = "read a column the SQL gives with the read of its declared type: <what>, after `row:null(<n>)` where it may be NULL",
   },
   {
-    code = "paren_is", rule = "narrowing declarations",
+    code = "paren_is", rule = "narrowing only what nothing else can change",
     why = "`is` narrows the place it is written on, and a parenthesized name is a value, so `(x) is T` tests and narrows " ..
       "nothing: the branch that relies on it sees `x` as wide as before",
     fix = "write the test without the parentheses: `<place> is <type>`",

@@ -265,7 +265,7 @@ failure says that the call is absent.
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes
 a change of several names one step, so a closed tab or a loss of power leaves
-the old state or the new. With a key, each block is sealed with
+the old state or the new. Each block is sealed with
 XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
 hide or notice: how many files there are and how long, an older copy of a
 file or of a part put back, and a file cut short. Other code of the same origin is trusted.
@@ -1632,8 +1632,7 @@ first value is never nil or false, where every other list's is `nil` or
 `false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
-guard: `is` of a class or a tagged union, a narrowing declaration, or
-a validator ([`cosmic.shape`]). `any` is legal only where untrusted
+guard: `is` of a class or a tagged union, or a validator ([`cosmic.shape`]). `any` is legal only where untrusted
 data enters.
 
 two uses of a generic declaration are related by how its body uses

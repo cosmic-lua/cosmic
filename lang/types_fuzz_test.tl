@@ -83,11 +83,7 @@ local function label_all(t: Types.Type, seen: mut {integer: boolean})
       label_all(p.type, seen)
     end
     for _, alt in ipairs(t.rets) do
-      local narrows, tail = alt.narrows, alt.tail
-      if narrows ~= nil then
-        Fuzz.label("narrows")
-        label_all(narrows.to, seen)
-      end
+      local tail = alt.tail
       if tail ~= nil then
         Fuzz.label("tail")
         label_all(tail, seen)
@@ -228,10 +224,6 @@ local function fn_parts(t: Types.Fn): {Types.Type}
     if tail ~= nil then
       parts[#parts + 1] = tail
     end
-    local narrows = alt.narrows
-    if narrows ~= nil then
-      parts[#parts + 1] = narrows.to
-    end
   end
   return parts
 end
@@ -327,7 +319,7 @@ local function fuzz_making_a_type_again_finds_it_and_adds_none(): Fuzz.Target
       return true, ""
     end,
     requires = { "array", "map", "union", "optional", "named", "fn", "generic use", "generic function", "bound",
-      "omittable", "rest", "tail", "narrows", "never returns", "several alternatives", "mut", "var",
+      "omittable", "rest", "tail", "never returns", "several alternatives", "mut", "var",
       "functions returned as a union", "shared parts" },
   })
 end
@@ -498,7 +490,7 @@ local function fuzz_text_decodes_to_the_same_type_in_its_store_and_in_another():
       return true, ""
     end,
     requires = { "array", "map", "union", "optional", "named", "fn", "generic use", "generic function", "bound",
-      "omittable", "tail", "narrows", "var" },
+      "omittable", "tail", "var" },
   })
 end
 
@@ -528,7 +520,7 @@ local function fuzz_the_display_of_a_type_parses_and_lowers_to_the_same_type(): 
       return true, ""
     end,
     requires = { "array", "map", "union", "optional", "named", "fn", "generic use", "generic function", "bound",
-      "omittable", "tail", "narrows", "var", "several alternatives", "refused" },
+      "omittable", "tail", "var", "several alternatives", "refused" },
     shares = { refused = 0.01 },
   })
 end
