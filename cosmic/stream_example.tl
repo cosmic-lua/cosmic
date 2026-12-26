@@ -10,7 +10,8 @@ local Hash = require("cosmic.hash")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Bytes already in memory, read as a stream: at most `max_bytes` bytes a
 --- `read`, and `false` at the end.
@@ -219,4 +220,4 @@ function Example.run()
   assert(shouted == "HELLO!", shouted)
 end
 
-return Example -- checked: export_not_declared
+return Example

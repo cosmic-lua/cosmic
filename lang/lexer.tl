@@ -42,7 +42,8 @@
 local raw = require("internal.cosmic.lexer")
 local SyntaxCodes = require("lang.syntax_codes")
 
-local find, byte, sub, concat = string.find, string.byte, string.sub, table.concat -- checked: overload_value
+local find, sub, concat = string.find, string.sub, table.concat
+local byte: function(s: string, i?: integer): integer? = string.byte
 local math_type = math.type
 
 local record Lexer
@@ -277,10 +278,10 @@ for _, w in ipairs(lua_words) do
   reserved_set[w] = true
 end
 
+--- The character each escape of one letter stands for, by the byte after its backslash.
 local simple_escape: {integer: string} = {
-  [byte("a")] = "\a", [byte("b")] = "\b", [byte("f")] = "\f", [byte("n")] = "\n", -- untyped: call*4
-  [byte("r")] = "\r", [byte("t")] = "\t", [byte("v")] = "\v", [byte("\\")] = "\\", -- untyped: call*4
-  [byte("\"")] = "\"", [byte("'")] = "'", -- untyped: call*2
+  [97] = "\a", [98] = "\b", [102] = "\f", [110] = "\n", [114] = "\r", [116] = "\t", [118] = "\v", [92] = "\\", [34] = "\"",
+  [39] = "'",
 }
 
 local NEWLINE <const> = 10
@@ -298,7 +299,7 @@ end
 --- A byte or character as the messages show it: itself when it is printable
 --- ASCII or a whole UTF-8 character, else each of its bytes as `\xNN`.
 local function shown(text: string): string
-  local b = byte(text) -- untyped: call
+  local b = byte(text) or 0
   if #text == 1 and b >= 32 and b < 127 then
     return text
   end
@@ -307,7 +308,7 @@ local function shown(text: string): string
   end
   local hex: mut {string} = {}
   for i = 1, #text do
-    hex[i] = string.format("\\x%02X", byte(text, i)) -- untyped: call
+    hex[i] = string.format("\\x%02X", byte(text, i)!)
   end
   return concat(hex)
 end
@@ -315,11 +316,11 @@ end
 --- The length of the line break that begins at `i` of `text`, 0 where none
 --- does. As in Lua, `\n`, `\r`, `\r\n` and `\n\r` are each one.
 local function break_at(text: string, i: integer): integer
-  local c = byte(text, i) -- untyped: call
+  local c = byte(text, i)
   if c ~= NEWLINE and c ~= CARRIAGE_RETURN then
     return 0
   end
-  local d = byte(text, i + 1) -- untyped: call
+  local d = byte(text, i + 1)
   if (d == NEWLINE or d == CARRIAGE_RETURN) and d ~= c then
     return 2
   end
@@ -401,7 +402,7 @@ end
 --- Where the escape that begins at the backslash `s` of `source` ends, and
 --- what is wrong with it: "" for a good escape, else the fix for it.
 local function check_escape(source: string, s: integer): integer, string
-  local c = byte(source, s + 1) -- untyped: call
+  local c = byte(source, s + 1)
   if c == nil then
     return s, ""
   end
@@ -409,9 +410,9 @@ local function check_escape(source: string, s: integer): integer, string
     return s + 1, ""
   elseif c == NEWLINE or c == CARRIAGE_RETURN then
     return s + break_at(source, s + 1), ""
-  elseif c == byte("z") then -- untyped: call
+  elseif c == byte("z") then
     return run_end(source, "^[ \t\r\n\v\f]*", s + 2), ""
-  elseif c == byte("x") then -- untyped: call
+  elseif c == byte("x") then
     if find(source, "^%x%x", s + 2) then
       return s + 3, ""
     end
@@ -422,7 +423,7 @@ local function check_escape(source: string, s: integer): integer, string
       return e, "a decimal escape is at most `\\255`: write a character past 255 as `\\u{...}`, as `\\u{100}`"
     end
     return e, ""
-  elseif c == byte("u") then -- untyped: call
+  elseif c == byte("u") then
     local _, e, digits = find(source, "^{(%x+)}", s + 2)
     if e ~= nil and digits ~= nil then
       local significant = digits:gsub("^0+", "")
@@ -454,13 +455,13 @@ local function read_string(source: string, pos: integer, quote: integer
     if not s then
       return 0, #source, bad_at, bad_length, bad_fix
     end
-    local c = byte(source, s) -- untyped: call
+    local c = byte(source, s)
     if c == quote then
       return s, s, bad_at, bad_length, bad_fix
     elseif c == NEWLINE or c == CARRIAGE_RETURN then
       return 0, s - 1, bad_at, bad_length, bad_fix
     end
-    if byte(source, s + 1) == nil then -- untyped: call
+    if byte(source, s + 1) == nil then
       return 0, s, bad_at, bad_length, bad_fix
     end
     local e, fix = check_escape(source, s)
@@ -485,22 +486,22 @@ local function decode(inner: string): string
     if s > i then
       out[#out + 1] = sub(inner, i, s - 1)
     end
-    local c = byte(inner, s + 1) -- untyped: call
+    local c = byte(inner, s + 1)
     local text: string
     local e = s + 1
-    local plain = simple_escape[c]
+    local plain = if c ~= nil then simple_escape[c] else nil end
     if plain ~= nil then
       text = plain
     elseif c == NEWLINE or c == CARRIAGE_RETURN then
       text = "\n"
       e = s + break_at(inner, s + 1)
-    elseif c == byte("z") then -- untyped: call
+    elseif c == byte("z") then
       text = ""
       e = run_end(inner, "^[ \t\r\n\v\f]*", s + 2)
-    elseif c == byte("x") then -- untyped: call
+    elseif c == byte("x") then
       text = string.char(assert(math.tointeger(assert(tonumber(sub(inner, s + 2, s + 3), 16)))))
       e = s + 3
-    elseif c == byte("u") then -- untyped: call
+    elseif c == byte("u") then
       local _, ue, digits = find(inner, "^{(%x+)}", s + 2)
       assert(ue ~= nil and digits ~= nil, "a good `\\u` escape has braces")
       text = utf8.char(assert(math.tointeger(assert(tonumber(digits, 16)))))
@@ -520,16 +521,16 @@ end
 --- digits, hexadecimal digits, dots and `_`, an exponent with its sign, and then
 --- the letters and `_` that make it malformed.
 local function numeral_end(source: string, pos: integer): integer
-  local hex = byte(source, pos) == 48 and (byte(source, pos + 1) == 120 or byte(source, pos + 1) == 88) -- untyped: call*3
+  local hex = byte(source, pos) == 48 and (byte(source, pos + 1) == 120 or byte(source, pos + 1) == 88)
   local i = if hex then pos + 2 else pos end
   while true do
-    local c = byte(source, i) -- untyped: call
+    local c = byte(source, i)
     if c == nil then
       break
     end
     if (hex and (c == 80 or c == 112)) or (not hex and (c == 69 or c == 101)) then
       i = i + 1
-      local sign = byte(source, i) -- untyped: call
+      local sign = byte(source, i)
       if sign == 43 or sign == 45 then
         i = i + 1
       end
@@ -602,7 +603,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
   local kinds, texts, offsets, ys = tokens.kind, tokens.text, tokens.offset, tokens.y
   local line_offsets, values = tokens.line, tokens.value
   tokens.line[#tokens.line + 1] = 1
-  local errors: {Lexer.Error} = {}
+  local errors: mut {Lexer.Error} = {}
   local len = #source
   local pos = 1
   local line = 1
@@ -627,7 +628,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       break
     end
     local n = #kinds
-    local b = byte(source, pos) -- untyped: call
+    local b = byte(source, pos) or 0
     local first_line = line
     local kind: Lexer.Kind? = nil
     local text = ""
@@ -646,7 +647,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
         text = text_to_end
         e = len
         mark_end(tokens, n + 1, line, x, len - pos + 1, end_y, end_x)
-        add_error(errors, name, "unterminated_long_comment", "unfinished long comment", -- checked: view_as_mut
+        add_error(errors, name, "unterminated_long_comment", "unfinished long comment",
           "write line comments, which begin each line with `--`; a long comment is not in the grammar" ..
             " and this one has no closing `" .. close .. "`", pos, len - pos + 1, line, x)
         line, line_start = yend, yend_start
@@ -655,7 +656,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
         local comments = tokens.comments[n + 1] or {}
         comments[#comments + 1] = { text = comment_text, offset = pos, length = ce - pos + 1, y = line, x = x }
         tokens.comments[n + 1] = comments
-        add_error(errors, name, "long_comment", "long comments are not in the grammar", -- checked: view_as_mut
+        add_error(errors, name, "long_comment", "long comments are not in the grammar",
           "write line comments: begin each line of the comment with `--`", pos, ce - pos + 1, line, x)
         line, line_start = advance_lines(tokens, comment_text, pos, line, line_start)
         pos = ce + 1
@@ -679,7 +680,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       mark_end(tokens, n + 1, line, x, stop - pos + 1, end_y, end_x)
       if close == 0 then
         local quote = if b == 34 then "\"" else "'" end
-        add_error(errors, name, "unterminated_string", "unterminated string", -- checked: view_as_mut
+        add_error(errors, name, "unterminated_string", "unterminated string",
           "close the string with a matching `" .. quote .. "` before the end of its line; to carry it onto the" ..
             " next line end this line with `\\`, or write a long string `[[ ... ]]`",
           pos, stop - pos + 1, line, x)
@@ -693,7 +694,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
           end
           bad_line, bad_start = bad_line + 1, following
         end
-        add_error(errors, name, "bad_escape", -- checked: view_as_mut
+        add_error(errors, name, "bad_escape",
           "invalid escape `\\" .. shown(sub(source, bad_at + 1, bad_at + bad_length - 1)) .. "`",
           bad_fix, bad_at, bad_length, bad_line, bad_at - bad_start + 1)
       end
@@ -711,10 +712,10 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
         if plain ~= nil and find(number_text, "_", 1, true) ~= nil then
           number_kind = if math_type(plain) == "integer" then "integer" else "number" end
           value = plain
-          add_error(errors, name, "digit_separator", "`_` in a number is not in the grammar", -- checked: view_as_mut
+          add_error(errors, name, "digit_separator", "`_` in a number is not in the grammar",
             "write the number without `_`: `" .. stripped .. "`", pos, ne - pos + 1, line, x)
         else
-          add_error(errors, name, "malformed_number", "malformed number `" .. number_text .. "`", malformed_fix, -- checked: view_as_mut
+          add_error(errors, name, "malformed_number", "malformed number `" .. number_text .. "`", malformed_fix,
             pos, ne - pos + 1, line, x)
         end
       else
@@ -725,7 +726,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
             "`" .. number_text .. "` has more than 64 bits, and Lua keeps the low 64: `" .. tostring(value) .. "`" end
           local fix = if is_float then hex_float_fix(value) else
             "write at most 16 hexadecimal digits after `0x`, or the text of the digits as a string" end
-          add_error(errors, name, if is_float then "hex_float" else "hex_wraps" end, msg, fix, pos, ne - pos + 1, line, x) -- checked: view_as_mut
+          add_error(errors, name, if is_float then "hex_float" else "hex_wraps" end, msg, fix, pos, ne - pos + 1, line, x)
         end
       end
       kind = number_kind
@@ -740,7 +741,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       e = le or (pos + 1)
       kind = "$ERR$"
       text = sub(source, pos, e)
-      add_error(errors, name, "label_or_goto", -- checked: view_as_mut
+      add_error(errors, name, "label_or_goto",
         if label then "the label `" .. text .. "` is not in the grammar" else "`::` is not in the grammar" end,
         "delete the label, and write `continue` where a `goto" .. (if label then " " .. label else "" end) ..
           "` skipped the rest of a pass of a loop; restructure any other jump with an `if` around the code to" ..
@@ -762,7 +763,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
         end
         value = contents
       else
-        add_error(errors, name, "unterminated_long_string", "unterminated long string", -- checked: view_as_mut
+        add_error(errors, name, "unterminated_long_string", "unterminated long string",
           "close the string with `" .. close .. "`", pos, last - pos + 1, line, x)
       end
       kind = if cs then "string" else "$ERR$" end
@@ -806,7 +807,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       elseif text == "\239\187\191" then
         what = "byte order mark"
       end
-      add_error(errors, name, "stray_byte", "stray " .. what, fix, pos, e - pos + 1, line, x) -- checked: view_as_mut
+      add_error(errors, name, "stray_byte", "stray " .. what, fix, pos, e - pos + 1, line, x)
     end
     if kind ~= nil then
       kinds[#kinds + 1], texts[#texts + 1], offsets[#offsets + 1], ys[#ys + 1] = kind, text, pos, first_line

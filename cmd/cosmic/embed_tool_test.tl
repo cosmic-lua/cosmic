@@ -18,6 +18,7 @@ local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local deploy = require("cosmic.cloudflare.deploy")
 local artifact = require("internal.build.artifact")
 local embed = require("internal.build.embed")
 local wasm_core_fixture = require("internal.build.wasm_core_fixture")
@@ -2615,4 +2616,106 @@ local function test_arch_writes_a_wasm_program(tmp: string)
       name .. " holds no database")
     assert(program == assert(Fs.read(out .. "/" .. name)), name .. " differs from the built one")
   end
+end
+
+--- Writes a program `cmd/deploy` whose one Worker runs what `program`, an expression, names.
+local function write_deploy(root: string, program: string)
+  assert(Fs.mkdirs(root .. "/cmd/deploy"))
+  assert(Fs.write(root .. "/cmd/deploy/main.tl", 'local Cloudflare = require("cosmic.cloudflare")\n\n' ..
+      'local app: Cloudflare.App = { name = "notes", workers = { { name = "api", program = ' .. program .. " } } }\n" ..
+      "return function(argv: {string}): integer return Cloudflare.main(app, argv) end\n"))
+end
+
+--- A program that deploys Workers carries what they run, as `--arch wasi-wasm32` writes it, and the scripts beside them.
+local function test_a_deploy_carries_the_programs_of_its_workers(tmp: string)
+  write_two_programs(tmp)
+  local bin = support.build_dir(tmp) .. "/bin"
+  --- The rows of its own that the built `cmd/deploy` has.
+  local path = tmp .. "/deploy.db"
+  local function carried(): {string:string}
+    local built = build_on(carrying_tool(), tmp, { "build", "--host", "cmd/deploy" })
+    assert(built.code == 0, tostring(built.code) .. built.stderr)
+    assert(Fs.write(path, assert(artifact.split(assert(Fs.read(bin .. "/deploy")))).database))
+    local out: mut {string:string} = {}
+    for _, row in ipairs(rows_of(path, "SELECT program || '/' || path, data FROM payload")) do
+      out[row:text(1)] = row:bytes(2)
+    end
+    return out
+  end
+  assert(build_on(carrying_tool(), tmp, { "build", "--arch", "wasi-wasm32", "cmd/one" }).code == 0)
+  local module = assert(Fs.read(bin .. "/one"))
+  write_deploy(tmp, '"cmd/one"')
+  local found = carried()
+  local database <close> = assert(Sqlite.open(path))
+  assert(assert(deploy.carried(database, "one")) == module, "another module")
+  local none, why = deploy.carried(database, "two")
+  assert(none == nil and why:find("does not carry cmd/two", 1, true) ~= nil, why)
+  assert(found["worker/two"] == nil, "a program that no Worker runs")
+  -- What each script imports is a script beside it.
+  local scripts: mut {string:boolean} = {}
+  for each in pairs(found) do
+    local script = each:match("([^/]+%.mjs)$")
+    if script ~= nil then scripts[script] = true end
+  end
+  assert(scripts["worker.mjs"] == true)
+  for each, text in pairs(found) do
+    if each:sub(-4) == ".mjs" then
+      for name in text:gmatch('from "%./([^"]+%.mjs)"') do
+        assert(scripts[name] == true, each .. " imports " .. name)
+      end
+    end
+  end
+  -- One put together as it runs is not found, and the program says so when it deploys.
+  write_deploy(tmp, '"cmd/" .. "one"')
+  assert(next(carried()) == nil)
+end
+
+local function test_a_deploy_of_what_is_not_there_is_not_built(tmp: string)
+  write_two_programs(tmp)
+  write_deploy(tmp, '"cmd/gone"')
+  local built = build_on(carrying_tool(), tmp, { "build", "--host", "cmd/deploy" })
+  assert(built.code == 5 and built.stderr:find("deploy: cmd/gone, which it puts at Cloudflare, has no main.tl that compiles", 1, true) ~= nil,
+    built.stderr)
+  -- The core for wasm is one that a tool with the host's core alone has to boot.
+  write_deploy(tmp, '"cmd/one"')
+  local boot: mut {string:string} = { answer = "the boot failed" }
+  local failed = build_on(host_only_tool(boot), tmp, { "build", "--host", "cmd/deploy" })
+  assert(failed.code == 3 and boot["asked"] == "build --host cmd/deploy\n", tostring(failed.code) .. failed.stderr)
+end
+
+--- What a Worker runs is the same bytes from `--arch wasi-wasm32` and in the deploy, where both require the app and the
+--- deploy has roots of its own. A tool with no core for wasm leaves an earlier executable.
+local function test_a_worker_that_requires_the_app_is_the_same_both_ways(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cmd/api"))
+  assert(Fs.mkdirs(tmp .. "/cmd/deploy"))
+  assert(Fs.write(tmp .. "/app.tl", 'local Cloudflare = require("cosmic.cloudflare")\n' ..
+      'local app: Cloudflare.App = { name = "notes", workers = { { name = "api", program = "cmd/api" } } }\n' ..
+      "return app\n"))
+  assert(Fs.write(tmp .. "/cmd/api/main.tl", 'local App = require("app")\nreturn function(): integer return #App.name end\n'))
+  assert(Fs.write(tmp .. "/cmd/deploy/main.tl", 'local Cloudflare = require("cosmic.cloudflare")\nlocal App = require("app")\n' ..
+      "return function(argv: {string}): integer return Cloudflare.main(App, argv) end\n"))
+  local bin = support.build_dir(tmp) .. "/bin"
+  local first = build_on(carrying_tool(), tmp, { "build", "--arch", "wasi-wasm32", "cmd/api" })
+  assert(first.code == 0, first.stderr)
+  local module = assert(Fs.read(bin .. "/api"))
+  local second = build_on(carrying_tool(), tmp, { "build", "--host", "--roots", "mozilla", "cmd/deploy" })
+  assert(second.code == 0, second.stderr)
+  assert(Fs.write(tmp .. "/deploy.db", assert(artifact.split(assert(Fs.read(bin .. "/deploy")))).database))
+  local database <close> = assert(Sqlite.open(tmp .. "/deploy.db"))
+  assert(assert(deploy.carried(database, "api")) == module, "another module")
+  -- What only has the definition carries nothing, and so needs no core for wasm.
+  local native = build_on(host_only_tool({}), tmp, { "build", "--host", "cmd/api" })
+  assert(native.code == 0, native.stderr)
+  local lacking = build_on(host_only_tool({}), tmp, { "build", "--host", "cmd/deploy" })
+  assert(lacking.code == 5 and assert(Fs.status(bin .. "/deploy")).exists, lacking.stderr)
+end
+
+--- A program that deploys nothing may name what it likes `program`, with the whole library beside it.
+local function test_a_program_that_deploys_nothing_carries_no_worker(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cmd/runner"))
+  assert(Fs.write(tmp .. "/cmd/runner/main.tl", 'local Store = require("cosmic.store")\n' ..
+      'local jobs = { { program = "/opt/cmd/lint" } }\n' ..
+      "return function(): integer return #jobs + #Store.databases() end\n"))
+  local built = build_on(host_only_tool({}), tmp, { "build", "--host" })
+  assert(built.code == 0, built.stderr)
 end

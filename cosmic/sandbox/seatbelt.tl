@@ -480,7 +480,7 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
     -- tcgetsid and tcgetpgrp succeed on the slave only where granted by its
     -- path, /dev/tty opens only where granted as that literal, and ttyname
     -- and tty list /dev.
-    parameters.TTY = terminal -- checked: map_field
+    parameters["TTY"] = terminal
     text[#text + 1] = '(allow file-read-data file-write-data file-ioctl (literal (param "TTY")))'
     text[#text + 1] = '(allow file-read-data file-write-data file-ioctl (literal "/dev/tty"))'
     text[#text + 1] = '(allow file-read-data (literal "/dev"))'

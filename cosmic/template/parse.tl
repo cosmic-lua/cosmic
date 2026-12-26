@@ -332,11 +332,13 @@ local function keyword(item: types.Item): string
   return ""
 end
 
-local nodes: function(p: Parser): ({types.Node}) | (nil, Failure)
+--- A body's nodes, each of which may hold a body.
+local record Body
+end
 
 --- Parses the block action at the next item (`if`, `range` or `with`)
 --- through its `{{end}}`.
-local function block(p: Parser, open: types.Item): (types.Node) | (nil, Failure) -- checked: not_assigned
+local function block(p: Parser, open: types.Item): (types.Node) | (nil, Failure)
   local word = keyword(open)
   p.pos = p.pos + 1
   local bound: Bound = { first = 2 }
@@ -374,7 +376,7 @@ local function block(p: Parser, open: types.Item): (types.Node) | (nil, Failure)
   end
   p.depth = p.depth + 1
   while true do
-    local body, berr = nodes(p)
+    local body, berr = Body.nodes(p)
     if body == nil then
       return nil, berr
     end
@@ -419,7 +421,7 @@ local function block(p: Parser, open: types.Item): (types.Node) | (nil, Failure)
   end
 end
 
-nodes = function(p: Parser): ({types.Node}) | (nil, Failure)
+function Body.nodes(p: Parser): ({types.Node}) | (nil, Failure)
   local out: mut {types.Node} = {}
   while true do
     local item = p.items[p.pos]
@@ -536,7 +538,7 @@ local function definitions(p: Parser): ({types.Define}) | (nil, Failure)
     end
     seen[name.value] = true
     p.pos = p.pos + 1
-    local body, why = nodes(p)
+    local body, why = Body.nodes(p)
     if body == nil then
       return nil, why
     end
@@ -678,7 +680,7 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
     return nil, Failure.at("a text template has no attributes: {{use}} is for an html template",
       first_use.line, first_use.col, p.name)
   end
-  local body, berr = nodes(p)
+  local body, berr = Body.nodes(p)
   if body == nil then
     return nil, berr
   end
@@ -721,7 +723,7 @@ function Parse.inline(src: string, name: string, mode?: string, modules?: {strin
     return nil, lerr
   end
   local p: Parser = { items = lexed.items, pos = 1, name = name, visible = {}, depth = 0, inline = true, modules = modules }
-  local body, berr = nodes(p)
+  local body, berr = Body.nodes(p)
   if body == nil then
     return nil, berr
   end

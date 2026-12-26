@@ -61,7 +61,7 @@ local record Time
     mut ns: integer
     --- Seconds east of UTC the local time is, read only to choose between
     --- the two moments a zone gives one local time when its clocks go back.
-    mut offset?: integer
+    offset?: integer
   end
 
   --- A moment as a person writes it, with the fields [`from_civil`] reads
@@ -82,7 +82,7 @@ local record Time
     --- As [`Time.CivilFields.ns`].
     mut ns: integer
     --- As [`Time.CivilFields.offset`].
-    mut offset?: integer
+    offset?: integer
   end
 
   --- A moment as a calendar names it: UTC's, or a zone's local time, as
@@ -103,7 +103,7 @@ local record Time
     --- As [`Time.CivilFields.ns`].
     mut ns: integer
     --- Seconds east of UTC the local time is: 0 on the UTC calendar.
-    mut offset: integer -- declared: interface_disagrees
+    offset: integer
     --- ISO 8601's: 1 (Monday) through 7 (Sunday).
     weekday: integer
     --- The day of the year, 1 through 366.
@@ -122,7 +122,7 @@ local record Time
     --- IANA's name for it, as "America/New_York" -- the one
     --- [`format_rfc3339`]'s `zone_name` writes -- or else the POSIX TZ
     --- string it was read from, or the name [`zone_from_tzif`] was given.
-    mut name?: string
+    name: string
   end
 
   --- Which moment a zone's local time names when its clocks skipped it
@@ -247,7 +247,7 @@ local function days_from_civil(y: integer, m: integer, d: integer): integer
 end
 
 --- The inverse of [`days_from_civil`]: Hinnant's [`civil_from_days`].
-local function civil_from_days(z: integer): Time.CivilFields
+local function civil_from_days(z: integer): Time.Wall
   z = z + 719468
   local era = z // 146097
   local doe = z - era * 146097
@@ -255,7 +255,7 @@ local function civil_from_days(z: integer): Time.CivilFields
   local doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
   local mp = (5 * doy + 2) // 153
   local month = if mp < 10 then mp + 3 else mp - 9 end
-  return { -- checked: literal_shape
+  return {
     year = yoe + era * 400 + (if month <= 2 then 1 else 0 end),
     month = month,
     day = doy - (153 * mp + 2) // 5 + 1,
@@ -325,14 +325,15 @@ end
 
 --- The calendar fields of `s` seconds and `n` nanoseconds on the UTC
 --- calendar.
-local function civil_at(s: integer, n: integer): Time.Civil
+local function civil_at(s: integer, n: integer, offset: integer, abbreviation: string, dst: boolean): Time.Civil
+  s = s + offset
   local days, into = s // DAY, s % DAY
   local d = civil_from_days(days)
   return {
     year = d.year, month = d.month, day = d.day,
     hour = into // 3600, minute = (into % 3600) // 60, second = into % 60, ns = n,
     weekday = (days + 3) % 7 + 1, yday = days - days_from_civil(d.year, 1, 1) + 1,
-    offset = 0, abbreviation = "UTC", dst = false,
+    offset = offset, abbreviation = abbreviation, dst = dst,
   }
 end
 
@@ -425,7 +426,6 @@ local function cursor(text: string): Cursor
   return { text = text, at = 1, why = nil }
 end
 
-local byte: function(string, integer): integer? = string.byte -- checked: overload_value
 local sub <const> = string.sub
 
 local lent: Cursor = cursor("")
@@ -457,7 +457,7 @@ local function read_digits(cur: Cursor, most: integer, what: string, least?: int
   local at, n = first, 0
   local stop = first + most
   while at < stop do
-    local b = byte(text, at)
+    local b = text:byte(at)
     if b == nil or b < 48 or b > 57 then break end
     n = n * 10 + (b - 48)
     at = at + 1
@@ -595,7 +595,7 @@ local record Rules
   first: Kind
   --- The TZ string for moments after the last transition, if any.
   mut footer?: Posix
-  --- The zone's name: what [`Zone.name`] reads, and what every message
+  --- The zone's name: what a zone's record holds, and what every message
   --- and `zone_name` write, whatever a caller does to the record.
   mut name?: string
   --- Whether the name is one RFC 9557 can write, which `zone_name` can.
@@ -606,26 +606,11 @@ end
 local rules_of: mut {Time.Zone:Rules} = setmetatable({}, { __mode = "k" })
 
 --- A zone for `rules`, named `name`. Zones are shared -- `zone` returns
---- one per name, to every caller in the process -- so the record is
---- read-only: `name` is read from the rules, a write raises, and the
---- metatable is hidden. `rawset` can still shadow `name` on the record,
---- but nothing here reads it there: every message and `zone_name`
---- write the rules' name.
+--- one per name, to every caller in the process. Every message and
+--- `zone_name` write the rules' name, not the record's.
 local function make_zone(name: string, rules: Rules): Time.Zone
   rules.name = name
-  local zone: Time.Zone = {}
-  local hidden: metatable<Time.Zone> = {
-    __index = function(_: Time.Zone, key: string): any
-      if key == "name" then return name end -- checked: any_use
-      return nil -- checked: any_use
-    end,
-    __newindex = function(_: Time.Zone, key: string)
-      error("time: a zone is read-only; it has no field " .. tostring(key) .. " to set", 2)
-    end,
-  }
-  -- Teal's metatable record has no `__metatable`; Lua reads it all the same.
-  rawset(hidden as mut {string:boolean}, "__metatable", false) -- checked: cast_refused
-  setmetatable(zone, hidden) -- checked: setmetatable_call -- untyped: call
+  local zone: Time.Zone = { name = name }
   rules_of[zone] = rules
   return zone
 end
@@ -811,7 +796,7 @@ local function parse_posix(tz: string): Posix?, string
   local function number(most: integer, lo: integer, hi: integer, what: string): integer
     local first = cur.at
     local n = read_digits(cur, most, what, 1)
-    if n ~= nil and (n < lo or n > hi) then -- checked: compare_disjoint
+    if n < lo or n > hi then
       fail(cur, ("%s %d at byte %d is not %d through %d"):format(what, n, first, lo, hi))
       return 0
     end
@@ -1377,9 +1362,7 @@ end
 function Time.civil(ns: Time.Instant, zone?: Time.Zone): Time.Civil
   local s, n = ns // NS, ns % NS
   local kind = if zone ~= nil then kind_at(rules_for(zone), s) else UTC_KIND end
-  local c = civil_at(s + kind.offset, n)
-  c.offset, c.abbreviation, c.dst = kind.offset, kind.abbreviation, kind.dst
-  return c
+  return civil_at(s, n, kind.offset, kind.abbreviation, kind.dst)
 end
 
 --- `opts.disambiguation`, "reject" when there is none.
@@ -1629,7 +1612,7 @@ function Time.format_rfc3339(ns: Time.Instant, zone?: Time.Zone, opts?: Time.For
     error("time: zone_name writes the name of a zone, and there is none", 2)
   end
   local fraction = fraction_text(n, digits)
-  return civil_text(civil_at(s + shift, n), "second") ..
+  return civil_text(civil_at(s + shift, n, 0, "UTC", false), "second") ..
     (if fraction ~= "" then "." .. fraction else "" end) .. tail
 end
 
@@ -1707,7 +1690,7 @@ end
 --- [`parse_rfc3339_zoned`]'s work.
 local function parse(text: string): Time.Zoned?, string
   local cur <close> = borrow(text)
-  local c: Time.CivilFields = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 } -- checked: literal_shape
+  local c: Time.Wall = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 }
   date_into(cur, c)
   expect(cur, "T", "between the date and the time")
   clock_into(cur, c)
@@ -1832,7 +1815,7 @@ end
 function Time.parse_date(text: string, zone?: Time.Zone): (Time.Instant) | (nil, Failure)
   -- A table no function here made raises on behalf of this caller.
   if zone ~= nil then local _ = rules_for(zone) end
-  local c: Time.CivilFields = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 } -- checked: literal_shape
+  local c: Time.Wall = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 }
   local cur <close> = borrow(text)
   date_into(cur, c)
   finish(cur)
@@ -1892,7 +1875,7 @@ end
 --- the clock as RFC 9110's fifty years ahead would. Nil and a [`Failure`] for
 --- anything else, a leap second, or a moment outside the range.
 function Time.parse_http(text: string): (Time.Instant) | (nil, Failure)
-  local c: Time.CivilFields = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 } -- checked: literal_shape
+  local c: Time.Wall = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 }
   local cur <close> = borrow(text)
   local separator = text:sub(4, 4)
   if separator == "," then

@@ -566,13 +566,6 @@ local function test_a_line_it_cannot_do_is_refused()
   refused(at, run(at, {}, HELLO, { CLOUDFLARE_ACCOUNT_ID = "../x" }), 5, "no account's id")
 end
 
---- A test has no `cosmic` around it, as a program that `cosmic build` made has none.
-local function test_a_built_program_does_not_start_itself_to_build()
-  local world = deploy.world({})
-  local none, why = world.build("cmd/hello", "hello")
-  assert(none == nil and why:find("only `cosmic` carries", 1, true) ~= nil, why)
-end
-
 local function test_a_failure_says_what_failed()
   local at = account()
   local cut = run(at, { "--plan" }, HELLO, nil, nil, true)

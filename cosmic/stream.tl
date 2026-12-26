@@ -432,7 +432,7 @@ local class FromStringReader is Stream.Reader
     return true
   end
 
-  function skip(self, n: integer): (true) | (nil, Failure) -- declared: interface_disagrees
+  function skip(self, n: integer): (true) | (nil, Failure)
     if self.closed then return nil, Failure.of_words(closed_reader) end
     if n < 0 then return nil, Failure.of_words("stream: skip of a negative count") end
     -- Compared this way round, so a huge `n` cannot wrap `at + n`.

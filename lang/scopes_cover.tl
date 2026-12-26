@@ -87,7 +87,7 @@ function Cover.check(chunk: Ast.Chunk, scoped: Scopes.Scoped, declared: {string:
       return false, "the binding `" .. b.name .. "` at token " .. tostring(b.first) .. " has no variable of its name and place"
     end
   end
-  local by_name: mut {string: {Scopes.Var}} = {}
+  local by_name: mut {string: mut {Scopes.Var}} = {}
   for _, v in ipairs(scoped.list) do
     if vars[v.id] ~= v then
       return false, "the variable `" .. v.name .. "` is not under its id"
@@ -106,7 +106,7 @@ function Cover.check(chunk: Ast.Chunk, scoped: Scopes.Scoped, declared: {string:
       end
     end
     local held = by_name[v.name] or {}
-    held[#held + 1] = v -- checked: view_written
+    held[#held + 1] = v
     by_name[v.name] = held
   end
   -- Which variable each use is listed under, and whether it is a read.

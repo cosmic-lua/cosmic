@@ -751,12 +751,13 @@ local function type_kind(node: Ast.Node): string
   return "type"
 end
 
--- Declared ahead: [`members_docs`] and `type_docs` call each other.
-local type_docs: function(chunk: Ast.Chunk, lines: {string}, symbol: string, decl: Ast.Node, out: {Entry})
+--- What adds the entries of a type, which [`members_docs`] calls and which calls that.
+local record Docs
+end
 
 --- Adds the entries for the members of one record, interface or class under `symbol`, in the order given: the fields
 --- and nested types in declaration order, then the metamethods (fields named `__x`), then the methods.
-local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, members: {Ast.Member}, out: mut {Entry}) -- checked: not_assigned
+local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, members: {Ast.Member}, out: mut {Entry})
   for pass = 1, 3 do
     for _, member in ipairs(members) do
       local nested = Node.declared(member)
@@ -774,7 +775,7 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
         local name = symbol .. "." .. nested.name.name
         table.insert(out, { symbol = name, source_symbol = name, exported = false, kind = type_kind(member),
           signature = type_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
-        type_docs(chunk, lines, name, member, out)
+        Docs.type_docs(chunk, lines, name, member, out)
       elseif pass == 1 and nested ~= nil then
         local name = symbol .. "." .. nested.name.name
         table.insert(out, { symbol = name, source_symbol = name, exported = false, kind = "field",
@@ -808,7 +809,7 @@ end
 
 --- Adds the entries for one record, interface, class or enum body under `symbol`: one per member, with a nested type
 --- recursing under its own name.
-type_docs = function(chunk: Ast.Chunk, lines: {string}, symbol: string, decl: Ast.Node, out: mut {Entry}) -- checked: view_as_mut
+function Docs.type_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, decl: Ast.Node, out: mut {Entry})
   if (decl.kind == "Enum") then
     local line = line_of(chunk, decl)
     for _, value in ipairs(decl.values) do
@@ -885,7 +886,7 @@ local function docs_of(chunk: Ast.Chunk, lines: {string}): {Entry}, {Entry: bool
       table.insert(out, { symbol = name.name, source_symbol = name.name, exported = false, kind = kind,
         signature = type_signature(chunk, lines, stat), text = doc_text(name.doc), line = line })
       if kind ~= "type" then
-        type_docs(chunk, lines, name.name, stat, out)
+        Docs.type_docs(chunk, lines, name.name, stat, out)
       end
     elseif (stat.kind == "Local") and #stat.bindings > 0 then
       local first = nth(stat.bindings, 1)
@@ -1015,15 +1016,12 @@ local function canonicalize_docs(entries: {Entry}, triple: {Entry: boolean}, mar
                                  export: string, returned: Ast.Exp?): {Entry}
   local dot = export .. "."
   local colon = export .. ":"
-  local by_source: mut {string: {Entry}} = {}
+  local by_source: mut {string: mut {Entry}} = {}
   for _, entry in ipairs(entries) do
     local source = entry.source_symbol
-    local bucket = by_source[source]
-    if bucket == nil then
-      bucket = {}
-      by_source[source] = bucket
-    end
-    bucket[#bucket + 1] = entry -- checked: view_written
+    local bucket = by_source[source] or {}
+    by_source[source] = bucket
+    bucket[#bucket + 1] = entry
     if export ~= "" and source == export then
       marks.exported[entry] = true
     elseif export ~= "" and String.starts_with(source, dot) then

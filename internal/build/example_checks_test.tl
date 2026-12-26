@@ -352,8 +352,8 @@ local function test_a_marker_holds_no_more_than_it_counts(dir: string)
     table.concat(found, "\n"))
 end
 
---- A marker holds a finding in the shown text whatever its code: that no new marker may hold a code no marker held is the
---- ratchet's, against the merge base, as it is for a file of the tree.
+--- A marker holds a finding in the shown text whatever its code: that no example may hold one is said of the file it is in
+--- ([`internal.build.marked_files`]).
 local function test_a_marker_holds_a_finding_in_the_shown_text_whatever_its_code(dir: string)
   local found = found_in(dir, source(
     "local record Example end",

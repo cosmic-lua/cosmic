@@ -5,7 +5,8 @@
 local Headers = require("cosmic.web.headers")
 local Web = require("cosmic.web")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Security headers and a CSP for every response, with a nonce for the
 --- layout's inline scripts.
@@ -28,4 +29,4 @@ function Example.middleware()
   assert(assert(res.headers["content-security-policy"]):find("'nonce-", 1, true))
 end
 
-return Example -- checked: export_not_declared
+return Example

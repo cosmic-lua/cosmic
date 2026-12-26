@@ -618,13 +618,13 @@ local function invalid_grant(grant: rules.Grant, i: integer, exact: boolean, fou
     end
     return ""
   end
-  if grant.path == nil or grant.path == "" or grant.path:find("\0", 1, true) ~= nil then -- checked: compare_disjoint
+  if grant.path == "" or grant.path:find("\0", 1, true) ~= nil then
     return refused_at({ "grants", i, "path" }, "a grant names a path that is not empty and holds no NUL, or calls")
   end
   if climbs(grant.path) then
     return refused_at({ "grants", i, "path" }, "\"..\" is not allowed; name the directory itself")
   end
-  local canonical = if grant.letters ~= nil then canonical_letters(grant.letters) else nil end -- checked: compare_disjoint
+  local canonical = canonical_letters(grant.letters)
   if canonical == nil then
     return refused_at({ "grants", i, "letters" }, "letters are of \"" .. LETTERS .. "\", at least one")
   end

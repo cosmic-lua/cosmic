@@ -303,7 +303,9 @@ cosmic cmd/deploy/main.tl
 
 After a change, the same line makes what differs, and keeps the secrets and the
 program's files; `cosmic cmd/deploy/main.tl --plan`
-only says what it would do. A program that is to run there as well as on a
+only says what it would do. `cosmic build cmd/deploy` makes one executable that
+carries the built Workers, so what was tested is what goes up, from a machine
+with no cosmic. A program that is to run there as well as on a
 server keeps to this:
 
 - It keeps its files under its working directory, `/data`. A SQLite database

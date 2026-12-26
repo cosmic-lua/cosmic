@@ -55,12 +55,12 @@ async function selected(page) {
 /** Puts the buttons beside each selection: Open for what names something, Run for a line of the shell, and Comment. `page` has `holds(node)`, the
  *  window around it; `bare(text)`, with no keys in it; `may(w)`, whether a talk can take a remark on `w`; `opens(got)`, which gives what opens the words,
  *  or null; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; and `adds(id, note)` and `sends(id)`.
- *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, and `remarks(got)`, which opens the line for a remark. */
+ *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, `remarks(got)`, which opens the line for a remark, and `chosen()`, what is selected now, or null. */
 export function commenting(page) {
   const row = document.createElement('div'), button = (textContent, id) => Object.assign(document.createElement('button'), {textContent, id});
   const [opens, runs, comments] = [button('Open', 'open'), button('Run', 'run'), button('Comment', 'comment')];
   row.id = 'selected'; row.hidden = true; row.append(opens, runs, comments); document.body.append(row);
-  let pointer = null, turn = 0, late, now = null;
+  let pointer = null, turn = 0, late, now = null, framed = null;
   const hide = () => { for (const one of [row, ...row.children]) one.hidden = true; now = null; turn++; };
   const show = async got => {
     const mine = ++turn;
@@ -89,7 +89,11 @@ export function commenting(page) {
   runs.onclick = does(it => page.runs(it));
   const remarks = remarking(page);
   comments.onclick = does(it => { const {left, top} = row.style; getSelection().removeAllRanges(); remarks(it, {left, top}); });
-  return {show, remarks};
+  return {
+    remarks, show: got => { framed = got; return show(got); },
+    // What is selected in a frame is known from what the frame said last.
+    chosen: async () => await selected(page) ?? (framed?.w.node.matches('.front') && framed.frame.isConnected ? framed : null),
+  };
 }
 
 /** The line in which the person writes a remark on `got`: Enter adds it to the notes that wait, and Send, or Ctrl and Enter, sends them all. */

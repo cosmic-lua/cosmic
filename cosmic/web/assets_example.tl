@@ -5,7 +5,8 @@
 local Assets = require("cosmic.web.assets")
 local Fs = require("cosmic.fs")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A program built from a project with a `static/` directory carries its
 --- files; one that was not, as this example is, holds none, and a lookup
@@ -58,4 +59,4 @@ function Example.layered()
   assert(assert(source:get("logo.png")).data == "own")
 end
 
-return Example -- checked: export_not_declared
+return Example

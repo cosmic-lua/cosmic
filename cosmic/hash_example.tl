@@ -8,7 +8,8 @@ local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true }
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- The hexadecimal SHA-256 of a short string.
 function Example.hex_sha256()
@@ -77,4 +78,4 @@ function Example.equal()
   assert(not Hash.equal(expected, expected:sub(1, 31)))
 end
 
-return Example -- checked: export_not_declared
+return Example

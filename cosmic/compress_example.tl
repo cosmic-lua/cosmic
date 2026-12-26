@@ -7,7 +7,8 @@ local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true }
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Bytes compressed whole into a gzip stream, and expanded back.
 function Example.deflate()
@@ -47,4 +48,4 @@ function Example.zstd_encoder()
   assert(table.concat(out) == string.rep("cosmic zstd ", 100))
 end
 
-return Example -- checked: export_not_declared
+return Example

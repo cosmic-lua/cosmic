@@ -259,7 +259,8 @@ print(area({ kind = "circle", r = 1 }), describe(41), describe(true))
 
 A table that holds an array part and named fields is a record that declares both: `is {string}` makes the array part, and
 the body declares the fields. Its literal mixes the two, and `#r`, `r[1]`, `r.name` and a call of a function field, `r.run()`, all work. A map keyed by two
-types, `{string | integer: T}`, is refused on purpose (`key_type`): declare the record instead.
+types, `{string | integer: T}`, is refused on purpose (`key_type`): declare the record instead. A table nothing is known of,
+such as decoded data, is `{any: any}`: test for it with `is`, and test each key and value read of it too. It is never `mut`.
 
 ```teal
 local record Plugin is {string}
@@ -675,8 +676,9 @@ hello, rex
 Writing `is Named` after the name is optional. It brings the interface's fields in: a record has each field it leaves
 out, as the interface declares it, and a literal of the record gives the field a value. A class has each data field it
 leaves out, and each function field that is `mut` or omittable or whose first parameter is not the interface itself,
-but writes a method for each other function field. A field the type does declare must be the interface's
-exactly, and a method a class lacks is reported where the class is declared (`interface_disagrees`), not where a value
+but writes a method for each other function field. A `mut` field the type does declare must be the interface's
+exactly. A fixed field, which is only read, may have a type below the interface's: `string` where the interface has
+`string?`. A method a class lacks is reported where the class is declared (`interface_disagrees`), not where a value
 is passed.
 
 ```teal

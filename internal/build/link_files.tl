@@ -77,7 +77,7 @@ function link_files.walk(dir: string): {string}?, string
     return skip(entry)
   end })
   if files == nil then return nil, tostring(trouble) end
-  table.sort(files) -- checked: overload_none -- untyped: call
+  table.sort(files)
   return files, ""
 end
 

@@ -61,7 +61,7 @@ function verbs_fixture.run(dir: string, args: {string}): invoke.Result
   -- command line is what is held here, and a sandbox nested in this
   -- test's own is one a host may refuse.
   local env = Test.environment()
-  env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
+  env["COSMIC_TEST_SANDBOX"] = "0"
   local started = Test.cosmic(args, {
     cwd = dir, env = env, stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(60),

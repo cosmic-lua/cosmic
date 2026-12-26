@@ -124,7 +124,7 @@ local function test_a_checked_run_allows_the_checks_their_instructions()
   globals["__cosmic_tc"] = nil
   local unhooked_ok, unhooked_held, unhooked_why = pcall(Fuzz.replay, property(), "input")
   -- A hook that returns the values, as `select` does.
-  globals["__cosmic_tc"] = select -- checked: overload_value
+  globals["__cosmic_tc"] = select
   local ok, hooked_held, hooked_why = pcall(Fuzz.replay, property(), "input")
   globals["__cosmic_tc"] = saved
   assert(unhooked_ok and unhooked_held == false and

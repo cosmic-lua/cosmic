@@ -64,7 +64,7 @@ function Returned.fits(ctx: Ctx, types: {Type}, tail: Type?, alt: Alt): boolean
   if tail ~= nil then
     local rest = ctx.store:optional(tail)
     for i = n + 1, m do
-      if not below(ctx, rest, alt.items[i]) then -- checked: index_may_be_nil
+      if not below(ctx, rest, alt.items[i]!) then
         return false
       end
     end

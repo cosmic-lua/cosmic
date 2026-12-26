@@ -58,8 +58,9 @@ local record RelationPrograms
   code_of: function(r: Relation.Refusal?): string
 end
 
-local function body(): Types.Body
-  return { tparams = {}, supers = {}, fields = {}, methods = {}, values = {} }
+--- A body with `fields`, the types it lists and its type parameters.
+local function body(fields: mut {Types.Field}, supers?: mut {Types.Type}, tparams?: mut {Types.DeclParam}): Types.Body
+  return { tparams = tparams or {}, supers = supers or {}, fields = fields, methods = {}, values = {} }
 end
 
 function RelationPrograms.fixture(store: Types.Store): Programs.Fixture
@@ -67,9 +68,9 @@ function RelationPrograms.fixture(store: Types.Store): Programs.Fixture
   local d = fixture.decls
   local function declare(kind: Types.DeclKind, name: string, arity: integer, plain: boolean): Types.Decl
     local decl = store:declare(kind, "m", { name }, arity)
-    d[name] = decl -- checked: view_written
+    d[name] = decl
     if plain then
-      fixture.plain[#fixture.plain + 1] = name -- checked: view_written
+      fixture.plain[#fixture.plain + 1] = name
     end
     return decl
   end
@@ -94,48 +95,22 @@ function RelationPrograms.fixture(store: Types.Store): Programs.Fixture
   local quiet = declare("record", "Quiet", 0, true)
   local loud = declare("record", "Loud", 0, true)
 
-  local b = body()
-  b.fields = { { name = "name", type = store.string } } -- checked: field_fixed
-  store:define(event, b)
-  b = body()
-  b.supers = { use("Event") }
-  b.fields = { { name = "name", type = store.string }, { name = "key", type = store.string } } -- checked: field_fixed
-  store:define(key, b)
-  b = body()
-  b.supers = { use("Event") }
-  b.fields = { { name = "name", type = store.string }, { name = "x", type = store.integer } } -- checked: field_fixed
-  store:define(mouse, b)
+  store:define(event, body({ { name = "name", type = store.string } }))
+  store:define(key, body({ { name = "name", type = store.string }, { name = "key", type = store.string } }, { use("Event") }))
+  store:define(mouse, body({ { name = "name", type = store.string }, { name = "x", type = store.integer } }, { use("Event") }))
 
-  b = body()
-  b.tparams = { { name = "T" } } -- checked: field_fixed
-  b.fields = { { name = "last", type = store:var(0, 0) } } -- checked: field_fixed
-  store:define(source, b)
-  b = body()
-  b.supers = { use("Source", { store.integer }) }
-  b.fields = { { name = "last", type = store.integer } } -- checked: field_fixed
-  store:define(int_source, b)
-  b = body()
-  b.tparams = { { name = "T" } } -- checked: field_fixed
-  b.supers = { use("Source", { store:var(0, 0) }) }
+  store:define(source, body({ { name = "last", type = store:var(0, 0) } }, nil, { { name = "T" } }))
+  store:define(int_source, body({ { name = "last", type = store.integer } }, { use("Source", { store.integer }) }))
   -- A `mut` field makes Box invariant in `T`, where Source is covariant.
-  b.fields = { { name = "last", type = store:var(0, 0), mut = true } } -- checked: field_fixed
-  store:define(box, b)
-  b = body()
-  b.tparams = { { name = "T" } } -- checked: field_fixed
-  b.supers = { use("Source", { store:array(store:var(0, 0)) }) }
-  b.fields = { { name = "last", type = store:array(store:var(0, 0)) } } -- checked: field_fixed
-  store:define(wrapped, b)
+  store:define(box, body({ { name = "last", type = store:var(0, 0), mut = true } }, { use("Source", { store:var(0, 0) }) }, { { name = "T" } }))
+  store:define(wrapped, body({ { name = "last", type = store:array(store:var(0, 0)) } }, { use("Source", { store:array(store:var(0, 0)) }) }, { { name = "T" } }))
   -- function<U>(U, T): U, where T is the variable of Gen and U the function's own.
   local generic = store:fn({
     tparams = { {} },
     params = { { type = store:var(0, 0) }, { type = store:var(1, 0) } },
     rets = { { items = { store:var(0, 0) } } },
   })
-  b = body()
-  b.tparams = { { name = "T" } } -- checked: field_fixed
-  b.supers = { use("Source", { generic }) }
-  b.fields = { { name = "last", type = generic } } -- checked: field_fixed
-  store:define(gen, b)
+  store:define(gen, body({ { name = "last", type = generic } }, { use("Source", { generic }) }, { { name = "T" } }))
 
   local reader = d["Stream.Reader"]
   assert(reader, "`Programs.fixture` declares `Stream.Reader`")
@@ -144,34 +119,18 @@ function RelationPrograms.fixture(store: Types.Store): Programs.Fixture
   local read_field = reader_body.fields[1]
   assert(read_field, "`Stream.Reader` has its `read` field")
   local read = read_field.type
-  b = body()
-  b.supers = { use("Stream.Reader") }
-  b.fields = { { name = "read", type = read } } -- checked: field_fixed
-  store:define(read_write, b)
-  b = body()
-  b.supers = { use("ReadWriter") }
-  b.fields = { { name = "read", type = read } } -- checked: field_fixed
-  store:define(duplex, b)
+  store:define(read_write, body({ { name = "read", type = read } }, { use("Stream.Reader") }))
+  store:define(duplex, body({ { name = "read", type = read } }, { use("ReadWriter") }))
 
-  b = body()
-  b.fields = { { name = "rank", type = store.integer } } -- checked: field_fixed
-  store:define(ordered, b)
-  b = body()
-  b.supers = { use("Ordered") }
-  b.fields = { { name = "rank", type = store.integer } } -- checked: field_fixed
-  store:define(ranked, b)
+  store:define(ordered, body({ { name = "rank", type = store.integer } }))
+  store:define(ranked, body({ { name = "rank", type = store.integer } }, { use("Ordered") }))
 
-  b = body()
-  b.tparams = { { name = "T" } } -- checked: field_fixed
-  b.array = store:var(0, 0)
-  store:define(ring, b)
+  local ring_body = body({}, nil, { { name = "T" } })
+  ring_body.array = store:var(0, 0)
+  store:define(ring, ring_body)
 
-  b = body()
-  b.fields = { { name = "die", type = store:fn({ rets = {} }) } } -- checked: field_fixed
-  store:define(quiet, b)
-  b = body()
-  b.fields = { { name = "die", type = store:fn({}) } } -- checked: field_fixed
-  store:define(loud, b)
+  store:define(quiet, body({ { name = "die", type = store:fn({ rets = {} }) } }))
+  store:define(loud, body({ { name = "die", type = store:fn({}) } }))
   return fixture
 end
 

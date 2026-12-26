@@ -661,7 +661,7 @@ local function seal_script(file: string, cwd: string?, held: Scratch): Sealing
   -- The chunk is the one the tool just loaded from code it generated, so
   -- its bytecode is its own, not a foreign file's.
   return sealed(names, { unchecked_bytecode = true, extra = {
-    name = "main", bytecode = string.dump(chunk), source = source, requires = roots } }, held) -- checked: not_assignable
+    name = "main", bytecode = string.dump(chunk), source = source, requires = roots } }, held)
 end
 
 --- What Child adds to a name it could not find, which the verb, that

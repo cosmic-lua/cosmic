@@ -492,8 +492,9 @@ local function begins_long(e: Ast.Exp): boolean
   return (cur.kind == "String") and cur.long
 end
 
-local exp: function(e: Ast.Exp): Output
-local block: function(b: Ast.Block): Output
+--- What makes the Lua of an expression, a block and a statement, which the makers of their parts call before they are written.
+local record Make
+end
 
 --- The items of a list written with `,` between them, the list beginning on line `y`: the arguments of a call and
 --- the values of a statement.
@@ -510,10 +511,10 @@ local function list(y: integer, items: {Output}): Output
   return out
 end
 
-local function exps(values: {Ast.Exp}, y: integer): Output -- checked: not_assigned
+local function exps(values: {Ast.Exp}, y: integer): Output
   local outs: mut {Output} = {}
   for i, value in ipairs(values) do
-    outs[i] = exp(value)
+    outs[i] = Make.exp(value)
   end
   return list(y, outs)
 end
@@ -541,19 +542,19 @@ local function item(it: Ast.Item): Output
   if (it.kind == "Named") then
     add_child(out, text(y, if RESERVED_FIELDS[it.name] == true then "[\"" .. it.name .. "\"]" else it.name end))
     put(out, " = ")
-    add_child(out, exp(it.value))
+    add_child(out, Make.exp(it.value))
   elseif (it.kind == "Keyed") then
     put(out, "[")
-    local key = exp(it.key)
+    local key = Make.exp(it.key)
     if begins_long(it.key) then
       table.insert(key.parts, 1, " ")
       put(key, " ")
     end
     add_child(out, key)
     put(out, "] = ")
-    add_child(out, exp(it.value))
+    add_child(out, Make.exp(it.value))
   elseif (it.kind == "Positional") then
-    add_child(out, exp(it.value))
+    add_child(out, Make.exp(it.value))
   end
   return out
 end
@@ -614,7 +615,7 @@ local function named_spread(node: Ast.Table, source: Ast.Exp, copied: {string}):
       local key, read = field_spelling(name)
       local copy = new(source_y)
       put(copy, key .. " = ")
-      add_child(copy, exp(source))
+      add_child(copy, Make.exp(source))
       put(copy, read)
       add_child(out, copy, " ", if source_y ~= y then G.indent else nil end)
     end
@@ -672,12 +673,12 @@ local function spread_literal(node: Ast.Table, spread: Ast.Spread, fields: {stri
   end
   local child_y = line_of(spread.first)
   indent_in(y, child_y)
-  add_child(out, exp(spread.value))
+  add_child(out, Make.exp(spread.value))
   put(out, ")")
   for i, it in ipairs(items) do
     if i > 1 then
       put(out, ",")
-      local child = exp(it.value)
+      local child = Make.exp(it.value)
       add_child(out, child, " ", if child.y ~= y then G.indent else nil end)
     end
   end
@@ -729,7 +730,7 @@ end
 
 --- A function's parameters and body after its `function` token or name: `head` has been written, and the text
 --- before the parameters is `(`.
-local function function_rest(out: Output, y: integer, fn: Ast.Fn) -- checked: not_assigned
+local function function_rest(out: Output, y: integer, fn: Ast.Fn)
   local body = fn.body
   local body_y = line_of(body.first)
   add_child(out, params_of(fn.first, fn.params))
@@ -738,7 +739,7 @@ local function function_rest(out: Output, y: integer, fn: Ast.Fn) -- checked: no
   if check ~= nil then
     put(out, " " .. check)
   end
-  add_child(out, block(body), " ")
+  add_child(out, Make.block(body), " ")
   indent_out(y, body_y)
   add_child(out, text(line_of(body.close), "end"), " ", G.indent)
 end
@@ -901,7 +902,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
     elseif i == 1 then
       operand = value
     else
-      operand = exp(node.value)
+      operand = Make.exp(node.value)
     end
     add_child(out, type_test(node.type, shape, operand, y, if not held then node.value else nil end), "", G.indent)
   end
@@ -921,7 +922,7 @@ local function combine(e: Ast.Exp, left: Output): Output
     -- `PRECEDENCE` holds every operator of [`Ast.BinaryOp`].
     local own = assert(PRECEDENCE[op], "a binary operator without a precedence")
     local out = new(line_of(e.left.last + 1))
-    local right = exp(e.right)
+    local right = Make.exp(e.right)
     guard(own, e.left, left)
     guard(own, e.right, right)
     add_child(out, left, "", G.indent)
@@ -941,7 +942,7 @@ local function combine(e: Ast.Exp, left: Output): Output
     return out
   elseif (e.kind == "Index") then
     local out = new(line_of(e.object.last + 1))
-    local key = exp(e.key)
+    local key = Make.exp(e.key)
     if begins_long(e.key) then
       table.insert(key.parts, 1, " ")
       put(key, " ")
@@ -1030,15 +1031,15 @@ local function if_expression(node: Ast.IfExp): Output
   local plain = all_truthy(node)
   local written: mut {WrittenArm} = {}
   for _, arm in ipairs(arms) do
-    local cond = exp(arm.cond)
-    local value = exp(arm.value)
+    local cond = Make.exp(arm.cond)
+    local value = Make.exp(arm.value)
     if plain then
       guard(AND_PRECEDENCE, arm.cond, cond)
       guard(AND_PRECEDENCE, arm.value, value)
     end
     written[#written + 1] = { arm = arm, cond = cond, value = value }
   end
-  local rest = exp(node.else_value)
+  local rest = Make.exp(node.else_value)
   if not plain then
     local varargs = holds_vararg(node)
     local out = new(line_of(node.first))
@@ -1122,13 +1123,13 @@ local function hoisted_if(node: Ast.IfExp, head: string, tail: string): Output
       piece(hoisted_if(nested, head, tail))
     else
       piece(text(y, word .. " " .. head))
-      add_child(out, exp(value), "", G.indent)
+      add_child(out, Make.exp(value), "", G.indent)
       put(out, tail)
     end
   end
   for i, arm in ipairs(node.arms) do
     piece(text(line_of(arm.first - 1), if i == 1 then "if" else "elseif" end))
-    piece(exp(arm.cond))
+    piece(Make.exp(arm.cond))
     arm_body(line_of(arm.value.first - 1), "then", arm.value)
   end
   arm_body(line_of(node.else_value.first - 1), "else", node.else_value)
@@ -1189,7 +1190,7 @@ local function leaf(e: Ast.Exp): Output
   elseif (e.kind == "Paren") then
     local out = new(y)
     put(out, "(")
-    add_child(out, exp(e.inner), "", G.indent)
+    add_child(out, Make.exp(e.inner), "", G.indent)
     put(out, ")")
     return out
   elseif (e.kind == "FunctionLit") then
@@ -1200,7 +1201,7 @@ local function leaf(e: Ast.Exp): Output
     local out = new(y)
     local own = UNARY_PRECEDENCE
     put(out, e.op)
-    local operand = exp(e.operand)
+    local operand = Make.exp(e.operand)
     guard(own, e.operand, operand)
     if e.op == "not" then
       add_child(out, operand, " ", G.indent)
@@ -1230,7 +1231,7 @@ local function checked_read(e: Ast.Exp, out: Output): Output
   return result
 end
 
-exp = function(e: Ast.Exp): Output
+function Make.exp(e: Ast.Exp): Output
   local spine: mut {Ast.Exp} = {}
   local cur = e
   while true do
@@ -1253,8 +1254,6 @@ exp = function(e: Ast.Exp): Output
 end
 
 -- Statements ------------------------------------------------------------------------------------------------------
-
-local stat: function(s: Ast.Stat): Output
 
 --- The text that closes a loop: `word`, after the `::continue::` that the loop's `continue` statements jump to.
 local function close_text(word: string, y: integer, labelled: boolean): Output
@@ -1280,7 +1279,7 @@ local function loop_body(body: Ast.Block): Output, boolean
     G.guarded = last
   end
   G.loops[#G.loops + 1] = false
-  local out = block(body)
+  local out = Make.block(body)
   -- The statements of the body leave `loops` as they found it, so the top is the entry pushed above.
   local labelled = table.remove(G.loops)
   assert(labelled ~= nil, "the loops of the body were not popped")
@@ -1326,12 +1325,12 @@ local record WrittenStat
   out: Output
 end
 
-block = function(b: Ast.Block): Output -- checked: not_assigned
+function Make.block(b: Ast.Block): Output
   local out = new(line_of(b.first))
   local stats = b.stats
   local children: mut {WrittenStat} = {}
   for i, s in ipairs(stats) do
-    children[i] = { stat = s, out = stat(s) }
+    children[i] = { stat = s, out = Make.stat(s) }
   end
   local space: string? = nil
   -- The last statement that wrote anything: one that writes nothing (a type, an unused record or import) leaves the
@@ -1548,17 +1547,17 @@ local function assign_statement(s: Ast.Assign): Output
       local object, key = G.hidden .. "o" .. n, G.hidden .. "k" .. n
       if (each.kind == "Field") then
         put(out, " local " .. object .. " =")
-        add_child(out, exp(each.object), " ")
+        add_child(out, Make.exp(each.object), " ")
         targets[#targets + 1] = object .. "[" .. string.format("%q", each.name) .. "]"
       elseif (each.kind == "Index") then
         put(out, " local " .. object .. ", " .. key .. " =")
-        add_child(out, exp(each.object), " ")
+        add_child(out, Make.exp(each.object), " ")
         put(out, ",")
-        add_child(out, exp(each.key), " ")
+        add_child(out, Make.exp(each.key), " ")
         targets[#targets + 1] = object .. "[" .. key .. "]"
       else
         -- A name: nothing to evaluate first.
-        targets[#targets + 1] = (flatten(exp(each)):gsub("^%s+", ""))
+        targets[#targets + 1] = (flatten(Make.exp(each)):gsub("^%s+", ""))
       end
     end
     local bound = table.concat(names, ", ")
@@ -1583,9 +1582,9 @@ local function if_statement(s: Ast.If): Output
     indent_in(ay, body_y)
     local piece = new(ay)
     put(piece, if i == 1 then "if" else "elseif" end)
-    add_child(piece, exp(arm.cond), " ")
+    add_child(piece, Make.exp(arm.cond), " ")
     put(piece, " then")
-    add_child(piece, block(arm.body), " ")
+    add_child(piece, Make.block(arm.body), " ")
     indent_out(ay, body_y)
     pieces[#pieces + 1] = piece
   end
@@ -1596,7 +1595,7 @@ local function if_statement(s: Ast.If): Output
     indent_in(ay, body_y)
     local piece = new(ay)
     put(piece, "else")
-    add_child(piece, block(else_body), " ")
+    add_child(piece, Make.block(else_body), " ")
     indent_out(ay, body_y)
     pieces[#pieces + 1] = piece
   end
@@ -1623,7 +1622,7 @@ local function while_statement(s: Ast.While): Output
   indent_in(y, body_y)
   local out = new(y)
   put(out, "while")
-  add_child(out, exp(s.cond), " ")
+  add_child(out, Make.exp(s.cond), " ")
   put(out, " do")
   return loop_closed(out, s.body, y, body_y, "end", s.last)
 end
@@ -1636,7 +1635,7 @@ local function repeat_statement(s: Ast.Repeat): Output
   put(out, "repeat")
   local body, labelled = loop_body(s.body)
   add_child(out, body, " ")
-  local cond = exp(s.cond)
+  local cond = Make.exp(s.cond)
   indent_out(y, body_y)
   -- `until` goes on its own line, not the condition's last: a condition written over lines (a function literal) follows it.
   add_child(out, close_text("until ", line_of(s.body.close), labelled), " ", G.indent)
@@ -1652,13 +1651,13 @@ local function for_num_statement(s: Ast.ForNum): Output
   put(out, "for")
   add_child(out, text(line_of(s.var.first), s.var.name), " ")
   put(out, " =")
-  add_child(out, exp(s.from), " ")
+  add_child(out, Make.exp(s.from), " ")
   put(out, ",")
-  add_child(out, exp(s.to), " ")
+  add_child(out, Make.exp(s.to), " ")
   local step = s.step
   if step ~= nil then
     put(out, ",")
-    add_child(out, exp(step), " ")
+    add_child(out, Make.exp(step), " ")
   end
   put(out, " do")
   return loop_closed(out, s.body, y, body_y, "end", s.last)
@@ -1697,7 +1696,7 @@ local function list_loop(s: Ast.ForIn, items: Ast.Exp): Output
   local out = new(y)
   local held_list = G.hidden .. "list"
   put(out, "do local " .. held_list .. " =")
-  add_child(out, exp(items), " ")
+  add_child(out, Make.exp(items), " ")
   -- The grammar of a `for` has a name.
   local head = assert(s.vars[1], "a for statement without a name")
   local index, value = head.name, s.vars[2]
@@ -1755,7 +1754,7 @@ local function method_statement(class: Ast.Class, m: Ast.Method): Output
   if check ~= nil then
     put(out, " " .. check)
   end
-  add_child(out, block(body), " ")
+  add_child(out, Make.block(body), " ")
   indent_out(y, line_of(body.first))
   add_child(out, text(line_of(body.close), "end"), " ", G.indent)
   G.loops = outer
@@ -1780,7 +1779,7 @@ local function class_statement(s: Ast.Class): Output
     put(out, " { ddl = ")
     local value = s.schema_value
     if value ~= nil then
-      add_child(out, exp(value))
+      add_child(out, Make.exp(value))
     else
       add_child(out, text(line_of(at), Lexer.text(G.tokens, at)))
     end
@@ -1802,14 +1801,14 @@ local function class_statement(s: Ast.Class): Output
   return out
 end
 
-stat = function(s: Ast.Stat): Output
+function Make.stat(s: Ast.Stat): Output
   local first = base_of(s).first
   if (s.kind == "Local") then
     return local_statement(s)
   elseif (s.kind == "Assign") then
     return assign_statement(s)
   elseif (s.kind == "CallStat") then
-    return exp(s.call)
+    return Make.exp(s.call)
   elseif (s.kind == "LocalFunction") then
     local y = line_of(first)
     local outer = G.loops
@@ -1873,7 +1872,7 @@ stat = function(s: Ast.Stat): Output
     indent_in(y, body_y)
     local out = new(y)
     put(out, "do")
-    add_child(out, block(s.body), " ")
+    add_child(out, Make.block(s.body), " ")
     indent_out(y, body_y)
     add_child(out, text(line_of(s.last), "end"), " ", G.indent)
     return out
@@ -1935,7 +1934,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Code
   G.held_value = Scopes.unused_name(scoped, "__v")
   G.guarded = nil
   G.indent, G.saved, G.errors, G.loops, G.schemas = 0, {}, {}, {}, {}
-  local out = block(chunk.body)
+  local out = Make.block(chunk.body)
   local whole = new(1)
   add_child(whole, out)
   local written = (flatten(whole):gsub(" *\n", "\n"))

@@ -135,12 +135,14 @@ local function counted(app: Types.App, req: Types.Request, reply: Types.Response
   return out
 end
 
+--- Whether `v` has a method `close`.
+local function closes(v: any): boolean
+  return v is {any: any} and type(v["close"]) == "function"
+end
+
 --- What `fn` raised, or nil when it returned.
 local function raised_by(fn: function()): string?
-  local ok, err = pcall(function(): any
-    fn()
-    return nil -- checked: any_use
-  end)
+  local ok, err = pcall(fn)
   if ok then return nil end
   return tostring(err)
 end
@@ -179,6 +181,14 @@ local class Built is Types.App
 
   function stopping(self): boolean
     return self.stopped
+  end
+
+  function get<T>(self, key: Types.Key<T>): T?
+    return key.held[self.slots]
+  end
+
+  function set<T>(self, key: Types.Key<T>, value: T)
+    key.held[self.slots] = value
   end
 
   function on_stop(self, fn: function())
@@ -226,7 +236,7 @@ function App.new(spec: Types.AppSpec): Types.App
     error("web: max_streams_per_client must be a non-negative integer", 2)
   end
   for _, hub in ipairs(hubs) do
-    if type(hub) ~= "table" or type(hub.close) ~= "function" then -- checked: interface_method_value
+    if not closes(hub) then
       error("web: hubs holds only what has a close method", 2)
     end
   end
@@ -245,7 +255,7 @@ function App.new(spec: Types.AppSpec): Types.App
     end
   end
   local router = Router.build(routes, Errors.terminal, kept.trailing_slash, kept.builtin)
-  local app: Built = { spec = kept, state = {}, router = router, handle = unbuilt, stopped = false, stoppers = {},
+  local app: Built = { spec = kept, slots = {}, router = router, handle = unbuilt, stopped = false, stoppers = {},
     streams = {}, stream_count = 0, stream_limit = kept.max_streams or DEFAULT_STREAM_LIMIT,
     client_streams = {}, client_stream_limit = 0, proxies = proxies, opened = setmetatable({}, { __mode = "k" }) }
   app.client_stream_limit = per_client_limit(app)

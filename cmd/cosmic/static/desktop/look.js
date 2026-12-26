@@ -18,6 +18,8 @@ const bare = () => { at_once(() => { sheet.disabled = off || asked.size > 0; });
 export const told = new Set();
 /** Has the style off while `who` asks. */
 export const covered = (who, is) => { asked[is ? 'add' : 'delete'](who); bare(); };
+/** Whether anyone asks. */
+export const asking = () => asked.size > 0;
 /** The style that the desktop has of itself. */
 export const base = () => [...document.styleSheets].flatMap(({cssRules}) => [...cssRules].filter(rule => !(rule instanceof CSSFontFaceRule)).map(rule => rule.cssText)).join('\n');
 
