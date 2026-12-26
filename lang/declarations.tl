@@ -1044,7 +1044,6 @@ end
 
 --- What to write for a type the library no longer declares, by `<module> <name>`.
 local MOVED_TYPES <const>: {string:string} = {
-  ["cosmic.fetch Response"] = "it is `Http.Reply` now, of `cosmic.http`",
   ["cosmic.http Body"] = "it is `Http.Reply` now",
 }
 

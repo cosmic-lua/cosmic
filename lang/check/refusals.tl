@@ -44,11 +44,10 @@ Refusals.advice = {
     "`grants = { { connect = \"github.com:443\" } }`, and read them with `Sandbox.connects(policy)`",
   ["internal.cosmic.test_policy test_policy.Policy .promises"] = "a promise is a grant now: write " ..
     "`grants = { { calls = \"nest\" } }`",
-  ["cosmic.fetch Fetch.Options .timeout"] = "it is `timeout_ns`, in nanoseconds: write " ..
+  ["cosmic.http Http.FetchOptions .timeout"] = "it is `timeout_ns`, in nanoseconds: write " ..
     "`timeout_ns = Clock.seconds(30)`",
-  ["cosmic.fetch Fetch.Options .any_status"] = "it is `fail_status`, true by default: write `fail_status = false` " ..
+  ["cosmic.http Http.FetchOptions .any_status"] = "it is `fail_status`, true by default: write `fail_status = false` " ..
     "for `any_status = true`",
-  ["cosmic.fetch Fetch .MOST_SECONDS"] = "it is `Fetch.MOST_TIMEOUT_NS`, in nanoseconds, not seconds",
   ["cosmic.csv Csv .read"] = "`cosmic.csv` opens no file: write `local CsvFile = require(\"cosmic.csv.file\")`, then `CsvFile.read(...)`",
   ["cosmic.csv Csv .load"] = "`cosmic.csv` opens no file: write `local CsvFile = require(\"cosmic.csv.file\")`, then `CsvFile.load(...)`",
   ["cosmic.json Json .read"] = "`cosmic.json` opens no file: write `local JsonFile = require(\"cosmic.json.file\")`, then `JsonFile.read(...)`",

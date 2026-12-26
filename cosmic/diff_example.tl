@@ -70,4 +70,14 @@ function Example.reverse()
   assert(Diff.apply("b\n", hunks, { reverse = true }).text == "a\n")
 end
 
+--- Two edits of one text, in different places, merge without a conflict; a place both edit differently is written out with markers.
+function Example.merge()
+  local clean = Diff.merge("a\nb\nc\n", "a\nB\nc\n", "a\nb\nC\n")
+  print(clean.text, clean.conflicts)
+  assert(clean.text == "a\nB\nC\n" and clean.conflicts == 0)
+  local clash = Diff.merge("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n")
+  assert(clash.conflicts == 1)
+  assert(clash.text == "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> theirs\n3\n")
+end
+
 return Example

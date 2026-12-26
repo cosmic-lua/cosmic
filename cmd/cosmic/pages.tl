@@ -663,8 +663,9 @@ function Pages.found(book: Pages.Book, path: string): (Pages.File) | (nil, Failu
   return { type = list.type, data = list.data, lost = true }
 end
 
---- Writes the pages of this cosmic in the folder `folder`: `docs/cosmic.csv.html` and `docs/cosmic.csv.md` for the address
---- docs/cosmic.csv, and in each folder `404.html`, the list of its kind, for the names that have no page. How many pages there are, or nil and why not.
+--- Writes the pages of this cosmic in the folder `folder`, where the rules of cmd/cosmic/static/desktop/_redirects look for them: `docs/cosmic.csv.html`
+--- and `text/docs/cosmic.csv.md` for the address docs/cosmic.csv, and in each folder `404.html`, the list of its kind, for the names that have no
+--- page. How many pages there are, or nil and why not.
 --- @entry desktop/programs.sh
 function Pages.write(folder: string): (integer) | (nil, Failure)
   local databases = Store.databases()
@@ -676,22 +677,24 @@ function Pages.write(folder: string): (integer) | (nil, Failure)
     return Fs.write(folder .. "/" .. path, file.data)
   end
   for _, one in ipairs(KINDS) do
-    local made, unmade = Fs.mkdirs(folder .. "/" .. one[1]!)
-    if made == nil then return nil, unmade end
-    local wrote, unwritten = put(one[1]! .. "/404.html", one[1]!)
-    if wrote == nil then return nil, unwritten end
+    for _, at in ipairs({ one[1]!, "text/" .. one[1]! }) do
+      local made, unmade = Fs.mkdirs(folder .. "/" .. at)
+      if made == nil then return nil, unmade end
+      local wrote, unwritten = put(at .. "/404.html", one[1]!)
+      if wrote == nil then return nil, unwritten end
+    end
   end
   for address in pairs(book.pages) do
-    for from, path in pairs({ [address] = address .. ".html", [address .. ".md"] = address .. ".md" }) do
+    for from, path in pairs({ [address] = address .. ".html", [address .. ".md"] = (if address:find("/", 1, true) ~= nil then "text/" else "" end) .. address .. ".md" }) do
       local wrote, unwritten = put(path, from)
       if wrote == nil then return nil, unwritten end
     end
     count = count + 1
   end
-  local tries, untried = Fs.mkdirs(folder .. "/try")
+  local tries, untried = Fs.mkdirs(folder .. "/text/try")
   if tries == nil then return nil, untried end
   for name in pairs(book.programs) do
-    local wrote, unwritten = put("try/" .. name .. ".txt", "try/" .. name .. ".txt")
+    local wrote, unwritten = put("text/try/" .. name .. ".txt", "try/" .. name .. ".txt")
     if wrote == nil then return nil, unwritten end
   end
   local wrote, unwritten = put("names.json", "names.json")

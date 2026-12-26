@@ -38,7 +38,7 @@ The workflow "desktop" puts it at Cloudflare with the page, just before it, wher
 `OWNER`, a person puts it there, with an API token of Cloudflare's as [web-deploy.md] says:
 
     sh desktop/store/lay.sh /tmp/store && cd /tmp/store
-    OWNER=... cosmic deploy --name cosmic-boxes --env OWNER cmd/boxes
+    OWNER=... cosmic deploy --name cosmic-boxes --secret OWNER cmd/boxes
 
 On a machine of one's own, `cosmic build cmd/boxes` there makes a program that listens at PORT of the loopback and keeps its files where it is
 started. [`boxes_test.tl`] tests it, and [`../tests/store.cjs`] with two browsers, in
