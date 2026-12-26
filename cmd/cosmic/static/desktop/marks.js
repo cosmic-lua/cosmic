@@ -66,8 +66,8 @@ export function marking(page) {
   new MutationObserver(() => { if (marks.length) draw(); }).observe(desk, {childList: true});
 
   /** Does `work` after what goes on, and says what fails. */
-  const next = work => turn = turn.then(work).then(() => { wrong.textContent = ''; }, error => page.note(wrong.textContent = `${FILE}: ${error.message}. Clear starts it anew.`));
-  const shows = async now => { ({marks} = await page.cosmic({text: now})); text = now; draw(); };
+  const next = work => turn = turn.then(work).then(() => { wrong.textContent = ''; }, error => page.note(wrong.textContent = `${FILE}: ${error.message}`));
+  const shows = async now => { ({marks} = await page.cosmic({text: now}).catch(error => { throw new Error(`${error.message}. Clear starts it anew.`); })); text = now; draw(); };
   /** The file may be another now: what was drawn before that is not undone. */
   const fresh = () => next(async () => { const now = await page.read(); if (now !== text) { undo = []; await shows(now); } });
   const keeps = async now => { undo.push(text); undo.splice(0, undo.length - UNDO_MOST); await page.write(now); await shows(now); };
@@ -140,7 +140,7 @@ export function marking(page) {
   };
   const bar = made('div', {className: 'pens', role: 'toolbar', ariaLabel: 'Pen'}, ...tools, made('i'),
     made('button', {textContent: 'Undo', onclick: () => next(async () => { if (undo.length && await page.read() === text) { const was = undo.pop(); await page.write(was); await shows(was); } })}),
-    made('button', {textContent: 'Clear', onclick: () => next(async () => { text = await page.read(); if (text) await keeps(''); })}), made('i'),
+    made('button', {textContent: 'Clear', onclick: () => next(async () => { live.removeAttribute('d'); text = await page.read(); if (text) await keeps(''); })}), made('i'),
     made('button', {textContent: 'Ask', title: 'Tell the agent what you marked', onclick: ask}), made('button', {className: 'main', textContent: 'Done', onclick: () => ends()}));
   // --- nearer and farther -----------------------------------------------------------------------
   const whole = made('button', {className: 'whole', title: 'Back to 100%', hidden: true, onclick: () => nearer(1, 0, 0)});
@@ -152,6 +152,7 @@ export function marking(page) {
     const left = base.left - moved.x, up = base.top - moved.y;
     moved = {x: inside(to_x - left - (x - base.left) * now / zoom, width * (1 - now)), y: inside(to_y - up - (y - base.top) * now / zoom, height * (1 - now))};
     zoom = now;
+    if (!line) live.removeAttribute('d');
     desk.style.transformOrigin = zoom === 1 ? '' : '0 0'; desk.style.transform = zoom === 1 ? '' : `translate(${moved.x}px, ${moved.y}px) scale(${zoom})`;
     live.setAttribute('stroke-width', thick() * zoom); top.style.setProperty('--high', high() * zoom + 'px');
     whole.hidden = zoom === 1; whole.textContent = Math.round(zoom * 100) + '%';
@@ -195,6 +196,7 @@ export function marking(page) {
   sheet.addEventListener('pointerdown', event => {
     // The palm that rests beside a pen.
     if (event.pointerType === 'touch' && line && hand.pointerType === 'pen') return;
+    if (event.pointerType === 'pen') fingers.clear();
     if (event.pointerType === 'touch') { if (event.isPrimary) fingers.clear(); fingers.set(event.pointerId, {x: event.clientX, y: event.clientY}); }
     if (fingers.size > 1) { line = null; live.removeAttribute('d'); top.querySelector('input')?.blur(); }
     if (!event.isPrimary || event.button) return;
@@ -231,7 +233,7 @@ export function marking(page) {
   }, {passive: false});
   addEventListener('keydown', event => {
     // A question of the page's has the keys while it stands.
-    if (top.hidden || document.body.classList.contains('asking')) return;
+    if (top.hidden || document.body.classList.contains('asking') || (event.target !== document.body && !top.contains(event.target))) return;
     if (event.key === 'Escape') ends();
     else if (event.key.toLowerCase() === 'z' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); bar.querySelectorAll('button')[3].click(); }
     else if ((event.metaKey || event.ctrlKey) && /^[-+=0]$/.test(event.key)) { event.preventDefault(); if (event.key === '0') nearer(1, 0, 0); else step(event.key === '-' ? 1 / 1.5 : 1.5); }

@@ -91,6 +91,10 @@ local function test_what_another_wrote_stays()
   assert(text:find('<g id="a" transform="translate(300 400)"><circle r="20"/><image href="x"/></g>', 1, true) ~= nil, text)
   local marks = assert(Marks.read(text))
   assert(#marks == 2 and assert(marks[1]).x == 300 and assert(marks[1]).y == 400, text)
+  local after = assert(Json.string_of(answer('<svg><image/><circle r="1" transform="translate(9)"/></svg ><!-- mine -->', { add = dot })["text"]))
+  assert(after:find("<image/>", 1, true) ~= nil and after:find("<!-- mine -->", 1, true) ~= nil and assert(assert(Marks.read(after))[1]).x == 9, after)
+  local full = '<svg><g>' .. ('<circle r="1"/>'):rep(5000) .. "</g></svg>"
+  assert(Marks.answer({ text = full, width = 1, height = 1, add = dot }) == nil, "no more than can be read again")
   local many, why = Marks.read("<svg>" .. ("<circle/>"):rep(2001) .. "</svg>")
   assert(many == nil and tostring(why):find("more than", 1, true) ~= nil)
 end
