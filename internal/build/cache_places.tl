@@ -119,6 +119,8 @@ local shared: {Shared} = {
   { name = "vendor", dirs = { "^git%-%x+$" }, files = { "%.tar%.%w+$", "%.tgz$", "%.zip$", "^LICENSE$", "^LICENSE%-MIT$",
     "^certdata%.txt$", "^onecrl%.json$", "^onecrl%.chain$", "^CaseFolding%.txt$", "^DerivedGeneralCategory%.txt$",
     "^Scripts%.txt$", "^urltestdata%.json$" } },
+  -- The program behind the JavaScript modules, a tree for each checkout (js/generate.tl).
+  { name = "js", files = {}, dirs = { "^%x+$" } },
   { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = { "^outputs$" } },
 }
 

@@ -328,7 +328,7 @@ end
 --- query fails, yields no rows, or a row holds something else than an
 --- integer id and a vector of the first row's length (or, for `"f16"`,
 --- one it cannot hold).
-function Vector.load(db: Sqlite.Handle, sql: string, values?: {Sqlite.Value},
+function Vector.load(db: Sqlite.Handle, sql: string, values?: {Sqlite.Param},
                      opts?: Vector.CorpusOptions): (Vector.Corpus) | (nil, Failure)
   -- A storage the core refuses raises here, before a query is open to leak.
   if opts ~= nil and opts.storage ~= nil then
@@ -379,7 +379,7 @@ end
 --- vector packs to NULL, so select `WHERE vectors IS NOT NULL`), or a
 --- block cannot be added (see [`Vector.Corpus.add_block`]), and when the
 --- query yields no rows.
-function Vector.load_blocks(db: Sqlite.Handle, sql: string, values?: {Sqlite.Value},
+function Vector.load_blocks(db: Sqlite.Handle, sql: string, values?: {Sqlite.Param},
                             opts?: Vector.CorpusOptions): (Vector.Corpus) | (nil, Failure)
   if opts ~= nil and opts.storage ~= nil then
     local _ = raw.corpus(1, opts.storage)
