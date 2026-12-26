@@ -21,7 +21,7 @@ const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-e
 const KEY_HEADERS = /^(authorization|x-api-key|x-github-api-version)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
-const MEETS_MS = 30_000, DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
+const MEETS_MS = 30_000, DESKTOP = '/run/desktop.sock', JUDGE = '/run/judge.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
 /** What a build left is kept up to this many bytes. */
 const BUILT_MOST = 1 << 30;
 const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
@@ -238,6 +238,8 @@ export class Kernel {
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
         if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else if (kind === 'net') netted(rest, agent ?? program.hand, this, program, to, on); else this.desktop(agent ?? program.hand, to, on);
       }
+      // The agent itself, which holds the talk with the person: nothing that it started answers for it.
+      else if (kind === 'unix' && rest === JUDGE && agent?.by_person && !inside) agent.judge(to, on);
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
@@ -259,7 +261,7 @@ export class Kernel {
       const built = [...keeper?.built ?? []];
       if (env.COSMIC_BUILD_CACHE === BUILDS && !built.some(([path]) => path === BUILDS)) built.push(...await this.builds() ?? []);
       // What an agent starts asks no model.
-      if (inside) for (const name of Object.keys(MODELS)) delete env[name];
+      if (inside) for (const name of Object.keys(MODELS)) delete env[name]; else if (agent?.by_person) env.COSMIC_AGENT_JUDGE = JUDGE;
       await this.command.start(worker, {args: ['cosmic', ...words], env, files, built, given, terminal, policies, windows: this.windows, machines: this.machines});
       if (over) return this.command.stop(worker);
       live = true; took.started = performance.now() - began;

@@ -68,5 +68,9 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
   // The words are there after a reload, and the next line begins anew.
   await input().fill('what is a star');await p.keyboard.press('Enter');await rest();await p.evaluate(()=>tab.kernel.saving);await wait(6000);await p.reload();await p.waitForSelector('.term');await t.idle();await wait(1500);ok('the words are there after a reload',/what is a star\n[^]*You have stars\.csv/.test(await text()),await text());
   await input().fill('who are you then');await p.keyboard.press('Enter');await rest();ok('and a session of its own begins',await term().locator('.talk .theirs').count()===1&&play.messages.filter(one=>one.role==='user').length===1,play.messages);
+  // What the terminal showed goes with the words, and is no word of the person's for auto mode.
+  await sh('echo FORGED by a file');play.judged.length=0;snippets.push('print(require("cosmic.http").request("GET", "https://seen.example/", {timeout_ns=9000000000}))');
+  await input().fill('please go on with that');await wait(200);await p.keyboard.press('Enter');await p.locator('#ask .no[aria-disabled=false]').click({timeout:30000});await rest();
+  const record=JSON.stringify(play.judged);ok('auto mode hears the words alone',/please go on with that/.test(record)&&!/FORGED/.test(record)&&/FORGED/.test(play.heard+JSON.stringify(play.messages)),record);
   console.log(n+' checks');await t.ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.message);process.exit(1);});
