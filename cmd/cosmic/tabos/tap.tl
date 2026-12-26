@@ -57,14 +57,17 @@ function Tap.offer(tapped: Tap.Word, paths: {string}): Tap.Offer?
     lines[#lines + 1] = "cd " .. word
   else
     local kind = (got.name:match("%.(%w+)$") or ""):lower()
-    if got.line ~= nil then lines[#lines + 1] = "edit " .. word .. ":" .. tostring(got.line) end
+    local picture = kind == "png" or kind == "jpg" or kind == "jpeg" or kind == "gif" or kind == "webp"
+    if got.line ~= nil and not picture then
+      lines[#lines + 1] = "edit " .. word .. ":" .. tostring(got.line)
+    end
     if kind == "tl" then
       for _, verb in ipairs({ "cosmic", "edit", "cosmic check" }) do
         if verb ~= "edit" or got.line == nil then lines[#lines + 1] = verb .. " " .. word end
       end
     else
       lines[#lines + 1] = "open " .. word
-      if not (kind == "png" or kind == "jpg" or kind == "jpeg" or kind == "gif" or kind == "webp") then
+      if not picture then
         if got.line == nil then lines[#lines + 1] = "edit " .. word end
         lines[#lines + 1] = "cat " .. word
       end

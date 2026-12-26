@@ -2,7 +2,7 @@
 
 local Meant = require("cmd.cosmic.tabos.meant")
 
-local PATHS <const> = { "main.tl", "notes.md", "my notes.md", "my notes.md.old", "Makefile", "sub/a.md", "sub/notes.md", "apps/clock.html", "apps/sky.tl", "a:1" }
+local PATHS <const> = { "main.tl", "notes.md", "my notes.md", "my notes.md.old", "Makefile", "sub/a.md", "sub/notes.md", "apps/clock.html", "apps/sky.tl", "a:1", "[id].html", "clock/x.md" }
 
 local function told(got: Meant.Target?): string
   if got == nil then return "none" end
@@ -52,6 +52,9 @@ local function test_a_name_with_spaces_is_the_longest_that_is_there()
   assert(found("see 'my not^es.md', and") == "file my notes.md")
   assert(found("your no^tes.md") == "file notes.md")
   assert(found("my notes.m^d:3: x") == "file my notes.md line 3")
+  assert(found("my notes.m^d:3:local x") == "file my notes.md line 3")
+  assert(found("notes.md:3:see ma^in.tl for more") == "file main.tl", "what grep found names another file")
+  assert(found("open [i^d].html") == "file [id].html")
 end
 
 local function test_what_lies_between_the_signs_of_a_word()
@@ -64,6 +67,11 @@ local function test_a_site_has_printable_signs_alone()
   assert(found("at https://a.ex^ample/?b=1.") == "site https://a.example/?b=1")
   assert(found("<https://a.ex^ample/>") == "site https://a.example/")
   assert(found("https://a.ex^ample/\u{202e}x") == "none")
+  assert(found("[x](https://a.ex^ample/?q=1&r=2)") == "site https://a.example/?q=1&r=2")
+  assert(found("[\"https://a.example/a\",\"https://b.ex^ample/b\"]") == "site https://b.example/b")
+  assert(found("https://a.ex^ample/Foo_(bar)") == "site https://a.example/Foo_(bar)")
+  assert(found("(https://a.ex^ample/Foo_(bar)).") == "site https://a.example/Foo_(bar)")
+  assert(found("main^.tl=https://a.example/") == "file main.tl")
 end
 
 local function test_the_part_of_the_text_that_was_meant()
@@ -81,7 +89,10 @@ local function test_a_whole_text_is_one_name()
   assert(named("main.tl:3", "~/sub", false) == "none")
   assert(named("clock", "~", true) == "app apps/clock.html")
   assert(named("sky", "~", true) == "app apps/sky.tl")
-  assert(named("clock", "~", false) == "none")
+  assert(named("clock", "~", false) == "folder clock", "an app comes before a folder of its name, which is there all the same")
+  assert(named("sky", "~", false) == "none")
+  assert(named("/main.tl", "~/sub", true) == "file main.tl")
+  assert(named("sub", "~", true) == "folder sub")
   assert(named("https://a.example/", "~", true) == "site https://a.example/")
   assert(named("", "~", true) == "none")
 end

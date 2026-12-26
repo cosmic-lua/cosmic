@@ -6,9 +6,9 @@ import {bare} from './terminal.js';
 
 const LINES_MOST = 5, LONG = 60, LONGEST = 200, NEAR = 8, FIRST = ['ls', 'hint'];
 /** A word that may name a file or a site. Any other has a tap open the keyboard, which the browser lets no answer from elsewhere do. */
-const NAMES = /[\w)][./][\w(]|\/$|^~\/./, ENTERED = /^~\S* \$ (.*\S)\s*$/;
+const NAMES = /[\w)][./][\w(]|\/$|^~\/./, ENTERED = /^~(?:\/.*?)? \$ (.*\S)\s*$/;
 /** A line of the prompt, which names the directory that what follows was printed in. */
-const RAN = /^(~\S*) [$✦] /gm, BLOCKS = '.part, pre, p, li, td, th, h1, h2, h3, h4, .mine, .theirs, .window > .body', LINE = 1000;
+const RAN = /^(~(?:\/[^\n]*?)?) [$✦] /gm, BLOCKS = '.part, pre, p, li, td, th, h1, h2, h3, h4, .mine, .theirs, .window > .body', LINE = 1000;
 /** Whether a button can show all of `line`: no sign in it that is not seen, and no gap that has its end look like another line. */
 const whole = (line, most) => line.length <= most && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(line);
 /** The same for one that was entered, which may hold a key. */

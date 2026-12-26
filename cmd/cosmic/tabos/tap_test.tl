@@ -33,7 +33,7 @@ local function test_a_line_that_was_entered_runs_again()
 end
 
 local function test_a_site_is_quoted()
-  assert(offered("https://a.example/?b=1&c=$(d)") == "'https://a.example/?b=1&c=$(d': open 'https://a.example/?b=1&c=$(d'")
+  assert(offered("https://a.example/?b=1&c=$(d)") == "'https://a.example/?b=1&c=$(d)': open 'https://a.example/?b=1&c=$(d)'")
   assert(offered("https://a.example/'x") == "none")
   assert(offered("https://a.example/\u{202e}x") == "none", "a sign that turns what is read")
 end

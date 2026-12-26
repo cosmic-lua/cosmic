@@ -1041,7 +1041,8 @@ const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTi
 const unready = () => { for (const w of ahead.values()) w.gone(); ahead.clear(); };
 /** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
 async function visit(path, agent, at) {
-  if (at?.line) return shown(await edit(path, undefined, false, at), agent);
+  // Where the person types, an agent moves nothing. What is no text has no lines.
+  if (at?.line && !(await tab.read(path)).subarray(0, 4096).includes(0)) return shown(await edit(path, undefined, false, {...at, held: !!agent}), agent);
   const edited = !/\.(md|svg|html?)$/i.test(path) && !is_app(path) && !windows.has('text ' + path) ? windows.get('edit ' + path) : null;
   if (!edited) return view(path, agent);
   front(edited); return edited;
@@ -1129,11 +1130,11 @@ async function edit(path, draft, typing = false, at = null) {
   // The caret waits where a line of a table lacks its first word, or at the start.
   const lacks = /\.csv$/.test(path) ? text.value.indexOf('\n,') + 1 : 0;
   text.setSelectionRange(lacks, lacks);
-  // Brings a line in sight, which is then selected, or the place before a column of it.
+  // Brings a line in sight, which is then selected, or the place before a column of it, which cosmic counts in bytes.
   w.goes = at => {
-    if (!at?.line) return;
-    const all = text.value.split('\n'), line = Math.min(at.line, all.length) - 1, from = all.slice(0, line).join('\n').length + (line > 0), {length} = all[line];
-    text.setSelectionRange(from + Math.min((at.column ?? 1) - 1, length), from + (at.column ? Math.min(at.column - 1, length) : length)); reveal();
+    if (!at?.line || (at.held && document.activeElement === text)) return;
+    const all = text.value.split('\n'), line = Math.min(at.line, all.length) - 1, from = all.slice(0, line).join('\n').length + (line > 0), {length} = all[line], column = decoder.decode(encoder.encode(all[line]).subarray(0, (at.column || 1) - 1)).length;
+    text.setSelectionRange(from + column, from + (at.column ? column : length)); reveal();
   };
   w.goes(at);
   if (typing && !PHONE.matches) text.focus();

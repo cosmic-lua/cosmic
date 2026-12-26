@@ -106,7 +106,8 @@ local function lined(text: string, at: string, all: There, home: boolean): Meant
   local found = lies(text, at, all, home)
   if found ~= nil then return found end
   local name, line, rest = text:match("^(.-):(%d+)(.*)$")
-  if name == nil or line == nil or rest == nil or (rest ~= "" and rest:sub(1, 1) ~= ":") then
+  -- What follows a line that `grep` found may name another file: where it has more than one word, the name is not this one.
+  if name == nil or line == nil or rest == nil or (rest ~= "" and rest:sub(1, 1) ~= ":") or rest:find("%s") ~= nil then
     return nil
   end
   local got = lies(name, at, all, home)
@@ -123,6 +124,40 @@ local function site(text: string): boolean
   return text:find("^https?://[!-&(-~]+$") ~= nil
 end
 
+--- How often `sign`, a pattern, is in `text`.
+local function count(text: string, sign: string): integer
+  local _, times = text:gsub(sign, "")
+  return times
+end
+
+--- The site whose address a word is, or holds around the place between `left` and `right`, as `[x](https://a.example/?b=1)` does.
+local function site_in(left: string, right: string): Meant.Target?
+  local word, from = left .. right, 1
+  while true do
+    local first, last = word:find("https?://[^\"<>`]+", from)
+    if first == nil or last == nil or first > #left + 1 then return nil end
+    if last >= #left then
+      local url = word:sub(first, last)
+      -- A sentence ends after it, or a bracket that began before it.
+      while true do
+        local ends = url:sub(-1)
+        local opens = if ends == ")" then "%(" elseif ends == "]" then "%[" elseif ends == "}" then "{" else nil end
+        if ends:find("[.,;:!?']") ~= nil then
+          url = url:sub(1, -2)
+        elseif opens ~= nil and count(url, opens) < count(url, "%" .. ends) then
+          url = url:sub(1, -2)
+        else
+          break
+        end
+      end
+      if not site(url) then return nil end
+      last = first + #url - 1
+      return { kind = "site", to = url, name = url, home = false, left = word:sub(first, #left), right = word:sub(#left + 1, last) }
+    end
+    from = last + 1
+  end
+end
+
 --- What the whole of `text` means, among the files `paths`, read in the directory `at`. `home` looks from the home directory
 --- too, where nothing is there in `at`, and for an app of that name.
 function Meant.named(text: string, at: string, paths: {string}, home: boolean): Meant.Target?
@@ -131,17 +166,18 @@ function Meant.named(text: string, at: string, paths: {string}, home: boolean): 
   end
   local all = there(paths)
   local found = lined(text, at, all, false)
-  if found ~= nil or not home then return found end
-  found = lined(text, "~", all, true)
-  if found ~= nil then return found end
-  if text:find("/", 1, true) ~= nil then return nil end
+  if not home or (found ~= nil and found.kind == "file") then return found end
+  -- From the home directory, `/notes.md` is `notes.md`: the tab has no other files.
+  local from_home = lined(text, "~", all, true) or lined(text:gsub("^/+", "", 1), "~", all, true)
+  if from_home ~= nil and from_home.kind == "file" then return from_home end
+  -- A folder can only be listed: an app of its name comes before it.
   for _, kind in ipairs({ "html", "tl" }) do
     local file = "apps/" .. text .. "." .. kind
     if all.files[file] == true then
       return { kind = "app", to = file, name = text, home = true, left = "", right = "" }
     end
   end
-  return nil
+  return found or from_home
 end
 
 --- What the text around a place means, among the files `paths`: the longest name that is there, so that `my notes.md` is one
@@ -151,6 +187,8 @@ function Meant.find(spot: Meant.Spot, paths: {string}): Meant.Target?
   -- Where a part of the text may begin and end: at the word around the place, and at its neighbours.
   local word_left, word_right = spot.before:match("%S*$") or "", spot.after:match("^%S*") or ""
   if word_left == "" and word_right == "" then return nil end
+  local site_there = site_in(word_left, word_right)
+  if site_there ~= nil then return site_there end
   local lefts, rights: mut {string}, mut {string} = { word_left }, { word_right }
   if all.spaced then
     for _ = 1, WORDS_MOST do
@@ -182,12 +220,10 @@ function Meant.find(spot: Meant.Spot, paths: {string}): Meant.Target?
   end
   for _, part in ipairs(parts) do
     local left, right = part[1] or "", part[2] or ""
-    local name = plain(left .. right)
+    local whole = left .. right
     local got: Meant.Target? = nil
-    if site(name) then
-      got = { kind = "site", to = name, name = name, home = false, left = "", right = "" }
-    else
-      got = lined(name, spot.at, all, false) or lined(name, "~", all, true)
+    for _, name in ipairs({ whole, plain(whole) }) do
+      if got == nil then got = lined(name, spot.at, all, false) or lined(name, "~", all, true) end
     end
     if got ~= nil then
       return {

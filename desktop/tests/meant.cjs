@@ -7,8 +7,9 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  const area=name=>p.locator(`textarea[data-path="${name}"]`),picked=name=>area(name).evaluate(node=>node.value.slice(node.selectionStart,node.selectionEnd)),until=async(does,want)=>{let got;for(let i=0;i<60;i++){got=await does().catch(error=>error.message);if(got===want)return;await p.waitForTimeout(100);}assert.equal(got,want);};
  const keys=()=>p.evaluate(()=>[...document.querySelectorAll('.window h2')].map(one=>one.textContent)),close=()=>p.evaluate(()=>{for(const w of tab.desk.windows())if(!w.main)w.node.querySelector('.close').click();});
  /** Clicks the last `word` that `within` shows. */
- const click=async(within,word,modifiers=['Control'])=>{const at=await p.evaluate(([within,word])=>{let found;for(const walk=document.createTreeWalker(document.querySelector(within),4);walk.nextNode();){const {currentNode:node}=walk,i=node.data.lastIndexOf(word);if(i>=0){const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+word.length);const box=range.getBoundingClientRect();found={x:box.x+box.width/2,y:box.y+box.height/2};}}return found;},[within,word]);assert(at,word);for(const key of modifiers)await p.keyboard.down(key);await p.mouse.click(at.x,at.y);for(const key of modifiers)await p.keyboard.up(key);};
+ const click=async(within,word,modifiers=['Control'])=>{await p.evaluate(within=>{const at=document.querySelector(within);tab.desk.front(tab.desk.windows().find(w=>w.node.contains(at)));},within);const at=await p.evaluate(([within,word])=>{let found;for(const walk=document.createTreeWalker(document.querySelector(within),4);walk.nextNode();){const {currentNode:node}=walk,i=node.data.lastIndexOf(word);if(i>=0){const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+word.length);const box=range.getBoundingClientRect();found={x:box.x+box.width/2,y:box.y+box.height/2};}}return found;},[within,word]);assert(at,word);for(const key of modifiers)await p.keyboard.down(key);await p.mouse.click(at.x,at.y);for(const key of modifiers)await p.keyboard.up(key);};
  // A line of a file, by the shell.
+ await t.run("printf 'é\\303\\251 = 1\\n' > wide.txt && edit wide.txt:1:5");await until(()=>area('wide.txt').evaluate(node=>node.selectionStart),2);await close();
  await t.run('edit long.tl:42:7');await until(()=>area('long.tl').evaluate(node=>[node.selectionStart,node.selectionEnd].join()),await area('long.tl').evaluate(node=>{const at=node.value.split('\n').slice(0,41).join('\n').length+1+6;return [at,at].join();}));
  assert(await area('long.tl').evaluate(node=>node.scrollTop>0),'the line is in sight');
  await t.run('open long.tl:150');await until(()=>picked('long.tl'),'local a150 = 150');await close();
@@ -19,6 +20,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await t.run("echo 'I wrote it in my notes.md.'");await click('.term','notes.md');await until(async()=>(await keys()).includes('my notes.md'),true);await close();
  // Read where the line ran, also once the prompt stands elsewhere.
  await t.run('cd sub');await t.run('ls');await t.run('cd ..');await click('.term','other.txt');await until(async()=>(await keys()).includes('sub/other.txt'),true);await close();
+ await t.run("mkdir -p 'my dir' && echo z > 'my dir/other.txt' && cd 'my dir'");await t.run('ls');await t.run('cd ..');await click('.term','other.txt');await until(async()=>(await keys()).includes('my dir/other.txt'),true);await close();
  // In a window: the folder of its file comes first, and then the home directory.
  await t.run('open sub/here.txt');await until(async()=>(await keys()).includes('sub/here.txt'),true);await click('pre.text','other.txt');await until(async()=>(await keys()).includes('sub/other.txt'),true);
  await click('pre.text','long.tl:3');await until(()=>picked('long.tl'),'local a3 = 3');await close();
@@ -31,5 +33,8 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await t.run('mkdir -p new && cd new && edit other.txt');await until(()=>area('new/other.txt').count(),1);await close();
  // An agent opens a line too.
  const row=await p.evaluate(async()=>{const agent=tab.kernel.hand();try{return await agent.act('open',{what:'long.tl:9'});}finally{agent.end();}});assert.equal(row.file,'long.tl');await until(()=>picked('long.tl'),'local a9 = 9');
+ // Not where the person types: the next letter stays where it was going.
+ await area('long.tl').evaluate(node=>{node.focus();node.setSelectionRange(0,0);});await p.keyboard.type('-');await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'long.tl:12'});}finally{agent.end();}});await p.keyboard.type('- x\n');assert((await area('long.tl').inputValue()).startsWith('-- x\nlocal a1 = 1\n'));
+ assert.match(await t.run('open sub'),/sub is a folder/);
  console.log('meant ok');await t.ctx.close();
 })().catch(e=>{console.log(e);process.exit(1);});
