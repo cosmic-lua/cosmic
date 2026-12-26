@@ -11,6 +11,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Home = require("cmd.cosmic.tabos.home")
+local Layout = require("cmd.cosmic.tabos.layout")
 local HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Oauth = require("cosmic.oauth")
@@ -1135,6 +1136,23 @@ local class Desk
       end
       local line = require("cmd.cosmic.tabos.line").of(text, folder, at)
       return if line ~= nil then { line = line.text, runs = line.runs } else {} end
+    elseif what == "layout" then
+      -- Where the windows `spots` stand in columns.
+      local width, height = ask["width"], ask["height"]
+      if not (width is integer and height is integer) then
+        return nil, Failure.new("layout takes a width and a height")
+      end
+      local spots: mut {Layout.Spot} = {}
+      for _, row in ipairs(Json.array_of(ask["spots"]) or {}) do
+        local one, wrong = Shape.record_of("cmd.cosmic.tabos.layout.Spot"):into(row)
+        if one == nil then return nil, wrong end
+        spots[#spots + 1] = one
+      end
+      local places: mut {Json.Value} = {}
+      for _, at in ipairs(Layout.columns(width, height, spots)) do
+        places[#places + 1] = { id = at.id, x = at.x, y = at.y, width = at.width, height = at.height, moved = at.moved }
+      end
+      return { places = Json.array(places) }
     elseif what == "row" then
       local commands = require("cmd.cosmic.tabos.line").row(Json.string_of(ask["tag"]) or "", Json.string_of(ask["file"]))
       return { commands = Json.array(commands) }

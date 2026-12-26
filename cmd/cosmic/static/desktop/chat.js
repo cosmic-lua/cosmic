@@ -1,7 +1,7 @@
 // A talk with the agent: the program `cosmic agent rpc`, whose sessions are those of `cosmic agent chat`, and the field that the
 // person writes in. What is said and done there goes, a line for each thing, to `session` (session.js), which the window's app
 // apps/chat.tl draws. A talk at the prompt of a terminal draws it itself (prompt.js).
-import {quoted} from './comment.js';
+import {noted} from './comment.js';
 import {Ear} from './hear.js';
 import * as Measure from './measure.js';
 import {Session} from './session.js';
@@ -10,7 +10,7 @@ import {bare} from './terminal.js';
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, QUOTES_MOST = 6, LINKS_MOST = 6, JUDGED_MOST = 12;
+const STOP_MS = 1200, NOTES_MOST = 50, LINKS_MOST = 6, JUDGED_MOST = 12;
 
 /** The words of a message, as the model's API takes one. */
 export const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
@@ -26,16 +26,15 @@ export class Chat {
    *  same session may run in a terminal. */
   constructor(body, page) {
     Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], wanted: [], verdicts: [], turn: null, spoken: false, mine: '', question: null, starting: null, epoch: 0, picked: null, session: new Session()});
-    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
-    Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
+    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send');
+    Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'});
     this.text.dataset.path = 'chat.txt';
-    this.quotes = []; this.unsaid = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
+    this.notes = []; this.unsaid = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
     this.ear = new Ear(this.text, page.hear, why => { this.note(why); });
-    this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.halt, this.go); body.append(this.quoting, this.form);
+    this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.go); body.append(this.quoting, this.form);
     this.form.onsubmit = event => { event.preventDefault(); this.sends(); };
     this.text.oninput = () => this.fit();
     this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
-    this.halt.onclick = () => this.stop();
   }
   /** Sends the message, once what is being said stands in it. */
   async sends() {
@@ -46,17 +45,20 @@ export class Chat {
   /** Keeps `text`, which cannot be sent now, in the field, after what stands there. */
   keeps(text) { const {value} = this.text; if (value !== text) { this.text.value = value ? `${value} ${text}` : text; this.fit(); } }
   fit() { this.text.style.height = 'auto'; this.text.style.height = this.text.scrollHeight + 'px'; }
-  /** Holds the words `quote`, from comment.js, for the message that the person writes next. */
-  quote(quote) { this.quotes.push(quote); this.quotes.splice(0, this.quotes.length - QUOTES_MOST); this.shows(); this.text.focus(); }
+  /** Keeps a note of the person's (comment.js), `{words, from, remark, range}`, for the next message. */
+  adds(one) { if (this.notes.length >= NOTES_MOST) throw new Error(`${NOTES_MOST} notes wait already: send them first`); this.notes.push(one); this.shows(); }
+  /** The notes that wait, as they will be sent. */
+  draft() { return noted(this.notes); }
   shows() {
-    this.quoting.hidden = !this.quotes.length;
-    this.quoting.replaceChildren(...this.quotes.map(one => {
+    this.quoting.hidden = !this.notes.length; this.page.notes?.();
+    this.quoting.replaceChildren(...this.notes.map(one => {
       const row = el('p'), off = el('button', '', '×');
-      off.type = 'button'; off.ariaLabel = 'Leave these words out'; off.onclick = () => { this.quotes.splice(this.quotes.indexOf(one), 1); this.shows(); this.text.focus(); };
-      row.append(el('span', '', one.words.replace(/\s+/g, ' ').trim().slice(0, 200)), off);
+      off.type = 'button'; off.ariaLabel = 'Leave these words out'; off.onclick = () => { this.notes.splice(this.notes.indexOf(one), 1); this.shows(); this.text.focus(); };
+      const said = el('span', '', one.words.replace(/\s+/g, ' ').trim().slice(0, 200)); if (one.remark) said.append(el('b', '', one.remark));
+      row.append(said, off);
       return row;
     }));
-    this.text.placeholder = this.quotes.length ? 'Your remark' : 'Message';
+    this.text.placeholder = this.notes.length ? 'Send, or write more' : 'Message';
   }
   /** Tells what happened to whoever shows this talk: an event of the agent's program, or one of these.
    *
@@ -162,7 +164,8 @@ export class Chat {
    *  wait for the next message, and answers no question. `answers`: a question's buttons and fields gave it. */
   async say(text, page = false, alone = page, answers = false) {
     if (this.closed) throw new Error('that chat is closed');
-    if (!text.trim()) return;
+    const takes = !alone && !answers, empty = () => !text.trim() && !(takes && this.notes.length);
+    if (empty()) return;
     // What it cannot take now stays, to be sent later: words that were spoken stand nowhere else.
     const no = this.stopped || this.page.elsewhere();
     if (no && !page && !answers) this.keeps(text);
@@ -179,8 +182,10 @@ export class Chat {
     if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
     if (this.page.elsewhere()) return this.say(text, page, alone, answers);
     if (!page && !answers && text.trim() === '/clear') return this.clears();
+    // Another message may have taken the notes meanwhile.
+    if (empty()) return;
     if (!alone) this.unasks();
-    if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
+    if (takes && this.notes.length) { text = noted(this.notes.splice(0)) + (text.trim() ? '\n' + text : ''); this.shows(); }
     const steers = this.busy, own = !page && !answers; if (!alone) this.unsaid = [];
     // A program has the keys that there were when it began.
     if (this.picked && !steers && this.program && this.signed !== String(signed)) { this.drop(); mine = this.epoch; }
@@ -210,7 +215,7 @@ export class Chat {
     // An answer to its question goes on with what they asked for before.
     const own = this.sent.filter(one => one.own).map(one => one.text);
     if (own.length || !this.sent.at(-1)?.answers) this.wanted = own;
-    this.busy = true; this.halt.hidden = false; this.stopped = false;
+    this.busy = true; this.stopped = false;
     this.turn = {last: '', windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), asked: this.wanted, code: ''};
     this.tells({type: 'turn', on: true}); this.page.working();
   }
@@ -239,7 +244,7 @@ export class Chat {
   async undo(path) { const agents = await this.page.undo(path); this.tells({type: 'undone', path, to: agents === null ? '' : agents ? 'Undo' : 'Redo'}); }
   rest(late = false, ok = false) {
     const {stopped, turn} = this;
-    this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping); this.agent?.rests(); this.doze();
+    this.busy = this.stopped = false; clearTimeout(this.stopping); this.agent?.rests(); this.doze();
     this.turn = null; this.page.working();
     if (!turn) return;
     // Another model than these may have a name of the person's own.
@@ -250,7 +255,7 @@ export class Chat {
     if (windows.length || turn.files.size) this.left([...turn.files], windows);
   }
   /** What the person wrote that the agent has not heard, with the words it is about. An answer that they pressed is none: the agent wrote it. */
-  unsent() { return [...this.sent.filter(one => one.own).map(one => one.text), ...this.unsaid, ...this.quotes.map(quoted), this.text.value].filter(Boolean).join('\n'); }
+  unsent(notes = true) { return [...this.sent.filter(one => one.own).map(one => one.text), ...this.unsaid, notes ? this.draft() : '', this.text.value].filter(Boolean).join('\n'); }
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
     if (!this.busy || this.stopped) return;

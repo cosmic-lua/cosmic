@@ -84,6 +84,11 @@ for(const [line,runs] of [['sleep 600','sleep 600'],[`cosmic -e 'while true do e
 // A job is told with no secret in it, and one that is no text at all harms nothing.
 await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill("env DB_PASSWORD='correct horse battery' sleep 600 & sh -c 'sleep 601' $'\\xff' &");await second.press('Enter');await p.waitForFunction(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).length===2,other);
 const both=await p.evaluate(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(),other);assert(!/correct|horse|battery/.test(both)&&/sleep 601/.test(both),both);await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);
+// A line that lasts has Stop in the title line, and one that ends at once has none.
+const halt=p.locator('.window.front > header > .stop');await p.evaluate(()=>{const stop=document.querySelector('.window.front > header > .stop');self.seen=0;self.sees=new MutationObserver(()=>{if(!stop.hidden)seen++;});sees.observe(stop,{attributes:true});});
+await second.fill('echo soon');await second.press('Enter');await p.waitForTimeout(1500);assert.equal(await p.evaluate(()=>{sees.disconnect();return seen;}),0);
+await second.fill('sleep 3 &');await second.press('Enter');await halt.waitFor({timeout:2500});await halt.waitFor({state:'hidden',timeout:5000});
+await second.fill('sleep 602');await second.press('Enter');await halt.waitFor({timeout:5000});assert.match(await halt.getAttribute('title'),/^Ends sleep 602$/);await halt.click();await halt.waitFor({state:'hidden',timeout:5000});
 // One that asks is stopped too, and the next line is a command again.
 await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill('cosmic key anthropic');await second.press('Enter');const asks=yes=>p.waitForFunction(yes=>!!document.querySelector('.window.front .live input[type=password]')===yes,yes);await asks(true);
 await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);await asks(false);await p.locator('.window.front .live .entry:visible').fill('echo a$((1+1))b');await p.keyboard.press('Enter');await p.waitForFunction(()=>/^a2b$/m.test(document.querySelector('.window.front .term').innerText));

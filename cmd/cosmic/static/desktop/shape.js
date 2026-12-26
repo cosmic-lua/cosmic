@@ -26,13 +26,14 @@ function read_closed(id, bytes) {
   const good = KEPT[one?.kind]?.test(one.key) && words(one.at) && one.at.length === 4 && typeof one.title === 'string' && typeof one.closed === 'string' &&
     (one.kind !== 'terminal' || (words(one.past) && Array.isArray(one.text) && one.text.every(words)));
   if (!good) throw new Error('it is no closed window');
-  const {app, page, ...rest} = one;
+  const {app, page, notes, ...rest} = one;
   return {...rest, id};
 }
 
 /** Keeps the windows of `frames` (frames.js) in the secrets of the desktop, which the address called `name`. `opens` has what opens each kind of window,
- *  `tagged` shows the row of commands of one, `shows` tells of another list of them, and `over` says whether the page goes, or has no store. */
-export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack, in_front, front, behind, used, expected}, opens, tagged, shows, over}) {
+ *  `tagged` shows the row of commands of one, `shows` tells of another list of them, `over` says whether the page goes, or has no store, and
+ *  `layout` (layout.js) has the column of each. */
+export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack, in_front, front, behind, used, expected}, opens, tagged, shows, over, layout}) {
   /** The windows as they stand, from the back to the front, with what their terminals show. */
   function shape() {
     // What an agent opened ends with it, or was its drawing: neither comes back as the person's.
@@ -41,11 +42,12 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
   }
   /** What brings `w` back, but for the text of an editor that was saved. */
   function record(w) {
-    const {left, top, width, height} = w.node.style, one = {key: w.key, id: w.id, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
+    const {left, top, width, height} = w.node.style, one = {key: w.key, id: w.id, at: [left, top, width, height], wide: w.node.classList.contains('wide'), across: layout.across(w)};
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
     if (w.chat && !w.terminal) one.name = w.name;
-    if (w.chat && !w.terminal && w.chat.unsent()) one.draft = w.chat.unsent();
+    if (w.chat && !w.terminal && w.chat.unsent(false)) one.draft = w.chat.unsent(false);
+    if (w.chat?.notes.length) one.notes = w.chat.notes.map(({range, ...note}) => note);
     if (w.label) one.label = w.label;
     // What a chat was set to is its session's once it has answered.
     const chosen = {...(w.chat && !w.terminal ? {...(w.chosen?.tag === undefined ? {} : {tag: w.chosen.tag}), ...(w.chat.picked ? {model: w.chat.picked} : {})} : w.chosen)}; if (Object.keys(chosen).length) one.chosen = chosen;
@@ -77,6 +79,8 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
     if (w.lost || !KEPT[w.kind()]) return;
     // Of a talk whose program did not start yet, only its files say whether there is one.
     const talked = w.chat?.id > 0 || (w.chat?.id === 0 && !w.terminal && (w.chat.busy || w.chat.sent.length > 0)), unsure = !!w.chat && w.chat.id === null, one = record(w), {id} = w;
+    // Any program may write the file of a closed chat, so its notes, which are the person's word, stand in the message field, where all of them is seen.
+    if (one.notes) { one.draft = w.chat.unsent(); delete one.notes; }
     // One that an agent opened is kept for what was not saved or sent in it alone.
     if ((w.agent && one.draft === undefined) || !(talked || unsure || one.draft !== undefined || w.terminal?.past.length)) return;
     const title = w.name ?? w.heading(), said = w.says(), whole = {...one, kind: w.kind(), title, closed: new Date().toISOString()};
@@ -151,10 +155,10 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
     await tab.secret('desk', now);
     shaped = now;
   }
-  function placed_as(w, {at, wide, label, chosen}) {
+  function placed_as(w, {at, across, wide, label, chosen}) {
     const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
     Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
-    w.node.classList.toggle('wide', wide);
+    w.node.classList.toggle('wide', wide); layout.came(w, across);
     if (label) w.labels(label);
     if (chosen) { w.chosen = {...chosen}; w.sets?.(); if (chosen.tag !== undefined) tagged(w); }
     return w;
@@ -191,7 +195,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
     if (one.key.startsWith('edit ') && DEVICE.test(one.key.slice(5))) { devices.push(one); return null; }
     if (one.key.startsWith('edit ')) { opens.edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
     else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) opens.own(one.key);
-    else if (/^chat( \d+)?$/.test(one.key)) { const {text} = opens.chat(Number(one.key.slice(5) || 1), one.name).chat; if (one.draft) { text.value = one.draft; text.dispatchEvent(new Event('input')); } } else return null;
+    else if (/^chat( \d+)?$/.test(one.key)) { const talk = opens.chat(Number(one.key.slice(5) || 1), one.name).chat, {text} = talk; for (const note of one.notes ?? []) talk.adds(note); if (one.draft) { text.value = one.draft; text.dispatchEvent(new Event('input')); } } else return null;
     return placed_as(windows.get(one.key), one);
   }
   /** Whether the tab is on no tailnet that a window of a site would wait for. */

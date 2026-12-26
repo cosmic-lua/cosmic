@@ -44,18 +44,21 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   which `/dev/events` tells.
 - [`windows.js`] gives each window as files, `/dev/windows/ID/ctl` and `body`, with the same rights, and no call does what they do:
   `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/k7f2/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
-  terminal's own. Where something runs in a window, its row says what (`runs`), and `echo stop > …/ctl` ends it, as Ctrl-C or
-  Stop does. What is written to the `body` of an editor or a
+  terminal's own. Where something runs in a window, its row says what (`runs`), and `echo stop > …/ctl` ends it, as Ctrl-C does, or Stop
+  in the title line of the window, which is there while an agent works or once a line has run for a second. `asks` stands there while the agent waits for an answer. What is written to the `body` of an editor or a
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/k7f2/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
-- A window with a talk in it has two more. `/dev/windows/ID/session` gives a line of JSON for each message, as `cosmic agent show --json`
+- A window with a talk in it has three more. `/dev/windows/ID/draft` has the notes that wait to be sent there ([`comment.js`]), and is only read. `/dev/windows/ID/session` gives a line of JSON for each message, as `cosmic agent show --json`
   prints it, then each as it comes ([`session.js`]); that of a closed chat ends. What is written to `in` is one message to the agent there:
   `git diff | cat - ask.txt > /dev/windows/k7f2/in`. It begins with what wrote it, "From a line in a terminal" or the program: a script or a pipe may hold an agent's words, so auto mode does not take it as the person's.
 - `/dev/windows/ID/settings` has a line for each setting of a window, which [`cosmic/settings.tl`] writes, reads and checks. A window says what it has by
   `w.settings()`, and an app by [`cosmic/ui.tl`]'s `settings`: an editor has `wrap` and `numbers`, a chat has `model`. What a new window begins with
   is in `~/.config/cosmic/settings`, as `editor: wrap off`, `*.md: numbers on` or `NAME: size 20` for the app `NAME`; `agent: model haiku` there is what
   `cosmic agent model` keeps. What was set of an editor or an app stays with its window. [`tests/settings.cjs`] tests this.
+- The desktop has one setting of its own there, `desktop: layout columns`, or `free`, where windows stand as they are put. One function says where each window stands,
+  of whatever kind it is ([`cmd/cosmic/tabos/layout.tl`]), and [`layout.js`] puts it there, whenever one opens, closes, comes to the front or is dragged. It keeps no state but where each window is.
+  [`tests/layout.cjs`] tests this.
 - Each window has the setting `tag`: commands with a `;` between two, of which the page makes a row of buttons under the title. A button shows the
   whole command that it enters, with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]), and it runs in the folder of that file. An
   editor is saved first. The
@@ -113,8 +116,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
   same rules as a click. Run enters one line in a terminal, in the folder of the file or of the line that printed it ([`cmd/cosmic/tabos/line.tl`]);
-  several stand at the prompt, to be read first. Comment puts them above the message field of the chat with where they are from, and they go with
-  the next message; `LINE | comment WORDS` sends what a line prints. A page in a frame tells by itself what is selected in it, so there is no Run
+  several stand at the prompt, to be read first. Comment opens a line for a remark: Add keeps it as a note, with the
+  words and where they are from, and Send sends all the notes that wait. They stand above the message field of the chat too, and go with its next message; its title line says how many
+  wait, and the words that they are on are marked. The one who gets them is the agent whose words or window it is, or else the one that the person wrote to last, and the line can
+  name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
+  sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
   for it, and none of the three in one that stands without its scripts.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
@@ -233,6 +239,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
+[`cmd/cosmic/tabos/layout.tl`]: ../cmd/cosmic/tabos/layout.tl
 [`cmd/cosmic/tabos/line.tl`]: ../cmd/cosmic/tabos/line.tl
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
 [`cmd/cosmic/tabos/meant.tl`]: ../cmd/cosmic/tabos/meant.tl
@@ -254,6 +261,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`frames.js`]: ../cmd/cosmic/static/desktop/frames.js
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
+[`layout.js`]: ../cmd/cosmic/static/desktop/layout.js
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
@@ -279,6 +287,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
+[`tests/layout.cjs`]: tests/layout.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs

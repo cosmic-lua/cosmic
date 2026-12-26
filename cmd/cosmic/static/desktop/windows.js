@@ -7,10 +7,11 @@
 //   settings  read: a line for each setting of the window, with its name, its value and what it may be; write: such lines, each of
 //          which sets one (cosmic/settings.tl). None of one write is set where one of its lines is wrong.
 //
-// and one with a talk in it, a chat or a terminal whose prompt had words for the agent, has two more:
+// and one with a talk in it, a chat or a terminal whose prompt had words for the agent, has three more:
 //
 //   session  read: a line of JSON for each message of the talk, then each as it comes (session.js); that of a closed chat ends
 //   in     write: a message to the agent there, sent once it is closed. It says that a line in a terminal wrote it, or which program: a script may hold words of an agent's.
+//   draft  read: the notes of the person's that wait to be sent there. Only they add and send them, as what is sent is their word
 //
 // A closed window that held something of its own, as a chat, is there as well, with "open":false in its ctl. It is only read;
 // `open k7f2` brings it back, and `rm -r /dev/windows/k7f2` removes a window, open or closed, with all that it held.
@@ -40,7 +41,7 @@ async function does(hand, window, line) {
 }
 
 async function reads(hand, cosmic, window, name) {
-  if (name === 'settings') return hand.does('settings', {window});
+  if (name === 'settings' || name === 'draft') return hand.does(name, {window});
   if (name === 'body') {
     const {text, type, body} = await hand.does('read', {window});
     return text ?? (await cosmic('said', {type, body})).text;
@@ -96,9 +97,10 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
   if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.does('remove', {window: gone})).then(() => to({opened: true}), fail); }
-  const [, window, name, how] = /^(\w+)\/(ctl|body|settings|session|in)\?(r?w?)$/.exec(rest);
+  const [, window, name, how] = /^(\w+)\/(ctl|body|settings|session|in|draft)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (name === (how === 'r' ? 'in' : 'session')) return fail(new Error(`it is only ${how === 'r' ? 'written' : 'read'}`));
+  if (name === 'draft' && how !== 'r') return fail(new Error('it is only read: the person adds notes by Comment, or by LINE | comment'));
   if (name === 'session') return void after(window, () => {}).then(async () => {
     const gives = line => to({bytes: encoder.encode(line)});
     let stop = () => {}; on(() => {}, () => stop());

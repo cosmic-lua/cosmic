@@ -5,7 +5,7 @@ const D='local d = require("mcp.desktop")\n';
   const phone=!!process.env.PHONE,t=await start(process.env.PROF||require('./lib.cjs').dir+'/asks'+(phone?'-phone':''),phone?{viewport:{width:402,height:812},isMobile:true,hasTouch:true}:{}),{p,ctx,play,snippets,said,reached}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const all=sel=>p.locator(sel).allInnerTexts(),wait=ms=>p.waitForTimeout(ms),last=()=>said.at(-1);
-  const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say .stop')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};
+  const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.window:has(.say) > header > .stop')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};
   const say=async(text,code)=>{if(code)snippets.push(D+code);if(phone)await p.evaluate(()=>tab.open('chat'));await p.locator('.say textarea').first().fill(text);await p.keyboard.press('Enter');await wait(100);};
   const mine=async()=>(await all('.told .page > blockquote:has(> :not(blockquote))')).at(-1);
   await t.type('open chat');await p.waitForSelector('.say textarea');await wait(2000);
@@ -14,6 +14,7 @@ const D='local d = require("mcp.desktop")\n';
   ok('asks and goes on',/End your turn now/.test(last()),last());
   ok('two buttons',(await all('.told .ui-card button')).join()==='Amber,Deep blue',await all('.told .ui-card button'));
   ok('it is seen that the agent asks',await p.evaluate(()=>tab.desk.agents({}).find(a=>/^Chat/.test(a.title)).state)==='asks');
+  ok('and its title line says so',await p.locator('.window:has(.say) > header > .state').isVisible());
   if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/ask.png'});
   // The page goes, and comes back.
   await wait(500);await p.reload();await p.waitForSelector('.told .ui-card button',{timeout:40000}).catch(()=>{});ok('the question is there after a reload',(await all('.told .ui-card button')).join()==='Amber,Deep blue',await all('.told'));

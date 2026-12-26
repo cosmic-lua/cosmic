@@ -4,8 +4,9 @@ import {PHONE} from './phone.js';
 import {said} from './sight.js';
 
 /** The windows of a desktop, which tells `events` of them. `opens(w)` hears of each new one and `closes(w)` of one that goes, and `loses(w)` says
- *  whether a text that is not saved would go with it. */
-export function frames({events, opens, closes, loses}) {
+ *  whether a text that is not saved would go with it. `turned()` hears that another one is in front, and `dropped(w, event)` that `w` was dragged, with no
+ *  event where the drag broke off. */
+export function frames({events, opens, closes, loses, turned, dropped}) {
   const windows = new Map();
   /** The windows, the one on top first: of two at one height, the later one, as the browser draws it. */
   function stack() { return [...windows.values()].reverse().sort((a, b) => b.node.style.zIndex - a.node.style.zIndex); }
@@ -24,9 +25,10 @@ export function frames({events, opens, closes, loses}) {
   /** The windows that nobody has opened yet, whose programs run already. */
   const ahead = new Map();
   function front(w) {
+    const was = w.node.classList.contains('front') && stack()[0] === w;
     w.node.style.zIndex = ++height;
     for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
-    w.node.dispatchEvent(new Event('turn', {bubbles: true}));
+    w.node.dispatchEvent(new Event('turn', {bubbles: true})); if (!was) turned();
     // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
     if (!PHONE.matches || w.node.contains(document.activeElement)) return;
     // Who writes in a sheet or a question goes on there.
@@ -78,10 +80,11 @@ export function frames({events, opens, closes, loses}) {
       head.ondblclick = event => { if (!event.target.closest('button, select') && !PHONE.matches) node.classList.toggle('wide'); };
       head.onpointerdown = event => {
         if (event.target.closest('button, select') || node.classList.contains('wide') || PHONE.matches) return;
-        const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop;
+        const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop, at = {left: node.offsetLeft, top: node.offsetTop};
         head.setPointerCapture(event.pointerId);
         head.onpointermove = e => { node.style.left = e.clientX - x + 'px'; node.style.top = Math.max(0, e.clientY - y) + 'px'; };
-        head.onpointerup = head.onpointercancel = () => { head.onpointermove = null; };
+        head.onpointercancel = () => { head.onpointermove = null; dropped(w); };
+        head.onpointerup = e => { head.onpointermove = null; if (e.clientX - x !== at.left || e.clientY - y !== at.top) dropped(w, e); };
       };
       opens(w); windows.set(key, w); $('desk').append(node); events.tell('opened', {window: w.id, title});
     }

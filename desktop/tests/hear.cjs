@@ -21,7 +21,7 @@ const {start}=require('./agent.cjs');
  const mine=()=>p.locator('.told .page > blockquote:has(> :not(blockquote))').allInnerTexts(),sends=async()=>{await p.fill('.say textarea','First.');await ear.click();await p.waitForSelector('.ear.on');await p.waitForTimeout(700);await p.evaluate(()=>{const form=document.querySelector('.say');form.requestSubmit();form.requestSubmit();});await p.waitForTimeout(1200);};
  await sends();ok('what did not come whole is not sent',!(await mine()).length&&await p.inputValue('.say textarea')==='First.'&&heard.length===3,[await mine(),heard.length]);
  status=200;body={text:' Draw a clock. '};await sends();ok('Send takes along what is being said, once',(await mine()).join('|')==='First. Draw a clock.'&&await p.inputValue('.say textarea')===''&&heard.length===4,[await mine(),heard.length]);
- await p.waitForFunction(()=>document.querySelector('.say .stop').hidden,null,{timeout:20000});
+ await p.waitForFunction(()=>document.querySelector('.window:has(.say) > header > .stop').hidden,null,{timeout:20000});
  await t.type('cosmic key openrouter --clear');await t.idle();await t.type('cosmic key anthropic');await p.waitForTimeout(300);await t.type('sk-ant-0123456789abcdef');await t.idle();await t.type('open chat');await p.waitForSelector('.say .ear');await p.waitForTimeout(800);await speak();
  ok('Claude alone does not hear',/models do not hear: sign in with OpenRouter/.test(await p.innerText('.told')),await p.innerText('.told'));
  await ctx.close();

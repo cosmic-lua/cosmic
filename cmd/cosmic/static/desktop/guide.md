@@ -260,6 +260,13 @@ echo '*.md: tag wc -w $file; Settings' >> ~/.config/cosmic/settings
 echo '*.tl: tag cosmic check $file; cosmic test $file' >> ~/.config/cosmic/settings
 ```
 
+A line in the same file has the windows stand in columns that share the whole desktop, whatever is in them. A window that you drag goes to the
+column where you let go of it. `layout free` leaves them where you put them:
+
+```sh
+echo 'desktop: layout columns' >> ~/.config/cosmic/settings
+```
+
 You also say what a text opens. Put rules in the file `open.tl`, and a click with Cmd or Ctrl, a tap on a phone, and `open` go by them first:
 
 ```teal
@@ -282,8 +289,9 @@ removes it for good. What looks like a key is not shown there.
 The bar of `open chat` lists the models, and `cosmic agent model` does too: the one that you choose answers from then on.
 
 `open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. Select words in any window, and
-buttons stand beside them: Open where they name a file or a site, Run to have a terminal run them, and Comment to speak of them. Behind a line,
-`comment` does the same with what it prints:
+buttons stand beside them: Open where they name a file or a site, Run to have a terminal run them, and Comment to speak of them. Comment opens a line
+for your remark: Add keeps it for later, so that you can read on and remark on more, and Send sends all that wait. So does `send` in a
+terminal, and `tell k7f2 WORDS` says something at once to the agent of that window. Behind a line, `comment` speaks of what it prints:
 
 ```sh
 cosmic check 2>&1 | comment what do I do about this

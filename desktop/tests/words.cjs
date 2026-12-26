@@ -12,7 +12,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
     await t.run('what is in this folder?');await wait(700);ok('words are not found',/not found/.test(await text())&&!/plain words here/.test(await text()),(await text()).slice(-400));ok('and nothing is sent',!asked.length,asked);await t.ctx.close();
   }
   const t=await start(L.dir+'/words'+(phone?'-phone':''),opt);p=t.p;const {play,snippets,said}=t,sh=async line=>{await t.type(line);await wait(300);await t.idle();await wait(100);};
-  const busy=()=>p.evaluate(()=>[...tab.windows?.values?.()??[]].some(w=>w.chat?.busy)||!![...document.querySelectorAll('.term .talk .stop')].find(x=>!x.hidden)),rest=async()=>{await wait(300);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy');await wait(100);}await wait(250);};
+  const busy=()=>p.evaluate(()=>[...tab.windows?.values?.()??[]].some(w=>w.chat?.busy)||!![...document.querySelectorAll('.window:has(.term) > header > .stop')].find(x=>!x.hidden)),rest=async()=>{await wait(300);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy');await wait(100);}await wait(250);};
   await wait(500);ok('it says what the prompt takes now',/You can use plain words here now/.test(await text()),(await text()).slice(-300));
   ok('words are the agent\'s',await aims('what is in this folder?'));ok('a command is not',!await aims('ls -la'));ok('nor a slip',!await aims('gti status'));
   await input().pressSequentially('make a list of my files');await wait(250);ok('a star stands at the prompt',/✦/.test(await term().locator('.live').innerText()));await shot('typed');
