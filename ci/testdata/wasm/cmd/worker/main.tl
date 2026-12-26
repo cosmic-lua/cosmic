@@ -1,10 +1,14 @@
 --- Run by core/wasm/worker_check.mjs in Cloudflare's own runtime, as a Worker.
 
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
+local D1 = require("cosmic.cloudflare.d1")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Http = require("cosmic.http")
+local Kv = require("cosmic.cloudflare.kv")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
@@ -78,6 +82,49 @@ local function sum(root: string): string
   return Hash.hex_sha256(table.concat(out, " "))
 end
 
+--- What a D1 database keeps and refuses.
+local function d1(): string
+  local db = assert(D1.named("DB"))
+  assert(db:run("DROP TABLE IF EXISTS t"))
+  assert(db:run("CREATE TABLE t (id INTEGER PRIMARY KEY, body)"))
+  local rows = assert(db:rows("SELECT ?1, ?2, ?3, ?4, ?5", { 7, 0.5, "é", Sqlite.NULL, Sqlite.blob("\xff\0") }))
+  local row = rows[1]!
+  local cells: mut {string} = {}
+  for i = 1, row:count() do
+    cells[i] = row:kind(i) .. " " .. (if row:kind(i) == "blob" then Codec.hex(row:blob(i)) else row:as_text(i) or "" end)
+  end
+  -- What is kept is what a file of SQLite keeps: a whole number stays one.
+  local kinds = assert(db:rows("SELECT typeof(?1), 'n' || ?1, (7 / ?2) || '', typeof(?), 'i' || (?4 = -1e300 * 1e10), typeof(?5), CAST(?6 AS TEXT) -- ?9",
+    { 7, 2, 2.0, -math.huge, Sqlite.NULL, math.maxinteger }))[1]!:texts()
+  -- Two columns of one name are two.
+  local same = assert(db:rows("SELECT 'a' AS x, 'a' AS x"))[1]!:texts()
+  local done = assert(db:run("INSERT INTO t (body) VALUES (?1)", { "one" }))
+  local bad = db:rows("SELECT * FROM nowhere")
+  local half = db:batch({ { sql = "INSERT INTO t (body) VALUES ('two')" }, { sql = "INSERT INTO t (id) VALUES (1)" } })
+  assert(half == nil)
+  local count = assert(db:rows("SELECT count(*) FROM t"))[1]!:integer(1)
+  local stale = assert(db:rows("SELECT count(*) FROM t", nil, { stale = true }))[1]!:integer(1)
+  return table.concat(cells, " ") .. " | " .. table.concat(same, " ") .. " | " .. table.concat(kinds, " ") .. " | changes " .. tostring(done.changes) .. " id " ..
+    tostring(done.last_insert_rowid) .. " | " .. (if bad == nil then "refused" else "taken" end) .. " | nothing of a batch that fails: " ..
+    tostring(count) .. " | stale " .. tostring(stale)
+end
+
+--- What a KV namespace keeps.
+local function kv(): string
+  local cache = assert(Kv.named("CACHE"))
+  local before = tostring(cache:get("a/b?")!)
+  assert(cache:put("a/b?", "é\0\xc3\xbf", { ttl_seconds = 60 }))
+  local kept = cache:get("a/b?")!
+  assert(cache:put("c0", "x"))
+  local big = ("x"):rep(17 << 20)
+  assert(cache:put("big", big))
+  assert(cache:get("big")! == big)
+  assert(cache:delete("big"))
+  local keys = assert(cache:keys())
+  assert(cache:delete("a/b?"))
+  return before .. " | " .. tostring(kept) .. " kept | " .. table.concat(keys, " ") .. " | " .. tostring(cache:get("a/b?")!)
+end
+
 return function(): integer
   -- A relative path, so in the directory that is kept.
   local db <close> = assert(Sqlite.open("visits.db", { writable = true }))
@@ -122,6 +169,13 @@ return function(): integer
       local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", math.tointeger(tonumber(req.query))!), { timeout_ns = Clock.seconds(5) }))
       assert(conn:write("ping"))
       return { status = 200, body = assert(Stream.read_all(conn)) }
+    elseif path == "/d1" then
+      return { status = 200, body = d1() }
+    elseif path == "/kv" then
+      return { status = 200, body = kv() }
+    elseif path == "/ask" then
+      local reply = assert(Http.get(req.query, { timeout_ns = Clock.seconds(5) }))
+      return { status = 200, body = tostring(reply.status) .. " " .. reply.body }
     elseif path == "/beneath" then
       -- A sleep that C stands under, where no clock moves.
       return { status = 200, body = (string.gsub("x", "x", function(): string
