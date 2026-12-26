@@ -149,17 +149,30 @@ local function files(core: string): function(path: string): (File) | (nil, Failu
   end
 end
 
+--- Whether the page of the desktop answers an address, by the rules that the published site has too (`_redirects` beside the page). It reads its own address:
+--- /your/NAME opens a scene of cmd/cosmic/tabos/story.tl, /invite the window that asks for an invite to the store, and /try/NAME an example.
+local function answered(): function(address: string): boolean
+  local patterns: mut {string} = {}
+  for address in assert(carried("_redirects")).data:gmatch("\n(%S+) /index%.html 200") do
+    patterns[#patterns + 1] = "^" .. address:gsub("%-", "%%-"):gsub(":%w+", "[^/]+") .. "$"
+  end
+  return function(address: string): boolean
+    for _, pattern in ipairs(patterns) do
+      if address:find(pattern) ~= nil then return true end
+    end
+    return false
+  end
+end
+
 --- What answers a request, of a cosmic whose core for wasm is `core`.
 local function answering(core: string, say: function(line: string)): function(Server.Request): Server.Reply
-  local file = files(core)
+  local file, is_page = files(core), answered()
   return function(request: Server.Request): Server.Reply
     if request.method ~= "GET" and request.method ~= "HEAD" then
       return { status = 405, headers = { ["Allow"] = "GET, HEAD" }, body = "" }
     end
     local path = request.path:sub(2)
-    -- /your/NAME is the same page for any name, which reads its own address: see cmd/cosmic/tabos/story.tl. So is
-    -- /invite, which opens the window that asks for an invite to the store, and /try/NAME, which opens an example.
-    if path == "" or path == "invite" or (path:find("^try/[%w_.-]+$") ~= nil and path:find("%.txt$") == nil) or path == "your" or path:find("^your[/-]") ~= nil then
+    if is_page(request.path) and not Pages.holds(path) then
       local host = request.headers["host"] or ""
       if named(host) ~= host then
         local asked = if request.query == "" then path else path .. "?" .. request.query end

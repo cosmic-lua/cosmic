@@ -155,7 +155,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - The microphone in a phone's bar ([`speak.js`]) shows what is heard on a sheet, where the person corrects it. It goes to the agent when they
   press Send, and nowhere before. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
   iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
-- `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it, and draws none that is there.
+- `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `site.tl` runs it, and draws none that is there.
 - [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
   they stand, and those that were closed, and brings them back.
 - [`store.js`] runs the worker of cosmic that has the store open. [`questions.js`] is
@@ -190,7 +190,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   beside the files, whose size has a limit. `desk measure` shows where the time went, and `desk measure sql='SELECT …'` asks for anything else; agents and
   apps have the same call. It holds no line that was typed, no name of a host or a file, but for the person's own programs and apps, and no text of an error, and it stays in this browser:
   `cosmic download` and `cosmic store` leave it out. A program of the person's, a file `.tl`, tells of itself by [`cosmic.measure`], through the file `/dev/measure` that [`program.js`] takes for it. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
-- `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the site. The workflow [`desktop.yml`] does both on main, and puts
+- `serve.mjs` serves the page at http://127.0.0.1:8090. `site.tl` lays out the site.
+  [`_redirects`] beside the page says which file answers an address, for Cloudflare, `serve.mjs` and `cosmic desktop`. The workflow [`desktop.yml`] does both on main, and puts
   the site at use.cosmic.as where the tests pass ([`cloudflare/`](cloudflare/README.md)); no one publishes by hand.
   A mend elsewhere in cosmic goes up with the next of these, once a day, or when someone starts the workflow.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
@@ -218,6 +219,7 @@ the hosts of agents' models, what an agent's programs fetch from the public, whi
 token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
 [`tests/wireguard.cjs`] tests it.
 
+[`_redirects`]: ../cmd/cosmic/static/desktop/_redirects
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
 [`agent_auto.tl`]: ../cmd/cosmic/agent_auto.tl
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
