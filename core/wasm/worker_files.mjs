@@ -49,7 +49,11 @@ class Bytes {
       const last = Math.ceil(size / BLOCK);
       for (const number of [...this.blocks.keys()]) if (number >= last) { this.blocks.delete(number); this.dirty.delete(number); }
       this.cut = Math.min(this.cut, last);
-      if (size % BLOCK > 0) { this.block(last - 1).fill(0, size % BLOCK); this.dirty.add(last - 1); }
+      if (size % BLOCK > 0) {
+        this.block(last - 1).fill(0, size % BLOCK);
+        this.size = size;
+        this.files.change(this, last - 1);
+      }
     }
     this.size = size;
     this.files.change(this);

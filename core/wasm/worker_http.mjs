@@ -1,11 +1,16 @@
 // HTTP between a program and Cloudflare's runtime (worker.mjs), in the words of HTTP/1.1, with one exchange a connection: a
 // request that came for the program's own server (`ask`), and one that the program makes of another (`fetched`).
 
-const encoder = new TextEncoder(), decoder = new TextDecoder();
+const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true});
 /** The headers of one connection, which the next one has of its own. */
 const HOP = /^(connection|keep-alive|proxy-connection|transfer-encoding|content-length|upgrade|te|trailer|expect)$/i;
 /** How much waits to be read, by the program or by who asked, before more is taken; and the most bytes of a head. */
 const WAITING_MOST = 1 << 20, HEAD_MOST = 1 << 18;
+
+/** The words of a head: UTF-8, or where they are not that, a letter for each byte. */
+function words(bytes) {
+  try { return decoder.decode(bytes); } catch { return Array.from(bytes, byte => String.fromCharCode(byte)).join(''); }
+}
 
 /** The bytes of one connection as they come, read as a head and a body. `taken` is called as they are read. */
 export class Incoming {
@@ -40,7 +45,7 @@ export class Incoming {
       for (let at = from; at + mark.length <= all.length; at++) {
         if (![...mark].every((letter, i) => all[at + i] === letter.charCodeAt(0))) continue;
         this.back(all.subarray(at + mark.length));
-        return decoder.decode(all.subarray(0, at));
+        return words(all.subarray(0, at));
       }
       if (all.length > HEAD_MOST) throw new Error('a head of more than 256 KB');
     }
@@ -127,6 +132,7 @@ export async function ask(host, port, request, kept) {
     const how = {status, headers: head.headers, encodeBody: head.headers.has('content-encoding') ? 'manual' : 'automatic'};
     if (request.method === 'HEAD' || [204, 205, 304].includes(status)) {
       close();
+      if (request.method === 'HEAD' && head.length !== null) head.headers.set('content-length', head.length);
       return new Response(null, how);
     }
     const pieces = (async function* () { for await (const bytes of came.body(head)) { kept(); yield bytes; } })();
@@ -166,9 +172,11 @@ export function fetched(url, stream) {
     const body = !head.chunked && !head.length ? undefined : streamed(came.body(head), () => {});
     const answer = await fetch(`https://${url.slice(4)}${path}`, {method, headers, signal: gone.signal, redirect: 'manual',
       body: head.length ? body.pipeThrough(new FixedLengthStream(head.length)) : body});
-    // The runtime has undone what compressed the body, so neither that nor its length holds.
-    const told = [...answer.headers].filter(([name]) => name !== 'content-encoding');
-    stream.push(encoder.encode(`HTTP/1.1 ${answer.status} ${answer.statusText}\r\nconnection: close\r\n${lines(told)}\r\n`));
+    // The runtime undoes these two, and then neither that nor the length holds.
+    const undone = /^(gzip|br)$/i.test(answer.headers.get('content-encoding')), length = answer.headers.get('content-length');
+    const told = [...answer.headers].filter(([name]) => !undone || name !== 'content-encoding');
+    const sized = length !== null && (method === 'HEAD' || !undone) ? `content-length: ${length}\r\n` : '';
+    stream.push(encoder.encode(`HTTP/1.1 ${answer.status} ${answer.statusText}\r\nconnection: close\r\n${sized}${lines(told)}\r\n`));
     if (answer.body) await pour(answer.body, stream, handler);
     stream.end();
   })().catch(error => { if (!handler.stopped) stream.fail(error.message); });

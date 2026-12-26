@@ -26,6 +26,19 @@ local class News is Stream.Reader
   function close(self): (true) | (nil, Failure) return true end
 end
 
+--- Lines with no end.
+local class Endless is Stream.Reader
+  skip?: function(Endless, n: integer): (true) | (nil, Failure)
+  over: function()
+  function read(self, _?: integer): (string | false) | (nil, Failure)
+    return string.rep("on and on\n", 1000)
+  end
+  function close(self): (true) | (nil, Failure)
+    self.over()
+    return true
+  end
+end
+
 --- The most bytes of a file that `change` makes, and the files.
 local MOST <const>, NAMES <const> = 400000, { "a", "b", "c", "d" }
 
@@ -68,6 +81,8 @@ return function(): integer
   local db <close> = assert(Sqlite.open("visits.db", { writable = true }))
   assert(db:exec("CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY)"))
   local serving: Net.Server? = nil
+  -- How many endless answers are over.
+  local closed = 0
   local function answer(req: Server.Request): Server.Reply
     local path = req.path
     if path == "/visit" then
@@ -114,6 +129,11 @@ return function(): integer
     elseif path == "/news" then
       local news: News = { left = 3, skip = nil }
       return { status = 200, until_gone = true, body = news }
+    elseif path == "/endless" then
+      local endless: Endless = { skip = nil, over = function() closed = closed + 1 end }
+      return { status = 200, until_gone = true, body = endless }
+    elseif path == "/closed" then
+      return { status = 200, body = tostring(closed) }
     elseif path == "/end" then
       Poll.spawn(function()
         assert(Clock.sleep(Clock.ms(20)))
