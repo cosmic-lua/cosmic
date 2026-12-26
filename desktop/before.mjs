@@ -11,7 +11,7 @@ const got = async (name, may_lack = false) => {
 };
 const [, version] = /src="\/([0-9a-f]{10})\/app\.js"/.exec((await got('')).toString()), to = path.join(dir, version);
 if (fs.existsSync(to)) { console.log(`${version} is there already`); process.exit(0); }
-const sizes = JSON.parse(await got(version + '/files.json')), made = path.join(dir, 'before');
+const sizes = JSON.parse(await got(version + '/files.json')), made = path.resolve(dir) + '.before';
 const keep = (name, bytes) => {
   const at = path.join(made, name);
   if (!at.startsWith(made + path.sep)) throw new Error(`${name} is out of the folder`);

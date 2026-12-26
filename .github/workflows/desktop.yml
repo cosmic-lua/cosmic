@@ -41,8 +41,8 @@
   },
 
   jobs: {
-    # It holds no secret and saves no cache: npm and the browser that it fetches could not reach either. The
-    # desktop that goes up is made in a job that runs neither (`site`).
+    # It holds no secret. All it runs from elsewhere is Playwright, by the digests of its lock file, in the Chrome of
+    # the runner's image, which is what a visitor has. The program that goes up is made in a job without them (`site`).
     desktop: {
       name: "desktop",
       "runs-on": "ubuntu-24.04",
@@ -73,13 +73,12 @@
         {
           name: "make the page's program",
           id: "programs",
-          # reads: desktop/programs.sh
-          run: "sh desktop/programs.sh && echo \"digest=$(cat desktop/out/core.wasm desktop/out/launcher.bin desktop/out/cosmic/index.json | sha256sum | cut -c1-64)\" >> \"$GITHUB_OUTPUT\"",
+          # reads: desktop/programs.sh desktop/digest.sh
+          run: "sh desktop/programs.sh && echo \"digest=$(sh desktop/digest.sh)\" >> \"$GITHUB_OUTPUT\"",
         },
-        # Playwright by the digests of its lock file, and the browser that it names.
         {
-          name: "fetch Playwright and its browser",
-          run: "mkdir \"$RUNNER_TEMP/playwright\" && cp desktop/tests/package.json desktop/tests/package-lock.json \"$RUNNER_TEMP/playwright\" && cd \"$RUNNER_TEMP/playwright\" && npm ci --ignore-scripts --no-audit --no-fund && npx --no-install playwright install chromium && echo \"NODE_PATH=$RUNNER_TEMP/playwright/node_modules\" >> \"$GITHUB_ENV\"",
+          name: "fetch Playwright",
+          run: "mkdir \"$RUNNER_TEMP/playwright\" && cp desktop/tests/package.json desktop/tests/package-lock.json \"$RUNNER_TEMP/playwright\" && cd \"$RUNNER_TEMP/playwright\" && npm ci --ignore-scripts --no-audit --no-fund && printf '%s\\n' \"CHROME=$(command -v google-chrome)\" \"NODE_PATH=$RUNNER_TEMP/playwright/node_modules\" >> \"$GITHUB_ENV\" && google-chrome --version",
         },
         {
           name: "run the browser tests",
@@ -109,13 +108,11 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 40,
       env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl", COSMIC_CI_EVENT: "pull_request"},
-      outputs: {digest: "${{ steps.programs.outputs.digest }}"},
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           with: {"persist-credentials": false},
         },
-        # A leg's boot with every core, on the runner itself: its node lays the program out and runs the browsers.
         {
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
@@ -133,9 +130,8 @@
         {name: "build and boot", "working-directory": "ci", run: "cosmic-ci platform boot"},
         {
           name: "make the page's program",
-          id: "programs",
           # reads: desktop/programs.sh
-          run: "sh desktop/programs.sh && echo \"digest=$(cat desktop/out/core.wasm desktop/out/launcher.bin desktop/out/cosmic/index.json | sha256sum | cut -c1-64)\" >> \"$GITHUB_OUTPUT\"",
+          run: "sh desktop/programs.sh",
         },
         {
           name: "make the cache of `cosmic test`",
@@ -160,12 +156,7 @@
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
-      env: {TESTED: "${{ needs.desktop.outputs.digest }}", MADE: "${{ needs.site.outputs.digest }}"},
       steps: [
-        {
-          name: "hold what goes up to what was tested",
-          run: "[ -n \"$TESTED\" ] && [ \"$TESTED\" = \"$MADE\" ]",
-        },
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           with: {"persist-credentials": false},
@@ -220,9 +211,21 @@
           with: {name: "previews", path: "site/cards"},
         },
         {
+          name: "hold what goes up to what was tested",
+          env: {TESTED: "${{ needs.desktop.outputs.digest }}"},
+          # reads: desktop/digest.sh
+          run: "made=$(sh desktop/digest.sh); echo \"tested $TESTED, made $made\"; [ \"$TESTED\" = \"$made\" ] && [ -z \"$(find site/cards ! -type d ! \\( -type f -name '*.png' \\))\" ]",
+        },
+        # A run that is started once more keeps its commit, and another may have gone up since.
+        {
+          name: "put no older desktop in place of a newer one",
+          env: {GH_TOKEN: "${{ github.token }}"},
+          run: "up=$(curl -fsS https://use.cosmic.as/commit.txt || true); case $up in *[!0-9a-f]*|'') echo 'what is up names no commit' ;; *) how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$up...$GITHUB_SHA\" --jq .status); echo \"$GITHUB_SHA is $how of $up\"; [ \"$how\" = ahead ] || [ \"$how\" = identical ] ;; esac",
+        },
+        {
           name: "lay out the site",
           # reads: desktop/publish.sh
-          run: "sh desktop/publish.sh site && mv pages/voice site/",
+          run: "sh desktop/publish.sh site && mv pages/voice site/ && echo \"$GITHUB_SHA\" > site/commit.txt",
         },
         # Without it, who has the page of that version open starts anew: no reason to hold a mend back.
         {

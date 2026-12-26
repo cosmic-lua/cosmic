@@ -120,6 +120,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `cosmic download` and `cosmic store` leave it out. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the site. The workflow [`desktop.yml`] does both on main, and puts
   the site at use.cosmic.as where the tests pass ([`cloudflare/`](cloudflare/README.md)); no one publishes by hand.
+  A mend elsewhere in cosmic goes up with the next of these, once a day, or when someone starts the workflow.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
 - `tests/` drive the page with Playwright: `node desktop/tests/run.mjs`, after a boot with `-Dboot-cores=all` and `programs.sh`. The workflow
