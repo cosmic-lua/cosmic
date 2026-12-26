@@ -459,12 +459,22 @@ local function transcript_file(r: Run, got: Flags.Parsed): (Fs.File | false) | (
     end
     return nil, Failure.of_errno(errno, why, path)
   end
+  -- It holds what the tools read, as the sessions do, so it is for its owner alone. A held session may not change that.
+  local at, _ = sys.fstat(fd)
+  if at ~= nil and at.kind == "file" then
+    local kept, mode_why, mode_errno = sys.fchmod(fd, 0x180)
+    if not kept then
+      local _, _ = sys.close(fd)
+      return nil, Failure.of_errno(mode_errno, mode_why, path)
+    end
+  end
   return Fs.from_fd(fd)
 end
 
---- The zone of the person's clock, or UTC where it is not known. A held session finds no /etc/localtime, so its starter names it.
+--- The zone of the person's clock, or UTC where it is not known. A held session may not read what TZ or
+--- /etc/localtime lead to, so its starter names it.
 local function zone_of(r: Run): Time.Zone
-  local tz = r.io.env("TZ") or r.io.env(TRANSCRIPT_ZONE)
+  local tz = r.io.env(TRANSCRIPT_ZONE) or r.io.env("TZ")
   local zone, _ = Time.local_zone({ tz = tz, unset = tz == nil })
   return zone or Time.UTC
 end
@@ -481,10 +491,8 @@ local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File
   end
   local at, _ = sys.fstat(file.fd)
   if not there and at ~= nil and at.kind == "file" then
-    -- It holds what the tools read, as the sessions do, so it is for its owner alone.
-    local kept, mode_why = sys.fchmod(file.fd, 0x180)
     local emptied, why = sys.ftruncate(file.fd, 0)
-    if not kept then loses(mode_why) elseif not emptied then loses(why) end
+    if not emptied then loses(why) end
   end
   local write = Show.transcript(function(text: string)
     if lost or there then return end

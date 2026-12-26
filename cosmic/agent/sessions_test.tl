@@ -205,16 +205,19 @@ local function test_a_message_sums_the_requests_that_made_it()
   assert(db:close())
 end
 
---- A message came when the first request after it was made; one that no request read has no time.
+--- A reply and the message before it came when its first request was made; no other has a time, nor does a summary give one.
 local function test_when_the_messages_came()
   local db <close> = assert(Sessions.open(":memory:"))
   local id = assert(Sessions.start(db, "/", "m", 0))
-  for _, one in ipairs({ { 2, 1000 }, { 0, 1500 }, { 4, 2000 }, { 4, 3000 } }) do
+  for _, one in ipairs({ { 2, 1000 }, { 0, 1500 }, { 4, 2000 }, { 4, 3000 }, { 8, 4000 } }) do
     assert(Sessions.request(db, id, { seq = if one[1] ~= 0 then one[1] else nil end, started = one[2] or 0, ms = 5, model = "m", effort = "low",
       max_tokens = 1, betas = "", system = "s", status = 200, headers = "{}", shape = "{}" }))
   end
   local times = assert(Sessions.times(db, id))
-  assert(times[1] == 1000000000 and times[2] == times[1] and times[3] == 2000000000 and times[4] == times[3] and times[5] == nil)
+  assert(times[1] == 1000000000 and times[2] == times[1] and times[3] == 2000000000 and times[4] == times[3] and times[5] == nil and times[6] == nil and
+      times[7] == 4000000000)
+  assert(db:run("UPDATE requests SET summary = 1 WHERE seq = 2"))
+  assert(assert(Sessions.times(db, id))[2] == nil)
 end
 
 --- A session is found by a mark in its first prompt, and not by one that comes later.

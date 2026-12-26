@@ -393,14 +393,15 @@ local function test_sessions_are_kept_and_go_on()
   local talk = home .. "/talk.md"
   assert(Fs.write(talk, "old"))
   r = cli({ "ask", "--continue", "--transcript", talk, "eighth" }, KEYED, { text_reply("eight") })
-  -- A transcript begins with its time. The dividers are left out, as a test may run over midnight.
+  -- The dividers are left out, as a test may run over midnight.
   local function read_talk(): string
     local text, time = assert(Fs.read(talk)), "%*%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d[-+Z:%d]+%*\n\n"
-    assert(text:find("^" .. time) ~= nil, text)
+    assert(text:find(time) ~= nil, text)
     return (text:gsub("%-%-%-\n\n" .. time, ""):gsub("^" .. time, ""))
   end
   local wrote = read_talk()
-  assert(r.code == 0 and wrote:find("^> first\n") ~= nil, r.err .. wrote)
+  -- It is the fork, whose copied messages have no time: the first divider comes before the first of its own.
+  assert(assert(Fs.read(talk)):find("\n%-%-%-\n\n%*%d[^\n]+%*\n\n> sixth\n") ~= nil and r.code == 0 and wrote:find("^> first\n") ~= nil, r.err .. wrote)
   assert(wrote:find("\n\n> eighth\n\neight\n$") ~= nil, wrote)
   r = cli({ "chat", "--transcript", talk }, KEYED, { text_reply("a"), text_reply("b") }, { "x", "y" })
   wrote = read_talk()
