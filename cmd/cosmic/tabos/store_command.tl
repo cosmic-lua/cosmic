@@ -2,6 +2,7 @@
 --- says its own. What only the page can do, to ask for a passkey or for words, it asks of the page, one thing at a time, and is
 --- then asked again with all that it was given.
 
+local Carry = require("cmd.cosmic.tabos.carry")
 local Failure = require("cosmic.failure")
 local Feedback = require("cmd.cosmic.tabos.feedback")
 local Flags = require("cosmic.flags")
@@ -161,9 +162,13 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if not on then
       return { text = "This desktop is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` brings one here.\n" }
     end
-    local at = store:known("store.last").at
-    return { at = at, text = "Stored, sealed by your passkey. The last save here was at {at}.\n" ..
-        (if split then "Another device saved since, so nothing is saved until you choose which one goes on: load the page again.\n" elseif trouble ~= "" then "The next one did not work yet: " .. trouble .. "\n" else "" end) ..
+    local last = store:known("store.last")
+    -- The state is told without it, too.
+    local mark, _ = Carry.mark(store.keys, store.files)
+    local same = mark ~= nil and mark == last.mark
+    return { at = last.at, text = "Stored, sealed by your passkey. " .. (if last.at <= 0 then "It is still to be saved from here" else "The last save here was at {at}" end) ..
+        (if last.at > 0 and same then ", and nothing changed here since" elseif last.at > 0 and mark ~= nil then ". What changed here since is not saved yet" else "" end) .. ".\n" ..
+        (if split then "Another device saved since, so nothing is saved until you choose which one goes on: load the page again.\n" elseif trouble ~= "" and not same then "The next one did not work yet: " .. trouble .. "\n" else "" end) ..
         (if store:kept("store.due") ~= "" then "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n" else "" end) }
   elseif verb == "on" then
     if on and store:kept("store.due") == "" then
@@ -194,7 +199,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     end
     local ok, why = Stored.begin(store, typed, secret)
     if ok == nil then return nil, why end
-    return { text = "Stored. On another device, open this address and type: cosmic store open\n" }
+    return { text = "Stored. On another device, open this address and type: cosmic store open\nWhile this desktop is open, it saves by itself about once a minute, where something changed. `cosmic store` says when it last did.\n" }
   elseif verb == "save" then
     if not on then
       return nil, Failure.new("this desktop is not stored: `cosmic store on` begins")
