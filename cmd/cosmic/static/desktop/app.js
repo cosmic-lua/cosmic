@@ -213,10 +213,11 @@ const tab = {
   unsealed: () => !!self.PublicKeyCredential && !tab.locked() && !open_said,
   async leave_open() { open_said = true; await word('open', true); },
   unask() { Lock.over.abort(new Error('stopped')); Lock.over = new AbortController(); },
-  async lock() {
+  /** Locks this tab with a new passkey, which is called by the desktop's id: `coming`, where one is about to come here that has it. */
+  async lock(coming) {
     if (tab.locked()) throw new Error('this tab is locked with a passkey already');
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
-    const {signal} = Lock.over, {id: desk} = await cosmic('store', {what: 'id'}), {id, secret, title, lock} = await Lock.make(signal, keep.key, desk);
+    const {signal} = Lock.over, desk = coming ?? (await cosmic('store', {what: 'id'})).id, {id, secret, title, lock} = await Lock.make(signal, keep.key, desk);
     signal.throwIfAborted();
     // The new passkey opens the stored desktop too, where there is one.
     await cosmic('store', {what: 'due'});
@@ -1702,15 +1703,15 @@ async function land() {
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
     let wrong = '';
-    // Which of the person's desktops this is, and which passkey to look for: one that is older has no name of its own.
-    const {title = ''} = keep.lock, called = title && `Its passkey is "${title}".`, [, desk] = /^cosmic (\w+),/.exec(title) ?? [];
+    // Which passkey to look for, by the desktop that it was made for: an older one has no name of its own.
+    const {title = ''} = keep.lock, called = title && `Its passkey is "${title}".`;
     if (store.key) await new Promise((done, fail) => {
       const one = new Worker(beside('worker.js'), {type: 'module'}), ends = error => { one.terminate(); if (error) fail(new Error(error)); else done(); };
       one.onmessage = ({data}) => ends(data.error ?? data.value.left); one.onerror = event => ends(event.message || 'the worker did not start');
       one.postMessage({do: 'relock', pool: keep.pool, other: 'key'});
     }).catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
     await lingered;
-    return splash(desk ? `Desktop ${desk} is locked` : 'This tab is locked', wrong || called, 'Unlock with your passkey', async () => {
+    return splash('This tab is locked', wrong || called, 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
       try { keep.key = await Lock.open(keep.lock); $('note').textContent = 'Opening…'; await desktop(); } catch (error) {
         if (worker) return note(error.message);
@@ -1729,7 +1730,7 @@ async function arrive() {
   await lingered;
   splash('Your desktop is in this cosmic', 'Its key opens it in this browser, and you go on where you were.', 'Open', null);
   const {unpack} = await import('./carry.js');
-  await unpack(cosmic, {name: carried(), act: $('act'), say: text => { $('note').textContent = text; }, seal: tab.unsealed() ? async () => { if (!tab.locked()) await tab.lock(); } : null});
+  await unpack(cosmic, {name: carried(), act: $('act'), say: text => { $('note').textContent = text; }, seal: tab.unsealed() ? async id => { if (!tab.locked()) await tab.lock(id); } : null});
   // Nothing begins on what is left of one that did not come whole.
   await cosmic('empty');
 }

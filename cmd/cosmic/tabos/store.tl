@@ -792,6 +792,9 @@ function Stored.begin(store: Store, invite: string, secret: string): (true) | (n
   local _ <close> = turn
   local key, why = prepared(store, invite)
   if key == nil then return nil, why end
+  -- The first save has the id, so that each device has the same.
+  local id, why9 = Carry.id(store.keys)
+  if id == nil then return nil, why9 end
   local found, why3 = doors(store, secret)
   if found == nil then return nil, why3 end
   local door = found.door

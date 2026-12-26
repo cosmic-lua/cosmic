@@ -43,10 +43,12 @@ Carry.PATH = "desktop/state.sealed"
 Carry.OTHER = ".other"
 
 --- What a sealed part begins with, which its seal is bound to.
-local MAGIC <const> = "cosmic desktop 1\n"
+local MAGIC <const> = "cosmic desktop 2\n"
 --- The letters of a key: 32 that are not taken for one another.
 local LETTERS <const> = "abcdefghjkmnpqrstuvwxyz023456789"
 local LENGTH <const>, GROUP <const> = 25, 5
+--- How many of them a desktop's id has.
+local ID <const> = 4
 --- The most bytes of files that go along, as some copies of them are in memory at once, the most that is unpacked, and the
 --- bytes that are copied at a time.
 local FILES_MOST <const>, MOST <const>, PIECE <const> = 200 * 1000 * 1000, 1 << 28, 1 << 20
@@ -155,9 +157,9 @@ function Carry.id(keys: Home.Keys): (string) | (nil, Failure)
   -- One that was stored before it had an id gets the same one on every device.
   local bytes: string
   if on ~= "" and stored ~= "" then
-    bytes = Hash.hkdf("sha256", stored, "", "cosmic desktop id", 4)
+    bytes = Hash.hkdf("sha256", stored, "", "cosmic desktop id", ID)
   else
-    local random, why3 = Rand.entropy(4)
+    local random, why3 = Rand.entropy(ID)
     if random == nil then return nil, why3 end
     bytes = random
   end
@@ -200,8 +202,8 @@ function Carry.mark(keys: Home.Keys, files: Home.Files): (string) | (nil, Failur
   return Hash.hex_sha256(table.concat(parts))
 end
 
---- All that the store in the directory `from` keeps and that comes along, sealed under `key`. It works in the directory `work`.
-function Carry.sealed(from: string, work: string, key: string): (string) | (nil, Failure)
+--- All that the store in the directory `from` keeps and that comes along, sealed under `key`, after the desktop's `id`. It works in the directory `work`.
+function Carry.sealed(from: string, work: string, key: string, id: string): (string) | (nil, Failure)
   local cipher_key, bad = read_key(key)
   if cipher_key == nil then return nil, bad end
   local path = work .. "/state.db"
@@ -214,11 +216,11 @@ function Carry.sealed(from: string, work: string, key: string): (string) | (nil,
   if packed == nil then return nil, why2 end
   local nonce, why3 = Rand.entropy(Cipher.extended_nonce_length)
   if nonce == nil then return nil, why3 end
-  return MAGIC .. nonce .. Cipher.seal("xchacha20-poly1305", cipher_key, nonce, packed, MAGIC)
+  return MAGIC .. nonce .. Cipher.seal("xchacha20-poly1305", cipher_key, nonce, id .. packed, MAGIC)
 end
 
---- What `sealed` holds, still packed, where `key` opens it.
-local function unsealed(sealed: string, key: string): (string) | (nil, Failure)
+--- The id of the desktop that `sealed` holds, and all of it, still packed, where `key` opens it.
+local function unsealed(sealed: string, key: string): (string, string) | (nil, Failure)
   local cipher_key, bad = read_key(key)
   if cipher_key == nil then return nil, bad end
   if sealed:sub(1, #MAGIC) ~= MAGIC then
@@ -232,14 +234,14 @@ local function unsealed(sealed: string, key: string): (string) | (nil, Failure)
   if packed == nil then
     return nil, Failure.mismatch("the key does not open this desktop, or the file is damaged")
   end
-  return packed
+  return packed:sub(1, ID), packed:sub(ID + 1)
 end
 
---- Whether `key` opens `sealed`: true, or why not.
-function Carry.opens(sealed: string, key: string): (true) | (nil, Failure)
-  local packed, why = unsealed(sealed, key)
-  if packed == nil then return nil, why end
-  return true
+--- The id of the desktop in `sealed`, where `key` opens it.
+function Carry.opens(sealed: string, key: string): (string) | (nil, Failure)
+  local id, why = unsealed(sealed, key)
+  if id == nil then return nil, why end
+  return id
 end
 
 --- Puts the rows of the table `name` of the database at `path` in that of `db`, with `more` rows, all or none.
@@ -259,8 +261,8 @@ end
 --- Opens `sealed`, which `name` names, with `key` in the store in the directory `to`, which holds nothing of the person's yet: all
 --- of it, or none.
 function Carry.open(sealed: string, key: string, name: string, to: string, work: string): (true) | (nil, Failure)
-  local packed, bad = unsealed(sealed, key)
-  if packed == nil then return nil, bad end
+  local id, packed = unsealed(sealed, key)
+  if id == nil then return nil, packed end
   local whole, why = Compress.decode("zstd", packed, { max_bytes = MOST })
   if whole == nil then return nil, why end
   local path = work .. "/state.db"

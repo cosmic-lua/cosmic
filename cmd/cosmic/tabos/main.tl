@@ -1036,7 +1036,9 @@ local class Desk
     end)
     local key, why = Carry.key()
     if key == nil then return nil, why end
-    local sealed, why2 = Carry.sealed(DATA, work, key)
+    local id, why4 = Carry.id(self.keys)
+    if id == nil then return nil, why4 end
+    local sealed, why2 = Carry.sealed(DATA, work, key, id)
     if sealed == nil then return nil, why2 end
     local ok, why3 = Carry.program(work .. "/launcher", work .. "/cosmic.db", sealed, work .. "/cosmic")
     if ok == nil then
@@ -1059,7 +1061,7 @@ local class Desk
   end
 
   --- Opens with `key` the desktop in the file `state.sealed` of the directory `work`, which `name` names, where nothing is kept
-  --- yet. With no name it only tries the key.
+  --- yet. With no name it only tries the key, and says that desktop's id.
   function unpack(self, work: string, key: string, name?: string): (Ask) | (nil, Failure)
     local Carry = require("cmd.cosmic.tabos.carry")
     local path = work .. "/state.sealed"
@@ -1069,14 +1071,13 @@ local class Desk
     local empty, why2 = self:empty()
     if empty == nil then return nil, why2 end
     if not empty then return nil, Failure.new("this browser has a desktop here already") end
-    local ok, why3: true?, Failure? = nil, nil
     if name == nil then
-      ok, why3 = Carry.opens(sealed, key)
-    else
-      ok, why3 = Carry.open(sealed, key, name, DATA, work)
+      local id, why4 = Carry.opens(sealed, key)
+      if id == nil then return nil, why4 end
+      return { id = id }
     end
+    local ok, why3 = Carry.open(sealed, key, name, DATA, work)
     if ok == nil then return nil, why3 end
-    if name == nil then return {} end
     self.story = Story.open(self.keys, self.files)
     self:event("files", {})
     return {}
