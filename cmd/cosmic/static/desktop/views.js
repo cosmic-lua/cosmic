@@ -85,12 +85,13 @@ const PARTS = {
       if (node.does !== undefined) page.style.touchAction = 'none';
       let canvas = page.transferControlToOffscreen();
       const sends = () => {
-        if (!page.isConnected || node.does === undefined) { waits.length = 0; return; }
+        if (node.surface !== id || !page.isConnected || node.does === undefined) { waits.length = 0; return; }
         if (!node.tell.busy()) node.tell(node.does, 'pointer', waits.shift().slice(0, 4).join(' '));
         if (waits.length) requestAnimationFrame(sends);
       };
       const tells = (event, wheel = 0) => {
-        if (node.does === undefined || event.isPrimary === false) return;
+        // One that another program's stands over hears no more, also of a drag that began on it.
+        if (node.surface !== id || node.does === undefined || event.isPrimary === false) return;
         const at = page.getBoundingClientRect(), down = event.buttons && event.type !== 'pointercancel' ? 1 : 0, last = waits.at(-1), now = [event.clientX - at.left, event.clientY - at.top, down, wheel, down !== was];
         was = down;
         // Moves that it has no time for are made one, and where it was pressed or let go is kept.
