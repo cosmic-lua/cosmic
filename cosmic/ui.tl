@@ -510,7 +510,7 @@ end
 local record Opened
   what?: string
   edit?: boolean
-  window?: integer
+  window?: string
   find?: string
 end
 
@@ -534,8 +534,8 @@ function Ui.open(what: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { what = what, find = if opts ~= nil then opts.find else nil end }
 end
 
---- Brings the window to the front whose number is `window`, as `look` of the desktop's server says them.
-function Ui.show(window: integer, opts?: Ui.OpenOptions)
+--- Brings the window to the front whose id is `window`, as `look` of the desktop's server says them.
+function Ui.show(window: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { window = window, find = if opts ~= nil then opts.find else nil end }
 end
 

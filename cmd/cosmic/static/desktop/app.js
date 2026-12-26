@@ -710,7 +710,7 @@ async function kept() {
 function shape() {
   // What an agent opened ends with it, or was its drawing: neither comes back as the person's.
   const all = stack().reverse().filter(w => !w.agent || w.app).map(w => {
-    const {left, top, width, height} = w.node.style, one = {key: w.key, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
+    const {left, top, width, height} = w.node.style, one = {key: w.key, id: w.id, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
     if (w.chat && !w.terminal) one.name = w.name;
@@ -750,7 +750,7 @@ function again(one) {
 let placing = false;
 function anew(one) {
   if (one.app) { opened(one.app).then(w => placedAs(w, one)).catch(error => note(error.message)); return null; }
-  if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
+  if (one.page) return placedAs(browse(one.page.url, one.page.from, {id: one.id}), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
   if (one.key.startsWith('view ')) { view(one.key.slice(5)).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
@@ -791,6 +791,7 @@ async function back() {
   try {
     was = JSON.parse((await tab.secret('desk')).value || '{"all": []}');
     was.all = was.all.filter(one => typeof one?.key === 'string' && Array.isArray(one.at) && one.at.length === 4);
+    for (const {key, app, page, id} of was.all) if (id) { used.add(id); if (app) expected.set('app ' + app, id); else if (!/^(terminal|site) /.test(key)) expected.set(key, id); }
     // A page or a picture that stops the tab would do so at every start: where the last two did not end their first
     // seconds, only terminals and what was not saved come back.
     if (Number((await tab.secret('trying')).value) >= 2) skip(one => !one.text && !one.draft && !/^chat/.test(one.key));
@@ -963,7 +964,16 @@ $('stop').onclick = () => { for (const agent of [...agents.values()]) if (agent.
 const windows = new Map();
 /** The windows, the one on top first: of two at one height, the later one, as the browser draws it. */
 function stack() { return [...windows.values()].reverse().sort((a, b) => b.node.style.zIndex - a.node.style.zIndex); }
-let height = 1, placed = 0, window_count = 0;
+let height = 1, placed = 0;
+/** An id for a window, as `k7f2`: chance alone, as a count would begin anew on each copy of the desktop, with no letter that looks like another or
+ *  makes a word. None that a window has or had. */
+function fresh_id() {
+  const letters = 'bcdfghjkmnpqrstvwxz', all = letters + '23456789';
+  for (;;) { const id = [...crypto.getRandomValues(new Uint32Array(4))].map((one, i) => (i ? all : letters)[one % (i ? all : letters).length]).join(''); if (!used.has(id)) { used.add(id); return id; } }
+}
+/** The ids that windows have or had, and those of the windows that were open last: of an app by `app FILE`, of others by their key. Sites and terminals
+ *  are counted anew, so they bring theirs. */
+const used = new Set(), expected = new Map();
 /** The windows that nobody has opened yet, whose programs run already, and how long after all of cosmic has loaded they start. */
 const ahead = new Map(), AHEAD_MS = 2000;
 function el(name, text, more = {}) { const node = document.createElement(name); if (text != null) node.textContent = text; return Object.assign(node, more); }
@@ -988,15 +998,15 @@ function framed(key) {
   let says = '';
   const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => says,
     says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; head.firstElementChild.textContent = w.label ? `${text} (${w.label})` : text; },
-    // What someone called it, by /dev/windows/N/ctl. No question to the person names it so.
+    // What someone called it, by /dev/windows/ID/ctl. No question to the person names it so.
     labels: label => { w.label = label; w.title(says); }};
   return w;
 }
 /** The window `key`, made where there is none, `right` at the right edge. */
-function show(key, title, wide, tall, right = false) {
+function show(key, title, wide, tall, right = false, id = expected.get(key)) {
   let w = windows.get(key);
   if (!w) {
-    w = ahead.get(key) ?? framed(key); ahead.delete(key); w.id = ++window_count;
+    w = ahead.get(key) ?? framed(key); ahead.delete(key); w.id = id ?? fresh_id(); expected.delete(key);
     const {node} = w, head = node.firstElementChild;
     const desk = $('desk').getBoundingClientRect(), beside = windows.get('guide')?.node.offsetLeft ?? 0, step = placed++ % 7;
     // A new window leaves the guide to be read, where there is room beside it.
@@ -1170,7 +1180,7 @@ let terminals = 0;
 function shellWindow(another = false, was, agent = null) {
   const last = stack().find(w => w.terminal && !w.agent);
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
-  const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480);
+  const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480, false, was?.id);
   const terminal = w.terminal = new Terminal(w.body); terminal.window = w.id;
   const shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
   marked(w, agent); w.says = async () => ({text: terminal.text()});
@@ -1590,8 +1600,8 @@ told.add(() => { for (const w of windows.values()) w.dressed?.(); });
 const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 40).map(([name, value]) => [name, String(value).slice(0, 8192)]));
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
 /** A window that shows `url`, or, with `html`, a page that `agent` drew. */
-function browse(url, from, {agent, title, html} = {}) {
-  const w = marked(show('site ' + ++sites, url, 780, 560), agent), past = w.past = [], plain = /^tab:/, is_drawn = html !== undefined;
+function browse(url, from, {agent, title, html, id} = {}) {
+  const w = marked(show('site ' + ++sites, url, 780, 560, false, id), agent), past = w.past = [], plain = /^tab:/, is_drawn = html !== undefined;
   let drawn = html, settled = Promise.resolve();
   const tools = el('div', null, {className: 'tools'}), back = el('button', '←', {ariaLabel: 'Back'}), again = el('button', '↻', {ariaLabel: 'Load again'});
   const where = el('input', null, {ariaLabel: 'Address', spellcheck: false, autocapitalize: 'off'}), keep = el('button', 'Keep');

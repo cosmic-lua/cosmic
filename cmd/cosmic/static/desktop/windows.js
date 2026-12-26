@@ -1,4 +1,4 @@
-// The windows as files, for whatever reads and writes files: /dev/windows/N holds
+// The windows as files, for whatever reads and writes files: /dev/windows/ID, with the id that `look` gives, as k7f2, holds
 //
 //   ctl    read: a line of JSON, as `look` gives for the window (agent.js); write: front, save, stop, close, label NAME, or
 //          place X Y WIDTH HEIGHT, in pixels or in percent of the desktop, as 50%, but 280 by 160 pixels at least; whole lines at a time
@@ -68,12 +68,12 @@ async function tells(events, agent, to, on) {
   while (!over.signal.aborted) for (const {n, ...one} of await events.next(KINDS, seen, 3_600_000, over.signal)) to({bytes: encoder.encode(JSON.stringify(one) + '\n')});
 }
 
-/** Answers one opening of the file `rest`, as `3/ctl?r`, by `hand`. `cosmic` asks the tab's own program, and `say` prints what
+/** Answers one opening of the file `rest`, as `k7f2/ctl?r`, by `hand`. `cosmic` asks the tab's own program, and `say` prints what
  *  failed once the file is closed. `agent` is the one whose program it is, if any. */
 export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'events?r') return tells(hand.desk.events, agent, to, on);
   if (rest.startsWith('events')) return to({why: 'events are only read'});
-  const [, id, name, how] = /^(\d+)\/(ctl|body)\?(r?w?)$/.exec(rest), window = Number(id), fail = error => to({why: error.message});
+  const [, window, name, how] = /^(\w+)\/(ctl|body)\?(r?w?)$/.exec(rest), fail = error => to({why: error.message});
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (how === 'r') {
     on(() => {}, () => {});
@@ -88,7 +88,7 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
       if (body) await body.write(bytes); else for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
       to({done: true});
     }).catch(error => { failed = true; fail(error); });
-  }, () => { if (body && !failed) after(window, () => body.close()).catch(error => say(`/dev/windows/${id}/body: ${error.message}\n`)); });
+  }, () => { if (body && !failed) after(window, () => body.close()).catch(error => say(`/dev/windows/${window}/body: ${error.message}\n`)); });
   kind.then(kind => {
     if (name === 'body') { if (!/^(editor|drawing)$/.test(kind)) throw new Error(`the text of ${kind ? `a ${kind}` : 'a closed window'} is only read here`); body = takes(hand, window, kind); }
     to({opened: true});

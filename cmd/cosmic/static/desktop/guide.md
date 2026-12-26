@@ -212,7 +212,7 @@ The agent sees this desktop: it reads, opens, draws in and arranges windows. It 
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
 ```
 
-The windows are files too, so a script arranges them, and `$WINDOWID` is the number of the terminal it runs in. On a
+The windows are files too, so a script arranges them, and `$WINDOWID` is the id of the terminal it runs in. On a
 wide screen this puts them side by side, each 280 pixels wide at least, and `place 50% 0 50% 100%` is the right half:
 
 ```sh
