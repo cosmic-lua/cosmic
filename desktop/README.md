@@ -254,11 +254,11 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
-[`tests/tags.cjs`]: tests/tags.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/speak.cjs`]: tests/speak.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
+[`tests/tags.cjs`]: tests/tags.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
 [`tests/times.cjs`]: tests/times.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
