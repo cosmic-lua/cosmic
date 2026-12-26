@@ -76,5 +76,15 @@ const fs=require('fs'),{start}=require('./agent.cjs');
     await w.locator('.close').click();await there();await wait(500);await put('apps/files.tl',was.replace('title = "Files"','title = "D"'));await wait(3500);ok('the person\'s own is not run before they open it',await ready()===0,await ready());
     await type('open files');ok('and is the one that opens',await until(()=>window(/^D$/).count(),x=>x===1)===1);
   }
+  // The machines, which what the tab knows stands in for here. A line that the window offers waits for the person's Enter.
+  const m=window(/^Machines$/),line=()=>p.evaluate(()=>tab.front().input.value);await p.evaluate(()=>tab.open('machines'));
+  await m.getByRole('button',{name:'Join a tailnet'}).click();ok('a line is offered, and does not run',await until(line,x=>x!=='')==='cosmic tailscale up'&&!/tailscale/.test(await p.evaluate(()=>tab.front().out.textContent.slice(-200))),await line());
+  await p.evaluate(()=>{const f=tab.front();f.input.value='mine';self.went=[];const one=(name,more)=>({name,address:'100.64.0.7',os:'linux',user:'me',online:true,open:name+'/',exit:'',line:'',...more});
+   tab.desk.machines=async()=>({joined:true,exit:'',machines:[one('nas'),one('away',{online:false,open:''}),one('out',{exit:'offered',line:'cosmic tailscale up --exit-node=out'}),{name:'odd',about:'a site of the tailnet',online:true,exit:'used',line:'bad\nline',open:''}]});});
+  if(phone)await p.evaluate(()=>tab.open('machines'));await until(()=>m.locator('.app').textContent(),x=>/nas/.test(x));await shot('machines');
+  ok('the machines show',/nas[\s\S]*100\.64\.0\.7[\s\S]*Open[\s\S]*away[\s\S]*Use as exit[\s\S]*odd[\s\S]*a site of the tailnet/.test(await until(()=>m.locator('.app').innerText(),x=>/nas/.test(x))),await m.locator('.app').innerText());
+  await m.getByRole('button',{name:'Stop as exit'}).click();await wait(600);ok('two lines are not offered',!/bad/.test(await line()));
+  if(phone)await p.evaluate(()=>tab.open('machines'));await m.getByRole('button',{name:'Use as exit'}).click();ok('what is typed stays, and another terminal has the line',await until(line,x=>/exit/.test(x))==='cosmic tailscale up --exit-node=out'&&await p.evaluate(()=>[...document.querySelectorAll('.live input')].some(x=>x.value==='mine')),await line());
+  if(phone)await p.evaluate(()=>tab.open('machines'));await m.getByRole('button',{name:'Open'}).first().click();ok('its site opens, and nobody is asked',await until(()=>p.locator('.window.front .tools input').inputValue().catch(()=>''),x=>/nas/.test(x)).then(x=>/nas/.test(x))&&await p.locator('#ask').isHidden());
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

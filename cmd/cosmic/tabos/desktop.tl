@@ -70,13 +70,25 @@ end
 
 local record Machine
   name: string
-  address: string
-  os: string
-  user: string
+  --- these three of a machine alone, and not of a site that the tailnet has under a name of its own, whose `about` says so
+  address?: string
+  os?: string
+  user?: string
+  about?: string
   online: boolean
+  --- the address of its site, which [`Ui.open`] of an app takes; of a machine it is NAME/, which may be http or https; "" for none
+  open: string
+  --- "used" where it carries every site, as the exit node, "offered" where it may, or ""
+  exit: string
+  --- what the person types to have it carry them, or to end that: [`Ui.offer`] of an app puts it at their prompt
+  line: string
 end
 
 local record Machines
+  --- whether this tab is on a tailnet; `cosmic tailscale up` joins one, which is the person's to type
+  joined: boolean
+  --- the exit node that still carries every site, where this tab is on no tailnet
+  exit: string
   machines: {Machine}
 end
 

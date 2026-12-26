@@ -230,8 +230,8 @@ export class Agent {
   /** The source of an app. */
   app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }
   async machines() {
-    this.desk.did(this, 'read the list of machines');
-    return {machines: await this.desk.machines()};
+    if (!this.page) this.desk.did(this, 'read the list of machines');
+    return this.desk.machines();
   }
   /** Puts `w` at `place`, where it says one: what it is not told stays. */
   put(w, {x, y, width, height}) {

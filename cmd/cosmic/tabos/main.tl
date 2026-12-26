@@ -437,14 +437,14 @@ local class Desk
     return true
   end
 
-  --- The rows of the window of machines.
+  --- The machines of the tailnet, or the exit node that still carries every site where this tab is not on one.
   function machines(self): Ask
     local Commands = require("cmd.cosmic.tabos.commands")
     local me, _ = self:status()
     if me ~= nil then
-      return { on = true, rows = Json.array(Commands.rows(me)), exit = "" }
+      return { joined = true, exit = "", machines = Json.array(Commands.machines(me)) }
     end
-    return { on = false, rows = Json.array({}), exit = self:way_out() }
+    return { joined = false, exit = self:way_out(), machines = Json.array({}) }
   end
 
   --- The variables that a program is started with: the words that stand for the keys kept here.
