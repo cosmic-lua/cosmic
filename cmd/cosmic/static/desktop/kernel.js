@@ -204,6 +204,7 @@ export class Kernel {
     worker.onmessage = ({data}) => {
       if (over) return;
       if (data.out) { took.first ??= performance.now() - began; printed += data.out.length; return void out(data.out, data.fd); }
+      if (data.measured) return Measure.from(called, data.measured);
       if (data.painted) return void paints?.(data.painted);
       if (data.put) return void this.save(data.put, data.gone, say, program);
       // A program whose file was refused did not do what it says it did.
