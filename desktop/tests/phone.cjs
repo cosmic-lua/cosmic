@@ -62,6 +62,9 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await t.p.evaluate(()=>{const at=document.activeElement;for(const one of ['echo ','\u201c','a','\u201d',' ','\u2014'])document.execCommand('insertText',false,one)});
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
+ // What is chosen in the text has the focus alone: iOS would else bring its keyboard back over it.
+ await t.p.evaluate(()=>getSelection().selectAllChildren(document.querySelector('.first .out')));await t.p.waitForFunction(()=>document.activeElement===document.body);
+ assert(await t.p.evaluate(()=>getSelection().toString().length>0),'the choice stays');await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();
  // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
  await swipe(-80);
  assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['INPUT','Terminal 2']);

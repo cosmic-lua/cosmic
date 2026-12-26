@@ -109,6 +109,11 @@ export function phone(desk, windows) {
   // iOS makes the page larger when a field with small letters is typed in. This stops that, and not the fingers' own zoom.
   if (IOS) { document.querySelector('meta[name=viewport]').content += ', maximum-scale=1'; desk.addEventListener('input', plain, true); }
   keys(desk);
+  // While a field has the focus, iOS brings the keyboard back over a word that is chosen by a long press beside it, and shows neither the choice nor its menu.
+  document.addEventListener('selectionchange', () => {
+    const chosen = getSelection(), field = document.activeElement?.closest('.live'), at = chosen.anchorNode?.parentElement;
+    if (PHONE.matches && field && !chosen.isCollapsed && at?.closest('.term') && !at.closest('.live')) document.activeElement.blur();
+  });
   let last = '100%';
   const fit = () => {
     if (seen.scale > 1.01) return;
