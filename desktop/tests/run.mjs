@@ -7,7 +7,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 const here = import.meta.dirname, tree = path.resolve(here, '../..'), cosmic = tree + '/bin/cosmic';
 const work = process.env.COSMIC_DESKTOP_WORK = fs.mkdtempSync(os.tmpdir() + '/cosmic-desktop-'), AT_ONCE = 4, MOST_MS = 280_000;
 const ALL = ['chat', 'words', 'ui', 'windows', 'apps', 'files', 'ahead', 'wall', 'asks', 'free', 'project', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'phone', 'taps', 'pictures', 'keys', 'wireguard',
-  'passkey-forms', 'link', 'stall', 'highlight', 'sight', 'find', 'look', 'picture', 'comment', 'hear', 'speak', 'models', 'carry', 'guide', 'surface', 'shader', 'smooth'];
+  'passkey-forms', 'link', 'stall', 'measure', 'highlight', 'sight', 'find', 'look', 'picture', 'comment', 'hear', 'speak', 'models', 'carry', 'guide', 'surface', 'shader', 'smooth'];
 const names = process.argv.length > 2 ? process.argv.slice(2) : ALL;
 
 fs.mkdirSync(work + '/hub', {recursive: true});
