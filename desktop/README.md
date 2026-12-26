@@ -146,6 +146,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it, and draws none that is there.
 - [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
   they stand, and those that were closed, and brings them back.
+- [`store.js`] finds the store in the browser's private files, holds it for one tab, and runs the worker of cosmic that has it open. [`questions.js`] is
+  what the person is asked about it, and about a tailnet that a link leads to, and how they report that auto mode was wrong.
 - [`sites.js`] is the windows of sites, of files and of drawn pages, each in a frame.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
@@ -252,10 +254,12 @@ token: those go by the browser. The config and the token lie with the node's key
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
+[`questions.js`]: ../cmd/cosmic/static/desktop/questions.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
+[`store.js`]: ../cmd/cosmic/static/desktop/store.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
