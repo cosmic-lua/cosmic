@@ -248,8 +248,6 @@ export class Terminal {
     this.ran_line = this.whole = null;
     if (line != null) this.ended?.(line, status);
     if (whole != null) this.ran?.(whole, status, this)?.catch?.(() => {});
-    if (quote && this.ran && !this.warned) this.print(`\nA quote in that line is open, so the shell waits for its end. Type \x1b]8;;type:\x07${quote}\x1b]8;;\x07 and Enter to close it. Text with a ' in it goes between two ".\n\n`, 'hint');
-    this.warned = !!quote;
   }
   /** The shell waits for a line. */
   ready() { this.idle = this.began = true; if (!this.shell.agent) this.shell.program?.hand?.forgive(); this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); this.turns(); }

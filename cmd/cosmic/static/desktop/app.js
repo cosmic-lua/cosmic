@@ -272,11 +272,9 @@ const tab = {
    *  there, the home directory and the apps count too. */
   async meant(text, at = '~', home = true) { await ruled(); const got = await cosmic('meant', {text, at, home}); return got.kind ? got : null; },
   async open(what, got) { got ??= await tab.meant(what); if (got && (got.kind !== 'site' || got.ruled)) await goes(got, what); else if (got || !await reopened(what)) browse(what); },
-  /** Whether messages may come to the terminals; `on` sets it. */
-  messages: async on => !await word('mute', on === undefined ? undefined : !on),
   /** The person chose the model `name`, or none, by `cosmic agent model`. */
   chosen: name => chosen(name),
-  hint: async () => (await story('hint')).say, help: () => scene.help,
+  hint: async () => (await story('hint')).say,
   /** Whether an agent writes the sessions in the folder `home`, which one program at a time may do; and a folder that is free. */
   talking: (home = SESSIONS) => talks().some(w => w.sessions === home && (w.chat.busy || w.due)) || in_terminal(home),
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
@@ -443,7 +441,6 @@ async function desktop(make) {
   scene = await cosmic('story', {about: 'arrive', name: NAME}); open_said = await word('open');
   document.title = scene.title; if (scene.why) note(scene.why); heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
-  setInterval(() => wall().catch(error => note(error.message)), 5000);
   Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); if (!ASKS && !TRY) localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
@@ -952,7 +949,7 @@ function worded(w) {
 // --- the story, which cosmic tells (cmd/cosmic/tabos/story.tl), and the sky ------------------------------
 /** What the page showed first, and whether its visitor goes on without a passkey. */
 let scene, open_said = false;
-/** Asks for the next words: `about` a line that ran, a `hint`, or a `rest` of the hands. The stars that this lit shine. */
+/** Asks for the next words: `about` a line that ran, or a `hint`. The stars that this lit shine. */
 async function story(about, more) {
   const {models} = await cosmic('hello'), got = await cosmic('story', {about, model: models.length > 0, up, locked: tab.locked() || !self.PublicKeyCredential, offered: !!offer || (IOS && !alone()), ...more});
   if (got.lit) heaven.light(got.lit, true);
@@ -984,20 +981,9 @@ async function ran(line, status, terminal) {
   }
   if (say) terminal.say(say, 'hint');
 }
-/** The hands: when they last did something, when a message last came, and how many did. */
-const hands = {touched: Date.now(), said: Date.now(), count: 0,
-  /** Whether it is time for a message: they have rested for 20 s, the first comes after half a minute, and each waits longer than the last. */
-  rest(now = Date.now()) { return now - this.touched > 20_000 && now - this.said > (this.count ? Math.min(this.count + 1, 8) : 0.5) * 60_000; }};
+/** When the hands last did something. */
+const hands = {touched: Date.now()};
 for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { hands.touched = Date.now(); }, true);
-/** Says the next message in every terminal where nothing runs and nothing is typed, if the one in front is such a one. */
-async function wall() {
-  const free = w => w.terminal?.idle && !w.terminal.input.value && !w.terminal.queue.length && !w.terminal.talk?.works() && !w.terminal.talk?.spoke();
-  const all = stack().filter(w => w.terminal && !w.agent);
-  if (document.hidden || waiting || !all.length || !free(all[0]) || !hands.rest()) return;
-  hands.said = Date.now(); hands.count++;
-  const {say} = await story('rest', {time: new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})});
-  if (say) for (const w of all) if (free(w)) w.terminal.say(say, 'hint');
-}
 const heaven = sky($('sky'), $('loading'));
 let painting = Promise.resolve(), drawn = 0;
 // A page that a picture stopped does not get to say that it was left.

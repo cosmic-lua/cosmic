@@ -1,11 +1,11 @@
---- What the desktop says to a visitor: the first words, one thing to do at a time, and the help.
+--- What the desktop says to a visitor: the first words, and a tour, which is one thing to do at a time.
 ---
---- A visitor arrives in the dark. A program among their files draws the sky behind the windows; they change it, mend one
---- that somebody left unfinished, find a star that belongs nowhere and give it a name. Then the desktop says plainly what
---- it is. Notes tell who began the program and what they asked for; who leaves them a word has something to keep, and
---- gets an answer later. Behind that the doors open one at a time: the prompt for Teal, the agent, git, the tailnet. Whoever does a thing that was offered hears of the next. Whoever
---- does other things is left alone, but for a message that floats in when the hands rest; `mesg n` ends those, and `hint`
---- answers at any time.
+--- The tour begins with `hint`; without that no command is followed by anything but its own output. It is told as a story. A program
+--- among the visitor's files draws the sky behind the windows; they change it, mend one that somebody left unfinished, find a star that
+--- belongs nowhere and give it a name. Then the desktop says plainly what it is. Notes tell who began the program and what they asked
+--- for; who leaves them a word has something to keep, and gets an answer later. Behind that the doors open one at a time: the prompt for
+--- Teal, the agent, git, the tailnet. Whoever does a thing that was offered hears of the next. Whoever does other things is left alone,
+--- and `hint` answers at any time.
 ---
 --- Each thing done lights a star. Its name is kept in the word list `seen`.
 
@@ -234,24 +234,6 @@ local STARS <const> = (function(): integer
   return count
 end)()
 
---- What is said once after a line that is no step: its name, its pattern, and the words.
-local ASIDES <const>: {{string}} = {
-  { "committed", "^git commit", "Only this tab has that. To send it: `cosmic agent key github`, then `git pr`" },
-  { "tunneled", "^cosmic wireguard up", "You are inside. `cosmic wireguard status`" },
-  { "sends", "^cosmic agent key github$", "Your git can send now: `git push`, or `git pr`" },
-  { "finished", "^cosmic %S*lost%.tl", "You finished what they began." },
-  { "thirteen", "^cat %S*%.night%-13$", "That one was not in the notes." },
-}
-
---- What answers someone who only tries a word that is no command.
-local TRIED <const>: {string: string} = {
-  hello = "Hello.", hi = "Hello.",
-  who = "I write in italics, and keep the lights on.", ["who are you"] = "I write in italics, and keep the lights on.",
-  look = "It is dark between the stars, and quiet.", ["look up"] = "It is dark between the stars, and quiet.",
-  xyzzy = "Nothing happens. It was worth a try.",
-  sudo = "There is nobody above you here.",
-}
-
 --- The note that `line` leaves with notes.tl, for a letter to quote, or "". Only a line that is nothing but one plain
 --- note counts: what the shell would change, or what runs beside it, is not what the visitor wrote.
 local function noted(line: string): string
@@ -313,70 +295,36 @@ local record Scene
   first: string
 end
 
-local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small machine, somewhere in the dark.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" }
+local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "cosmic, in this browser. Your files stay here.\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" }
 
 -- The addresses that read as a sentence, such as use.cosmic.as/your/database: the same desktop and the same files, with
 -- other first words. cards.mjs reads them here, for the previews.
 local SCENES <const>: {string: Scene} = {
-  ["terminal"] = { title = "cosmic as your terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" },
+  ["terminal"] = { title = "cosmic as your terminal", first = "ls", motd = "A terminal with cosmic, in this browser. Your files stay here.\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
   ["database"] = { title = "cosmic as your database", first = "sql",
-    motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n' },
+    motd = 'cosmic reads a CSV file as a table of SQL.\n\nType: \27]8;;type:\acosmic sql "SELECT name, magnitude FROM stars" stars.csv\27]8;;\a\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n' },
   ["tailnet-client"] = { title = "cosmic as your tailnet client", first = "tailnet",
-    motd = "There are other machines out here. Some may be yours.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
+    motd = "This tab can join your tailnet as a machine.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
   ["wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
-    motd = "A private network, and no program to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
+    motd = "This tab can join a WireGuard network.\n\nDrop its config here, such as home.conf. On a machine that reaches its Endpoint, run:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\n" },
   ["prompt"] = { title = "cosmic as your prompt", first = "agent",
-    motd = "One prompt, for commands and for plain words.\n\nType a command, \27]8;;type:\als\27]8;;\a say. For words, it needs a key first: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
+    motd = "This prompt takes commands, and plain words for an agent.\n\nThe agent needs a key first: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
   ["agent"] = { title = "cosmic as your agent", first = "agent",
-    motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
+    motd = "An AI agent works here, with a key of yours.\n\nType: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
 }
 
---- What /your/database says where no star is without a name.
-local TABLES <const> = 'Every file here is a table.\n\nType: \27]8;;type:\acosmic sql "SELECT name, magnitude FROM stars" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n'
-
---- The scene of an address whose name `name` is no one's yet. Whoever made the link chose the name: it is shown, and only
+--- The scene of an address whose name `name` is no one's yet. Whoever made the link chose the name: it is shown as the title, and only
 --- where it is a few plain words.
 local function unnamed(name: string): Scene
   if #name > 40 or name:find("^%l[%l%d%-]*$") == nil then return PLAIN end
-  local thing = name:gsub("%-+", " ")
-  return { title = "cosmic as your " .. thing, first = "ls",
-    motd = ("Your %s is not here yet. What it could be made of is.\n\nType %s to look around, or %s when you are lost.\n\n"):format(thing, typed("ls"), typed("hint")) }
+  return { title = "cosmic as your " .. name:gsub("%-+", " "), first = PLAIN.first, motd = PLAIN.motd }
 end
-
-local HELP <const> = [==[
-hint                            what to try next
-ls  cat  cp  mv  rm  grep  sed      files, as on Linux   (help all)
-open  edit                      a window for a file, or for a site
-cosmic image                    a picture, right here          (drop one, or paste it)
-open terminal                   another one of these
-open guide                      a way through, one line at a time
-
-cosmic FILE.tl                  run a program
-cosmic help                     all that cosmic does
-cosmic repl                     try Teal, a line at a time
-cosmic docs "what you want"     find how
-git clone URL                   someone's code, to change       (cosmic agent key github)
-open chat                       someone who writes programs   (cosmic agent key openrouter)
-open agent                      one more of them, with a chat of its own
-LINE | comment WORDS            asks them about what a line prints
-tell WINDOW WORDS               says it to the agent there
-send                            sends the notes that you kept by Comment
-cosmic tailscale up             your other machines
-cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
-cosmic desktop lock                     a lock that only your passkey opens
-cosmic desktop download                 all of this, in one file
-cosmic desktop store                    this desktop, for your other devices
-cosmic desktop status                   how this tab stands           (cosmic desktop update)
-
-open files                      more windows                  (open machines, open log)
-open search                     words in all windows and files (Cmd-F)
-]==]
 
 --- `sky.svg` in the terminal's directory is the sky, where there is one.
 local class Story
   keys: Home.Keys
   files: Home.Files
-  --- The names of what was done, and of what else is to be known: "here", "mute", "open", "said-NAME"
+  --- The names of what was done, and of what else is to be known: "here", "tour", "open", "said-NAME"
   --- for what a message told of, and "offer-NAME" for the step that was offered last.
   mut seen: mut {string: boolean}
   --- The step that was offered last, and whether `hint` gave it.
@@ -402,6 +350,11 @@ local class Story
     if self.offered > 0 then names[#names + 1] = "offer-" .. STEPS[self.offered]!.name end
     table.sort(names)
     return self.keys:write("secret.seen", table.concat(names, " "))
+  end
+
+  --- Whether the visitor asked for the tour, by `hint`. Until then the story says nothing.
+  function touring(self): boolean
+    return self.seen["tour"] == true
   end
 
   --- The numbers of the steps that are done.
@@ -522,8 +475,6 @@ local class Story
   function after(self, line: string, status: integer, now: Now): string
     local said: mut {string} = {}
     local follows = false
-    local tried = if status == 127 then TRIED[(line:lower():gsub("[%p%s]+$", ""):gsub("^%s+", ""))] or (if line:find("^%s*sudo%s") ~= nil then TRIED["sudo"] else nil end) else nil end
-    if tried ~= nil then said[1] = tried end
     for part in line:gmatch("[^;&|]+") do
       local typed_part = part:match("^%s*(.-)%s*$") or ""
       for at, step in ipairs(STEPS) do
@@ -564,11 +515,9 @@ local class Story
           end
         end
       end
-      for _, aside in ipairs(ASIDES) do
-        if status == 0 and typed_part:find(aside[2]!) ~= nil and not (self.seen[aside[1]!] == true) then
-          self.seen[aside[1]!] = true
-          said[#said + 1] = linked(aside[3]!)
-        end
+      -- The letter says so.
+      if status == 0 and typed_part:find("^cosmic %S*lost%.tl") ~= nil then
+        self.seen["finished"] = true
       end
       -- Who goes on without a passkey, or cannot make one, is not held up: `hint` speaks of it again.
       if status ~= 0 and typed_part:find("^cosmic desktop lock") ~= nil and self.offered == LOCK then
@@ -584,7 +533,10 @@ local class Story
     if note ~= "" and (kept == false or kept == "") then
       local _, _ = self.keys:write("secret.story.word", note)
     end
-    if self.seen["mute"] == true then return "" end
+    if not self:touring() then
+      self.shows = ""
+      return ""
+    end
     local at = if follows then self:next(now, self.offered, false) else 0 end
     -- Behind a door the story goes on, for whoever is in the midst of it.
     if at > STORY and self.seen["name"] == true then
@@ -636,6 +588,7 @@ local class Story
 
   --- What `hint` answers. Asked twice, it goes on to another.
   function hint(self, now: Now): string
+    self.seen["tour"] = true
     local before = math.max(self.offered, 1)
     local at = self:next(now, if self.hinted then before else before - 1 end, false)
     -- Whoever stands at a door hears of the story first, where it goes on.
@@ -646,26 +599,6 @@ local class Story
     local words = self:offer(at, now)
     self.hinted = true
     return ("%s\nEach thing you find lights a star: %d of %d.\n"):format(words, STARS - dark, STARS)
-  end
-
-  --- What `wall` writes when the hands rest, at `time`, or "". A step of the story that is on the screen already is not
-  --- said again: whoever leaves it lying hears of `hint` once, and then of the doors.
-  function wall(self, now: Now, time: string): string
-    if self.seen["mute"] == true then return "" end
-    local told, place = self.seen["told"] == true, self.offered
-    -- Nobody breaks in between the first name and the last star.
-    if told and self.seen["name"] == true and not (self.seen["card"] == true) then return "" end
-    local waits = place > 0 and place <= STORY and self.seen["said-" .. STEPS[place]!.name] == true
-    local at = if waits and not told then 0 else self:next(now, if waits then STORY else math.max(place, 1) - 1 end, true) end
-    if (at == 0 and told) or (waits and at <= STORY and at ~= 0) then return "" end
-    local words = ""
-    if at ~= 0 then
-      words = self:offer(at, now)
-      if waits then self.offered = place end
-    end
-    local quiet = if told then "" else linked("Lost? `hint` shows the way. `mesg n`, and it is quiet here.") .. "\n" end
-    self.seen["told"] = true
-    return ("\nBroadcast message from cosmic (somewhere) (%s):\n\n%s%s%s\n"):format(time, words, if words ~= "" and quiet ~= "" then "\n" else "" end, quiet)
   end
 
   --- What the page shows first: the words of its address `name`, the help, and the stars that are lit. A first visit gets
@@ -703,14 +636,13 @@ local class Story
     local now, _ = self:now({})
     -- Who left a word and comes back finds the answer.
     local back = ""
-    if now ~= nil and now.answer and not (self.seen["reply"] == true) and not (self.seen["said-reply"] == true) and not (self.seen["mute"] == true) then
+    if now ~= nil and self:touring() and now.answer and not (self.seen["reply"] == true) and not (self.seen["said-reply"] == true) then
       back = "\nSomeone was here while you were away.\n\n    " .. typed("cat reply.txt") .. "\n\n"
       self:offer(REPLIED, now)
     end
     local ok, trouble = self:save()
     if ok == nil then bad = trouble end
-    local motd = if scene.first == "sql" and (now == nil or now.star ~= "?") then TABLES else scene.motd end
-    return { title = scene.title, motd = motd, back = back, help = HELP, lit = self:lit(), why = if bad ~= nil then bad.message else "" end }
+    return { title = scene.title, motd = scene.motd, back = back, lit = self:lit(), why = if bad ~= nil then bad.message else "" end }
   end
 
   --- Writes the samples that are not here, all at once: a first visit waits for them, and each write by itself waits for the disk.
@@ -731,10 +663,10 @@ local class Story
     end)
   end
 
-  --- Answers the page's request `story`: `about` is "arrive", "line", "hint", "rest", "bring" or "word".
+  --- Answers the page's request `story`: `about` is "arrive", "line", "hint", "saved", "bring" or "word".
   function act(self, ask: Ask): (Ask) | (nil, Failure)
     self.wrote = {}
-    local about, name, line, status, time = ask["about"], ask["name"], ask["line"], ask["status"], ask["time"]
+    local about, name, line, status = ask["about"], ask["name"], ask["line"], ask["status"]
     if about == "arrive" then return self:arrive(if name is string then name else "" end) end
     if about == "bring" then
       local ok, why = self:bring()
@@ -760,24 +692,22 @@ local class Story
     elseif about == "line" then
       say = self:after(if line is string then line else "" end, if status is integer then status else 0 end, now)
       shows, self.shows = self.shows, ""
-    elseif about == "saved" then
+    elseif about == "saved" and self:touring() then
       -- The name stands in the file, and the way on is another line.
-      local waits = self.offered == NAME and not (self.seen["name"] == true) and not (self.seen["mute"] == true)
+      local waits = self.offered == NAME and not (self.seen["name"] == true)
       if waits and now.star == "?" then
         say = "\nThe star has no name yet. Its line is the second, and begins with a comma: write the name before that one.\n\n"
       elseif waits and now.star ~= "" and not self.saved then
         self.saved = true
         say = "\n" .. self:offer(NAME, now) .. "\n"
-      elseif self.offered == JOIN and not (self.seen["join"] == true) and not (self.seen["mute"] == true) and now.joined ~= "" then
+      elseif self.offered == JOIN and not (self.seen["join"] == true) and now.joined ~= "" then
         if not self.together then say = "\n" .. self:offer(JOIN, now) .. "\n" end
         self.together = true
-      elseif self.offered == JOIN and not (self.seen["join"] == true) and not (self.seen["mute"] == true) and now.wren ~= "" then
+      elseif self.offered == JOIN and not (self.seen["join"] == true) and now.wren ~= "" then
         self.together = false
         say = "\nNot yet: the constellation has to be the same in both lines, letter for letter. Wren's line is the last one.\n\n"
       end
-    elseif about == "rest" then
-      say = self:wall(now, if time is string then time else "" end)
-    else
+    elseif about ~= "saved" then
       return nil, Failure.new("no such part of the story")
     end
     local ok, bad = self:save()

@@ -7,12 +7,12 @@ local Samples = require("cmd.cosmic.tabos.samples")
 local Sequel = require("cmd.cosmic.tabos.sequel")
 local Story = require("cmd.cosmic.tabos.story")
 
---- A story over new databases, and its files. `seen` is what it was told of before.
+--- A story over new databases, and its files, of a visitor who asked for the tour. `seen` is what else it was told of before.
 local function fresh(seen?: string): (Story.Story, Home.Files)
   local dir = assert(Fs.mkdtemp("story"))
   local keys, files = Home.open(dir)
   if keys == nil then error(files.message) end
-  if seen ~= nil then assert(keys:write("secret.seen", seen)) end
+  assert(keys:write("secret.seen", "tour " .. (seen or "")))
   return Story.open(keys, files), files
 end
 
@@ -34,9 +34,9 @@ end
 
 local function test_the_story_goes_on_as_it_is_followed()
   local story, files = fresh()
-  has(tostring(assert(story:act({ about = "arrive", name = "" }))["motd"]), "somewhere in the dark")
+  has(tostring(assert(story:act({ about = "arrive", name = "" }))["motd"]), "Your files stay here.")
   -- Any name is an address, but only plain words are shown.
-  has(tostring(assert(story:act({ about = "arrive", name = "time-machine" }))["motd"]), "Your time machine is not here yet")
+  has(tostring(assert(story:act({ about = "arrive", name = "time-machine" }))["title"]), "cosmic as your time machine")
   for _, name in ipairs({ "<b>", "a b", "\27[2J", ("a"):rep(41), "-" }) do
     assert(assert(story:act({ about = "arrive", name = name }))["title"] == "cosmic", name)
   end
@@ -122,8 +122,6 @@ local function test_the_second_part_ends_at_the_last_star()
   has(joined, "The Lamp. It goes from one")
   has(joined, "cosmic postcard.tl")
   assert(files:read("postcard.tl") == Sequel["postcard.tl"]!)
-  assert(assert(story:act({ about = "rest", time = "12:00" }))["say"] ~= "", "who is new here hears of hint")
-  assert(assert(story:act({ about = "rest", time = "12:01" }))["say"] == "", "nothing breaks into the story")
   local last = after(story, "cosmic postcard.tl")
   has(last, "open postcard.html")
   has(last, "the last star of 20")
@@ -230,15 +228,20 @@ local function test_files_come_again_when_all_are_gone()
   assert(files:read("sky.tl") ~= nil)
 end
 
-local function test_who_tries_a_word_is_answered()
-  local story, files = sequel("", NAMED)
-  has(after(story, "Hello?", 127), "Hello.")
-  has(after(story, "sudo rm -rf /", 127), "nobody above you")
-  assert(after(story, "hello", 0) == "" and after(story, "helo", 127) == "")
-  has(hint(story), "blinks")
-  assert(files:read(".night-13") ~= nil)
-  assert(after(story, "rm -i .night-13") == "")
-  has(after(story, "cat .night-13"), "not in the notes")
+local function test_nothing_is_said_before_the_tour_is_asked_for()
+  local dir = Fs.mkdtemp("story")!
+  local keys, files = Home.open(dir)
+  if keys == nil then error(files.message) end
+  local story = Story.open(keys, files)
+  assert(story:act({ about = "arrive", name = "" }))
+  assert(after(story, "ls") == "")
+  assert(after(story, "hello", 127) == "")
+  local drawn = assert(story:act({ about = "line", line = "cosmic sky.tl", status = 0 }))
+  assert(drawn["say"] == "" and drawn["shows"] == nil, "the windows stay")
+  assert(assert(story:act({ about = "saved" }))["say"] == "")
+  -- What was done meanwhile is not asked for again.
+  has(hint(story), "edit sky.tl")
+  has(after(story, "cosmic lost.tl", 4), "It never began")
 end
 
 local function test_a_picture_of_the_visitor_is_left_alone()
@@ -307,10 +310,6 @@ local function test_who_does_other_things_is_left_alone()
   assert(after(story, "uname -a") == "")
   assert(after(story, "cosmic docs Fs.read") == "")
   assert(after(story, "open terminal") == "")
-  assert(story:act({ about = "word", name = "mute", on = true }))
-  assert(after(story, "ls") == "")
-  assert(assert(story:act({ about = "rest", time = "12:00" }))["say"] == "")
-  has(hint(story), "cosmic sky.tl")
 end
 
 local function test_hint_goes_on_where_it_is_asked_twice()
@@ -341,24 +340,12 @@ local function test_a_name_waits_until_it_is_drawn()
   has(hint(story), "It has a name now.")
 end
 
-local function test_a_message_comes_once()
-  local story = fresh()
-  assert(story:act({ about = "arrive", name = "" }))
-  local first, second = assert(story:act({ about = "rest", time = "12:00" }))["say"], assert(story:act({ about = "rest", time = "12:01" }))["say"]
-  has(tostring(first), "mesg n")
-  assert(not tostring(first):find("look", 1, true), "what is on the screen is not said again")
-  has(tostring(second), "cosmic desktop lock")
-  assert(not tostring(second):find("mesg n", 1, true))
-  has(hint(story), "ls")
-end
-
 local function test_who_mends_the_program_goes_on_too()
   local story = fresh()
   assert(story:act({ about = "arrive", name = "" }))
   assert(after(story, "cosmic lost.tl", 5) == "", "one that is not there taught nothing")
   has(after(story, "cosmic lost.tl", 4), "It never began")
   local mended = after(story, "cosmic lost.tl")
-  has(mended, "You finished what they began.")
   has(mended, "edit stars.csv")
 end
 
@@ -367,7 +354,7 @@ local function test_a_lock_that_starts_the_program_again_loses_no_step()
   local keys, files = Home.open(dir)
   if keys == nil then error(files.message) end
   assert(Story.open(keys, files):act({ about = "arrive", name = "" }))
-  assert(keys:write("secret.seen", "here offer-lock story"))
+  assert(keys:write("secret.seen", "here offer-lock story tour"))
   has(after(Story.open(keys, files), "cosmic desktop lock"), "cosmic docs")
   has(after(Story.open(keys, files), "cosmic docs Svg.circle"), "open guide home")
 end

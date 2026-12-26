@@ -28,7 +28,7 @@ const assert = require('node:assert/strict'), L = require('./lib.cjs');
   await does(["cosmic sh -c 'while :; do echo y; done' | head -1; echo F1"], '\nF1\n', /y\nF1\n/);
   await does(['cosmic --version >> /cosmic.db; echo G1'], '\nG1\n', /\nG1\n/);
   await does(['cosmic help | head -1', 'echo H1'], 'H1\n\n~', /\n(~ \$ )?H1\n/);
-  await does(['/bin/mesg'], 'is ', /\nis [yn]\n/);
+  await does(['/bin/edit'], 'usage: edit', /\nusage: edit FILE/);
   await does(['echo piped | cosmic --version', 'echo E1'], '\nE1\n', /\$ echo E1\nE1\n/);
   await does(["printf 'a\\nb\\n' | while read x; do cosmic --version; echo \"<$x>\"; done"], '<b>', /<a>\n[^]*<b>\n/);
   // But a key that is typed before its question is run by no one, wherever it goes.
