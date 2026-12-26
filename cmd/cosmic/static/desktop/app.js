@@ -1403,6 +1403,8 @@ const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
+/** How long a window shows the page before, while the next one is not painted yet. */
+const HOLD_MS = 2000;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
 /** How many sources a page may follow. */
@@ -1436,7 +1438,10 @@ function browse(url, from, {agent, title, html} = {}) {
   const tools = el('div', null, {className: 'tools'}), back = el('button', '←', {ariaLabel: 'Back'}), again = el('button', '↻', {ariaLabel: 'Load again'});
   const where = el('input', null, {ariaLabel: 'Address', spellcheck: false, autocapitalize: 'off'}), keep = el('button', 'Keep');
   tools.append(back, again, where, keep);
-  let frame, now, turn = 0;
+  let frame, now, turn = 0, holds_on;
+  // The page and, below it, the one before, which is only seen, until the page is painted: the window is never blank between them.
+  const frames = el('div', null, {className: 'frames'});
+  const appears = () => { clearTimeout(holds_on); holds_on = undefined; frame.classList.remove('unseen'); for (const one of [...frames.children]) if (one !== frame) one.remove(); };
   w.kind = () => { const at = now?.url ?? url; return is_drawn && at === DRAWN ? 'drawing' : plain.test(at) ? 'file' : 'site'; };
   w.site = () => { const at = now?.url ?? url; return plain.test(at) ? '' : URL.canParse(at) ? new URL(at).origin : at; };
   w.says = async () => { await settled; return {type: now?.type ?? '', body: to64(now?.bytes ?? new Uint8Array())}; };
@@ -1595,7 +1600,7 @@ function browse(url, from, {agent, title, html} = {}) {
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
     const mine = ++turn;
-    where.value = next; w.title('Loading ' + unsigned(next)); keep.textContent = 'Keep';
+    where.value = next; if (!plain.test(next)) w.title('Loading ' + unsigned(next)); keep.textContent = 'Keep';
     let page;
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
     else try {
@@ -1647,6 +1652,7 @@ function browse(url, from, {agent, title, html} = {}) {
         // Each is said once: a page that found its way to the port says no more by it.
         if ((data.ready || data.still) && heard.has(data.ready ? 'ready' : 'still')) return;
         if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
+        if (data.painted) return appears();
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
         if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
@@ -1730,7 +1736,9 @@ function browse(url, from, {agent, title, html} = {}) {
       };
       fresh.contentWindow.postMessage('open', '*', [port2, hand]);
     };
-    w.body.querySelector('.still')?.remove(); frame?.over(); frame?.remove(); halt(); frame = fresh; port_now = null; w.body.append(fresh);
+    w.body.querySelector('.still')?.remove(); frame?.over(); halt(); frame = fresh; port_now = null;
+    for (const one of [...frames.children]) if (one.classList.contains('unseen')) one.remove(); else one.inert = true;
+    fresh.className = 'unseen'; frames.append(fresh); holds_on ??= setTimeout(appears, HOLD_MS);
   }
   back.onclick = () => { if (past.length > 1) { past.pop(); const {url: to, from} = past.at(-1); go(to, {from}, false); } };
   again.onclick = () => go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false);
@@ -1743,7 +1751,7 @@ function browse(url, from, {agent, title, html} = {}) {
   };
   const halt = () => { for (const program of running) program.kill(); };
   w.gone = () => { turn++; frame?.over(); halt(); helper?.end(); };
-  w.body.append(tools);
+  w.body.append(tools, frames);
   if (is_drawn) w.draws(title, html); else go(url, {from});
   return w;
 }

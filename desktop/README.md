@@ -64,6 +64,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
   holds the ways out; it needs Playwright's `chromium` channel, as its headless shell connects ahead for no page.
+- A window that is drawn again is never blank between: the page before stays below the new one, seen but `inert`, until [`frame.html`] tells
+  that the new one is painted, for 2 seconds at most. So does the canvas of an app whose program is another now. [`tests/smooth.cjs`] reads
+  each frame of the screen for it.
 - `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
   desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
@@ -149,6 +152,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
+[`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/wall.cjs`]: tests/wall.cjs

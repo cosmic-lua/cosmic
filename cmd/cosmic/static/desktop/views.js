@@ -7,7 +7,7 @@ import {told} from './look.js';
 
 const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
-const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
+const SURFACES_MOST = 8, HOLD_MS = 2000, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
 /** The keys that an app hears, and when the last of all was pressed. */
 const HEARD = /^(.|Arrow\w+|Enter|Escape|Backspace|Delete|Home|End|Page\w+)$/u;
@@ -65,16 +65,20 @@ const PARTS = {
     set: (node, {text, part}, heard) => { node.firstChild.textContent = words(text); const at = node.lastChild; at.ariaLabel = words(text); if (heard && !node.waits) at.value = Number(part) || 0; },
   },
   picture: {make: () => el('img'), set: (node, {text, value}) => { const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(words(value)); node.alt = words(text); if (node.src !== src) node.src = src; }},
-  // The program draws on it by itself (surface.js), so another program gets another canvas.
+  // The program draws on it by itself (surface.js), so another program gets another canvas. The one before is seen until that is painted.
   surface: {
     make: () => el('div'),
     set: (node, {text, height}, heard, room) => {
       if (--room.surfaces < 0) throw new Error(`the app shows more than ${SURFACES_MOST} surfaces`);
       const {tell} = node, tall = Math.min(Math.max(1, Number(height) || 1), SIDE_MOST), name = words(text); node.style.height = tall + 'px'; node.tall = tall;
-      if (node.firstChild) node.firstChild.style.touchAction = node.does === undefined ? '' : 'none';
-      if (!tell.gives || (node.by === tell && node.name === name)) return;
+      if (node.lastChild) node.lastChild.style.touchAction = node.does === undefined ? '' : 'none';
+      if (!tell.gives) return;
+      if (node.by === tell) { if (node.name !== name) { node.name = node.lastChild.ariaLabel = name; node.sizes(); } return; }
       node.ends?.();
-      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name; node.replaceChildren(page);
+      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name;
+      const paints = () => { tell.paints.delete(id); page.classList.remove('unseen'); while (page.previousSibling) page.previousSibling.remove(); };
+      node.querySelector('.unseen')?.remove(); if (node.firstChild) { page.className = 'unseen'; tell.paints.set(id, paints); setTimeout(paints, HOLD_MS); }
+      node.append(page);
       if (node.does !== undefined) page.style.touchAction = 'none';
       let canvas = page.transferControlToOffscreen();
       const sends = () => {
@@ -93,11 +97,11 @@ const PARTS = {
       page.onpointermove = page.onpointerup = page.onpointercancel = event => tells(event);
       page.addEventListener('wheel', event => { if (node.does !== undefined) { event.preventDefault(); tells(event, event.deltaY); } }, {passive: false});
       // It is as wide as its place, which is known once it stands there. One that was removed has no size either.
-      const sizes = () => {
+      const sizes = node.sizes = () => {
         if (!node.isConnected) return node.ends();
         const wide = Math.min(node.clientWidth, WIDE_MOST), look = getComputedStyle(document.documentElement); if (!wide) return;
         page.style.width = wide + 'px';
-        tell.gives({surface: id, name, canvas, wide, tall: node.tall, scale: Math.min(devicePixelRatio, 3, Math.sqrt(PIXELS_MOST / wide / node.tall)), colors: Object.fromEntries(COLORS.map(name => [name, look.getPropertyValue('--' + name).trim()]))}, canvas ? [canvas] : []);
+        tell.gives({surface: id, name: node.name, canvas, wide, tall: node.tall, scale: Math.min(devicePixelRatio, 3, Math.sqrt(PIXELS_MOST / wide / node.tall)), colors: Object.fromEntries(COLORS.map(name => [name, look.getPropertyValue('--' + name).trim()]))}, canvas ? [canvas] : []);
         canvas = null;
       };
       const observer = new ResizeObserver(sizes); told.add(sizes);
@@ -161,7 +165,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
     const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') { pressed.push(count); its.pressed = Date.now(); } };
-    Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
+    Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0, paints: new Map()});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
@@ -186,7 +190,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     };
     const fails = why => { errors = why; one.program.kill(1); };
     const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
-    one.program = kernel.start(own ? ['-e', code] : [w.file], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, out: (bytes, fd) => {
+    one.program = kernel.start(own ? ['-e', code] : [w.file], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, paints: id => tell.paints.get(id)?.(), out: (bytes, fd) => {
       if (fd === 2) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);
