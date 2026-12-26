@@ -23,8 +23,8 @@ local function test_the_end_of_a_tailnets_names()
 end
 
 --- What is sent for a request with one header, or why none is.
-local function sent(origin: string, method: string, path: string, name: string, value: string, git?: boolean, keyed?: boolean, query?: string): string
-  local got, why = Ways.send({ origin = origin, method = method, path = path, headers = { { "accept", "a" }, { name, value } }, git = git == true, keyed = keyed == true, query = query },
+local function sent(origin: string, method: string, path: string, name: string, value: string, git?: boolean, keyed?: boolean, query?: string, inside?: boolean): string
+  local got, why = Ways.send({ origin = origin, method = method, path = path, headers = { { "accept", "a" }, { name, value } }, git = git == true, keyed = keyed == true, inside = inside == true, query = query },
     function(id: string): string return "KEY-" .. id end)
   if got == nil then return why.message end
   local out: mut {string} = { tostring(got.secret) }
@@ -38,6 +38,7 @@ local function test_a_key_goes_to_its_company_alone()
   local claude, openai, router = "sk-ant-kept-by-this-tab", "sk-kept-by-this-tab", "sk-or-v1-kept-by-this-tab"
   assert(sent("https://api.anthropic.com", "POST", "/v1/messages", "x-api-key", claude) ==
       "true x-api-key=KEY-anthropic anthropic-dangerous-direct-browser-access=true")
+  assert(sent("https://api.anthropic.com", "POST", "/v1/messages", "x-api-key", claude, false, false, nil, true):find("asks no model", 1, true) ~= nil)
   assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer " .. openai) == "true authorization=Bearer KEY-openai")
   assert(sent("https://openrouter.ai", "GET", "/api/v1/models/x/endpoints", "authorization", "Bearer " .. router) == "true authorization=Bearer KEY-openrouter")
   assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer sk-other") == "false authorization=Bearer sk-other")
