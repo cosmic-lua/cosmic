@@ -5,7 +5,8 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A file database is read-only until `writable` creates it; `immutable`
 --- reads one that nothing changes while it is open, leaving no `-wal`,
@@ -240,4 +241,4 @@ function Example.vector_search()
   assert(db:close())
 end
 
-return Example -- checked: export_not_declared
+return Example

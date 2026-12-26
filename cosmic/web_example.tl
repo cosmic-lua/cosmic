@@ -9,7 +9,8 @@ local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A JSON API: routes are data built by [`Web.get`] and the like and compiled
 --- by [`Web.app`]; `:id` binds one segment into `req.params`; an unknown path
@@ -299,4 +300,4 @@ function Example.client()
   end)
 end
 
-return Example -- checked: export_not_declared
+return Example

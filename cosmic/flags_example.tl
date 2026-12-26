@@ -4,7 +4,8 @@
 
 local Flags = require("cosmic.flags")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A command's options and paths: a flag, a value after "=", and a word.
 function Example.parse()
@@ -331,4 +332,4 @@ function Example.std_io()
   assert(ends.undone("a.csv: no such file") == Flags.UNDONE) -- prog: a.csv: no such file, on stderr
 end
 
-return Example -- checked: export_not_declared
+return Example

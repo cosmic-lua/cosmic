@@ -8,7 +8,8 @@ local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A named pipe's two ends, neither waiting: what the examples below
 --- wait on.
@@ -161,4 +162,4 @@ function Example.notifier()
   assert(table.concat(handled, ", ") == "a, b, c")
 end
 
-return Example -- checked: export_not_declared
+return Example

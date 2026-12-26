@@ -4,7 +4,8 @@
 
 local Cookies = require("cosmic.web.cookies")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Reading a `Cookie` header: the first of a name wins.
 function Example.parse()
@@ -32,4 +33,4 @@ function Example.expire()
   assert(line:find("Max-Age=0", 1, true))
 end
 
-return Example -- checked: export_not_declared
+return Example

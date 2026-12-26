@@ -12,7 +12,8 @@ local sys = require("cosmic.sys")
 -- directory service too, which an unsandboxed worker reaches undeclared.
 Test.policy{ grants = { { path = "/etc/passwd", letters = "r" } } }
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Colour and progress lines are for a person at a terminal: when
 --- standard output is a pipe or a file, write plain lines instead.
@@ -66,4 +67,4 @@ function Example.user()
   end
 end
 
-return Example -- checked: export_not_declared
+return Example

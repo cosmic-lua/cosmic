@@ -10,7 +10,8 @@ local SessionSqlite = require("cosmic.web.session.sqlite")
 local Sqlite = require("cosmic.sqlite")
 local Web = require("cosmic.web")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A visit counter in a signed cookie. A request that only reads the
 --- session sends no cookie; one that changes it sends one.
@@ -157,4 +158,4 @@ function Example.devices()
   assert(ipad:get("/devices"):text() == "iPad (this one)")
 end
 
-return Example -- checked: export_not_declared
+return Example

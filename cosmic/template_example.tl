@@ -3,7 +3,8 @@
 
 local Template = require("cosmic.template")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A template compiles to the source of a Teal module. This one names the
 --- record it takes, `Page` from `site.page`, and renders a string; line N
@@ -121,4 +122,4 @@ function Example.literal()
   assert(not source:find("d.name", 1, true))
 end
 
-return Example -- checked: export_not_declared
+return Example
