@@ -23,8 +23,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   a site or reaches a host, and the models are the only hosts it has unasked. Auto mode is on until `cosmic hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
-  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. In a stored desktop, each of its decisions in a chat has the button "Was this wrong?":
-  a window shows all that would go to the owner of the store, sealed as `cosmic feedback` is, and nothing goes before the person sends it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
+  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
+  a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic feedback` is, and nothing goes before the person sends it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
   it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep

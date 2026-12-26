@@ -208,9 +208,9 @@ export class Chat {
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
-    if (!page && !answers) this.asked = text;
     const steers = this.busy;
-    this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
+    if (steers && !page) this.turn?.asked.push(text);
+    this.sent.push({text, steers, page, node: this.add(el('div', 'mine', text))}); this.down();
     // What a page or another agent says answers no question of the person's.
     this.question?.keeps();
     if (!steers) this.work();
@@ -225,7 +225,7 @@ export class Chat {
   work() {
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), code: ''};
+    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), asked: this.sent.filter(one => !one.page).map(one => one.text), code: ''};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -239,11 +239,11 @@ export class Chat {
   /** What auto mode said, {does, answer, why}. The person can tell the owner of the store that it was wrong: a refusal has a button for
    *  that in sight, and the others have theirs in the turn's line. */
   judged({does, answer, why}) {
-    const {turn} = this, said = `Auto mode ${{yes: 'let it', no: 'refused to'}[answer] ?? 'asked you before it could'} ${does}`, key = `${said} ${why}`;
-    // A program may try the same again and again.
-    if (!turn || turn.judged.has(key) || turn.judged.size >= JUDGED_MOST) return;
+    const {turn} = this, said = `Auto mode ${{yes: 'let it', no: 'refused to'}[answer] ?? 'asked you before it could'} ${does}`, key = `${answer} ${does} ${why}`;
+    // A program may try the same again and again, and what was let by takes no room from what was refused.
+    if (!turn || turn.judged.has(key) || [...turn.judged].filter(one => one.startsWith(answer)).length >= JUDGED_MOST) return;
     turn.judged.add(key);
-    const row = el('p', 'judged', `${said}: ${why} `), button = el('button', '', 'Was this wrong?'), parts = {request: this.asked, code: turn.code};
+    const row = el('p', 'judged', `${said}: ${why} `), button = el('button', '', 'Was this wrong?'), parts = {request: turn.asked.join('\n\n'), code: turn.code};
     button.onclick = event => { if (event.isTrusted) this.page.report({does, answer, why, ...parts}); };
     row.append(button);
     this.page.reports().then(may => { if (!may) return; if (answer === 'no') this.add(row); else turn.line.append(row); }, () => {});
@@ -308,7 +308,7 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  fresh() { this.asked = ''; this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
+  fresh() { this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
   shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
@@ -336,13 +336,15 @@ export class Chat {
       this.live?.remove(); this.live = null;
       if (text.trim()) this.said = text;
       if (text.trim()) this.theirs(text, past ? at_end : turn?.line ?? null);
-      for (const {id, input} of blocks_of(content, 'tool_use')) {
+      const uses = blocks_of(content, 'tool_use'), code_of = input => typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2);
+      if (turn && !past && uses.length) turn.code = uses.map(({input}) => code_of(input)).join('\n\n');
+      for (const {id, input} of uses) {
         if (!turn || past) continue;
-        const code = el('pre', '', typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2));
+        const code = el('pre', '', code_of(input));
         const title = typeof input?.title === 'string' ? input.title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MOST) : '';
         // Each run stands under what the agent says it is for.
         if (title) { const run = el('details', 'run'); run.append(el('summary', '', title), code); turn.line.append(run); turn.titles.push(title); } else turn.line.append(code);
-        turn.ran++; turn.code = code.textContent; this.calls.set(id, code);
+        turn.ran++; this.calls.set(id, code);
         if (title || !turn.did.length) turn.says.textContent = title ? title + '…' : 'Working…';
       }
       return;

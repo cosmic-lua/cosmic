@@ -137,6 +137,7 @@ local function stands(store: Stored.Store): (Stands) | (nil, Failure)
       if body == nil then return nil, why4 end
       local put, why5 = Stored.asked(store, "PUT", "/feedback", body)
       if put == nil then return nil, why5 end
+      bytes = mine.public.bytes
     end
   end
   local notes: mut {Note} = {}

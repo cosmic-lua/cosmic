@@ -239,7 +239,7 @@ const tab = {
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
   /** Whether what the person says can reach the owner of the store. */
-  reports: async () => (await cosmic('store', {what: 'stands'})).on === true,
+  reports: async () => (await cosmic('store', {what: 'stands'})).stored === true,
   /** Asks for an invite to the store, in a window. */
   ask_for_invite: () => ask_here(),
   /** Locks this tab with a passkey that was given. */
@@ -627,25 +627,48 @@ async function ask_here() {
   };
   tools.append(send); w.body.append(words, el('p', 'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', {className: 'empty'}), wrong, tools); words.focus();
 }
-/** A window to tell the owner of the store that auto mode was wrong. All that goes stands in its field, where the person writes, and cuts what
- *  they keep to themselves: what it said of `does`, and, where they add them, their `request` and the agent's `code`. */
+/** Has the person tell the owner of the store that auto mode was wrong, over all windows, where no agent reads, moves or styles it. All that goes
+ *  stands in its field, where the person writes, and cuts what they keep to themselves: what it said of `does`, and, where they add them, their
+ *  `request` and the agent's `code`. */
 function report_judge({does, answer, why, request, code}) {
-  const w = show('report', 'Was auto mode wrong?', 560, 540), aside = text => el('p', text, {className: 'empty'}), whole = text => bare(text.length > REPORT_MOST ? text.slice(0, REPORT_MOST) + '\n…' : text);
-  const words = el('textarea', whole(`What should it have done?\n\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${does}.\nIts reason: ${why}`), {className: 'words', rows: 11, maxLength: 3 * REPORT_MOST});
-  const wrong = aside(''), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
-  const more = (says, head, text) => { if (text) { const button = el('button', says, {onclick: () => { button.remove(); words.value += `\n\n${head}:\n${whole(text)}`; words.scrollTop = words.scrollHeight; }}); tools.append(button); } };
-  more('Add what I asked for', 'I asked for', request); more("Add the agent's code", "The agent's code", code);
-  let warned;
-  send.onclick = async event => {
-    const held = words.value;
-    if (!event.isTrusted || !held.trim()) return;
-    if (bare(held) !== held && warned !== held) { warned = held; wrong.textContent = 'This may hold a key or a password. It is not sent yet. If it holds none, press again.'; return; }
-    send.disabled = words.readOnly = true;
-    try { w.body.replaceChildren(aside((await tab.store({words: ['feedback'], typed: 'short', held})).text)); } catch (error) { wrong.textContent = `That did not work: ${error.message}`; send.disabled = words.readOnly = false; }
+  const short = text => text.length > REPORT_MOST ? text.slice(0, REPORT_MOST) + '\n…' : text;
+  // The site is what it is about. What stands behind it in an address may hold a key.
+  const what = does.replace(/(\bhttps?:\/\/)(?:[^/\s@]*@)?([^/\s]*)(\S*)/g, (all, scheme, site, rest) => scheme + site + bare(rest));
+  const begins = 'What should it have done?\n', first = short(`${begins}\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${what}.\nIts reason: ${why}`);
+  const box = el('dialog', undefined, {id: 'carry'}), words = el('textarea', first, {className: 'words', rows: 10, maxLength: 3 * REPORT_MOST}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
+  const send = el('button', 'Send, sealed', {className: 'main', disabled: true}), shut = el('button', 'Close', {onclick: () => leaves() && box.close()});
+  const more = [['Add what I asked for', 'I asked for', request], ["Add the agent's code", "The agent's code", code]].filter(([, , text]) => text).map(([says, head, text]) => {
+    const button = el('button', says, {onclick: () => { button.hidden = true; words.value += `\n\n${head}:\n${bare(short(text))}`; words.scrollTop = words.scrollHeight; }});
+    return button;
+  });
+  let sure = false, sends = false;
+  /** Whether it may close: words of theirs go at the second try alone. */
+  const leaves = () => {
+    if (sends) return false;
+    if (sure || !words.isConnected || words.value === first) return true;
+    sure = true; said.textContent = 'This is not sent. Close it again to drop it.';
+    return false;
   };
-  tools.append(send);
-  w.body.replaceChildren(aside('This goes to the owner of the store, and only they can read it. The server sees your invite, the time and the size. Change the text, or cut what you do not want to send.'), words, wrong, tools);
-  words.focus(); words.setSelectionRange(26, 26); words.scrollTop = 0;
+  const wait = is => { sends = is; words.readOnly = is; for (const one of [send, shut, ...more]) one.disabled = is; };
+  send.onclick = async event => {
+    if (!event.isTrusted || !words.value.trim()) return;
+    wait(true); said.textContent = 'One moment.';
+    let text;
+    try {
+      ({text} = await tab.store({words: ['feedback'], typed: 'short', held: words.value}));
+      words.remove(); send.remove(); for (const one of more) one.remove();
+    } catch (error) { text = `That did not work: ${error.message}`; }
+    wait(false); said.textContent = text; if (!box.isConnected) note(text);
+  };
+  words.oninput = () => { sure = false; };
+  box.addEventListener('cancel', event => { if (!leaves()) event.preventDefault(); });
+  box.addEventListener('close', () => { box.remove(); covered('report', false); });
+  tools.append(...more, shut, send);
+  box.append(el('h1', 'Was auto mode wrong?'), el('p', 'This goes to the owner of the store, and only they can read it. The server sees your invite, the time and the size. Change the text, or cut what you do not want to send.'), words, tools, said);
+  covered('report', true); document.body.append(box); box.showModal();
+  words.focus(); words.setSelectionRange(begins.length, begins.length); words.scrollTop = 0;
+  // A press that was on its way when it came up sends nothing.
+  setTimeout(() => { if (!sends) send.disabled = false; }, 1000);
 }
 /** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
 async function keep_here() {
@@ -1818,4 +1841,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {whole: tab, edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {whole: tab, report_judge, edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};

@@ -554,7 +554,8 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
     refused("takes a number", mac, { "good", "work" })
     it.feedback[2] = it.feedback[2]!:sub(1, -2) .. string.char(it.feedback[2]!:byte(-1)! ~ 1)
     refused("not sealed for this desktop", mac, { "2" })
-    -- What the page sends for the owner comes to them too.
+    -- What the page sends for the owner comes to them too, also where the server has no key of theirs yet.
+    it.hears = nil
     assert(assert(run(mac, {}, "short", "my own")).text:find("^Sent") ~= nil)
     assert(assert(run(mac, { "3" })).text:find("> my own\n$") ~= nil)
   end)
