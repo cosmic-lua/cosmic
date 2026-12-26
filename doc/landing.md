@@ -7,10 +7,10 @@ what happens to a pull request once it is open, and how the pins move.
 
 main moves only to a commit whose `ci` check passed, and only a train's
 push reports one before the commit lands. a train is a branch `train/N`
-on main's tip that holds several reviewed changes, one merge commit each. its
+on main's tip that holds several reviewed changes, one commit each. its
 push runs the train's tests once for all of them ([`.github/workflows/ci.yml`]);
-when they pass, main moves to that very commit. GitHub then marks each pull request in
-it as merged, so one that is closed did not land. train.yml builds and lands the trains, from the pull requests
+when they pass, main moves to that very commit, and each pull request in
+it is closed. train.yml builds and lands the trains, from the pull requests
 that are ready and whose checks passed ([`ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
@@ -25,15 +25,11 @@ so runs only the tests the change reaches. each shows its own failures, whatever
 not `ci`, since these jobs are not enough to move main. a train takes a pull
 request that is ready once `gate` is green, so one that was reviewed before its push is
 opened ready; one still to be reviewed is opened with `--draft`. the trains comment on it only
-where one failed or could not take it, and the
+where one failed or could not take it, or main was merged into it, and the
 comment says why. where it puts the head off, push a fix, and it boards
-again. joining a train and landing leave no comment: the train's merge commit names the
-pull request. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects, the change at fault in it is looked for or it stands on another train that still runs, and the others board the next. do not merge it by the button, and do not turn auto-merge
-on. a next PR may start from this one's branch: once this one has landed, it shows its own changes alone.
-
-main's own line is its first parents, one merge a pull request: read it with `git log --first-parent`, and
-search it with `git bisect start --first-parent`. to take a pull request back, `git revert -m 1` its merge. git
-then holds its commits for merged, so to land it again, revert that revert first.
+again. joining a train and landing leave no comment: the train's commit names the
+pull request, and the action closes it once main holds it. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects, the change at fault in it is looked for or it stands on another train that still runs, and the others board the next. do not merge it by the button, and do not turn auto-merge
+on. start a next PR that depends on this one only once it has landed.
 
 a change under .github/workflows/ is put off with a comment, since the App that
 pushes a train may not push one. land it by hand, from a clone, as someone who may
@@ -53,13 +49,16 @@ stands on, if any, landed: the others wait for it some five minutes more, and on
 lands first means that yours is to be built again. while its tests run no new train
 starts, but one that already runs beside it lands if it passes. where it fails, the train action runs its failed jobs
 again once, as soon as the train it stands on, if any, landed, unless one test failed in two jobs, the tree does not build or a pull request in it was pushed to since;
-cancel that run to let others go before it ends.
+cancel that run to let others go before it ends. the next train
+closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
 
 a push to a pull request does not stop the train it is on: the tested commit
-lands, and the pull request stays open for the rest. to stop a train that would land a fault, make the
+lands, and the pull request stays open for the rest. the action merges
+main into its branch then, and says so in a comment: fetch the branch before
+the next push. to stop a train that would land a fault, make the
 pull request a draft.
 
 a train runs every Linux leg's native suite, linux-x86_64's

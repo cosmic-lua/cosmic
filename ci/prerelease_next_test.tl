@@ -48,8 +48,6 @@ local record World
   answers?: {string:string}
   --- How main's tip compares with a run's commit, "ahead" where nil.
   main?: string
-  --- Whether main never stood at a run's commit, as at one of a pull request's own.
-  passed_by?: boolean
   --- How run 7's commit compares with `older`'s, "ahead" where nil. No
   --- other two commits are compared.
   head?: string
@@ -73,11 +71,6 @@ local function fake(world: World): GithubApiFake.Fake
         end
       end
       return GithubApiFake.reply('{"workflow_runs":[' .. table.concat(items, ",") .. "]}")
-    end
-    local pushed = path:match("^/actions/workflows/ci%.yml/runs%?branch=main&event=push&head_sha=(%x+)&per_page=1$")
-    if pushed ~= nil then
-      return GithubApiFake.reply('{"workflow_runs":[' ..
-          (if world.passed_by == true then "" else run_json({ id = 1, event = "push", created = "24T01:00", sha = pushed }) end) .. "]}")
     end
     if path == "/branches/main" then
       return GithubApiFake.reply('{"name":"main","commit":{"sha":"' .. tip .. '"}}')
@@ -310,13 +303,12 @@ end
 
 --- A run whose commit main's history does not hold (one dispatched on a
 --- tag or a branch named main), of another repository or another workflow
---- or that main holds and never stood at, fails the job, and writes nothing.
+--- fails the job, and writes nothing.
 local function test_a_run_off_main_is_refused(tmp: string)
   local runs: {RunOf} = { { id = 7, created = "24T11:00" } }
   for _, status in ipairs({ "diverged", "behind" }) do
     has(refused(tmp, { runs = runs, main = status }), "not in main's history")
   end
-  has(refused(tmp, { runs = runs, passed_by = true }), "no push moved main to this commit")
   has(refused(tmp, { runs = { { id = 7, created = "24T11:00", repo = "fork/repo" } } }), "is in fork/repo")
   has(refused(tmp, { runs = { { id = 7, created = "24T11:00", path = ".github/workflows/other.yml" } } }), "not of ci.yml")
   has(refused(tmp, { runs = { { id = 7, created = "24T11:00", sha = "main" } } }), "not a commit")

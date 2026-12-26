@@ -10,10 +10,9 @@ layout).
 
 each PR stands alone and passes CI. changes that would conflict go in
 one PR, or in PRs landed one after another, each started from main once
-the one before has merged, or from the branch of the one before. a branch
-lands with its own commits, so a child never conflicts with its parent's; it
-holds the parent's changes too, so make it ready only once the parent has landed:
-else a train lands the parent with it, a draft or not.
+the one before has merged. do not stack branches: each change lands as
+one squashed commit, which conflicts with a child that carries the
+parent's own commits.
 
 ## start a branch
 
@@ -142,15 +141,16 @@ a train lands a ready pull request once its `gate` check is green. do not
 merge it by the button, do not turn auto-merge on, and never push to main.
 make it a draft to hold it. a comment on it says why a train could not take
 it or put it off: find the cause, fix it in the worktree, run the checks
-again and push. never skip or disable a test to get green.
+again and push. never skip or disable a test to get green. where main was
+merged into the branch, fetch it before the next push.
 
 [`doc/landing.md`] says what each job and train runs, how to test on macOS or
 another platform before landing, and how a change under
 `.github/workflows/`, which no train takes, lands by hand
 (`bin/cosmic ci/driver.tl train-by-hand NUMBER...`).
 
-once it has merged, `git worktree remove <path>`, `git branch -d <branch>`,
-and delete the worktree's build
+once it has merged, `git worktree remove <path>`, `git branch -D <branch>`
+(a squash merge leaves it looking unmerged), and delete the worktree's build
 directory ([`internal/build/paths.tl`] names it).
 
 ## moving the driver pin
