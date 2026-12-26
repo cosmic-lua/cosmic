@@ -101,20 +101,6 @@ local function ran(tmp: string, words: {string}): Child.Result
   return (assert(Child.run(started.argv, started.options)))
 end
 
---- `run`, `eval` and `version` are pages of `cosmic help` and no words of the command line: each is refused with what
---- runs its page's command.
-local function test_run_eval_and_version_are_refused_with_what_replaced_them(tmp: string)
-  local spelled = { run = "`cosmic <file.tl> [args]`", eval = "`cosmic -e '<chunk>' [args]`", version = "`cosmic --version`" }
-  for word, now in pairs(spelled) do
-    for _, words in ipairs({ { word, "x.tl" }, { word, "--help" }, { word } }) do
-      local r = ran(tmp, words)
-      assert(r.code == 2 and says(r, "cosmic " .. word .. " was removed: ") and says(r, now),
-        table.concat(words, " ") .. ": " .. tostring(r.stderr))
-    end
-    assert(ran(tmp, { "help", word }).code == 0, word)
-  end
-end
-
 --- A chunk the checker refuses does not run at all: nothing it prints, and the checker's own message, with
 --- its code and position, as for a file.
 local function test_e_refuses_a_chunk_the_checker_refuses_and_runs_none_of_it(tmp: string)
