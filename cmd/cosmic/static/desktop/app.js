@@ -1058,19 +1058,36 @@ async function edit(path, draft, typing = false) {
   const {node, text, draw, reveal, finds} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
+  // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it.
+  let wrote = null, typed = false;
+  const keeps = async value => {
+    const by = wrote, theirs = typed; wrote = null; typed = false;
+    if (by && await kernel.drawn(path, encoder.encode(value))) by.changed([path]);
+    if (!by || theirs) await tab.write(path, encoder.encode(value));
+  };
   // A press on Save where nothing changed does not make an agent's text the person's.
-  const saved = save.onclick = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
+  const saved = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await keeps(value); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
+  save.onclick = saved;
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
   run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
   text.addEventListener('keydown', event => {
     if (!event.metaKey && !event.ctrlKey) return;
     if (event.key === 's') { event.preventDefault(); saved(); } else if (event.key === 'Enter' && run.isConnected) { event.preventDefault(); run.click(); }
   });
-  text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
+  text.oninput = () => { typed = true; save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
   if (draft !== undefined) w.unsaved = true;
   // What another window or a program writes shows here, unless it would drop a change.
   w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
-  w.says = async () => ({text: text.value}); w.finds = finds;
+  w.says = async () => ({text: text.value}); w.finds = finds; w.saves = saved;
+  // As if it were typed, where the field can take the focus, so that Undo brings back what was there.
+  w.writes = (value, more, by) => {
+    const was = more && typed;
+    const had = document.activeElement, from = more ? text.value.length : 0;
+    text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
+    if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input')); }
+    wrote = by ?? (more ? wrote : null); typed = !by || was;
+    if (had !== text) { text.blur(); had?.focus({preventScroll: true}); }
+  };
   tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
   // The caret waits where a line of a table lacks its first word, or at the start.
   const lacks = /\.csv$/.test(path) ? text.value.indexOf('\n,') + 1 : 0;
@@ -1258,7 +1275,7 @@ function talked(w, {number, held, titled}) {
     start(words, out) {
       const agent = tab.agent(null, seen);
       // What happened while no program of it ran is news to the next.
-      agent.seen = seen.heard ??= agent.seen;
+      agent.seen = seen.heard ??= agent.seen; agent.heard = seen.read ??= agent.heard;
       const program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', ...(number === 1 ? {} : {XDG_DATA_HOME: w.sessions})}});
       agent.begin(program);
       return {agent, program};

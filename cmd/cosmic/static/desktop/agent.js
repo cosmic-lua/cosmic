@@ -9,7 +9,8 @@ import {bare} from './terminal.js';
 
 /** How long after a press what it does may cost money. */
 export const PRESS_MS = 5000;
-const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000, HTML_MOST = 4 << 20;
+const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000;
+export const HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
 export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
@@ -136,7 +137,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null, pressed: 0});
+    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), heard: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null, pressed: 0});
   }
   /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or page do so, or
    *  says yes now to `text`. A no is for this agent alone, until the person writes again. */
@@ -212,7 +213,7 @@ export class Agent {
   /** `by_hand`: the person clicked for it. */
   async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args, by_hand);
   }
@@ -227,6 +228,20 @@ export class Agent {
     // A program of the desktop's own, as the search, reads for the person.
     if (!this.own) this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
+  }
+  /** Puts `text` in an editor, after the text there with `more`, which the person can undo, or draws it in a drawing. */
+  async write({window, text, more = false}) {
+    const w = this.window(window);
+    if (!w.writes) return this.draw({window, title: w.name ?? w.heading(), html: text});
+    w.writes(text, more, this.typed || this.from ? null : this);
+    if (!more) this.desk.did(this, `wrote in “${w.heading()}”`, w);
+  }
+  /** Keeps the text of an editor in its file. */
+  async save({window}) {
+    const w = this.window(window);
+    if (!w.saves) throw new Error('only an editor is saved');
+    if (!await w.saves()) throw new Error(w.heading());
+    this.desk.did(this, `saved “${w.heading()}”`, w);
   }
   /** The source of an app. */
   app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }
