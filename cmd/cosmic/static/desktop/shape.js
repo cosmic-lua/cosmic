@@ -11,7 +11,7 @@ export const DEVICE = /^\/dev\/windows\/(\w+)\/settings$/;
 export const home_of = id => `.local/share/windows/${id}/`;
 const shut_file = id => home_of(id) + 'closed.json';
 const DRAFT_MOST = 1 << 20;
-/** Whether the text of `w` that is not saved is not kept with the window either: it is of no file, or has more letters than this. */
+/** Whether the text of `w` that is not saved is not kept with the window either: it is of no file, or has more letters than `DRAFT_MOST`. */
 export const too_long = w => w.unkept?.()?.length > (w.path === undefined ? 0 : DRAFT_MOST);
 const row_of = ({text, past, entered, draft, body, ...row}) => row;
 /** What the file of the closed window `id` says. Any program may have written it, so it opens no site and no app, and takes no other window's id. */
@@ -168,7 +168,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
       try {
         placing = true; let done; try { done = opens.edit(path, one.draft); } finally { placing = false; }
         const w = windows.get(one.key); if (w) placed_as(w, one);
-        // One that the person opened again meanwhile stays where it is.
+        // One that the person opened again meanwhile stays in front.
         if (w && w !== top) behind(w);
         await done;
       } catch (error) { note(`${path}: ${error.message}`); }
