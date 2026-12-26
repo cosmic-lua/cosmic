@@ -42,7 +42,7 @@ end
 
 --- The name of the descriptor of a type in its module, and in the modules that import it.
 local function descriptor(t: Types.Type): string
-  return "$" .. (t.name or ""):gsub("%.", "_")
+  return "$" .. t.teal:gsub("%.", "_")
 end
 
 --- A file as it is written: what it takes from the others, by their file.
@@ -50,6 +50,8 @@ local record Out
   module: Types.Module
   lines: mut {string}
   imports: mut {string: mut {string: boolean}}
+  --- The number by which a function that cosmic gave is called, by the number of its type.
+  invoked: {integer: integer}
 end
 
 --- The JavaScript that says what `t` is, to `core.js`.
@@ -83,6 +85,20 @@ local function describes(out: Out, files: {string: string}, t: Types.Type): stri
     end
     return ("T.enum([%s])"):format(table.concat(values, ", "))
   end
+  local calls = t.calls
+  if calls ~= nil then
+    local takes: mut {string} = {}
+    local gives: mut {string} = {}
+    for _, param in ipairs(calls.params) do
+      add(takes, describes(out, files, param.type))
+    end
+    for _, result in ipairs(calls.results) do
+      add(gives, describes(out, files, result))
+    end
+    local at = out.invoked[t.id]
+    return ("T.function([%s], [%s]%s)"):format(table.concat(takes, ", "), table.concat(gives, ", "),
+      if at == nil then "" else (", %d, %s"):format(at, tostring(Types.walks(calls))) end)
+  end
   local members: mut {string} = {}
   for _, member in ipairs(t.members or {}) do
     add(members, describes(out, files, member))
@@ -106,39 +122,80 @@ local function comment(lines: mut {string}, text: string, pad: string)
   add(lines, pad .. " */")
 end
 
---- `name: T, more?: U`, where a parameter that may be left out has only such ones after it.
-local function parameters(one: Types.Function): string
+--- The functions that call each other here.
+local record Shown
+end
+
+--- `name: T, more?: U`, where a parameter that may be left out has only such ones after it. `into` cosmic is where they go.
+function Shown.parameters(one: Types.Function, into: boolean): string
   local out: mut {string} = {}
   for i, param in ipairs(one.params) do
+    local t, of = param.type, param.type.of
     local free = true
     for at, other in ipairs(one.params) do
-      if at >= i and other.type.kind ~= "optional" then free = false end
+      if at >= i and other.type.kind ~= "optional" and other.rest ~= true then free = false end
     end
-    local of = param.type.of
-    local t = if param.type.kind == "optional" and of ~= nil then of else param.type end
-    local spelled = if t.kind == "text" or t.kind == "bytes" then "Data" elseif t.kind == "integer" or t.kind == "wide" then "number | bigint" else t.ts end
-    add(out, called(param.name) .. (if free then "?: " else ": " end) .. spelled .. (if param.type.kind == "optional" and not free then " | null" else "" end))
+    if param.rest == true then
+      add(out, ("...%s: %s"):format(called(param.name), t.ts))
+    elseif into and free and t.kind == "optional" and of ~= nil then
+      add(out, ("%s?: %s"):format(called(param.name), Shown.type_of(of, into)))
+    else
+      add(out, ("%s: %s"):format(called(param.name), Shown.type_of(t, into)))
+    end
   end
   return table.concat(out, ", ")
 end
 
-local function given(one: Types.Function): string
+--- What a function gives: nothing, a value, or an array of several.
+function Shown.results(all: {Types.Type}, into: boolean): string
+  local first = all[1]
+  if first == nil then return "void" end
+  if #all == 1 then return Shown.type_of(first, into) end
+  local out: mut {string} = {}
+  for _, one in ipairs(all) do
+    add(out, Shown.type_of(one, into))
+  end
+  return "[" .. table.concat(out, ", ") .. "]"
+end
+
+--- How TypeScript spells a `t` that cosmic gives, or that goes `into` cosmic, which takes more than it gives.
+function Shown.type_of(t: Types.Type, into: boolean): string
+  local of, calls = t.of, t.calls
+  if calls ~= nil then
+    local first = calls.results[1]
+    local step = if first ~= nil then first.of else nil end
+    if not into and Types.walks(calls) and step ~= nil then
+      local each: mut {Types.Type} = { step }
+      for i, result in ipairs(calls.results) do
+        if i > 1 then each[#each + 1] = result end
+      end
+      return "IterableIterator<" .. Shown.results(each, false) .. ">"
+    end
+    -- What a function of the page takes comes from cosmic, and what it gives goes there.
+    return ("(%s) => %s"):format(Shown.parameters(calls, not into), Shown.results(calls.results, into))
+  end
+  if t.kind == "optional" and of ~= nil then
+    local shown = Shown.type_of(of, into)
+    return (if of.kind == "function" then "(" .. shown .. ")" else shown end) .. " | null"
+  end
+  if not into then return t.ts end
+  if t.kind == "text" or t.kind == "bytes" then return "Data" end
+  if t.kind == "integer" or t.kind == "wide" then return "number | bigint" end
+  if t.kind ~= "union" or t.name ~= nil then return t.ts end
+  local forms: mut {string} = {}
+  for _, member in ipairs(t.members or {}) do
+    add(forms, Shown.type_of(member, true))
+  end
+  return table.concat(forms, " | ")
+end
+
+--- The parameters as JavaScript declares them, or as it hands them on.
+local function given(one: Types.Function, declared: boolean): string
   local out: mut {string} = {}
   for _, param in ipairs(one.params) do
-    add(out, called(param.name))
+    add(out, (if declared and param.rest == true then "..." else "" end) .. called(param.name))
   end
   return table.concat(out, ", ")
-end
-
-local function returned(one: Types.Function): string
-  local first = one.results[1]
-  if first == nil then return "void" end
-  if #one.results == 1 then return first.ts end
-  local all: mut {string} = {}
-  for _, result in ipairs(one.results) do
-    add(all, result.ts)
-  end
-  return "[" .. table.concat(all, ", ") .. "]"
 end
 
 --- The files of each module of `library`, by the module's file.
@@ -153,20 +210,26 @@ function Page.write(library: Types.Library): {string: Page.Files}
     local gives: mut {string} = {}
     if of ~= nil then takes[#takes + 1] = "T.self" end
     for _, param in ipairs(one.params) do
-      add(takes, describes(out, files, param.type))
+      local each = param.type.of
+      add(takes, if param.rest == true and each ~= nil then ("T.rest(%s)"):format(describes(out, files, each)) else describes(out, files, param.type) end)
     end
     for _, result in ipairs(one.results) do
       add(gives, describes(out, files, result))
     end
-    local args = given(one)
+    local args = given(one, false)
     local name = if of ~= nil then of.teal .. ":" .. one.name else out.module.name .. "." .. one.name end
     return ("return call(%d, %s, [%s], [%s], [%s]);"):format(at - 1, quoted(name), table.concat(takes, ", "), table.concat(gives, ", "),
       if of == nil then args elseif args == "" then "this" else "this, " .. args end)
   end
   local made: mut {string: Page.Files} = {}
   local asks = Glue.asks(library)
+  local invoked: mut {integer: integer} = {}
+  for at, ask in ipairs(asks) do
+    local of = ask.of
+    if ask.does == "invokes" and of ~= nil then invoked[of.id] = at - 1 end
+  end
   for _, module in ipairs(library.modules) do
-    local out: Out = { module = module, lines = {}, imports = {} }
+    local out: Out = { module = module, lines = {}, imports = {}, invoked = invoked }
     local js = out.lines
     local ts: mut {string} = {}
     comment(js, module.doc, "")
@@ -175,9 +238,9 @@ function Page.write(library: Types.Library): {string: Page.Files}
     for at, ask in ipairs(asks) do
       local one = ask.calls
       if ask.module == module and ask.of == nil and one ~= nil then
-        add(js, if one.value then ("  get %s() { %s },"):format(one.name, calls(out, one, at)) else ("  %s(%s) { %s },"):format(one.name, given(one), calls(out, one, at)) end)
+        add(js, if one.value then ("  get %s() { %s },"):format(one.name, calls(out, one, at)) else ("  %s(%s) { %s },"):format(one.name, given(one, true), calls(out, one, at)) end)
         comment(values, one.doc, "  ")
-        add(values, if one.value then ("  readonly %s: %s;"):format(one.name, returned(one)) else ("  %s(%s): %s;"):format(one.name, parameters(one), returned(one)) end)
+        add(values, if one.value then ("  readonly %s: %s;"):format(one.name, Shown.results(one.results, false)) else ("  %s(%s): %s;"):format(one.name, Shown.parameters(one, true), Shown.results(one.results, false)) end)
       end
     end
     add(js, "};")
@@ -189,20 +252,34 @@ function Page.write(library: Types.Library): {string: Page.Files}
       add(ts, ("export namespace %s {"):format(space))
       comment(ts, t.doc or "", "  ")
       if t.kind == "held" then
+        local ends = "close"
+        for _, one in ipairs(t.methods or {}) do
+          if one.name == "abort" then ends = "abort" end
+        end
+        local is: mut {string} = {}
+        for _, kind in ipairs(Types.kinds(t)) do
+          add(is, quoted(kind.teal))
+        end
+        local extends: mut {string} = {}
+        for _, super in ipairs(t.supers or {}) do
+          add(extends, super.ts)
+        end
         add(js, ("class %s extends Held {"):format(descriptor(t):sub(2)))
-        add(ts, ("  interface %s extends Disposable {"):format(short))
+        add(js, ("  static is = [%s];"):format(table.concat(is, ", ")))
+        add(ts, ("  interface %s extends %s {"):format(short, if #extends == 0 then "Disposable" else table.concat(extends, ", ") end))
         for at, ask in ipairs(asks) do
           local one = ask.calls
           if ask.of == t then
             if one ~= nil then
-              -- One that gives something, as that of a writer of Protobuf ends a part of it, does not let the object go.
-              if one.name == "close" and #one.params == 0 and #one.results == 0 then
-                add(js, "  static closes = true;")
+              -- One that gives something, as `close` of a writer of Protobuf ends a part of it, does not let the object go. One that can be
+              -- given up (`abort`) is so, as its `close` keeps what was written: after a `close` that does nothing.
+              if one.name == ends and #one.params == 0 and #one.results == 0 then
+                add(js, ("  static ends = %s;"):format(quoted(ends)))
               end
               add(js, if one.value then ("  get %s() { %s }"):format(one.name, calls(out, one, at, t))
-                else ("  %s(%s) { %s }"):format(one.name, given(one), calls(out, one, at, t)) end)
+                else ("  %s(%s) { %s }"):format(one.name, given(one, true), calls(out, one, at, t)) end)
               comment(ts, one.doc, "    ")
-              add(ts, if one.value then ("    readonly %s: %s;"):format(one.name, returned(one)) else ("    %s(%s): %s;"):format(one.name, parameters(one), returned(one)) end)
+              add(ts, if one.value then ("    readonly %s: %s;"):format(one.name, Shown.results(one.results, false)) else ("    %s(%s): %s;"):format(one.name, Shown.parameters(one, true), Shown.results(one.results, false)) end)
             elseif ask.does == "spells" then
               add(js, ("  toString() { return call(%d, %s, [T.self], [T.string], [this]); }"):format(at - 1, quoted(t.teal)))
               add(ts, "    toString(): string;")
@@ -222,7 +299,7 @@ function Page.write(library: Types.Library): {string: Page.Files}
           local maybe = field.type.kind == "optional" and of ~= nil
           add(fields, ("%s: %s"):format(field.name, describes(out, files, field.type)))
           comment(ts, field.doc, "    ")
-          add(ts, ("    %s%s: %s;"):format(field.name, if maybe then "?" else "" end, if maybe and of ~= nil then of.ts else field.type.ts end))
+          add(ts, ("    %s%s: %s;"):format(field.name, if maybe then "?" else "" end, Shown.type_of(if maybe and of ~= nil then of else field.type end, false)))
         end
         add(ts, "  }")
         add(js, ("export const %s = T.record(%s, {%s});"):format(descriptor(t), quoted(t.teal), table.concat(fields, ", ")))

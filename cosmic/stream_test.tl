@@ -258,6 +258,17 @@ local function test_create_leaves_no_temp_file_when_write_fails(tmp: string)
   assert(#left == 0, table.concat(left, ","))
 end
 
+local function test_collect_drops_what_it_holds_at_an_abort_but_not_after_a_close()
+  local dropped, kept = Stream.collect(), Stream.collect()
+  assert(dropped:write("a"))
+  assert(dropped:abort())
+  assert(dropped:result() == "")
+  assert(kept:write("a"))
+  assert(kept:close())
+  assert(kept:abort())
+  assert(kept:result() == "a")
+end
+
 local function test_collect_gathers_every_write()
   local c = Stream.collect()
   assert(c:write("a"))
