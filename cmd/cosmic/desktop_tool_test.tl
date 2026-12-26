@@ -65,6 +65,12 @@ local function test_the_page_is_in_the_program()
   for _, path in ipairs({ "/state.sealed", "/cosmic/99999.wasm", "/fonts/none.woff2", "/../cosmic.db", "/yours", "/elsewhere" }) do
     assert(get(path).status == 404, path)
   end
+  -- What cosmic says of itself, to read without the desktop.
+  local module, code, lost = get("/docs/cosmic.csv"), get("/errors/nil_not_allowed.md"), get("/docs/Csv.decode")
+  assert(module.status == 200 and module.body:find('<h2 id="Csv.decode">', 1, true) ~= nil)
+  assert(code.status == 200 and code.headers["content-type"]!:find("text/markdown", 1, true) ~= nil)
+  assert(lost.status == 404 and lost.body == get("/docs").body, "a name with no page has the list, whose script looks for it")
+  assert(get("/pages.js").status == 200 and get("/names.json").body:find('"Csv.decode"', 1, true) ~= nil)
   local size = get("/cosmic/index.json").body:match('"size":(%d+)')
   assert(size ~= nil and math.tointeger(tonumber(size))! > 1000000)
   local part = get("/cosmic/0.wasm").body

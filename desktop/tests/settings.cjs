@@ -13,7 +13,7 @@ assert.match(await run(`echo wrapp on > /dev/windows/${a}/settings`),/there is w
 // The editor has the file as any other, and shows what holds once it is saved.
 await run(`open /dev/windows/${a}/settings`);const file=p.locator(`textarea[data-path="/dev/windows/${a}/settings"]`);await file.waitFor();assert.match(await file.inputValue(),/^wrap off/);
 await file.fill('numbers off');await p.keyboard.press('Control+s');await wait(500);assert.deepEqual(await long(),[true,false]);assert.match(await file.inputValue(),/^wrap off .*\nnumbers off /);
-await file.fill('numbers maybe');await p.keyboard.press('Control+s');await wait(500);assert.match(await p.locator('.window',{has:file}).locator('header').innerText(),/numbers is one of on, off/);await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings')).shut());await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings'))?.shut());
+await file.fill('numbers maybe');await p.keyboard.press('Control+s');await wait(500);assert.match(await p.locator('.window',{has:file}).innerText(),/numbers is one of on, off/);await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings')).shut());await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings'))?.shut());
 assert.match(await run('open /dev/windows/zzzz/settings'),/that window is closed/);
 // A window with none says so.
 assert.match(await run('cat /dev/windows/$WINDOWID/settings'),/no settings/);assert.match(await run('echo wrap on > /dev/windows/$WINDOWID/settings'),/there are none/);

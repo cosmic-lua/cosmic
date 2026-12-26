@@ -2,7 +2,7 @@
 //
 //   MODEL=sonnet CLAUDE=/path/to/claude OUT=/tmp/claude-desktop node desktop/tests/claude.cjs [TASK…]
 //
-// `node desktop/serve.mjs` serves the page first; given a checkout of gh-pages, it serves the page that is published.
+// `node desktop/serve.mjs` serves the page first; given a folder that publish.sh laid out, it serves that.
 // This opens a new desktop in a browser profile of its own, below OUT. What the agent asks its model goes to `claude -p`, with no
 // tools and no settings, which answers with the program to run or the text to say. OUT holds pictures and all that was said.
 const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),{spawn}=require('child_process');

@@ -91,7 +91,7 @@ local record Serve
                  host?: string): integer
 end
 
-Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
+Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false, clear = false }
 -- The media a session holds at most, in base64, and room for the prompt's words, the JSON around them and an image
 -- that is made smaller.
 Serve.MAX_COMMAND = Attachment.SESSION_MAX + 8 * 1024 * 1024
@@ -523,7 +523,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local kind, text = command["type"], command["text"]
       if not kind is string or Serve.COMMANDS[kind] == nil then
-        return Web.text("type is prompt, steer, follow_up, abort or resume\n", { status = 400 })
+        return Web.text("type is prompt, steer, follow_up, abort, resume or clear\n", { status = 400 })
       end
       if Serve.COMMANDS[kind] == true and (not text is string or text:match("^%s*$") ~= nil) then
         return Web.text(kind .. " takes text\n", { status = 400 })

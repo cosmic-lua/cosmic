@@ -2056,9 +2056,9 @@ cosmic.db, carried.db, build.db, stores/, bin/, core/ and the rebuild
 lock. nothing falls back to a checkout's `o/`, which the build never
 reads.
 
-every verb of `cosmic` is one entry of one table, [`cmd/cosmic/verb_list.tl`]:
-how to load its help (cmd/cosmic/help/<verb>.tl) and its spec
-([`cmd/cosmic/verb_spec.tl`]), with its place in `cosmic help`. a verb's
+[`cmd/cosmic/verb_help.tl`] says how to load the help of each verb of `cosmic`
+(cmd/cosmic/help/<verb>.tl) and its place in `cosmic help`, and
+[`cmd/cosmic/verb_list.tl`] how to load its spec ([`cmd/cosmic/verb_spec.tl`]). a verb's
 code is cmd/cosmic/<verb>.tl: its command line, parsed once, and its run.
 a library the verb calls, such as internal/build/embed.tl, stays in internal/build/ and
 takes typed options, never argv.
@@ -2235,6 +2235,7 @@ with the status `proposed`.
 [`internal/build/test_worker.tl`]: ../internal/build/test_worker.tl
 [`internal/build/tree_checks/readers.tl`]: ../internal/build/tree_checks/readers.tl
 [`internal/build/vendor.tl`]: ../internal/build/vendor.tl
+[`cmd/cosmic/verb_help.tl`]: ../cmd/cosmic/verb_help.tl
 [`cmd/cosmic/verb_list.tl`]: ../cmd/cosmic/verb_list.tl
 [`cmd/cosmic/verb_spec.tl`]: ../cmd/cosmic/verb_spec.tl
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
