@@ -28,9 +28,10 @@ await run('cat .place > /dev/windows/$WINDOWID/ctl');assert.deepEqual(await box(
 await run('echo label build > /dev/windows/$WINDOWID/ctl');{const {title,label}=await row(main);assert.deepEqual([title,label],['Terminal','build']);}assert.equal(await run(`grep -l '"label":"build"' /dev/windows/*/ctl`),`/dev/windows/${main}/ctl`);
 assert.equal(await p.locator('.window.first h2').textContent(),'Terminal (build)');
 await run('echo label > /dev/windows/$WINDOWID/ctl');assert.equal((await row(main)).label,undefined);assert.equal(await p.locator('.window.first h2').textContent(),'Terminal');
-// `run` asks for the terminal in front, which puts it there, so this line is waited for by its words.
+// `run` asks for the terminal in front, which puts it there, so this line is waited for by its words. Where the terminal begins
+// another part, its text has a line's end more.
 await p.locator('.live input').first().focus();await t.type(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl; echo fronted`);await p.waitForFunction(()=>/^fronted$/m.test(document.querySelector('.term').innerText));
-assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\nfronted$`,'m'));await t.idle();
+assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\n+fronted$`,'m'));await t.idle();
 for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/"x" is no size/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${main}/body`,/a terminal is only read here/],[`echo save > /dev/windows/${main}/ctl`,/only an editor is saved/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
