@@ -486,8 +486,10 @@ These flags change it:
   be loopback or private (`--connect 127.0.0.1:8123`).
 - `--auto`: auto mode. A small model, the judge, says whether the tools
   may connect to a host that no flag names. It reads what you wrote and
-  the code that asks, and nothing that a tool said. What you pipe into
-  `ask` counts as your words. Its yes holds for that host while the
+  the code that asks, and nothing that a tool said; for a path it also
+  reads where the agent works. What you pipe into `ask` counts as your
+  words. It leaves a mail address or an account that you did not write
+  to you. Its yes holds for that host while the
   calls of that reply run, and its no gives the model a reason. After 3
   refusals in a row, or 20 in all, it is not asked again until you write. Where it is not
   sure, `chat` asks you, and the other commands refuse. It is a model,
