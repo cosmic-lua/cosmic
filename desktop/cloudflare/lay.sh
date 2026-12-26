@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lays out in out/ here, for Cloudflare, the site that the folder $1 has, as publish.sh made it and gh-pages keeps it.
+# Lays out in out/ here, for Cloudflare, the site that the folder $1 has, as publish.sh made it.
 set -e
 site=$(cd "$1" && pwd); cd "$(dirname "$0")"
 version=$(sed -n 's/.*src="\/\([0-9a-f]\{10\}\)\/app.js".*/\1/p' "$site/index.html")
