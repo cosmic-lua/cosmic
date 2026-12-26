@@ -7,12 +7,11 @@ const BLOCK = 1 << 20, SEAL = 16, IV = 12, AT_ONCE = 8;
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 /** `room` is what a write leaves free of what the browser gives this page: the person's own files go first. */
 const ROOM = 1 << 30;
-let directory, key, published;
+let directory, key;
 /** What `built` says: of each file its path, size, mode, when it changed, its number, N, and of each block its nonce and its digest. */
 let kept = null;
 
-async function opened({pool, secret, published: path}) {
-  published = path;
+async function opened({pool, secret}) {
   directory = await (await navigator.storage.getDirectory()).getDirectoryHandle(pool);
   const all = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
   key = await crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: encoder.encode('tab: what builds left, 1')}, all, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
@@ -53,8 +52,7 @@ async function drop(but) {
   if (wrong) throw wrong;
 }
 
-/** What the last write left, each a path, a Blob or null for a directory, a mode, when it changed and its number; or nothing. What
- *  another version of the page published is not in it: this one has its own. */
+/** What the last write left, each a path, a Blob or null for a directory, a mode, when it changed and its number; or nothing. */
 async function read() {
   const said = await using('built', async handle => {
     const size = handle.getSize();
@@ -63,8 +61,8 @@ async function read() {
     return JSON.parse(decoder.decode(await unseal(all.subarray(0, IV), all.subarray(IV))));
   });
   if (!said) { await drop(); return []; }
-  const files = [], ours = said.files.filter(({path}) => path !== published || said.by === import.meta.url);
-  for (const {path, size, mode, at, ino, file, blocks} of ours) {
+  const files = [];
+  for (const {path, size, mode, at, ino, file, blocks} of said.files) {
     const parts = [];
     if (blocks) await using(`built.${file}`, handle => each(blocks.length, async i => {
       const bytes = take(handle, Math.min(BLOCK, size - i * BLOCK) + SEAL, i * (BLOCK + SEAL));
@@ -74,7 +72,7 @@ async function read() {
     files.push([path, blocks ? new Blob(parts) : null, mode, at, ino]);
   }
   // Only what opened whole stands for the next write.
-  kept = ours;
+  kept = said.files;
   return files;
 }
 
@@ -115,7 +113,7 @@ async function write(files) {
   await using('built', async handle => {
     const iv = fresh();
     handle.truncate(0);
-    put(handle, new Uint8Array(await new Blob([iv, await seal(iv, encoder.encode(JSON.stringify({by: import.meta.url, files: now})))]).arrayBuffer()), 0);
+    put(handle, new Uint8Array(await new Blob([iv, await seal(iv, encoder.encode(JSON.stringify({files: now})))]).arrayBuffer()), 0);
   });
   kept = now;
 }

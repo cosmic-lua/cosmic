@@ -2,10 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const [dir, site] = process.argv.slice(2), AT_ONCE = 8, LETTERS = [...'abcdefgh'];
-const got = async (name, may_lack = false) => {
+const [dir, site] = process.argv.slice(2), AT_ONCE = 8;
+const got = async name => {
   const answer = await fetch(new URL(name, site), {signal: AbortSignal.timeout(60_000)});
-  if (may_lack && answer.status === 404) return null;
   if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
   return Buffer.from(await answer.arrayBuffer());
 };
@@ -28,6 +27,5 @@ await Promise.all(Array.from({length: AT_ONCE}, async () => {
 }));
 // What files.json does not list.
 keep('files.json', JSON.stringify(sizes)); keep('launcher.bin', await got(version + '/launcher.bin'));
-for (const letter of LETTERS) { const bytes = await got(`${version}/builds.db.${letter}`, true); if (!bytes) break; keep(`builds.db.${letter}`, bytes); }
 fs.renameSync(made, to);
 console.log(version);

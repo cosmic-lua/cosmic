@@ -163,12 +163,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   what comes along. Files, windows and the keys of models and of GitHub do; the keys of the
   tailnet's node, the cookies of its sites and the leave to read a site do not. The page that such a file serves names it in
   `data-carries`, and asks for its key where the browser has no desktop at that address.
-- `out/builds.db`, where it is there, is laid out too, in parts (`builds.db.a` and on), which `builds` in `kernel.js` joins: what was compiled of cosmic's own tree, with which `cosmic test` in a clone
-  of cosmic takes about 30 s the first time, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
-  out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
 - A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
   its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. The person's is on the disk too, beside
-  the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. That is about 600 MB for a clone of cosmic. An agent's is in the page's
+  the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. An agent's is in the page's
   memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - A browser keeps several desktops side by side ([`desks.js`]), each in a directory of its own, with its files, keys and lock, and one tab at a time has
   it. `/#ID` opens one, `/#new` makes another, and `/#open`, or an id that the browser does not have, brings one from the store. The plain address opens

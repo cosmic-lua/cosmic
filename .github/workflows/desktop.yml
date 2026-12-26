@@ -109,7 +109,7 @@
         },
       ],
     },
-    # The program as it goes up, beside the tests, with the cache that `cosmic test` starts with in the page.
+    # The program as it goes up, beside the tests.
     site: {
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       "runs-on": "ubuntu-24.04",
@@ -140,11 +140,6 @@
           name: "make the page's program",
           # reads: desktop/programs.sh
           run: "sh desktop/programs.sh",
-        },
-        {
-          name: "make the cache of `cosmic test`",
-          # reads: core/wasm/test_cache.mjs
-          run: "mkdir \"$RUNNER_TEMP/parts\" && cp -R desktop/out/cosmic \"$RUNNER_TEMP/parts/\" && cp desktop/out/core.wasm \"$RUNNER_TEMP/parts/cosmic.core.wasm\" && git clone -q . \"$RUNNER_TEMP/tree\" && node --max-old-space-size=8000 core/wasm/test_cache.mjs \"$RUNNER_TEMP/parts/cosmic\" \"$RUNNER_TEMP/tree\" \"$RUNNER_TEMP/builds.db\" && mv \"$RUNNER_TEMP/builds.db\" desktop/out/",
         },
         {
           name: "name what is made",
