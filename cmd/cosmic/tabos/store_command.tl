@@ -68,25 +68,14 @@ The passkey locks the desktop on this device too, as `cosmic lock` does. If you 
 or here: not you, either.
 ]=]
 
---- `ms` milliseconds in words.
-local function long(ms: integer): string
-  local count, what = ms // 60000, "minute"
-  if count >= 2880 then
-    count, what = count // 1440, "day"
-  elseif count >= 120 then
-    count, what = count // 60, "hour"
-  end
-  return if count < 1 then "less than a minute" else tostring(count) .. " " .. what .. (if count == 1 then "" else "s" end) end
-end
-
 --- What came of an invite.
 local function came_of(one: Stored.Invite): string
   local since, size = one.since, one.size
   if since ~= nil and size ~= nil then
-    return (if size < 100000 then "under 0.1 MB" else ("%.1f MB"):format(size / 1e6) end) .. ", saved " .. long(since) .. " ago"
+    return (if size < 100000 then "under 0.1 MB" else ("%.1f MB"):format(size / 1e6) end) .. ", saved " .. Stored.long(since) .. " ago"
   end
   if one.used then return "used, and nothing is stored" end
-  return if one.left < 0 then "not used in time" else "not used yet, ends in " .. long(one.left) end
+  return if one.left < 0 then "not used in time" else "not used yet, ends in " .. Stored.long(one.left) end
 end
 
 --- `cosmic store invite` and `cosmic store invites`.
