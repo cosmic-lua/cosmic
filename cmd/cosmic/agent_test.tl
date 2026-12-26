@@ -547,11 +547,13 @@ local function test_key_keeps_a_key_and_says_which_are_set()
       "/.config/cosmic/agent-keys.json\nopenrouter: none\ngithub: none", listed.out)
   assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
   assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\nopenrouter: none\ngithub: none")
-  for _, bad in ipairs({ { "key", "anthropic" }, { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
+  for _, bad in ipairs({ { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
       { "key", "github" }, { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do
     local refused = cli(bad, {}, {}, { secret })
     assert(refused.code == Flags.REFUSED and not refused.err:find(secret, 1, true), refused.err)
   end
+  local other = cli({ "key", "anthropic" }, {}, {}, { secret })
+  assert(other.code == Flags.UNDONE and not other.err:find(secret, 1, true) and not other.err:find("usage:", 1, true), other.err)
   assert(cli({ "key", "openai" }, {}, {}).code == Flags.UNDONE, "the input ended")
 end
 

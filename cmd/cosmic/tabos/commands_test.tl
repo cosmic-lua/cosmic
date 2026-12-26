@@ -119,7 +119,7 @@ local function test_a_passkey_is_offered_before_the_first_secret()
   assert(said == complaint("agent", "stopped") and did:find(ASKED, 1, true) ~= nil and kept == "", did)
   -- One that does not come is told, and asked for again; who gives it up keeps nothing.
   said, did, kept = offered({ "y" }, { lock = "no PRF" })
-  assert(said == complaint("agent", "stopped") and did:find("|say cosmic: desktop: not locked: no PRF\n|ask hidden Lock this desktop with a passkey first? [Y/n] ", 1, true) ~= nil and kept == "", did)
+  assert(said == complaint("agent", "stopped") and did:find('|warn {"text":"cosmic: desktop: not locked: no PRF\\n"}|ask hidden Lock this desktop with a passkey first? [Y/n] ', 1, true) ~= nil and kept == "", did)
 end
 
 local function test_a_join_is_the_pages()
@@ -129,13 +129,15 @@ local function test_a_join_is_the_pages()
   assert(joined["name"] == "nas" and joined["exit"] == "" and joined["auth"] == nil)
   _, did = run({ ["tab.control"] = "https://x" }, { "tailscale", "up" }, nil, standing(""))
   assert(#did == 1 and did[1] == "join {}", "a machine that is there already keeps no new secret")
-  for _, words in ipairs({ { "tskey-1" }, { "--bogus" }, { "--hostname" }, { "-auth-key=tskey-1" }, { "--auth-key", "-tskey-1" }, { "--bogus=tskey-1" } }) do
+  for _, words in ipairs({ { "tskey-1" }, { "--bogus" }, { "--hostname" }, { "-auth-key=tskey-1" }, { "--auth-key", "-tskey-1" }, { "--bogus=tskey-1" },
+      { "--auth-key:tskey-1" }, { "-key=sk-or-v1-tskey-1" }, { "-token=tskey-1" }, { "--hostname=a", "--bogus" }, { "--hostname=Bad_Name" }, { "--hostname=a-" },
+      { "--login-server=ftp://x" } }) do
     local said = run({}, { "tailscale", "up", table.unpack(words) })
     assert(said:find("; usage: cosmic tailscale up [options]\n", 1, true) ~= nil and said:find("tskey") == nil, said)
   end
   assert(run({}, { "tailscale", "up" }, nil, standing("")) == "100.64.0.9  cosmic.tail1.ts.net\n")
   _, did = run({}, { "tailscale", "up", "--exit-node", "gopeer" }, nil, standing("gopeer"))
-  assert(did[#did] == "say cosmic: tailscale: sites go through the exit node gopeer, which sees each one\n", did[#did])
+  assert(did[#did] == 'warn {"text":"cosmic: tailscale: sites go through the exit node gopeer, which sees each one\\n"}', did[#did])
 end
 
 local function test_the_other_words()

@@ -68,7 +68,8 @@ export function commands({cosmic, tab, reach, leaves, answers, given}) {
       return text;
     } catch (error) {
       if (!one.last) throw error;
-      await one.last; return '';
+      await one.last.catch(({message}) => { throw Object.assign(new Error(message), {status: 5, said: `cosmic: ${words[0]}: ${message}\n`}); });
+      return '';
     } finally { all.delete(talk); ends(); }
   }
   return {hears, command};
