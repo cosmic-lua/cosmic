@@ -38,6 +38,10 @@ local Number = require("cosmic.number")
 local String = require("cosmic.string")
 
 local record Time
+  --- A moment, in nanoseconds since the Unix epoch: another name for `integer`, for the signatures here. The JavaScript modules of `js/` make a bigint
+  --- of it, as it is past the integers that a number of JavaScript holds.
+  type Instant = integer
+
   --- The fields [`from_civil`] reads of a moment on a calendar, which a
   --- caller writes without the rest ([`Wall`]). [`Civil`] has them all.
   interface CivilFields
@@ -183,7 +187,7 @@ local record Time
   --- A moment read from RFC 3339 text, and the zone it names.
   record Zoned
     --- The moment, in nanoseconds since the Unix epoch.
-    ns: integer
+    ns: Time.Instant
     --- The zone its RFC 9557 suffix names or, with none, its offset's:
     --- a zone always that offset, named "+05:30". UTC for `Z` and
     --- `-00:00`, which say the local offset is unknown.
@@ -1370,7 +1374,7 @@ end
 --- `ns` on the calendar of `zone`, UTC's by default, with the offset,
 --- abbreviation and daylight saving time it has there. Every integer is
 --- a moment in range. Raises for a `zone` no function here made.
-function Time.civil(ns: integer, zone?: Time.Zone): Time.Civil
+function Time.civil(ns: Time.Instant, zone?: Time.Zone): Time.Civil
   local s, n = ns // NS, ns % NS
   local kind = if zone ~= nil then kind_at(rules_for(zone), s) else UTC_KIND end
   local c = civil_at(s + kind.offset, n)
@@ -1437,7 +1441,7 @@ end
 --- `Time.instant(-2, 500000000)`. Raises for an `ns` outside 0 to 999999999.
 ---
 ---     print(Time.instant(1700000000, 500000000)!) -- 1700000000500000000
-function Time.instant(s: integer, ns: integer): (integer) | (nil, Failure)
+function Time.instant(s: integer, ns: integer): (Time.Instant) | (nil, Failure)
   if ns < 0 or ns >= NS then
     error("time: instant takes 0 to 999999999 nanoseconds past a second, not " .. tostring(ns), 2)
   end
@@ -1457,7 +1461,7 @@ end
 --- change; passed twice, the moment whose offset is `c.offset` is taken
 --- whatever the disambiguation, so `from_civil(civil(ns, zone), zone)`
 --- is always `ns`. Raises for a `zone` no function here made.
-function Time.from_civil(c: Time.CivilFields, zone?: Time.Zone, opts?: Time.AddOptions): (integer) | (nil, Failure)
+function Time.from_civil(c: Time.CivilFields, zone?: Time.Zone, opts?: Time.AddOptions): (Time.Instant) | (nil, Failure)
   local how = disambiguation_in(opts)
   local s, why = resolve(c, zone, how)
   if s == nil then return refuse(why) end
@@ -1480,8 +1484,8 @@ end
 --- field is past its bound (which only keeps the arithmetic from
 --- wrapping), or when the result is outside the range. Raises for a
 --- `zone` no function here made.
-function Time.add_calendar(ns: integer, duration: Time.Duration, zone?: Time.Zone,
-                           opts?: Time.AddOptions): (integer) | (nil, Failure)
+function Time.add_calendar(ns: Time.Instant, duration: Time.Duration, zone?: Time.Zone,
+                           opts?: Time.AddOptions): (Time.Instant) | (nil, Failure)
   local years, months, days = duration.years or 0, duration.months or 0, duration.days or 0
   local exact = duration.ns or 0
   local why = outside("years", years, -10000, 10000) or outside("months", months, -120000, 120000) or
@@ -1563,7 +1567,7 @@ end
 --- the most that are not past `to`, so where one more would overshoot
 --- into a fold or a day the zone skipped, `ns` can exceed a day (up to
 --- about 47 hours in Apia).
-function Time.between(from: integer, to: integer, zone?: Time.Zone): Time.Duration
+function Time.between(from: Time.Instant, to: Time.Instant, zone?: Time.Zone): Time.Duration
   if from == to then return { years = 0, months = 0, days = 0, ns = 0 } end
   local dir = if to > from then 1 else -1 end
   local options: Time.AddOptions = { overflow = "clamp", disambiguation = "compatible" }
@@ -1603,7 +1607,7 @@ end
 --- it, which [`parse_rfc3339`] refuses. Raises when `digits` is not 0
 --- through 9, when `zone_name` is set without a zone or for one with no
 --- IANA name, or for a `zone` no function here made.
-function Time.format_rfc3339(ns: integer, zone?: Time.Zone, opts?: Time.FormatOptions): string
+function Time.format_rfc3339(ns: Time.Instant, zone?: Time.Zone, opts?: Time.FormatOptions): string
   local digits = if opts ~= nil then opts.digits else nil end
   local bad = if digits ~= nil then outside("digits", digits, 0, 9) else nil end
   if bad ~= nil then error("time: " .. bad, 2) end
@@ -1791,7 +1795,7 @@ end
 --- is unknown. Nil and a [`Failure`] for anything else, a leap second, a moment
 --- outside the range, a zone the binary does not carry, an offset the
 --- zone does not have then, or a critical `[!key=value]` tag.
-function Time.parse_rfc3339(text: string): (integer) | (nil, Failure)
+function Time.parse_rfc3339(text: string): (Time.Instant) | (nil, Failure)
   local zoned, why = parse(text)
   if zoned == nil then return refuse(why) end
   return zoned.ns
@@ -1810,7 +1814,7 @@ end
 
 --- `ns`'s date on the calendar of `zone`, UTC's by default,
 --- `2026-09-25`. Raises for a `zone` no function here made.
-function Time.format_date(ns: integer, zone?: Time.Zone): string
+function Time.format_date(ns: Time.Instant, zone?: Time.Zone): string
   return civil_text(Time.civil(ns, zone), "date")
 end
 
@@ -1825,7 +1829,7 @@ end
 --- [`Failure`] for anything else, a day its month does not have, or a
 --- date whose first moment is outside the range, as the range's first,
 --- 1677-09-21, in UTC. Raises for a `zone` no function here made.
-function Time.parse_date(text: string, zone?: Time.Zone): (integer) | (nil, Failure)
+function Time.parse_date(text: string, zone?: Time.Zone): (Time.Instant) | (nil, Failure)
   -- A table no function here made raises on behalf of this caller.
   if zone ~= nil then local _ = rules_for(zone) end
   local c: Time.CivilFields = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 } -- checked: literal_shape
@@ -1869,7 +1873,7 @@ local MONTHS <const> = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug",
 --- 05:22:21 GMT`, the fraction of a second cut toward the past. A cut
 --- in the range's first second names a moment before it, which
 --- [`parse_http`] refuses.
-function Time.format_http(ns: integer): string
+function Time.format_http(ns: Time.Instant): string
   local c = Time.civil(ns)
   return ("%s, %02d %s %04d %s GMT"):format(SHORT_DAYS[c.weekday], c.day, MONTHS[c.month],
     c.year, civil_text(c, "clock"))
@@ -1887,7 +1891,7 @@ end
 --- 2000 through 2068, as POSIX's `%y`, so the result does not hang on
 --- the clock as RFC 9110's fifty years ahead would. Nil and a [`Failure`] for
 --- anything else, a leap second, or a moment outside the range.
-function Time.parse_http(text: string): (integer) | (nil, Failure)
+function Time.parse_http(text: string): (Time.Instant) | (nil, Failure)
   local c: Time.CivilFields = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 } -- checked: literal_shape
   local cur <close> = borrow(text)
   local separator = text:sub(4, 4)

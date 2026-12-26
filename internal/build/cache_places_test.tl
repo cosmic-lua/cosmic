@@ -38,7 +38,7 @@ local function cached(w: World, name: string)
     cores = "core-1-1-10-" .. ("a"):rep(64), build = "cache.db", verdicts = "verdicts.db",
     standalone = ("a"):rep(64) .. ".lua", version = "digests", zig = "0.17.1-x86_64-linux-3581863e3cbcfd0f/zig",
     ["zig-global"] = "h/x", ["zig-project"] = "z/x", vendor = "lua-5.5.0.tar.gz",
-    bootstrap = "cosmic-" .. ("a"):rep(64),
+    bootstrap = "cosmic-" .. ("a"):rep(64), js = ("a"):rep(16) .. "/cmd/js/main.tl",
   }
   local path = w.cosmic .. "/" .. name .. "/" .. assert(holds[name], "a new shared cache needs a file here: " .. name)
   assert(Fs.mkdirs(Fs.dirname(path)))
