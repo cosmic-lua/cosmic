@@ -83,7 +83,7 @@ export class Kernel {
       const {files} = await this.cosmic('files');
       this.files = new Map(await Promise.all(files.map(async ({path, at, size, mode, ino}) => {
         const was = this.files.get(path);
-        return [path, {at, mode, ino, blob: was?.at === at && was.blob.size === size ? was.blob : (await this.cosmic('read', {path})).blob}];
+        return [path, {at, mode, ino, blob: was?.at === at && was.blob.size === size ? was.blob : (await this.cosmic('read', {path, raw: true})).blob}];
       })));
       return [...this.files].map(([path, {blob, mode, at, ino}]) => [path, blob, mode, at, ino]);
     });
@@ -103,9 +103,9 @@ export class Kernel {
     return saved;
   }
   /** The tab's own program keeps the files, and the versions from before an agent's change (cmd/cosmic/tabos/home.tl). */
-  async keep(put, gone, from) {
+  async keep(put, gone, from, raw = false) {
     const give = {}, files = put.map(([path, blob, mode, at, ino], i) => { const file = `/tmp/save.${i}`; give[file] = blob; return {path, file, mode, at, ino}; });
-    const saved = await this.cosmic('save', {put: files, gone, agent: !!from?.inside, give});
+    const saved = await this.cosmic('save', {put: files, gone, agent: !!from?.inside, raw, give});
     await this.told(saved.changed, from, new Map([...put, ...gone.map(path => [path])].map(one => [one[0], one])), saved.at);
     return saved;
   }
@@ -116,7 +116,7 @@ export class Kernel {
       const [, blob = null, ...more] = known.get(path) ?? [];
       if (known.has(path) || !heard) return [path, blob, ...more];
       // It is kept, whether or not it can be read now: a program then has what it had.
-      try { const file = await this.held(path); return [path, file?.blob ?? null, file?.mode ?? null, file?.at, file?.ino]; } catch (error) { console.error(error); return [path]; }
+      try { const file = await this.held(path, true); return [path, file?.blob ?? null, file?.mode ?? null, file?.at, file?.ino]; } catch (error) { console.error(error); return [path]; }
     }));
     for (const [path, blob, , when = at] of changes) if (known.has(path) && blob) this.files.set(path, {at: when, blob}); else this.files.delete(path);
     for (const program of this.live) { const news = changes.filter(([path, blob]) => blob !== undefined && (program !== from || !known.has(path))); if (news.length) program.tell(news); }
@@ -124,9 +124,9 @@ export class Kernel {
   }
   /** The bytes of `path`, or null where there is no such file. */
   async bytes(path) { const file = await this.held(path); return file && new Uint8Array(await file.blob.arrayBuffer()); }
-  /** The Blob of `path`, its mode, its type, when it changed and its number, or null. */
-  async held(path) {
-    try { return await this.cosmic('read', {path}); } catch (error) {
+  /** The Blob of the file that `path` leads to, or with `raw` of a link itself, its mode, its type, when it changed and its number, or null. */
+  async held(path, raw = false) {
+    try { return await this.cosmic('read', {path, raw}); } catch (error) {
       if ((await this.cosmic('files')).files.some(file => file.path === path)) throw error;
       return null;
     }
@@ -140,7 +140,7 @@ export class Kernel {
   save(put, gone, say, from) {
     return this.next(async () => {
       let saved;
-      try { saved = await this.keep(put, gone, from); } catch (error) { saved = {theirs: [], lost: [...put.map(([path]) => path), ...gone].map(path => ({path, why: error.message}))}; }
+      try { saved = await this.keep(put, gone, from, true); } catch (error) { saved = {theirs: [], lost: [...put.map(([path]) => path), ...gone].map(path => ({path, why: error.message}))}; }
       for (const path of [...put.map(([path]) => path), ...gone]) from.lost.delete(path);
       for (const {path, why} of saved.lost) { from.lost.add(path); say(`${path} was not ${gone.includes(path) ? 'removed' : 'kept'}: ${why}\n`); }
       const {theirs} = saved;

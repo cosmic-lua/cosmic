@@ -97,6 +97,10 @@ local record Saved
   agent?: boolean
 end
 
+--- The mode of a symbolic link, whose bytes are the path that it leads to, as git keeps one. How many links a path may go through,
+--- and the directory of a program that the files are in.
+local LINK <const>, LINKS <const>, HERE <const> = 0xA1FF, 40, "/home/tab"
+
 local NAME <const> = "a file's name has 1 to 200 bytes and no control characters"
 --- Whether a file may have the name `path`.
 local function is_name(path: string): boolean
@@ -140,11 +144,45 @@ local class Files
     return row:blob(1), row:text(2), if row:null(3) then nil else row:integer(3) end, row:integer(4), row:integer(5)
   end
 
+  --- The path of the file that `path` leads to once its links are followed, whether or not there is one.
+  function real(self, path: string): (string) | (nil, Failure)
+    local rows, why = self.db:rows("SELECT path, body FROM file WHERE mode = " .. tostring(LINK))
+    if rows == nil then return nil, why end
+    if #rows == 0 then return path end
+    local links: mut {string: string} = {}
+    for _, row in ipairs(rows) do
+      links[row:text(1)] = row:blob(2)
+    end
+    local at, rest, followed = HERE, path, 0
+    while rest ~= "" do
+      local part, more = rest:match("^([^/]*)/*(.*)$")
+      rest = more or ""
+      if part == ".." then
+        at = at:match("^(.*)/[^/]*$") or ""
+      elseif part ~= nil and part ~= "" and part ~= "." then
+        at = at .. "/" .. part
+        local target = links[at:sub(#HERE + 2)]
+        if at:sub(1, #HERE + 1) == HERE .. "/" and target ~= nil then
+          followed = followed + 1
+          if followed > LINKS then
+            return nil, Failure.new(path .. " goes through too many links")
+          end
+          at = if target:sub(1, 1) == "/" then "" else at:match("^(.*)/[^/]*$") or "" end
+          rest = target .. "/" .. rest
+        end
+      end
+    end
+    if at:sub(1, #HERE + 1) ~= HERE .. "/" then
+      return nil, Failure.new(path .. " leads out of the files")
+    end
+    return at:sub(#HERE + 2)
+  end
+
   --- Writes a file `at` that time, now where nil, for an `agent` or somebody else. It keeps the mode that it has where `mode`
-  --- is nil, and the inode number where `ino` is.
+  --- is nil, but becomes a file where it was a link, and the inode number where `ino` is.
   function write(self, path: string, body: string, mode?: integer, agent?: boolean, at?: integer, ino?: integer): (true) | (nil, Failure)
     if not is_name(path) then return nil, Failure.new(NAME) end
-    return self.db:run("INSERT INTO file (path, type, body, at, mode, agent, ino) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (path) DO UPDATE SET type = excluded.type, body = excluded.body, at = excluded.at, mode = coalesce(excluded.mode, mode), agent = excluded.agent, ino = coalesce(excluded.ino, ino)",
+    return self.db:run("INSERT INTO file (path, type, body, at, mode, agent, ino) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (path) DO UPDATE SET type = excluded.type, body = excluded.body, at = excluded.at, mode = coalesce(excluded.mode, nullif(mode, " .. tostring(LINK) .. ")), agent = excluded.agent, ino = coalesce(excluded.ino, ino)",
       { path, TYPES[path:match("%.(%w+)$") or ""] or "application/octet-stream", Sqlite.blob(body), at or (Clock.now_ns() // 1000000),
         mode or Sqlite.NULL, if agent == true then 1 else 0 end, ino or Sqlite.NULL })
   end
@@ -163,7 +201,7 @@ local class Files
 
   --- Whether the file `path` is there already as it would be written.
   function has(self, path: string, body: string, mode?: integer): (boolean) | (nil, Failure)
-    local rows, why = self.db:rows("SELECT 1 FROM file WHERE path = ?1 AND body = ?2 AND (?3 IS NULL OR mode = ?3)", { path, Sqlite.blob(body), mode or Sqlite.NULL })
+    local rows, why = self.db:rows("SELECT 1 FROM file WHERE path = ?1 AND body = ?2 AND (mode = ?3 OR ?3 IS NULL AND mode IS NOT " .. tostring(LINK) .. ")", { path, Sqlite.blob(body), mode or Sqlite.NULL })
     if rows == nil then return nil, why end
     return #rows > 0
   end
@@ -339,6 +377,7 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   -- What a list needs, by itself: a row has some of it after the file's bytes, all of which are read on the way there.
   -- A store that has no room for it opens without, and the next start tries again.
   local _, _ = files:exec("CREATE INDEX IF NOT EXISTS listed ON file (path, type, length(body), at, mode, agent, ino)")
+  local _, _ = files:exec("CREATE INDEX IF NOT EXISTS links ON file (path) WHERE mode = " .. tostring(LINK))
   local held: Keys = { db = keys }
   local kept: Files = { db = files }
   local settled, why5 = Home.settle(held, kept)

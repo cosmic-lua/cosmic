@@ -17,6 +17,24 @@ local function test_a_file_keeps_its_mode_until_one_is_given(tmp: string)
   assert(assert(files:list())[2]!.mode == 420)
 end
 
+local function test_a_link_leads_to_its_file(tmp: string)
+  local _, files = assert(Home.open(tmp))
+  assert(files:real("a/b.tl") == "a/b.tl")
+  for path, to in pairs({ ["one.tl"] = "a/b.tl", ["l"] = "a", ["a/up"] = "../l/b.tl", ["all"] = "/home/tab/a", ["round"] = "round", ["out"] = "../x", ["away"] = "/etc" }) do
+    assert(files:write(path, to, 0xA1FF))
+  end
+  for path, to in pairs({ ["one.tl"] = "a/b.tl", ["l/new"] = "a/new", ["l/up"] = "a/b.tl", ["all/b.tl"] = "a/b.tl", ["a/../l/."] = "a" }) do
+    assert(files:real(path) == to, path)
+  end
+  for _, path in ipairs({ "round", "out/y", "away/passwd" }) do
+    assert(files:real(path) == nil, path)
+  end
+  -- What is written with no mode is a file, also where it has the bytes of the link.
+  assert(files:has("one.tl", "a/b.tl", 0xA1FF) == true and files:has("one.tl", "a/b.tl") == false)
+  assert(files:write("one.tl", "print(1)"))
+  assert(files:real("one.tl") == "one.tl")
+end
+
 --- What gives `body`.
 local function is(body: string): function(): (string) | (nil, Failure)
   return function(): (string) | (nil, Failure) return body end

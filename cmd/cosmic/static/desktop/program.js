@@ -36,7 +36,7 @@ let made = new Map();
 /** Puts there what the last build left: each a path, that of a directory ending in a slash, a Blob, and what `place` has too. */
 function builds(files) {
   for (const [path, blob, mode, at, ino] of files) {
-    const bare = path.replace(/\/$/, ''), node = blob ? host.node('file', new BlobBytes(blob), host.store(path).store, mode) : host.node('dir', null, host.store(path).store, mode);
+    const bare = path.replace(/\/$/, ''), node = blob ? host.node(mode === LINK ? 'link' : 'file', new BlobBytes(blob), host.store(path).store, mode === LINK ? 0o777 : mode) : host.node('dir', null, host.store(path).store, mode);
     host.parents(path);
     if (at) node.time = node.changed = at;
     if (ino) node.inode = ino;
@@ -46,10 +46,10 @@ function builds(files) {
 }
 /** What is there now for the next program, or null where this one left it as it was. */
 function left() {
-  const nodes = [...host.nodes].filter(([path, node]) => MADE.some(root => (path + '/').startsWith(root)) && (node.kind === 'dir' || (node.kind === 'file' && node.bytes)));
-  const files = nodes.filter(([, node]) => node.kind === 'file');
+  const nodes = [...host.nodes].filter(([path, node]) => MADE.some(root => (path + '/').startsWith(root)) && (node.kind === 'dir' || node.bytes));
+  const files = nodes.filter(([, node]) => node.kind !== 'dir');
   if (files.length === made.size && files.every(([path, node]) => same(node, made.get(path)))) return null;
-  return nodes.map(([path, {kind, bytes, mode, changed, inode}]) => kind === 'dir' ? [path + '/', null, mode, changed, inode] : [path, bytes.blob ?? new Blob([bytes.bytes.subarray(0, bytes.size)]), mode, changed, inode]);
+  return nodes.map(([path, node]) => { const {bytes, mode, changed, inode} = node; return node.kind === 'dir' ? [path + '/', null, mode, changed, inode] : [path, bytes.blob ?? new Blob([bytes.bytes.subarray(0, bytes.size)]), mode_of(node), changed, inode]; });
 }
 
 const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
@@ -80,7 +80,7 @@ function take(name, blob, mode, at, ino) {
   if (!name.endsWith('/') && node && (!/^(file|link)$/.test(node.kind) || node.users > 0 || !same(node, was))) return;
   if (blob) {
     const chose = was && node?.kind === 'file' && mode_of(node) !== was.mode;
-    place(name, blob, mode === undefined && node ? mode_of(node) : mode, at, ino);
+    place(name, blob, mode === undefined && node?.kind === 'file' ? node.mode : mode, at, ino);
     // A mode that this program chose meanwhile stays, and is still to be told.
     if (chose) host.nodes.get(inside(name)).mode = node.mode;
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
@@ -127,7 +127,7 @@ function changes() {
     if (empty ? was : same(node, was) && was.mode === mode_of(node)) continue;
     const {bytes, size} = node.bytes ?? {};
     // A mode is told where the program chose it: another may have chosen since.
-    put.push([name, empty ? new Blob([]) : node.bytes.blob ?? new Blob([bytes.subarray(0, size)]), ...(empty ? [] : [was?.mode === mode_of(node) ? undefined : mode_of(node), node.changed, node.inode])]);
+    put.push([name, empty ? new Blob([]) : node.bytes.blob ?? new Blob([bytes.subarray(0, size)]), ...(empty ? [] : [node.kind === 'file' && was?.mode === node.mode ? undefined : mode_of(node), node.changed, node.inode])]);
     kept.set(name, empty ? {} : known(node));
   }
   for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); gone.push(name); }
