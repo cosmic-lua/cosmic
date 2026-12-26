@@ -45,7 +45,7 @@ local record Window
   here?: boolean
   --- the file that it shows, or that a drawing is kept in
   file?: string
-  --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit; empty where all is well
+  --- of a page: what of it is not there; of an app: what it raised; just drawn, also what does not fit; empty where all is well
   problems: {string}
   --- of an app: how long its first view took
   ms?: integer
@@ -324,6 +324,7 @@ Ui.run({
 print(table.concat(d.open({ what = "books" }).problems, "\n"))
 draw gives the whole window, and is called at the start and after each thing that happened, a changed file too. The parts: Ui.text(text, tone?), tone "title" (large), "strong", "soft", "bad", "code" or "done"; Ui.button(label, press, {main?, off?}?); Ui.field(label, value, {hint?, long?, change?, enter?}), long for several lines; Ui.check(label, on, change); Ui.choice(label, options, value, change); Ui.slider(label, value, change), from 0 to 1; Ui.meter(label, part), a bar from 0 to 1; Ui.row(parts), Ui.column(parts), Ui.feed(parts), a list whose window stays at its end as more come, Ui.card(title, parts), Ui.table(heads, rows); Ui.picture(svg, about), a node of cosmic.svg; Ui.surface(about, height, draw, {moves?, pointer?}?), to draw on, of which below; Ui.keyed(key, part) for the parts of a list that change. Ui.run also takes tick, called each `every` seconds, a whole number, and key, called with each key such as "ArrowLeft" that no field takes. Ui.open(what) and Ui.edit(path), at a press, open a window. Ui.desk("app", { name = "files" }) makes any of these calls but ask and picture from the app, and gives its answer or nil and a failure; agent and tell need a press of the person's for each. Http.get(url, { timeout_ns = Clock.seconds(20) }) of cosmic.http reaches a site, for whose host the person is asked once. `cosmic docs cosmic.ui` has the rest.
 What moves or is drawn point by point, such as a game or a live chart, is a surface: with moves = true its draw is called for each picture on the screen, with the seconds since some moment, so move things there by the time that went by, and write what changes, as a score, with pen:text. A game waits for the first key or press. For example, a ball to keep up:
+Fs.mkdirs("apps")!
 Host.write("apps/ball.tl", [=[
 local Ui = require("cosmic.ui")
 

@@ -85,64 +85,79 @@
 
   // A page of a file or of an agent's stands still. No policy of a browser stops a script from making a connection whose host name tells
   // what it read, so such a page has none: it is made anew of what is known to load nothing, under a policy that lets no script run.
-  const KNOWN = new Set(('html head body title style div span p br hr wbr h1 h2 h3 h4 h5 h6 header footer main nav section article aside address blockquote pre code kbd samp var b strong i em u s small sub sup mark abbr cite q dfn time data del ins bdi bdo ruby rt rp '
-    + 'ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th figure figcaption img details summary button input label select option optgroup textarea progress meter fieldset legend output a').split(' '));
-  const SHAPES = new Set('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern marker filter feBlend feColorMatrix feComponentTransfer feComposite feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset feTurbulence'.split(' '));
-  const HTML_NS = 'http://www.w3.org/1999/xhtml', SVG_NS = 'http://www.w3.org/2000/svg';
-  const SAYS = new Set('id class style title alt lang dir role hidden open width height colspan rowspan span scope align valign type value placeholder name for min max step checked disabled readonly selected multiple size rows cols start reversed datetime high low optimum tabindex'.split(' '));
+  const names = text => new Set(text.split(' '));
+  const KNOWN = names('html head body title style div span p br hr wbr h1 h2 h3 h4 h5 h6 header footer main nav section article aside address blockquote pre code kbd samp var b strong i em u s small sub sup mark abbr cite q dfn time data del ins bdi bdo ruby rt rp '
+    + 'ul ol li dl dt dd menu table caption colgroup col thead tbody tfoot tr td th figure figcaption picture img details summary dialog button input label select option optgroup datalist textarea progress meter fieldset legend output hgroup search a center font tt big strike acronym nobr');
+  const SHAPES = names('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern marker style title desc a image foreignObject switch '
+    + 'filter feBlend feColorMatrix feComponentTransfer feComposite feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset feTurbulence');
+  const MATHS = names('math mrow mi mo mn ms mtext mspace mfrac msqrt mroot msup msub msubsup munder mover munderover mmultiscripts mprescripts mtable mtr mtd mstyle mpadded mphantom merror semantics');
+  /** Those that show nothing of their own, so that nobody has to hear that they are not there. */
+  const UNSEEN = names('meta base template param track source metadata annotation annotation-xml');
+  const HTML_NS = 'http://www.w3.org/1999/xhtml', KINDS = {[HTML_NS]: KNOWN, 'http://www.w3.org/2000/svg': SHAPES, 'http://www.w3.org/1998/Math/MathML': MATHS};
+  const SAYS = names('id class style title alt lang dir role hidden open width height colspan rowspan span scope align valign type value placeholder name for min max step checked disabled readonly selected multiple size rows cols start reversed datetime high low optimum tabindex list label '
+    + 'media border bgcolor cellpadding cellspacing color face nowrap maxlength popover popovertarget');
   const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
-  const still_css = (text, gone) => text.replace(/@import[^;]*;?/gi, '').replace(/url\(\s*(?!['"]?(#|data:))([^)]*)\)/gi, (_, __, from) => { gone.lost.push(from); return 'none'; });
+  /** `text` with no address in it. The policy would let none load either: this tells which there were. */
+  const still_css = (text, gone) => text.replace(/@import\s*(?:url\(\s*)?("[^"]*"|'[^']*'|[^\s"');]*)[^;]*;?/gi, (_, from) => { gone.lost.add(from); return ''; })
+    .replace(/url\((?!\s*['"]?(?:#|data:))\s*("[^"]*"|'[^']*'|[^)]*)\s*\)/gi, (_, from) => { gone.lost.add(from); return 'none'; });
   /** What the browser says of a node, and no element in it that has such a name: `<input name=attributes>` hides that of its form. */
   const reads = (type, name) => { const {get} = Object.getOwnPropertyDescriptor(type.prototype, name); return node => get.call(node); };
   const type_of = reads(Node, 'nodeType'), children = reads(Node, 'childNodes'), attributes = reads(Element, 'attributes'), space_of = reads(Element, 'namespaceURI'), name_of = reads(Element, 'localName');
   const top_of = reads(Document, 'documentElement'), text_of = reads(Node, 'textContent');
   /** A copy of `node` in this document, with only what is known, or null. `gone` tells of what was left out: whether there were `scripts`, and
-   *  what was `lost`, as it is not in the page. `links` has the address of each link that leads out of the page. */
+   *  what was `lost`, an address or a kind of element. `links` has the address of each link that leads out of the page. */
   function known(node, gone, links) {
     if (type_of(node) === 3) return document.createTextNode(node.data);
     if (type_of(node) !== 1) return null;
-    const space = space_of(node), name = name_of(node), svg = space === SVG_NS;
-    for (const {name} of attributes(node)) if (/^on/i.test(name)) gone.scripts = true;
-    if (!svg && space !== HTML_NS) return null;
-    if (name === 'script') { gone.scripts = true; return null; }
-    if (!svg) { const from = node.getAttribute(name === 'link' && /stylesheet/i.test(node.getAttribute('rel')) ? 'href' : 'src'); if (from && !KNOWN.has(name)) gone.lost.push(from); }
-    if (svg ? !SHAPES.has(name) : /^(link|meta|base|template|noscript|iframe|frame|frameset|object|embed|param|applet|xmp|plaintext|noembed|noframes|portal|fencedframe|audio|video|source|track|picture|canvas|slot)$/.test(name)) return null;
-    const made = document.createElementNS(space, svg || KNOWN.has(name) ? name : 'div');
-    for (const {name: said, value} of attributes(node)) {
-      if (/^(href|xlink:href)$/.test(said)) {
-        if (value.startsWith('#') && (svg || name === 'a')) made.setAttribute('href', value);
-        // Its address is not in the link, as a browser may connect to that before the person lets it.
-        else if (!svg && name === 'a' && /^https?:/i.test(value) && URL.canParse(value)) { links.set(made, value); made.setAttribute('href', '#'); made.title = value; }
-      } else if (said === 'src') { if (name === 'img' && /^data:image\//i.test(value)) made.setAttribute('src', value); else gone.lost.push(value); }
+    const space = space_of(node), name = name_of(node), html = space === HTML_NS, all = [...attributes(node)].map(({name, value}) => [name, value]), said = new Map(all);
+    if (name === 'script' || all.some(([name]) => /^on/i.test(name))) gone.scripts = true;
+    if (name === 'script') return null;
+    if (html && name === 'link') { if (/stylesheet/i.test(said.get('rel'))) gone.lost.add(said.get('href') ?? '<link>'); return null; }
+    // An element with a name of its own does nothing without a script, and a form nothing here: its fields could hide what this asks of it.
+    const as = KINDS[space]?.has(name) || html && /^[a-z][\w.]*-[\w.-]*$/.test(name) ? name : html && /^(form|noscript)$/.test(name) ? 'div' : null;
+    if (!as) { if (!UNSEEN.has(name)) gone.lost.add(said.get('src') || `<${name}>`); return null; }
+    const made = document.createElementNS(space, as);
+    let to = null;
+    for (const [name, value] of all) {
+      if (/^(href|xlink:href|src)$/.test(name)) {
+        const [, link, scheme] = /^\s*(#|(?:([a-z]+):)?)/i.exec(value);
+        if (name !== 'src' && link === '#') made.setAttribute('href', value.trim());
+        else if (name !== 'src' && as === 'a' && /^https?$/i.test(scheme) && URL.canParse(value)) to = value.trim();
+        else if (/^(img|image)$/.test(as) && /^data:image\//i.test(value)) made.setAttribute(html ? 'src' : 'href', value);
+        else if (value) gone.lost.add(value);
+      } else if (name === 'srcset' && as === 'img') gone.lost.add(value);
       // An image by the name of something of this document's hides that.
-      else if (said === 'name' && name === 'img') continue;
-      else if (said === 'style') made.setAttribute('style', still_css(value, gone));
-      else if (SAYS.has(said) || /^(aria|data)-[\w-]+$/.test(said) || (svg && /^[a-zA-Z][\w-]*$/.test(said) && !/^on|^(is|src|from|to|values|ping|target|action)$/i.test(said))) made.setAttribute(said, svg && /url\(/i.test(value) ? still_css(value, gone) : value);
+      else if (name === 'name' && as === 'img') continue;
+      else if (name === 'style') made.setAttribute('style', still_css(value, gone));
+      else if (html ? SAYS.has(name) || /^(aria|data)-[\w-]+$/.test(name) : /^[a-zA-Z][\w-]*$/.test(name) && !/^on|^(is|from|to|values|ping|target|action|actiontype)$/i.test(name)) made.setAttribute(name, html ? value : still_css(value, gone));
     }
-    if (!svg && name === 'style') { made.textContent = still_css(text_of(node), gone); return made; }
+    // The address is not in the link, as a browser may connect to that before the person lets it.
+    if (to) { links.set(made, to); made.setAttribute('href', '#'); made.setAttribute('title', to); }
+    if (as === 'style') { made.textContent = still_css(text_of(node), gone); return made; }
     for (const child of children(node)) { const kept = known(child, gone, links); if (kept) made.append(kept); }
     return made;
   }
   /** Shows the page `text` so, in this document itself. */
   async function still(text, look) {
     document.head.append(Object.assign(document.createElement('meta'), {httpEquiv: 'Content-Security-Policy', content: POLICY}));
-    const gone = {scripts: false, lost: []}, links = new WeakMap(), page = known(top_of(new DOMParser().parseFromString(text, 'text/html')), gone, links);
+    const gone = {scripts: false, lost: new Set()}, links = new WeakMap(), page = known(top_of(new DOMParser().parseFromString(text, 'text/html')), gone, links);
     const style = rules => Object.assign(document.createElement('style'), {textContent: rules}), wears = style(worn(look.variables));
     // First in the page, so that a style of its own wins.
     (page.querySelector('head') ?? page).prepend(wears, ...(look.dress ? [style(DRESS)] : []));
     looks = variables => { wears.textContent = worn(variables); };
     document.replaceChild(page, document.documentElement);
-    addEventListener('click', event => { const to = links.get(event.target.closest?.('a')); if (to) { event.preventDefault(); say({go: to}); } });
+    addEventListener('click', event => { const to = links.get(event.target.closest('a')); if (to) { event.preventDefault(); say({go: to}); } });
     finds(); selects();
     if (gone.scripts) say({still: true});
-    for (const from of gone.lost.slice(0, 5)) say({problem: `not loaded, as a page here reaches no network: ${from.slice(0, 200)}`});
+    const lost = [...gone.lost].map(one => one.trim().slice(0, 100));
+    if (lost.length) say({problem: `not in the page, which stands still and reaches no network: ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ` and ${lost.length - 4} more` : ''}`});
     say({title: document.title});
     await Promise.all([...page.querySelectorAll('img[src]')].map(image => quiet(image.decode())));
   }
   /** Gives such a page the desktop's look as that changes. */
   let looks = null;
 
-  /** The page's own code that looks for words (find.js), as it was before any script of the page's ran. */
+  /** The code that looks for words here (find.js), as it was before any script of a site's ran. */
   let looks_in = null, looked = null;
   function find({text, step}) {
     if (step) return looked?.go(step);

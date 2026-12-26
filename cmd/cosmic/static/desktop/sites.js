@@ -79,12 +79,11 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
       finds_in = says;
       return {look: text => sent({text}), go: step => sent({step}), drop: () => { finds_in = null; sent({}); }};
     };
-    /** Asks the page for `what`, and gives its answer, or null where none came in time. Two that ask at a time share one. */
+    /** Asks the page for `what`, and gives its answer, or null where none came in time. Two that ask at a time share one, and a page that comes meanwhile is asked too. */
     const waits = new Map(), asks = (what, ms) => {
       if (!waits.has(what)) {
-        const late = Date.now() + ms, ask = () => { if (port_now) port_now.postMessage({[what]: true}); else if (Date.now() < late) setTimeout(ask, 30); };
         let done; const answer = new Promise(to => { done = to; }).finally(() => waits.delete(what));
-        waits.set(what, {answer, done}); settled.then(ask); setTimeout(() => done(null), ms);
+        waits.set(what, {answer, done}); settled.then(() => { port_now?.postMessage({[what]: true}); setTimeout(() => done(null), ms); });
       }
       return waits.get(what).answer;
     };
@@ -141,7 +140,7 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
       where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
       // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
       const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
-      w.made = made; fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html');
+      w.made = made; fresh.setAttribute('sandbox', made ? 'allow-scripts' : 'allow-scripts allow-forms'); fresh.src = beside('frame.html');
       // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
       const opened = new Map(), heard = new Set();
       let asking = 0, leaving = false;
@@ -156,7 +155,7 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
           const once = data.ready ? 'ready' : data.still ? 'still' : null;
           if (once) { if (heard.has(once)) return; heard.add(once); }
           if (data.painted) return appears();
-          if (data.ready) { Measure.event('page', w.kind(), performance.now() - began, {bytes: page.bytes.length, framed: performance.now() - laid, ok: !page.failed}); port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, look: made ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder), pictures: String(imaged)}}); finds_in?.({other: true}); }
+          if (data.ready) { Measure.event('page', w.kind(), performance.now() - began, {bytes: page.bytes.length, framed: performance.now() - laid, ok: !page.failed}); port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, look: made ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder), pictures: String(imaged)}}); for (const what of waits.keys()) port.postMessage({[what]: true}); finds_in?.({other: true}); }
           // A page that takes the keyboard by this has it already.
           // What the page says is selected: its own word for it, so no button runs that.
           else if (data.selected) { const {words, x, y} = data.selected, box = fresh.getBoundingClientRect(), raw = String(words).slice(0, SELECTED_MOST), scale = box.width / fresh.offsetWidth; if (document.activeElement === fresh && w.node.classList.contains('front')) offers(raw.trim() ? {words: bare(raw), raw, w, framed: true, from: `in window ${w.id}, ${JSON.stringify(w.name ?? w.heading())}`, at: {right: box.left + Math.min(Math.max(0, Number(x) * scale || 0), box.width), bottom: box.top + Math.min(Math.max(0, Number(y) * scale || 0), box.height)}} : null); }
@@ -243,7 +242,7 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
       const end = /html/.test(now.type) && !/\.html?$/.test(leaf) ? '.html' : /^text\/plain/.test(now.type) && !/\.\w+$/.test(leaf) ? '.txt' : '';
       try { await tab.write(leaf + end, now.bytes); keep.textContent = 'Kept'; } catch (error) { w.title(error.message); }
     };
-    w.gone = () => { turn++; frame?.over(); rests(); };
+    w.gone = () => { turn++; for (const {done} of waits.values()) done(null); frame?.over(); rests(); };
     w.body.append(tools, frames);
     if (is_drawn) w.draws(title, html); else go(url, {from});
     return w;

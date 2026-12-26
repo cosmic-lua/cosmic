@@ -23,7 +23,7 @@ await finds('three','1 of 2');await p.keyboard.press('Enter');await p.waitForFun
 const box=await p.locator('iframe').boundingBox();await p.mouse.click(box.x+200,box.y+120);await p.keyboard.press('Control+f');await bar.waitFor({timeout:3000});
 await p.locator('.window.front .close').click();assert.equal(await p.locator('.find').count(),0,'the bar goes with its window');
 // Another page gets none of the words; the caret of an editor stays where the person put it.
-await p.evaluate(()=>tab.kernel.write('spy.html',new TextEncoder().encode('<p>needle</p>')));const marked=async()=>p.frames().at(-1).evaluate(()=>CSS.highlights.size);
+await p.evaluate(()=>tab.kernel.write('spy.html',new TextEncoder().encode('<p>needle, private words</p>')));const marked=async()=>p.frames().at(-1).evaluate(()=>CSS.highlights.size);
 await p.locator('.window.first h2').click();await p.keyboard.press('Control+f');await bar.fill('private words');await p.keyboard.press('Escape');
 await t.type('open spy.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.locator('.window:has(iframe) .seek').click();await p.waitForTimeout(300);assert.equal(await bar.inputValue(),'');assert.equal(await marked(),0);
 await finds('needle','1 of 1');assert.equal(await marked(),2);await p.getByRole('button',{name:'Load again'}).click();await p.waitForTimeout(1500);assert.equal(await marked(),0,'another page is told nothing');
