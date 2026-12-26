@@ -36,14 +36,6 @@ local function joined(lines: {string}): string
   return table.concat(lines, "\n")
 end
 
---- A tree whose only module is `internal/build/bad.tl` with `body`.
-local function tree(dir: string, name: string, body: string): string
-  local root = dir .. "/" .. name
-  assert(Fs.mkdirs(root .. "/internal/build"))
-  assert(Fs.write(root .. "/internal/build/bad.tl", body))
-  return root
-end
-
 --- A tree of cosmic's own at `dir/name` that a build takes: the files `files`, by path, beside the declarations of the
 --- globals.
 local function own_tree(dir: string, name: string, files: {string: string}): string
@@ -207,35 +199,6 @@ local function test_a_program_of_testdata_is_held_to_its_scopes(dir: string)
   assert(told(root) == "")
   assert(Fs.write(root .. "/internal/build/late.tl", source("return 1")))
   assert(told(root) == "internal/build/late.tl: the build does not stage it, so nothing compiles or checks it", told(root))
-end
-
-local function test_a_comment_that_is_no_marker_is_left_alone_and_a_marker_of_a_code_nothing_else_holds_is_counted_for_the_ratchet(dir: string)
-  local root = tree(dir, "prose", source("local t = 1 " .. KEY .. " done"))
-  local found = tree_checked.markers(root)
-  assert(#found.lines == 0 and next(found.counts) == nil, "a word that is no code is prose")
-  -- no list closes `shadows`: the marker is counted, which is how the ratchet sees it against a merge
-  -- base that held none ([`internal.build.ceilings_base`])
-  local marked = tree(dir, "unclosed", source("local x = 1", "local x = 2 -- scoped: shadows", "return x"))
-  assert(assert(tree_checked.markers(marked).counts["internal/build/bad.tl"])["scoped shadows"] == 1)
-end
-
---- The markers each file holds are kept in a memo by its text: a run of the same text takes the counts kept, and an edit
---- counts the file again.
-local function test_the_markers_are_kept_by_each_files_text(dir: string)
-  local root = tree(dir, "kept", source("local t: integer = 3.5 " .. KEY .. " not_assignable"))
-  local memo = assert(Sqlite.open(dir .. "/memo.db", { writable = true }))
-  local first = tree_checked.markers(root, memo)
-  assert(assert(first.counts["internal/build/bad.tl"])["checked not_assignable"] == 1, joined(first.lines))
-  -- a count kept is taken as kept: poisoned, it shows
-  assert(memo:exec("UPDATE check_memo SET value = 'checked not_assignable' || char(9) || '7' WHERE kind = 'markers'"))
-  local kept = tree_checked.markers(root, memo)
-  assert(assert(kept.counts["internal/build/bad.tl"])["checked not_assignable"] == 7, "the kept count was not taken")
-  -- an edit is a text of its own, counted again
-  assert(Fs.write(root .. "/internal/build/bad.tl", source("local t: integer = 3.5 " .. KEY .. " not_assignable",
-    "local u: integer = 3.5 " .. KEY .. " not_assignable")))
-  local edited = tree_checked.markers(root, memo)
-  assert(assert(edited.counts["internal/build/bad.tl"])["checked not_assignable"] == 2, "the edit was not counted")
-  assert(memo:close())
 end
 
 --- A run of some paths tells the types that the API of those files names and their modules lack, and no other file's.

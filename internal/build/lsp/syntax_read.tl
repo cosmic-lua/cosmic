@@ -209,8 +209,7 @@ function syntax_read.refusals_of(told: {Driver.Told}): mut {Refusal}
 end
 
 --- Adds to `refusals` each marker of `text`, the file `file`, that `stale` says holds more than its line has, over the whole
---- comment. A marker that is new since the merge base with main and holds a finding is told by `cosmic check` alone, which
---- reads the base from git ([`internal.build.ceilings_base`]).
+--- comment. A marker in a file that may hold none is told by `cosmic check` alone ([`internal.build.marked_files`]).
 local function add_stale(refusals: mut {Refusal}, file: string, text: string, stale: {Ceilings.Spot})
   if #stale == 0 then return end
   local marks = Markers.read(text, file).marks

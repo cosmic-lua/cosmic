@@ -3,9 +3,8 @@
 --- [`internal.build.markers`]), so that a change that removes code moves or deletes the markers with it and touches no shared file.
 --- [`Ceilings.marked`] judges a file against its markers: a finding with no marker on its line is refused by the compile of
 --- the module, and a marker whose finding is gone is stale: the compile keeps it, the check of the tree tells it
---- ([`internal.build.tree_checks.checked`]) and `cosmic fix` removes it. The markers only fall: [`internal.build.ceilings_base`] holds each file's count of each code to the file at the
---- merge base with main, so a code with no marker at the merge base is held by none: a marker for it is refused as a new one,
---- and the rule has no exceptions. No list of such codes is kept: they are the codes the markers of the tree do not hold.
+--- ([`internal.build.tree_checks.checked`]) and `cosmic fix` removes it. Which files may
+--- hold a marker at all is [`internal.build.marked_files`]'s to say.
 ---
 --- There is no file of counts: the stages are these four ([`Ceilings.Stage`]) and nothing configures them, so a stage cannot
 --- be taken out of the list and given rows. A project outside cosmic's tree is held to no marker: every finding refuses.
