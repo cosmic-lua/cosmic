@@ -17,8 +17,6 @@ const ENCODERS = {
   full: {encoder: file(MODEL + 'encoder.onnx', 863_923, '54c4b2730e5ab9d4aa07fe8fe5f2c12d6119be672cfe2fab8a3dab5e4caff162'), encoder_data: file(MODEL + 'encoder.onnx.data', 237_529_088, 'e16816f27c11cfb0eb1f18ea5b74cf679a46cbea73710607368637e0b7ef63ff')},
 };
 export const RATE = 16_000;
-/** The languages that the model knows. */
-const LANGUAGES = ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'];
 /** How much new sound is read again with what came before it, how much of its time the chip reads at most, how long a piece grows before it is cut
  *  where it is quietest, how long one may speak, and when an engine that no one uses gives its memory back. */
 const STEP = 0.3 * RATE, SHARE = 0.6, PIECE = 12 * RATE, MOST = 150 * RATE, REST_MS = 300_000;
@@ -32,6 +30,8 @@ export async function files() {
 }
 /** How many bytes are to be loaded before it hears: 0 where all are here, and null where this computer cannot. */
 export async function missing() {
+  // What the disk has no room for serves until the engine rests.
+  if (engine?.ready) return 0;
   const all = self.caches && self.AudioWorkletNode && navigator.mediaDevices ? await files() : null;
   if (!all) return null;
   const cache = await caches.open(KEEP), left = await Promise.all(Object.values(all).map(async ({url, size}) => await cache.match(url) ? 0 : size));
@@ -52,12 +52,12 @@ function read(sound) {
     mine.worker.onmessage = ({data: {part, id, words, error}}) => {
       if (part != null) { for (const one of told) one(part); return; }
       if (error != null) return mine.ends(error);
-      mine.asks.get(id)?.done(words); mine.asks.delete(id);
+      mine.ready = true; mine.asks.get(id)?.done(words); mine.asks.delete(id);
       clearTimeout(resting); if (!mine.asks.size) resting = setTimeout(() => mine.ends('it rests'), REST_MS);
     };
   }
   const id = ++count, {worker, asks} = engine;
-  return new Promise((done, fail) => { asks.set(id, {done, fail}); worker.postMessage({id, sound, language: LANGUAGES.find(one => navigator.language.startsWith(one)) ?? 'en'}); });
+  return new Promise((done, fail) => { asks.set(id, {done, fail}); worker.postMessage({id, sound}); });
 }
 /** Loads what is missing; `tells(part)` hears how much of it is here, of 1. */
 export async function load(tells) { told.add(tells); try { await read(); } finally { told.delete(tells); } }
@@ -80,20 +80,25 @@ export class Recognition {
   static missing = missing;
   /** How long the last words may take: the model may have to be made ready first. */
   static last = 60_000;
-  start() { this.sound = new Float32Array(MOST); this.size = 0; this.runs().catch(error => { if (!this.over) this.onerror({error: error.name === 'NotAllowedError' ? 'not-allowed' : error.message}); }).finally(() => { this.leaves(); if (!this.over) this.onend(); this.over = true; }); }
+  start() {
+    this.sound = new Float32Array(MOST); this.size = 0;
+    // The model is made ready while the first words are said. Without it there is nothing to wait for.
+    Promise.race([this.runs(), read().then(() => new Promise(() => {}))])
+      .catch(error => { if (!this.over) this.onerror({error: error.name === 'NotAllowedError' ? 'not-allowed' : error.message}); })
+      .finally(() => { const {over} = this; this.over = true; this.ends(); if (!over) this.onend(); });
+  }
   // The end of the last word is on its way still.
   stop() { setTimeout(() => this.ends(), 150); }
   abort() { this.over = true; this.ends(); }
-  ends() { this.stopped = true; this.wakes?.(); }
+  ends() { this.stopped = true; this.leaves(); this.wakes?.(); }
   leaves() { for (const track of this.stream?.getTracks() ?? []) track.stop(); this.context?.close().catch(() => {}); this.stream = this.context = null; }
   async runs() {
-    // The model is made ready while the first words are said.
-    const ready = read();
-    ready.catch(() => {});
     this.stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
-    if (this.stopped) return;
+    if (this.stopped) return this.leaves();
+    // One that is unplugged.
+    for (const track of this.stream.getTracks()) track.onended = () => this.ends();
     const context = this.context = new AudioContext({sampleRate: RATE});
-    await context.audioWorklet.addModule(new URL('voice-ear.js', import.meta.url));
+    try { await context.audioWorklet.addModule(new URL('voice-ear.js', import.meta.url)); } catch (error) { if (!this.stopped) throw error; }
     if (this.stopped) return;
     const ear = new AudioWorkletNode(context, 'ear', {numberOfOutputs: 0});
     ear.port.onmessage = ({data}) => { if (this.stopped) return; const room = data.subarray(0, MOST - this.size); this.sound.set(room, this.size); this.size += room.length; if (this.size === MOST) this.ends(); this.wakes?.(); };
@@ -103,10 +108,11 @@ export class Recognition {
     const more = enough => new Promise(done => { const looks = () => { if (this.stopped || enough()) { this.wakes = null; done(); } }; this.wakes = looks; looks(); });
     while (!this.over) {
       await more(() => this.size - seen >= STEP);
-      if (this.stopped) this.leaves();
       const last = this.stopped, piece = this.sound.subarray(from, seen = this.size), began = performance.now();
       if (piece.length > PIECE) { const cut = quietest(piece.subarray(0, PIECE)); heard.push(await words(piece.slice(0, cut))); from += cut; seen = from; continue; }
-      shows(await words(piece.slice()));
+      const got = await words(piece.slice());
+      // The model ends what it reads with a full stop, also where the person has not ended.
+      shows(last ? got : got.replace(/[.,。]$/, ''));
       if (last) return;
       const until = performance.now() + (performance.now() - began) * (1 / SHARE - 1), timer = setTimeout(() => this.wakes?.(), until - performance.now());
       await more(() => performance.now() >= until);

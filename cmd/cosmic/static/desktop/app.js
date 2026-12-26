@@ -114,8 +114,8 @@ const on = {
   },
   talk(event) { hears(event); },
   /** A request of the tab's own program, not of one that runs in it. */
-  web({ask, url, bytes, raw, body, ...how}) {
-    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 60_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
+  web({ask, url, raw, body, ...how}) {
+    fetch(url, {...how, body: body ? raw ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 60_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: `${new URL(url).hostname} did not answer: ${error.message}`})).catch(() => {});
   },
   /** Another device saved this desktop while this one changed. */

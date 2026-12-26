@@ -93,20 +93,21 @@ async function open(told) {
   const decoder = await session('decoder', caches_of('present'));
   // What lies on the chip now is not held here as well.
   for (const name in got) delete got[name];
+  // The model names the language that it hears by itself, as its first word.
   const prompt = [BEGIN, ...['<|startofcontext|>', '<|startoftranscript|>', '<|pnc|>', '<|verbatim|>'].map(name => tokens.ids[name])];
   const text = ids => {
     const bytes = ids.filter(id => !special.has(id)).flatMap(id => { const piece = tokens.vocab[id], byte = /^<0x(..)>$/.exec(piece); return byte ? [parseInt(byte[1], 16)] : [...new TextEncoder().encode(piece.replaceAll('\u2581', ' '))]; });
     return new TextDecoder().decode(new Uint8Array(bytes)).trim();
   };
-  return async (sound, language) => {
-    const {all, count} = heard(sound), out = [], asked = [...prompt, tokens.ids[`<|${language}|>`]];
+  return async sound => {
+    const {all, count} = heard(sound), out = [];
     const {cross_k, cross_v} = await encoder.run({features: new ort.Tensor('float32', all, [1, count, MELS])}, ['cross_k', 'cross_v']);
     let held = Object.fromEntries(caches_of('past').map(name => [name, new ort.Tensor('float32', new Float32Array(0), [1, HEADS, 0, HEAD])]));
     const frees = () => { for (const one of Object.values(held)) one.dispose(); };
     // No one says more words than this in a second: a model that goes on is saying one thing over and over.
-    const most = Math.min(WORDS_MOST - asked.length, 10 + Math.ceil(count / 100 * 25));
+    const most = Math.min(WORDS_MOST - prompt.length, 10 + Math.ceil(count / 100 * 15));
     try {
-      for (let ids = asked, past = 0; out.length < most;) {
+      for (let ids = prompt, past = 0; out.length < most;) {
         past += ids.length;
         const {logits, ...next} = await decoder.run({
           input_ids: new ort.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]), cross_k, cross_v, ...held,
@@ -124,10 +125,10 @@ async function open(told) {
 
 let reads, turn = Promise.resolve();
 // One at a time, as the chip has one place for what is read.
-self.onmessage = ({data: {id, sound, language}}) => { turn = turn.then(async () => {
+self.onmessage = ({data: {id, sound}}) => { turn = turn.then(async () => {
   try {
     reads ??= open(part => postMessage({part}));
     const read = await reads;
-    postMessage({id, words: sound ? await read(sound, language) : ''});
+    postMessage({id, words: sound ? await read(sound) : ''});
   } catch (error) { postMessage({id, error: error.message}); }
 }); };

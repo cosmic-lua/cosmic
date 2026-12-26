@@ -49,7 +49,10 @@ export class Ear {
     let late;
     await Promise.race([over, new Promise(done => { late = setTimeout(done, hears.last ?? LAST_MS); })]);
     clearTimeout(late);
-    if (this.live === live) this.quits();
+    if (this.live === live) {
+      this.quits();
+      if (hears.last) { this.failed = true; this.told(`${this.by} did not write down the last words in time.`); }
+    }
     return !this.failed && !this.gone;
   }
   /** Lets go of what is being said: no words of it come any more. */
