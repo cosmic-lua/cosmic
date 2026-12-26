@@ -591,6 +591,14 @@ local function test_a_script_is_checked_where_no_build_was_started()
   assert(shown(ran) == 0 and ran.tally.stages == 0, table.concat(ran.sent, "\n"))
 end
 
+--- A template names its modules in a way of its own, so where no build was started it is told so, not that they are unknown.
+local function test_a_template_is_not_checked_where_no_build_was_started()
+  local root = assert(Fs.mkdtemp("cosmic-lsp-"))
+  local send = serving(root)
+  local ran = send({ initialize(root), open(root, "page.tmpl", "{{type Page from lib.page}}\n") })
+  assert(counts(ran) == "0" and shown(ran) == 1, table.concat(ran.sent, "\n"))
+end
+
 --- The first request after a build is started where there was none may be a definition's: it stages the tree, and the
 --- documents it left unchecked are checked again by the next change all the same.
 local function test_a_definition_that_finds_a_build_started_leaves_the_open_documents_to_be_checked_again()

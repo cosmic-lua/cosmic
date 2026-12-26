@@ -769,8 +769,10 @@ local function staged(checker: Checker): boolean
 end
 
 --- Whether `document` is checked where no build was started, by the binary's own modules: its text requires no other by a
---- literal name, as that of a script does, or does not parse, which its check says. `cosmic check` takes such a file there too.
+--- literal name, as that of a script does, or does not lex, which its check says. `cosmic check` takes such a file there too.
+--- A template is not: it names its modules in a way of its own.
 function check.alone(document: Document): boolean
+  if document.name:match("%.tmpl$") ~= nil then return false end
   for _, name in ipairs(CodeText.requires(document.text, document.name) or {}) do
     if name:sub(1, 7) ~= "cosmic." then return false end
   end
