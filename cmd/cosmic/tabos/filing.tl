@@ -28,16 +28,9 @@ local class Filing
     if agent ~= nil then out["agent"] = agent end
     return out
   end
-end
 
-local record Module
-  type Filing = Filing
-  --- What it answers the page, by the request's name.
-  DOES: {string: function(self: Filing, ask: Ask): (Ask) | (nil, Failure)}
-end
-
-Module.DOES = {
-  files = function(self, _ask): (Ask) | (nil, Failure)
+  --- Lists them.
+  function list(self, _ask: Ask): (Ask) | (nil, Failure)
     local list, why = self.files:list()
     if list == nil then return nil, why end
     local out: mut {Json.Value} = {}
@@ -48,8 +41,10 @@ Module.DOES = {
       out[#out + 1] = one
     end
     return { files = Json.array(out) }
-  end,
-  read = function(self, ask): (Ask) | (nil, Failure)
+  end
+
+  --- Reads one: the page takes it as a Blob from the file that is named here.
+  function read(self, ask: Ask): (Ask) | (nil, Failure)
     local path = ask["path"]
     if not (path is string) then return nil, Failure.new("read takes a path") end
     -- With `raw`, a link itself.
@@ -67,8 +62,10 @@ Module.DOES = {
     local got: mut {string: Json.Value} = { file = file, path = path, type = kind, at = at, ino = ino }
     if mode ~= nil then got["mode"] = mode end
     return got
-  end,
-  save = function(self, ask): (Ask) | (nil, Failure)
+  end
+
+  --- Writes, moves and erases what the page changed.
+  function save(self, ask: Ask): (Ask) | (nil, Failure)
     local put, came: mut {Home.Put}, mut {string} = {}, {}
     local _ <close> = Defer.new(function()
       for _, file in ipairs(came) do
@@ -100,15 +97,25 @@ Module.DOES = {
     local saved, why = self.files:save(put, gone, ask["agent"] == true)
     if saved == nil then return nil, why end
     return self:told(saved)
-  end,
-  undo = function(self, ask): (Ask) | (nil, Failure)
+  end
+
+  --- Has the version of a file back that the person had.
+  function undo(self, ask: Ask): (Ask) | (nil, Failure)
     local path = ask["path"]
     if not (path is string) then return nil, Failure.new("undo takes a path") end
     local saved, why = self.files:undo(path)
     if saved == nil then return nil, why end
     return self:told(saved)
-  end,
-}
+  end
+end
+
+local record Module
+  type Filing = Filing
+  --- What it answers the page, by the request's name.
+  DOES: {string: function(self: Filing, ask: Ask): (Ask) | (nil, Failure)}
+end
+
+Module.DOES = { files = Filing.list, read = Filing.read, save = Filing.save, undo = Filing.undo }
 
 --- What does the page's work with `files`.
 function Module.new(page: Page.Page, files: Home.Files): Filing
