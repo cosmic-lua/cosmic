@@ -226,8 +226,33 @@ function relay_address.never_a_proxy(address: string): boolean
   return class == "metadata" or class == "unspecified"
 end
 
---- The classes of the addresses of this machine and of the networks it is on.
+--- The classes of the addresses of this machine and of its link, and those
+--- with the private networks it is on.
+local HERE <const>: {string: boolean} = { loopback = true, unspecified = true, ["link-local"] = true }
 local LOCAL <const>: {string: boolean} = { loopback = true, unspecified = true, ["link-local"] = true, private = true }
+
+--- Whether a prefix of one of `classes` holds `address`, numeric text,
+--- with a zone or not.
+local function is_of(address: string, classes: {string: boolean}): boolean
+  local parsed = relay_address.parse((address:gsub("%%.*$", "")))
+  if parsed == nil then return false end
+  local bytes = string.char(table.unpack(Ip.unmapped(parsed)))
+  for _, prefix in ipairs(PREFIXES) do
+    if classes[prefix.class] == true and Ip.contains(prefix.prefix, bytes) then return true end
+  end
+  return false
+end
+
+--- Whether `address`, numeric text, is this machine's or its link's, which
+--- no network beyond has: a loopback, unspecified or link-local address, in
+--- any form [`relay_address.is_local`] takes. False for text that is no
+--- address.
+---
+---     print(relay_address.is_here("169.254.1.1")) -- true
+---     print(relay_address.is_here("192.168.1.1")) -- false
+function relay_address.is_here(address: string): boolean
+  return is_of(address, HERE)
+end
 
 --- Whether `address`, numeric text, is this machine's or of the networks
 --- it is on: a loopback, unspecified, link-local or private address,
@@ -238,13 +263,7 @@ local LOCAL <const>: {string: boolean} = { loopback = true, unspecified = true, 
 ---     print(relay_address.is_local("192.168.1.1")) -- true
 ---     print(relay_address.is_local("100.64.0.1")) -- false
 function relay_address.is_local(address: string): boolean
-  local parsed = relay_address.parse((address:gsub("%%.*$", "")))
-  if parsed == nil then return false end
-  local bytes = string.char(table.unpack(Ip.unmapped(parsed)))
-  for _, prefix in ipairs(PREFIXES) do
-    if LOCAL[prefix.class] == true and Ip.contains(prefix.prefix, bytes) then return true end
-  end
-  return false
+  return is_of(address, LOCAL)
 end
 
 --- Whether a `connect` target in `grants` names exactly `bytes` for

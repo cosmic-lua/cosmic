@@ -1,119 +1,41 @@
---- A program's way into a tailnet by a proxy ([`cosmic.net.proxy`]): what
---- the proxy dials through a [`cosmic.tailnet`] node of this process, the
---- PAC file that sends a browser to it, and its pages. A machine with no
---- Tailscale of its own (no root, no TUN device, no change to its routes
---- or DNS) reaches the tailnet through it. `cosmic tailscale proxy` runs one.
+--- What a proxy ([`cosmic.net.proxy`]) into a tailnet serves beside its
+--- tunnels: the PAC file that sends a browser to it, and its pages. It
+--- dials through a [`cosmic.tailnet`] node of this process
+--- ([`cosmic.net.router`]), so a machine with no Tailscale of its own (no
+--- root, no TUN device, no change to its routes or DNS) reaches the tailnet
+--- through it. `cosmic tailscale proxy` runs one.
 ---
 ---     Poll.run(function()
 ---       local node = assert(Tailnet.start{ hostname = "laptop-proxy", state = dir })
+---       local router = Router.new({ Router.tailnet{ node = node } })
 ---       assert(Net.serve{
 ---         listeners = { Net.tcp("127.0.0.1", 1080) },
 ---         serve = function(conn: Net.Conn)
----           NetProxy.serve(conn, { dial = Proxy.dial(node), pac = function(): string
+---           NetProxy.serve(conn, { dial = router:dialer(), pac = function(): string
 ---             return Proxy.pac("127.0.0.1:1080", node:suffix())
 ---           end })
 ---         end,
 ---       })
 ---     end)
 ---
---- A target is a MagicDNS name of the tailnet (`wiki.example.ts.net`, or
---- `wiki` under the node's own suffix), a Tailscale Service's name, or an
---- address of the tailnet. [`Proxy.dial`] dials only those: the proxy
---- carries nothing to the internet, so a browser that sends it everything
---- reaches only the tailnet. Told that its node has an exit node
---- ([`Tailnet.Node.use_exit_node`]), it dials public hosts through that
---- one too, and never by the machine's own network. [`Proxy.report`] is
---- a status page, how the tailnet is reached, and [`Proxy.home`] the
---- tailnet's home page. Whoever reaches a proxy with no password acts as
---- the node's user on the tailnet: listen on the loopback alone.
+--- The router dials the names and the addresses of the tailnet alone, and
+--- with an exit node public hosts too ([`Router.tailnet`]).
+--- [`Proxy.report`] is a status page, how the tailnet is reached, and
+--- [`Proxy.home`] the tailnet's home page. Whoever reaches a proxy with no
+--- password acts as the node's user on the tailnet: listen on the loopback
+--- alone.
 --- @public
 
-local Address = require("cosmic.relay.address")
 local Clock = require("cosmic.clock")
-local Failure = require("cosmic.failure")
 local HostName = require("internal.cosmic.host_name")
 local Html = require("cosmic.html")
-local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
-local Net = require("cosmic.net")
 local NetProxy = require("cosmic.net.proxy")
-local type Netstack = require("cosmic.netstack")
-local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local type Tailnet = require("cosmic.tailnet")
 local type TsNode = require("cosmic.tailscale.node")
 
 local record Proxy
-  --- What [`Proxy.dial`] dials through: a [`cosmic.tailnet`] node, or
-  --- a test's stand-in.
-  interface Node
-    --- The address of a name of the tailnet, as [`Tailnet.Node.lookup`].
-    lookup: function(Node, name: string): string?
-    --- Connects over the tailnet, as [`Tailnet.Node.dial`].
-    dial: function(Node, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
-    --- The tailnet's MagicDNS suffix, as [`Tailnet.Node.suffix`].
-    suffix: function(Node): string
-  end
-
-  --- What [`Proxy.dial`] dials beside the tailnet.
-  record Reach
-    --- Public hosts, for a node that has an exit node.
-    exit?: boolean
-  end
-end
-
---- What a refusal of [`Proxy.dial`] says.
-local OUTSIDE <const> = "the proxy reaches the tailnet alone"
---- Of Tailscale's addresses, 4via6: a subnet router's way to the hosts of
---- its routes, which the node does not take (see the TODO below).
-local VIA6 <const> = assert(Ip.prefix("fd7a:115c:a1e0:b1a::/64"))
-
---- Whether `address`, a numeric address, is one of the tailnet's.
-local function on_tailnet(address: string): boolean
-  local bytes = Packet.address(address)
-  return bytes ~= nil and Ip.tailscale(bytes) and not Ip.contains(VIA6, bytes)
-end
-
--- TODO: subnet routes (a peer's advertised ranges, and their 4via6
--- addresses) and names the tailnet's own DNS servers answer (split DNS)
--- are refused; waits on [`cosmic.tailnet`] taking subnet routes and
--- resolving through those servers (its own TODOs).
-
---- Dials through `node` the targets of its tailnet alone: a name its map
---- holds ([`Tailnet.Node.lookup`]) or a numeric address in Tailscale's
---- ranges (100.64.0.0/10, fd7a:115c:a1e0::/48, but 4via6). Any other is refused
---- with a [`Failure`] saying so ([`NetProxy.is_outside`]), before a packet
---- is sent. A name under the tailnet's own suffix that the map lacks
---- is no such refusal: the tailnet's to name, it is reached no other way.
----
---- With `reach.exit` true, every other host is dialed through `node` as
---- well, but this machine and its own network: a loopback, link-local or
---- private address, a name of one label, or one under `localhost` or
---- `local`. Those alone are then [`NetProxy.is_outside`], so that no public
---- host is reached around the exit node ([`NetProxy.or_direct`]) while that
---- one is away.
-function Proxy.dial(node: Proxy.Node, reach?: Proxy.Reach): NetProxy.Dial
-  local exit = reach ~= nil and reach.exit == true
-  return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-    local address = node:lookup(host)
-    if address == nil then
-      -- The tailnet's own to name, so never looked for elsewhere.
-      if HostName.under(host, node:suffix()) then
-        return nil, Failure.new("no node or service of the tailnet is named " .. host)
-      end
-      if exit and not HostName.is_local(host) then
-        return node:dial(host, port, { timeout_ns = timeout_ns })
-      end
-      return nil, NetProxy.outside(host .. " is no name of the tailnet (" .. OUTSIDE .. ")")
-    end
-    if not on_tailnet(address) and not (exit and Address.refused(address, {}) == "") then
-      if exit and not HostName.is_local(address) then
-        return nil, NetProxy.not_carried(address .. " is not public: no exit node carries it")
-      end
-      return nil, NetProxy.outside(address .. " is no address of the tailnet (" .. OUTSIDE .. ")")
-    end
-    return node:dial(address, port, { timeout_ns = timeout_ns })
-  end
 end
 
 --- The node's own name of one label, as control named it (`laptop`, or

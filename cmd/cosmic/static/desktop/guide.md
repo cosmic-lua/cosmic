@@ -226,8 +226,14 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
 
-`open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. An agent can also
-draw an app that stays. Ask one: "Make a side panel app that shows my agents."
+`open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. To speak of something that you
+see, select it and press Comment, or put `comment` behind a line:
+
+```sh
+cosmic check 2>&1 | comment what do I do about this
+```
+
+An agent can also draw an app that stays. Ask one: "Make a side panel app that shows my agents."
 
 An app is a file in `apps`, and it opens again with the desktop. `open NAME` opens one that you closed, and `rm` ends it. If
 one is in your way at the start, add `?plain` to the address: the desktop starts without apps and without your `desktop.css`.

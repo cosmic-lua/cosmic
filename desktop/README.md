@@ -71,8 +71,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
   desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
-- [`comment.js`] offers a button for words that the person selects in a talk, a file or a terminal while a chat is open: they
-  stand above the message field with where they are from, and go with the next message.
+- [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
+  the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
 - [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
   key that the tab holds, and the words come into the message field, to be read before they are sent.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
