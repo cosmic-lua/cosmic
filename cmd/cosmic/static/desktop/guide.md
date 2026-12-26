@@ -38,6 +38,9 @@ Mend it, and press Run:
 edit lost.tl
 ```
 
+A click with Cmd, or Ctrl where this is no Mac, opens what a word names: on `lost.tl:3` in the answer above, the editor opens at that line.
+It works in every window, for files, their lines and sites.
+
 ## 3. Ask a file a question
 
 CSV, JSON and SQLite files all answer SQL.
@@ -197,6 +200,15 @@ cosmic tailscale up
 A machine of your tailnet that offers itself as an exit node, `home` say, takes this tab to any site, also those that a
 browser keeps from other pages: `cosmic tailscale up --exit-node home`
 
+The machines are files, and to open one of their ports is to connect to it. This lists those that are there, talks to a port of `home`, and waits
+for the next machine that calls this one:
+
+```sh
+grep -l '"online":true' /net/peers/*/status
+{ echo hello >&3; cat; } 3<> /net/peers/home/tcp/9000 <&3
+cat /net/listen/8000
+```
+
 Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a model with cosmic as its tool: `cosmic agent ask`:
 
 ```sh
@@ -209,11 +221,11 @@ The agent sees this desktop: it reads, opens, draws in and arranges windows. It 
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
 ```
 
-The windows are files too, so a script arranges them, and `$WINDOWID` is the number of the terminal it runs in. On a
+The windows are files too, so a script arranges them, and `$WINDOWID` is the id of the terminal it runs in. On a
 wide screen this puts them side by side, each 280 pixels wide at least, and `place 50% 0 50% 100%` is the right half:
 
 ```sh
-set -- /dev/windows/*/ctl; i=0
+set -- $(grep -l '"open":true' /dev/windows/*/ctl); i=0
 for window; do echo place $((i * 100 / $#))% 0 $((100 / $#))% 100% > $window; i=$((i + 1)); done
 ```
 
@@ -225,6 +237,34 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 ```
 
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
+
+`cat /dev/windows/k7f2/settings` shows what can be set of a window, and `echo wrap off > /dev/windows/k7f2/settings` sets one of them; `open` shows that
+file in an editor, where Save sets them. What new editors and apps begin with is in a file of yours, by the name of the file or the app, or for each `editor`:
+
+```sh
+echo '*.md: wrap off' >> ~/.config/cosmic/settings
+```
+
+You also say what a text opens. Put rules in the file `open.tl`, and a click with Cmd or Ctrl, a tap on a phone, and `open` go by them first:
+
+```teal
+local Open = require("cosmic.open")
+Open.run({
+  { match = [[#(\d+)]], site = "https://github.com/cosmic-lua/cosmic/pull/$1" },
+  { match = [[note:(\w+)]], file = "notes/$1.md" },
+  { match = [[commit ([0-9a-f]{7,})]], command = "git show $1" },
+  { match = [[ask: (.+)]], comment = "Look into this: $1" },
+})
+```
+
+A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits in the message box, with the line.
+`cosmic docs cosmic.open` tells more.
+
+A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that
+is not saved. `grep -il heron /dev/windows/*/body` finds an old talk, `open k7f2` brings that window back, and `rm -r /dev/windows/k7f2`
+removes it for good. What looks like a key is not shown there.
+
+The bar of `open chat` lists the models, and `cosmic agent model` does too: the one that you choose answers from then on.
 
 `open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. To speak of something that you
 see, select it and press Comment, or put `comment` behind a line:

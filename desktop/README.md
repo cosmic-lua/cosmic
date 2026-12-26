@@ -15,10 +15,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
   the file `key`, or, once `cosmic lock` has run, sealed by a passkey in the file `lock`. So a lock changes these two alone. A store
   from before this that no passkey locks is not opened: the page offers to start over.
-- [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
-  has too. A question of the page lies in it as long as it is seen whole there.
+- [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages. `New` opens another chat, and `open chat` the last one again. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
-  the question is kept, as the secret `chat.asks`, until they say something.
+  the question is kept in the window's folder until they say something. The list in its bar holds the models that
+  `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
 - [`prompt.js`] has a terminal's prompt take plain words for the agent beside commands, once there is a key. The shell says whose
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
@@ -40,13 +40,26 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait`
   hears of it.
-- [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
-  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
+- [`windows.js`] gives each window as files too, `/dev/windows/ID/ctl` and `body`, with the rights of those calls:
+  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/k7f2/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
   terminal's own. Where something runs in a window, its row says what (`runs`), and `echo stop > …/ctl` ends it, as Ctrl-C or
   Stop does. What is written to the `body` of an editor or a
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
-  `cosmic check > /dev/windows/3/body`, `cat /dev/events | grep opened`
+  `cosmic check > /dev/windows/k7f2/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
+- `/dev/windows/ID/settings` has a line for each setting of a window, which [`cosmic/settings.tl`] writes, reads and checks. A window says what it has by
+  `w.settings()`, and an app by [`cosmic/ui.tl`]'s `settings`: an editor has `wrap` and `numbers`, a chat has `model`. What a new window begins with
+  is in `~/.config/cosmic/settings`, as `editor: wrap off`, `*.md: numbers on` or `NAME: size 20` for the app `NAME`; `agent: model haiku` there is what
+  `cosmic agent model` keeps. What was set of an editor or an app stays with its window. [`tests/settings.cjs`] tests this.
+- [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
+  to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
+  for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
+- `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
+  change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
+  for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
+- A window keeps what is its own in `.local/share/windows/ID`: the sessions of its agent, and, once it is closed, what it showed. So a closed
+  chat or terminal, or a text that was not saved, is still in `/dev/windows`, with `"open":false` in its `ctl`, until `rm -r /dev/windows/ID`
+  removes it with that folder; an agent asks first. `open ID` opens it again. A window that only shows a file leaves nothing.
 - A page that an agent draws shows what is in it. Its scripts read nothing else: no file, no site, no command, and none of the calls above.
   A link asks the person each time, unless its host has a yes. A site of the tailnet or the tunnel then opens in its window, and any other
   in a tab of the browser. What goes
@@ -65,6 +78,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   thing that nothing keeps it from is to hold the graphics card, which all windows share, for one frame; it is not drawn again after that.
   [`apps/darkroom.tl`] changes the colors of a photo so, and [`tests/shader.cjs`] tests it.
 - [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
+- `language.js` keeps one `cosmic lsp` for each project with a `.tl` file that a person types in, in any app's editor. It shows what a build would
+  refuse, in place and in a list, and `hints.js` the names that fit and the help of a name. Both are read at the first key, so no start waits for them.
 - The windows of files, of machines and of the log are such apps as well, [`apps/files.tl`], [`apps/machines.tl`] and [`apps/log.tl`], and so is what shows a picture, a text or Markdown, [`apps/view.tl`], and what edits one, [`apps/edit.tl`], one program for each file, which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
@@ -102,17 +117,19 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   OpenRouter or OpenAI, by the key that the tab holds. The words come into the message field, to be read before they are sent.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
-- Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
-  cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
+- Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
+  cannot write one database. Six work at a time, and they write 40 messages
   to one another before the person must do something for them, as each costs money. So an app writes to an agent only after the
-  person pressed a button in it, or Enter in a field, one `agent` or `tell` for each press, which [`views.js`] tells. A chat that is closed opens again with
-  `open chat N`, and its program ends a minute after its last turn, until the next.
+  person pressed a button in it, or Enter in a field, one `agent` or `tell` for each press, which [`views.js`] tells. The program of a chat ends a minute after its last turn, until the next.
 - [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
 - On a phone ([`phone.js`]) one window has the whole screen. Its title bar lies at the bottom, with a button that counts the windows. That
   button, or a tap on the bar, lists them, and a swipe along the bar goes to the next one. Under a terminal lies a row of buttons ([`taps.js`]):
   the lines entered last, or, after a tap on a file, a site or a line, what can be done with it, as [`cmd/cosmic/tabos/tap.tl`] says.
   Each button shows the whole line that it enters. [`tests/phone.cjs`] and [`tests/taps.cjs`] test this.
+- [`cmd/cosmic/tabos/meant.tl`] alone says what a text names: a file or a folder that is there, `FILE:LINE:COLUMN`, a site, or an app.
+  `open`, `edit`, the `open` of an agent, a tap on a phone, and a click with Cmd or Ctrl ([`taps.js`]) all ask it. A name is read first in
+  the folder where the line ran that printed it, or in that of the file that shows it, then in the home directory. [`tests/meant.cjs`] tests this.
 - The microphone in a phone's bar ([`speak.js`]) shows what is heard on a sheet, where the person corrects it. It goes to the agent when they
   press Send, and nowhere before. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
   iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
@@ -187,12 +204,15 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
+[`cmd/cosmic/tabos/meant.tl`]: ../cmd/cosmic/tabos/meant.tl
 [`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic.measure`]: ../cosmic/measure.tl
+[`cosmic/open.tl`]: ../cosmic/open.tl
+[`cosmic/settings.tl`]: ../cosmic/settings.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
 [`desktop.yml`]: ../.github/workflows/desktop.yml
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
@@ -204,6 +224,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
+[`net.js`]: ../cmd/cosmic/static/desktop/net.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
@@ -219,9 +240,14 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
+[`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
+[`tests/models.cjs`]: tests/models.cjs
+[`tests/net.cjs`]: tests/net.cjs
+[`tests/open.cjs`]: tests/open.cjs
 [`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
+[`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/speak.cjs`]: tests/speak.cjs

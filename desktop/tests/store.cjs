@@ -4,6 +4,8 @@ const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=requir
 const from=path.resolve(__dirname,'../store'),dir=fs.mkdtempSync(L.dir+'/store-');for(const name of ['server.js','wrangler.json'])fs.copyFileSync(`${from}/${name}`,`${dir}/${name}`);
 fs.writeFileSync(dir+'/.dev.vars',`OWNER=${createHash('sha256').update(INVITE).digest('hex')}\n`);
 const server=spawn(process.env.WRANGLER??'wrangler',['dev','--port',PORT],{cwd:dir,detached:true,stdio:'ignore',env:{...process.env,WRANGLER_SEND_METRICS:'false',CI:'1'}});const over=()=>{try{process.kill(-server.pid)}catch{}};
+// run.mjs ends what takes too long so, and tries again: the port has to be free then.
+process.on('SIGTERM',()=>{over();process.exit(1);});
 /** One keeper of passkeys for all browsers, as Chromium's own test one gives no other browser what makes its secrets. */
 const keeper=which=>{const id=new Uint8Array(16).fill(7),rest={type:'public-key',id:'x',rawId:id.buffer};
  navigator.credentials.create=async()=>({...rest,getClientExtensionResults:()=>({prf:{enabled:true}})});

@@ -41,8 +41,8 @@
   },
 
   jobs: {
-    # It holds no secret. All it runs from elsewhere is Playwright, by the digests of its lock file, in the Chrome of
-    # the runner's image, which is what a visitor has. The program that goes up is made in a job without them (`site`).
+    # It holds no secret. All it runs from elsewhere is Playwright, and Cloudflare's wrangler for the store, by the digests
+    # of their lock file, in the Chrome of the runner's image, which is what a visitor has. The program that goes up is made in a job without them (`site`).
     desktop: {
       name: "desktop",
       "runs-on": "ubuntu-24.04",
@@ -77,8 +77,14 @@
           run: "sh desktop/programs.sh && echo \"digest=$(sh desktop/digest.sh)\" >> \"$GITHUB_OUTPUT\"",
         },
         {
-          name: "fetch Playwright",
-          run: "mkdir \"$RUNNER_TEMP/playwright\" && cp desktop/tests/package.json desktop/tests/package-lock.json \"$RUNNER_TEMP/playwright\" && cd \"$RUNNER_TEMP/playwright\" && npm ci --ignore-scripts --no-audit --no-fund && printf '%s\\n' \"CHROME=$(command -v google-chrome)\" \"NODE_PATH=$RUNNER_TEMP/playwright/node_modules\" >> \"$GITHUB_ENV\" && google-chrome --version",
+          name: "fetch Playwright and wrangler",
+          run: "mkdir \"$RUNNER_TEMP/playwright\" && cp desktop/tests/package.json desktop/tests/package-lock.json \"$RUNNER_TEMP/playwright\" && cd \"$RUNNER_TEMP/playwright\" && npm ci --ignore-scripts --no-audit --no-fund && printf '%s\\n' \"CHROME=$(command -v google-chrome)\" \"NODE_PATH=$RUNNER_TEMP/playwright/node_modules\" \"WRANGLER=$RUNNER_TEMP/playwright/node_modules/.bin/wrangler\" >> \"$GITHUB_ENV\" && google-chrome --version",
+        },
+        {
+          name: "run the tests of the store",
+          "timeout-minutes": 5,
+          # reads: desktop/store/test.mjs
+          run: "node desktop/store/test.mjs \"$WRANGLER\"",
         },
         {
           name: "run the browser tests",
@@ -244,7 +250,7 @@
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "cloudflare-site",
-            path: "desktop/cloudflare/wrangler.json\ndesktop/cloudflare/out\n",
+            path: "desktop/cloudflare/wrangler.json\ndesktop/cloudflare/out\ndesktop/store/wrangler.json\ndesktop/store/server.js\n",
             "retention-days": 1,
             "if-no-files-found": "error",
             overwrite: true,
@@ -299,19 +305,24 @@
           env: {GH_TOKEN: "${{ github.token }}"},
           run: "cd \"$RUNNER_TEMP\"; code=$(curl -sS --retry 5 -o up -w '%{http_code}' https://use.cosmic.as/commit.txt); [ \"$code\" != 404 ] || { echo 'what is up names no commit'; exit 0; }; [ \"$code\" = 200 ]; up=$(tr -cd 0-9a-f < up | cut -c1-40); how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$up...$GITHUB_SHA\" --jq .status 2> why) || { cat why; grep -q 'HTTP 404' why; how=unknown; }; echo \"$GITHUB_SHA is $how of $up\"; [ \"$how\" != behind ]",
         },
+        # The store first, as the page may ask what only the newer one knows.
         {
           name: "put it at Cloudflare",
           "working-directory": "ci",
           env: {
             CLOUDFLARE_ACCOUNT_ID: "${{ vars.CLOUDFLARE_ACCOUNT_ID }}",
             CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}",
-            CONFIG: "${{ runner.temp }}/site/wrangler.json",
+            SITE: "${{ runner.temp }}/site",
           },
-          run: "cosmic-ci cloudflare-deploy",
+          run: "CONFIG=\"$SITE/store/wrangler.json\" cosmic-ci cloudflare-deploy && CONFIG=\"$SITE/cloudflare/wrangler.json\" cosmic-ci cloudflare-deploy",
+        },
+        {
+          name: "see the store refuse who does not sign",
+          run: "for try in 1 2 3 4 5 6; do code=$(curl -sS --max-time 20 -o answer -w '%{http_code}' \"https://cosmic-store.cosmic-as.workers.dev/1/$(printf '%064d' 0)\") || true; [ \"$code\" = 401 ] && exit 0; sleep 10; done; echo \"it answers $code\"; cat answer; exit 1",
         },
         {
           name: "see it at its address",
-          env: {SITE: "${{ runner.temp }}/site/out/index.html"},
+          env: {SITE: "${{ runner.temp }}/site/cloudflare/out/index.html"},
           run: "version=$(grep -o '[0-9a-f]\\{10\\}/app.js' \"$SITE\"); for try in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -s \"https://use.cosmic.as/?$GITHUB_RUN_ID-$try\" | grep -q \"$version\" && echo \"$version is up\" && exit 0; sleep 10; done; echo \"use.cosmic.as does not show $version\"; exit 1",
         },
       ],

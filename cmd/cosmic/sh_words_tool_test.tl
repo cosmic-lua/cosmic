@@ -153,7 +153,7 @@ local function test_words_go_to_the_agent_and_commands_to_the_shell(tmp: string)
     assert(not Poll.readable(on.master, Clock.ms(500)) and #bodies == 3)
     -- The model that was chosen meanwhile answers in the shell's own session.
     types("\21")
-    assert(Choice.keep(home .. "/.config/cosmic/agent-model", "haiku"))
+    assert(Choice.keep(home .. "/.config/cosmic/settings", "haiku"))
     types("and what is that?")
     sees("\u{2726} and what is that?")
     types("\r")
