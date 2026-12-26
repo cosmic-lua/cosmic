@@ -362,16 +362,23 @@ local function add_modules(making: Making, modules: {string}, rows: {string: {Ro
     called(making, module, address)
     called(making, module:gsub("^cosmic%.", ""), address)
   end
-  for _, module in ipairs(modules) do
-    local address = "docs/" .. module
-    local text = making.pages[address]!.markdown
-    for _, row in ipairs(rows[module]!) do
-      if row.symbol ~= "" and row.kind ~= "value" then
-        -- A field stands in the section of what holds it. A record that stands for its module has none where there is nothing
-        -- to say of it.
-        local home = if holds(row.kind) or row.kind == "function" then row.name else parent_of(row) or row.name end
-        local section = text:find("\n## `" .. home .. "`\n", 1, true) ~= nil
-        called(making, row.name, address .. (if section then "#" .. home else "" end))
+  -- What has a section of its own takes its name before a field does.
+  for _, fields in ipairs({ false, true }) do
+    for _, module in ipairs(modules) do
+      local address = "docs/" .. module
+      local text = making.pages[address]!.markdown
+      local function told(name: string): boolean
+        return text:find("\n## `" .. name .. "`\n", 1, true) ~= nil
+      end
+      for _, row in ipairs(rows[module]!) do
+        local whole = holds(row.kind) or row.kind == "function"
+        if row.symbol ~= "" and row.kind ~= "value" and whole ~= fields then
+          -- A field stands in the section of what holds it, but another name of a type in that type's. A record that stands
+          -- for its module has no section where there is nothing to say of it.
+          local alias = row.signature:match("^type [%w_]+ = ([%w_]+)$")
+          local home = if whole then row.name elseif alias ~= nil and told(alias) then alias else parent_of(row) or row.name end
+          called(making, row.name, address .. (if told(home) then "#" .. home else "" end))
+        end
       end
     end
   end

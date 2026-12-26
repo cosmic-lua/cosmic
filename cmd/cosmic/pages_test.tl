@@ -70,9 +70,10 @@ local function test_a_module_a_code_a_guide_and_a_verb_have_a_page()
   holds("errors/nil_not_allowed", { "an error of types", '<h2 id="how-to-mend-it">', "&lt;value&gt;" })
   holds("guides/sql", { "<h1", 'aria-current="true">Guides' })
   holds("help/test", { "usage: cosmic test", "--bail" })
-  -- The value of an enum may have a dot in it, and a string of an example keeps its lines as they are.
+  -- The value of an enum may have a dot in it.
   holds("docs/cosmic.archive.md", { '- `"tar.gz"`', '- `"zip"`' })
   assert(book.pages["errors/any_use"]!.markdown:find("[`cosmic.shape`](/docs/cosmic.shape)", 1, true) ~= nil)
+  assert(book.names["Flags.Spool"] == "docs/cosmic.flags#Spool", "another name of a type leads to the type")
   assert(book.names["Csv.Options.delimiter"] == "docs/cosmic.csv#Csv.Options")
   assert(book.names["Csv.decode"] == "docs/cosmic.csv#Csv.decode" and book.names["csv"] == "docs/cosmic.csv")
   assert(book.names["nil_not_allowed"] == "errors/nil_not_allowed" and book.names["cosmic test"] == "help/test")
