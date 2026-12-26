@@ -176,6 +176,10 @@ The desktop measures each app, with nothing in the app for that. In a terminal:
 All times are in ms. The table `event` has when each view of 50 ms or more came.
 The numbers stay in this browser.
 
+To time a part of the app by itself, give it a name with [`Measure.span`]. It is
+then the kind `span`, as `apps/notes.tl parse`. The kind `sql` has the time that
+the app spent in SQLite.
+
 ## for an agent, and for scripts
 
 An agent on the desktop writes `apps/NAME.tl` and opens it, like you. Where there
@@ -202,6 +206,7 @@ or `desk arrange '{"tile": [1, 2]}'`.
 [`cosmic.svg`]: ../../cosmic/svg.tl
 [`cosmic.ui`]: ../../cosmic/ui.tl
 [`Fs.mkdirs`]: ../../cosmic/fs.tl
+[`Measure.span`]: ../../cosmic/measure.tl
 [`Ui.button`]: ../../cosmic/ui.tl
 [`Ui.card`]: ../../cosmic/ui.tl
 [`Ui.check`]: ../../cosmic/ui.tl

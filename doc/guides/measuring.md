@@ -216,6 +216,20 @@ A test prints its report where `cosmic test --show-output` shows it, beside
 the pass. The flag runs the test files a line names, whatever verdict stands. A program prints
 it when it ends.
 
+## a program at work
+
+[`cosmic.measure`] keeps what a program does, and how long that takes, in a
+SQLite file. It needs no change to the program:
+
+    COSMIC_MEASURE=measures.db cosmic app.tl
+    cosmic sql 'SELECT * FROM summary ORDER BY total DESC' measures.db
+
+The library tells of its HTTP requests, the routes of a web app, its SQL and
+its child programs. A program adds its own parts with [`Measure.span`], and
+one that is always to be measured calls [`Measure.begin`], as one that
+`cosmic build` made must. While nothing is measured, this costs nothing that
+can be seen; while it is, about a microsecond for each thing.
+
 ## a profiler
 
 A sampling profiler needs no change to the code it measures.
@@ -233,3 +247,6 @@ has the variables and the other lists.
 
 [`Clock.report`]: ../../cosmic/clock.tl
 [`Clock.span`]: ../../cosmic/clock.tl
+[`cosmic.measure`]: ../../cosmic/measure.tl
+[`Measure.begin`]: ../../cosmic/measure.tl
+[`Measure.span`]: ../../cosmic/measure.tl
