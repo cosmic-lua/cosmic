@@ -402,12 +402,15 @@ const Lock = {
 };
 const ELSEWHERE = 'This page is open in another tab. Close that tab, then load this one again.';
 let started, failed, held;
-/** Takes the store for this tab, until it closes: false where another tab has it. */
+/** Takes the store for this tab, until it closes: false where another tab has it. The page that this one takes the place of may
+ *  still have it for a moment, so it waits that long. */
 function hold() {
-  return held ??= new Promise(done => navigator.locks.request(BASE, {ifAvailable: true}, lock => {
-    done(!!lock);
-    if (!lock) held = null;
-    return lock && new Promise(() => {});
+  return held ??= new Promise((done, fail) => navigator.locks.request(BASE, {signal: AbortSignal.timeout(3000)}, () => {
+    done(true);
+    return new Promise(() => {});
+  }).catch(error => {
+    held = null;
+    if (error.name === 'TimeoutError') done(false); else fail(error);
   }));
 }
 /** Opens the store in use, and resolves once cosmic runs. `make` has it made first. */
