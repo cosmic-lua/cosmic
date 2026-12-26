@@ -294,8 +294,9 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
   return { label = label, dest = unescape(dest), title = unescape(title), stop = after + 1 }
 end
 
---- `text`, in which nothing is markup, as HTML with each time in it a `<time>`.
-local function timed(text: string): string
+--- The bytes `from` to `to` of `all`, in which nothing is markup, as HTML with each time in it a `<time>`.
+local function timed(all: string, from_byte: integer, to: integer): string
+  local text = all:sub(from_byte, to)
   if text:find("%dT%d") == nil then return esc(text) end
   local out: mut {string} = {}
   local pos, from = 1, 1
@@ -309,8 +310,11 @@ local function timed(text: string): string
       _, zone = text:find("^[+-]%d%d:%d%d%f[^%w]", whole + 1)
     end
     -- One that is part of a longer word, as a file's name or a URL, is that word's.
-    if zone ~= nil and (text:find("^[/=&?+%%@#~._-]", first - 1) == nil or first == 1) and
-        text:find("^[/=&?+%%@#~_-]", zone + 1) == nil and text:find("^[.:]%w", zone + 1) == nil then
+    local start = from_byte + first - 1
+    local before = all:sub(math.max(1, start - 4), start - 1)
+    local after = if zone ~= nil then all:sub(from_byte + zone, from_byte + zone + 3) else "" end
+    if zone ~= nil and before:find("[/=&?+%%@#.-]$") == nil and before:find("%w\\?_+$") == nil and
+        after:find("^[/=&?+%%@#-]") == nil and after:find("^[.:]%w") == nil and after:find("^\\?_+%w") == nil then
       local time = text:sub(first, zone)
       table.insert(out, esc(text:sub(pos, first - 1)) .. '<time datetime="' .. time .. '">' .. time .. "</time>")
       pos = zone + 1
@@ -329,7 +333,9 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   local len = #text
   local fails = 0
   local runs = runs_of(text)
-  local words = if in_link then esc else timed end
+  local function words(first: integer, last: integer): string
+    return if in_link then esc(text:sub(first, last)) else timed(text, first, last) end
+  end
 
   local function skip_spaces(from: integer): integer
     local _, e = text:find("^ *", from)
@@ -339,19 +345,20 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   while pos <= len do
     local hit = text:find("[`\\*_~%[!<\n]", pos)
     if hit == nil then
-      nodes[#nodes + 1] = words(text:sub(pos))
+      nodes[#nodes + 1] = words(pos, len)
       break
     end
     local c = text:sub(hit, hit)
     local seg = text:sub(pos, hit - 1)
+    local began = pos
     pos = hit + 1
     if c == "\n" then
       local k = #seg
       while k > 0 and seg:byte(k) == 32 do k = k - 1 end
-      nodes[#nodes + 1] = words(seg:sub(1, k)) .. (if #seg - k >= 2 then "<br>\n" else "\n" end)
+      nodes[#nodes + 1] = words(began, began + k - 1) .. (if #seg - k >= 2 then "<br>\n" else "\n" end)
       pos = skip_spaces(pos)
     else
-      if seg ~= "" then nodes[#nodes + 1] = words(seg) end
+      if seg ~= "" then nodes[#nodes + 1] = words(began, hit - 1) end
       if c == "\\" then
         local nx = text:sub(pos, pos)
         if nx == "\n" then
