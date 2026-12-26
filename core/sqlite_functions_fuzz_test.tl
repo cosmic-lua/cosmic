@@ -366,8 +366,8 @@ local function fuzz_rtree_survives_damaged_trees(tmp: string): Fuzz.Target
       local _, _ = Fs.remove(path)
       -- Not defensive: the damage is written to the tree's shadow tables, which a defensive handle refuses. The
       -- reader below is defensive, as every other handle is.
-      -- Neither handle syncs: the file need not outlive this process, and some 26 syncs an input, each a wait on
-      -- the whole host's disk, once took the test past its deadline.
+      -- Neither handle syncs: the file need not outlive this process, and each of some 26 syncs an input would wait
+      -- on the whole host's disk.
       local db = assert(Sqlite.open(path, { writable = true, create = true, defensive = false, synchronous = "off" }))
       assert(db:exec("CREATE VIRTUAL TABLE b USING rtree_i32(id, x0, x1, y0, y1); BEGIN"))
       for i = 1, rows_n do
