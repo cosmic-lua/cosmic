@@ -161,6 +161,8 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   /** Ends what runs here, and resolves once that is so, also for a window of this file that was closed. */
   const rest = async () => { turn++; end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
 
+  /** Has the app look now at what it looks at every few seconds. */
+  w.ticks = () => { if (live && live.timer !== null) { if (live.owed) live.again = true; else live.send({tick: true}); } };
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
   const run = (code, own, mine, done) => {
     const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(own), problems = [];
@@ -208,6 +210,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
         if (!newest) began ||= performance.now();
         newest = line; one.owed--;
+        if (one.again && !one.owed) { one.again = false; one.send({tick: true}); }
         // Each view may be passed over but for what it opens, once for a press, and no more than a few.
         if (pressed.length && line.includes('"open":')) try { const now = JSON.parse(line); if (now.open && now.count >= pressed[0]) { pressed = pressed.filter(at => at > now.count); for (const what of now.open.slice(0, 5)) Promise.resolve(opens(its, what)).catch(error => note(`${title}: ${error.message}`)); } } catch {}
         // What it prints for itself is no view.

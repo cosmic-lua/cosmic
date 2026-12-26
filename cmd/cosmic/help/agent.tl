@@ -205,6 +205,13 @@
 ---   message, each tool's whole output, and each request with its usage
 ---   and cost (`cosmic docs cosmic.agent.sessions`). The model reads it
 ---   with Host.output and Host.history in run.
+--- - `--transcript file` writes the session as Markdown too, for
+---   `tail -f`, an editor or a viewer: first what was said before, where
+---   the run goes on with a session, then each part once it is done.
+---   Your words are a block quote, the agent's are plain text (a
+---   quote of its own is two levels deep), and what it did is in `<details>`, its long programs and outputs
+---   cut (`cosmic agent show --full` has them whole). The file
+---   holds what the tools read, so you alone can read it.
 --- - A run that ends mid-turn loses nothing: `cosmic agent resume` takes
 ---   the turn up again (`cosmic docs cosmic.agent`).
 --- - A program runs the loop itself with [`cosmic.agent`].
@@ -247,6 +254,10 @@ local mcp: Flags.Option = { value = "file",
 local run_text: Flags.Option = { value = "file",
   about = "what the model reads of the run tool, in place of the text `cosmic agent prompt` shows" }
 
+local transcript: Flags.Option = { value = "file",
+  about = "keep the whole session in this file as Markdown, each part added as it is done, what the agent did in <details>, " ..
+    "cut where it is long; a file that is there is replaced" }
+
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}
   return {
@@ -254,6 +265,7 @@ local function session_spec(): mut {string: Flags.Option}
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--auto"] = auto, ["--grant"] = grant, ["--mcp"] = mcp,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
+    ["--transcript"] = transcript,
   }
 end
 

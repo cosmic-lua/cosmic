@@ -74,13 +74,25 @@ end
 
 local record Machine
   name: string
-  address: string
-  os: string
-  user: string
+  --- these three of a machine alone; of a site of the tailnet, and of an exit node that carries nothing, `about` says what it is
+  address?: string
+  os?: string
+  user?: string
+  about?: string
   online: boolean
+  --- the address of its site, which [`Ui.open`] of an app takes; of a machine it is NAME/, for `http://NAME/` or `https://NAME/`; "" for none
+  open: string
+  --- "used" where it carries every site, as the exit node, "offered" where it may, or ""
+  exit: string
+  --- what the person types to have it carry them, or to end that
+  line: string
 end
 
 local record Machines
+  --- whether this tab is on a tailnet; `cosmic tailscale up` joins one, which is the person's to type
+  joined: boolean
+  --- the exit node that still carries every site, where this tab is on no tailnet
+  exit: string
   machines: {Machine}
 end
 
@@ -470,7 +482,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
     asks(ask, "shell", Shape.record_of("Shell"), Shape.record_of("Ran"),
       "Runs a line in a terminal of yours that the person sees: `help` lists the commands, `cosmic help` those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
     asks(ask, "machines", nothing, Shape.record_of("Machines"),
-      "The machines of the person's tailnet."),
+      "The machines and sites of the person's tailnet, whether this tab is on one, and which of them carries every site, as the exit node."),
   }
 end
 
