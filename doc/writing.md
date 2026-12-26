@@ -166,7 +166,8 @@ Teal doc with `---`, so a `--` note beside it stays out. a doc says
 what a caller needs: what the function takes and returns, how it
 fails, what it guarantees. it says so in prose, and names a parameter
 in backticks where it needs a word: the signature gives the names and
-types, so `@param` and `@return` lines are refused. it does not describe
+types, so `@param` and `@return` lines are refused. a string that
+holds bytes and not text is a [`Codec.Bytes`] there, so the signature says that too. it does not describe
 the implementation unless the caller must know it. a module's leading `---` block says what the module is
 for and the rules that hold across it.
 
@@ -338,6 +339,7 @@ what counts as prose.
    comments`. its description gives the kinds of change made with a few
    examples, any refactor, and any defect found.
 
+[`Codec.Bytes`]: ../cosmic/codec.tl
 [`cosmic.fs.read`]: ../cosmic/fs.tl
 [`cosmic.test`]: ../cosmic/test.tl
 [`doc/contributing.md`]: contributing.md

@@ -139,7 +139,7 @@ local class Public
   --- the modulus n and the exponent e), the raw public key of an ML-DSA
   --- key (FIPS 204's pkEncode: 1312, 1952 or 2592 bytes), the
   --- encapsulation key of an ML-KEM-768 key (FIPS 203's ek: 1184 bytes).
-  bytes: string
+  bytes: Codec.Bytes
 
   --- Whether `signature` is one of `message` under this key, as
   --- [`Secret.sign`] makes it. False for bytes that do not verify, and
@@ -167,7 +167,7 @@ local class Public
   ---   [`Secret.sign`] makes it, and refuses one of the wrong size.
   ---
   ---     local ok = key.public:verify("message", signature)
-  function verify(self, message: string, signature: string): boolean
+  function verify(self, message: Codec.Bytes, signature: Codec.Bytes): boolean
     if self.alg == "ed25519" then return raw_sign.ed25519_verify(self.bytes, message, signature) end
     if self.alg == "p256" then return raw_sign.p256_verify(self.bytes, message, signature) end
     if self.alg == "rsa" then return raw_sign.rsa_verify(self.bytes, message, signature) end
@@ -186,7 +186,7 @@ local class Public
   --- raises.
   ---
   ---     local ok = key.public:verify_pss("message", key:sign_pss("message"))
-  function verify_pss(self, message: string, signature: string): boolean
+  function verify_pss(self, message: Codec.Bytes, signature: Codec.Bytes): boolean
     if self.alg ~= "rsa" then return false end
     return raw_sign.rsa_pss_verify(self.bytes, message, signature)
   end
@@ -208,7 +208,7 @@ local class Public
   ---     local key = Key.generate("ml-kem-768")
   ---     local ciphertext, shared = assert(key.public:encapsulate())
   ---     assert(key:decapsulate(ciphertext) == shared)
-  function encapsulate(self): (string, string) | (nil, Failure)
+  function encapsulate(self): (Codec.Bytes, Codec.Bytes) | (nil, Failure)
     if self.alg ~= "ml-kem-768" then
       error(("key: only an ML-KEM-768 key encapsulates, not %s"):format(self.alg), 2)
     end
@@ -270,7 +270,7 @@ local class Public
   --- Its DER SubjectPublicKeyInfo (RFC 5280, RFC 8410 for Ed25519 and
   --- X25519, RFC 9881 for ML-DSA, RFC 9935 for ML-KEM): the form a certificate and a
   --- certificate signing request name it in.
-  function spki(self): string
+  function spki(self): Codec.Bytes
     local mldsa = MLDSA[self.alg]
     local algorithm =
       if mldsa ~= nil then Der.sequence(Der.oid(mldsa.oid))
@@ -299,7 +299,7 @@ local class Secret
   --- ML-DSA, the 32-byte seed the key pair expands from; for ML-KEM, the
   --- 64-byte seed d || z). Read them
   --- through [`pem`].
-  secret: string
+  secret: Codec.Bytes
   --- Internal: `secret` as the core signs with it, read once, for an
   --- Ed25519, RSA or ML-DSA key; nil for the others.
   signer: raw_sign.SigningKey?
@@ -318,7 +318,7 @@ local class Secret
   --- system's entropy source fails.
   ---
   ---     local signature = key:sign("message")
-  function sign(self, message: string): string
+  function sign(self, message: Codec.Bytes): Codec.Bytes
     if self.alg == "ed25519" then
       return raw_sign.ed25519(assert(self.signer), message)
     end
@@ -340,7 +340,7 @@ local class Secret
   --- other key.
   ---
   ---     local shared = assert(key:decapsulate(ciphertext))
-  function decapsulate(self, ciphertext: string): (string) | (nil, Failure)
+  function decapsulate(self, ciphertext: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
     if self.alg ~= "ml-kem-768" then
       error(("key: only an ML-KEM-768 key decapsulates, not %s"):format(self.alg), 2)
     end
@@ -357,7 +357,7 @@ local class Secret
   --- calls it PS256. Raises for any key but RSA.
   ---
   ---     local signature = key:sign_pss("message")
-  function sign_pss(self, message: string): string
+  function sign_pss(self, message: Codec.Bytes): Codec.Bytes
     if self.alg ~= "rsa" then
       error(("key: only an RSA key signs RSASSA-PSS, not %s"):format(self.alg), 2)
     end
@@ -383,7 +383,7 @@ local class Secret
   ---
   ---     local mine, theirs = Key.generate("x25519"), Key.generate("x25519")
   ---     assert(assert(mine:agree(theirs.public)) == assert(theirs:agree(mine.public)))
-  function agree(self, peer: Public): (string) | (nil, Failure)
+  function agree(self, peer: Public): (Codec.Bytes) | (nil, Failure)
     if self.alg ~= "x25519" or peer.alg ~= "x25519" then
       error(("key: agree takes two X25519 keys, not %s and %s"):format(self.alg, peer.alg), 2)
     end
@@ -534,7 +534,7 @@ end
 --- an algorithm not listed.
 ---
 ---     local key = assert(Key.secret("ed25519", (assert(Rand.entropy(32)))))
-function Key.secret(alg: Key.Algorithm, bytes: string): (Key.Secret) | (nil, Failure)
+function Key.secret(alg: Key.Algorithm, bytes: Codec.Bytes): (Key.Secret) | (nil, Failure)
   check_alg(alg)
   local key, why = make(alg, bytes)
   if key == nil then return nil, Failure.new(why) end
@@ -551,7 +551,7 @@ end
 --- [`Public.verify`]. Raises on an algorithm not listed.
 ---
 ---     local public = assert(Key.public("ed25519", bytes))
-function Key.public(alg: Key.Algorithm, bytes: string): (Key.Public) | (nil, Failure)
+function Key.public(alg: Key.Algorithm, bytes: Codec.Bytes): (Key.Public) | (nil, Failure)
   check_alg(alg)
   if (alg == "ed25519" or alg == "x25519") and #bytes ~= 32 then
     local name = if alg == "ed25519" then "Ed25519" else "X25519" end
