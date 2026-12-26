@@ -1705,7 +1705,7 @@ function Http.fetch(url: string, opts?: Http.FetchOptions): (Http.Reply) | (nil,
     follow = false, fail_status = o.fail_status ~= false, public_only = o.public_only, script = o.script }
   stated(full)
   if url:find("^%a[%w+.-]*://") == nil then
-    return nil, Failure.new("http: " .. require("cosmic.url").without_userinfo(url) .. " names no scheme: give an http or https URL")
+    return nil, Failure.new("http: the URL does not start with http:// or https://")
   end
   local response, why = opened(url, full, { method = o.method, body = o.body })
   if response == nil then
