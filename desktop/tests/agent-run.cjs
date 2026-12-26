@@ -108,7 +108,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('draws at a place','local w = d.draw({title="P", html="p", x=30, y=40, width=400, height=300})\nprint(w.x, w.y, w.width, w.height)\nlocal o = d.open({what="files", x=500, y=40})\nprint(o.kind, o.x)',[],/30\s+40\s+400\s+300\s+files\s+500/);
   await p.evaluate(()=>tab.open('log'));const log=(await ids()).find(([,k])=>k==='log')[0];
   await is('closes a log of mine',`d.close({windows={"${log}"}})\nprint("closed")`,[],/closed/);
-  await p.evaluate(()=>tab.edit('sky.tl'));await p.locator('.window textarea').last().press('x');const edits=(await ids()).find(([,k])=>k==='editor')[0];
+  await p.evaluate(()=>tab.edit('sky.tl'));await p.locator('.editor textarea').last().press('x');const edits=(await ids()).find(([,k])=>k==='editor')[0];
   await is('closes nothing that is not saved',`d.close({windows={"${edits}"}})`,[],/not saved/);
   await p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id);w.sure=true;w.shut();},edits);
   await p.evaluate(()=>tab.open('another'));await wait_ms(2500);const other=(await ids()).filter(([id,k])=>k==='terminal'&&id!==mine).at(-1)[0];

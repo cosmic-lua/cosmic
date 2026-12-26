@@ -17,7 +17,7 @@ const SIGNS = [...'"=(){}[]_,.:<>-#'];
 const PLAIN = {'\u201c': '"', '\u201d': '"', '\u2018': "'", '\u2019': "'", '\u2014': '--', '\u2013': '-', '\u2026': '...'}, FANCY = /[\u2018\u2019\u201c\u201d\u2013\u2014\u2026]/;
 
 function keys(desk) {
-  const row = document.createElement('div'), field = () => desk.querySelector('.window.front .live input');
+  const row = document.createElement('div'), field = () => desk.querySelector('.window.front .live .entry');
   let control = null;
   const press = on => control.setAttribute('aria-pressed', on);
   const play = (key, ctrlKey) => field()?.dispatchEvent(new KeyboardEvent('keydown', {key, ctrlKey, bubbles: true, cancelable: true}));
