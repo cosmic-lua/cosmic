@@ -55,6 +55,7 @@
 local type raw_sqlite = require("internal.cosmic.sqlite")
 
 local sqlite = require("internal.cosmic.sqlite")
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 local Measured = require("internal.cosmic.measured")
@@ -110,7 +111,7 @@ local interface Row
   --- raises.
   text: function(Row, integer): string
   --- The bytes of a BLOB cell. Any other cell raises.
-  blob: function(Row, integer): string
+  blob: function(Row, integer): Codec.Bytes
   --- The bytes of a TEXT or BLOB cell, for a column that may hold
   --- either. An integer, number or NULL cell raises.
   bytes: function(Row, integer): string
@@ -2254,7 +2255,7 @@ end
 --- binds as text, which compares unequal to the same bytes as a blob.
 ---
 ---     db:run("INSERT INTO files VALUES (?1, ?2)", { name, Sqlite.blob(data) })
-function Sqlite.blob(bytes: string): Sqlite.Value
+function Sqlite.blob(bytes: Codec.Bytes): Sqlite.Value
   return { blob = bytes }
 end
 

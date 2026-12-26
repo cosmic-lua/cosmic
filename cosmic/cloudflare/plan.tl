@@ -1,11 +1,11 @@
---- What `cosmic deploy` has to do: what an app says ([`cosmic.cloudflare`]) against what Cloudflare has. Nothing here asks or
+--- What a deploy has to do: what an app says ([`cosmic.cloudflare`]) against what Cloudflare has. Nothing here asks or
 --- changes anything.
 ---
 --- Nothing is kept of an earlier deploy but what each Worker carries: a tag with its app, and on each version that a deploy made
 --- the hash of its content. So Cloudflare is always asked what is there. A version that somebody else made, or an older one that
 --- they went back to, has another hash or none, or is given other things.
 
-local type Cloudflare = require("cosmic.cloudflare")
+local type Cloudflare = require("cosmic.cloudflare.definition")
 
 local record plan
   --- A kind of store.
@@ -43,6 +43,8 @@ local record plan
     content: string
     --- Whether it answers at workers.dev.
     open: boolean
+    --- Whether older versions answer there too, which no app asks for.
+    previews: boolean
   end
   --- What there is at Cloudflare.
   record Actual
@@ -109,10 +111,9 @@ function plan.marks(tags: {string}): plan.Marks
   return { app = app, others = others }
 end
 
---- The tags of a Worker of `app`, which had `others`. One that a line put there with no file is of no app: "".
+--- The tags of a Worker of `app`, which had `others`.
 function plan.tags(app: string, others: {string}): {string}
-  local out: mut {string} = {}
-  if app ~= "" then out[1] = APP_TAG .. app end
+  local out: mut {string} = { APP_TAG .. app }
   for _, tag in ipairs(others) do
     out[#out + 1] = tag
   end
@@ -134,8 +135,8 @@ function plan.stores_of(worker: Cloudflare.Worker, kind: plan.Kind): {string:str
   return (if kind == "d1" then worker.d1 else worker.kv end) or {}
 end
 
---- Whether a program of `cosmic deploy` is there.
-function plan.runs(there: plan.There): boolean
+--- Whether a program of cosmic is there.
+local function runs(there: plan.There): boolean
   for _, bound in ipairs(there.bindings) do
     if bound.type == "durable_object_namespace" and bound.name == plan.PROGRAM and bound.class_name == plan.CLASS then
       return true
@@ -146,13 +147,13 @@ end
 
 --- Why `worker` of `app` may not take the place of what has its name, or nil.
 local function taken(app: string, worker: Cloudflare.Worker, there: plan.There): string?
-  local ran = plan.runs(there)
-  -- One with a program and no tag is of a line that named that program: the first app that has it takes it over.
+  local ran = runs(there)
+  -- One with a program and no tag is of an older cosmic, which left none: the first app that has it takes it over.
   if (there.marks.app == "" and not ran) or (there.marks.app ~= "" and there.marks.app ~= app) then
     if there.marks.app ~= "" then
       return "the Worker " .. worker.name .. " is of the app " .. there.marks.app .. ": deploy it from there, or give this one another name"
     end
-    return "the account has a Worker " .. worker.name .. " that `cosmic deploy` did not make: give this one another name"
+    return "the account has a Worker " .. worker.name .. " that no app of cosmic made: give this one another name"
   end
   if ran and worker.files ~= nil then
     return worker.name .. " is a program there, whose files would be lost: give the Worker with files another name"
@@ -224,12 +225,12 @@ local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There
     end
   end
   local upload = #changes > 0
-  -- A line that names a program does not say if its address is open: whoever closed it keeps it closed.
-  local open = if app == "" then there.open else worker.workers_dev ~= false end
+  local open = worker.workers_dev ~= false
   if there.open ~= open then
     changes[#changes + 1] = "its address on workers.dev, " .. (if open then "open" else "closed" end)
   end
-  return { worker = worker, content = content, first = false, changes = changes, upload = upload, address = there.open ~= open, open = open, secrets = secrets }
+  if there.previews then changes[#changes + 1] = "no address for each version" end
+  return { worker = worker, content = content, first = false, changes = changes, upload = upload, address = there.open ~= open or there.previews, open = open, secrets = secrets }
 end
 
 --- Why `app` cannot be put there, or nil.
@@ -274,11 +275,8 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
   end
 
   local workers: mut {string} = {}
-  -- A line that names a program does not say what else there should be.
-  if app.name ~= "" then
-    for name in pairs(actual.workers) do
-      workers[#workers + 1] = name
-    end
+  for name in pairs(actual.workers) do
+    workers[#workers + 1] = name
   end
   table.sort(workers)
   local function leave(what: string)
@@ -290,7 +288,7 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
       return
     end
     local word = if what:find("^[%w/_-]+$") ~= nil then what else "'" .. what .. "'" end
-    left[#left + 1] = what .. ": `cosmic deploy --delete " .. word .. "` deletes it, with all that it holds"
+    left[#left + 1] = what .. ": `--delete " .. word .. "` deletes it, with all that it holds"
   end
   for _, name in ipairs(workers) do
     local there, worker = actual.workers[name]!, named[name]

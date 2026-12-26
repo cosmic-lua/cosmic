@@ -18,6 +18,7 @@
 --- one that has bytes ahead of it, and `zip -A` can correct one. A symlink's target is
 --- read as a walk reaches the entry, and one that cannot be read fails the walk there.
 
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
@@ -955,7 +956,7 @@ end
 --- A reader over a zip already in memory as `data`. Returns nil and a
 --- Failure for bytes that are no zip or whose central directory is damaged,
 --- as [`Zip.open`] does.
-function Zip.open_string(data: string): (Zip.Reader) | (nil, Failure)
+function Zip.open_string(data: Codec.Bytes): (Zip.Reader) | (nil, Failure)
   local bytes = Fs.positional_string(data)
   local reader, trouble = open_reader(bytes, function(): (true) | (nil, Failure)
     bytes.close()

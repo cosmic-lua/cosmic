@@ -50,7 +50,7 @@ local record X509
     --- Its object identifier, dotted: "2.5.4.3" for a common name.
     oid: string
     --- Its value's content bytes.
-    value: string
+    value: Codec.Bytes
   end
 
   --- One extension of a certificate.
@@ -60,7 +60,7 @@ local record X509
     --- Whether it is marked critical.
     critical: boolean
     --- The DER its extnValue OCTET STRING holds.
-    value: string
+    value: Codec.Bytes
   end
 
   --- What [`X509.decode`] finds in a certificate.
@@ -82,7 +82,7 @@ local record X509
   record VerifyOptions
     --- The certificates, as DER, a chain must end at: one of them is the
     --- trust anchor. At least one.
-    anchors: {string}
+    anchors: {Codec.Bytes}
     --- When the chain must be valid, in nanoseconds since the epoch, as
     --- [`Clock.now_ns`] reads it; now when nil.
     at_ns?: integer
@@ -113,7 +113,7 @@ local NS <const> = 1000000000
 --- memory to check it.
 ---
 ---     local ok, why = X509.verify(chain, { anchors = { root } })
-function X509.verify(chain: {string}, opts: X509.VerifyOptions): (true) | (nil, Failure)
+function X509.verify(chain: {Codec.Bytes}, opts: X509.VerifyOptions): (true) | (nil, Failure)
   if #opts.anchors == 0 then error("x509: opts.anchors names at least one certificate", 2) end
   -- mutation: redundant: raw_x509.verify_chain (core/trust.c) raises the same for an empty chain
   if #chain == 0 then error("x509: the chain holds its leaf at least", 2) end
@@ -138,7 +138,7 @@ end
 --- Raises when there was no memory to check it.
 ---
 ---     assert(X509.check_signature(leaf, "sha256", message, signature))
-function X509.check_signature(cert: string, digest: X509.Digest, message: string, signature: string): boolean
+function X509.check_signature(cert: Codec.Bytes, digest: X509.Digest, message: Codec.Bytes, signature: Codec.Bytes): boolean
   return raw_x509.verify_signature(cert, digest, message, signature)
 end
 
@@ -148,7 +148,7 @@ end
 --- or zero length.
 ---
 ---     local der = assert(X509.ecdsa_der(raw))
-function X509.ecdsa_der(raw: string): (string) | (nil, Failure)
+function X509.ecdsa_der(raw: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
   if #raw == 0 or #raw % 2 ~= 0 then
     return nil, Failure.new(("x509: a raw ECDSA signature is R and S of one size each; its length in bytes is %d"):format(
       #raw))
@@ -163,7 +163,7 @@ end
 --- not base64. It reads no certificate: [`X509.verify`] does.
 ---
 ---     local chain = assert(X509.pem_chain(assert(Fs.read("chain.pem"))))
-function X509.pem_chain(text: string): ({string}) | (nil, Failure)
+function X509.pem_chain(text: string): ({Codec.Bytes}) | (nil, Failure)
   local found: mut {string} = {}
   for body in text:gmatch("%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-(.-)%-%-%-%-%-END CERTIFICATE%-%-%-%-%-") do
     local der, why = Codec.unbase64((body:gsub("%s", "")))
@@ -284,7 +284,7 @@ end
 ---
 ---     local cert = assert(X509.decode(chain[1]))
 ---     assert(cert.version == 3 and not cert.ca)
-function X509.decode(der: string): (X509.Certificate) | (nil, Failure)
+function X509.decode(der: Codec.Bytes): (X509.Certificate) | (nil, Failure)
   local readable, unread = raw_x509.check_certificate(der)
   if not readable then return nil, Failure.new("x509: " .. unread) end
   local outer = Der.sequence_of(der)

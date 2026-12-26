@@ -26,6 +26,13 @@ local Failure = require("cosmic.failure")
 local raw = require("internal.cosmic.text")
 
 local record Codec
+  --- A string that holds bytes and not text: a digest, a key, a sealed
+  --- message. It is another name for `string`, so the checker takes either
+  --- for the other. It tells a reader to spell the value with
+  --- [`Codec.hex`] or [`Codec.base64`] before it goes in a text, and
+  --- tells a language with a type of its own for bytes to use that.
+  --- A parameter of this type takes text too, as the bytes that it is.
+  type Bytes = string
 end
 
 --- The byte at `index` of `text`, raising at the caller where there is
@@ -47,14 +54,14 @@ local refuse <const> = Failure.refuser("codec")
 
 --- Bytes as lowercase hexadecimal, two digits per byte. Returns twice
 --- as many hex digits.
-function Codec.hex(s: string): string
+function Codec.hex(s: Codec.Bytes): string
   return raw.hex(s)
 end
 
 --- The bytes hexadecimal text spells, reading either case. Returns
 --- nil and a Failure for an odd number of digits or a character that
 --- is not a hex digit.
-function Codec.unhex(s: string): (string) | (nil, Failure)
+function Codec.unhex(s: string): (Codec.Bytes) | (nil, Failure)
   local bytes, at = raw.unhex(s)
   if bytes ~= nil then
     return bytes
@@ -89,7 +96,7 @@ end
 
 --- Bytes as base64 in the standard alphabet (`A-Z a-z 0-9 + /`),
 --- `=`-padded to a multiple of four characters, with no line breaks.
-function Codec.base64(s: string): string
+function Codec.base64(s: Codec.Bytes): string
   return raw.base64(s, false, true)
 end
 
@@ -98,7 +105,7 @@ end
 --- outside the alphabet (whitespace and line breaks included), `=`
 --- anywhere but the last one or two places, or a last character whose
 --- unused bits are not zero. `s` is the base64 text.
-function Codec.unbase64(s: string): (string) | (nil, Failure)
+function Codec.unbase64(s: string): (Codec.Bytes) | (nil, Failure)
   return decode(s, false, true, false, "base64")
 end
 
@@ -106,14 +113,14 @@ end
 --- MIME (RFC 2045) writes an email attachment and PEM a key: every CR and
 --- LF is skipped, and the rest is as strict as [`Codec.unbase64`]. Any
 --- other whitespace refuses it. `s` is the base64 text, in lines.
-function Codec.unbase64_lines(s: string): (string) | (nil, Failure)
+function Codec.unbase64_lines(s: string): (Codec.Bytes) | (nil, Failure)
   return decode(s, false, true, true, "base64")
 end
 
 --- Bytes as unpadded base64 in the URL- and filename-safe alphabet
 --- (`-` and `_` in place of `+` and `/`), the form JSON Web Tokens use.
 --- Returns the base64url text, without `=` padding.
-function Codec.base64url(s: string): string
+function Codec.base64url(s: Codec.Bytes): string
   return raw.base64(s, true, false)
 end
 
@@ -122,7 +129,7 @@ end
 --- that leaves one character over, a character outside the alphabet,
 --- or a last character whose unused bits are not zero. `s` is the
 --- base64url text.
-function Codec.unbase64url(s: string): (string) | (nil, Failure)
+function Codec.unbase64url(s: string): (Codec.Bytes) | (nil, Failure)
   return decode(s, true, false, false, "base64url")
 end
 

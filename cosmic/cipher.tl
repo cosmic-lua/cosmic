@@ -31,6 +31,7 @@
 -- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
 -- the public surface.
 local raw = require("internal.cosmic.cipher")
+local type Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Failure = require("cosmic.failure")
 local Key = require("cosmic.key")
@@ -105,7 +106,7 @@ local record Cipher
     --- nonce, so the peer opens the messages in the order they were
     --- sealed. Raises once `math.maxinteger` (2^63 - 1) messages have
     --- been sent, rather than use a nonce twice.
-    seal: function(self: Channel, plaintext: string, aad?: string): string
+    seal: function(self: Channel, plaintext: Codec.Bytes, aad?: Codec.Bytes): Codec.Bytes
 
     --- The plaintext of `sealed`, the peer's next message; nil and a
     --- [`Failure`] when it does not authenticate, as [`Cipher.open`]
@@ -114,7 +115,7 @@ local record Cipher
     --- that fails does not count, so the genuine next one still opens.
     --- nil and a Failure also once `math.maxinteger` messages have been
     --- opened.
-    open: function(self: Channel, sealed: string, aad?: string): (string) | (nil, Failure)
+    open: function(self: Channel, sealed: Codec.Bytes, aad?: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
   end
 end
 
@@ -144,8 +145,8 @@ Cipher.tag_length = 16
 --- Raises when `key` is not [`Cipher.key_length`] bytes or `nonce` not
 --- the algorithm's length: [`Cipher.nonce_length`], or
 --- [`Cipher.extended_nonce_length`] for the 24-byte ones.
-function Cipher.seal(algorithm: Cipher.Algorithm, key: string, nonce: string, plaintext: string,
-                     aad?: string): string
+function Cipher.seal(algorithm: Cipher.Algorithm, key: Codec.Bytes, nonce: Codec.Bytes, plaintext: Codec.Bytes,
+                     aad?: Codec.Bytes): Codec.Bytes
   return raw.seal(algorithm, key, nonce, plaintext, aad)
 end
 
@@ -155,8 +156,8 @@ end
 --- a bit of the ciphertext, the tag, the `aad`, the nonce or the key
 --- differs. Nothing of the message is released then. Raises as `seal`
 --- does, and on any other failure.
-function Cipher.open(algorithm: Cipher.Algorithm, key: string, nonce: string, sealed: string,
-                     aad?: string): (string) | (nil, Failure)
+function Cipher.open(algorithm: Cipher.Algorithm, key: Codec.Bytes, nonce: Codec.Bytes, sealed: Codec.Bytes,
+                     aad?: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
   return raw.open(algorithm, key, nonce, sealed, aad)
 end
 
@@ -172,7 +173,7 @@ end
 --- Nil and a Failure when `peer` is a point of low order, as
 --- `secret:agree(peer)` returns, where Go's would derive a key from an
 --- all-zero secret. Raises unless both keys are X25519.
-function Cipher.box_key(secret: Key.Secret, peer: Key.Public): (string) | (nil, Failure)
+function Cipher.box_key(secret: Key.Secret, peer: Key.Public): (Codec.Bytes) | (nil, Failure)
   if secret.alg ~= "x25519" or peer.alg ~= "x25519" then
     error(("cipher: box_key takes two X25519 keys, not %s and %s"):format(secret.alg, peer.alg), 2)
   end
@@ -207,7 +208,7 @@ end
 ---     local alice = Cipher.channel(to_bob, to_alice)
 ---     local bob = Cipher.channel(to_alice, to_bob)
 ---     assert(bob:open(alice:seal("hello")) == "hello")
-function Cipher.channel(output_key: string, input_key: string, opts?: Cipher.ChannelOptions): Cipher.Channel
+function Cipher.channel(output_key: Codec.Bytes, input_key: Codec.Bytes, opts?: Cipher.ChannelOptions): Cipher.Channel
   local o: Cipher.ChannelOptions = opts or {}
   if #output_key ~= Cipher.key_length or #input_key ~= Cipher.key_length then
     error("cipher: a channel's key is 32 bytes", 2)
@@ -232,7 +233,7 @@ function Cipher.channel(output_key: string, input_key: string, opts?: Cipher.Cha
   end
 
   return {
-    seal = function(_self: Cipher.Channel, plaintext: string, aad?: string): string
+    seal = function(_self: Cipher.Channel, plaintext: Codec.Bytes, aad?: Codec.Bytes): Codec.Bytes
       if sent == math.maxinteger then
         error("cipher: the channel has sealed its last message", 2)
       end
@@ -240,7 +241,7 @@ function Cipher.channel(output_key: string, input_key: string, opts?: Cipher.Cha
       sent = sent + 1
       return sealed
     end,
-    open = function(_self: Cipher.Channel, sealed: string, aad?: string): (string) | (nil, Failure)
+    open = function(_self: Cipher.Channel, sealed: Codec.Bytes, aad?: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
       if received == math.maxinteger then
         return nil, Failure.new("cipher: the channel has opened its last message")
       end

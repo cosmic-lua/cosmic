@@ -1,4 +1,11 @@
-local Cloudflare = require("cosmic.cloudflare")
+local definition = require("cosmic.cloudflare.definition")
+local Shape = require("cosmic.shape")
+
+--- An app, which the tests write as JSON.
+local record Written
+  app: definition.App
+end
+local WRITTEN <const> = Shape.record_of("Written")
 
 local function test_what_cannot_be_is_refused_with_its_name()
   for json, why in pairs({
@@ -13,16 +20,8 @@ local function test_what_cannot_be_is_refused_with_its_name()
       ['{"name":"a","workers":[{"name":"b","program":"p","variables":{"HOME":"y"}}]}'] = "gives the program HOME",
       ['{"name":"a","workers":[{"name":"b","program":"p","kv":{"X-Y":"y"}}]}'] = "no name of a variable",
       ['{"name":"a","workers":[{"name":"b","program":"p","kv":{"X":"y\\""}}]}'] = "a name of a store",
-      ['{"name":"a","workers":[{"name":"b","program":"p","copies":"two"}]}'] = "copies",
-      ['{"name":"a","workers":[{"name":"b","program":"p","copy":"near"}]}'] = "copy",
-      ["[]"] = "cloudflare: ",
   }) do
-    local none, said = Cloudflare.decode(json)
+    local none, said = definition.check(assert(WRITTEN:strict():decode_into('{"app":' .. json .. "}")).app)
     assert(none == nil and tostring(said):find(why, 1, true) ~= nil, json .. ": " .. tostring(said))
   end
-end
-
-local function test_an_app_is_read_whole()
-  local app = assert(Cloudflare.decode('{"name":"a","workers":[{"name":"b","program":"cmd/b","copies":"near","variables":{"X":"y"}},{"name":"c","files":"out"}]}'))
-  assert(app.workers[1]!.copies == "near" and app.workers[1]!.variables!["X"] == "y" and app.workers[2]!.files == "out")
 end
