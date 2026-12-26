@@ -289,11 +289,11 @@ function Commands.machines(me: {string: Json.Value}): {{string: Json.Value}}
     out[#out + 1] = { name = of(me, "exit"), about = "the exit node, which carries nothing: " .. of(me, "exit_why"), online = false, exit = "used", line = ends, open = "" }
   end
   for _, peer in ipairs(machines(me)) do
-    local online, exit, name = peer["online"] == true, of(peer, "exit"), bare(of(peer, "dns"))
+    local online, exit, name = peer["online"] == true, of(peer, "exit"), Commands.word(of(peer, "dns"), of(peer, "address"))
     if exit ~= "used" and not (exit == "offered" and online) then exit = "" end
     out[#out + 1] = { name = short(peer), address = of(peer, "address"), os = of(peer, "os"), user = of(peer, "user"), online = online, exit = exit,
-      line = if exit == "used" then ends elseif exit == "offered" then ends .. Commands.word(of(peer, "dns"), of(peer, "address")) else "" end,
-      open = if not online then "" elseif name ~= "" then name .. "/" else of(peer, "name") .. "/" end }
+      line = if exit == "used" then ends elseif exit == "offered" then ends .. name else "" end,
+      open = if not online or name == "" then "" elseif name:find(":", 1, true) ~= nil then "[" .. name .. "]/" else name .. "/" end }
   end
   return out
 end

@@ -1287,12 +1287,12 @@ async function opens(hand, what, typing) {
   if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
   if (Object.hasOwn(apps, what)) return void open(what);
   // What the window of machines does, as the person who pressed there: it runs a command, or ends the way out. The name of a machine has a slash after it.
-  if (/^(cosmic |exit:$)/.test(what)) {
-    if (!hand.own) throw new Error(`only the desktop's own window does that: type ${what === 'exit:' ? 'cosmic tailscale up --exit-node=' : what} in a terminal`);
+  if (/^(cosmic tailscale up( --exit-node=[\w.:-]*)?|exit:)$/.test(what)) {
+    if (!hand.own || hand.page.key !== 'machines') throw new Error(`only the desktop's own window does that: type ${what === 'exit:' ? 'cosmic tailscale up --exit-node=' : what} in a terminal`);
     if (what !== 'exit:') return void type(what);
     await cosmic('exit', {name: ''}); return looks();
   }
-  const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)+\/$/.test(what) ? `http://${what}` : null;
+  const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)*\/$/.test(what) ? `http://${what}` : null;
   if (hand.own && (site || what.endsWith('/'))) return void browse(what);
   if (!site) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return view(file); }
   await hand.act('open', {what: site});

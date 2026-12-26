@@ -86,6 +86,11 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   const seeing=await shown(/nas/);await shot('machines');ok('the machines show, at once',/nas100\.64\.0\.7  linux  meOpenaway.*Use as exit.*odda site of the tailnet/.test(seeing),seeing);
   await m.getByRole('button',{name:'Use as exit'}).click();ok('a press takes the exit node',/exit-node=out$/.test(await ran(/exit/)),await ran(/exit/));
   await again();await m.getByRole('button',{name:'Open'}).first().click();ok('its site opens, and nobody is asked',/nas/.test(await until(()=>p.locator('.window.front .tools input').inputValue().catch(()=>''),x=>/nas/.test(x)))&&await p.locator('#ask').isHidden());
+  // Off the tailnet the exit node stays until a press ends it, which shows before the next look of the window's own.
+  const off=exit=>p.evaluate(exit=>{tab.desk.machines=async()=>({joined:false,exit,machines:[]});},exit);
+  await off('out');await p.evaluate(()=>tab.open('machines'));await shown(/^outthe exit node/);await off('');const pressed=Date.now();await m.getByRole('button',{name:'Stop as exit'}).click();
+  const ended=await shown(/Join a tailnet/);ok('a press ends the exit node, and joins nothing',/Join/.test(ended)&&Date.now()-pressed<3000&&await p.evaluate(()=>self.went.length)===2,[ended,Date.now()-pressed]);
+  await p.evaluate(()=>{tab.desk.machines=async()=>({joined:true,exit:'',machines:[{name:'out',online:true,open:'',exit:'offered',line:'cosmic tailscale up --exit-node=out'}]});});
   await put('apps/machines.tl',fs.readFileSync(require('path').join(__dirname,'../apps/machines.tl'),'utf8').replace('title = "Machines"','title = "M2"'));
   const mine=window(/^M2$/);await until(()=>mine.count(),x=>x===1);if(phone)await p.evaluate(()=>tab.open('machines'));await mine.getByRole('button',{name:'Use as exit'}).click();
   ok("the person's own runs no command, and says so",/type cosmic tailscale up --exit-node=out in a terminal/.test(await told(/in a terminal/))&&await p.evaluate(()=>self.went.length)===2,await p.evaluate(()=>self.went));
