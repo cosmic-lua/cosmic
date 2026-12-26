@@ -42,9 +42,8 @@ print(Hash.hex_sha256("cosmic"))
 ```
 
 [`Hash.hex_file`] hashes a file in chunks, so a large file is never read
-whole. At the shell, `cosmic hash -a sha256 <file>` prints the same
-lines as `sha256sum`, on every platform; with no `-a`, it prints
-SHA-512, as `sha512sum` does.
+whole. At the shell, `cosmic sh -c 'sha256sum <file>'` does the same on
+every platform.
 
 ## reading a file back
 
@@ -287,8 +286,8 @@ program does the same with [`Git.clone`] and [`Github.create_pull`].
 Each of these verbs does one job at the shell. `cosmic help <verb>` has
 its options.
 
-- `cosmic rand uuid` prints a UUID, and `cosmic rand token` a random
-  token. A program draws one with [`Rand.uuid`].
+- `cosmic -e 'print(Rand.uuid())'` prints a UUID, as a program draws one
+  with [`Rand.uuid`].
 - `cosmic time convert 2026-03-08T12:00Z --zone America/New_York` converts
   a time. It prints the same on every host.
 - `cosmic codec base64 <file>` encodes a file, and `-d` decodes it.

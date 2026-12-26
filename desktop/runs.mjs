@@ -20,7 +20,7 @@ export const runs = [
   ['desktop', '--node'], ['sh', '-i'], ['sh', '-c', 'cosmic --version; ls -l; cat notes.tl | head -2; grep Orion stars.csv | wc'], {words: ['desktop', '--node'], input: ASKED.map((ask, id) => JSON.stringify({id, ...ask}) + '\n').join('')}, ['--version'], ['sky.tl'],
   ['repl', '--prompt'], ['lost.tl'], ['hello.tl'], ['help'],
   ['sql', 'SELECT hours, degrees FROM stars WHERE constellation IS NULL', 'stars.csv'], ['notes.tl', 'Look', 'up'], ['qr', 'https://use.cosmic.as'],
-  ['time', 'add', 'now', '90d'], ['hash', 'stars.csv'], ['archive', 'create', 'sky.zip', 'stars.csv', 'sky.tl'],
+  ['time', 'add', 'now', '90d'], ['archive', 'create', 'sky.zip', 'stars.csv', 'sky.tl'],
   ['json', '$.a', 'none.json'], ['docs', 'Fs.read'], ['fix', 'sky.tl'], ['check', 'sky.tl'],
   ['docs', 'read a csv file'], ['agent', '--help'], ['fetch', '--help'], ['bom'],
   ['git', '--help'], ['signal.tl'], ['postcard.tl'],

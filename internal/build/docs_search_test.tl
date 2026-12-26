@@ -31,7 +31,7 @@ local function test_the_tool_records_the_public_library()
       "AND file NOT GLOB 'cosmic/*/*' AND path NOT IN (SELECT path FROM public_modules)), " ..
       "(SELECT group_concat(path, ' ' ORDER BY path) FROM modules WHERE kind = 'module' AND path LIKE 'cosmic.%' " ..
       "AND path NOT IN (SELECT path FROM public_modules)), " ..
-      "(SELECT count(*) FROM public_modules WHERE path IN ('cmd.cosmic.help.hash', 'cmd.cosmic.help.test'))"))
+      "(SELECT count(*) FROM public_modules WHERE path IN ('cmd.cosmic.help.json', 'cmd.cosmic.help.test'))"))
   local row = assert(rows[1])
   assert(row:integer(1) == 5, "a module any module may require is public, a declaration among them: " .. tostring(row:integer(1)))
   assert(row:integer(2) == 0, "an internal module, a test or a module outside the library is recorded: " .. tostring(row:integer(2)))
