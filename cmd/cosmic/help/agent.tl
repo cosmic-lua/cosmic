@@ -30,7 +30,9 @@
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
 ---   for the turn to end. `/auto` turns auto mode (`--auto`) on or
----   off. `/model <name>` goes on with another model. A failed turn does not end the chat.
+---   off. `/model <name>` goes on with another model. `/clear` begins anew
+---   in the same session: the model reads nothing of what was said, and
+---   `show` still tells it. A failed turn does not end the chat.
 ---   A line that names a PNG, JPEG, GIF or WebP file sends the picture with
 ---   it, and waits for the turn to end: drop the file on the terminal to
 ---   write its name (`what is wrong in shot.png?`).
@@ -139,6 +141,8 @@
 --- - `abort` stops the turn, a tool or a reply where it is. The words so
 ---   far are kept, as a message.
 --- - `resume` finishes an unfinished turn.
+--- - `clear` begins anew after the turn: the model reads nothing of what
+---   was said so far, which stays in the session. A `clear` event says so.
 ---
 --- Between turns, `steer` and `follow_up` run as prompts.
 ---

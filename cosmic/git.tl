@@ -215,24 +215,17 @@ local record Git
     has_history: function(oid: string): boolean
     --- Whether the store holds an object, so it is not wanted again.
     has: function(oid: string): boolean
+    --- Takes an object that came, each once, by its kind and bytes. Its name is not taken on trust: it is hashed here. It is
+    --- packed at once, so a carrier hands on each while others are on their way.
+    take: function(kind: Kind, data: string)
   end
 
-  --- What a [`Carrier`] brought.
+  --- What a [`Carrier`] brought beside the objects it handed to [`Wanted.take`].
   record Carried
-    --- The objects, each once. Their names are not taken on trust: each is hashed here.
-    objects: {Carried.Item}
     --- With a `depth`: the commits the history is now cut at.
     cut: {string}
     --- With a `depth`: the commits it was cut at, whose parents came now.
     uncut: {string}
-
-    --- An object's kind and bytes.
-    record Item
-      --- What the object is.
-      kind: Kind
-      --- Its bytes.
-      data: string
-    end
   end
 
   --- What carries objects and refs to and from a remote in place of smart
@@ -2767,9 +2760,9 @@ local function pack_entry_header(code: integer, size: integer): string
   return table.concat(out)
 end
 
---- The entry of a whole object in a pack.
-local function whole_entry(kind: Git.Kind, data: string): (string) | (nil, Failure)
-  local packed, trouble = Compress.encode("zlib", data)
+--- The entry of a whole object in a pack, at zlib's `level`.
+local function whole_entry(kind: Git.Kind, data: string, level?: integer): (string) | (nil, Failure)
+  local packed, trouble = Compress.encode("zlib", data, { level = level })
   if packed == nil then return nil, trouble end
   return pack_entry_header(KIND_CODES[kind]!, #data) .. packed
 end
@@ -2793,8 +2786,9 @@ local function end_pack(parts: mut {string}): (string) | (nil, Failure)
 end
 
 --- What a carrier brought, in the words a git server answers a fetch
---- with, so that both are read, checked and kept in one way.
-local function carried_reply(carried: Git.Carried): (string) | (nil, Failure)
+--- with, so that both are read, checked and kept in one way. `entries` are
+--- its objects as a pack has them.
+local function carried_reply(carried: Git.Carried, entries: {string}): (string) | (nil, Failure)
   local parts: mut {string} = {}
   for _, oid in ipairs(carried.cut) do
     local line = pkt("shallow " .. oid)
@@ -2807,12 +2801,8 @@ local function carried_reply(carried: Git.Carried): (string) | (nil, Failure)
   if #parts > 0 then parts[#parts + 1] = "0000" end
   local nak = pkt("NAK\n")
   parts[#parts + 1] = nak
-  local pack: mut {string} = { pack_header(#carried.objects) }
-  for _, object in ipairs(carried.objects) do
-    local entry, ctrouble = whole_entry(object.kind, object.data)
-    if entry == nil then return nil, ctrouble end
-    pack[#pack + 1] = entry
-  end
+  local pack: mut {string} = { pack_header(#entries) }
+  table.move(entries, 1, #entries, #pack + 1, pack)
   local sum, strouble = end_pack(pack)
   if sum == nil then return nil, strouble end
   return table.concat(table.move(pack, 1, #pack, #parts + 1, parts))
@@ -6269,13 +6259,26 @@ local class Repository is Git.Repo
         return remote_exchange(r, "/git-upload-pack", MAX_FETCH, asked,
           "application/x-git-upload-pack-request", "application/x-git-upload-pack-result", packs)
       end
+      local entries: mut {string} = {}
+      local unpacked: Failure? = nil
       local carried, ctrouble = carrier:bring({ wants = wants, depth = depth, cuts = shallow,
         has_history = function(oid: string): boolean
           return self:holds(oid) and (reached == nil or reached[oid] == true)
         end,
-        has = function(oid: string): boolean return again ~= true and self:holds(oid) end })
+        has = function(oid: string): boolean return again ~= true and self:holds(oid) end,
+        take = function(kind: Git.Kind, data: string)
+          -- The pack stays here, so the fastest level: it is 8% larger, in half the time.
+          local entry, etrouble = whole_entry(kind, data, 1)
+          if entry == nil then
+            unpacked = unpacked or etrouble
+          else
+            entries[#entries + 1] = entry
+          end
+        end })
       if carried == nil then return nil, ctrouble end
-      local body, btrouble = carried_reply(carried)
+      local failed = unpacked
+      if failed ~= nil then return nil, failed end
+      local body, btrouble = carried_reply(carried, entries)
       if body == nil then return nil, btrouble end
       return { status = 200, body = body, headers = {}, size = #body }
     end

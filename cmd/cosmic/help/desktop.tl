@@ -5,6 +5,9 @@
 --- The cosmic has the whole page in it, so it needs no network. The tab keeps its files in the browser, under the address of
 --- the page: with another port the desktop starts empty, and the files are there again at the old one.
 ---
+--- It has pages to read too, with no desktop: /docs, /errors, /guides and /help, where `/docs/cosmic.csv` or `/errors/nil_not_allowed`
+--- shows what `cosmic docs` says of that name, and with `.md` after it as Markdown.
+---
 --- `cosmic download`, typed in a terminal of the desktop, saves a cosmic with that desktop in it: the files, the windows
 --- and the keys of models and of GitHub, sealed under a key that the page shows once. `desktop` of that file asks for the
 --- key and goes on from there, in a browser that has no desktop at this address yet.

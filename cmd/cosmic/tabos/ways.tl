@@ -40,6 +40,8 @@ local record Request
   path: string
   --- Its headers, a name in small letters and a value each.
   headers: {{string}}
+  --- What it sends to the GraphQL API of GitHub, "" for any other.
+  query?: string
   --- Whether it is `git`, started by a terminal's shell for the person.
   git: boolean
   --- Whether it is an agent, which reaches the models with no question: the keys that go there are the tab's alone then, as
@@ -140,8 +142,17 @@ local function takes(one: Company, path: string): boolean
   return false
 end
 
+--- Whether `body` asks GitHub's GraphQL API for texts of one repository, as [`cosmic.github_carrier`] does, and for nothing else: that
+--- API could change all that the token may.
+local function asks_texts(body: string): boolean
+  local inner = body:match('^{"query":"query{repository%(owner:\\"[%w-]+\\",name:\\"[%w_.-]+\\"%){(.*)}}"}$')
+  if inner == nil then return false end
+  return (inner .. " "):gsub('b%d+:object%(oid:\\"%x+\\"%){%.%.%.on Blob{text}} ', "") == ""
+end
+
 --- Whether the token for GitHub goes with `method` to `path`: what `git` and `git pr` ask, and nothing else of the account.
-local function takes_token(method: string, path: string): boolean
+local function takes_token(method: string, path: string, query: string): boolean
+  if path == "/graphql" then return method == "POST" and asks_texts(query) end
   local rest = path:match("^/repos/[%w_.-]+/[%w_.-]+(.*)$")
   if rest == nil then return false end
   if method == "GET" then
@@ -183,7 +194,7 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
       end
     end
     if name == "authorization" and value == "Bearer " .. Ways.GITHUB then
-      if not asked.git or asked.origin ~= GIT_HOST_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path) then
+      if not asked.git or asked.origin ~= GIT_HOST_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path, asked.query or "") then
         return nil, Failure.new("the GitHub token goes to the repositories of api.github.com alone, for `git`")
       end
       put = "Bearer " .. key("github")
