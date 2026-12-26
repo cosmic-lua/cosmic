@@ -58,7 +58,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
       w.gone = () => { gone = true; asking = false; covered('invite', false); tab.down().catch(() => {}); };
       say(`Joining ${host}… ${close}`);
       try {
-        const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
+        const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, let: true, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
         say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); if (windows.get('invitation') === w) opens('machines');
       } catch (error) { say(`The tab did not join: ${clean(error)}`); }
       if (!gone) { asking = false; covered('invite', false); w.gone = undefined; }
