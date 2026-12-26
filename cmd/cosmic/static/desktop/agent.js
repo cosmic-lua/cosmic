@@ -132,7 +132,7 @@ export class Asker {
 const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
   'Before you open a site or reach a host at a port, auto mode weighs it by what the person asked for, or they are asked: either may say no. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
-  'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
+  'A public site answers only where it lets pages of a browser read it. You cannot push with git or see a key: tell the person the command for it. In your terminal, `cosmic status` and `cosmic agent model` tell how the tab stands and which model answers; `cosmic agent model NAME`, `cosmic update`, `cosmic tailscale up` or `down`, `cosmic lock` and `cosmic unlock` ask the person first. ' +
   'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30, PARTS_MOST = 2000;
 
@@ -545,6 +545,7 @@ export class Agent {
     if (/[\n\r]/.test(line)) throw new Error('one line at a time');
     const w = this.desk.shell(this);
     this.desk.did(this, `ran ${line}`, w);
+    if (w.terminal.asking || w.terminal.quiet) throw new Error(`your terminal, window ${w.id}, asks the person something: they answer there`);
     if (w.terminal.watching || (w.terminal.began && !w.terminal.idle)) throw new Error(`a line still runs in your terminal, window ${w.id}: read() shows what it prints, and close() of the window ends it`);
     const {output, ended, status} = await w.terminal.watched(line, whole(seconds, 1, 100) * 1000, this.over.signal);
     return {window: w.id, output: output.slice(-OUTPUT_MOST), ended, ...(ended ? {status} : {})};

@@ -1,5 +1,6 @@
 // What the word `cosmic` does in a terminal: a few verbs are the tab's own work, whose words its program reads and says
 // (cmd/cosmic/tabos/commands.tl), the lock is the page's, and every other is cosmic itself, a program of its own.
+import {plainly} from './agent.js';
 import {to64} from './kernel.js';
 
 /** The help of the verbs that only this page has. */
@@ -45,6 +46,21 @@ A desktop that you stored stays in the store: \`cosmic store off\` deletes that.
 `,
 };
 
+/** An agent asks no more after so many a no. */
+const NOES_MOST = 8;
+/** Of the tab's own work and the person's, each line that an agent may run: with why the person is asked first, or '' for one that only tells something. No
+ *  pattern here takes a word that it does not name, so that what is asked is what runs, and none starts a program that starts another. */
+const NAME = '[\\w@+:.\\/-]+', LINES = [
+  ['status', ''], ['store', ''], ['agent model', ''], ['(status|update|store|feedback|lock|unlock|erase|download|wireguard|hosts|key|agent) (--help|-h)', ''],
+  ['tailscale up', 'It asks you to sign in, and this tab then joins your tailnet.'], [`tailscale up --exit-node=${NAME}`, 'This tab then joins your tailnet, and all that it sends to the public goes by that machine.'],
+  ['tailscale down', 'It takes this tab off your tailnet.'], ['wireguard down', 'It ends the tunnel that this tab sends through.'],
+  ['lock', 'The files and keys of this tab then open with a passkey alone.'], ['unlock', 'The files and keys of this tab then open with no passkey.'],
+  ['update', 'It ends what runs in this tab, and loads the page anew.'], [`agent model (?!-)${NAME}`, 'It chooses the model that answers from now on, and so what that costs you.'], ['agent model --clear', 'It forgets which model you chose.'],
+].map(([line, why]) => [new RegExp(`^(?:${line})$`), why]);
+/** The rest of these is the person's: the hosts are where the network ends, a key or a code is typed there for all in the terminal to read, a loss is for good, a report is
+ *  theirs to send, and an agent in there is one that nobody counts. */
+const THEIRS = /^(tailscale|wireguard|lock|unlock|erase|download|hosts|store|feedback|key|agent|status|update)$/;
+
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
   constructor(terminal, kernel, tab, agent) { Object.assign(this, {terminal, kernel, tab, agent, stop: null}); }
@@ -56,13 +72,33 @@ export class Verbs {
     }).finally(() => { this.stop = null; });
   }
 
+  /** Whether `cosmic` with `words`, a line of this terminal's agent, runs as the person's own. It fails where no agent may run it, and asks the person
+   *  first where they are to say. Any other line runs as the agent's. */
+  async may(words) {
+    const {agent} = this, [verb, what] = words, said = words.join(' ');
+    if (!THEIRS.test(verb ?? '') || (verb === 'tailscale' && /^(status|whois)$/.test(what))) return false;
+    const why = words.some(word => /\s/.test(word)) ? undefined : LINES.find(([line]) => line.test(said))?.[1];
+    if (why === undefined) throw new Error(`\`cosmic ${plainly(said).slice(0, 80)}\` is the person's to run, in a terminal of their own: this one is an agent's`);
+    if (!why) return true;
+    const gone = new AbortController(), signal = AbortSignal.any([gone.signal, agent.over.signal]);
+    const yes = agent.noes >= NOES_MOST ? false : await this.held(agent.asker.ask(`Let the agent run “cosmic ${said}”?`, why, {by: agent, signal}), () => gone.abort());
+    if (yes === false) agent.noes++;
+    if (!yes) throw new Error(`the person did not say yes to \`cosmic ${said}\`, and nothing was done`);
+    return true;
+  }
+
   /** Runs `cosmic` with `words`: its status. `io.out` and `io.err` take text or bytes, `io.terminal` says whether it reads what
    *  is typed, `io.cwd` and `io.env` are what the shell gives it, and `io.begun` takes the program once it is started. */
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
+    if (this.agent && await this.may(words)) {
+      // Of what the agent's shell has, it gets nothing: a variable could send a key elsewhere.
+      const own = new Verbs(this.terminal, this.kernel, tab.own(), null);
+      this.stop = () => own.stop?.();
+      try { return await own.run(words, {...io, env: {HOME: '/home/tab'}}); } finally { this.stop = null; }
+    }
     // Each of these may ask for a secret, also where it fails before it does.
     if (/^(key|lock|unlock|erase|wireguard|store|feedback)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
-    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|hosts|store|feedback|key|agent|status|update)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
