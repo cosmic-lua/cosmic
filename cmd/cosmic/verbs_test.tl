@@ -29,14 +29,13 @@ local function test_a_mistyped_verb_is_named(tmp: string)
   assert(result.code == 2, err)
   -- The whole of stderr: one line, prefixed once.
   assert(err == "cosmic: no such verb or file: tset; did you mean test?; see `cosmic help`\n", err)
-  -- A word near no verb is refused without a guess. `eval` and `version` are words too, the names of
-  -- `-e` and `--version`, so they are guessed as any verb is.
+  -- A word near no verb is refused without a guess, and so is one near a page of `cosmic help` that no word runs.
   local far = cosmic(tmp, { "frobnicate" })
   assert(far.stderr == "cosmic: no such verb or file: frobnicate; see `cosmic help`\n", far.stderr)
   local empty = cosmic(tmp, { "" })
   assert(empty.stderr == "cosmic: no such verb or file: an empty word names none; see `cosmic help`\n", empty.stderr)
   local eval = cosmic(tmp, { "evla" })
-  assert(eval.stderr == "cosmic: no such verb or file: evla; did you mean eval?; see `cosmic help`\n", eval.stderr)
+  assert(eval.stderr == "cosmic: no such verb or file: evla; see `cosmic help`\n", eval.stderr)
   -- A verb spelled as an option is the guess for a mistyped option.
   local version = cosmic(tmp, { "--versoin" })
   assert(version.code == 2 and version.stderr:find(
@@ -88,12 +87,12 @@ local function test_e_runs_a_teal_chunk(tmp: string)
   assert(not assert(Fs.status(tmp .. "/o")).exists, "-e wrote under o/")
 end
 
---- `cosmic -` is `-e` with the chunk standard input holds; `cosmic run -` too.
+--- `cosmic -` is `-e` with the chunk standard input holds.
 local function test_a_dash_runs_standard_input(tmp: string)
   local said = invoke.run({ "-", "a", "b" }, { cwd = tmp, stdin = "print(...)" })
   assert(said.code == 0, said.stderr)
   assert(said.stdout == "a\tb\n", said.stdout)
-  local run = invoke.run({ "run", "-" }, { cwd = tmp, stdin = "return 3" })
+  local run = invoke.run({ "-" }, { cwd = tmp, stdin = "return 3" })
   assert(run.code == 3, run.stderr)
   local raised = invoke.run({ "-" }, { cwd = tmp, stdin = 'error("boom")' })
   assert(raised.code == 1 and raised.stderr:find("stdin:1: boom", 1, true) ~= nil, raised.stderr)

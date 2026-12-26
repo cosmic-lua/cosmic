@@ -1,12 +1,11 @@
-// Lets the page start with no network, and be installed as an app. It lies at the root of the site; publish.sh puts it there.
+// Lets the page start with no network, and be installed as an app. It lies at the root of the site; desktop/site.tl puts it there.
 //
 // Each version of the page is a folder named by what it holds, so a file of one never changes: it is kept, and served from
 // here. The page itself is asked of the network first, so a new version, or a sw.js that ends this one (sw-off.js),
 // always gets through; what is kept answers only where the network does not. A version is served from here once all of
 // it is kept, so that none is ever half old.
 const KEEP = 'desk-', VERSION = /^\/([0-9a-f]{10})\//, WAIT = 4000;
-// Not /your: the host sends that on to /your/, and a browser takes no answer of a service worker that was sent on.
-const scenes = /^\/(index(\.html)?|invite(\.html)?|try\/[\w.-]+(?<!\.txt)|your[-\/].*)?$/;
+const scenes = /^\/(index(\.html)?|invite(\.html)?|try\/[\w.-]+(?<!\.txt)|your([-\/].*)?)?$/;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
@@ -46,7 +45,7 @@ async function page(event) {
   const old = await kept(), stop = new AbortController(), timer = old && setTimeout(() => stop.abort(), WAIT);
   try {
     const fresh = await fetch(event.request.url, {cache: 'no-cache', signal: stop.signal});
-    // The site has a page for some names alone, and answers any other with the same page and a 404: see 404.html in publish.sh.
+    // The site has a page for some names alone, and answers any other with the same page and a 404: see 404.html in desktop/site.tl.
     if (fresh.ok || !old || fresh.status === 404 && !/^\/(index\.html)?$/.test(new URL(event.request.url).pathname)) return fresh;
   } catch (error) { if (!old) throw error; } finally { clearTimeout(timer); }
   return old;

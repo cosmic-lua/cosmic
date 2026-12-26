@@ -274,20 +274,36 @@ service manager keeps a service's environment. It needs no `cosmic` and no sourc
 
 ## at Cloudflare
 
-`cosmic deploy` builds the program for wasm and puts it at Cloudflare as a
-Worker, with no server to look after. It needs the account's id and a token
-that may edit Workers Scripts, and prints the address:
+`cosmic deploy` puts the program at Cloudflare as a Worker, built for wasm, with
+no server to look after. The file `cloudflare.tl` at the project's root says
+what is to be there ([`cosmic.cloudflare`]):
+
+```text
+local type Cloudflare = require("cosmic.cloudflare")
+
+local app: Cloudflare.App = {
+  name = "hello",
+  workers = {
+    { name = "hello", program = "cmd/hello", secrets = { "HELLO_KEYS" },
+      variables = { HELLO_PROXIES = "loopback", HELLO_HTTPS = "1" } },
+  },
+}
+return app
+```
+
+It needs the account's id and a token that may edit Workers Scripts, and the
+value of a secret the first time. It prints the address:
 
 ```text
 export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
 export HELLO_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())')
-export HELLO_PROXIES=loopback HELLO_HTTPS=1
-cosmic deploy --env HELLO_KEYS --env HELLO_PROXIES --env HELLO_HTTPS cmd/hello
+cosmic deploy
 ```
 
-`cosmic deploy cmd/hello` puts the next build there, and keeps these values
-and the program's files. A program that is to run there as well as on a server
-keeps to this:
+After a change of the program or of the file, `cosmic deploy` again makes what
+differs, and keeps the secrets and the program's files; `cosmic deploy --plan`
+only says what it would do. A program that is to run there as well as on a
+server keeps to this:
 
 - It keeps its files under its working directory, `/data`. A SQLite database
   works there, and an answer goes out only once what it wrote is kept.
@@ -296,18 +312,23 @@ keeps to this:
 - A stream of events holds it in memory, and Cloudflare counts that time. A
   WebSocket does not reach it.
 
-One copy runs for the whole world, as it holds the files. With `--near` each
-of Cloudflare's locations where people come in has a copy of its own, as near to them as
-it hosts them. These keep no file, so what is to stay goes to a store that they share: a D1 database
+One copy runs for the whole world, as it holds the files. With
+`copies = "near"` each of Cloudflare's locations where people come in has a
+copy of its own, as near to them as it hosts them. These keep no file, so what
+is to stay goes to a store that they share: a D1 database
 ([`cosmic.cloudflare.d1`]), which is SQLite, or a KV namespace
-([`cosmic.cloudflare.kv`]) for what is read often and written seldom:
+([`cosmic.cloudflare.kv`]) for what is read often and written seldom. The
+Worker names them, and the deploy makes those that are not there:
 
 ```text
-cosmic deploy --near --d1 DB=<database id> --kv CACHE=<namespace id> cmd/hello
+{ name = "hello", program = "cmd/hello", copies = "near",
+  d1 = { DB = "hello" }, kv = { CACHE = "hello-cache" } },
 ```
 
 `D1.named("DB")` and `Kv.named("CACHE")` open them. Both modules also work on
-a server: there `DB` holds the store's address at Cloudflare's API.
+a server: there `DB` holds the store's address at Cloudflare's API. A deploy
+deletes no store and no Worker: it says what the file no longer names, and
+`cosmic deploy --delete d1/hello` deletes that one.
 
 ## the tests
 
@@ -401,6 +422,7 @@ test: 5 tests passed
 [`Assets.memory`]: ../../cosmic/web/assets.tl
 [`cosmic.cloudflare.d1`]: ../../cosmic/cloudflare/d1.tl
 [`cosmic.cloudflare.kv`]: ../../cosmic/cloudflare/kv.tl
+[`cosmic.cloudflare`]: ../../cosmic/cloudflare/init.tl
 [`cosmic.web`]: ../../cosmic/web/init.tl
 [`Dev.app`]: ../../cosmic/web/dev.tl
 [`Server.ServeSpec.compress`]: ../../cosmic/http/server.tl
