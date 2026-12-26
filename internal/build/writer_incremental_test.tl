@@ -592,8 +592,8 @@ local function readable_but_for_rows(path: string): boolean
     answers("SELECT count(*) FROM sqlite_master") and
     answers("SELECT path, file, kind, source_hash, key FROM modules") and
     answers("SELECT path FROM decls")
+  -- The docs are no such row: each write makes them anew.
   local carried = answers("SELECT * FROM modules") and
-    answers("SELECT * FROM docs") and
     answers("SELECT * FROM uses")
   assert(db:close())
   return asked and not carried

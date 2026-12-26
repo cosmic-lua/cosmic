@@ -425,16 +425,13 @@ local epoch_module <const> = "internal.build.harness_epoch"
 --- one that writes others moves only the addresses of the closures that
 --- carry them.
 ---
---- The salt holds the code that writes a closure store with all it
---- requires ([`store_code`]), each module by its source and bytecode.
---- It salts where a store is, not what a key holds of it: what
---- internal.build.closure_store writes passes through cosmic.sqlite, cosmic.fs
---- and cosmic.hash, and an edit to one of them (how a blob is bound, a
---- pragma set) can change a store's bytes while every row's digest
---- stays, so an edit to any of that code writes every store again, at
---- a new address. A key holds each store by its bytes
---- ([`declared_key.store_digest`]), so only an edit that changes them
---- -- not a comment in internal/build/schema.tl -- runs a test again.
+--- A key holds a store by its address, so the salt holds the code that
+--- writes one with all it requires ([`store_code`]), each module by its
+--- stripped bytecode, as the harness's digest holds a module: what
+--- internal.build.closure_store writes passes through cosmic.sqlite,
+--- cosmic.fs and cosmic.hash, and an edit to one of them (how a blob is
+--- bound, a pragma set) can change a store's bytes while every row's digest
+--- stays. A comment there, as in internal/build/schema.tl, moves nothing.
 local store_writer <const>: {string} = { "internal.build.closure_store", "internal.build.schema" }
 
 --- The names `roots` and `own` hold: each root and every module it
@@ -595,11 +592,9 @@ local function key_code(by_value: function(string): {string}): {string}
   return closure_of(key_roots, key_own, by_value)
 end
 
---- The names `store_writer` holds, with what they require ([`closure_of`]).
-local function store_code(imports: {string:{string}}): {string}
-  return closure_of(store_writer, {}, function(name: string): {string}
-    return imports[name] or {}
-  end)
+--- The names `store_writer` holds, with what they require by value ([`key_code`]).
+local function store_code(by_value: function(string): {string}): {string}
+  return closure_of(store_writer, {}, by_value)
 end
 
 --- The hash of `bytecode`, the module `name`'s, stripped of its debug
@@ -638,14 +633,13 @@ end
 --- changes none of it; a constant, an instruction or a function's shape
 --- does. Each digest is the same wherever the tree is, and a compiler
 --- that makes other bytecode of the same source moves it as an edit
---- does. The salt holds each module of the store's writer by its
---- source and its whole bytecode ([`store_code`]), as the store's bytes
---- follow from both. Nil and why where a module either names is none
+--- does. The salt holds each module of the store's writer
+--- ([`store_code`]) alike. Nil and why where a module either names is none
 --- `db` carries, or whose bytecode does not load, which the digests or
 --- the salt would otherwise leave out unnoticed.
 function test_key.harness(db: Sqlite.Handle): Harness?, string
   local modules, trouble = db:rows(
-    "SELECT path, source_hash FROM modules WHERE kind IN ('module', 'main')")
+    "SELECT path FROM modules WHERE kind IN ('module', 'main')")
   if modules == nil then return nil, tostring(trouble) end
   -- The bytecode of a module, read when first asked for: the digests
   -- read the harness's modules alone, a fifth of what the binary carries,
@@ -669,10 +663,8 @@ function test_key.harness(db: Sqlite.Handle): Harness?, string
   end
   local imported, imports_trouble = db:rows("SELECT path, requires FROM imports")
   if imported == nil then return nil, tostring(imports_trouble) end
-  local sources: mut {string:string} = {}
   local carried: mut {string:boolean} = {}
   for _, row in ipairs(modules) do
-    sources[row:text(1)] = row:bytes(2)
     carried[row:text(1)] = true
   end
   local imports: mut {string:mut {string}} = {}
@@ -692,11 +684,11 @@ function test_key.harness(db: Sqlite.Handle): Harness?, string
     end
     return kept
   end
-  local key_names = key_code(by_value)
+  local key_names, salted = key_code(by_value), store_code(by_value)
   if code_trouble ~= "" then return nil, code_trouble end
   for _, list in ipairs({ worker.loads, harness_own, harness_alone, key_names }) do
     for _, name in ipairs(list) do
-      if sources[name] == nil then
+      if carried[name] ~= true then
         return nil, name .. ", which a worker runs or which makes or reads a key, " ..
           "is no module the binary carries"
       end
@@ -704,29 +696,25 @@ function test_key.harness(db: Sqlite.Handle): Harness?, string
     end
   end
   local stripped: mut {string:string} = {}
-  for _, name in ipairs(names) do
-    local digest, why = stripped_digest(code_of(name) or "", name)
-    if code_trouble ~= "" then return nil, code_trouble end
-    if digest == nil then return nil, why end
-    stripped[name] = digest
+  for _, list in ipairs({ names, salted }) do
+    for _, name in ipairs(list) do
+      if stripped[name] == nil then
+        if carried[name] ~= true then
+          return nil, name .. ", which writes a closure store, is no module the binary carries"
+        end
+        local digest, why = stripped_digest(code_of(name) or "", name)
+        if code_trouble ~= "" then return nil, code_trouble end
+        if digest == nil then return nil, why end
+        stripped[name] = digest
+      end
+    end
   end
   local each: mut {string:string} = {}
   for _, name in ipairs(names) do
     each[name] = declared_key.harness({ name }, stripped)
   end
-  local salted = store_code(imports)
-  local compiled: mut {string:string} = {}
-  for _, name in ipairs(salted) do
-    local source = sources[name]
-    if source == nil then
-      return nil, name .. ", which writes a closure store, is no module the binary carries"
-    end
-    local bytes = code_of(name)
-    if code_trouble ~= "" then return nil, code_trouble end
-    compiled[name] = source .. " " .. (if bytes ~= nil then hex_sha256(bytes) else "" end)
-  end
   return { modules = each, digest = declared_key.harness(names, stripped), names = names, runs = runs,
-    store_salt = declared_key.harness(salted, compiled), carried = carried }, ""
+    store_salt = declared_key.harness(salted, stripped), carried = carried }, ""
 end
 
 --- The harness the stamp `spelled` spells ([`internal.build.stamps`]: the digest,
@@ -940,13 +928,6 @@ local function projection_of(rec: Recording): string
   return (assert(rec.projection, "test: no store is made before the run has its projection"))
 end
 
---- Counts the time since `started` as spent keying ([`declared_key.Digests`]'s
---- `spent_ns`).
-local function charge_keying(rec: Recording, started: integer)
-  local digests = digests_of(rec)
-  digests.spent_ns = digests.spent_ns + (Clock.monotonic_ns() - started)
-end
-
 --- Whether a sandboxed worker of `m`'s tests can be kept from running
 --- this program where its module does not declare `tool`
 --- ([`internal.build.test_hold`]): not where it may write a directory
@@ -1147,10 +1128,6 @@ local function library_digest(rec: Recording, sealed: boolean): string?, string
   return known.modules .. (if sealed then "" else " " .. known.declarations end), ""
 end
 
---- The digest of the store `m`'s workers are given, which its key holds
---- (defined with the stores, below).
-local store_digest: function(rec: Recording, m: Module): string?, string
-
 --- The program a test that runs this program runs
 --- ([`Recording.program`]), worked out the first time a key holds it.
 --- Digesting the program reads every row its database carries, some
@@ -1192,15 +1169,10 @@ local program_of = test_key.program_of
 --- it does not hold, nor `statfs`, nor what a process the test starts
 --- reads. The hold is by place: the tree it holds is read-only to the
 --- worker, so no file written there takes an older one's times.
-local function declared_of(rec: Recording, m: Module, id: string, -- checked: not_assigned
+local function declared_of(rec: Recording, m: Module, id: string,
                            program?: string): string?
   local effective = assert(rec.effective[m.path])
   local runs_tool = tool_use(rec, m) == "allowed"
-  local store, store_trouble = store_digest(rec, m)
-  if store == nil and store_trouble ~= "" then
-    rec.unkeyed[m.path] = store_trouble
-    return nil
-  end
   local sealed = seals(rec, m)
   local library, library_trouble = library_digest(rec, sealed)
   if library == nil then
@@ -1209,9 +1181,8 @@ local function declared_of(rec: Recording, m: Module, id: string, -- checked: no
   end
   local key, why = declared_key.compute(digests_of(rec), {
     id = id, group = m.path, runtime = rec.runtime,
-    -- The pure store holds all of the closure a test can observe, and `closure_store` below holds its bytes; the
-    -- graph's key is over the closure's sources, which a comment moves. Its address is no part of the key, as no
-    -- store's is: it holds the writer's salt, which a store of the same bytes does not.
+    -- The pure store holds all of the closure a test can observe, and its address, `closure_store` below, all its
+    -- bytes follow from; the graph's key is over the closure's sources, which a comment moves.
     module_key = if effective.pure == true then "pure" else assert(m.graph_key) end,
     compiler = (if reads_compiler(rec, m) then rec.compiler else nil end) or "",
     host = rec.host, -- checked: nil_not_allowed
@@ -1224,7 +1195,7 @@ local function declared_of(rec: Recording, m: Module, id: string, -- checked: no
     declaration = test_inputs.canonical(m.inputs), effective = effective,
     requires = rec.answered[m.path],
     environment = view_of(rec, m), runs_tool = runs_tool, program_rest = program ~= nil,
-    closure_store = store,
+    closure_store = rec.stores[m.path],
     checks = rec.checks_part,
     projection_file = (if rec.checks_part ~= nil then assert(rec.projection):match("[^/]*$") else nil end),
     -- Unsandboxed, its worker sees the tree where it is (`launch`).
@@ -1670,18 +1641,10 @@ local function stores_directory(root: string): string
   return build_paths.resolve(root).stores
 end
 
---- The name in the stores directory of the store of no module
---- ([`Recording.base_store`]), at `address`: apart from the closures'
---- stores, which this run's counts and a test's listing of them leave it
---- out of.
-local function base_name(address: string): string
-  return "base-" .. address .. ".db"
-end
-
 --- What salts the address of every store: the code that writes a store, and the core that runs it -- SQLite
 --- and its bindings -- whose bytes it follows from too, so one address
---- names one store's bytes wherever it is written, which a digest kept
---- by address relies on ([`address_digest`]).
+--- names one store's bytes wherever it is written, which a key that
+--- holds the store by its address relies on.
 local function salt_of(rec: Recording): string
   return hex_sha256(rec.store_salt .. "\0" .. assert(rec.store_runtime))
 end
@@ -1747,11 +1710,9 @@ local function sweep_stores(rec: Recording, stores: {string:string})
   for _, address in pairs(stores) do
     named[address .. ".db"] = true
   end
-  named[base_name(assert(rec.base_store))] = true
   local listed, _ = Fs.list(directory)
   for _, entry in ipairs(listed or {}) do
-    -- One kept aside for a report ([`mismatch_path`]) stays until removed.
-    if named[entry] ~= true and not entry:match("%.mismatch%.db$") then
+    if named[entry] ~= true then
       local gone, trouble = Fs.remove(directory .. "/" .. entry)
       if not gone then
         log:complain("test: " .. tostring(trouble))
@@ -1789,15 +1750,12 @@ end
 --- The path of the closure store at `address`, of the import closure
 --- `names`, made from the projection where it is not there yet --
 --- written aside and moved into place, so a store there is whole; nil
---- and why where it could not be made. `base` names the store of no
---- module ([`base_name`]), which the counts of stores written leave out.
-local function store_at(rec: Recording, address: string, names: {string},
-                        base?: boolean, own?: string): string?, string
-  local bare = rec.store_bare[address] == true
+--- and why where it could not be made.
+local function store_at(rec: Recording, address: string, names: {string}): string?, string
   local path = rec.built[address]
   if path ~= nil then return path, "" end
   local directory = stores_directory(rec.root)
-  path = directory .. "/" .. (if base == true then base_name(address) else address .. ".db" end)
+  path = directory .. "/" .. address .. ".db"
   local there, _ = sys.stat(path)
   if there == nil then
     local made, trouble = Fs.mkdirs(directory)
@@ -1806,14 +1764,12 @@ local function store_at(rec: Recording, address: string, names: {string},
     local extraction, extraction_trouble = extraction_for(rec)
     if extraction == nil then return nil, extraction_trouble end
     local written, write_trouble = closure_store.write(projection_of(rec), path, names, assert(rec.basis),
-      extraction, own, bare)
+      extraction, rec.store_owns[address], rec.store_bare[address])
     if not written then return nil, "the store of its closure: " .. write_trouble end
-    if base ~= true then
-      rec.writing_ns = rec.writing_ns + (Clock.monotonic_ns() - started)
-      local wrote, _ = sys.stat(path)
-      rec.written = rec.written + 1
-      rec.written_bytes = rec.written_bytes + (if wrote ~= nil then wrote.size else 0 end)
-    end
+    rec.writing_ns = rec.writing_ns + (Clock.monotonic_ns() - started)
+    local wrote, _ = sys.stat(path)
+    rec.written = rec.written + 1
+    rec.written_bytes = rec.written_bytes + (if wrote ~= nil then wrote.size else 0 end)
   end
   rec.built[address] = path
   return path, ""
@@ -1825,7 +1781,7 @@ end
 local function given_store(rec: Recording, m: Module): string?, string
   local address = if rec.stores ~= nil then rec.stores[m.path] else nil end -- checked: compare_disjoint
   if address == nil then return nil, "" end
-  return store_at(rec, address, rec.closures[m.path], nil, rec.store_owns[address]) -- checked: index_may_be_nil
+  return store_at(rec, address, rec.closures[m.path]) -- checked: index_may_be_nil
 end
 
 --- The tables of a sealed database as the core reads them
@@ -2145,6 +2101,8 @@ end
 --- Takes out the directory of this run's sealed databases, once no worker
 --- runs on one.
 function test_key.drop_sealing(rec: Recording)
+  -- A store written as its worker started, since it could not be before, made the database again.
+  drop_extraction(rec)
   local sealing = rec.sealing
   if sealing == nil then return end
   rec.sealing, rec.sealed = nil, {}
@@ -2495,7 +2453,7 @@ end
 --- The path of the sealed database a worker of `m`'s tests runs on, made
 --- where it is not there yet in the run's directory ([`sealing_for`]), once
 --- per closure store however many modules share it: the modules of its
---- closure store, as its key holds it by its bytes, and the program's own
+--- closure store, as its key holds it by its address, and the program's own
 --- rows of what every worker loads, which its key holds by the
 --- harness's epoch, and of what the tree lacks (the standard library's, in
 --- a project's tree) that it may read ([`library_of`]), which its key holds
@@ -2533,213 +2491,6 @@ local function sealed_for(rec: Recording, m: Module): string?, string
   return path, ""
 end
 
---- Where a store whose bytes did not match another write of its
---- address is kept aside for a report: beside the stores, which
---- [`sweep_stores`] leaves it.
-local function mismatch_path(rec: Recording, address: string): string
-  return stores_directory(rec.root) .. "/" .. address .. ".mismatch.db"
-end
-
---- Records, as an error of the run, that the store at `path`, written
---- for `address`, digests to `digest` where another write of the
---- address digested to `kept`, which `where` says where it is, or was
---- kept. The one at `path` is kept aside ([`mismatch_path`]), moved there
---- where `move` says it is this run's own copy, else copied, since a
---- worker may be given it.
-local function mismatched(rec: Recording, address: string, path: string, digest: string,
-                          kept: string, where: string, move: boolean)
-  local aside = mismatch_path(rec, address)
-  local saved, trouble: boolean, string = false, ""
-  if move then
-    local rename_ok, rename_why = Fs.rename(path, aside)
-    saved, trouble = rename_ok == true, if rename_ok then "" else tostring(rename_why) end
-  else
-    local data, read_trouble = Fs.read(path)
-    if data == nil then
-      trouble = tostring(read_trouble)
-    else
-      local wrote, write_trouble = Fs.write(aside, data)
-      saved = wrote == true
-      if not wrote then trouble = tostring(write_trouble) end
-    end
-  end
-  rec.errors[#rec.errors + 1] = "the closure store at address " .. address .. " was written " ..
-    "with bytes whose digest is " .. digest .. ", but " .. where .. " has " .. kept ..
-    ": a store's bytes must follow from its address alone (internal.build.closure_store's " ..
-    "`address`), and these do not. " .. (if saved then ("This run's is kept at " .. aside) else
-      ("This run's could not be kept aside (" .. trouble .. ")") end) .. "; report it with the " ..
-    "other, and both digests, and remove it once reported. The next run keeps " .. digest ..
-    " for the address in the shared verdicts, in place of " .. kept .. "."
-end
-
---- The digest the shared verdicts keep for the store at `address`, as a
---- run that wrote it kept it, looked up once a run ([`Recording.store_kept`]);
---- nil for none, or where the run has no shared verdicts.
-local function shared_digest(rec: Recording, address: string): string?
-  local kept = rec.store_kept[address]
-  if kept == nil then
-    kept = ""
-    local shared = rec.shared
-    if shared ~= nil then
-      local found, trouble = shared_verdicts.store_digest(shared, address)
-      if found == nil and trouble ~= "" then drop_shared(rec, trouble) end
-      kept = found or ""
-    end
-    rec.store_kept[address] = kept
-  end
-  if kept == "" then return nil end
-  return kept
-end
-
---- The digest of the bytes of the closure store at `address`, of the
---- import closure `names` (`base` for the store of no module,
---- [`store_at`]): what a key holds of the store, not the address that
---- says where it is.
----
---- A store this checkout has is digested as it is
---- ([`declared_key.store_digest`]). One it has not is taken, where it
---- can be, from the digest a run that wrote it kept by its address in
---- the shared verdicts ([`shared_verdicts.store_digest`]), so a fresh
---- checkout that stands on verdicts writes no store; else it is written
---- and digested. That is sound because the address digests all a
---- store's bytes follow from ([`address_stores`]), and
---- internal/build/closure_store_test.tl holds two writes of it to the same
---- bytes. And it is checked: a test that runs is given its store as
---- written, which its key is computed again from once it ends, so a
---- verdict is kept only under the digest of what it was given; a store
---- this checkout has or writes whose bytes differ from what the shared
---- verdicts keep of its address is an error of the run (`mismatched`),
---- and so is one sampled by a run that writes none ([`hold_sample`]).
---- Nil and why where it could not be written.
-local function address_digest(rec: Recording, address: string, names: {string},
-                              base: boolean, own?: string): string?, string
-  local started = Clock.monotonic_ns()
-  rec.store_names[address] = names
-  if own ~= nil then rec.store_owns[address] = own end
-  rec.store_bases[address] = base
-  local path = stores_directory(rec.root) .. "/" .. (if base then base_name(address) else
-    address .. ".db" end)
-  local digest: string? = nil
-  local there, _ = sys.stat(path)
-  if rec.built[address] == nil and there == nil then
-    digest = rec.store_digests[address]
-    if digest == nil and rec.consult_shared then digest = shared_digest(rec, address) end
-  end
-  if digest == nil then
-    charge_keying(rec, started)
-    local made, trouble = store_at(rec, address, names, base, own)
-    if made == nil then return nil, trouble end
-    started = Clock.monotonic_ns()
-    digest = declared_key.store_digest(digests_of(rec), made)
-    -- Held to what this run took for it, else to what the shared
-    -- verdicts keep, whether this run wrote it or found it here.
-    local took = rec.store_digests[address]
-    local kept, where = took, "the digest this run took for it"
-    if kept == nil then
-      kept = shared_digest(rec, address)
-      local shared = rec.shared
-      where = if shared ~= nil then ("the shared verdicts at " .. shared.path) else "" end
-    end
-    if kept ~= nil and kept ~= digest and rec.store_mismatched[address] ~= true then
-      rec.store_mismatched[address] = true
-      mismatched(rec, address, made, digest, kept, where, false)
-    end
-  end
-  rec.store_digests[address] = digest
-  local owed_stores = assert(rec.owed.stores)
-  owed_stores[address] = digest
-  charge_keying(rec, started)
-  return digest, ""
-end
-
---- Writes one store of this run again, aside, and holds its bytes to
---- the digest the run keyed its tests by: a run that wrote no store
---- would otherwise never see a write, and so never a store whose bytes
---- do not follow from its address. The store is chosen by the run's
---- number among those it keyed, so runs take each in turn; one costs
---- tens of milliseconds, counted with the keys'. A mismatch is an error
---- of the run (`mismatched`); no file is left but one kept aside.
---- True where one was held to its digest, and had it.
-local function verify_sample(rec: Recording): boolean
-  if rec.written > 0 then return false end
-  local addresses: mut {string} = {}
-  for address in pairs(rec.store_digests) do
-    addresses[#addresses + 1] = address
-  end
-  if #addresses == 0 then return false end
-  table.sort(addresses)
-  local errors = #rec.errors
-  local started = Clock.monotonic_ns()
-  local address = addresses[rec.run % #addresses + 1]
-  local path = stores_directory(rec.root) .. "/" .. address .. ".verify.db" -- checked: nil_not_allowed
-  local made, _ = Fs.mkdirs(stores_directory(rec.root))
-  local written, trouble = false, "no stores directory"
-  if made then
-    local extraction, extraction_trouble = extraction_for(rec)
-    if extraction == nil then
-      written, trouble = false, extraction_trouble
-    else
-      written, trouble = closure_store.write(projection_of(rec), path, rec.store_names[address], -- checked: index_may_be_nil, nil_not_allowed
-        assert(rec.basis), extraction, rec.store_owns[assert(address)], rec.store_bare[assert(address)])
-    end
-  end
-  if not written then
-    rec.errors[#rec.errors + 1] = "the closure store at address " .. address .. -- checked: nil_not_allowed
-      ", written again to check it: " .. trouble
-  else
-    local data, read_trouble = Fs.read(path)
-    local digest = if data ~= nil then hex_sha256(data) else "unreadable: " .. tostring(read_trouble) end
-    local kept = rec.store_digests[address] -- checked: nil_not_allowed
-    if digest ~= kept and rec.store_mismatched[address] ~= true then -- checked: nil_not_allowed
-      rec.store_mismatched[address] = true -- checked: nil_not_allowed
-      local other = stores_directory(rec.root) .. "/" .. (if rec.store_bases[address] == true then -- checked: nil_not_allowed
-        base_name(address) else address .. ".db" end) -- checked: nil_not_allowed*2
-      local there, _ = sys.stat(other)
-      mismatched(rec, address, path, digest, kept, -- checked: nil_not_allowed*2
-        if there ~= nil then other else "the store this run keyed its tests by" end, true)
-    end
-  end
-  local _, _ = Fs.remove(path)
-  charge_keying(rec, started)
-  return #rec.errors == errors
-end
-
---- The `meta` row of the working database that says what the last sample taken was of ([`hold_sample`]).
-local sample_memo <const> = "store_sample"
-
---- Holds one store of this run to its digest ([`verify_sample`]), where the run `runs` a test, or where a sample could
---- find what the last one could not: the projection the stores are written from is another, or the run keyed its
---- tests by another digest of a store, as where the shared verdicts gave one. So a run after which nothing moved
---- writes no store, and an edit that moves a store's bytes under one address, whose tests all stand, still meets
---- a sample. That is one store of all the run keyed: runs that only stand do not take the others in turn, and the
---- next run that runs a test and writes no store takes one more.
-local function hold_sample(rec: Recording, records: Sqlite.Handle, runs: boolean)
-  if next(rec.store_digests) == nil then return end
-  local projection = closure_store.identity(projection_of(rec))
-  local lines: mut {string} = {}
-  for address, digest in pairs(rec.store_digests) do
-    lines[#lines + 1] = address .. " " .. digest
-  end
-  table.sort(lines)
-  local of = hex_sha256((projection or "") .. "\n" .. table.concat(lines, "\n"))
-  if not runs and projection ~= nil then
-    local row, _ = records:one("SELECT value FROM meta WHERE key = ?1", { text(sample_memo) })
-    if row ~= nil and row:as_text(1) == of then return end
-  end
-  if verify_sample(rec) then
-    local _, _ = records:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", { text(sample_memo), text(of) })
-  end
-end
-
---- The digest of the bytes of the closure store a worker of `m`'s tests
---- is given ([`address_digest`]), which its key holds. Nil where `m`
---- declares `store`; nil and why where it could not be made.
-store_digest = function(rec: Recording, m: Module): string?, string
-  local address = if rec.stores ~= nil then rec.stores[m.path] else nil end -- checked: compare_disjoint
-  if address == nil then return nil, "" end
-  return address_digest(rec, address, rec.closures[m.path], false, rec.store_owns[address]) -- checked: index_may_be_nil
-end
-
 --- What a copy of the process that writes closure stores holds beyond what it shares with the process, with room to
 --- spare ([`fanout.copies`]): a store's rows are copied and indexed in the page cache of its own connection.
 local store_copy_bytes <const> = 256 * 1024 * 1024
@@ -2752,72 +2503,59 @@ function test_key.store_copies(count: integer): integer
   return fanout.copies(count, Proc.cpu_count(), store_copy_bytes, nil, stores_per_copy)
 end
 
---- Writes, in copies of this process ([`internal.build.compile_fanout`]), the stores that keying `modules` would write one
---- after another, so that a cold run does not key on one core of several. A store is a function of its address alone
---- ([`address_digest`]), and a copy writes it aside and moves it into place as [`store_at`] does, so the keying that
---- follows finds each there and digests it; a store a copy could not write is written, and its trouble said, by that
---- keying itself. Nothing is written for a store the run has a digest for already, or whose digest the shared
---- verdicts keep ([`address_digest`]). `modules` are those whose tests are looked up.
+--- Writes the stores the workers of `modules`, those with a test to run, are given and the checkout lacks: in
+--- copies of this process ([`internal.build.compile_fanout`]) where there are enough of them, so that a cold run
+--- does not write them on one core of several. A copy writes a store aside and moves it into place as
+--- [`store_at`] does, which writes one a copy could not. One that cannot be written fails the tests it is for as
+--- their workers start ([`given_store`]).
 function test_key.write_stores(rec: Recording, modules: {Module})
-  local stores = rec.stores
   local directory = stores_directory(rec.root)
   local due: mut {string} = {}
-  local seen: mut {string:boolean} = {}
   local names_of: mut {string:{string}} = {}
   for _, m in ipairs(modules) do
-    local address = stores[m.path]
-    if address ~= nil and seen[address] == nil then
-      seen[address] = true
+    local address = rec.stores[m.path]
+    if address ~= nil and names_of[address] == nil then
       names_of[address] = rec.closures[m.path] or {}
       local there, _ = sys.stat(directory .. "/" .. address .. ".db")
-      if there == nil and rec.built[address] == nil and rec.store_digests[address] == nil and
-          not (rec.consult_shared and shared_digest(rec, address) ~= nil) then
-        due[#due + 1] = address
-      end
+      if there == nil then due[#due + 1] = address end
     end
   end
   local copies = test_key.store_copies(#due)
-  if copies == 0 then return end
-  local made, _ = Fs.mkdirs(directory)
-  if not made then return end
-  local extraction, _ = extraction_for(rec)
-  if extraction == nil then return end
-  local started = Clock.monotonic_ns()
-  local projection, basis = projection_of(rec), assert(rec.basis)
-  -- COSMIC_TEST_STORE_COPIES_FAIL stands in for a copy that fails before it writes, for a test
-  -- (internal/build/store_copies_test.tl): each store is then keying's to write.
-  local failing = Env.read("COSMIC_TEST_STORE_COPIES_FAIL") == "1"
-  local _ = fanout.run(copies, function(copy: integer)
-    for index = copy, #due, copies do
-      local address = assert(due[index], "an index within the list is a store")
-      if failing then error("closure store " .. address .. ": COSMIC_TEST_STORE_COPIES_FAIL") end
-      local written, trouble = closure_store.write(projection, directory .. "/" .. address .. ".db",
-        assert(names_of[address]), basis, extraction, rec.store_owns[address], rec.store_bare[address])
-      if not written then
-        error("closure store " .. address .. ": " .. trouble)
+  local extraction: string? = nil
+  if copies > 0 then
+    local _, _ = Fs.mkdirs(directory)
+    local found, _ = extraction_for(rec)
+    extraction = found
+  end
+  if extraction ~= nil then
+    local started = Clock.monotonic_ns()
+    local projection, basis = projection_of(rec), assert(rec.basis)
+    -- COSMIC_TEST_STORE_COPIES_FAIL stands in for a copy that fails before it writes, for a test
+    -- (internal/build/store_copies_test.tl).
+    local failing = Env.read("COSMIC_TEST_STORE_COPIES_FAIL") == "1"
+    local _ = fanout.run(copies, function(copy: integer)
+      for index = copy, #due, copies do
+        local address = assert(due[index], "an index within the list is a store")
+        if failing then error("closure store " .. address .. ": COSMIC_TEST_STORE_COPIES_FAIL") end
+        local written, trouble = closure_store.write(projection, directory .. "/" .. address .. ".db",
+          assert(names_of[address]), basis, extraction, rec.store_owns[address], rec.store_bare[address])
+        if not written then
+          error("closure store " .. address .. ": " .. trouble)
+        end
+      end
+    end)
+    for _, address in ipairs(due) do
+      local wrote, _ = sys.stat(directory .. "/" .. address .. ".db")
+      if wrote ~= nil then
+        rec.written = rec.written + 1
+        rec.written_bytes = rec.written_bytes + wrote.size
       end
     end
-  end)
-  for _, address in ipairs(due) do
-    local wrote, _ = sys.stat(directory .. "/" .. address .. ".db")
-    if wrote ~= nil then
-      rec.written = rec.written + 1
-      rec.written_bytes = rec.written_bytes + wrote.size
-    end
+    rec.writing_ns = rec.writing_ns + (Clock.monotonic_ns() - started)
   end
-  rec.writing_ns = rec.writing_ns + (Clock.monotonic_ns() - started)
-  charge_keying(rec, started)
-end
-
---- The digest of the bytes of the store of no module (`base_store`),
---- which every closure store holds alike: what the census names as the
---- key part `store`, which moves where every store's bytes move -- the
---- schema a store is laid out by, or the SQLite that writes it -- but
---- not for a comment in the code that writes it. "" where it could
---- not be made.
-function test_key.base_store_digest(rec: Recording): string
-  local digest, _ = address_digest(rec, assert(rec.base_store), {}, true)
-  return digest or ""
+  for _, address in ipairs(due) do
+    local _, _ = store_at(rec, address, assert(names_of[address]))
+  end
 end
 
 --- The policy `job`'s worker is started under ([`internal.build.test_policy`]), from
@@ -3053,14 +2791,6 @@ function test_key.gather(rec: Recording, from: Gather): string?
     rec.runtime = store_runtime .. rec.runtime:sub(#identity + 1)
   end
   rec.core = store_runtime
-  -- A core that writes stores otherwise a test stands in for, in a tree
-  -- not cosmic's own, so it can see the core move every store's address
-  -- (internal/build/sandboxed_verdicts_test.tl): mixed into the stores' salt
-  -- alone, never in its place.
-  local store_core = Env.read("COSMIC_TEST_STORE_RUNTIME")
-  if not from.own_tree and store_core ~= nil and store_core ~= "" then
-    store_runtime = hex_sha256(store_runtime .. "\0" .. store_core)
-  end
   rec.store_runtime = store_runtime
   -- The store of each selected module's closure, by its address, salted with
   -- the core above. A whole run takes out every other here.
@@ -3196,8 +2926,8 @@ local waiting_most <const> = 64
 --- a worker's loads are held to.
 ---
 --- An edit to the code that writes a closure store a test stands in
---- for, in a tree not cosmic's own, so it can see one that writes the
---- same bytes move no key without a binary of its own
+--- for, in a tree not cosmic's own, so it can see one move every key that
+--- holds a store without a binary of its own
 --- (internal/build/sandboxed_verdicts_test.tl): mixed into the salt, never in
 --- its place, so one address still names one store's bytes.
 function test_key.begin(rec: Recording, from: Begin)
@@ -3486,15 +3216,11 @@ function test_key.keep(rec: Recording, job: Job, judged: Judged, elapsed: intege
   if #waiting >= waiting_most then test_key.keep_waiting(rec) end
 end
 
---- Ends the keying of a run: writes one store again to hold it to the
---- digest the run keyed its tests by, but where the run `runs` no test and
---- `records` says that nothing moved since the last sample
---- ([`hold_sample`]), takes out the
+--- Ends the keying of a run: takes out the
 --- database the stores were extracted with, and lets each key look at its
 --- inputs again, since a verdict is kept only under a key its inputs still
 --- reach once its test has run.
-function test_key.close_keying(rec: Recording, records: Sqlite.Handle, runs: boolean)
-  hold_sample(rec, records, runs)
+function test_key.close_keying(rec: Recording)
   drop_extraction(rec)
   declared_key.thaw(digests_of(rec))
 end
@@ -3666,7 +3392,7 @@ end
 ---
 --- A process the test starts, which a sandbox would give the closure
 --- store in place of the projection, reads the whole projection here,
---- which its key holds only by the closure store's bytes: a Linux leg's
+--- which its key holds only by the closure store's address: a Linux leg's
 --- sandbox enforces what macOS trusts.
 local function place_unsandboxed(s: Starting): Prepared?
   local rec, job, scratch = s.rec, s.job, s.scratch

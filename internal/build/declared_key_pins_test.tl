@@ -5,8 +5,8 @@
 --- verdicts kept under the old keys stand for what the new ones name;
 --- this fails until it is bumped and the digests here are taken again.
 --- The store of a test's closure is not pinned: a key holds it by its
---- bytes ([`declared_key.store_digest`]), so an edit to the code that
---- writes it that moves them moves every key that holds one already.
+--- address, so an edit to the code that writes it moves every key that
+--- holds one already.
 
 local Fs = require("cosmic.fs")
 local importer = require("internal.build.importer")
