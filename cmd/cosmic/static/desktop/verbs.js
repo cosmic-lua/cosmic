@@ -118,10 +118,17 @@ export class Verbs {
 
   /** A command that the tab's program reads: what it asks the page to do first, and then what it says. */
   async asked(words, io) {
-    const {tab, terminal} = this, ask = {words, cwd: io.cwd}, held = more => this.held(tab.command({...ask, locked: tab.locked(), ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
+    const {tab, terminal} = this, runs = /^(status|update)$/.test(words[0]) ? tab.runs(terminal) : [], ask = {words, cwd: io.cwd, runs}, held = more => this.held(tab.command({...ask, locked: tab.locked(), ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
     let got = await held({});
     // Said at once, as the page keeps what the terminal shows.
-    if (got.update) { terminal.print(got.text); return tab.update(); }
+    if (got.update) {
+      terminal.print(got.text);
+      if (got.question && (await this.held(terminal.ask(got.question))).trim() !== 'yes') { io.out('Nothing was changed.\n'); return; }
+      // What began since is told too.
+      const told = [...runs];
+      if (tab.runs(terminal).some(now => { const at = told.findIndex(one => one.window === now.window && one.runs === now.runs); return at < 0 || !told.splice(at, 1); })) return this.asked(words, io);
+      return tab.update(terminal);
+    }
     if (got.seal) io.asks?.();
     if (got.seal) await this.quietly(async () => {
       await this.seal(io, got.begins);

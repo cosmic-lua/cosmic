@@ -279,6 +279,10 @@ local record Agent
     kind: MessageKind
     --- The message, as the API takes it.
     message: Json.Value
+    --- When it came, as [`Clock.now_ns`] gives it.
+    at: integer
+    --- The model that wrote it, where it is a reply.
+    model?: string
   end
 
   --- A request to the API ended, as it was kept: its tokens, cost and time.
@@ -747,10 +751,11 @@ end
 
 --- Adds `message` to `s`, and keeps it where `s` is kept: nil and
 --- why, and `s` as it was, where it cannot be kept.
-local function add(s: Agent.Session, message: Json.Value): (true) | (nil, Failure)
+local function add(s: Agent.Session, message: Json.Value, served?: string): (true) | (nil, Failure)
   local db, id = s.db, s.id
+  local at = Clock.now_ns()
   if db ~= nil and id ~= nil then
-    local kept, why = Sessions.add(db, id, message, s.model)
+    local kept, why = Sessions.add(db, id, message, s.model, at, served)
     if not kept then return nil, why end
   end
   local messages = s.messages
@@ -758,7 +763,8 @@ local function add(s: Agent.Session, message: Json.Value): (true) | (nil, Failur
   if not s.holds_audio and Attachment.holds_audio({ message }) then s.holds_audio = true end
   local object = Json.object_of(message)
   if object ~= nil and begins_anew(object) then s.compacted_at = #messages end
-  tell(s, { kind = "message", message = message })
+  tell(s, { kind = "message", message = message, at = at,
+    model = if object ~= nil and object["role"] == "assistant" then served or s.model else nil end })
   return true
 end
 
@@ -1786,7 +1792,7 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   end
   if summary == nil then return "cut off", nil end
   local added, why = add(s, { role = "assistant", carried = #s.messages - cut + 1,
-    content = Json.array({ summary }) })
+    content = Json.array({ summary }) }, asked.served)
   if not added then return "unkept", why end
   s.summary_failures, s.refused = 0, false
   -- A count from before a summary is no more what the next request reads.
@@ -1934,7 +1940,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       -- What the user read of a reply before they stopped it stays, as the model's words.
       local read = if stopped(s) then String.trim(table.concat(words)) else "" end
       if read ~= "" then
-        local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = read } }) })
+        local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = read } }) }, request.served)
         if not added then return nil, add_why end
         request.seq = #s.messages
         tell(s, { kind = "text", text = read, calls = true })
@@ -1966,7 +1972,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
         -- With the model that wrote it: another model is not sent it.
         answer["reasoning_details"], answer["reasoning_model"] = thought, s.model
       end
-      local added, add_why = add(s, answer)
+      local added, add_why = add(s, answer, request.served)
       if not added then
         local _, _ = keep_request(s, request)
         return nil, add_why
