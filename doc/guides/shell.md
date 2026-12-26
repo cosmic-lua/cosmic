@@ -82,7 +82,8 @@ begin with the name of a command, as `find the files that changed` does, and it 
 rule guesses, so read the sign.
 
 The words run `cosmic agent ask`, with its sandbox and its cost. Each shell has one
-session, which its next words go on with. With them go the commands that ran since
+session, which its next words go on with, and `cosmic agent model haiku` has another model
+answer them. With them go the commands that ran since
 the last ones, and the status of each that failed, but not what they printed. Of a
 command that looks as if it holds a password or a key goes only the name, and words
 that look so wait for a second Enter. No rule finds every password: use

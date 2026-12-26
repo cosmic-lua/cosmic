@@ -1,7 +1,7 @@
 // The windows as files, for whatever reads and writes files: /dev/windows/N holds
 //
-//   ctl    read: a line of JSON, as `look` gives for the window (agent.js); write: front, save, stop, close or place X Y WIDTH HEIGHT,
-//          whole lines at a time
+//   ctl    read: a line of JSON, as `look` gives for the window (agent.js); write: front, save, stop, close, label NAME, or
+//          place X Y WIDTH HEIGHT, in pixels or in percent of the desktop, as 50%, but 280 by 160 pixels at least; whole lines at a time
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
 //
@@ -11,7 +11,11 @@
 import {HTML_MOST} from './agent.js';
 import {KINDS} from './events.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder(), LOADS_MOST_MS = 3000;
-const whole = word => { if (!/^-?\d+$/.test(word)) throw new Error('want place X Y WIDTH HEIGHT, in whole pixels'); return Number(word); };
+/** The pixels that `word` stands for on a side of `room` pixels: a whole number of them, or a part of the side, as `50%`. */
+function pixels(word, room) {
+  if (!/^(-?\d+|\d+(\.\d+)?%)$/.test(word)) throw new Error(`"${word.slice(0, 40)}" is no size: want place X Y WIDTH HEIGHT, each in whole pixels or as 50%`);
+  return word.endsWith('%') ? Math.round(parseFloat(word) * room / 100) : Number(word);
+}
 
 /** Does what the line `line` says to `window`, by `hand`, the agent that acts for whoever wrote it. */
 async function does(hand, window, line) {
@@ -20,8 +24,9 @@ async function does(hand, window, line) {
   else if (word === 'save' && !rest.length) await hand.act('save', {window});
   else if (word === 'stop' && !rest.length) await hand.act('stops', {window});
   else if (word === 'close' && !rest.length) await hand.act('close', {windows: [window]});
-  else if (word === 'place' && rest.length === 4) { const [x, y, width, height] = rest.map(whole); await hand.act('arrange', {windows: [{window, x, y, width, height}]}); }
-  else throw new Error(`no such line, "${line.slice(0, 100)}": want front, save, stop, close or place X Y WIDTH HEIGHT`);
+  else if (word === 'label') await hand.act('label', {window, label: rest.join(' ')});
+  else if (word === 'place' && rest.length === 4) { const room = hand.desk.size(), [x, y, width, height] = rest.map((word, i) => pixels(word, i % 2 ? room.height : room.width)); await hand.act('arrange', {windows: [{window, x, y, width, height}]}); }
+  else throw new Error(`no such line, "${line.slice(0, 100)}": want front, save, stop, close, label NAME or place X Y WIDTH HEIGHT`);
 }
 
 async function reads(hand, cosmic, window, name) {

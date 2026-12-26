@@ -27,6 +27,8 @@ local record Window
   kind: string
   --- its title
   title: string
+  --- what someone called it, behind its title
+  label?: string
   --- what runs there now, in words: a terminal's line and its jobs, or an agent's turn
   runs?: string
   --- its left edge, in pixels from the desktop's; none of the four where the windows are stacked
@@ -39,7 +41,9 @@ local record Window
   front: boolean
   --- whether an agent opened it
   yours: boolean
-  --- the file that a drawing is kept in: a change to it shows in the window
+  --- true for the window that you answer in
+  here?: boolean
+  --- the file that it shows, or that a drawing is kept in
   file?: string
   --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit; empty where all is well
   problems: {string}

@@ -153,9 +153,8 @@ end
 
 --- A server that is not there, one that failed and one that sends nonsense cost no wait: the next is asked at once.
 local function test_a_server_that_fails_gives_way_to_the_next()
-  local gone = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
-  local nobody: Net.Endpoint = { host = "127.0.0.1", port = assert(gone.address.port) }
-  assert(gone:close())
+  -- Below the ports the kernel chooses: a query's own socket that was given the port it asks would hear itself, and wait.
+  local nobody: Net.Endpoint = { host = "127.0.0.1", port = 9 }
   for _, bad in ipairs({ "failed", "nonsense" }) do
     with_server(function(query: Dns.Message, _: boolean): {string}
       if bad == "failed" then return { reply(query, nil, 2) } end
