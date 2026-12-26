@@ -16,7 +16,7 @@ import {sky} from './stars.js';
 import {questions} from './questions.js';
 import {ELSEWHERE, LOCAL, clear, hold, runner, stores} from './store.js';
 import {frames} from './frames.js';
-import {DEVICE, home_of, shapes, too_long} from './shape.js';
+import {DEVICE, home_of, loses, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
 import {commenting, quoted} from './comment.js';
 import {finding} from './find.js';
@@ -497,7 +497,7 @@ async function kept() {
 
 // --- the windows, and what a reload brings back -------------------------------------------------
 const frame = frames({
-  events, loses: w => w.unsaved && (w.unkept?.() === undefined || too_long(w)),
+  events, loses,
   opens(w) {
     w.node.querySelector('.seek').onclick = () => seeks.open(w);
     w.node.querySelector('.tag').onclick = () => types_tags(w);
@@ -612,7 +612,7 @@ const desk = {
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
-  settings, view: visit, meant: tab.meant, closed, contents, reopened, removes,
+  settings, view: visit, meant: tab.meant, closed, contents, reopened, removes, loses,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -1099,7 +1099,7 @@ function talked(w, {number, titled}) {
       // What the person did not write says so: `Auto.serve` in cmd/cosmic/agent_auto.tl.
       agent.by_person = true;
       // What happened while no program of it ran is news to the next.
-      agent.seen = seen.heard ??= agent.seen; agent.heard = seen.read ??= agent.heard;
+      agent.heard = seen.heard ??= agent.heard;
       const program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', XDG_DATA_HOME: w.sessions}});
       agent.begin(program);
       return {agent, program};

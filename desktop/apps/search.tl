@@ -4,9 +4,6 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local Json = require("cosmic.json")
-local McpClient = require("cosmic.mcp.client")
-local Net = require("cosmic.net")
 local Regex = require("cosmic.regex")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
@@ -26,19 +23,11 @@ local record Kept
   text?: string
 end
 
+--- What the file `ctl` of a window tells of it.
 local record Window
-  window: string
   kind: string
   title: string
-end
-
-local record Desktop
-  windows: {Window}
-end
-
-local record Page
-  text: string
-  next?: integer
+  open: boolean
 end
 
 --- The text of the file at `path`, or nil where it has none to look in.
@@ -55,28 +44,6 @@ local function text_of(path: string): string?
   return text
 end
 
---- What the desktop answers to `what`: its own server is there for each app, on a socket.
-local session: McpClient.Session? = nil
-local function asks(what: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-  local to = session
-  if to == nil then
-    local conn, why = Net.connect(Net.unix("/run/desktop.sock"), { timeout_ns = Clock.seconds(5) })
-    if conn == nil then return nil, why end
-    to = McpClient.stdio(conn, conn)
-    session = to
-  end
-  local got, why = to:call(what, args)
-  if got == nil then
-    session = nil
-    return nil, why
-  end
-  local value = got.structuredContent
-  if got.isError == true or value == nil then
-    return nil, Failure.new("the desktop did not answer")
-  end
-  return value
-end
-
 --- A window, and what it held when it was last read.
 local record Held
   window: string
@@ -91,24 +58,18 @@ local read_at: integer? = nil
 local function read_windows(): (boolean) | (nil, Failure)
   local now = Clock.monotonic_ns()
   if read_at ~= nil and now - read_at! < FRESH then return true end
-  local got, why = asks("look", {})
-  if got == nil then return nil, why end
-  local desktop, unread = Shape.record_of("Desktop"):into(got)
-  if desktop == nil then return nil, unread end
+  local names, why = Fs.list("/dev/windows")
+  if names == nil then return nil, why end
   local all: mut {Held} = {}
-  for _, one in ipairs(desktop.windows) do
-    if one.kind ~= "search" then
-      local parts: mut {string} = {}
-      local from: integer? = 1
-      while from ~= nil do
-        -- One may close meanwhile.
-        local answer = asks("read", { window = one.window, from = from })
-        local page = if answer ~= nil then (Shape.record_of("Page"):into(answer)) else nil end
-        if page == nil then break end
-        parts[#parts + 1] = page.text
-        from = page.next
-      end
-      all[#all + 1] = { window = one.window, title = one.title, text = table.concat(parts) }
+  for _, name in ipairs(names) do
+    local at = "/dev/windows/" .. name
+    -- One may close meanwhile.
+    local ctl, _ = Fs.read(at .. "/ctl")
+    local one = if ctl ~= nil then (Shape.record_of("Window"):decode_into(ctl)) else nil end
+    if one ~= nil and one.open and one.kind ~= "search" then
+      -- One that still loads is found by its title.
+      local text, _ = Fs.read(at .. "/body")
+      all[#all + 1] = { window = name, title = one.title, text = text or "" }
     end
   end
   windows, read_at = all, now

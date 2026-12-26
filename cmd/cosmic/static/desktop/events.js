@@ -1,4 +1,4 @@
-// What happens on the desktop, for whoever waits for it: agents and programs (`wait`).
+// What happens on the desktop, for whoever waits for it: agents and programs, by the file /dev/events (windows.js).
 //
 //   opened, closed   a window: {window, title}
 //   ended            a line of a terminal: {window, line, status}
