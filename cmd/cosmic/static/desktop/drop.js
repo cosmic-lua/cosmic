@@ -1,5 +1,5 @@
 // Files dropped on the page, and pictures pasted: each is kept as a file of the tab under a name of its own, then shown.
-const FILE_MOST = 24 << 20, SHOWN_MOST = 4;
+const FILE_MOST = 64 << 20, SHOWN_MOST = 4;
 
 /** The media type of a picture made of pixels, by its first bytes, or null. SVG is none: it is a page, with scripts. */
 export function raster(bytes) {
@@ -25,7 +25,7 @@ export function dropping(page) {
     const names = [], pictures = [];
     for (const file of files) {
       try {
-        if (file.size > FILE_MOST) throw new Error('a file here holds 24 MB at most');
+        if (file.size > FILE_MOST) throw new Error('a file here holds 64 MB at most');
         const bytes = new Uint8Array(await file.arrayBuffer().catch(() => { throw new Error('it could not be read; a folder is not taken'); }));
         const name = free(file.name, new Set(await page.taken()));
         await page.write(name, bytes);

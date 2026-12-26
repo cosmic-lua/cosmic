@@ -94,5 +94,9 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   await put('apps/machines.tl',fs.readFileSync(require('path').join(__dirname,'../apps/machines.tl'),'utf8').replace('title = "Machines"','title = "M2"'));
   const mine=window(/^M2$/);await until(()=>mine.count(),x=>x===1);if(phone)await p.evaluate(()=>tab.open('machines'));await mine.getByRole('button',{name:'Use as exit'}).click();
   ok("the person's own runs no command, and says so",/type cosmic tailscale up --exit-node=out in a terminal/.test(await told(/in a terminal/))&&await p.evaluate(()=>self.went.length)===2,await p.evaluate(()=>self.went));
+  // The log is one too: a new line shows at once, above the others, and an agent reads the same.
+  await p.evaluate(()=>{tab.open('log');});const l=window(/^Log$/);await shows(l,/in a terminal/);const at=Date.now();await p.evaluate(()=>tab.kernel.hand().act('app',{name:'log'}));
+  const top=await until(()=>l.locator('.ui-text').first().textContent(),x=>/read the app log/.test(x));ok('a new line of the log shows at once',/read the app log/.test(top)&&Date.now()-at<30000,[top,Date.now()-at]);
+  const logged=await p.evaluate(async()=>(await tab.kernel.hand().act('log',{})).lines.at(-1));ok('an agent reads the log',/\d/.test(logged.at)&&/read the app log/.test(logged.text),logged);await shot('log');
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

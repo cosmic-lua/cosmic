@@ -243,6 +243,14 @@ local function test_a_call_without_a_result_is_told()
   assert(wrote == '<details>\n<summary>read y</summary>\n\n```json\n{"path":"y"}\n```\n\n*No result yet.*\n\n</details>\n', wrote)
 end
 
+--- A clear tells first the calls that get no result any more.
+local function test_a_clear_tells_the_calls_before_it()
+  local session = Show.records()
+  assert(#session.read({ role = "assistant", content = { { type = "tool_use", id = "a", name = "read", input = { path = "x" } } } }) == 0)
+  local came = session.read({ role = "assistant", content = { { type = "clear" } } }, 0)
+  assert(#came == 2 and came[1]!.waits == true and came[2]!.kind == "clear" and #session.waiting() == 0)
+end
+
 --- A long program and a long output are cut where asked.
 local function test_transcript_cuts_what_is_long()
   local wrote = ""

@@ -59,9 +59,27 @@ async function relock({pool, name, text, other}) {
   return blank(at, other).then(() => '', error => String(error?.message ?? error));
 }
 
-/** Puts `bytes`, those of a Blob, or a whole database that came in parts, in the program's memory as the file `path`. */
+const READ_MOST = 4 << 20;
+/** `files`, paths and what each holds, with the bytes of each Blob. Small ones are read together, as each reading takes far longer than
+ *  its bytes do. */
+function* loaded(files) {
+  let some = [], size = 0;
+  const read = () => {
+    const all = new Uint8Array(new FileReaderSync().readAsArrayBuffer(new Blob(some.map(([, blob]) => blob))));
+    let at = 0;
+    const out = some.map(([path, blob]) => [path, all.subarray(at, at += blob.size)]);
+    some = []; size = 0;
+    return out;
+  };
+  for (const [path, bytes] of files) {
+    if (!(bytes instanceof Blob)) { yield [path, bytes]; continue; }
+    if (some.length && size + bytes.size > READ_MOST) yield* read();
+    some.push([path, bytes]); size += bytes.size;
+  }
+  if (some.length) yield* read();
+}
+/** Puts `bytes`, or a whole database that came in parts, in the program's memory as the file `path`. */
 function give(path, bytes) {
-  if (bytes instanceof Blob) bytes = new Uint8Array(new FileReaderSync().readAsArrayBuffer(bytes));
   if (bytes.index) {
     const parted = new PartedBytes(bytes.index, bytes.parts, text => say({event: 'log', text}));
     parted.read(bytes = new Uint8Array(parted.size), 0);
@@ -77,7 +95,7 @@ self.onmessage = ({data}) => {
   if (data.do === 'relock') return void relock(data).then(left => say({id: data.id, ok: true, value: {left}}), error => say({id: data.id, error: String(error?.message ?? error)}));
   if (data.blob) return database?.take(data.part, data.blob);
   const {give: files, ...ask} = data;
-  try { for (const [path, bytes] of Object.entries(files ?? {})) give(path, bytes); } catch (error) { return say({id: data.id, error: String(error?.message ?? error)}); }
+  try { for (const [path, bytes] of loaded(Object.entries(files ?? {}))) give(path, bytes); } catch (error) { return say({id: data.id, error: String(error?.message ?? error)}); }
   let line;
   // What cannot be written is one request that fails, and no end of the tab.
   try { line = encoder.encode(JSON.stringify(ask) + '\n'); } catch (error) { return say({id: data?.id, error: String(error?.message ?? error)}); }

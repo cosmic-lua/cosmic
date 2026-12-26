@@ -100,7 +100,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
 .window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window.front h2 { color: var(--ink); }
-.window :is(.seek, .pencil) { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body > .picture)) .seek, .window:not(.front) .pencil { visibility: hidden; }
+.window :is(.seek, .pencil) { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body .picture)) .seek, .window:not(.front) .pencil { visibility: hidden; }
 /* The pen, and what it drew: marks.js. A question of the page lies under no mark. */
 #marks, .marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; font-family: var(--sans); stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 1px #000); } #marks { z-index: 2147481000; } body:is(.asking, .gazing) :is(#marks, .marks) { display: none; }
 .pen :is(#marks, .marks) [data-mark] > * { pointer-events: visiblePainted; } #draw { position: absolute; right: 12px; bottom: 10px; padding: 4px; color: var(--faint); }
@@ -118,16 +118,15 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window.wide { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; resize: none; }
 .tools { display: flex; gap: 2px; padding: 5px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .tools input { flex: 1; min-width: 0; padding: 4px 10px; font: 14px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; }
-.text, .page { flex: 1; min-height: 0; margin: 0; overflow: auto; padding: 14px 18px 20px; }
 .text { font: 14px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.window .page { padding: 10px 28px 28px; }
+.window .page { padding: 0 12px 14px; }
 .window .page :is(h1, h2, h3) { margin: 1.2em 0 .3em; color: var(--ink); font-size: 17px; white-space: normal; } .window .page h1 { font-size: 24px; } .window .page h2 { font-size: 19px; }
 .page p, .page li { max-width: 40em; } .page :is(a, .link) { color: var(--link); } .link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; } .page code { font: .9em var(--mono); } .page pre { padding: 10px 14px; border-radius: 4px; background: #1c1c1c; overflow-x: auto; }
 /* A block quote stands out at the margin: in the transcript of an agent it is what the person said. One whose whole text is a quote, as the agent's own are there, is plain. */
 .page blockquote { max-width: 40em; margin: 1em 0; padding: 1px 0 1px 14px; border-left: 3px solid var(--edge); } .page blockquote > :first-child { margin-top: .3em; } .page blockquote > :last-child { margin-bottom: .3em; }
 .page > blockquote { border-color: var(--blue); color: var(--ink); } .page > blockquote:has(> blockquote:only-child) { padding: 0; border: 0; color: inherit; }
 .page td, .page th { padding: 3px 14px 3px 0; text-align: left; }
-.picture { flex: 1; min-height: 0; object-fit: contain; }
+.app:has(.picture) { container-type: size; } .ui-image { display: flex; justify-content: center; } .picture { max-width: 100%; max-height: calc(100cqh - 34px); object-fit: contain; }
 .drag #desk { outline: 2px solid var(--blue); outline-offset: -2px; } .drag iframe { pointer-events: none; }
 .still { margin: 0; padding: 4px 12px; font-size: 13px; color: var(--soft); border-top: 1px solid var(--line); }
 .frames { flex: 1; min-height: 0; display: grid; grid-template: 100% / 100%; }
@@ -153,7 +152,7 @@ iframe { grid-area: 1 / 1; width: 100%; height: 100%; border: 0; background: #ff
 .talk .name { padding: 0; font: .92em var(--mono); color: var(--link); text-align: left; overflow-wrap: anywhere; }
 .talk .aside { color: var(--soft); font-size: 14px; } .talk .bad { color: var(--bad); }
 .talk .did { color: var(--faint); font-size: 13px; } .talk .did summary { cursor: pointer; list-style: none; overflow-wrap: anywhere; } .talk .did summary::-webkit-details-marker { display: none; } .talk .did[open] > summary { color: var(--soft); } .talk .run { margin: 6px 0 0 12px; } .talk .run summary::before { content: '› '; } .talk .run[open] summary::before { content: '⌄ '; }
-.talk .did pre { max-height: 240px; margin: 6px 0; padding: 8px 12px; overflow: auto; border-radius: 4px; background: #1c1c1c; font: 12px/1.4 var(--mono); } .talk .did .out { background: none; border: 1px solid var(--line); }
+.talk .did pre { max-height: 240px; margin: 6px 0; padding: 8px 12px; overflow: auto; border-radius: 4px; background: #1c1c1c; font: 12px/1.4 var(--mono); } .talk .did .out { background: none; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); border: 1px solid var(--line); }
 .talk .asks { width: 92%; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--edge); } .talk .asks p { margin: 0; white-space: pre-wrap; } .talk .asks label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--soft); }
 .talk .asks :is(input, select, textarea) { min-width: 0; padding: 7px 10px; font: 15px/1.4 var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; } .talk .asks .tick { flex-direction: row-reverse; justify-content: start; align-items: center; gap: 8px; font-size: 15px; color: var(--text); }
 .talk .asks .choices { display: flex; flex-wrap: wrap; gap: 7px; } .talk .asks button { min-height: 36px; padding: 6px 15px; border: 1px solid var(--edge); border-radius: 9px; color: var(--ink); background: var(--pick); text-align: left; overflow-wrap: anywhere; }
@@ -170,7 +169,7 @@ body.asking #comment { display: none; } #comment { position: fixed; z-index: 214
 .guide p code { font: 0.9em var(--mono); color: var(--link); }
 .guide button code { display: block; margin-top: 1px; font: 13px/1.4 var(--mono); color: var(--link); overflow-wrap: anywhere; }
 
-.term, .out, textarea { font: 14px/1.4 var(--mono); font-variant-ligatures: none; }
+.term, textarea { font: 14px/1.4 var(--mono); font-variant-ligatures: none; }
 .term { flex: 1; padding: 13px 16px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
 .term a { color: var(--link); text-underline-offset: 2px; } .term .typed { color: var(--ink); } .term .bad { color: var(--bad); } .term .soft { color: var(--soft); } .term .hello { color: var(--soft); } .term .hint { color: var(--faint); font-style: italic; }
 .term img { max-width: 100%; height: auto; vertical-align: bottom; }
@@ -187,7 +186,7 @@ body.asking #comment { display: none; } #comment { position: fixed; z-index: 214
 .live input { position: relative; flex: 1; min-width: 4ch; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; outline: none; caret-color: var(--blue); }
 .c0 { color: #737373; } .c1 { color: #ffa359; } .c2 { color: #69b1ff; } .c3 { color: #ffd452; } .c4 { color: #009fff; } .c5 { color: #b969f3; } .c6 { color: #68cdf2; } .c7 { color: #fafafa; }
 .strong { font-weight: 600; } .dim { opacity: .7; }
-.out { flex: 1; margin: 0; padding: 13px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
+.app:has(.ui-editor) { display: flex; padding: 0; } .app:has(.ui-editor) > .ui-column { flex: 1; gap: 0; } .app:has(.ui-editor) .ui-row { padding: 5px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .editor { position: relative; flex: 1; min-height: 0; }
 .editor > * { position: absolute; inset: 0; width: 100%; height: 100%; overflow-y: scroll; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 .colors { padding: 13px 16px; font: 14px/1.4 var(--mono); font-variant-ligatures: none; color: var(--ink); pointer-events: none; scrollbar-color: transparent transparent; }

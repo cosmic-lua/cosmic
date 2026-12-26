@@ -172,7 +172,7 @@ end
 
 --- A heading's anchor as GitHub makes it: lowercased, its punctuation
 --- but `-` and `_` and its pictographs dropped, each space a `-`.
-local function slug_of(heading: string): string
+function link_resolve.slug(heading: string): string
   local text = heading:gsub("%[([^%]]*)%]%b()", "%1")
   local out: mut {string} = {}
   if utf8.len(text) == nil then
@@ -207,7 +207,7 @@ function link_resolve.anchors(text: string): {string: boolean}
   local out: mut {string: boolean} = {}
   local count: mut {string: integer} = {}
   local function heading(line: string)
-    local slug = slug_of((line:gsub("%s+#+%s*$", "")))
+    local slug = link_resolve.slug((line:gsub("%s+#+%s*$", "")))
     local seen = count[slug]
     if seen == nil then
       count[slug] = 0

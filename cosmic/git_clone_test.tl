@@ -25,13 +25,12 @@ local class Disk is Git.Carrier
     return self.told
   end
 
-  function bring(self, _: Git.Wanted): (Git.Carried) | (nil, Failure)
-    local objects: mut {Git.Carried.Item} = {}
+  function bring(self, wanted: Git.Wanted): (Git.Carried) | (nil, Failure)
     for _, oid in ipairs(self.oids) do
       local object = assert(self.from:read(oid))
-      objects[#objects + 1] = { kind = object.kind, data = object.data }
+      wanted.take(object.kind, object.data)
     end
-    return { objects = objects, cut = {}, uncut = {} }
+    return { cut = {}, uncut = {} }
   end
 
   function send(self, _: Git.Repo, _: {string}, _: Git.Update): (true) | (nil, Failure)

@@ -53,6 +53,8 @@
 ---                                          takes it: a prompt, a reply,
 ---                                          or tool results; when it came,
 ---                                          and the model of a reply
+---     {"type":"clear","at":"..."}          the agent began anew: it
+---                                          reads nothing from before
 ---     {"type":"delta","text":"...","index":0}   a piece of the model's
 ---                                          words as they arrive, before
 ---                                          the message that holds them;
@@ -88,9 +90,12 @@
 ---                                          reply where it is, as SIGINT
 ---                                          does; the words so far stay
 ---     {"type":"resume"}                    finishes an unfinished turn
+---     {"type":"clear"}                     begins anew in this session,
+---                                          after the turn, as a clear
+---                                          event says; all stays kept
 ---     {"type":"history"}                   tells the messages so far, each
----                                          a message event with
----                                          "past":true, then
+---                                          a message or a clear event
+---                                          with "past":true, then how many:
 ---                                          {"type":"history","messages":4}
 ---
 --- Between turns, steer and follow_up run as prompts.
@@ -1158,7 +1163,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
           "with a model that hears")
     end
   end
-  local room, room_why = Attachment.fits_session(held, items)
+  local room, room_why = Attachment.fits_session(Agent.since_clear(held), items)
   if not room then return refused(tostring(room_why), bare.undone) end
   local model, sign, base = chosen.model, chosen.sign, chosen.base
   -- The policy and the MCP servers before a new session's row, so a refused one leaves none.
@@ -1694,8 +1699,13 @@ local function chat(r: Run, got: Flags.Parsed): integer
         local asker = r.asker
         if asker == nil or not asker:answer(line) then
           if switches_auto(r, got, line) then continue end
-          if line == "/exit" or line:match("^/model%f[^%w]") ~= nil then
-            -- Another model takes over once the turn has ended.
+          local clears = false
+          for _, one in ipairs(later) do
+            clears = clears or one:match("^/clear%s*$") ~= nil
+          end
+          -- What is typed after a /clear that waits is for the agent that begins anew.
+          if (clears and line:sub(1, 7) ~= "/later ") or line == "/exit" or line:match("^/clear%s*$") ~= nil or line:match("^/model%f[^%w]") ~= nil then
+            -- Another model takes over, or the agent begins anew, once the turn has ended.
             later[#later + 1] = line
           elseif line:sub(1, 7) == "/later " then
             local rest = line:sub(8)
@@ -1742,6 +1752,15 @@ local function chat(r: Run, got: Flags.Parsed): integer
       end
       if line == nil or line == "/exit" then return bare.ok end
       if switches_auto(r, got, line) or switches_model(r, got, s, line) then continue end
+      if line:match("^/clear%s*$") ~= nil then
+        local anew, why = s:clear()
+        if anew == nil then
+          r.complain("chat: /clear: " .. tostring(why))
+        else
+          r.io.err("cosmic: agent: the agent begins anew; what was said stays in session " .. tostring(s.id))
+        end
+        continue
+      end
       if not line:match("^%s*$") then
         local pictures = pictures_in(r, line)
         local ok, trouble = turn(r, s, events, prompting(line, pictures), poll, steers)
@@ -1826,11 +1845,20 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if line == nil then return stopping end
         local c = command(line)
         local text = c and c["text"]
-        if c ~= nil and c["type"] == "steer" and text is string and c["attachments"] == nil and c["model"] == nil then
+        local waits = false
+        for _, one in ipairs(queue) do
+          waits = waits or one["type"] == "clear"
+        end
+        -- One after a clear that waits is for the agent that begins anew.
+        if c ~= nil and c["type"] == "steer" and not waits and text is string and c["attachments"] == nil and c["model"] == nil then
           steers[#steers + 1] = text
         elseif c ~= nil and c["type"] == "abort" then
-          -- What was sent before it is not to run either.
-          stopping, queue = true, {}
+          -- What was sent before it is not to run either, but the agent begins anew where that was asked.
+          local clears: mut {{string: Json.Value}} = {}
+          for _, one in ipairs(queue) do
+            if one["type"] == "clear" then table.insert(clears, one) end
+          end
+          stopping, queue = true, clears
           for i = #steers, 1, -1 do
             table.remove(steers, i)
           end
@@ -1858,13 +1886,19 @@ local function rpc(r: Run, got: Flags.Parsed): integer
           emit(r, past)
         end
         emit(r, { type = "history", messages = #s.messages })
+      elseif c ~= nil and c["type"] == "clear" then
+        local was_on = s.on
+        s.on = events
+        local anew, why = s:clear()
+        s.on = was_on
+        if anew == nil then emit(r, { type = "error", error = tostring(why) }) end
       elseif c ~= nil and c["type"] == "abort" then
         -- The turn that it was for has ended.
       elseif c ~= nil then
         local kind, text = c["type"], c["text"]
         local go: Go? = nil
         local refusal = "not a command: prompt, steer, follow_up (each with text; prompt and follow_up with " ..
-          "attachments and a model, if any), abort, resume or history"
+          "attachments and a model, if any), abort, resume, clear or history"
         local name = c["model"]
         if kind == "steer" and (c["attachments"] ~= nil or name ~= nil) then
           refusal = "steer takes no attachments and no model: send them with a prompt or a follow_up"
