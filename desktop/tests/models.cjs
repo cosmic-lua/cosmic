@@ -28,7 +28,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   ok('a turn ends with the model it began with',asked.slice(from).every(x=>x==='two/small'),asked.slice(from));
   await say('next');ok('and the next has the other',asked.at(-1)==='one/big',asked);
   await until(async()=>await file()==='one/big\n');
-  await chat.locator('.fresh').click();await wait(500);await say('new');ok('a new chat goes on with it',asked.at(-1)==='one/big'&&await value()==='one/big',[asked,await value()]);
+  await chat.locator('.fresh').click();await wait(500);await chat.locator('.close').click();await wait(300);await say('new');ok('a new chat goes on with it',asked.at(-1)==='one/big'&&await value()==='one/big',[asked,await value()]);
   // Picked and said at once while the program starts, twice; and what the agent left running goes on.
   await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await wait(300);const early=asked.length;
   await list.selectOption('three/other');await chat.locator('.say textarea').fill('quick');await p.keyboard.press('Enter');await chat.locator('.say textarea').fill('more');await p.keyboard.press('Enter');await rest();
