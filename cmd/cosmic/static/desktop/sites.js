@@ -4,7 +4,7 @@ import {el} from './dom.js';
 import {from64, plain, to64} from './kernel.js';
 import {told, variables} from './look.js';
 import {named, reached} from './agent.js';
-import {VERSION, beside} from './parts.js';
+import {beside} from './parts.js';
 import {finder} from './find.js';
 import {imaged} from './picture.js';
 import {HOLD_MS} from './views.js';
@@ -12,24 +12,17 @@ import {bare} from './terminal.js';
 import * as Measure from './measure.js';
 
 const decoder = new TextDecoder(), encoder = new TextEncoder();
-/** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
-const governed = () => !navigator.serviceWorker || !VERSION ? null
-  : Promise.race([navigator.serviceWorker.ready, new Promise(done => setTimeout(done, 4000))]);
-/** Whether the browser itself connects the page in `frame` to nothing, whatever its scripts do. No content policy covers all: a link may
- *  connect ahead, and so does Chromium where a page is about to go. Since 152 it has rules for that, which `held` in sw.js gives. */
-export const holds = () => /Chrom(?:e|ium)\/(\d+)/.exec(navigator.userAgent)?.[1] >= 152;
-const walled = frame => holds() && !!frame.contentDocument?.querySelector('meta[name=held]');
 /** `url` with no user and password, for a title, which agents read. */
 const unsigned = url => url.replace(/^(\w+:\/\/)?[^/?#]*@/, '$1');
-/** The most letters of what a script that an agent tries gives back, and of a message to an agent. */
+/** The most letters of a message to an agent. */
 export const SENT_MOST = 1 << 16;
 const BODY_MOST = 4 << 20;
 /** What one page may have at a time, and up to how many windows a page may open more. */
 const DRAWN = 'tab:/drawn', SELECTED_MOST = 4000, STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** Whether the page `html` has the colors of the desktop from the start: it uses them, or has no style of its own. */
 const wears = html => /var\(--|<c-/.test(html) || !/<style|\sstyle\s*=|stylesheet/i.test(html);
-/** How long a script may take that an agent tries in its drawing. */
-const TRY_MS = 10_000;
+/** How long a page may take to measure itself, and to draw its picture. */
+const MEASURE_MS = 2500, PICTURE_MS = 10_000;
 /** The headers that a frame's page asked for, as text. */
 const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 40).map(([name, value]) => [name, String(value).slice(0, 8192)]));
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
@@ -74,56 +67,39 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
     w.kind = () => { const at = now?.url ?? url; return is_drawn && at === DRAWN ? 'drawing' : plain.test(at) ? 'file' : 'site'; };
     w.site = () => { const at = now?.url ?? url; return plain.test(at) ? '' : URL.canParse(at) ? new URL(at).origin : at; };
     w.says = async () => { await settled; return {type: now?.type ?? '', body: to64(now?.bytes ?? new Uint8Array())}; };
-    // What the page has to say, where an agent wrote it: see `tool` in frame.html.
-    let port_now = null, measured = null;
+    let port_now = null;
+    // What is wrong with a page of a file or of an agent's: what of it is left out, as it stands still (`still` in frame.html).
     w.problems = [];
-    w.dressed = () => { if (w.tools) port_now?.postMessage({look: variables()}); };
+    w.dressed = () => { if (w.made) port_now?.postMessage({look: variables()}); };
     // A frame looks in its page itself. Another page in it gets no words that the person typed for the one before.
     let finds_in = null;
     w.framed = true;
     w.finds = says => {
-      if (w.tools && w.runs_it === false) return null;
       const sent = find => port_now?.postMessage({find});
       finds_in = says;
       return {look: text => sent({text}), go: step => sent({step}), drop: () => { finds_in = null; sent({}); }};
     };
-    /** What is wrong with the drawing: what its scripts raised, and what does not fit. */
+    /** Asks the page for `what`, and gives its answer, or null where none came in time. Two that ask at a time share one. */
+    const waits = new Map(), asks = (what, ms) => {
+      if (!waits.has(what)) {
+        const late = Date.now() + ms, ask = () => { if (port_now) port_now.postMessage({[what]: true}); else if (Date.now() < late) setTimeout(ask, 30); };
+        let done; const answer = new Promise(to => { done = to; }).finally(() => waits.delete(what));
+        waits.set(what, {answer, done}); settled.then(ask); setTimeout(() => done(null), ms);
+      }
+      return waits.get(what).answer;
+    };
+    /** What is wrong with the page: what of it is not there, and what does not fit. */
     w.check = async () => {
-      await settled;
-      const size = await new Promise(done => { measured = done; const late = Date.now() + 2500, ask = () => { if (port_now) port_now.postMessage({measure: true}); else if (Date.now() < late) setTimeout(ask, 30); }; ask(); setTimeout(() => done(null), 2500); });
-      measured = null;
-      const out = [...w.problems];
+      const got = await asks('measure', MEASURE_MS), size = got?.measured.map(Number), out = [...w.problems];
       if (!size) out.push('the page did not finish in 2.5 s'); else if (size[0] > size[2] + 2 || size[1] > size[3] + 2) out.push(`the page is ${size[0]}x${size[1]} and its window shows ${size[2]}x${size[3]} of it: the rest is scrolled to`);
       return out;
     };
-    let tried = null, tries = 0;
-    /** Runs `js` in the page, and tells what it gives and what the page shows then. */
-    w.tries = async js => {
-      const got = await sent({js});
-      if (got.value?.length > SENT_MOST) throw new Error('the script returned more than 64 KB: return less');
-      return {...(got.value === undefined ? {} : {value: String(got.value)}), text: String(got.text).slice(0, SENT_MOST), problems: [...w.problems]};
-    };
     /** A picture of the page, which it draws of itself. */
     w.pictured = async () => {
-      const {value} = await sent({picture: true}), [, type, body] = /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]{1,400000})$/.exec(value) ?? [];
-      if (!type) throw new Error('the page gave no picture');
+      if (!w.made) throw new Error('a site gives no picture');
+      const got = await asks('picture', PICTURE_MS), [, type, body] = /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]{1,400000})$/.exec(got?.pictured) ?? [];
+      if (!type) throw new Error(got?.why ? String(got.why).slice(0, 500) : 'the page gave no picture');
       return {type, body};
-    };
-    const sent = async what => {
-      if (w.runs_it === false) throw new Error('the scripts of this page do not run in this browser');
-      if (tried) throw new Error('a script runs in that page already');
-      const id = ++tries; let watch;
-      try {
-        const got = await new Promise((done, fail) => {
-          tried = {id, done, fail};
-          // It may have gone to a site meanwhile, where nothing of an agent's runs.
-          const ask = () => { if (tried?.id !== id) return; if (w.kind() !== 'drawing') fail(new Error('that window shows a site now')); else if (port_now) port_now.postMessage({script: id, ...what}); else setTimeout(ask, 30); };
-          settled.then(ask); setTimeout(() => fail(new Error(`the script did not end in ${TRY_MS / 1000} s`)), TRY_MS);
-          watch = setInterval(() => { if (!w.node.isConnected) fail(new Error('the window was closed')); }, 200);
-        });
-        if (got.error !== undefined) throw new Error(String(got.error).slice(0, 2000));
-        return got;
-      } finally { clearInterval(watch); if (tried?.id === id) tried = null; }
     };
     /** Who asks the person where a page leads to another site. */
     let helper = null, noes = 0;
@@ -155,20 +131,17 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
         if (mine !== turn) return;
       }
       const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
-      const wired = site === null && !page.failed && /html/.test(page.type);
-      // From here on nothing waits until the frame is another: the page before never acts as this one.
-      if (wired) await governed();
-      if (mine !== turn) return;
+      // What a program or an agent wrote.
+      const made = site === null && !page.failed && /html/.test(page.type);
+      // Nothing waits from here on until the frame is another: the page before never acts as this one.
       if (!going) past.pop();
       past.push({url: page.url, from: page.from ?? init.from});
       now?.over.abort();
-      const was = w.site(); page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
+      const was = w.site(); page.over = new AbortController(); now = page; port_now = null;
       where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
       // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
       const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
-      // One of an agent's lies in a frame that takes its connections from it: see `hold` there.
-      w.tools = wired; w.runs_it = null;
-      if (wired) fresh.src = beside('frame.html?held'); else { fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html'); }
+      w.made = made; fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html');
       // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
       const opened = new Map(), heard = new Set();
       let asking = 0, leaving = false;
@@ -180,26 +153,23 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
         port.onmessage = async ({data}) => {
           if (fresh !== frame) return;
           // Each is said once: a page that found its way to the port says no more by it.
-          if ((data.ready || data.still) && heard.has(data.ready ? 'ready' : 'still')) return;
-          if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
+          const once = data.ready ? 'ready' : data.still ? 'still' : null;
+          if (once) { if (heard.has(once)) return; heard.add(once); }
           if (data.painted) return appears();
-          // A yes is for this text alone: the window may show another page next.
-          if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
-          if (data.ready) { Measure.event('page', w.kind(), performance.now() - began, {bytes: page.bytes.length, framed: performance.now() - laid, ok: !page.failed}); port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder), pictures: String(imaged)}}); finds_in?.({other: true}); }
+          if (data.ready) { Measure.event('page', w.kind(), performance.now() - began, {bytes: page.bytes.length, framed: performance.now() - laid, ok: !page.failed}); port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, look: made ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder), pictures: String(imaged)}}); finds_in?.({other: true}); }
           // A page that takes the keyboard by this has it already.
           // What the page says is selected: its own word for it, so no button runs that.
           else if (data.selected) { const {words, x, y} = data.selected, box = fresh.getBoundingClientRect(), raw = String(words).slice(0, SELECTED_MOST), scale = box.width / fresh.offsetWidth; if (document.activeElement === fresh && w.node.classList.contains('front')) offers(raw.trim() ? {words: bare(raw), raw, w, framed: true, from: `in window ${w.id}, ${JSON.stringify(w.name ?? w.heading())}`, at: {right: box.left + Math.min(Math.max(0, Number(x) * scale || 0), box.width), bottom: box.top + Math.min(Math.max(0, Number(y) * scale || 0), box.height)}} : null); }
           else if (data.finds) { if (document.activeElement === fresh && w.node.classList.contains('front')) finds(w); }
           else if (data.found) finds_in?.({count: Number(data.found.count) || 0, now: Number(data.found.now) || 0, more: data.found.more === true});
-          else if (data.problem) { if (wired && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
-          else if (data.script) { if (tried?.id === data.script) tried.done(data); }
-          else if (data.still && !w.runs_it) {
-            if (w.problems.length < 20) w.problems.push('its scripts do not run: this browser cannot stop them from sending what they read to other hosts, so draw what stands still');
-            const anyway = el('button', 'Run them anyway'), note = el('p', 'This browser cannot stop the scripts of a page from sending what they read to other hosts, so they are off. Chrome can, from version 152; if this is Chrome, load the desktop again. ', {className: 'soft still'});
-            anyway.onclick = event => { if (event.isTrusted) { w.let_run = new TextDecoder().decode(page.bytes); again.onclick(); } };
-            note.append(anyway); w.body.append(note);
+          else if (data.problem) { if (made && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
+          else if (data.still) {
+            if (!made) return;
+            w.problems.push('its scripts do not run, as a page here stands still: write what moves, or what a press changes, as an app, apps/NAME.tl');
+            if (w.kind() === 'file') w.body.append(el('p', 'This page has scripts, which do not run here.', {className: 'soft still'}));
           }
-          else if (data.measured) measured?.(data.measured.map(Number));
+          else if (data.measured) waits.get('measure')?.done(data);
+          else if (data.pictured !== undefined) waits.get('picture')?.done(data);
           else if (data.title && w.kind() !== 'drawing') w.title(String(data.title).slice(0, 200));
           else if (data.go) {
             // The frame's page wrote this, whatever it says. A form goes to its own site alone.
