@@ -15,6 +15,7 @@
 --- pax global header that names a `path` or `linkpath`, which would be
 --- every entry's.
 
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -82,7 +83,7 @@ local record Tar
     --- when that is given. A `size` that is no integer, or is negative,
     --- raises. The reader is not closed. Returns `true`, or nil
     --- and a Failure.
-    add_file: function(self: Writer, path: string, data: string | Stream.Reader, opts?: Stream.EntryOptions): (true) | (nil, Failure)
+    add_file: function(self: Writer, path: string, data: Codec.Bytes | Stream.Reader, opts?: Stream.EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
     --- added if missing. Returns `true`, or nil and a Failure.
     add_dir: function(self: Writer, path: string, opts?: Stream.EntryOptions): (true) | (nil, Failure)

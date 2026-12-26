@@ -2,7 +2,7 @@
 import {Host} from './host.mjs';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}), lenient = new TextDecoder();
-const INTEGRITY = '@INTEGRITY@', MOST = 1 << 28, PIECE = 1 << 25;
+const INTEGRITY = '@INTEGRITY@', GIVEN = 0xFFFFFFFF, MOST = 1 << 28, PIECE = 1 << 25, DEEPEST = 100;
 
 /** Why cosmic refused: `kind` as a Failure of cosmic has it, or `raised` for a mistake of the caller. */
 export class CosmicError extends Error {
@@ -95,7 +95,7 @@ const json = {
 
 /** The types of the calls: how each is written to cosmic and read back, and whether a value `is` one, for a union. */
 export const T = {
-  self: {put: v => v instanceof Held ? v.put() : wrong(v, 'an object of cosmic')},
+  self: {put: v => v instanceof Held ? put.integer(Held.number(v)) : wrong(v, 'an object of cosmic')},
   string: {put: data, get: get.text, is: isData},
   bytes: {put: data, get: get.bytes, is: isData},
   /** An integer that is often past 2^53, such as a moment in nanoseconds: always a bigint, so that its type is one. */
@@ -112,6 +112,8 @@ export const T = {
     return {put(v) { if (absent(v)) put.byte(0); else { put.byte(1); of.put(v); } }, had, get: () => had() ?? null, is: v => absent(v) || of.is(v)};
   },
   enum: values => ({put: v => values.includes(v) ? put.text(v) : wrong(v, `one of ${values.map(one => JSON.stringify(one)).join(', ')}`), get: get.text, is: v => values.includes(v)}),
+  /** The last of a function that takes any number of values: a list, whose values are told by their place. */
+  rest: of => ({put(v) { put.count(v.length); v.forEach((one, i) => within(`value ${i + 1} of the last`, () => of.put(one))); }}),
   list: of => ({
     put(v) {
       if (typeof v === 'string' || typeof v?.[Symbol.iterator] !== 'function') wrong(v, 'an array');
@@ -139,20 +141,42 @@ export const T = {
     put(v) { const i = members.findIndex(one => one.is(v)); if (i < 0) throw new TypeError(`got ${said(v)}, which is none of the forms this takes`); put.byte(i); members[i].put(v); },
     get: () => members[get.byte()].get(), is: v => members.some(one => one.is(v)),
   }),
-  held: (of, name) => ({put: v => v instanceof of ? v.put() : wrong(v, name), get: () => new of(get.integer()), is: v => v instanceof of}),
+  /** `of` is its class, and `is` the names of all that it is: a function may take an interface. */
+  held: (of, name) => { const is = v => v instanceof Held && v.constructor.is?.includes(name) === true; return {put: v => is(v) ? put.integer(Held.number(v)) : wrong(v, name), get: () => new of(get.integer()), is}; },
+  /** A function: one of JavaScript, that cosmic calls, or one that cosmic gave, called by the number `invoke`. One that `walks` gives a value of
+   *  each step until it has none, so a page gets an iterator. */
+  function: (takes, gives, invoke, walks) => {
+    const Given = class extends Held { static release = invoke + 1; };
+    // At the end only the first value is there, and says so.
+    const each = {get: () => { const first = gives[0].get(); return first === null || gives.length < 2 ? first : [first, ...gives.slice(1).map(type => type.get())]; }};
+    return {
+      put: v => { if (typeof v !== 'function') wrong(v, 'a function'); const id = ++last; lent.set(id, {work: v, takes, gives}); lending.push(id); put.integer(id); },
+      get() {
+        const held = new Given(get.integer()), step = (...given) => call(invoke, 'a function of cosmic', [T.self, ...takes], walks ? [each] : gives, [held, ...given]);
+        if (!walks) return step;
+        return {next() { const value = step(); return value === null ? {done: true, value: undefined} : {done: false, value}; }, [Symbol.iterator]() { return this; }};
+      },
+      is: v => typeof v === 'function',
+    };
+  },
   /** A type that is looked up at its first use, as it may be of a module that is still loading. */
   later: find => ({put: v => find().put(v), get: () => find().get(), is: v => find().is(v)}),
 };
 
+// How many objects of cosmic the page was given.
+let born = 0;
 /** An object that stays in cosmic, such as an open database. */
 export class Held {
   #id;
-  constructor(id) { this.#id = id; gone.register(this, [new.target.release, id], this); }
-  put() { put.integer(this.#id); }
+  constructor(id) { born++; this.#id = id; gone.register(this, [new.target.release, id], this); }
+  /** Its number. No method, as a type of cosmic may have one of any name. */
+  static number(held) { return held.#id; }
   /** Lets cosmic drop it. A `using` does so at the end of its block, and the collector some time after the last use. */
   [Symbol.dispose ?? Symbol.for('Symbol.dispose')]() {
     if (this.#id === 0) return;
-    try { if (this.constructor.closes) this.close(); } finally { gone.unregister(this); release(this.constructor.release, this.#id); this.#id = 0; }
+    const {ends} = this.constructor, was = depth;
+    // However deep it stands, as nothing else can end it.
+    try { depth = 0; if (ends) this[ends](); } finally { depth = was; gone.unregister(this); release(this.constructor.release, this.#id); this.#id = 0; }
   }
 }
 const release = (number, id) => { if (!broken) ask(number, () => put.integer(id)); };
@@ -173,11 +197,41 @@ const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1:
 host.memory = exports.memory;
 if (exports.cosmic_wasm_start() !== -1) throw new Error('cosmic did not start: ' + lines.join(''));
 
+// The functions of the page that cosmic may call, by the number it has of each: while the call runs that they were given to, or for good
+// where that gave an object or a function, which may hold them.
+const lent = new Map();
+let last = 0, lending = [], depth = 0;
+/** Calls the function of the page that cosmic asks for, and sends what it gives, or that it threw. */
+function lend(state) {
+  try {
+    at = 5; const one = lent.get(get.integer()); if (!one) throw new TypeError('cosmic had this function only for the call that it was given to');
+    const given = one.takes.map(type => type.get());
+    const v = one.work(...given);
+    if (typeof v?.then === 'function') throw new TypeError('a function that cosmic calls cannot be async: cosmic does not wait for it');
+    return message(GIVEN, () => { put.byte(0); if (one.gives.length === 1) within('what the function gave', () => one.gives[0].put(v)); else one.gives.forEach((type, i) => within(`what the function gave, ${i + 1}`, () => type.put(v[i]))); });
+  } catch (error) {
+    if (broken) throw broken;
+    let words = 'a function of the page threw';
+    try { words = lenient.decode(encoder.encode(String(error?.message ?? error).slice(0, 500))) || words; } catch { /* It has no words. */ }
+    state.thrown = {error, words};
+    return message(GIVEN, () => { put.byte(1); put.text(words); });
+  }
+}
+/** The bytes that `write` puts, after their length and `number`. */
+function message(number, write) {
+  const around = [out, view, end];
+  try { fresh(); end = 4; put.count(number); write(); view.setUint32(0, end - 4, true); return out.subarray(0, end); } finally { [out, view, end] = around; }
+}
+/** Sends the call of the function `number`, and has its answer to read: each function of the page that it asks for is called first. */
 function ask(number, write) {
   if (broken) throw broken;
-  const around = [out, view, end];
-  let sent;
-  try { fresh(); end = 4; put.count(number); write(); view.setUint32(0, end - 4, true); sent = out.subarray(0, end); } finally { [out, view, end] = around; }
+  const state = {};
+  for (let sent = message(number, write); exchange(sent), from[4] === 3;) sent = lend(state);
+  // What the page threw goes on to whoever made the call, as it was.
+  if (from[4] === 2 && state.thrown && lenient.decode(from.subarray(5)).includes(state.thrown.words)) throw state.thrown.error;
+}
+/** Sends the message `sent`, and has the next one of cosmic to read. */
+function exchange(sent) {
   reply = []; got = 0;
   try {
     // The program takes all that is there before it waits again, and a stream holds 64 MiB at most.
@@ -194,8 +248,18 @@ function ask(number, write) {
 }
 /** Calls the function that cosmic knows by `number`, and gives what it returns: nothing, a value, or an array of several. */
 export function call(number, name, takes, gives, given) {
-  ask(number, () => { for (let i = 0; i < takes.length; i++) if (takes[i] === T.self) takes[i].put(given[i]); else within(`${name}, argument ${i + 1 - (takes[0] === T.self)}`, () => takes[i].put(given[i]), Infinity); });
-  if (from[4] === 0) return within(name, () => gives.length < 2 ? gives[0]?.get() : gives.map(one => one.get()), Infinity);
+  // The functions that this call lends: one that the page calls from within another has its own.
+  const mine = [], around = lending;
+  let holds = false;
+  if (depth === DEEPEST) throw new CosmicError(`calls within calls are more than ${DEEPEST} deep`, 'raised', name);
+  try {
+    depth++; lending = mine;
+    ask(number, () => { for (let i = 0; i < takes.length; i++) if (takes[i] === T.self) takes[i].put(given[i]); else within(`${name}, argument ${i + 1 - (takes[0] === T.self)}`, () => takes[i].put(given[i]), Infinity); });
+    if (from[4] === 0) {
+      const had = born, v = within(name, () => gives.length < 2 ? gives[0]?.get() : gives.map(one => one.get()), Infinity);
+      holds = born > had; return v;
+    }
+  } finally { depth--; lending = around; if (!holds) for (const id of mine) lent.delete(id); }
   const words = lenient.decode(from.subarray(5)), cut = words.indexOf('\0');
   throw from[4] === 1 ? new CosmicError(words.slice(cut + 1), words.slice(0, cut), name) : new CosmicError(words.split('\n')[0].replace(/^\S+:\d+: /, ''), 'raised', name);
 }
