@@ -257,13 +257,15 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
   .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 76px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
   .window .close { min-width: 44px; font-size: 22px; } .window .tag { display: none; } .tags button { padding: 8px 12px; font-size: 14px; } .tags input { font-size: 16px; } .window :is(.seek, .pencil) { padding: 13px 11px; } .window .fresh { padding: 12px 10px; }
   body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
-  body:not(.typing) #words { display: flex; }
+  body:not(.typing) #words { display: flex; touch-action: pan-x; }
   /* While the keyboard is open, the text has the room. */
-  .typing .window > header { display: none; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
+  .typing .window > header { display: none; height: 36px; padding-bottom: 0; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
   #keys { position: absolute; z-index: 2147482000; left: 0; right: 0; bottom: 0; }
-  /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades. */
+  /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades, at both ends: the padding keeps the first line and the last clear of that. */
   .window:has(> .body > .term), .painted #desk .window.window:has(> .body > .term), .painted #desk:has(> .window ~ .window) .window.window:has(> .body > .term) { background: rgb(10 10 10 / .84); }
-  .term { overscroll-behavior: contain; -webkit-mask-image: linear-gradient(#0000, #000 16px); mask-image: linear-gradient(#0000, #000 16px); }
+  /* The page has nothing to scroll, but iOS lets it bounce with a swipe that goes past the end of a window. */
+  @supports (-webkit-touch-callout: none) { html { overscroll-behavior-y: none; } }
+  .term { overscroll-behavior: contain; --fade: linear-gradient(#0000, #000 16px calc(100% - 16px), #0000); -webkit-mask-image: var(--fade); mask-image: var(--fade); }
   /* A cursor that shows before the keyboard is open too. */
   .live input:placeholder-shown { background: linear-gradient(var(--blue), var(--blue)) 0 / .6em 100% no-repeat; }
   .typing #desk:has(.window.front :is(.term, .editor)) #keys { display: flex; } #desk:has(.window.front .editor) #keys button:not(.sign) { display: none; }
