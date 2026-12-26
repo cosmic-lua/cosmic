@@ -367,8 +367,8 @@ end
 --- The script `name` that the `cosmic` that runs this one carries.
 local function script(name: string): string?, string
   local databases = Store.databases()
-  -- The desktop's page has the host too, and one copy does for both.
-  local path = (if name == "host.mjs" then "desktop/" else "worker/" end) .. name
+  -- The desktop's page has these two as well, and one copy does for both.
+  local path = (if name == "host.mjs" or name == "worker_http.mjs" then "desktop/" else "worker/" end) .. name
   -- The binary's own database is always the last of them.
   local rows = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = path } })
   local row = rows and rows[1]
