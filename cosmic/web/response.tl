@@ -40,16 +40,12 @@ end
 --- Sets header `name` of `res` to a string or a list, replacing the
 --- header in any case; the first of the two helpers below.
 local function put(res: Types.Response, name: string, value: string | {string})
-  local headers: mut {string: string | {string}} = res.headers or {} -- checked: view_as_mut
-  res.headers = headers
+  local headers: mut {string: string | {string}} = {}
   local want = name:lower()
-  local stale: mut {string} = {}
-  for key in pairs(headers) do
-    if key:lower() == want then stale[#stale + 1] = key end
+  for key, held in pairs(res.headers or {}) do
+    if key:lower() ~= want then headers[key] = held end
   end
-  for _, key in ipairs(stale) do
-    headers[key] = nil
-  end
+  res.headers = headers
   if value is string then
     headers[name] = value
   else
@@ -101,7 +97,10 @@ end
 
 --- See [`Web.add_header`].
 function Response.add_header(res: Types.Response, name: string, value: string)
-  local headers: mut {string: string | {string}} = res.headers or {} -- checked: view_as_mut
+  local headers: mut {string: string | {string}} = {}
+  for each, held in pairs(res.headers or {}) do
+    headers[each] = held
+  end
   res.headers = headers
   local key = key_of(headers, name)
   if name:lower() == "vary" then
@@ -118,7 +117,9 @@ function Response.add_header(res: Types.Response, name: string, value: string)
   elseif old is string then
     headers[key] = { old, value }
   else
-    old[#old + 1] = value -- checked: view_written
+    local lines: mut {string} = table.move(old, 1, #old, 1, {})
+    lines[#lines + 1] = value
+    headers[key] = lines
   end
 end
 

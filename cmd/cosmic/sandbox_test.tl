@@ -585,7 +585,7 @@ end
 
 --- Whether a field holds something: a non-empty list or map, or a value.
 local function holds(value: any): boolean
-  if type(value) == "table" then return next(value as {any:any}) ~= nil end -- checked: cast_refused -- declared: key_type
+  if type(value) == "table" then return next(value as {any:any}) ~= nil end -- checked: cast_refused
   return value ~= nil and value ~= false
 end
 

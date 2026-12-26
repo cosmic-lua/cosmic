@@ -58,17 +58,18 @@ local record link_text
     --- Each module-level name, dotted as [`Declared.names`] holds it,
     --- that nothing else of the file declares.
     module_level: {string: boolean}
-    --- Each name every comment of the file sees ([`Declared.names`] inherits them), which is filled once a line has been
+    --- Each name every comment of the file sees ([`Declared.everywhere`]), which is filled once a line has been
     --- asked for: nil for a reader that does not keep them apart.
     everywhere?: {string: boolean}
   end
 
   --- What a file declares, for the first step of resolution.
   record Declared
-    --- Each name, and each dotted path of a record's field or member:
-    --- a set to look up, not to walk, since a Teal file's inherits what
-    --- every comment of the file sees (`__index`).
+    --- Each name, and each dotted path of a record's field or member, that `everywhere` does not hold:
+    --- [`link_text.sees`] looks in both.
     names: mut {string: boolean}
+    --- The names every comment of the file sees ([`Declarations.everywhere`]), one set that its lines share.
+    everywhere?: {string: boolean}
     --- Each local bound to `require` of a module, and that module.
     aliases: mut {string: string}
   end
@@ -98,6 +99,12 @@ local record link_text
     own: boolean
     alias: string
   end
+end
+
+--- Whether a comment that sees `declared` sees `name` declared, a dotted path.
+function link_text.sees(declared: link_text.Declared, name: string): boolean
+  local shared = declared.everywhere
+  return declared.names[name] == true or (shared ~= nil and shared[name] == true)
 end
 
 --- The byte of `source` each of its lines starts at, counted from 1: a line

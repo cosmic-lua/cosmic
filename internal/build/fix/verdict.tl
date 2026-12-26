@@ -6,8 +6,7 @@
 --- - every entry under the root but `.git`: its path, its kind, and a file's mode and bytes or a link's target;
 --- - every byte of the running tool, its core and its own database of modules;
 --- - the command line and the environment, but for the variables a shell sets for itself ([`NOISE`]);
---- - what git answers about the tree: the paths it ignores ([`internal.build.fix.ignored`]) and the base the markers are held to
----   ([`internal.build.ceilings_base`]), whose files that base's commit names.
+--- - what git answers about the tree: the paths it ignores ([`internal.build.fix.ignored`]).
 ---
 --- What the run reads beyond those is made from them: the build directory's databases, the memoed verdicts of single
 --- files, and the tools the pins of the tree name ([`bin/zig.pin`], [`ci/cosmic-driver.pin`]). A key is kept only where a run exited 0 having
@@ -20,8 +19,8 @@ local sys = require("cosmic.sys")
 
 local record verdict
   --- What the key of a run is read from: the root it runs at, its command line, its environment, the path of the
-  --- running tool and what git answers about the tree ([`internal.build.fix.ignored`]'s `answer` and
-  --- [`internal.build.ceilings_base`]'s `inputs`), each given so a test can say its own.
+  --- running tool and what git answers about the tree ([`internal.build.fix.ignored`]'s
+  --- `answer`), each given so a test can say its own.
   record Inputs
     root: string
     argv: {string}

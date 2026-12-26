@@ -492,7 +492,6 @@ function confine.resolution(path: string): string
     if finish == 0 then finish = 1 end
   end
   -- The loop ends only on a path some prefix of which resolved.
-  assert(real ~= nil) -- checked: compare_disjoint
   local names: mut {string} = {}
   for name in path:sub(finish + 1):gmatch("[^/]+") do
     names[#names + 1] = name

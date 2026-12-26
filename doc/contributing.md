@@ -87,7 +87,7 @@ read it. make the script fail unless it replaced as many places as you
 expect, and read `git diff` before you commit.
 
 a finding of the checker is fixed in the code: no marker (`-- checked:
-map_field`) is ever added, and `fix` removes the stale ones
+map_field`) is added outside the tests, and `fix` removes the stale ones
 ([`doc/markers.md`]).
 
 ## review

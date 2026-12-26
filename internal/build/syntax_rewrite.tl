@@ -48,9 +48,9 @@ local record Rewrite
 end
 
 function Rewrite.find_all(pattern: Match.Pattern, chunk: Ast.Chunk): {Match.Hit}
-  local hits = Match.find_all(pattern, chunk, chunk)
+  local hits: mut {Match.Hit} = Match.find_all(pattern, chunk, chunk)
   -- An outer node comes before one it holds that starts at the same token: its id is lower.
-  table.sort(hits, function(a: Match.Hit, b: Match.Hit): boolean -- checked: overload_none -- untyped: call
+  table.sort(hits, function(a: Match.Hit, b: Match.Hit): boolean
     local af, bf = Node.base(a.node).first, Node.base(b.node).first
     if af ~= bf then
       return af < bf

@@ -926,12 +926,12 @@ function Driver.new(options: Driver.Options): Driver.Build
 
   --- Makes `program` provide the modules a `require` names from the entries.
   local function attach()
-    build.program.provider = function(self: Declarations.Program, module: string): boolean -- checked: field_fixed
+    build.program.provider = function(module: string): boolean
       local entry = later.prepare(module)
       if entry == nil then
         return false
       end
-      self:declare(entry.input)
+      build.program:declare(entry.input)
       alias_all(entry)
       return true
     end
@@ -1429,7 +1429,7 @@ function Driver.new(options: Driver.Options): Driver.Build
         if options.types then
           local types = checked.types
           for id, t in pairs(lowered.types) do
-            types[id] = t -- checked: view_written
+            types[id] = t
           end
           result.types = types
           result.callees = checked.callees

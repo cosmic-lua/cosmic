@@ -319,12 +319,13 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
   -- A `local` type is shown only where a public signature names it, or
   -- as the record the module returns, whose members are named for it
   -- ([`Fs.read`] is `read`). Nothing else of a module's own is a reader's.
-  local signatures: mut {string: {string}} = {}
+  local signatures: mut {string: mut {string}} = {}
   local canonical: mut {string: boolean} = {}
   for _, row in ipairs(shown) do
     local module, symbol, source_symbol, signature = row:text(1), row:text(2), row:text(3), row:text(5)
-    signatures[module] = signatures[module] or {}
-    table.insert(signatures[module], " " .. signature .. " ") -- checked: overload_none -- untyped: call
+    local held = signatures[module] or {}
+    signatures[module] = held
+    table.insert(held, " " .. signature .. " ")
     if symbol ~= source_symbol then
       local stem = assert(source_symbol:match("^[^.:]*"), "the pattern ^[^.:]* matches the empty text")
       canonical[module .. "\n" .. stem] = true

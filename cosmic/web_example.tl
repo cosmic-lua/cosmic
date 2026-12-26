@@ -270,6 +270,7 @@ end
 --- asked, and reads a reply's header lines one by one. [`Web.with_client`]
 --- runs the app's lifespan around a test in one event loop.
 function Example.client()
+  local OPENED: Web.Key<boolean> = Web.key("opened")
   local app = Web.app{
     routes = {
       Web.post("/login", function(_req: Web.Request): Web.Response
@@ -285,8 +286,7 @@ function Example.client()
       end),
     },
     lifespan = function(app: Web.App): (Web.Shutdown) | (nil, Failure)
-      local opened = true
-      app.state["opened"] = opened
+      app:set(OPENED, true)
       return function() print("closed") end
     end,
   }

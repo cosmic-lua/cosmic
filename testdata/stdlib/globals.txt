@@ -157,14 +157,14 @@ global os record
   field tmpname: function(): string
 global package record
   field config: string
-  field loaded: {string: any}
+  field loaded: mut {string: any}
   field preload: {string: function(p1?: string, p2?: any): any}
   field searchers: {function(string): ((string | (function(p1?: string, p2?: any): any))?, any)}
 global string record
   field byte: function(string, p2?: integer): integer?
   field byte: function(string, integer, p3?: integer): integer...
   field char: function(...: integer): string
-  field dump: function((function(...: any): any), p2?: boolean): string
+  field dump: function((function(...: any): any...), p2?: boolean): string
   field find: function(string, string, p3?: integer, p4?: boolean): integer?, integer?, string...
   field format: function(string, ...: any): string
   field gmatch: function(string, string, p3?: integer): (function(): string...)
@@ -265,7 +265,7 @@ value print: function(...: any)
 value rawequal: function(any, any): boolean
 value rawget: function<T is Key, U>({T: U}, T): U?
 value rawget: function(any, any): any
-value rawlen: function<T>({T}): integer
+value rawlen: function({any: any}): integer
 value rawset: function<T is Key, U>(mut {T: U}, T, U): mut {T: U}
 value require: function(string): any
 value select: function<T>(integer, ...: T): T...

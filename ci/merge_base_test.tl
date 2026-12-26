@@ -1,9 +1,9 @@
---- [`CeilingsBase.ceilings_base`], which names the merge base of a run's
+--- [`MergeBase.find`], which names the merge base of a run's
 --- commit with main for the format check, against a git that returns
 --- what a checkout's and origin's would, each call scripted; no test runs
 --- the host's git. The step is given no client of GitHub's API, so it asks
 --- the API nothing.
-local CeilingsBase = require("ci.ceilings_base")
+local MergeBase = require("ci.merge_base")
 local ChangedPaths = require("ci.changed_paths")
 local StepFake = require("ci.step_fake")
 
@@ -45,7 +45,7 @@ local record Step
   sleeps: {integer}
 end
 
---- [`CeilingsBase.ceilings_base`] in `env`, against a git that returns, for each call by its arguments, the next of
+--- [`MergeBase.find`] in `env`, against a git that returns, for each call by its arguments, the next of
 --- `answers` for it (the last one again once they run out; false for a call that fails) and fails the test on a call
 --- they do not name.
 local function step(env: {string: string}, answers: {string: {string | boolean}}): Step
@@ -62,7 +62,7 @@ local function step(env: {string: string}, answers: {string: {string | boolean}}
     if answer is string then return { ok = true, output = answer } end
     return { ok = false, output = "" }
   end
-  local code = CeilingsBase.ceilings_base(env, fake.step, git)
+  local code = MergeBase.find(env, fake.step, git)
   return { code = code, output = StepFake.text(fake.outputs), said = StepFake.text(fake.printed), git = made,
     sleeps = fake.sleeps }
 end

@@ -288,7 +288,7 @@ do
 
   global record package
     config: string
-    loaded: {string:any}
+    loaded: mut {string:any}
     preload: {string : function(modname?: string, extra?: any): (any) }
     --- Each takes a module's name and returns its loader and the loader's extra value; where it knows no such module,
     --- it returns a message that says why (the standard searchers and the store's) or nothing.
@@ -306,7 +306,7 @@ do
     byte: function(s: string, i: integer, j?: integer): integer...
 
     char: function(...: integer): string
-    dump: function(f: function(...: any): (any), strip?: boolean): string
+    dump: function(f: function(...: any): (any...), strip?: boolean): string
     -- The checker types the captures of `find`, `match` and `gmatch` and the arguments of a `gsub` callback from a literal
     -- pattern (lang/check/init.tl, [`Calls.refine`]): a position capture `()` is an integer, and these declarations hold
     -- for a pattern that is no literal, where every capture is a string.
@@ -522,7 +522,7 @@ do
     rawget: function<K is Key, V>(t: {K:V}, index: K): V?
     rawget: function(t: any, index: any): any
 
-    rawlen: function<A>(v: {A}): integer
+    rawlen: function(v: {any:any}): integer
 
     -- TODO: a record whose fields all share a type reads as that map, so `rawset(r, "undeclared", v)` still writes a key it does not declare; refuse it once a record no longer reads as a map (closed records).
     rawset: function<K is Key, V>(t: mut {K:V}, index: K, value: V): mut {K:V}

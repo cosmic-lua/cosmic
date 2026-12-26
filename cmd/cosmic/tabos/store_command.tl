@@ -121,7 +121,7 @@ end
 --- How the desktop stands to the store. `trouble` and `split` are as in [`StoreCommand.run`].
 local function stands(store: Stored.Store, talk: Talk.Conversation, trouble: string, split: boolean): (string) | (nil, Failure)
   local on = store:on()
-  if not on and store:kept("store.key") ~= "" then
+  if not on and store.keys:kept("store.key") ~= "" then
     return "The store has a part of this desktop, which no other device can open: `cosmic store on` goes on, and `cosmic store off` deletes it.\n"
   end
   local id, unnamed = Carry.id(store.keys)
@@ -139,7 +139,7 @@ local function stands(store: Stored.Store, talk: Talk.Conversation, trouble: str
   -- The state is told without it, too.
   local mark, _ = Carry.mark(store.keys, store.files)
   local same = mark ~= nil and mark == last.mark
-  local title = store:kept("store.title")
+  local title = store.keys:kept("store.title")
   local text = "Stored as desktop " .. id .. ", sealed by your passkey" .. (if title ~= "" then " \"" .. title .. "\"" else "" end) .. ". " .. saved ..
     (if last.at > 0 and same then ", and nothing changed here since" elseif last.at > 0 and mark ~= nil then ". What changed here since is not saved yet" else "" end) .. ".\n"
   if split then
@@ -147,7 +147,7 @@ local function stands(store: Stored.Store, talk: Talk.Conversation, trouble: str
   elseif trouble ~= "" and not same then
     text = text .. "The next one did not work yet: " .. trouble .. "\n"
   end
-  if store:kept("store.due") ~= "" then
+  if store.keys:kept("store.due") ~= "" then
     text = text .. "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n"
   elseif title == "" then
     local lock, why = talk:lock()
@@ -160,7 +160,7 @@ end
 --- `cosmic store on`, with the invite code that a link `brought`, or "".
 local function begin(store: Stored.Store, talk: Talk.Conversation, brought: string): (string) | (nil, Failure)
   if store:on() then
-    if store:kept("store.due") == "" then
+    if store.keys:kept("store.due") == "" then
       return nil, Failure.new("this desktop is stored already")
     end
     talk:say("Your browser asks for your passkey, which is to open the stored desktop too.\n")
@@ -242,7 +242,7 @@ local function open(store: Stored.Store, asked: Asked): (string) | (nil, Failure
 end
 
 local function off(store: Stored.Store, talk: Talk.Conversation): (string) | (nil, Failure)
-  if not store:on() and store:kept("store.key") == "" then
+  if not store:on() and store.keys:kept("store.key") == "" then
     return nil, Failure.new("this desktop is not stored")
   end
   talk:say("This deletes the stored desktop, for all your devices. What each of them has stays there.\n")

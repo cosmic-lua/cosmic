@@ -27,16 +27,19 @@ local function test_raises_answers_the_message_and_refuses_otherwise()
     'naming "x", but it raised: else')
 end
 
+local class Ending is TestPolicy.Ending
+end
+
 --- `skip` records its reason with the runner and raises what the runner's
 --- `skipped` returns, so the test ends there. Run under a stand-in
 --- runner, put back as it was: this test's own runner would otherwise
 --- take the raise.
 local function test_skip_raises_what_the_runner_answers()
-  local ending: {string:string} = {}
+  local ending: Ending = {}
   local given: mut {string} = {}
   local fake: TestPolicy.Runner = {
     loaded = true,
-    skipped = function(reason: string): {string:string}
+    skipped = function(reason: string): TestPolicy.Ending
       given[#given + 1] = reason
       return ending
     end,

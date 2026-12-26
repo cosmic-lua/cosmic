@@ -360,8 +360,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     saved = state
   end
   local rows, columns = window(shown)
-  local pty: Child.PtyOptions = { streams = streams, keep_slave = true }
-  if rows >= 0 then pty.rows, pty.columns = rows, columns end -- checked: field_fixed*2
+  local sized = rows >= 0
+  local pty: Child.PtyOptions = { streams = streams, keep_slave = true, rows = if sized then rows else nil end,
+    columns = if sized then columns else nil end }
   -- Held before the program starts, and closed after it has ended, so a
   -- signal that comes between never finds it unguarded.
   local opened, guard_why = Signal.guard()

@@ -437,8 +437,7 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   local initial: {Sse.Event} = given.initial or {}
   for _, ev in ipairs(initial) do
     local ok, text = pcall(HttpSse.format, ev)
-    if not ok then bad(tostring(text)) end
-    first[#first + 1] = text -- checked: any_use
+    if ok then first[#first + 1] = text else bad(tostring(text)) end
   end
   local prologue = table.concat(first)
   if prologue == "" then prologue = ":\n\n" end
@@ -687,7 +686,7 @@ local function head_id(self: State, names: {string}): string?
 end
 
 function State.subscribe(self: State, topics: {string}, opts?: Sse.SubscribeOptions): (Sse.Subscription) | (nil, Failure)
-  if not topics is {string} or #topics == 0 then -- checked: is_on_record
+  if type(topics) ~= "table" or #topics == 0 then
     error("sse: subscribe takes a list of topic names", 2)
   end
   local names: mut {string} = {}

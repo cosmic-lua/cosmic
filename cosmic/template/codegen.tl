@@ -328,8 +328,9 @@ local function first_branch(node: types.Node): types.Branch
   return arm
 end
 
---- Writes the node list `body`, whose dot is `dot`.
-local emit: function(g: Gen, body: {types.Node}, dot: Dot)
+--- What writes a body's nodes, each of which may hold a body.
+local record Body
+end
 
 --- The type a slot at `ctx` accepts, as source.
 local function accepts(g: Gen, ctx: types.Slot): string
@@ -371,7 +372,7 @@ local function filled(g: Gen, expr: string): string
 end
 
 --- Writes an `if` or a `with`, or a `range`.
-local function block(g: Gen, node: types.Node, dot: Dot) -- checked: not_assigned
+local function block(g: Gen, node: types.Node, dot: Dot)
   to_line(g, node.line)
   if node.kind == "range" then
     -- While its body runs, a range holds five of the function's locals (the
@@ -406,7 +407,7 @@ local function block(g: Gen, node: types.Node, dot: Dot) -- checked: not_assigne
       source = list
     end
     local head = put(g, "")
-    emit(g, arm.body, inner)
+    Body.emit(g, arm.body, inner)
     g.vars[arm.index] = nil
     g.vars[arm.element] = nil
     local held = assert(g.pieces[head], "put made the piece at this place")
@@ -415,7 +416,7 @@ local function block(g: Gen, node: types.Node, dot: Dot) -- checked: not_assigne
     if other ~= nil then
       to_line(g, other.line)
       put(g, "end else")
-      emit(g, other.body, dot)
+      Body.emit(g, other.body, dot)
       to_line(g, node.close_line)
       put(g, "end end")
     else
@@ -430,7 +431,7 @@ local function block(g: Gen, node: types.Node, dot: Dot) -- checked: not_assigne
     local inner = new_dot(g)
     put(g, "do local " .. held .. " = " .. value(g, assert(arm.pipeline), dot) .. " if " .. filled(g, held) .. " then")
     local sure = put(g, "")
-    emit(g, arm.body, inner)
+    Body.emit(g, arm.body, inner)
     if inner.used then
       g.tested = true
       g.patched[sure] = assert(g.pieces[sure], "put made the piece") .. "local " .. inner.name .. " = _sure(" .. held .. ")"
@@ -439,7 +440,7 @@ local function block(g: Gen, node: types.Node, dot: Dot) -- checked: not_assigne
     if other ~= nil then
       to_line(g, other.line)
       put(g, "else")
-      emit(g, other.body, dot)
+      Body.emit(g, other.body, dot)
     end
     to_line(g, node.close_line)
     put(g, "end end")
@@ -493,7 +494,7 @@ local function block(g: Gen, node: types.Node, dot: Dot) -- checked: not_assigne
           closing = "end"
         end
       end
-      emit(g, arm.body, dot)
+      Body.emit(g, arm.body, dot)
       if written ~= nil then
         g.bound[written] = nil
         local b = assert(bound, "a bound arm made its local")
@@ -557,7 +558,7 @@ local function joined(g: Gen, body: {types.Node}, dot: Dot, from: integer, lengt
   return table.concat(operands, " .. ")
 end
 
-emit = function(g: Gen, body: {types.Node}, dot: Dot)
+function Body.emit(g: Gen, body: {types.Node}, dot: Dot)
   local at = 1
   while at <= #body do
     local node = assert(body[at], "the walk ends at the last node")
@@ -593,7 +594,7 @@ local function whole(g: Gen, body: {types.Node}, dot: Dot): string, string
     return "", text
   end
   g.listed = false
-  emit(g, body, dot)
+  Body.emit(g, body, dot)
   if not g.listed then return "", quote("") end
   return " " .. PIECES, "table.concat(parts)"
 end

@@ -144,7 +144,7 @@ end
 
 --- Nothing but `raw` reaches the string: a safe value has no operator.
 --- A table of the values given, as a sequence, with its type forgotten.
-local function table_of(...: any): {any: any} -- declared: key_type
+local function table_of(...: any): mut {any: any} -- declared: key_type
   local out: mut {any: any} = {} -- declared: key_type
   for index, value in ipairs({ ... }) do
     out[index] = value

@@ -328,10 +328,12 @@ local function learn(v: Vis, places_: {string}, recs: {string})
   end
 end
 
-local stmt: function(Gen, Vis, integer)
+--- What draws a statement, which a block of them calls and which draws blocks.
+local record Statements
+end
 
 --- Statements into a scope of its own.
-local function block(g: Gen, v: Vis, depth: integer, max: integer, facts?: Cond, negated?: boolean) -- checked: not_assigned
+local function block(g: Gen, v: Vis, depth: integer, max: integer, facts?: Cond, negated?: boolean)
   local inner = nest(v)
   if facts then
     if negated == true then
@@ -344,7 +346,7 @@ local function block(g: Gen, v: Vis, depth: integer, max: integer, facts?: Cond,
   local n = 0
   while g.fuel > 0 and Fuzz.more(g.src, n, max) do
     n = n + 1
-    stmt(g, inner, depth)
+    Statements.stmt(g, inner, depth)
   end
   g.depth = g.depth - 1
 end
@@ -368,7 +370,7 @@ local function loop_body(g: Gen, v: Vis, depth: integer, continues: boolean, fac
   local n = 0
   while g.fuel > 0 and Fuzz.more(g.src, n, 4) do
     n = n + 1
-    stmt(g, inner, depth)
+    Statements.stmt(g, inner, depth)
   end
   g.depth = g.depth - 1
 end
@@ -425,7 +427,7 @@ local function fun(g: Gen, v: Vis, depth: integer)
   local n = 0
   while g.fuel > 0 and Fuzz.more(g.src, n, 4) do
     n = n + 1
-    stmt(g, inner, depth + 1)
+    Statements.stmt(g, inner, depth + 1)
   end
   add(g, "return st.sink")
   g.fn = g.fn - 1
@@ -772,7 +774,7 @@ local function guarded_use(g: Gen, v: Vis, depth: integer)
   for _ = 1, uses do
     add(g, "st.sink = st.sink + " .. Fuzz.pick(g.src, { p .. " + 1", p, "(" .. p .. " or 0)", p .. " * 2" }))
   end
-  if g.src:int(0, 2) == 0 and depth > 0 then stmt(g, inner, depth - 1) end
+  if g.src:int(0, 2) == 0 and depth > 0 then Statements.stmt(g, inner, depth - 1) end
   if close then
     g.depth = g.depth - 1
     add(g, "end")
@@ -1118,7 +1120,7 @@ local function shape(g: Gen, v: Vis, depth: integer)
   return test_drop_use(g, v, if g.src:int(0, 2) > 0 then "G" else Fuzz.pick(g.src, places(v)) end)
 end
 
-stmt = function(g: Gen, v: Vis, depth: integer)
+function Statements.stmt(g: Gen, v: Vis, depth: integer)
   if g.shapes and g.drawn < g.budget then
     -- Mostly where the program runs it: a block or a function may not.
     local top = g.depth == 0 and g.fn == 0
@@ -1247,7 +1249,7 @@ local function gen_parts(src: Fuzz.Source): string, string
   local n = 0
   while g.fuel > 0 and Fuzz.more(src, n, 8) do
     n = n + 1
-    stmt(g, v, 3)
+    Statements.stmt(g, v, 3)
   end
   if g.shapes and g.drawn == 0 then
     g.fuel = math.max(g.fuel, 20)
@@ -1285,7 +1287,7 @@ local function gen_parts(src: Fuzz.Source): string, string
     add(g, "if " .. Fuzz.pick(g.src, { "not " .. p, p .. " == nil", "not (type(" .. p .. ") == \"number\")" }) .. " then break end")
     inner.focus[#inner.focus + 1] = p
     add(g, "st.sink = st.sink + " .. p .. " + 1")
-    stmt(g, inner, 1)
+    Statements.stmt(g, inner, 1)
     g.depth = g.depth - 1
     add(g, "end")
   end

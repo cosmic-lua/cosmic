@@ -645,11 +645,11 @@ function TableLiterals.check_elements(ctx: Ctx, exps: {Ast.Exp}, vals: Values, e
                                       module: string)
   ctx.wanted_by = module
   for i, t in ipairs(vals.types) do
-    local _ = expect(ctx, exps[math.min(i, #exps)], t, element, " as an element of " .. of) -- checked: index_may_be_nil
+    local _ = expect(ctx, exps[math.min(i, #exps)]!, t, element, " as an element of " .. of)
   end
   local tail, several, last = vals.tail, vals.lists, vals.last
   if tail ~= nil and tail.tag ~= "invalid" then
-    local _ = expect(ctx, exps[#exps], tail, element, " as an element of " .. of) -- checked: index_may_be_nil
+    local _ = expect(ctx, exps[#exps]!, tail, element, " as an element of " .. of)
   end
   ctx.wanted_by = ""
   if several ~= nil and last ~= nil then
@@ -1075,7 +1075,7 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
       "give the tag field of the member it is (`kind = \"...\"`) or a field only that member declares, or type " ..
         "the literal first: `local v: Member = {...}`")
   elseif shape == "empty" then
-    local fix = "write an item, or type the literal as the one it is: `local v: " .. show(ctx, candidates[1]) .. " = {}`" -- checked: index_may_be_nil
+    local fix = "write an item, or type the literal as the one it is: `local v: " .. show(ctx, candidates[1]!) .. " = {}`"
     if (written.tag == "named") then
       local advised = Refusals.advice[written.decl.module .. " " .. written.decl.name .. " empty"]
       if advised ~= nil then
@@ -1085,7 +1085,7 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
     report(ctx, "literal_ambiguous", e, "this literal has no items, so it could be any of " .. listed(type_names(ctx, candidates)), fix)
   else
     report(ctx, "literal_ambiguous", e, "this literal could be any of " .. listed(type_names(ctx, candidates)),
-      "type the literal as the one it is: `local v: " .. show(ctx, candidates[1]) .. " = {...}`") -- checked: index_may_be_nil
+      "type the literal as the one it is: `local v: " .. show(ctx, candidates[1]!) .. " = {...}`")
   end
   return nil
 end
@@ -1115,6 +1115,33 @@ function TableLiterals.readable(ctx: Ctx, node: Ast.Node, t: Type, what: string,
   return t
 end
 local readable = TableLiterals.readable
+
+--- Whether `e` is a float written as a number, with a sign or none, which is no NaN.
+local function written_float(e: Ast.Exp): boolean
+  local at = peel(e)
+  if at.kind == "Unary" and at.op == "-" then at = peel(at.operand) end
+  return at.kind == "Float"
+end
+
+--- Holds the key `e` of a literal given to `{any: any}` to be neither nil nor NaN, for which Lua raises.
+local function any_key(ctx: Ctx, e: Ast.Exp)
+  local key = TableLiterals.readable(ctx, e, ctx.walk.expr(ctx, e, nil), "it cannot be a key")
+  if key == nil or written_float(e) then return end
+  for _, member in ipairs(members_of(ctx.store, key)) do
+    local scope = if member.tag == "var" then ctx.bounds[#ctx.bounds - member.depth] else nil end
+    local parameter = if scope ~= nil and member.tag == "var" then scope[member.index + 1] else nil end
+    local bound = if parameter ~= nil then parameter.bound else nil end
+    if member.tag == "number" then
+      report(ctx, "float_key", e, subject(ctx, e) .. " is " .. tq(ctx, key) .. ", so it may be NaN, which is no key",
+        "key by `integer`, and convert a float with `math.tointeger(n)` or `math.floor(n)`")
+      return
+    elseif member.tag == "var" and (bound == nil or (bound.tag ~= "Key" and bound.tag ~= "named")) then
+      report(ctx, "bound_unmet", e, subject(ctx, e) .. " is " .. tq(ctx, key) .. ", which may be nil or NaN, and neither is a key",
+        Types.bound_fix(show(ctx, member), "Key", if bound ~= nil then show(ctx, bound) else nil end), { show(ctx, member), "Key" })
+      return
+    end
+  end
+end
 
 --- A table literal. Checked against a type it is a record, a class, an array or a map as that type is; with no type it
 --- is an array or a map of the join of its items.
@@ -1270,6 +1297,22 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
   local want = ctx.store:non_nil(expected)
   if want.tag == "invalid" then
     TableLiterals.items_unshaped(ctx, e.items)
+    return want
+  elseif Types.any_table(want) then
+    -- A table nothing is known of may hold any key and any value, and so may a literal written in it.
+    local function given(value: Ast.Exp)
+      local _ = ctx.walk.expr(ctx, value, if peel(value).kind == "Table" then want else ctx.store.any end)
+    end
+    for _, item in ipairs(e.items) do
+      if item.kind == "Keyed" and peel(item.key).kind == "Table" then
+        given(item.key)
+      elseif item.kind == "Keyed" then
+        any_key(ctx, item.key)
+      end
+      if (item.kind == "Keyed") or (item.kind == "Named") or (item.kind == "Positional") or (item.kind == "Spread") then
+        given(item.value)
+      end
+    end
     return want
   elseif want.tag == "any" or want.tag == "never" then
     return TableLiterals.literal_inferred(ctx, e, want.tag == "any")

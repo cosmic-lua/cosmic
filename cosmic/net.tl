@@ -2167,11 +2167,13 @@ local function traced(err: any): string
   return errors.trace(tostring(err), 2)
 end
 
-local resume_accepting: function(s: Serving)
+--- The two halves of accepting, each of which calls the other.
+local record Accepts
+end
 
 --- Serves `conn` in a task of its own, counted open until the protocol
 --- is done with it.
-local function serve_conn(s: Serving, conn: Net.Conn) -- checked: not_assigned
+function Accepts.serve(s: Serving, conn: Net.Conn)
   s.open = s.open + 1
   local task: Poll.Task?
   task = Poll.spawn(function()
@@ -2191,10 +2193,10 @@ local function serve_conn(s: Serving, conn: Net.Conn) -- checked: not_assigned
     if not stalled then ok, trouble = xpcall(s.spec.serve, traced, held) end
     local _, _ = held:close()
     s.open = s.open - 1
-    -- [`Poll.spawn`] runs this once serve_conn waits, after it set `task`.
-    local mine = assert(task, "serve_conn: the task runs before Poll.spawn returned it")
+    -- [`Poll.spawn`] runs this once this waits, after it set `task`.
+    local mine = assert(task, "net: the task runs before Poll.spawn returned it")
     s.conns[mine] = nil
-    resume_accepting(s)
+    Accepts.resume(s)
     if not ok then report(s, tostring(trouble)) end
   end)
   s.conns[task] = conn
@@ -2220,12 +2222,12 @@ local function accepting(s: Serving, a: Accepting)
       elseif config == nil then
         local conn = Connection.new(socket, s.spec.timeout_ns)
         conn.listener = a.listener.address
-        serve_conn(s, conn)
+        Accepts.serve(s, conn)
       else
         local conn, refused = Connection.secured(socket, s.spec.timeout_ns, config)
         if conn ~= nil then
           conn.listener = a.listener.address
-          serve_conn(s, conn)
+          Accepts.serve(s, conn)
         else
           report(s, "accepting at " .. named(a.listener.address) .. ": " .. refused.message)
         end
@@ -2292,7 +2294,7 @@ local function accepting_from(s: Serving, a: Accepting)
         local _, _ = conn:close()
         report(s, "accepting at " .. named(a.listener.address) .. ": " .. refused)
       else
-        serve_conn(s, conn)
+        Accepts.serve(s, conn)
       end
     else
       if s.stopping or why.kind == "cancelled" then return end
@@ -2346,7 +2348,7 @@ local function accept_loop(s: Serving, a: Accepting)
   a.task = nil
 end
 
-resume_accepting = function(s: Serving)
+function Accepts.resume(s: Serving)
   if s.stopping or s.open >= s.most then return end
   for _, a in ipairs(s.accepts) do
     if a.task == nil and a.shut == nil and (a.clear or not s.loading) then
@@ -2359,7 +2361,7 @@ end
 --- reported, without its stack: the handler raised as its coroutine
 --- closed, past any handler that could have traced it.
 local function kill(s: Serving, task: Poll.Task)
-  local killed, trouble: boolean, any = pcall(task.kill, task) -- checked: interface_method_value
+  local killed, trouble: boolean, any = pcall(function() task:kill() end)
   if not killed then report(s, tostring(trouble)) end
 end
 
@@ -2397,10 +2399,10 @@ local function drain(s: Serving)
   for _, task in ipairs(left) do
     -- Closed before the kill, so a `<close>` handler that reads or
     -- writes it fails at once rather than wait; and done here, as a
-    -- killed task is not resumed to do what serve_conn does after the
+    -- killed task is not resumed to do what [`Accepts.serve`] does after the
     -- protocol returns.
     -- `left` was listed from `s.conns` above; only a task's own exit or this loop removes its entry.
-    local conn = assert(s.conns[task], "serve_conn: a listed task lost its connection")
+    local conn = assert(s.conns[task], "net: a listed task lost its connection")
     local _, _ = conn:close()
     kill(s, task)
     s.conns[task] = nil
@@ -2481,7 +2483,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
       local _, _ = waiter:join()
       -- A server whose first load failed never served: it calls nothing.
       if s.unloaded ~= nil then return end
-      local ok, trouble: boolean, any = xpcall(on_stop, traced, server) -- checked: any_use
+      local ok, trouble = xpcall(on_stop, traced, server)
       if not ok then report(s, tostring(trouble)) end
     end)
   end
@@ -2509,14 +2511,14 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
         end
         s.loading = false
         s.loaded:notify_all()
-        resume_accepting(s)
+        Accepts.resume(s)
       end
       certs:keep(function(trouble: string) report(s, trouble) end, function(): boolean
         return s.stopping
       end)
     end)
   end
-  resume_accepting(s)
+  Accepts.resume(s)
   -- This does not join the load's task: a source that takes no notice of
   -- its cancel would hold back the drain, and its grace.
   while s.loading and not s.stopping do local _, _ = s.loaded:wait() end

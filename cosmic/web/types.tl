@@ -58,6 +58,12 @@ local record Types
   record Key<T>
     --- The name, for messages.
     name: string
+    --- The value each request and app holds under the key, by its `slots`.
+    held: mut {Slots: T}
+  end
+
+  --- What the values a request or an app holds under each [`Key`] are kept by.
+  record Slots
   end
 
   --- Where the request came from.
@@ -185,8 +191,8 @@ local record Types
 
     --- Whether the path ended in "/" after its last segment.
     trailing: boolean
-    --- The typed values of [`Web.key`], by key.
-    slots: {any:any} -- declared: key_type
+    --- What each [`Web.key`] keeps this request's value by.
+    slots: Slots
     --- The stream bodies made for this request ([`Sse.EventStream`]):
     --- the app closes those the final reply does not carry when the
     --- handler returns.
@@ -652,8 +658,12 @@ local record Types
   interface App
     --- The app's configuration, as given.
     spec: AppSpec
-    --- Resource of the lifespan, by [`Web.key`]: `app.state[KEY] = db`.
-    state: {any:any} -- declared: key_type
+    --- What each [`Web.key`] keeps this app's value by.
+    slots: Slots
+    --- The value `app:set` stored under `key`, or nil.
+    get: function<T>(self: App, key: Key<T>): T?
+    --- Stores `value` under `key`: a resource of the lifespan, as `app:set(DB, db)`.
+    set: function<T>(self: App, key: Key<T>, value: T)
     --- The compiled routes.
     router: Router
     --- Responds to one request of the server: the server's entry point
@@ -678,7 +688,7 @@ local record Types
     stoppers: mut {function()}
     --- The open event streams: how to end each, by a key of its own. For
     --- [`Sse.EventStream`] alone.
-    streams: {any: function()} -- declared: key_type
+    streams: mut {Stream.Reader: function()}
     --- How many event streams, which `streams` holds, and WebSockets are
     --- open.
     mut stream_count: integer

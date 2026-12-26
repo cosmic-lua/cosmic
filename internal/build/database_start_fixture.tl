@@ -97,7 +97,7 @@ function database_start_fixture.write_database(path: string, modules: {Module}, 
   for _, module in ipairs(modules) do
     rows[#rows + 1] = module
     local chunk = assert(load(module.source, "=" .. module.name))
-    bytecode[module.name] = string.dump(chunk, true) -- checked: not_assignable
+    bytecode[module.name] = string.dump(chunk, true)
   end
   for _, module in ipairs(rows) do
     -- Each row came from `closure` or `modules`, and both filled `bytecode` under its name.
@@ -149,8 +149,8 @@ end
 --- the variables of the portable startup's own tests.
 function database_start_fixture.environment(): {string:string}
   local env = Test.environment()
-  env.COSMIC_PORTABLE_STARTUP_TEST_READY = nil -- checked: map_field
-  env.COSMIC_PORTABLE_STARTUP_TEST_GO = nil -- checked: map_field
+  env["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
+  env["COSMIC_PORTABLE_STARTUP_TEST_GO"] = nil
   return env
 end
 

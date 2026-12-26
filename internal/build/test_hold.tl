@@ -203,29 +203,24 @@ local function runnable(programs: {string}, within: {string}): {string}
     end
   end
   local allowed: mut {string} = {}
-  local walk: function(dir: string)
-  local function visit(path: string) -- checked: not_assigned
+  local function visit(path: string)
     local real, _ = sys.realpath(path)
     if held[path] == true or (real ~= nil and held[real] == true) then
       -- The program, or a link to it.
     elseif above[path] == true then
-      walk(path)
+      local listed, _ = sys.readdir(if path == "" then "/" else path end)
+      local names: mut {string} = {}
+      for name in pairs(listed or {}) do
+        names[#names + 1] = name
+      end
+      table.sort(names)
+      for _, name in ipairs(names) do
+        visit(path .. "/" .. name)
+      end
     elseif real ~= nil and above[real] == true then
       -- A link to a directory above it.
     else
       allowed[#allowed + 1] = path
-    end
-  end
-  walk = function(dir: string)
-    local listed, _ = sys.readdir(if dir == "" then "/" else dir end)
-    if listed == nil then return end
-    local names: mut {string} = {}
-    for name in pairs(listed) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
-    for _, name in ipairs(names) do
-      visit(dir .. "/" .. name)
     end
   end
   for _, path in ipairs(within) do

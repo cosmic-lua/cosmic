@@ -66,7 +66,7 @@ local function test_describe_a_long_array_is_one_merged_shape()
   end
   local items = Json.array(made)
   assert(json_query.describe(items) == "[5000 x {id: number, tag: string}]")
-  local cycle: {any:any} = {} -- declared: key_type
+  local cycle: mut {any:any} = {} -- declared: key_type
   cycle.self = cycle
   assert(json_query.describe(cycle, { max_depth = 3 }) == "{self: {self: {self: {...}}}}")
 end
@@ -158,7 +158,7 @@ local function test_flatten_fails_on_a_cycle_and_on_mixed_keys()
   Untyped.put(loop, "self", loop)
   local leaves, err = json_query.flatten(loop)
   assert(leaves == nil and err == 'the value at pointer "/self" contains itself', err)
-  local mixed: {any:any} = { a = 1, [1] = 2 } -- declared: key_type
+  local mixed: {any:any} = { a = 1, [1] = 2 }
   local m, mixed_err = json_query.flatten({ rows = mixed })
   assert(m == nil and mixed_err == 'the value at pointer "/rows" is a table with mixed keys', mixed_err)
   -- The same table twice is no cycle.

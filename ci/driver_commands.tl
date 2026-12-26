@@ -4,7 +4,7 @@
 local ChecksSeal = require("ci.checks_seal")
 local Compiles = require("ci.compiles")
 local Carry = require("ci.carry")
-local CeilingsBase = require("ci.ceilings_base")
+local MergeBase = require("ci.merge_base")
 local ChangedPaths = require("ci.changed_paths")
 local Failed = require("ci.failed")
 local Failures = require("ci.failures")
@@ -68,8 +68,8 @@ local commands: {string:Command} = {
     usage = "", handler = GithubReach.command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
     usage = "", handler = ZigRestat.restat_command },
-  ["ceilings-base"] = { about = "name the merge base of this commit with main, which the format check holds the markers to",
-    usage = "", handler = CeilingsBase.ceilings_base_command },
+  ["merge-base"] = { about = "name the merge base of this commit with main",
+    usage = "", handler = MergeBase.command },
   ["leg-host-id"] = { about = "name the leg's host, and its verdict cache, from its container or runner and its kernel",
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",

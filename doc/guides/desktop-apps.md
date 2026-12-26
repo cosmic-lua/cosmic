@@ -196,6 +196,107 @@ To time a part of the app by itself, give it a name with [`Measure.span`]. It is
 then the kind `span`, as `apps/notes.tl parse`. The kind `sql` has the time that
 the app spent in SQLite.
 
+## run a program from the start
+
+`desktop.tl`, beside `apps`, is a program with no window. It starts with the
+desktop, and again when you save it, and may run for as long as the desktop is
+open. What it prints, and why it ended, is in the Log. There is no list of rules
+for windows and no table of keys: what you want to happen is Teal.
+
+- `/dev/events` gives a line of JSON for each thing that happens. Its
+  `what` is `opened`, `closed`, `front`, `placed`, `resized`, `key`, `ended`, `file`
+  or `agent`.
+- `/dev/keys` takes the keys that the program asks for, a name on each line:
+  `ctrl+alt+left`, `alt+h`, `f5`. `alt` is Option, and `meta` is Cmd. They are the
+  program's until it closes the file, and each press is an event `key`. A letter
+  needs `ctrl`, `alt` or `meta`. Option with a letter types a sign on a Mac, such
+  as `@` on a German keyboard, and no longer does once a program has that key; the
+  letter is then named by its place on a US keyboard. Some keys the browser keeps,
+  such as Cmd-T, and a site or a drawn page that you typed in last has them all.
+- `/dev/windows/ID/ctl` tells where a window is, and takes `place` and `front`.
+
+This one shares the desktop between the windows, side by side. The arrows left
+and right, with Ctrl and Option, go to the window at that side:
+
+```teal file=desktop.tl
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+
+--- The open windows, from the left, and the number of the one in use.
+local function windows(): ({string}, integer)
+  local at: mut {string: number} = {}
+  local ids: mut {string} = {}
+  local front = ""
+  for _, id in ipairs(Fs.list("/dev/windows")!) do
+    -- One that closes meanwhile has no file any more.
+    local text = Fs.read("/dev/windows/" .. id .. "/ctl")
+    if text ~= nil then
+      local row = Json.decode_object(text)!
+      if row["open"] == true then
+        at[id] = tonumber(row["x"]) or 0
+        table.insert(ids, id)
+        if row["front"] == true then front = id end
+      end
+    end
+  end
+  table.sort(ids, function(a: string, b: string): boolean
+    if at[a] == at[b] then return a < b end
+    return (at[a] or 0) < (at[b] or 0)
+  end)
+  for i, id in ipairs(ids) do
+    if id == front then return ids, i end
+  end
+  return ids, 1
+end
+
+local function tell(id: string, line: string)
+  local _, _ = Fs.write_output("/dev/windows/" .. id .. "/ctl", line)
+end
+
+local function tile()
+  local ids, _ = windows()
+  local wide = 100 / #ids
+  for i, id in ipairs(ids) do
+    tell(id, string.format("place %.2f%% 0 %.2f%% 100%%", (i - 1) * wide, wide))
+  end
+end
+
+local keys <close> = Fs.open_write("/dev/keys")!
+assert(keys:write("ctrl+alt+left\nctrl+alt+right\n"))
+local events <close> = Fs.open_read("/dev/events")!
+tile()
+while true do
+  local lines = events:read(100000)!
+  if lines == false then break end
+  for line in lines:gmatch("[^\n]+") do
+    local event = Json.decode_object(line)!
+    local what = event["what"]
+    if what == "key" then
+      local ids, at = windows()
+      local beside = ids[if event["key"] == "ctrl+alt+left" then at - 1 else at + 1 end]
+      if beside ~= nil then tell(beside, "front") end
+    elseif what == "opened" or what == "closed" or what == "resized" then
+      tile()
+    end
+  end
+end
+```
+
+Away from a desktop there are no such files, so it ends at once:
+
+```sh
+cosmic desktop.tl # exits 1
+```
+
+```output
+```
+
+`by` in an event `placed` says who moved the window: the `person`, a `program`,
+or the `layout` of the desktop itself. Leave out the setting `layout columns`
+where a program does this. An address that ends in `?plain` opens the desktop
+without your `desktop.tl`, your style and your apps, to mend one that is in the way.
+Where the desktop did not come up twice, the next start leaves `desktop.tl` out by itself.
+
 ## for an agent, and for scripts
 
 An agent on the desktop writes `apps/NAME.tl` and opens it, like you. Where there

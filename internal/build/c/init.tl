@@ -513,12 +513,10 @@ local function declared_in(root: string): {string: rules.Declared}
   local out: mut {string: rules.Declared} = {}
   for _, derivation in ipairs(gen_syscalls.targets) do
     local header, _ = Fs.read(root .. "/" .. derivation.target.header)
-    local found: gen_syscalls.Declarations? = nil -- declared: member_missing
-    if header ~= nil then
-      local read, _ = gen_syscalls.read(header)
-      found = read
-    end
-    for _, call in ipairs((found ~= nil and found.calls) or {}) do -- checked: literal_needs_type
+    if header == nil then continue end
+    local found, _ = gen_syscalls.read(header)
+    if found == nil then continue end
+    for _, call in ipairs(found.calls) do
       local descriptors: mut {integer} = {}
       for i, parameter in ipairs(call.parameters) do
         if gen_syscalls.descriptor(parameter) then
@@ -851,8 +849,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   -- One compile per file under the first variant, and one per file under
   -- each of the others the file's tree can differ in.
   local jobs: mut {c.Job} = {}
-  local ran: mut {integer: {integer}} = {}
-  local memo: mut {integer: {string: boolean}} = {}
+  local ran: mut {integer: mut {integer}} = {}
+  local memo: mut {integer: mut {string: boolean}} = {}
   for i, _ in ipairs(files) do
     ran[i] = { 1 }
     jobs[#jobs + 1] = { file = i, variant = 1 }
@@ -871,9 +869,9 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   for v = 2, #c.variants do
     memo[v] = {}
     for i, file in ipairs(files) do
-      if not wasm_own(file) and sensitive(root, cwd, file, nth(c.variants, v).tells, held_in(memo, v)) then -- checked: view_as_mut
+      if not wasm_own(file) and sensitive(root, cwd, file, nth(c.variants, v).tells, held_in(memo, v)) then
         local used = held_in(ran, i)
-        used[#used + 1] = v -- checked: view_written
+        used[#used + 1] = v
         jobs[#jobs + 1] = { file = i, variant = v }
       end
     end

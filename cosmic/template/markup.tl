@@ -1144,12 +1144,14 @@ local function noscript_clean(off: Place, outer: Place): boolean
     off.select == outer.select and off.frameset == outer.frameset
 end
 
-local feed: function(p: Place, text: string, line: integer, col: integer)
+--- The reader of a text, which a tag's own content is read by too.
+local record Text
+end
 
 --- Moves `p` over `text` one state at a time. A run of text ends where a
 --- slot or the template does, so the places a slot may not stand in
 --- (inside a tag) are never left half read.
-local function scan(p: Place, text: string) -- checked: not_assigned
+local function scan(p: Place, text: string)
   if p.raw_tail ~= "" and (p.phase == "raw" or p.phase == "rcdata") then
     text = p.raw_tail .. text
     p.raw_tail = ""
@@ -1444,7 +1446,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
         -- a boundary only this reading sees, and may mark a tag `split`,
         -- which can refuse, never admit.
         local off = assert(p.off)
-        feed(off, settled, 0, 0)
+        Text.feed(off, settled, 0, 0)
         -- Refused at once, as `late` is outside: `settle` has stopped
         -- reading, and `alike` compares `murky`, so the arm this happens in
         -- joins no arm where it did not.
@@ -1546,7 +1548,7 @@ local function settle(p: Place, text: string, line: integer, col: integer): inte
   return i
 end
 
-feed = function(p: Place, text: string, line: integer, col: integer)
+function Text.feed(p: Place, text: string, line: integer, col: integer)
   -- Empty text moves nothing; past here it would forget a tag's last `/`.
   if text == "" then
     return
@@ -1735,6 +1737,6 @@ local function ending(p: Place): string
   return "inside a comment or markup declaration"
 end
 
-local M: Markup = { start = start, ending = ending, copy = copy, same = same, differ = differ, join = join, feed = feed,
+local M: Markup = { start = start, ending = ending, copy = copy, same = same, differ = differ, join = join, feed = Text.feed,
   slot = slot, wrote = wrote, key = key, sole_trouble = sole_trouble }
 return M

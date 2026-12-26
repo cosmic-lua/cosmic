@@ -100,7 +100,7 @@ local Json = require("cosmic.json")
 
 local record Shape
   --- A table of anything, which [`Shape.Build.object`] returns for the generated code to read fields from.
-  type Table = {any: any} -- declared: key_type
+  type Table = {any: any}
 
   --- How a record's check reads what it is given: "plain" as [`record_of`] returns it, "strict" refusing a key the
   --- record does not name ([`Typed.strict`]), "lenient" passing over what does not fit where it can ([`Typed.lenient`]).
@@ -470,12 +470,12 @@ end
 
 --- The first key of `t`, in [`key_before`]'s order, that `good` refuses,
 --- or nil when it refuses none.
-local function least_refused(t: {any: any}, good: function(any): boolean): any -- declared: key_type
-  local least: any = nil -- checked: any_use
+local function least_refused(t: {any: any}, good: function(any): boolean): any
+  local held: mut {integer: any} = {}
   for k in next, t do
-    if not good(k) and (least == nil or key_before(k, least)) then least = k end
+    if not good(k) and (next(held) == nil or key_before(k, held[1])) then rawset(held, 1, k) end
   end
-  return least
+  return held[1]
 end
 
 --- The miss of a container of `kind` that holds a key it refuses.
@@ -487,7 +487,7 @@ end
 --- where the record stands, or else the string keys it does not name, in byte order, each named where that key is
 --- (`$.prot: unknown key`), at most `most` of them. A key that is not a string takes precedence, so a strict record
 --- fails where it stands or at its keys.
-local function unknown_keys(t: {any: any}, names: {string}, most: integer): {Shape.Miss} -- declared: key_type
+local function unknown_keys(t: {any: any}, names: {string}, most: integer): {Shape.Miss}
   local members = Json.members(t)
   if members.layout ~= "object" then
     local refused = least_refused(t, is_name)

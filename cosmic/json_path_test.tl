@@ -242,7 +242,7 @@ end
 --- A table with a hole counts from its highest position, as its
 --- elements do; a step of 0, or that is no step, is named.
 local function test_steps_count_from_a_holes_highest_position()
-  local holed: {any: any} = { [1] = "a", [3] = "c" } -- declared: key_type
+  local holed: {any: any} = { [1] = "a", [3] = "c" }
   local got47, why47 = Json.get(holed, { -1 })
   assert(got47 ~= nil, tostring(why47))
   local got48, why48 = Json.get(holed, { -3 })

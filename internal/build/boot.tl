@@ -106,9 +106,9 @@ local function read_stamp(text: string, records: string): Stamp?, string
     files = math.tointeger(values["files"]) or 0,
     parsed = math.tointeger(values["parsed"]) or 0,
     parses_shared = math.tointeger(values["parses_shared"]) or 0,
-    compiled = math.tointeger(values.compiled) or 0, -- checked: map_field
-    modules_shared = math.tointeger(values.modules_shared) or 0, -- checked: map_field
-    elapsed_ms = math.tointeger(values.elapsed_ms) or 0, -- checked: map_field
+    compiled = math.tointeger(values["compiled"]) or 0,
+    modules_shared = math.tointeger(values["modules_shared"]) or 0,
+    elapsed_ms = math.tointeger(values["elapsed_ms"]) or 0,
   } }, ""
 end
 

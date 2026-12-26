@@ -274,6 +274,39 @@ local record Reading
   mut finish_why?: Failure
 end
 
+--- What `extract` gives [`Archive.extract`] to read: the archive's entries,
+--- until a file in the way says that nothing will be written.
+local class Watched is Archive.Reader
+  --- The archive's next entry, looked at as it passes; nil at the end.
+  advance: function(): Archive.Entry?
+  reading: Reading
+  clashes: Clashes
+
+  function next(self): (Archive.Entry | false) | (nil, Failure)
+    local reading = self.reading
+    if reading.halted then return false end
+    local entry = self.advance()
+    if entry == nil then
+      local why = reading.finish_why
+      if why ~= nil then return nil, why end
+      return false
+    end
+    -- Files are already in the way and nothing will be written: read
+    -- on for the rest of the listing without unpacking any more.
+    if self.clashes.count > 0 then
+      reading.halted = true
+      return false
+    end
+    return entry
+  end
+
+  --- Whatever ends the extraction, the input is read to its end and closed
+  --- by [`extract_streamed`].
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
 --- The path under `dest` that writing `entry` would replace, if any: not
 --- a directory it would only be put into.
 local function clash_of(entry: Archive.Entry, dest: string, selected: function(string): boolean): string?
@@ -680,27 +713,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
     record(entry)
     return entry
   end
-  local watched: Archive.Reader = { -- checked: literal_shape
-    next = function(_self: Archive.Reader): (Archive.Entry | false) | (nil, Failure)
-      if reading.halted then return false end
-      local entry = advance()
-      if entry == nil then
-        local why = reading.finish_why
-        if why ~= nil then return nil, why end
-        return false
-      end
-      -- Files are already in the way and nothing will be written: read
-      -- on for the rest of the listing without unpacking any more.
-      if clashes.count > 0 then
-        reading.halted = true
-        return false
-      end
-      return entry
-    end,
-    -- Whatever ends the extraction, the input is read to its end below
-    -- and closed once there.
-    close = function(_self: Archive.Reader): (true) | (nil, Failure) return true end,
-  }
+  local watched: Watched = { advance = advance, reading = reading, clashes = clashes }
 
   local written, extract_why = Archive.extract(watched, tree, {
     links = "create",

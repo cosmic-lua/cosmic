@@ -95,7 +95,7 @@ local record relay_wire
   end
 
   --- Reads a CONNECT head from the bytes fed to it.
-  interface ConnectReader
+  record ConnectReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(ConnectReader, chunk: string): Connect
   end
@@ -125,7 +125,7 @@ local record relay_wire
   end
 
   --- Reads a SOCKS5 greeting from the bytes fed to it.
-  interface SocksGreetingReader
+  record SocksGreetingReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(SocksGreetingReader, chunk: string): SocksGreeting
   end
@@ -146,7 +146,7 @@ local record relay_wire
   end
 
   --- Reads a username and password from the bytes fed to it.
-  interface SocksAuthReader
+  record SocksAuthReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(SocksAuthReader, chunk: string): SocksAuth
   end
@@ -183,7 +183,7 @@ local record relay_wire
   end
 
   --- Reads a SOCKS5 request from the bytes fed to it.
-  interface SocksRequestReader
+  record SocksRequestReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(SocksRequestReader, chunk: string): SocksRequest
   end
@@ -205,7 +205,7 @@ local record relay_wire
   end
 
   --- Reads a SOCKS5 server's method choice from the bytes fed to it.
-  interface SocksMethodReader
+  record SocksMethodReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(SocksMethodReader, chunk: string): SocksMethodAnswer
   end
@@ -226,7 +226,7 @@ local record relay_wire
 
   --- Reads a SOCKS5 server's verdict on a username and password from the
   --- bytes fed to it.
-  interface SocksAuthStatusReader
+  record SocksAuthStatusReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(SocksAuthStatusReader, chunk: string): SocksAuthAnswer
   end
@@ -248,7 +248,7 @@ local record relay_wire
   end
 
   --- Reads a SOCKS5 server's reply to a request from the bytes fed to it.
-  interface SocksAnswerReader
+  record SocksAnswerReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(SocksAnswerReader, chunk: string): SocksAnswer
   end
@@ -288,7 +288,7 @@ local record relay_wire
   end
 
   --- Reads a ClientHello from the bytes fed to it.
-  interface HelloReader
+  record HelloReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(HelloReader, chunk: string): Hello
     --- What the bytes fed say once no more will come, never `more`: a
@@ -569,7 +569,7 @@ function relay_wire.connect_reader(): relay_wire.ConnectReader
     return nil
   end
 
-  return { -- checked: literal_shape
+  return {
     feed = function(_: relay_wire.ConnectReader, chunk: string): relay_wire.Connect
       local final = st.final
       if final ~= nil then
@@ -950,7 +950,7 @@ function relay_wire.socks_greeting_reader(secret?: string): relay_wire.SocksGree
   end, function(answer: relay_wire.SocksGreeting): boolean
     return answer.status ~= "more"
   end)
-  return { feed = function(_: relay_wire.SocksGreetingReader, chunk: string): relay_wire.SocksGreeting -- checked: literal_shape
+  return { feed = function(_: relay_wire.SocksGreetingReader, chunk: string): relay_wire.SocksGreeting
     return step(chunk)
   end }
 end
@@ -961,7 +961,7 @@ function relay_wire.socks_auth_reader(): relay_wire.SocksAuthReader
   local step = small_reader(read_auth, function(answer: relay_wire.SocksAuth): boolean
     return answer.status ~= "more"
   end)
-  return { feed = function(_: relay_wire.SocksAuthReader, chunk: string): relay_wire.SocksAuth -- checked: literal_shape
+  return { feed = function(_: relay_wire.SocksAuthReader, chunk: string): relay_wire.SocksAuth
     return step(chunk)
   end }
 end
@@ -974,7 +974,7 @@ function relay_wire.socks_request_reader(): relay_wire.SocksRequestReader
   local step = small_reader(read_request, function(answer: relay_wire.SocksRequest): boolean
     return answer.status ~= "more"
   end)
-  return { feed = function(_: relay_wire.SocksRequestReader, chunk: string): relay_wire.SocksRequest -- checked: literal_shape
+  return { feed = function(_: relay_wire.SocksRequestReader, chunk: string): relay_wire.SocksRequest
     return step(chunk)
   end }
 end
@@ -1126,7 +1126,7 @@ function relay_wire.socks_method_reader(password?: boolean): relay_wire.SocksMet
   end, function(answer: relay_wire.SocksMethodAnswer): boolean
     return answer.status ~= "more"
   end)
-  return { feed = function(_: relay_wire.SocksMethodReader, chunk: string): relay_wire.SocksMethodAnswer -- checked: literal_shape
+  return { feed = function(_: relay_wire.SocksMethodReader, chunk: string): relay_wire.SocksMethodAnswer
     return step(chunk)
   end }
 end
@@ -1139,7 +1139,7 @@ function relay_wire.socks_auth_status_reader(): relay_wire.SocksAuthStatusReader
   local step = small_reader(read_auth_answer, function(answer: relay_wire.SocksAuthAnswer): boolean
     return answer.status ~= "more"
   end)
-  return { feed = function(_: relay_wire.SocksAuthStatusReader, chunk: string): relay_wire.SocksAuthAnswer -- checked: literal_shape
+  return { feed = function(_: relay_wire.SocksAuthStatusReader, chunk: string): relay_wire.SocksAuthAnswer
     return step(chunk)
   end }
 end
@@ -1156,7 +1156,7 @@ function relay_wire.socks_answer_reader(): relay_wire.SocksAnswerReader
   local step = small_reader(read_answer, function(answer: relay_wire.SocksAnswer): boolean
     return answer.status ~= "more"
   end)
-  return { feed = function(_: relay_wire.SocksAnswerReader, chunk: string): relay_wire.SocksAnswer -- checked: literal_shape
+  return { feed = function(_: relay_wire.SocksAnswerReader, chunk: string): relay_wire.SocksAnswer
     return step(chunk)
   end }
 end
@@ -1455,7 +1455,7 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
     return finish({ status = "name", consumed = consumed, name = name })
   end
 
-  return { -- checked: literal_shape
+  return {
     feed = function(_: relay_wire.HelloReader, chunk: string): relay_wire.Hello
       local final = st.final
       if final ~= nil then

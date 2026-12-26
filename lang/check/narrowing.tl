@@ -268,7 +268,7 @@ function Narrowing.index_read(ctx: Ctx, node: Ast.Index, object: Type): Type
     local types: mut {Type} = {}
     for _, name in ipairs(names) do
       local list = member_types(ctx, t, name)
-      if list == nil or list[1].method then -- checked: nil_not_allowed
+      if list == nil or list[1]!.method then
         field_unknown(ctx, node.key, t, name)
         return ctx.invalid
       end
@@ -279,7 +279,7 @@ function Narrowing.index_read(ctx: Ctx, node: Ast.Index, object: Type): Type
         return ctx.invalid
       end
       Writes.note_move(ctx, node, t, name)
-      types[#types + 1] = put_in(ctx, t, list[1].type) -- checked: nil_not_allowed
+      types[#types + 1] = put_in(ctx, t, list[1]!.type)
     end
     return store:union(types)
   end

@@ -447,15 +447,7 @@ local function injected(res: Types.Response, nonce: string?): Types.Response
   end
   if at == nil then return res end
   local page = body:sub(1, at - 1) .. tag(nonce) .. body:sub(at)
-  local headers: mut {string: string | {string}} = {}
-  for name, value in pairs(res.headers or {}) do
-    headers[name] = value
-  end
-  local copy: Types.Response = { status = res.status }
-  for key, value in pairs(res as {any:any}) do -- declared: key_type -- checked: cast_refused
-    (copy as {any:any})[key] = value -- declared: key_type -- checked: cast_refused
-  end
-  copy.headers = headers
+  local copy = Response.copy(res)
   copy.body = page
   if res.length ~= nil then copy.length = #page end
   if Response.header(copy, "Content-Length") ~= nil then
