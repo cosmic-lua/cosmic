@@ -20,7 +20,7 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   for(let i=0;i<3;i++){await t.type(`cosmic agent ask --model x/y one${i}`);await second.fill(`cosmic agent ask --model x/y two${i}`);await second.press('Enter');await wait(1500);await p.waitForFunction(()=>[...tab.kernel.live].every(x=>x.shell||x.agent?.page),null,{timeout:20000});await wait(300);}
   // Nor do two write the sessions that a line names.
   play.wait=3000;await t.type('XDG_DATA_HOME=/home/tab/x/ cosmic agent ask --model x/y slow');await wait(1200);await second.fill('XDG_DATA_HOME=/home/tab/x cosmic agent ask --model x/y other');await second.press('Enter');await wait(1000);
-  ok('one writes a folder of sessions',/works on these sessions already/.test(await p.locator('.term').nth(1).innerText()),(await p.locator('.term').nth(1).innerText()).slice(-400));await p.waitForFunction(()=>[...tab.kernel.live].every(x=>x.shell||x.agent?.page),null,{timeout:20000});
+  ok('one writes a folder of sessions',/another agent works on these sessions/.test(await p.locator('.term').nth(1).innerText()),(await p.locator('.term').nth(1).innerText()).slice(-400));await p.waitForFunction(()=>[...tab.kernel.live].every(x=>x.shell||x.agent?.page),null,{timeout:20000});
   play.wait=0;await p.locator('.window:has(.term) .close').last().click();await wait(500);
   await t.type('cosmic agent sessions');await t.idle();const main=await term();
   await t.type('XDG_DATA_HOME=/home/tab/.local/share/beside-1 cosmic agent sessions');await t.idle();const both=(await term()).split('agent sessions').slice(-2).join();
