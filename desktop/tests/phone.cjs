@@ -63,17 +63,17 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
  // A long press selects the word there while the keyboard is open, which iOS does not do by itself, and the tap after it is none.
- const press=async(ms,far=0)=>t.p.evaluate(async([ms,far])=>{const out=document.querySelector('.first .out'),walk=document.createTreeWalker(out,4);let node;while((node=walk.nextNode()))if(/cosmic/.test(node.data))var last=node;
-  const range=document.createRange(),i=last.data.indexOf('cosmic');range.setStart(last,i);range.setEnd(last,i+6);last.parentElement.scrollIntoView({block:'center'});const {x,y}=range.getBoundingClientRect(),target=last.parentElement;
+ const press=async(ms,far=0)=>t.p.evaluate(async([ms,far])=>{const out=document.querySelector('.first .term > span'),walk=document.createTreeWalker(out,4);let node;while((node=walk.nextNode()))if(/cosmic/.test(node.data))var last=node;
+  const range=document.createRange(),i=last.data.indexOf('cosmic');range.setStart(last,i);range.setEnd(last,i+6);out.parentNode.scrollTop+=range.getBoundingClientRect().top-120;const {x,y}=range.getBoundingClientRect(),target=last.parentElement;
   const send=(name,x)=>target.dispatchEvent(new TouchEvent(name,{bubbles:true,cancelable:true,touches:name==='touchend'?[]:[new Touch({identifier:1,target,clientX:x+9,clientY:y+6})]}));
   send('touchstart',x);if(far)send('touchmove',x+far);await new Promise(done=>setTimeout(done,ms));return [!send('touchend',x),getSelection().toString(),document.activeElement===document.body];},[ms,far]);
  await line.focus();assert.deepEqual(await press(100),[false,'',false],'a tap stays one');assert.deepEqual(await press(600,30),[false,'',false],'and a swipe');
  const held=await press(600);assert(held[0]&&held[2]&&/cosmic/.test(held[1]),JSON.stringify(held));await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();
  // What is chosen in the text has the focus alone: iOS would else bring its keyboard back over it.
- await t.p.evaluate(()=>getSelection().selectAllChildren(document.querySelector('.first .out')));await t.p.waitForFunction(()=>document.activeElement===document.body);
+ await t.p.evaluate(()=>getSelection().selectAllChildren(document.querySelector('.first .term > span')));await t.p.waitForFunction(()=>document.activeElement===document.body);
  assert(await t.p.evaluate(()=>getSelection().toString().length>0),'the choice stays');await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();
  // What selected text can do stands at the end of what is seen: over the keys, and over the bar once the keyboard is gone.
- const offers=async()=>{await t.p.evaluate(()=>{getSelection().removeAllRanges();getSelection().selectAllChildren(document.querySelector('.first .out'));});await t.p.waitForSelector('#selected:not([hidden])');const b=await box('#selected');await t.p.evaluate(()=>getSelection().removeAllRanges());return [b.x,b.width,b.y+b.height];};
+ const offers=async()=>{await t.p.evaluate(()=>{getSelection().removeAllRanges();getSelection().selectAllChildren(document.querySelector('.first .term > span'));});await t.p.waitForSelector('#selected:not([hidden])');const b=await box('#selected');await t.p.evaluate(()=>getSelection().removeAllRanges());return [b.x,b.width,b.y+b.height];};
  assert.deepEqual(await offers(),[0,402,443]);await t.p.evaluate(()=>keyboard(0));const [,,low]=await offers(),bar=await t.p.locator('.front > header').boundingBox();assert.equal(low,bar.y);await t.p.evaluate(()=>keyboard(443,0));await line.focus();
  // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
  await swipe(-80);
