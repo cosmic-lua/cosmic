@@ -1,7 +1,6 @@
 // The agent at the desktop: what it may see and do there. cosmic answers its messages (cmd/cosmic/tabos/desktop.tl) and has this
 // page do the work. It sees and arranges all that is on the desktop. The page keeps the rules for the rest, as it alone knows
-// what the person said: what leaves the tab, and what changes or ends a thing of theirs, waits for a yes, which no window
-// can cover or draw.
+// what the person said: what leaves the tab waits for a yes, which no window can cover or draw.
 import {KINDS} from './events.js';
 import {covered} from './look.js';
 import {models, place} from './kernel.js';
@@ -530,7 +529,8 @@ export class Agent {
   /** Removes a window, open or closed, with what it held: a chat with its session, an editor with a text that is not saved. */
   async remove({window}) {
     const {desk} = this, shut = desk.closed.get(window), w = shut ? null : this.window(window), title = shut?.title ?? w.name ?? w.heading();
-    if (w) await this.close({window, sure: true});
+    // Nothing of it is kept.
+    if (w) { w.lost = !w.main; await this.close({window, sure: true}); }
     await desk.removes(window);
     desk.did(this, `removed “${title}”`);
   }

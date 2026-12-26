@@ -263,7 +263,7 @@ local record Ui
     draw: function(): Node
     --- what can be set of it, asked for with each view
     settings?: function(): {Ui.Setting}
-    --- whether something in it is not saved: a window that is closed then asks first
+    --- whether something in it is not saved: the window then closes at the second press alone
     unsaved?: function(): boolean
     --- called with the path of a file of the desktop that something else changed, made or removed, before `draw`
     changed?: function(path: string)

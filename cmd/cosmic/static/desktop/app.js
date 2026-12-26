@@ -731,13 +731,15 @@ let closed_read = Promise.resolve();
 /** Whether the text of `w` that is not saved is not kept with the window either: it is of no file, or has more letters than this. */
 const DRAFT_MOST = 1 << 20, too_long = w => w.unkept?.()?.length > (w.path === undefined ? 0 : DRAFT_MOST);
 /** Whether `w` loses a change as it closes. */
-const loses = w => !!w.unsaved && (w.unkept?.() === undefined || too_long(w));
+const loses = w => !!w.unsaved && (w.kind() !== 'editor' || w.unkept?.() === undefined || too_long(w));
 const files_of = async id => (await cosmic('files')).files.map(({path}) => path).filter(path => path.startsWith(home_of(id)));
 const row_of = ({text, past, entered, draft, body, ...row}) => row;
+/** The kinds of windows that are kept as they close, and the keys of each. */
+const KEPT = {chat: /^chat/, terminal: /^terminal /, editor: /^edit ./};
 /** What the file of the closed window `id` says. Any program may have written it, so it opens no site and no app, and takes no other window's id. */
 function read_closed(id, bytes) {
   const one = JSON.parse(decoder.decode(bytes)), words = all => Array.isArray(all) && all.every(part => typeof part === 'string');
-  const good = {chat: /^chat/, terminal: /^terminal /, editor: /^edit ./}[one?.kind]?.test(one.key) && words(one.at) && one.at.length === 4 && typeof one.title === 'string' && typeof one.closed === 'string' &&
+  const good = KEPT[one?.kind]?.test(one.key) && words(one.at) && one.at.length === 4 && typeof one.title === 'string' && typeof one.closed === 'string' &&
     (one.kind !== 'terminal' || (words(one.past) && Array.isArray(one.text) && one.text.every(words)));
   if (!good) throw new Error('it is no closed window');
   const {app, page, ...rest} = one;
@@ -759,15 +761,15 @@ async function reads_closed(open) {
 }
 /** Keeps what `w`, which closes, holds of its own: a talk, what was done in a terminal, or a text that is not saved. */
 function puts_by(w) {
-  if (w.lost) return;
+  if (w.lost || !KEPT[w.kind()]) return;
   // Of a talk whose program did not start yet, only its files say whether there is one.
   const talked = w.chat?.id > 0 || (w.chat?.id === 0 && !w.terminal && (w.chat.busy || w.chat.sent.length > 0)), unsure = !!w.chat && w.chat.id === null, one = record(w), {id} = w;
-  // One that an agent opened is kept for the words of the person's in it alone.
+  // One that an agent opened is kept for what was not saved or sent in it alone.
   if ((w.agent && one.draft === undefined) || !(talked || unsure || one.draft !== undefined || w.terminal?.past.length)) return;
   const title = w.name ?? w.heading(), said = w.says(), whole = {...one, kind: w.kind(), title, closed: new Date().toISOString()};
   const keep = async () => {
     await kernel.saving;
-    if (unsure && !(await files_of(id)).length) { closed.delete(id); return shows(); }
+    if (unsure && one.draft === undefined && !(await files_of(id)).length) { closed.delete(id); return shows(); }
     const {text: words} = await said;
     await kernel.write(shut_file(id), encoder.encode(JSON.stringify({...whole, body: bare(words)})));
     Object.assign(row, {writing: undefined, whole: undefined});

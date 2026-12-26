@@ -71,7 +71,7 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
 - For what grows at its end, such as a talk or a log: [`Ui.feed`]. A reader who is
   at the end stays there.
 - To edit a text: [`Ui.editor`], with colors, a caret and Undo. The app's
-  `unsaved` has the window ask before it closes.
+  `unsaved` has the window stay open at the first press that closes it.
 - To show files: [`Ui.image`], a picture, [`Ui.code`], a text in color, and
   [`Ui.markdown`], a page whose links call your function.
 - To show: [`Ui.meter`], a bar, and [`Ui.picture`], an SVG made with

@@ -305,7 +305,7 @@ export class Chat {
     if (!late) for (const {node, text, page} of this.sent.splice(0)) { node.classList.add('unsaid'); if (!page) this.unsaid.push(text); }
   }
   /** What the person wrote that the agent has not heard, with the words it is about. */
-  unsent() { return [...this.unsaid, ...this.quotes.map(quoted), this.text.value].filter(Boolean).join('\n'); }
+  unsent() { return [...this.sent.filter(one => !one.page).map(one => one.text), ...this.unsaid, ...this.quotes.map(quoted), this.text.value].filter(Boolean).join('\n'); }
   bad(text) { this.add(el('p', 'aside bad', text)); }
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
