@@ -310,8 +310,9 @@ local function every_other_row(tmp: string, first: integer)
   local empty <const> = "local record R\n  a: integer\nend\nreturn R\n"
   assert(Fs.write(root .. "/other.tl", empty))
   assert(Fs.write(root .. "/internal/build/reads/links.tl", "--- @public\n" .. empty))
-  assert(Fs.write(root .. "/internal/build/link_files.tl", 'local greet = require("greet")\nlocal record files\nend\n' ..
-      "function files.name(): string\n  return greet.hello()\nend\nreturn files\n"))
+  assert(Fs.write(root .. "/walked.d.tl", "--- @kind binding\nlocal record walked\n  a: integer\nend\nreturn walked\n"))
+  assert(Fs.write(root .. "/internal/build/link_files.tl", 'local greet = require("greet")\nlocal type Walked = require("walked")\n' ..
+      "local record files\n  at: Walked\nend\nfunction files.name(): string\n  return greet.hello()\nend\nreturn files\n"))
   assert(Fs.write(root .. "/greet_test.tl", 'local greet = require("greet")\nlocal type Extra = require("extra")\n' ..
       'local type Other = require("other")\nlocal _ = require("internal.build.reads.links")\n' ..
       "-- Checks [`greet.hello`].\nlocal function test_hello()\n  local e: Extra? = nil\n  local o: Other? = nil\n" ..
@@ -331,6 +332,12 @@ local function every_other_row(tmp: string, first: integer)
       "INSERT INTO places (module, ordinal, symbol, kind, line, column, length, plain) VALUES " ..
       "('greet', 1, 'greet.hello', 'function', 1, 1, 5, 1); " ..
       "INSERT OR IGNORE INTO public_modules (path) VALUES ('greet'), ('extra'); " ..
+      -- A module of the standard library that the test names by type at its top level, whose stub a pure store keeps.
+      "INSERT INTO modules (path, file, kind, source_hash, key, bytecode, tests, source) SELECT 'cosmic.fs', " ..
+      "'cosmic/fs.tl', kind, source_hash, key, bytecode, tests, source FROM modules WHERE path = 'greet'; " ..
+      "INSERT INTO stubs (path, source) VALUES ('cosmic.fs', deflate('return {}')); " ..
+      "UPDATE modules SET source = deflate('local type Fs = require(\"cosmic.fs\")' || char(10) || inflate(source)) " ..
+      "WHERE path = 'greet_test'; " ..
       -- The checker's errors, some two hundred rows that are no module's of the project.
       "DELETE FROM catalog WHERE module <> 'greet'"))
   assert(assert(db:one("SELECT count(*) FROM modules WHERE path IN ('greet_test', 'internal.build.link_files', 'other')"))
@@ -362,16 +369,19 @@ local function every_other_row(tmp: string, first: integer)
       edits[#edits + 1] = "DELETE FROM " .. name .. where
       for _, column in ipairs(assert(columns[name])) do
         local c, type_name = support.nth(column, 1), support.nth(column, 2)
-        -- A text deflated is changed within, so that it still inflates.
-        local value = if type_name == "INTEGER" then c .. " + 1"
-          elseif type_name == "BLOB" then "coalesce(deflate(inflate(" .. c .. ") || ' '), " .. c .. " || X'00')"
+        -- A source is changed within what is deflated, and a chunk is another module's.
+        local value = if type_name == "INTEGER" then c .. " + 1000"
+          elseif c == '"source"' and type_name == "BLOB" then "deflate(inflate(" .. c .. ") || ' ')"
+          elseif c == '"bytecode"' then
+          "(SELECT m.bytecode FROM modules AS m WHERE m.bytecode <> modules.bytecode ORDER BY m.path LIMIT 1)"
+          elseif type_name == "BLOB" then c .. " || X'00'"
           else c .. " || 'x'" end
         edits[#edits + 1] = "UPDATE " .. name .. " SET " .. c .. " = " .. value .. where
       end
     end
   end
   assert(db:close())
-  local closure = { "extra", "greet", "greet_test", "internal.build.reads.links" }
+  local closure = { "cosmic.fs", "extra", "greet", "greet_test", "internal.build.reads.links" }
   local kinds: {{ name: string, own?: string, bare?: boolean }} = { { name = "text" }, { name = "bare", bare = true },
     { name = "pure", own = "greet_test" } }
   local function bytes(path: string, basis: closure_store.Basis, own?: string, bare?: boolean): string
@@ -385,32 +395,31 @@ local function every_other_row(tmp: string, first: integer)
     before[kind.name] = { closure_store.address(basis, closure, "salt", kind.own, kind.bare),
       bytes(whole, basis, kind.own, kind.bare) }
   end
-  local moved, held = 0, 0
+  local moved: mut {string:integer} = {}
   local missed: mut {string} = {}
   for index = first, #edits, 2 do
     local edit = assert(edits[index])
     assert(Fs.write(changed, original))
     local changing = assert(Sqlite.open(changed, { writable = true }))
-    local edited, _ = changing:exec(edit)
+    assert(changing:exec(edit))
     assert(changing:close())
-    local after = if edited then (closure_store.basis(changed, true)) else nil end
-    if after ~= nil then
-      for _, kind in ipairs(kinds) do
-        local was = assert(before[kind.name])
-        if closure_store.address(after, closure, "salt", kind.own, kind.bare) ~= was[1] then
-          moved = moved + 1
-        else
-          held = held + 1
-          if bytes(changed, after, kind.own, kind.bare) ~= was[2] then
-            missed[#missed + 1] = kind.name .. ": " .. edit
-          end
-        end
+    local after = assert(closure_store.basis(changed, true))
+    for _, kind in ipairs(kinds) do
+      local was = assert(before[kind.name])
+      if closure_store.address(after, closure, "salt", kind.own, kind.bare) ~= was[1] then
+        moved[kind.name] = (moved[kind.name] or 0) + 1
+      elseif bytes(changed, after, kind.own, kind.bare) ~= was[2] and
+          -- A pure store keeps the source of a module for a walk, whose digest its address holds, and this beside it.
+          not (kind.name == "pure" and edit:find('SET "source_hash"', 1, true) ~= nil) then
+        missed[#missed + 1] = kind.name .. ": " .. edit
       end
     end
   end
   assert(#missed == 0, "moved a store and not its address:\n" .. table.concat(missed, "\n"))
-  -- So a project whose rows reach no store proves nothing: half of 691 and 569 when written.
-  assert(moved > 200 and held > 200, tostring(moved) .. " moved and " .. tostring(held) .. " held")
+  -- A project whose rows reach no store would prove nothing: 175, 175 and 47 of these moved when written.
+  for _, kind in ipairs(kinds) do
+    assert((moved[kind.name] or 0) >= 30, kind.name .. ": " .. tostring(moved[kind.name]) .. " edits moved it")
+  end
 end
 
 local function test_a_row_that_moves_a_store_moves_its_address(tmp: string)

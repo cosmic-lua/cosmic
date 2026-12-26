@@ -5,9 +5,9 @@
 --- `cosmic test` under the build directory's stores/ by its address ([`internal.build.test_key`]), so an
 --- edit to a module outside the closure leaves the store as it was. A
 --- test's key holds the store by that address
---- ([`internal.build.declared_key`]'s [`closure_store`]), so whatever moves a
---- store's bytes must move its address: internal/build/closure_store_test.tl
---- moves each column of the projection in turn and holds the address to that.
+--- ([`internal.build.declared_key`]'s [`closure_store`]), so whatever moves what
+--- a store says must move its address: internal/build/closure_store_test.tl
+--- changes each row of a projection in turn and holds the address to that.
 ---
 --- It is apart from the projection's writer because its code salts
 --- every store's address ([`internal.build.test_key`]'s `store_writer`), and that
@@ -115,8 +115,8 @@ local record closure_store
     --- The names each module's stub requires, by path ([`required_by`]): the checker types a stub
     --- from the stubs of those, so a module a kept stub requires is kept too.
     text_edges: mut {string:{string}}
-    --- Each module with a source, by path, with its digest (inflated, so the compressor moves none) where the run
-    --- holds the pure store, and "" otherwise: what a store holds of a module whose source it keeps ([`source_kept`]).
+    --- Each module with a source, by path, with what a pure store that keeps it holds: its kind, file and tests, the
+    --- digest of its source (inflated, so the compressor moves none) and its imports'. "" where the run holds no pure store: what a store holds of a module whose source it keeps ([`source_kept`]).
     sources: mut {string:string}
     --- The modules each module requires, by path (the `imports` rows), which [`source_kept`] walks from a
     --- walk's roots.
