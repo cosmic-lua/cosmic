@@ -68,3 +68,15 @@ local function test_a_rule_that_cannot_be_used()
     assert(Open.check({ { match = "(a)", command = line } }) ~= nil, line)
   end
 end
+
+local function test_a_size_that_cannot_be_used()
+  local function wrong(size: Open.Size): string
+    local good, why = Open.check({}, { size })
+    return if good == nil then why.message else "" end
+  end
+  same(wrong({ name = "Pair", match = [[\w+ \w+]] }), "")
+  same(wrong({ name = "Line", match = "" }), "")
+  assert(wrong({ name = "Pair", match = "(a" }):find("size 1, Pair: ", 1, true) ~= nil)
+  assert(wrong({ name = "", match = "a" }):find("its name has 1 to 24 bytes", 1, true) ~= nil)
+  same(wrong({ name = "Long", match = ("a"):rep(1001) }), "open: size 1, Long: it is too long")
+end

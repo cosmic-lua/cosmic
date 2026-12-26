@@ -17,7 +17,7 @@ local help_source = require("internal.build.help_source")
 
 -- The verbs these fixtures name, as [`cmd/cosmic/dispatch.tl`] provides the tool's: no test of internal/build/ loads it.
 help_source.provide_verbs(function(): help_source.Verbs
-  local names <const> = { "archive", "codec", "docs", "hash", "json", "rand", "sandbox", "sql", "test", "time" }
+  local names <const> = { "archive", "codec", "docs", "json", "sandbox", "sql", "test", "time" }
   local commands: mut {Doc.Command} = {}
   for _, verb in ipairs(names) do
     commands[#commands + 1] = { name = verb, module = "cmd.cosmic.help." .. verb, symbol = "" }
@@ -813,7 +813,7 @@ end
 --- Every name a verb and a module share, `docs <name>` shows the module
 --- first.
 local function test_every_shared_verb_and_module_name_leads_with_the_module(dir: string)
-  for _, name in ipairs({ "archive", "codec", "hash", "json", "rand", "sandbox", "test", "time" }) do
+  for _, name in ipairs({ "archive", "codec", "json", "sandbox", "test", "time" }) do
     local db = built(dir, {
       ["cosmic/" .. name .. ".tl"] = source("--- The module.", "", "local record M", "end", "", "return M"),
       ["cmd/cosmic/help/" .. name .. ".tl"] = source("--- The verb.", "--- @public", "", "local command = { about = \"x\" }", "",
