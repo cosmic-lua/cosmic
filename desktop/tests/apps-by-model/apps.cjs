@@ -80,6 +80,14 @@ const TASKS={
    const there=()=>t.p.evaluate(()=>tab.desk.windows().some(w=>/guide/i.test(w.name??w.heading?.()??w.key)));const was=await there();
    // The button beside the words: the smallest part that holds both.
    await t.at.evaluate(b=>{const all=[...b.querySelectorAll('*')].filter(x=>/guide/i.test(x.textContent)&&x.querySelector('button')&&!/^(SCRIPT|STYLE)$/.test(x.tagName));all.at(-1)?.querySelector('button').setAttribute('data-mark','');});await t.at.locator('[data-mark]').click();const gone=await t.until(async()=>!(await there()),x=>x);return {lists:/Terminal/i.test(one)&&/Chat/i.test(one),follows:/guide/i.test(two)&&was,closes:gone,rest:/Terminal/i.test(await t.text())};}},
+ // What moves: a canvas shows no words, so what is seen is compared.
+ snake:{moves:true,say:'Make a snake game, called snake: the arrow keys steer, it begins at the first arrow key, food makes the snake longer, the score stands above it, and a wall or the snake itself ends the game. Then a key begins the next one.',
+  async check(t){const a=await t.shot('a');await t.wait(900);const b=await t.shot('b');await t.keys();await t.p.keyboard.press('ArrowRight');await t.wait(500);const c=await t.shot('c');await t.wait(500);const d=await t.shot('d');await t.p.keyboard.press('ArrowDown');await t.wait(500);const e=await t.shot('e');
+   const ends=await t.rests(25000);await t.p.keyboard.press('ArrowUp');await t.wait(300);await t.p.keyboard.press('Enter');await t.p.keyboard.press('Space');await t.p.keyboard.press('ArrowRight');await t.wait(600);const f=await t.shot('f');await t.wait(500);const g=await t.shot('g');return {waits:a===b,moves:b!==c&&c!==d,steers:d!==e,ends,again:f!==g};}},
+ paddle:{moves:true,say:'Make a game, called paddle: a ball that bounces from the walls and from a paddle at the bottom, which follows the mouse. It begins at a press of the mouse. A ball that is missed ends the round, and a press begins the next one. It shows how often the paddle hit the ball.',
+  async check(t){const a=await t.shot('a');await t.wait(900);const b=await t.shot('b');await t.press(.5);await t.wait(400);const c=await t.shot('c');await t.wait(300);const d=await t.shot('d');await t.over(.05);const ends=await t.rests(40000);await t.press(.5);await t.wait(400);const f=await t.shot('f');await t.wait(300);const g=await t.shot('g');return {waits:a===b,moves:b!==c&&c!==d,ends,again:f!==g};}},
+ pulse:{moves:true,files:{'load.csv':[...Array(30)].map((_,i)=>`${i+1},${40+Math.round(20*Math.sin(i/3))}\n`).join('')},say:'Make a live chart, called pulse: the file load.csv has lines like 1,42, a second and a value, and other programs add lines to it. It draws the last 60 values as a line, with the least, the most and the latest value beside it, and follows the file as it grows.',
+  async check(t){const was=await t.read('load.csv'),a=await t.shot('a');await t.put('load.csv',was+'31,97\n');await t.wait(2500);const b=await t.shot('b');await t.put('load.csv',was+'31,97\n32,3\n33,5\n');await t.wait(2500);const c=await t.shot('c');return {draws:!!a,follows:a!==b,on:b!==c};}},
 };
 async function one(name){
  const task=TASKS[name];OUT=`${ROOT}/${ARM}-${REP}-${name}`;fs.rmSync(OUT,{recursive:true,force:true});fs.mkdirSync(OUT+'/empty',{recursive:true});
@@ -91,10 +99,10 @@ async function one(name){
  const p=ctx.pages()[0]??await ctx.newPage(),wait=ms=>p.waitForTimeout(ms);p.on('pageerror',e=>log('errors.txt','page: '+e.message));p.on('dialog',d=>d.accept());
  await p.goto(AT);await p.waitForFunction(()=>document.querySelector('.term'),null,{timeout:90000});await p.evaluate(()=>self.tab?.leave_open?.());
  const idle=()=>p.waitForFunction(()=>document.querySelector('.term')&&tab.kernel.live&&tab.front().idle,null,{timeout:90000});
- const type=async l=>{await p.locator('.term').first().locator('.live input').fill(l);await p.keyboard.press('Enter');await wait(300);await idle();};
+ const type=async l=>{await p.locator('.term').first().locator('.live .entry').fill(l);await p.keyboard.press('Enter');await wait(300);await idle();};
  const put=(file,text)=>p.evaluate(([file,text])=>tab.kernel.write(file,new TextEncoder().encode(text)),[file,text]);
  const read=file=>p.evaluate(async file=>{await tab.kernel.saving;try{const b=await tab.kernel.bytes(file);return b?new TextDecoder().decode(b):null;}catch{return null;}},file);
- await idle();await wait(3000);await p.locator('.term').first().locator('.live input').fill('cosmic key openrouter');await p.keyboard.press('Enter');await wait(1500);await type('sk-or-v1-0123456789abcdef');await wait(1000);
+ await idle();await wait(3000);await p.locator('.term').first().locator('.live .entry').fill('cosmic key openrouter');await p.keyboard.press('Enter');await wait(1500);await type('sk-or-v1-0123456789abcdef');await wait(1000);
  for(const [file,text] of Object.entries(task.files??{}))await put(file,text);
  const asked=[],question=()=>p.evaluate(()=>document.getElementById('ask')?.hidden??true?null:document.querySelector('#ask .text').textContent);
  // Each question of the page is answered at once, Yes where the task needs a site.
@@ -109,11 +117,16 @@ async function one(name){
  log('apps.json',code);
  let parts={},error;
  try{
-  const box=p.locator('.window.apps').last();await box.waitFor({timeout:5000});
+  const box=p.locator('.window.apps, .window:has(iframe)').last();await box.waitFor({timeout:5000});
   let frame=await box.locator('iframe').count()?await (await box.locator('iframe').first().elementHandle()).contentFrame():null;while(frame?.childFrames().length)frame=frame.childFrames()[0];const at=frame?frame.locator('body'):box.locator('.body');
   const text=()=>at.innerText().catch(()=>''),until=async(does,want,most=12000)=>{let got;for(const end=Date.now()+most;Date.now()<end;await wait(100)){got=await does();if(want(got))return got;}return got;};
   p.setDefaultTimeout(6000);
-  parts=await task.check({p,at,wait,put,read,text,until,all:()=>at.evaluate(b=>b.innerText+' '+[...b.querySelectorAll('textarea, input')].map(x=>x.value).join(' ')).catch(()=>''),button:name=>at.getByRole('button',{name}),field:async()=>at.locator('input:visible:not([type=checkbox]):not([type=radio]), textarea:visible').first()});
+  const place=box.locator('canvas, iframe, .body').first(),spot=async part=>{const {x,y,width,height}=await place.boundingBox();return [x+width*part,y+height*.6];};
+  if(task.moves){await box.locator('h2').click();await wait(400);}
+  const shot=async name=>{const got=await box.screenshot({path:name&&`${OUT}/${name}.png`,caret:'hide'});return require('crypto').createHash('sha1').update(got).digest('hex');};
+  const more={shot,rests:async most=>{for(const end=Date.now()+most;Date.now()<end;){const one=await shot();await wait(1200);if(one===await shot())return true;}return false;},
+   keys:async()=>{if(frame){await box.locator('iframe').first().focus();await frame.evaluate(()=>self.focus());}},press:async part=>p.mouse.click(...await spot(part)),over:async part=>p.mouse.move(...await spot(part))};
+  parts=await task.check({...more,p,at,wait,put,read,text,until,all:()=>at.evaluate(b=>b.innerText+' '+[...b.querySelectorAll('textarea, input')].map(x=>x.value).join(' ')).catch(()=>''),button:name=>at.getByRole('button',{name}),field:async()=>at.locator('input:visible:not([type=checkbox]):not([type=radio]), textarea:visible').first()});
  }catch(e){error=e.message.slice(0,400);}
  await p.screenshot({path:`${OUT}/checked.png`}).catch(()=>{});
  const after=await p.evaluate(()=>tab.desk.windows().filter(w=>w.app).flatMap(w=>w.problems??[])).catch(()=>[]);over=true;await replies;

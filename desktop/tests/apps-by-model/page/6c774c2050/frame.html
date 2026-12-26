@@ -1,0 +1,434 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src data: blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<title>a page of the tailnet</title>
+<script>
+// Draws one page of a tailnet machine. Only a sandboxed frame may run it: there it has an origin
+// of its own, which is no one's, and reaches nothing but the port its window gave it.
+(() => {
+  // Strict, as a function that is not tells the page's scripts what called it, and on which port.
+  'use strict';
+  if (self === top) return;
+  if (self.origin !== 'null') return;
+  // The port itself is never called by a name that the page's scripts could change: who has it could ask for a page anew.
+  let say, count = 0, site = '', keep;
+  const asked = new Map(), streams = new Map();
+  const ask = (url, init = {}) => new Promise((done, fail) => {
+    asked.set(++count, [done, fail]);
+    say({id: count, url: String(url), ...init});
+  });
+  const blob = got => URL.createObjectURL(new Blob([got.bytes], {type: got.type}));
+  const quiet = promise => promise.catch(() => null);
+
+  // The page is written into this frame, whose address has the site's path at the tab's own host. So what a script
+  // reads there, and what it resolves against that, is the site's once the host is.
+  const own = new URL(location.href).origin;
+  let base;
+  const real = to => {
+    const url = new URL(to, base ?? location.href);
+    return url.origin === own ? site + url.pathname + url.search + url.hash : url.href;
+  };
+  const move = url => { const {pathname, search, hash} = new URL(url); try { history.replaceState(null, '', pathname + search + hash); } catch {} };
+
+  async function css(text, from) {
+    const found = [...text.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)].filter(m => !/^(data:|blob:|#)/.test(m[2]));
+    const urls = new Map();
+    await Promise.all(found.map(async m => {
+      const got = await quiet(ask(new URL(m[2], from).href));
+      urls.set(m[0], got ? `url(${blob(got)})` : 'none');
+    }));
+    return text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, all => urls.get(all) ?? all);
+  }
+
+  // Puts what the elements of `root` name in them, as no policy here lets them load it. Each address is taken once.
+  const SOURCES = 'img[src], source[src], video[src], audio[src], script[src], input[type=image][src]';
+  const own_blob = /^(data:|blob:)/;
+  function load(root, scripts) {
+    const work = [], all = selector => [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)];
+    const replace = (selector, name) => {
+      for (const node of all(selector)) {
+        const from = node.getAttribute(name);
+        if (!from || own_blob.test(from) || (!scripts && node.localName === 'script')) continue;
+        for (const gone of ['srcset', 'integrity', 'crossorigin']) node.removeAttribute(gone);
+        work.push(quiet(ask(real(from))).then(got => got ? node.setAttribute(name, blob(got)) : node.removeAttribute(name)));
+      }
+    };
+    replace(SOURCES, 'src'); replace('video[poster]', 'poster');
+    for (const link of all('link[rel~=stylesheet][href]')) {
+      const from = real(link.getAttribute('href'));
+      link.removeAttribute('href');
+      work.push(quiet(ask(from)).then(async got => {
+        const style = document.createElement('style');
+        if (link.media) style.media = link.media;
+        if (got) style.textContent = await css(new TextDecoder().decode(got.bytes), from);
+        link.replaceWith(style);
+      }));
+    }
+    for (const style of all('style')) if (/url\(/.test(style.textContent)) {
+      const text = style.textContent;
+      if (!/url\(\s*['"]?(?!data:|blob:|#|['"])/.test(text)) continue;
+      work.push(css(text, base).then(made => { if (made !== text) style.textContent = made; }));
+    }
+    return Promise.all(work);
+  }
+
+  /** What of the page does not fit in its window. */
+  const measure = () => setTimeout(() => { const {scrollWidth, scrollHeight} = document.documentElement; say({measured: [scrollWidth, scrollHeight, innerWidth, innerHeight]}); }, 100);
+
+  /** The variables of the desktop's look, for any style of the page's to win over, and for a page of an agent's: `var(--paper)` is there what it is on the desktop. */
+  const worn = variables => `@layer cosmic { :where(:root) { ${Object.entries(variables).map(([name, value]) => `${name}: ${value};`).join(' ')} } }`;
+  const DRESS = '@layer cosmic { :where(:root) { color-scheme: dark; background: var(--paper); color: var(--text); } :where(body) { font: 15px/1.45 var(--sans); } :where(h1, h2, h3, strong) { color: var(--ink); } :where(a) { color: var(--link); } :where(pre, code) { font-family: var(--mono); } :where(button, input, select, textarea) { font: inherit; } }';
+  /** A picture of what the page shows now (picture.js). */
+  let imaged = null;
+  const picture = () => imaged().then(url => say({pictured: url}), error => say({pictured: '', why: `this browser drew no picture of the page (${error?.message || error}): go by its text`}));
+
+  // A page of a file or of an agent's stands still. No policy of a browser stops a script from making a connection whose host name tells
+  // what it read, so such a page has none: it is made anew of what is known to load nothing, under a policy that lets no script run.
+  const names = text => new Set(text.split(' '));
+  const KNOWN = names('html head body title style div span p br hr wbr h1 h2 h3 h4 h5 h6 header footer main nav section article aside address blockquote pre code kbd samp var b strong i em u s small sub sup mark abbr cite q dfn time data del ins bdi bdo ruby rt rp '
+    + 'ul ol li dl dt dd menu table caption colgroup col thead tbody tfoot tr td th figure figcaption picture img details summary dialog button input label select option optgroup datalist textarea progress meter fieldset legend output hgroup search a center font tt big strike acronym nobr');
+  const SHAPES = names('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern marker style title desc a image foreignObject switch '
+    + 'filter feBlend feColorMatrix feComponentTransfer feComposite feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset feTurbulence feDiffuseLighting feSpecularLighting feDistantLight fePointLight feSpotLight');
+  const MATHS = names('math mrow mi mo mn ms mtext mspace mfrac msqrt mroot msup msub msubsup munder mover munderover mmultiscripts mprescripts mtable mtr mtd mstyle mpadded mphantom merror semantics');
+  /** Those that load something, or show nothing without a script. */
+  const GONE = names('iframe frame frameset object embed applet portal fencedframe audio video canvas slot xmp plaintext noembed noframes');
+  /** Those that show nothing of their own, so that nobody has to hear that they are not there. */
+  const UNSEEN = names('meta base template param track source metadata annotation annotation-xml');
+  const HTML_NS = 'http://www.w3.org/1999/xhtml', KINDS = {[HTML_NS]: KNOWN, 'http://www.w3.org/2000/svg': SHAPES, 'http://www.w3.org/1998/Math/MathML': MATHS};
+  const SAYS = names('id class style title alt lang dir role hidden open width height colspan rowspan span scope align valign type value placeholder name for min max step checked disabled readonly selected multiple size rows cols start reversed datetime high low optimum tabindex list label '
+    + 'media border bgcolor cellpadding cellspacing color face nowrap maxlength popover popovertarget');
+  const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
+  /** `text` with no address in it, but in a comment. The policy would let none load either: this tells which there were. Each part of the
+   *  expression reads on from where the last one stopped, so that a long text with no end to a bracket takes no longer than its length. */
+  const ADDRESS = /\/\*[^]*?(?:\*\/|$)|@import\s*(?:url\(\s*("[^"]*"|'[^']*')\s*\)|url\(([^)]*)(?:\)|$)|("[^"]*"|'[^']*'))?[^;]*(?:;|$)|url\((?!\s*['"]?(?:#|data:))(?:\s*("[^"]*"|'[^']*')\s*\)|([^)]*)(?:\)|$))/gi;
+  const still_css = (text, gone) => text.replace(ADDRESS, (all, ...from) => { if (all.startsWith('/*')) return all; gone.lost.add(from.slice(0, 5).find(Boolean) ?? ''); return all.startsWith('@') ? '' : 'none'; });
+  /** What the browser says of a node, and no element in it that has such a name: `<input name=attributes>` hides that of its form. */
+  const reads = (type, name) => { const {get} = Object.getOwnPropertyDescriptor(type.prototype, name); return node => get.call(node); };
+  const type_of = reads(Node, 'nodeType'), children = reads(Node, 'childNodes'), attributes = reads(Element, 'attributes'), space_of = reads(Element, 'namespaceURI'), name_of = reads(Element, 'localName');
+  const top_of = reads(Document, 'documentElement'), text_of = reads(Node, 'textContent');
+  /** A copy of `node` in this document, with only what is known, or null. `gone` tells of what was left out: whether there were `scripts`, and
+   *  what was `lost`, an address or a kind of element. `links` has the address of each link that leads out of the page. */
+  function known(node, gone, links) {
+    if (type_of(node) === 3) return document.createTextNode(node.data);
+    if (type_of(node) !== 1) return null;
+    const space = space_of(node), name = name_of(node), html = space === HTML_NS, all = [...attributes(node)].map(({name, value}) => [name, value]), said = new Map(all);
+    if (name === 'script' || all.some(([name]) => /^on/i.test(name))) gone.scripts = true;
+    if (name === 'script') return null;
+    if (html && name === 'link') { if (/stylesheet/i.test(said.get('rel'))) gone.lost.add(said.get('href') ?? '<link>'); return null; }
+    // An element with a name of its own does nothing without a script. A form does nothing here, and its fields could hide what this asks of it.
+    const as = KINDS[space]?.has(name) || html && /^[a-z][\w.]*-[\w.-]*$/.test(name) ? name : GONE.has(name) || UNSEEN.has(name) ? null : html ? /^(form|noscript)$/.test(name) ? 'div' : 'span' : KINDS[space] === MATHS ? 'mrow' : null;
+    if (!as) { if (!UNSEEN.has(name)) gone.lost.add(said.get('src') || `<${name}>`); return null; }
+    const made = document.createElementNS(space, as);
+    let to = null;
+    for (const [name, value] of all) {
+      if (/^(href|xlink:href|src)$/.test(name)) {
+        const [, link, scheme] = /^\s*(#|(?:([a-z]+):)?)/i.exec(value);
+        if (name !== 'src' && link === '#') made.setAttribute('href', value.trim());
+        else if (name !== 'src' && as === 'a' && /^https?$/i.test(scheme) && URL.canParse(value)) to = value.trim();
+        else if (/^(img|image)$/.test(as) && /^data:image\//i.test(value)) made.setAttribute(html ? 'src' : 'href', value);
+        // The text of a link that leads nowhere is there.
+        else if (as !== 'a') gone.lost.add(value);
+      } else if (name === 'srcset' && as === 'img') gone.lost.add(value);
+      // An image by the name of something of this document's hides that.
+      else if (name === 'name' && as === 'img') continue;
+      else if (name === 'style') made.setAttribute('style', still_css(value, gone));
+      else if (html ? SAYS.has(name) || /^(aria|data)-[\w-]+$/.test(name) : /^[a-zA-Z][\w-]*$/.test(name) && !/^on|^(is|from|to|ping|target|action|actiontype)$/i.test(name)) made.setAttribute(name, html ? value : still_css(value, gone));
+    }
+    // The address is not in the link, as a browser may connect to that before the person lets it.
+    if (to) { links.set(made, to); made.setAttribute('href', '#'); made.setAttribute('title', to); }
+    if (as === 'style') { made.textContent = still_css(text_of(node), gone); return made; }
+    for (const child of children(node)) { const kept = known(child, gone, links); if (kept) made.append(kept); }
+    return made;
+  }
+  /** Shows the page `text` so, in this document itself. */
+  async function still(text, look) {
+    document.head.append(Object.assign(document.createElement('meta'), {httpEquiv: 'Content-Security-Policy', content: POLICY}));
+    const gone = {scripts: false, lost: new Set()}, links = new WeakMap(), page = known(top_of(new DOMParser().parseFromString(text, 'text/html')), gone, links);
+    const style = rules => Object.assign(document.createElement('style'), {textContent: rules}), wears = style(worn(look.variables));
+    // First in the page, so that a style of its own wins.
+    (page.querySelector('head') ?? page).prepend(wears, ...(look.dress ? [style(DRESS)] : []));
+    looks = variables => { wears.textContent = worn(variables); };
+    document.replaceChild(page, document.documentElement);
+    addEventListener('click', event => { const to = links.get(event.target.closest('a')); if (to) { event.preventDefault(); say({go: to}); } });
+    finds(); selects();
+    if (gone.scripts) say({still: true});
+    const lost = [...gone.lost].map(one => one.trim().slice(0, 100)).filter(Boolean);
+    if (lost.length) say({problem: `not in the page, which stands still and reaches no network: ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ` and ${lost.length - 4} more` : ''}`});
+    say({title: document.title});
+    await Promise.all([...page.querySelectorAll('img[src]')].map(image => quiet(image.decode())));
+  }
+  /** Gives such a page the desktop's look as that changes. */
+  let looks = null;
+
+  /** The code that looks for words here (find.js), as it was before any script of a site's ran. */
+  let looks_in = null, looked = null;
+  function find({text, step}) {
+    if (step) return looked?.go(step);
+    if (!text) { looked?.drop(); looked = null; return; }
+    looked ??= looks_in(document.documentElement, found => say({found}));
+    looked.look(text);
+  }
+  /** Cmd-F, or Ctrl-F, as the desktop hears no key that is pressed in the page. */
+  function finds() {
+    const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform), sheet = new CSSStyleSheet();
+    addEventListener('keydown', event => { if (event.isTrusted && !event.defaultPrevented && !event.altKey && !event.shiftKey && (/^[a-z]$/i.test(event.key) ? /f/i.test(event.key) : event.code === 'KeyF') && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) { event.preventDefault(); say({finds: true}); } });
+    sheet.replaceSync('::highlight(found) { background: #ffde80; color: #111; } ::highlight(found-now) { background: #ff9632; color: #111; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }
+
+  /** What the person selected here, as the desktop does not see that: its buttons stand beside it. */
+  function selects() {
+    let late;
+    const tell = () => {
+      const chosen = getSelection(), all = chosen.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0).getClientRects() : [], last = all[all.length - 1];
+      say({selected: {words: last ? String(chosen).slice(0, 4000) : '', x: last?.right ?? 0, y: last?.bottom ?? 0}});
+    };
+    document.addEventListener('selectionchange', () => { clearTimeout(late); late = setTimeout(tell, 200); });
+  }
+
+  async function draw({url, type, bytes, cookies, look, finder, pictures}) {
+    [looks_in, imaged] = [finder, pictures].map(code => new Function('"use strict"; return ' + code)());
+    if (look) return still(new TextDecoder().decode(bytes), look);
+    const text = () => new TextDecoder().decode(bytes);
+    let page;
+    if (/^text\/html|xhtml/.test(type)) {
+      site = new URL(url).origin;
+      page = new DOMParser().parseFromString(text(), 'text/html');
+      base = new URL(page.querySelector('base[href]')?.getAttribute('href') ?? '', url).href;
+      for (const gone of page.querySelectorAll('base, meta[http-equiv], link[rel~=icon], link[rel~=preload], link[rel~=modulepreload], link[rel~=manifest], link[rel~=dns-prefetch i], link[rel~=preconnect i], link[rel~=prefetch i]')) gone.remove();
+      await load(page, true);
+    } else {
+      page = document.implementation.createHTMLDocument('');
+      if (/^image\//.test(type)) {
+        const image = page.createElement('img');
+        image.src = blob({bytes, type}); image.style.maxWidth = '100%';
+        page.body.style.cssText = 'margin: 0; background: #0a0a0a;'; page.body.append(image);
+      } else {
+        const pre = page.createElement('pre');
+        pre.style.whiteSpace = 'pre-wrap'; pre.textContent = text();
+        page.body.append(pre);
+      }
+    }
+    const html = ('<!doctype html>' + page.documentElement.outerHTML).replace(/shadowrootmode/gi, 'data-gone');
+    document.open();
+    alone(); finds(); selects();
+    if (site) { move(url); listen(cookies ?? ''); }
+    write.call(document, html);
+    document.close();
+    if (site) new MutationObserver(seen => { for (const {type, target, addedNodes} of seen) for (const node of type === 'attributes' ? [target] : addedNodes) if (node.nodeType === 1) load(node, false); })
+      .observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'poster']});
+    say({title: document.title});
+  }
+
+  // A policy stops no WebRTC in most browsers, and a frame within this one would have it again, by `srcdoc`, which no
+  // policy stops either. So a frame is taken out as soon as it is put in, before it loads, also in a shadow tree, and
+  // what makes a shadow tree this cannot see is gone. The scripts of a site run beside this, so it hinders them, and is no
+  // wall: what keeps the keys is the frame's origin, which is no one's.
+  const write = Document.prototype.write;
+  function alone() {
+    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete self[name];
+    const {querySelectorAll: inDocument} = Document.prototype, {querySelectorAll: inShadow} = DocumentFragment.prototype;
+    const FRAMES = 'iframe, frame, frameset, object, embed, fencedframe, portal';
+    const {apply} = Reflect, Observer = MutationObserver, {observe} = Observer.prototype, {remove} = Element.prototype, shadow = Element.prototype.attachShadow;
+    const watch = root => apply(observe, new Observer(() => { const found = apply(root === document ? inDocument : inShadow, root, [FRAMES]); for (let i = 0, one; (one = found[i]); i++) apply(remove, one, []); }), [root, {__proto__: null, childList: true, subtree: true}]);
+    watch(document);
+    Element.prototype.attachShadow = function (init) { const root = apply(shadow, this, [init]); watch(root); return root; };
+    for (const kind of [Element, ShadowRoot]) delete kind.prototype.setHTMLUnsafe;
+    delete Document.parseHTMLUnsafe;
+    for (const name of ['write', 'writeln']) Document.prototype[name] = function (...text) { (document.currentScript ?? document.body.lastChild)?.insertAdjacentHTML?.('afterend', text.join('')); };
+    Document.prototype.open = () => document;
+  }
+
+  /** What a page's scripts find in place of what this frame has not: the network, storage, cookies and a history. */
+  function listen(cookies) {
+    const go = (to, more) => say({go: real(to), ...more});
+    addEventListener('click', event => {
+      const link = event.target.closest?.('a[href], area[href]');
+      if (!link || event.defaultPrevented || event.button) return;
+      const to = link.getAttribute('href');
+      if (to.startsWith('#') || /^(javascript|blob|data):/i.test(to)) return;
+      event.preventDefault();
+      go(to, {apart: event.metaKey || event.ctrlKey || /^_blank$/i.test(link.target)});
+    });
+    addEventListener('submit', event => {
+      const form = event.target, by = event.submitter;
+      if (event.defaultPrevented || (by?.getAttribute('formmethod') ?? form.getAttribute('method') ?? '').toLowerCase() === 'dialog') return;
+      event.preventDefault();
+      const to = new URL(real(by?.getAttribute('formaction') ?? form.getAttribute('action') ?? ''));
+      const fields = new FormData(form, by);
+      if ((by?.getAttribute('formmethod') ?? form.getAttribute('method') ?? '').toLowerCase() === 'post') {
+        const plain = new URLSearchParams();
+        for (const [name, value] of fields) plain.append(name, typeof value === 'string' ? value : value.name);
+        packed(form.enctype === 'multipart/form-data' ? fields : plain).then(({type, body}) => say({go: to.href, method: 'POST', type, body}));
+      } else { to.search = new URLSearchParams([...fields].map(([name, value]) => [name, typeof value === 'string' ? value : value.name])); go(to.href); }
+    });
+    // A script that sets `location`, where the browser tells of it.
+    self.navigation?.addEventListener?.('navigate', event => {
+      if (event.hashChange || event.navigationType === 'push' && event.destination.sameDocument || event.navigationType === 'replace' && event.destination.sameDocument || !event.cancelable) return;
+      event.preventDefault(); say({go: event.navigationType === 'reload' ? site + location.pathname + location.search : real(event.destination.url)});
+    });
+    for (const name of ['pushState', 'replaceState']) {
+      const does = History.prototype[name];
+      History.prototype[name] = function (state, title, to) {
+        does.call(this, state, title, to);
+        if (to != null) say({at: site + location.pathname + location.search + location.hash});
+      };
+    }
+
+    /** `body` as bytes, with the type a browser gives it. */
+    async function packed(body) {
+      if (body == null) return {};
+      const answer = new Response(body);
+      return {type: answer.headers.get('content-type') ?? undefined, body: new Uint8Array(await answer.arrayBuffer())};
+    }
+    self.fetch = async (input, init = {}) => {
+      const from = input instanceof Request ? input : null, method = String(init.method ?? from?.method ?? 'GET').toUpperCase();
+      const headers = Object.fromEntries(new Headers(init.headers ?? from?.headers ?? {}));
+      const {type, body} = await packed(init.body ?? (from && !/^(GET|HEAD)$/.test(method) ? await from.arrayBuffer() : null));
+      const got = await ask(real(from?.url ?? input), {method, headers: {...(type ? {'content-type': type} : {}), ...headers}, body});
+      const answer = new Response(/^(204|205|304)$/.test(got.status) ? null : got.bytes, {status: got.status, headers: got.headers});
+      Object.defineProperty(answer, 'url', {value: got.url});
+      return answer;
+    };
+
+    self.XMLHttpRequest = class XMLHttpRequest extends EventTarget {
+      static UNSENT = 0; static OPENED = 1; static HEADERS_RECEIVED = 2; static LOADING = 3; static DONE = 4;
+      readyState = 0; status = 0; statusText = ''; responseText = ''; response = ''; responseType = ''; responseURL = ''; timeout = 0; withCredentials = false;
+      upload = new EventTarget(); #headers = new Headers(); #got; #turn = 0; #method; #url;
+      constructor() {
+        super();
+        for (const type of ['readystatechange', 'loadstart', 'progress', 'load', 'error', 'abort', 'timeout', 'loadend']) this.addEventListener(type, event => this['on' + type]?.(event));
+      }
+      open(method, url) { this.#method = String(method).toUpperCase(); this.#url = real(url); this.#headers = new Headers(); this.#turn++; this.#state(1); }
+      setRequestHeader(name, value) { this.#headers.append(name, value); }
+      overrideMimeType() {}
+      getResponseHeader(name) { return this.#got?.headers[name.toLowerCase()] ?? null; }
+      getAllResponseHeaders() { return Object.entries(this.#got?.headers ?? {}).map(([name, value]) => `${name}: ${value}\r\n`).join(''); }
+      abort() { this.#turn++; if (this.readyState > 1 && this.readyState < 4) { this.#state(4); this.#say('abort'); this.#say('loadend'); } }
+      #state(to) { this.readyState = to; this.dispatchEvent(new Event('readystatechange')); }
+      #say(type, size = 0) { this.dispatchEvent(new ProgressEvent(type, {loaded: size, total: size, lengthComputable: size > 0})); }
+      async send(sent) {
+        const turn = this.#turn;
+        this.#say('loadstart');
+        const late = this.timeout && setTimeout(() => { if (turn === this.#turn) { this.#turn++; this.#state(4); this.#say('timeout'); this.#say('loadend'); } }, this.timeout);
+        let got;
+        try {
+          const {type, body} = await packed(/^(GET|HEAD)$/.test(this.#method) ? null : sent instanceof Document ? new XMLSerializer().serializeToString(sent) : sent);
+          if (type && !this.#headers.has('content-type')) this.#headers.set('content-type', type);
+          got = await ask(this.#url, {method: this.#method, headers: Object.fromEntries(this.#headers), body});
+        } catch {}
+        clearTimeout(late);
+        if (turn !== this.#turn) return;
+        if (!got) { this.#state(4); this.#say('error'); this.#say('loadend'); return; }
+        // htmx sets `location` for these, which this frame cannot follow.
+        const away = got.headers['hx-redirect'] ?? (got.headers['hx-refresh'] === 'true' ? '' : null);
+        if (away !== null) { go(away); return; }
+        this.#got = got; this.status = got.status; this.responseURL = got.url;
+        this.#state(2);
+        const text = () => new TextDecoder().decode(got.bytes), kind = this.responseType;
+        if (kind === '' || kind === 'text') this.response = this.responseText = text();
+        else if (kind === 'json') { try { this.response = JSON.parse(text()); } catch { this.response = null; } }
+        else if (kind === 'document') this.response = new DOMParser().parseFromString(text(), 'text/html');
+        else this.response = kind === 'blob' ? new Blob([got.bytes], {type: got.type}) : new Uint8Array(got.bytes).buffer;
+        this.#state(3); this.#state(4); this.#say('load', got.bytes.length); this.#say('loadend', got.bytes.length);
+      }
+    };
+    for (const [name, value] of [['UNSENT', 0], ['OPENED', 1], ['HEADERS_RECEIVED', 2], ['LOADING', 3], ['DONE', 4]]) XMLHttpRequest.prototype[name] = value;
+
+    self.EventSource = class EventSource extends EventTarget {
+      static CONNECTING = 0; static OPEN = 1; static CLOSED = 2;
+      readyState = 0; withCredentials = false; #last = ''; #wait = 3000; #stream;
+      constructor(url) {
+        super(); this.url = real(url);
+        for (const type of ['open', 'message', 'error']) this.addEventListener(type, event => this['on' + type]?.(event));
+        this.#open();
+      }
+      close() { this.readyState = 2; if (this.#stream) { say({stop: this.#stream}); streams.delete(this.#stream); } }
+      #open() {
+        if (this.readyState === 2) return;
+        this.readyState = 0;
+        const id = this.#stream = ++count, reader = new TextDecoder();
+        let left = '', data = [], type = '';
+        const again = () => { if (this.readyState === 2) return; this.readyState = 0; streams.delete(id); this.dispatchEvent(new Event('error')); setTimeout(() => this.#open(), this.#wait); };
+        streams.set(id, ({begun, bytes, end}) => {
+          if (this.readyState === 2) return;
+          if (begun) {
+            if (begun.status !== 200 || !/^text\/event-stream/.test(begun.type)) { this.close(); this.dispatchEvent(new Event('error')); return; }
+            this.readyState = 1; this.dispatchEvent(new Event('open')); return;
+          }
+          if (end) return again();
+          left += reader.decode(bytes, {stream: true});
+          const lines = left.split(/\r\n|\n|\r(?!$)/); left = lines.pop();
+          for (const line of lines) {
+            if (line === '') {
+              if (data.length) this.dispatchEvent(new MessageEvent(type || 'message', {data: data.join('\n'), lastEventId: this.#last, origin: site}));
+              data = []; type = ''; continue;
+            }
+            const [, name, value] = /^([^:]*):? ?(.*)$/s.exec(line);
+            if (name === 'data') data.push(value); else if (name === 'event') type = value; else if (name === 'id') this.#last = value; else if (name === 'retry' && /^\d+$/.test(value)) this.#wait = Number(value);
+          }
+        });
+        say({stream: id, url: this.url, headers: {accept: 'text/event-stream', ...(this.#last ? {'last-event-id': this.#last} : {})}});
+      }
+    };
+
+    // Gone with the window: a frame with no origin keeps nothing.
+    for (const name of ['localStorage', 'sessionStorage']) {
+      const held = new Map(), does = {
+        getItem: key => held.get(String(key)) ?? null, setItem: (key, value) => { held.set(String(key), String(value)); }, removeItem: key => { held.delete(String(key)); },
+        clear: () => held.clear(), key: at => [...held.keys()][at] ?? null,
+      };
+      Object.defineProperty(self, name, {configurable: true, value: new Proxy(does, {
+        get: (_, key) => key === 'length' ? held.size : does[key] ?? held.get(key), set: (_, key, value) => { held.set(key, String(value)); return true; },
+        deleteProperty: (_, key) => { held.delete(key); return true; }, has: (_, key) => held.has(key) || key in does,
+        ownKeys: () => [...held.keys()], getOwnPropertyDescriptor: (_, key) => held.has(key) ? {value: held.get(key), enumerable: true, configurable: true, writable: true} : undefined,
+      })});
+    }
+    let jar, written = 0;
+    // An answer to what was asked for before the last cookie was written does not know it.
+    keep = (text, id = Infinity) => { if (id > written) jar = new Map(text.split('; ').filter(Boolean).map(one => [one.split('=', 1)[0], one])); };
+    keep(cookies);
+    Object.defineProperty(document, 'cookie', {configurable: true, get: () => [...jar.values()].join('; '), set: line => {
+      const [pair, ...rest] = String(line).split(';'), name = pair.split('=', 1)[0].trim();
+      if (/max-age=\s*(0|-)/i.test(rest.join(';')) || /=\s*$/.test(pair) && /expires/i.test(rest.join())) jar.delete(name); else jar.set(name, pair.trim());
+      written = count;
+      say({cookie: String(line)});
+    }});
+  }
+
+  /** Tells the window once the browser has painted the page, so that the one before may go. The page may hinder this: the window waits for a while alone. */
+  const paints = requestAnimationFrame.bind(self), later = setTimeout.bind(self);
+  // What was painted comes to the screen a little later, and the browser tells when, but not of a page with no text and no image.
+  const seen = new Promise(done => { try { new PerformanceObserver(list => { if (list.getEntriesByName('first-contentful-paint').length) done(); }).observe({type: 'paint', buffered: true}); } catch { done(); } });
+  async function painted() {
+    if (document.readyState !== 'complete') await new Promise(done => addEventListener('load', done, {once: true}));
+    paints(() => paints(() => { const tell = () => say({painted: true}); seen.then(tell); later(tell, 100); }));
+  }
+
+  let drawn = Promise.resolve();
+  const {apply} = Reflect, data_of = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get;
+  addEventListener('message', event => {
+    if (say || event.source !== parent) return;
+    const [port] = event.ports; let begun = false;
+    say = port.postMessage.bind(port);
+    port.addEventListener('message', event => {
+      const data = event.isTrusted ? apply(data_of, event, []) : {};
+      if (data.draw) {
+        if (begun) return;
+        begun = true; drawn = draw(data.draw).catch(error => say({problem: String(error)})); drawn.then(painted); return; }
+      if (data.measure) return void measure();
+      if (data.find) { drawn.then(() => find(data.find)); return; }
+      if (data.picture) { drawn.then(picture); return; }
+      if (data.look) { drawn.then(() => looks?.(data.look)); return; }
+      if (data.stream) return streams.get(data.stream)?.(data);
+      const [done, fail] = asked.get(data.id) ?? [];
+      asked.delete(data.id);
+      if (data.cookies !== undefined) keep?.(data.cookies, data.id);
+      if (data.error) fail?.(new TypeError(data.error)); else done?.(data);
+    });
+    port.start();
+    say({ready: true});
+  });
+})();
+</script>
