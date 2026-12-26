@@ -84,10 +84,10 @@ local function test_a_binding_of_c_is_typed_by_the_declaration_its_header_gives(
   local names: mut {string} = {}
   for _, entry in ipairs(bindings) do
     names[#names + 1] = assert(entry[3])
-    -- the file they stand for, the module, and the header the ceilings are kept under
+    -- the file they stand for, the module, and the header it is written from
     assert(support.nth(entry, 1):find("%.d%.tl$") ~= nil and support.nth(entry, 4):find("^core/%w+%.h$") ~= nil, support.nth(entry, 1) .. " " .. support.nth(entry, 4))
   end
-  -- the declarations the headers give have no error of their own: no ceiling holds them
+  -- the declarations the headers give have no error of their own: no marker holds them
   typed:lower(names)
   for _, name in ipairs(names) do
     local result = assert(typed:result(name, false))

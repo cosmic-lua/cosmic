@@ -6,7 +6,7 @@
 ---
 ---     BASE=<commit> OUT=<file> cosmic-ci changed-paths
 ---
---- BASE is the tree's merge base with main (`ceilings-base`), whose tree the
+--- BASE is the tree's merge base with main (`merge-base`), whose tree the
 --- train held to the check, as one holds every commit main moves to. `changed-paths` fetches that one
 --- commit into the checkout (from origin, with the credentials
 --- actions/checkout keeps), writes every path HEAD adds, changes or

@@ -429,17 +429,13 @@ function reboot.edited_reader(handle: work.Handle, files: {string}): string?
   for _, name in ipairs(names or {}) do
     reads[name] = true
   end
-  local source = require("internal.build.ceilings_base").live(handle.root)
-  local at_head = source:paths("HEAD")
-  if at_head == nil then return nil end
+  local source = require("internal.build.checkout").live(handle.root)
+  if source:paths("HEAD") == nil then return nil end
   for _, file in ipairs(files) do
     local rows, _ = handle.db:rows("SELECT path FROM inputs WHERE file = ?", { file })
     local row = if rows ~= nil then rows[1] else nil end
     if row ~= nil and reads[row:text(1)] == true then
-      if at_head[file] ~= true then return file end
-      local held = source:blobs("HEAD", { file })
-      local now, _ = Fs.read(handle.root .. "/" .. file)
-      if held ~= nil and now ~= nil and held[file] ~= now then return file end
+      if source:same("HEAD", handle.root, { file })[file] ~= true then return file end
     end
   end
   return nil
@@ -596,11 +592,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   elseif #breaches > 0 then
     local moved = not settle and code_moved(handle)
     local edited = if moved then reboot.edited_reader(handle, result.own_refused or {}) else nil end
-    -- A finding refused on a line that lost a marker of HEAD's names the marker. Required here, so that a build that
-    -- refuses nothing never loads cosmic.git.
     local told = refusals.text(breaches, result.refusal_roots or {}, build_paths.resolve(handle.root).findings)
-    local lost = require("internal.build.ceilings_base").lost_markers(handle.root, breaches)
-    if #lost > 0 then told = told .. "\n" .. table.concat(lost, "\n") end
     if edited ~= nil then
       told = told .. "\n" .. edited .. " is part of the checker and differs from HEAD, so this is taken for a fault of that change; " ..
         "if the checker as it now stands takes what this tool refuses, run bin/zig build boot"
