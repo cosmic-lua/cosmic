@@ -268,10 +268,6 @@ token: those go by the browser. The config and the token lie with the node's key
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`frames.js`]: ../cmd/cosmic/static/desktop/frames.js
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
-[`voice.js`]: ../cmd/cosmic/static/desktop/voice.js
-[`voice-worker.js`]: ../cmd/cosmic/static/desktop/voice-worker.js
-[`tests/voice.cjs`]: tests/voice.cjs
-[`tests/voice-chip.cjs`]: tests/voice-chip.cjs
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`layout.js`]: ../cmd/cosmic/static/desktop/layout.js
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
@@ -319,10 +315,14 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/tags.cjs`]: tests/tags.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
 [`tests/times.cjs`]: tests/times.cjs
+[`tests/voice-chip.cjs`]: tests/voice-chip.cjs
+[`tests/voice.cjs`]: tests/voice.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`times.js`]: ../cmd/cosmic/static/desktop/times.js
 [`Ui.surface`]: ../cosmic/ui.tl
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js
+[`voice-worker.js`]: ../cmd/cosmic/static/desktop/voice-worker.js
+[`voice.js`]: ../cmd/cosmic/static/desktop/voice.js
 [`whose.tl`]: ../internal/shell/whose.tl
 [`windows.js`]: ../cmd/cosmic/static/desktop/windows.js
