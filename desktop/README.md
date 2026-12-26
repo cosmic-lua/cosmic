@@ -7,6 +7,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `programs.sh` makes its program in `out/`, which is not kept here: cosmic, as `core.wasm` and its database in parts of 256 KB. The pages a start reads lie in the first parts,
   so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
+- `/docs`, `/errors`, `/guides` and `/help` are pages to read, one for each name: `/docs/cosmic.csv`, `/errors/nil_not_allowed`,
+  `/guides/sql`, `/help/test`. They are there at once, with no script and no desktop, and with `.md` after the address each is
+  Markdown. [`cmd/cosmic/pages.tl`] makes them of the database that a cosmic carries: `cosmic desktop` as they are asked for,
+  `programs.sh` as files. [`tests/pages.cjs`] tests them.
 - `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet: `cosmic desktop --node`, which the page starts.
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
   the file `key`, or, once `cosmic lock` has run, sealed by a passkey in the file `lock`. So a lock changes these two alone. A store
@@ -161,6 +165,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`apps/tasks.tl`]: apps/tasks.tl
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
@@ -198,6 +203,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/find.cjs`]: tests/find.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
+[`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs
