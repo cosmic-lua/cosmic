@@ -248,7 +248,7 @@ Open.run({
 })
 ```
 
-A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` goes to the agent with the line.
+A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits in the message box, with the line.
 `cosmic docs cosmic.open` tells more.
 
 A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that

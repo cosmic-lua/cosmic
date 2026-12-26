@@ -14,9 +14,12 @@
 --- whole of what `open` was given. In what the rule gives, `$1` is the text of its first group, `$0` all that matched, and `$$` a `$`. The first rule that
 --- fits counts, and one that names a file that is not there does not fit.
 ---
---- A rule runs nothing: a `site` is asked for as any other, a `command` is put at the prompt, where the person reads it and presses Enter, and a
---- `comment` goes to the agent with the line that was pressed. The program itself runs once, and again when the file has changed. So it may
---- work out its rules, as from the files of a project.
+--- A rule runs nothing: a `site` is asked for, with its whole address, a `command` is put at the prompt, where the person reads it and presses Enter, and
+--- a `comment` waits in the message box of the chat, with the line that was pressed. A phone has a button that shows the command or the words, which
+--- runs or says them. `open` in a terminal tells the command, for the person to enter. In a `command`, write `$1` without quotes: it is
+--- one word, with the quotes that it needs, and a rule does not fit where that word would begin with `-`, as an option does.
+---
+--- The program itself runs once, and again when the file has changed. So it may work out its rules, as from the files of a project.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -81,6 +84,21 @@ local function gives(rule: Open.Rule): (string?, Open.Kind)
   return found, kind
 end
 
+--- Whether a group stands in quotes in the line `template`. What it took becomes one word, which quotes around it would undo.
+local function in_quotes(template: string): boolean
+  local open = ""
+  for sign in template:gsub("\\[^$]", ""):gmatch("['\"$]%d?") do
+    if sign:sub(1, 1) == open then
+      open = ""
+    elseif sign:sub(1, 1) == "$" then
+      if open ~= "" and #sign == 2 then return true end
+    elseif open == "" then
+      open = sign:sub(1, 1)
+    end
+  end
+  return false
+end
+
 --- What is wrong with `rule`, or nil.
 local function fault(rule: Open.Rule): string?
   local template = gives(rule)
@@ -88,6 +106,9 @@ local function fault(rule: Open.Rule): string?
   if #rule.match > PATTERN_MOST or #template > GIVES_MOST then return "it is too long" end
   local pattern, why = Regex.compile(rule.match)
   if pattern == nil then return tostring(why) end
+  if rule.command ~= nil and in_quotes(template) then
+    return "a group stands in quotes in command: write it without, as it gets those that it needs"
+  end
   for sign in template:gsub("%$%$", ""):gmatch("%$(.?)") do
     local number = if sign:find("^%d$") ~= nil then math.tointeger(tonumber(sign)) else nil end
     if number == nil then return "a $ in what it gives stands before a digit or another $" end
@@ -122,19 +143,22 @@ local function find(rules: {Open.Rule}, before: string, after: string, whole: bo
   local line = before .. after
   for _, rule in ipairs(rules) do
     local template, kind = gives(rule)
-    local pattern, _ = Regex.compile(rule.match)
+    local pattern, _ = Regex.compile(if whole then "\\A(?:" .. rule.match .. ")\\z" else rule.match end)
     if template ~= nil and pattern ~= nil and fault(rule) == nil then
       for match in pattern:find_all(line) do
         if match.start > #before + 1 then break end
-        local fits = match.stop >= #before and match.stop >= match.start and (not whole or (match.start == 1 and match.stop == #line))
+        local fits = match.stop >= #before and match.stop >= match.start
         if fits then
+          local option = false
           local to = template:gsub("%$(.)", function(sign: string): string
             if sign == "$" then return "$" end
             local took = match:group(math.tointeger(tonumber(sign)) or 0) or ""
-            return if kind == "command" then quoted(took) else took end
+            if kind ~= "command" then return took end
+            option = option or took:sub(1, 1) == "-"
+            return quoted(took)
           end)
-          -- What is not seen in a line is no part of one.
-          if to:find("%c") == nil then
+          -- What is not seen in a line is no part of one, and what was printed gives a program no option.
+          if to:find("%c") == nil and not option then
             found[#found + 1] = { kind = kind, to = to, left = line:sub(match.start, #before), right = line:sub(#before + 1, match.stop) }
           end
           break

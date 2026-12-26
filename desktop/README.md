@@ -44,7 +44,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `cosmic agent model` keeps. What was set of an editor or an app stays with its window. [`tests/settings.cjs`] tests this.
 - `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
   change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
-  for the agent; the page runs none of them unasked. [`tests/open.cjs`] tests this.
+  for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
 - A window keeps what is its own in `.local/share/windows/ID`: the sessions of its agent, and, once it is closed, what it showed. So a closed
   chat or terminal, or a text that was not saved, is still in `/dev/windows`, with `"open":false` in its `ctl`, until `rm -r /dev/windows/ID`
   removes it with that folder; an agent asks first. `open ID` opens it again. A window that only shows a file leaves nothing.

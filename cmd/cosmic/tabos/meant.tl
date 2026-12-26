@@ -18,6 +18,8 @@ local record Meant
   record Target
     --- an `app` is one that was called by its name alone; a `command` and a `comment` are what a rule of the person's gave
     kind: "file" | "folder" | "site" | "app" | "command" | "comment"
+    --- whether a rule of the person's gave it
+    ruled?: boolean
     --- the name of the file, or of the app's file, or of the folder, which is empty for the home directory; or the address of the site, the line of the command, or the words for the agent
     to: string
     --- the line of the file, from 1
@@ -187,7 +189,7 @@ function Meant.ruled(rules: {Open.Rule}, before: string, after: string, whole: b
       got = { kind = if one.kind == "command" then "command" else "comment" end, to = one.to, name = one.to, home = false, left = "", right = "" }
     end
     if got ~= nil and got.kind ~= "folder" then
-      return { kind = got.kind, to = got.to, line = got.line, column = got.column, name = got.name, home = got.home, left = one.left, right = one.right }
+      return { kind = got.kind, to = got.to, line = got.line, column = got.column, name = got.name, home = got.home, left = one.left, right = one.right, ruled = true }
     end
   end
   return nil

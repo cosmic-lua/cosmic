@@ -142,8 +142,7 @@ export class Shell {
         const got = await tab.meant(words[0], cwd);
         if (got?.kind === 'folder') throw new Error(`${words[0]} is a folder`);
         if (got?.kind === 'command') throw new Error(`a rule of open.tl makes this line of it: ${got.to}`);
-        if (got?.kind === 'comment') return void await tab.open(words[0], got);
-        return void await tab.open(got ? [got.to, got.line, got.column].filter(Boolean).join(':') : words[0]);
+        return void await tab.open(!this.agent || !got || got.ruled ? words[0] : [got.to, got.line, got.column].filter(Boolean).join(':'), got);
       }
       case 'desk': {
         // What an agent may do at the desktop, for scripts too: `desk look`, `desk open what=files`, `desk arrange tile=k7f2,b3x9`.

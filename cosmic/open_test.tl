@@ -35,12 +35,13 @@ end
 local function test_a_whole_text_is_taken_whole()
   same(pressed("|#12", true), "site https://a.example/12 <|#12>")
   same(pressed("|#12 now", true), "")
+  assert(#Open.find_whole({ { match = "a|ab", file = "x" } }, "ab") == 1)
 end
 
 local function test_what_goes_in_a_line_is_one_word()
   same(pressed("a|.log"), "command tail a.log # a costs $5 <a|.log>")
   same(pressed("$(x)'|.log"), "command tail '$(x)'\\''.log' # '$(x)'\\''' costs $5 <$(x)'|.log>")
-  same(pressed("-r|.log"), "command tail '-r.log' # '-r' costs $5 <-r|.log>")
+  same(pressed("-r|.log"), "")
   same(pressed("a\27[2J|.log"), "")
 end
 
@@ -55,4 +56,10 @@ local function test_a_rule_that_cannot_be_used()
   assert(wrong({ match = "(a", file = "a" }):find("rule 1, (a: ", 1, true) ~= nil)
   same(wrong({ match = "a", file = "a$" }), "open: rule 1, a: a $ in what it gives stands before a digit or another $")
   same(wrong({ match = "(a)", file = "$2" }), "open: rule 1, (a): match has no group 2")
+  for _, line in ipairs({ "grep '$1' .", 'echo "a $1"', [[echo "it's $1"]], [[echo "\"$1"]] }) do
+    assert(wrong({ match = "(a)", command = line }):find("stands in quotes", 1, true) ~= nil, line)
+  end
+  for _, line in ipairs({ "grep 'a' $1 '.'", [[echo it\'s $1]], [[echo "a '" $1]], "echo '$$' $1" }) do
+    assert(Open.check({ { match = "(a)", command = line } }) ~= nil, line)
+  end
 end
