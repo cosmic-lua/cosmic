@@ -3,6 +3,8 @@
 -- found by its number and type.
 --- @kind binding
 
+local type Codec = require("cosmic.codec")
+
 local record protobuf
   -- The types cosmic/protobuf/init.tl names Field, Varint, Message, Kind and Writer and documents, declared here
   -- because the userdata below must say what they are where they are declared.
@@ -15,7 +17,7 @@ local record protobuf
     wire: integer
     -- The value: the bytes of a [`Protobuf.LEN`] field, and the integer of any other. A [`Protobuf.FIXED32`]
     -- is from 0 to 4294967295; [`Protobuf.encode`] also takes one from -2147483648.
-    value: integer | string
+    value: integer | Codec.Bytes
   end
 
   -- A varint that was read, from [`Protobuf.decode_varint`].
@@ -64,7 +66,7 @@ local record protobuf
     -- The last 8-byte field of that number as a `double`, or nil.
     double: function(self: Message, number: integer): number?
     -- The bytes of the last length-delimited field of that number, or nil.
-    bytes: function(self: Message, number: integer): string?
+    bytes: function(self: Message, number: integer): Codec.Bytes?
     -- As `bytes`, where they are UTF-8, which a `string` holds. Nil where they are not, as where there is no
     -- such field: `bytes` tells the two apart.
     string: function(self: Message, number: integer): string?
@@ -91,7 +93,7 @@ local record protobuf
     -- Every `double` of that number, as [`repeated_fixed64`].
     repeated_double: function(self: Message, number: integer): {number}?, string
     -- The bytes of every length-delimited field of that number in order: a repeated `bytes` or `string`.
-    repeated_bytes: function(self: Message, number: integer): {string}
+    repeated_bytes: function(self: Message, number: integer): {Codec.Bytes}
     -- Every embedded message of that number in order, each by itself and none merged. Nil and why as
     -- `message` fails, for the first that does.
     repeated_message: function(self: Message, number: integer): {Message}?, string
@@ -129,7 +131,7 @@ local record protobuf
     -- A `double`. A NaN is the bytes `00 00 00 00 00 00 f8 7f` whatever its sign and payload.
     double: function(self: Writer, number: integer, value: number): Writer
     -- A length-delimited field of any bytes.
-    bytes: function(self: Writer, number: integer, value: string): Writer
+    bytes: function(self: Writer, number: integer, value: Codec.Bytes): Writer
     -- A `string`: as `bytes`, and `value` must be UTF-8.
     string: function(self: Writer, number: integer, value: string): Writer
     -- An embedded message: the fields `child` holds now. Writing more to `child` afterwards changes
@@ -147,14 +149,14 @@ local record protobuf
     close: function(self: Writer): Writer
     -- Bytes that are fields already, such as [`Protobuf.encode`] returns, written as they are after the fields
     -- so far. They are not read: bytes that are no fields make a message that is none.
-    append: function(self: Writer, bytes: string): Writer
+    append: function(self: Writer, bytes: Codec.Bytes): Writer
     -- Why the first field that could not be written could not, as `encode` returns it, or "" while every
     -- field could.
     trouble: function(self: Writer): string
     -- The bytes of the fields written so far, or nil and why the first that could not be written could
     -- not, or that a message is open. It may be called again after more fields. Two messages' bytes joined are
     -- the bytes of the two merged.
-    encode: function(self: Writer): string?, string
+    encode: function(self: Writer): Codec.Bytes?, string
   end
 
   -- A message being written. Writer above says what each method writes.

@@ -28,6 +28,7 @@
 --- @computes
 
 local DnsMessage = require("internal.cosmic.dns_message")
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
 local raw = require("internal.cosmic.dns")
@@ -207,8 +208,8 @@ end
 --- the first stands, as the RFC has it. A string with no `=` is a key whose value is "", which a string that ends
 --- in `=` gives too: a caller that must tell them apart reads `txt`. A string with no key, empty or starting with
 --- `=`, is left out.
-function Dns.attributes(txt: {string}): {string: string}
-  local out: mut {string: string} = {}
+function Dns.attributes(txt: {Codec.Bytes}): {string: Codec.Bytes}
+  local out: mut {string: Codec.Bytes} = {}
   for _, text in ipairs(txt) do
     local equals = text:find("=", 1, true)
     local key = (if equals ~= nil then text:sub(1, equals - 1) else text end):lower()
@@ -244,7 +245,7 @@ end
 --- counts more than they hold, a name is malformed, the data of a record of the internet class is not the shape
 --- of its type, or bytes follow the last record. It never raises. Every record has its `rdata`, and the field of
 --- its type where the module doc lists one.
-function Dns.decode(data: string): (Dns.Message) | (nil, Failure)
+function Dns.decode(data: Codec.Bytes): (Dns.Message) | (nil, Failure)
   local message, why = raw.decode(data)
   if message == nil then return nil, Failure.new("dns: " .. why) end
   return message
@@ -475,7 +476,7 @@ end
 --- field of its type where it has one, whatever its `rdata` says, so a decoded record with a field changed is
 --- written as changed; any other record is written from `rdata` as it is. Names are written in full, with no
 --- compression.
-function Dns.encode(message: Dns.Message): (string) | (nil, Failure)
+function Dns.encode(message: Dns.Message): (Codec.Bytes) | (nil, Failure)
   if not fits(message.id, 16) then return nil, Failure.new("dns: the id is not 0 to 65535") end
   if not fits(message.opcode, 4) then return nil, Failure.new("dns: the opcode is not 0 to 15") end
   if not fits(message.rcode, 4) then return nil, Failure.new("dns: the rcode is not 0 to 15") end

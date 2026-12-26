@@ -74,14 +74,14 @@ local record Srp
   --- of thousands of bits prime takes far longer than a login.
   record Group
     --- `N`.
-    prime: string
+    prime: Codec.Bytes
     --- `g`, from 2 to `N` less 1.
-    generator: string
+    generator: Codec.Bytes
   end
 
   --- A hash function: the digest of `data`, always of one length, from
   --- 1 to 255 bytes.
-  type Digest = function(data: string): string
+  type Digest = function(data: Codec.Bytes): Codec.Bytes
 
   --- How numbers become bytes where they are hashed, which
   --- implementations do not agree on. In both rule sets, with `H` the
@@ -140,16 +140,16 @@ local record Srp
     --- be shared: a client uses it once [`Client`]'s `verify` returns
     --- true, and a server gets a session only from a proof that was
     --- right.
-    key: string
+    key: Codec.Bytes
     --- This side's proof, to send to the other: `M1` from a client, `M2`
     --- from a server.
-    proof: string
+    proof: Codec.Bytes
   end
 
   --- The client's side of one login, from [`Srp.client`].
   record Client
     --- `A`, to send to the server.
-    public: string
+    public: Codec.Bytes
 
     --- The session, given the salt and public value the server sent.
     --- nil and a [`Failure`] when `server_public` is not a number from 1
@@ -158,18 +158,18 @@ local record Srp
     --- let a server that does not know the verifier choose the key, and
     --- no honest server sends a number that is not below the prime.
     --- Give up the login then: `verify` checks no earlier session.
-    prove: function(self: Client, salt: string, server_public: string): (Session) | (nil, Failure)
+    prove: function(self: Client, salt: Codec.Bytes, server_public: Codec.Bytes): (Session) | (nil, Failure)
 
     --- Whether `server_proof` is the proof of the session `prove`
     --- returned, which only a server holding the verifier can send.
     --- Raises when `prove` has returned no session.
-    verify: function(self: Client, server_proof: string): boolean
+    verify: function(self: Client, server_proof: Codec.Bytes): boolean
   end
 
   --- The server's side of one login, from [`Srp.server`].
   record Server
     --- `B`, to send to the client with the salt.
-    public: string
+    public: Codec.Bytes
 
     --- The session, given the public value and the proof the client
     --- sent: its `proof` is the reply that shows the client
@@ -180,7 +180,7 @@ local record Srp
     --- computed from the key, or it could try passwords against the
     --- reply at leisure. Each proof tests one guess at the password:
     --- the caller limits how many an identity gets.
-    verify: function(self: Server, client_public: string, client_proof: string): (Session) | (nil, Failure)
+    verify: function(self: Server, client_public: Codec.Bytes, client_proof: Codec.Bytes): (Session) | (nil, Failure)
   end
 
   --- The 1024-bit group of RFC 5054, appendix A. Its generator is 2.
@@ -451,7 +451,7 @@ end
 ---
 ---     local salt = assert(Rand.entropy(16))
 ---     local verifier = Srp.verifier(parameters, "alice", "password123", salt)
-function Srp.verifier(parameters: Srp.Parameters, identity: string, password: string, salt: string): string
+function Srp.verifier(parameters: Srp.Parameters, identity: string, password: string, salt: Codec.Bytes): Codec.Bytes
   local suite = suite_of(parameters, 2)
   return Bigint.reveal(Bigint.secret_powmod(suite.generator, private_key(suite, identity, password, salt), suite.prime))
 end
@@ -461,7 +461,7 @@ end
 --- bytes from [`Rand.entropy`], fresh for each login, which is what a
 --- program wants. Raises on a group it cannot compute with, and on a
 --- `secret` that is zero, of no bytes or of more than 512.
-function Srp.client(parameters: Srp.Parameters, identity: string, password: string, secret?: string): Srp.Client
+function Srp.client(parameters: Srp.Parameters, identity: string, password: string, secret?: Codec.Bytes): Srp.Client
   local suite = suite_of(parameters, 2)
   local exponent = exponent_of(secret, 2)
   local sent = Bigint.reveal(Bigint.secret_powmod(suite.generator, exponent, suite.prime))
@@ -470,7 +470,7 @@ function Srp.client(parameters: Srp.Parameters, identity: string, password: stri
 
   return {
     public = sent,
-    prove = function(_self: Srp.Client, salt: string, server_public: string): (Srp.Session) | (nil, Failure)
+    prove = function(_self: Srp.Client, salt: Codec.Bytes, server_public: Codec.Bytes): (Srp.Session) | (nil, Failure)
       expected = nil
       local theirs = accepted(suite, server_public)
       if theirs == nil then
@@ -490,7 +490,7 @@ function Srp.client(parameters: Srp.Parameters, identity: string, password: stri
       expected = server_proof
       return { key = key, proof = proof }
     end,
-    verify = function(_self: Srp.Client, server_proof: string): boolean
+    verify = function(_self: Srp.Client, server_proof: Codec.Bytes): boolean
       local want = expected
       if want == nil then error("srp: verify comes after prove has answered a session", 2) end
       return Hash.equal(server_proof, want)
@@ -505,8 +505,8 @@ end
 --- `verifier` that is not a number from 1 to the prime less 1, and on a
 --- `secret` as [`Srp.client`] does or one whose public value would be
 --- zero.
-function Srp.server(parameters: Srp.Parameters, identity: string, salt: string, verifier: string,
-                    secret?: string): Srp.Server
+function Srp.server(parameters: Srp.Parameters, identity: string, salt: Codec.Bytes, verifier: Codec.Bytes,
+                    secret?: Codec.Bytes): Srp.Server
   local suite = suite_of(parameters, 2)
   local v = held(suite, verifier)
   if v == nil then error("srp: the verifier is not from 1 to the prime less 1", 2) end
@@ -524,7 +524,7 @@ function Srp.server(parameters: Srp.Parameters, identity: string, salt: string, 
 
   return {
     public = padded(suite, public),
-    verify = function(_self: Srp.Server, client_public: string, client_proof: string): (Srp.Session) | (nil, Failure)
+    verify = function(_self: Srp.Server, client_public: Codec.Bytes, client_proof: Codec.Bytes): (Srp.Session) | (nil, Failure)
       local theirs = accepted(suite, client_public)
       if theirs == nil then
         return nil, Failure.new("srp: the client's public value is not from 1 to the prime less 1")

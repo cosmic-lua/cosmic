@@ -4,6 +4,8 @@
 --- has been closed fails the same way from every method.
 --- @kind binding
 
+local type Codec = require("cosmic.codec")
+
 local record sqlite
   interface Outcome
     code: integer
@@ -59,7 +61,7 @@ local record sqlite
     --- Bound as UTF-8 text, including embedded NUL.
     text?: string
     --- Bound as bytes, distinct from text.
-    blob?: string
+    blob?: Codec.Bytes
     --- Bound as an array of 64-bit integers, for `carray(?N)` alone.
     integers?: {integer}
     --- Bound as an array of floating-point numbers, for `carray(?N)` alone.
@@ -67,7 +69,7 @@ local record sqlite
     --- Bound as an array of texts, each without a NUL, for `carray(?N)` alone.
     texts?: {string}
     --- Bound as an array of blobs, for `carray(?N)` alone.
-    blobs?: {string}
+    blobs?: {Codec.Bytes}
   end
   --- One parameter as it is bound: an integer, a number, a string (as
   --- text), a boolean (as 1 or 0), or a Value that names its type.

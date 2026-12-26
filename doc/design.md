@@ -290,7 +290,7 @@ A D1 database or a KV namespace that the Worker is given is answered at
 Cloudflare's own API, so [`cosmic.cloudflare.d1`] and [`cosmic.cloudflare.kv`]
 are the same in a Worker and on a server. Each start has a new key for it, so
 an address that a visitor has the program fetch reaches no store.
-`cosmic deploy` keeps no record of what it put there: a record can be lost or
+A deploy ([`cosmic.cloudflare`]) keeps no record of what it put there: a record can be lost or
 wrong, and two people have two. It asks Cloudflare each time, finds a store by
 its name, and leaves on each Worker a tag with its app and on each version the
 hash of its content. So it changes only what differs, sees what somebody changed
@@ -2364,6 +2364,7 @@ with the status `proposed`.
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.cloudflare.d1`]: ../cosmic/cloudflare/d1.tl
 [`cosmic.cloudflare.kv`]: ../cosmic/cloudflare/kv.tl
+[`cosmic.cloudflare`]: ../cosmic/cloudflare/init.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl

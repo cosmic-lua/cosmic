@@ -81,6 +81,7 @@
 -- the public surface.
 local raw = require("internal.cosmic.bigint")
 
+local type Codec = require("cosmic.codec")
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")
 
@@ -94,7 +95,7 @@ local class Secret
   --- Read them through [`Bigint.reveal`]. A function and not the bytes,
   --- because `print` and [`Json.encode_any`] show the fields of a table's
   --- values: neither shows or encodes a function.
-  bytes: function(): string
+  bytes: function(): Codec.Bytes
 
   --- Its length and not its value, so a secret printed or logged by
   --- mistake shows nothing: `Bigint.Secret (32 bytes)`. A table that
@@ -109,7 +110,7 @@ local record Bigint
   --- What a function for secrets takes as an operand, and
   --- [`Bigint.powmod`] as its exponent: a secret, or a public number as
   --- a string.
-  type Number = string | Secret
+  type Number = Codec.Bytes | Secret
 
   --- The most bytes of a modulus or an exponent: 1024, which is 8192
   --- bits.
@@ -134,7 +135,7 @@ end
 --- secrets takes, so pass it at the width its protocol gives it.
 ---
 ---     local exponent = Bigint.hide((assert(Rand.entropy(64))))
-function Bigint.hide(number: string): Bigint.Secret
+function Bigint.hide(number: Codec.Bytes): Bigint.Secret
   return { bytes = function(): string return number end }
 end
 
@@ -144,7 +145,7 @@ end
 --- may show their value.
 ---
 ---     local sent = Bigint.reveal(Bigint.secret_powmod(generator, exponent, prime))
-function Bigint.reveal(secret: Bigint.Secret): string
+function Bigint.reveal(secret: Bigint.Secret): Codec.Bytes
   return secret.bytes()
 end
 
@@ -159,17 +160,17 @@ end
 --- what a protocol sends.
 ---
 ---     local public = Bigint.powmod(generator, secret, prime)
-function Bigint.powmod(base: string, exponent: Bigint.Number, modulus: string): string
+function Bigint.powmod(base: Codec.Bytes, exponent: Bigint.Number, modulus: Codec.Bytes): Codec.Bytes
   return raw.powmod(base, bytes(exponent), modulus)
 end
 
 --- The product of `a` and `b`.
-function Bigint.mul(a: string, b: string): string
+function Bigint.mul(a: Codec.Bytes, b: Codec.Bytes): Codec.Bytes
   return raw.mul(a, b)
 end
 
 --- The sum of `a` and `b`.
-function Bigint.add(a: string, b: string): string
+function Bigint.add(a: Codec.Bytes, b: Codec.Bytes): Codec.Bytes
   return raw.add(a, b)
 end
 
@@ -179,13 +180,13 @@ end
 --- [`Bigint.secret_submod`].
 ---
 ---     local difference = assert(Bigint.sub(Bigint.add(a, m), Bigint.mod(b, m)))
-function Bigint.sub(a: string, b: string): (string) | (nil, Failure)
+function Bigint.sub(a: Codec.Bytes, b: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
   return raw.sub(a, b)
 end
 
 --- `a` modulo `modulus`: the remainder, from zero to `modulus` less one.
 --- Raises on a zero modulus.
-function Bigint.mod(a: string, modulus: string): string
+function Bigint.mod(a: Codec.Bytes, modulus: Codec.Bytes): Codec.Bytes
   return raw.mod(a, modulus)
 end
 
@@ -201,7 +202,7 @@ end
 --- and on a number over its limit.
 ---
 ---     local shared = Bigint.secret_powmod(their_public, my_secret, prime)
-function Bigint.secret_powmod(base: Bigint.Number, exponent: Bigint.Number, modulus: string): Bigint.Secret
+function Bigint.secret_powmod(base: Bigint.Number, exponent: Bigint.Number, modulus: Codec.Bytes): Bigint.Secret
   return Bigint.hide(raw.secret_powmod(bytes(base), bytes(exponent), modulus))
 end
 
@@ -214,7 +215,7 @@ end
 --- bit of `a`. Raises on a zero modulus and on a number over its limit.
 ---
 ---     local digit = Bigint.secret_mod(hashed, order)
-function Bigint.secret_mod(a: Bigint.Number, modulus: string): Bigint.Secret
+function Bigint.secret_mod(a: Bigint.Number, modulus: Codec.Bytes): Bigint.Secret
   return Bigint.hide(raw.secret_mod(bytes(a), modulus))
 end
 
@@ -224,7 +225,7 @@ end
 --- depends on the lengths of `a` and `b` and on the modulus, not on
 --- their values. Raises on a zero modulus and on a number over its
 --- limit.
-function Bigint.secret_addmod(a: Bigint.Number, b: Bigint.Number, modulus: string): Bigint.Secret
+function Bigint.secret_addmod(a: Bigint.Number, b: Bigint.Number, modulus: Codec.Bytes): Bigint.Secret
   return Bigint.hide(raw.secret_addmod(bytes(a), bytes(b), modulus))
 end
 
@@ -234,7 +235,7 @@ end
 --- taken and the raises are [`Bigint.secret_addmod`]'s.
 ---
 ---     local base = Bigint.secret_submod(their_public, masked, prime)
-function Bigint.secret_submod(a: Bigint.Number, b: Bigint.Number, modulus: string): Bigint.Secret
+function Bigint.secret_submod(a: Bigint.Number, b: Bigint.Number, modulus: Codec.Bytes): Bigint.Secret
   return Bigint.hide(raw.secret_submod(bytes(a), bytes(b), modulus))
 end
 
@@ -244,7 +245,7 @@ end
 --- is zero or even, and on a number over its limit.
 ---
 ---     local masked = Bigint.secret_mulmod(multiplier, verifier, prime)
-function Bigint.secret_mulmod(a: Bigint.Number, b: Bigint.Number, modulus: string): Bigint.Secret
+function Bigint.secret_mulmod(a: Bigint.Number, b: Bigint.Number, modulus: Codec.Bytes): Bigint.Secret
   return Bigint.hide(raw.secret_mulmod(bytes(a), bytes(b), modulus))
 end
 
@@ -270,7 +271,7 @@ end
 
 --- -1, 0 or 1 as `a` is less than, equal to or greater than `b`, as
 --- numbers: leading zero bytes do not count.
-function Bigint.compare(a: string, b: string): integer
+function Bigint.compare(a: Codec.Bytes, b: Codec.Bytes): integer
   return raw.compare(a, b)
 end
 
@@ -282,7 +283,7 @@ end
 --- large, so `width` is the caller's own and never a peer's.
 ---
 ---     local sent = assert(Bigint.pad(public, #prime))
-function Bigint.pad(number: string, width: integer): (string) | (nil, Failure)
+function Bigint.pad(number: Codec.Bytes, width: integer): (Codec.Bytes) | (nil, Failure)
   if width < 0 then error("bigint: pad's width must be 0 or more", 2) end
   local first = number:find("[^\0]")
   local digits = if first == nil then "" else number:sub(first) end

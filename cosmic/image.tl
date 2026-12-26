@@ -40,7 +40,7 @@ local record Pixels
   --- each from the left: the pixel at column x and row y, from 0,
   --- begins at byte `(y * width + x) * 4 + 1`. An image with no
   --- transparency has 255 for every alpha.
-  rgba: string
+  rgba: Codec.Bytes
 end
 
 --- One frame of an animation, drawn over what the ones before it left.
@@ -467,7 +467,7 @@ end
 --- bytes, but for a JPEG, whose size comes after its metadata. Nil and a
 --- Failure for bytes that begin as none of [`Image.Format`]'s, or that end
 --- or make no sense before the size.
-function Image.info(bytes: string): (Image.Info) | (nil, Failure)
+function Image.info(bytes: Codec.Bytes): (Image.Info) | (nil, Failure)
   local format = format_of(bytes)
   if format == nil then return refuse("not a PNG, JPEG, GIF or WebP image") end
   local width, height: integer?, integer?
@@ -502,7 +502,7 @@ end
 ---
 ---     local icon = assert(Image.decode(bytes, { max_pixels = 1024 * 1024 }))
 ---     local red, green, blue, alpha = icon.rgba:byte(1, 4)
-function Image.decode(bytes: string, opts?: Image.DecodeOptions): (Image.Pixels) | (nil, Failure)
+function Image.decode(bytes: Codec.Bytes, opts?: Image.DecodeOptions): (Image.Pixels) | (nil, Failure)
   local asked = if opts ~= nil then opts.max_pixels else nil end
   local max_pixels = asked or MAX_PIXELS
   if max_pixels <= 0 then error("image: max_pixels must be positive", 2) end
@@ -536,7 +536,7 @@ end
 ---       if frame == false then break end
 ---       print(#frame.image.rgba, frame.duration_ns // 1000000)
 ---     end
-function Image.frames(bytes: string, opts?: Image.DecodeOptions): (Image.Frames) | (nil, Failure)
+function Image.frames(bytes: Codec.Bytes, opts?: Image.DecodeOptions): (Image.Frames) | (nil, Failure)
   local asked = if opts ~= nil then opts.max_pixels else nil end
   local max_pixels = asked or MAX_PIXELS
   if max_pixels <= 0 then error("image: max_pixels must be positive", 2) end
@@ -619,7 +619,7 @@ end
 ---     local red = { width = 2, height = 1, rgba = string.rep("\255\0\0\255", 2) }
 ---     local bytes = assert(Image.encode(red))
 ---     local photo = assert(Image.encode(red, { format = "jpeg", quality = 80 }))
-function Image.encode(pixels: Image.Pixels, opts?: Image.EncodeOptions): (string) | (nil, Failure)
+function Image.encode(pixels: Image.Pixels, opts?: Image.EncodeOptions): (Codec.Bytes) | (nil, Failure)
   check_pixels(pixels)
   local width, height = pixels.width, pixels.height
   local level = if opts ~= nil then opts.level else nil end

@@ -2,6 +2,8 @@
 --- messages ([`internal.cosmic.dns`]) makes. They are apart from both, as each requires them.
 --- @computes
 
+local type Codec = require("cosmic.codec")
+
 local record DnsMessage
   --- The data of an MX record.
   record Mx
@@ -50,7 +52,7 @@ local record DnsMessage
     --- The property's tag, 1 to 255 bytes, such as `issue`, `issuewild` or `iodef`.
     tag: string
     --- The property's value: the bytes after the tag, to the end of the data.
-    value: string
+    value: Codec.Bytes
   end
 
   --- The data of an SVCB or HTTPS record (RFC 9460): where a service is reached, and the params of a connection to
@@ -79,11 +81,11 @@ local record DnsMessage
     ipv4hint?: {string}
     --- The configurations of Encrypted ClientHello: the bytes of a TLS ECHConfigList, one or more, which are not read
     --- here.
-    ech?: string
+    ech?: Codec.Bytes
     --- One or more IPv6 addresses of the endpoint, to use until its AAAA records are known.
     ipv6hint?: {string}
     --- The bytes of each other param by its key, from 7 to 65535; nil where there is none.
-    others?: {integer: string}
+    others?: {integer: Codec.Bytes}
   end
 
   --- One question of a message.
@@ -118,7 +120,7 @@ local record DnsMessage
     --- The data of the record as it is on the wire. [`cosmic.dns.decode`] sets it on every record; there, a name
     --- inside it may be a pointer into the message it came from. [`cosmic.dns.encode`] writes it for a record that has
     --- no field of its type, and refuses one over 65535 bytes.
-    rdata?: string
+    rdata?: Codec.Bytes
     --- The address of an A record as four decimal numbers (`192.0.2.1`), or of an AAAA record in the text of
     --- RFC 5952 (`2001:db8::1`), with an IPv4-mapped address as `::ffff:192.0.2.1`. [`cosmic.dns.encode`] also reads
     --- an AAAA address in any other spelling of RFC 4291.
@@ -130,7 +132,7 @@ local record DnsMessage
     --- The character strings of a TXT record, in order, each of 0 to 255 bytes. [`cosmic.dns.decode`] reads data of
     --- no bytes as one empty string, and [`cosmic.dns.encode`] writes an empty list as one. [`cosmic.dns.attributes`] reads
     --- the strings as keys and values.
-    txt?: {string}
+    txt?: {Codec.Bytes}
     --- The data of an SRV record.
     srv?: DnsMessage.Srv
     --- The data of an SOA record.

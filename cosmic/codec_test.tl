@@ -15,6 +15,14 @@ local VECTORS <const> = {
   { "foobar", "666F6F626172", "Zm9vYmFy" },
 }
 
+--- A digest of any program's own takes the place of a function on text, and its result that of a text.
+local function test_bytes_is_another_name_for_string()
+  local function first(data: Codec.Bytes): Codec.Bytes return data:sub(1, 1) end
+  local on_text: function(string): string = first
+  local spelled: string = Codec.hex(on_text("\xffrest"))
+  assert(spelled == "ff", spelled)
+end
+
 local function test_hex_matches_rfc4648_in_lowercase()
   for _, v in ipairs(VECTORS) do
     assert(Codec.hex(Array.at(v, 1)) == Array.at(v, 2):lower(), Array.at(v, 1))

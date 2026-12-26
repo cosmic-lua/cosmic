@@ -66,6 +66,7 @@
 --- Out of memory and a wrong argument still raise. Without a guard open
 --- nothing interrupts them.
 
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 
@@ -140,7 +141,7 @@ local record Vector
     --- `dims`, a number that is not finite, or, in an `"f16"` corpus, one
     --- of 65520 or more in magnitude. Ids are not unique: a second add of
     --- one makes a second row.
-    add: function(Corpus, id: integer, v: string)
+    add: function(Corpus, id: integer, v: Codec.Bytes)
     --- `corpus:count()`: how many vectors the corpus holds.
     count: function(Corpus): integer
     --- `corpus:add_block(block)`: adds every vector of a packed block, as
@@ -150,12 +151,12 @@ local record Vector
     --- block for an int8 corpus whose sums are not its codes', and, in an
     --- `"f16"` corpus, a number of 65520 or more in magnitude; the corpus
     --- is then as it was.
-    add_block: function(Corpus, block: string)
+    add_block: function(Corpus, block: Codec.Bytes)
     --- `corpus:search(query, k, opts)`: the `k` nearest, as [`Vector.Hits`].
     --- Returns `nil` and a cancelled [`Failure`] ("interrupted") on a
     --- caught signal, and raises "not enough memory" when the heap
     --- refuses, as the module's description says.
-    search: function(Corpus, query: string, k: integer, opts?: SearchOptions): (Hits) | (nil, Failure)
+    search: function(Corpus, query: Codec.Bytes, k: integer, opts?: SearchOptions): (Hits) | (nil, Failure)
   end
 
   record KmeansOptions
@@ -171,18 +172,18 @@ end
 --- A vector from its numbers, as the SQL functions store one. Raises on
 --- an entry that is not a finite number or is too large for a 32-bit
 --- float, and on none or more than 16000 of them.
-function Vector.pack(numbers: {number}): string
+function Vector.pack(numbers: {number}): Codec.Bytes
   return raw.pack(numbers)
 end
 
 --- The numbers of a vector, as floats widened to Lua numbers.
-function Vector.unpack(v: string): {number}
+function Vector.unpack(v: Codec.Bytes): {number}
   return raw.unpack(v)
 end
 
 --- The vector a JSON array of numbers spells, `[0.1, 0.2]`, or `nil` and
 --- a [`Failure`] saying why it is not one.
-function Vector.from_json(text: string): (string) | (nil, Failure)
+function Vector.from_json(text: string): (Codec.Bytes) | (nil, Failure)
   local v, why = raw.from_json(text)
   if v == nil then return nil, Failure.new(why) end
   return v
@@ -197,7 +198,7 @@ end
 
 --- The vector scaled to length 1; all zeros stays all zeros. Normalize
 --- once, where a vector is stored, and the inner product is the cosine.
-function Vector.normalize(v: string): string
+function Vector.normalize(v: Codec.Bytes): Codec.Bytes
   return raw.normalize(v)
 end
 
@@ -268,7 +269,7 @@ end
 --- caught a signal (see the module's description), and raises "not enough
 --- memory" when the heap refuses its scratch; the corpus is unchanged
 --- either way.
-function Vector.kmeans(corpus: Vector.Corpus, k: integer, opts?: Vector.KmeansOptions): ({string}) | (nil, Failure)
+function Vector.kmeans(corpus: Vector.Corpus, k: integer, opts?: Vector.KmeansOptions): ({Codec.Bytes}) | (nil, Failure)
   local o = opts or {}
   local centroids, why = corpus.handle:kmeans(k, o.seed or 1, o.iterations or 20)
   if centroids == nil then
@@ -282,13 +283,13 @@ end
 --- no centroids, on a centroid that is not a vector of `v`'s length, and
 --- on `v` or a centroid holding a number that is not finite. A sum past
 --- a float's range is redone in double, as `inner_product` in SQL does.
-function Vector.nearest(centroids: {string}, v: string): integer
+function Vector.nearest(centroids: {Codec.Bytes}, v: Codec.Bytes): integer
   return assert(raw.nearest(centroids, v, 1)[1])
 end
 
 --- The indexes of the `n` nearest centroids, nearest first: the probes of
 --- a query. Fewer when there are fewer centroids.
-function Vector.nearest_n(centroids: {string}, v: string, n: integer): {integer}
+function Vector.nearest_n(centroids: {Codec.Bytes}, v: Codec.Bytes, n: integer): {integer}
   return raw.nearest(centroids, v, n)
 end
 
