@@ -13,6 +13,8 @@ const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MO
 export const HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
+/** The file that the window `w` shows, if it is one's. */
+export const shows_file = w => w.file ?? /^(?:edit|text|picture) (.*)$/s.exec(w.key)?.[1];
 export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 /** The words of others as a question holds them: whoever wrote them cannot end the quotes. */
 export const quoted = (words, most) => { words = plainly(words).replace(/["\u201c-\u201f]/g, "'"); return `“${words.length > most ? words.slice(0, most) + '…' : words}”`; };
@@ -204,7 +206,7 @@ export class Agent {
     return w;
   }
   row(w) {
-    const {node} = w, file = w.file ?? /^(?:edit|text|picture) (.*)$/s.exec(w.key)?.[1];
+    const {node} = w, file = shows_file(w);
     return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(), ...(w.label ? {label: w.label} : {}),
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w === this.talk?.w ? {here: true} : {}), ...(file ? {file} : {}), problems: [...w.problems ?? []]};
   }
@@ -302,18 +304,17 @@ export class Agent {
       const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems} : {})};
     }
-    let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
-    if (!/^\w+:/.test(what)) {
-      const files = await desk.files();
-      if (files.includes(`apps/${path}.tl`) && !files.includes(path)) path = `apps/${path}.tl`;
-      if (!files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
-      const w = await desk.view(path, this);
+    const got = await desk.meant(what);
+    if (got && got.kind !== 'site') {
+      if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder: open a file`);
+      const w = await desk.view(got.to, this, got);
       if (w.rest && !had.has(w)) w.opener = this;
-      desk.did(this, `opened ${path}`, w); placed(w);
+      desk.did(this, `opened ${got.to}`, w); placed(w);
       // What is wrong with an app shows once it runs.
       const problems = w.app && await w.check();
       return {...this.row(w), ...(problems ? {problems} : {})};
     }
+    if (!/^\w+:/.test(what)) throw new Error(`there is no file ${what}; a site is named http://…`);
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
     await this.reach(...reached(url), {text: `Let ${this.from ?? 'the agent'} open ${url.href} ?`});

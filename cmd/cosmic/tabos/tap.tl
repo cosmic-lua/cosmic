@@ -1,11 +1,13 @@
 --- What a tap on a word of a terminal offers, where a phone has no keyboard open: lines for the shell. The page shows
 --- each as a button that holds the whole line, so a person reads what runs before they press it.
 
+local Meant = require("cmd.cosmic.tabos.meant")
+
 local record Tap
   --- What was tapped.
   record Word
-    --- the word: what stands there between two spaces
-    word: string
+    --- the place in the line that was tapped, with the directory where that line was printed
+    spot: Meant.Spot
     --- the line that the person entered, where the word stands in one, or else nothing
     line: string
     --- the directory that the prompt names now: `~`, or `~/sub`
@@ -16,32 +18,19 @@ local record Tap
   record Offer
     word: string
     lines: {string}
+    --- how much of the text before and after the place the word is
+    left: string
+    right: string
   end
 end
 
---- `word` without what a sentence or a list puts around it. A name that ends in a dot is rare.
-local function plain(word: string): string
-  local inside = word:gsub("^[\"'`(<%[]+", ""):gsub("[\"'`)>%],;:!?.]+$", "")
-  return inside
-end
-
---- The name in the tab of the file `word`, as a shell in `at` sees it, or nil where it is none that lies there.
-local function path_of(word: string, at: string): string?
-  local whole = word:match("^~/(.*)$") or word:match("^/home/tab/(.*)$")
-  if whole == nil then
-    if word:find("^[/~]") ~= nil or at:find("^~") == nil then return nil end
-    whole = at:sub(3) .. "/" .. word
-  end
-  local parts: mut {string} = {}
-  for part in whole:gmatch("[^/]+") do
-    if part == ".." then
-      if #parts == 0 then return nil end
-      parts[#parts] = nil
-    elseif part ~= "." then
-      parts[#parts + 1] = part
-    end
-  end
-  return table.concat(parts, "/")
+--- `name` as a word of the shell, or nil where no quotes make it one.
+local function quoted(name: string): string?
+  if name:find("^[%w_./~][%w_./~+@=-]*$") ~= nil then return name end
+  if name:find("['%c]") ~= nil then return nil end
+  -- In quotes a `~` is no home directory, and what begins with a hyphen is an option all the same.
+  if name:sub(1, 2) == "~/" then return "'/home/tab/" .. name:sub(3) .. "'" end
+  return if name:sub(1, 1) == "-" then "'./" .. name .. "'" else "'" .. name .. "'" end
 end
 
 --- What `tapped` offers, among the files `paths`, or nil where the word is nothing that a line can take.
@@ -49,43 +38,39 @@ function Tap.offer(tapped: Tap.Word, paths: {string}): Tap.Offer?
   -- A line that was entered runs again, as it is.
   local lines: mut {string} = {}
   if tapped.line ~= "" then lines[1] = tapped.line end
-  local word = plain(tapped.word)
-  if word:find("^https?://[!-&(-~]+$") ~= nil then
-    lines[#lines + 1] = "open '" .. word .. "'"
-    return { word = "'" .. word .. "'", lines = lines }
+  local spot = tapped.spot
+  local got = Meant.find(spot, paths)
+  local word: string? = nil
+  if got ~= nil then
+    -- The prompt may stand elsewhere by now than where the name was printed.
+    word = quoted(if got.kind == "site" or got.name:find("^[/~]") ~= nil or (not got.home and spot.at == tapped.at) then got.name else "~/" .. got.to end)
   end
-  -- Another name would need quotes, and one that begins with a hyphen would be an option.
-  local path = if word:find("^[%w_./~][%w_./~+@=-]*$") ~= nil then path_of(word, tapped.at) else nil end
-  local file, folder = false, path == ""
-  if path ~= nil then
-    for _, one in ipairs(paths) do
-      if one == path then
-        file = true
-      elseif one:sub(1, #path + 1) == path .. "/" then
-        folder = true
-      end
-    end
+  if got == nil or word == nil then
+    if tapped.line == "" then return nil end
+    return { word = "", lines = lines, left = spot.before:match("%S*$") or "", right = spot.after:match("^%S*") or "" }
   end
-  if folder then
+  if got.kind == "site" then
+    word = "'" .. got.to .. "'"
+    lines[#lines + 1] = "open " .. word
+  elseif got.kind == "folder" then
     lines[#lines + 1] = "ls " .. word
     lines[#lines + 1] = "cd " .. word
-  elseif file then
-    local kind = (word:match("%.(%w+)$") or ""):lower()
+  else
+    local kind = (got.name:match("%.(%w+)$") or ""):lower()
+    if got.line ~= nil then lines[#lines + 1] = "edit " .. word .. ":" .. tostring(got.line) end
     if kind == "tl" then
       for _, verb in ipairs({ "cosmic", "edit", "cosmic check" }) do
-        lines[#lines + 1] = verb .. " " .. word
+        if verb ~= "edit" or got.line == nil then lines[#lines + 1] = verb .. " " .. word end
       end
     else
       lines[#lines + 1] = "open " .. word
       if not (kind == "png" or kind == "jpg" or kind == "jpeg" or kind == "gif" or kind == "webp") then
-        lines[#lines + 1] = "edit " .. word
+        if got.line == nil then lines[#lines + 1] = "edit " .. word end
         lines[#lines + 1] = "cat " .. word
       end
     end
-  elseif tapped.line == "" then
-    return nil
   end
-  return { word = if file or folder then word else "" end, lines = lines }
+  return { word = word, lines = lines, left = got.left, right = got.right }
 end
 
 return Tap
