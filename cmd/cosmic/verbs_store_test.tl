@@ -155,20 +155,12 @@ local function test_help_gives_the_exit_code_of_a_refused_chunk(tmp: string)
   end
 end
 
---- `cosmic run` refuses a verb's name as its file, asks for help as every verb does, and hands any other
---- word to the file run, whose messages name a Lua file or a missing one; `eval --help` is `help eval`.
-local function test_run_and_eval_are_read_as_their_pages_say(tmp: string)
-  for _, word in ipairs({ "test", "help" }) do
-    local r = verbs_fixture.run(tmp, { "run", word })
-    assert(r.code == 2 and r.stderr:find("run takes a file to run", 1, true) ~= nil, word .. ": " .. r.stderr)
-  end
-  local lua, plain = verbs_fixture.run(tmp, { "run", "x.lua" }), verbs_fixture.run(tmp, { "x.lua" })
-  assert(lua.code == plain.code and lua.stderr == plain.stderr, lua.stderr .. plain.stderr)
-  local asks: {{string}} = { { "run", "--help" }, { "eval", "-h" }, { "-e", "--help" } }
-  for _, words in ipairs(asks) do
-    local page = if words[1] == "run" then "run" else "eval" end
-    local r, shown = verbs_fixture.run(tmp, words), verbs_fixture.run(tmp, { "help", page })
-    assert(r.code == 0 and r.stdout == shown.stdout and r.stdout ~= "", table.concat(words, " ") .. ": " .. r.stderr)
+--- `cosmic -e --help` and `-e -h` are `cosmic help eval`.
+local function test_e_asked_for_help_prints_its_page(tmp: string)
+  local shown = verbs_fixture.run(tmp, { "help", "eval" })
+  for _, option in ipairs({ "--help", "-h" }) do
+    local r = verbs_fixture.run(tmp, { "-e", option })
+    assert(r.code == 0 and r.stdout == shown.stdout and r.stdout ~= "", option .. ": " .. r.stderr)
   end
 end
 
@@ -644,7 +636,7 @@ end
 local function test_a_run_held_to_no_checkout_loads_no_reboot(tmp: string)
   assert(Fs.write(tmp .. "/p.tl", "print(\"ran\")\n"))
   local own = checkouts_own_tool(tmp)
-  for slot, words in ipairs({ { "-e", "print(\"ran\")" }, { "run", "p.tl" } }) do
+  for slot, words in ipairs({ { "-e", "print(\"ran\")" }, { "p.tl" } }) do
     if slot == 1 or not own then
       local env = Test.environment()
       local dir = tmp .. "/prof-" .. tostring(slot)

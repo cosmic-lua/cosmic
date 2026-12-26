@@ -2651,7 +2651,20 @@ local function test_a_deploy_carries_the_programs_of_its_workers(tmp: string)
   local none, why = deploy.carried(database, "two")
   assert(none == nil and why:find("does not carry cmd/two", 1, true) ~= nil, why)
   assert(found["worker/two"] == nil, "a program that no Worker runs")
-  assert(found["cosmic/worker/worker.mjs"] ~= nil and found["cosmic/desktop/host.mjs"] ~= nil, "no scripts")
+  -- What each script imports is a script beside it.
+  local scripts: mut {string:boolean} = {}
+  for each in pairs(found) do
+    local script = each:match("([^/]+%.mjs)$")
+    if script ~= nil then scripts[script] = true end
+  end
+  assert(scripts["worker.mjs"] == true)
+  for each, text in pairs(found) do
+    if each:sub(-4) == ".mjs" then
+      for name in text:gmatch('from "%./([^"]+%.mjs)"') do
+        assert(scripts[name] == true, each .. " imports " .. name)
+      end
+    end
+  end
   -- One put together as it runs is not found, and the program says so when it deploys.
   write_deploy(tmp, '"cmd/" .. "one"')
   assert(next(carried()) == nil)

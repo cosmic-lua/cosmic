@@ -714,7 +714,7 @@ local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project:
   end
   local _, uncopied = copy_rows(binary, out, "payload", { "program", "path", "data", "sha256", "type" },
     "SELECT program, path, data, sha256, type FROM payload WHERE program = 'cosmic' AND " ..
-      "(path GLOB 'worker/*' OR path = 'desktop/host.mjs') ORDER BY path")
+      "(path GLOB 'worker/*' OR path IN ('desktop/host.mjs', 'desktop/worker_http.mjs')) ORDER BY path")
   return uncopied
 end
 
