@@ -35,6 +35,8 @@ local BEGINS <const> = set("what what's whats why how how's where where's when w
     "plot design generate look try let let's help turn put set play teach suggest plan hello hi hey thanks thank ok okay sure no nope yeah yep great cool nice continue undo")
 --- Words that say something alone.
 local ALONE <const> = set("hello hi hey thanks ok okay sure nope yeah yep great cool nice continue")
+--- What the id of a window looks like, which is no word, as it has no vowel.
+local WINDOW <const> = "^[b-df-hj-kmnp-tv-xz][b-df-hj-kmnp-tv-xz2-9][b-df-hj-kmnp-tv-xz2-9][b-df-hj-kmnp-tv-xz2-9]$"
 --- What answers the agent, though the shell may have a command by that name.
 local ANSWERS <const>: {string: boolean} = { yes = true, no = true, ok = true, okay = true, sure = true, yep = true, nope = true, yeah = true, thanks = true, stop = true,
   ["go ahead"] = true, ["go on"] = true, ["do it"] = true, ["yes please"] = true, ["no thanks"] = true }
@@ -115,9 +117,10 @@ function Whose.agents(line: string, place: Whose.Place): boolean
   local known = place.names[first] == true
   if known or PROGRAMS[first] == true then
     if place.own[first] == true then return false end
-    -- The desktop has these two for a window, and a sentence that begins so names none.
+    -- The desktop has these two for a window. A sentence that begins so goes on with a word.
     if known and (first == "tell" or first == "send") then
-      return words[2] ~= nil and not place.file("/dev/windows/" .. words[2])
+      local second = bare:match("^%a+%s+(%S+)")
+      return second ~= nil and second:find("^[%w\x80-\xff]") ~= nil and second:find(WINDOW) == nil
     end
     if first == "time" and place.names[words[2] or ""] == true then return false end
     -- `all` at the end is what many a program is told to do.

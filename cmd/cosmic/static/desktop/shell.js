@@ -178,13 +178,13 @@ export class Shell {
         const [id, ...rest] = words, text = rest.join(' ');
         if (!id || !text.trim()) throw new Error('tell WINDOW WORDS…: desk agents lists the windows with an agent');
         if (this.agent) return void await this.agent.act('tell', {window: id, say: text});
-        return void await tab.tells(id, text, this.terminal.by_hand([name, ...words]));
+        return void await tab.tells(id, text, this.terminal.whole_line([name, ...words]));
       }
       case 'send': {
         if (words.length > 1) throw new Error('send [WINDOW]: tell WINDOW WORDS… sends words');
         // What is sent is the person's word, so no script does it.
-        if (!this.terminal.by_hand([name, ...words])) throw new Error('only you send your notes: type send yourself');
-        const count = tab.sends(words[0]); io.out(`sent ${count} note${count === 1 ? '' : 's'}\n`); return;
+        if (!this.terminal.whole_line([name, ...words])) throw new Error('only you send your notes: type send yourself');
+        const count = await tab.sends(words[0]); io.out(`sent ${count} note${count === 1 ? '' : 's'}\n`); return;
       }
       case 'edit': {
         if (!words[0]) throw new Error('edit FILE[:LINE]');
