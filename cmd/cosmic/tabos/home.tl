@@ -58,6 +58,8 @@ local record File
   size: integer
   --- When it was written, in milliseconds since 1970.
   at: integer
+  --- Its inode number, which tells it from another file that took its name.
+  ino: integer
   --- Its mode bits, such as 0755; nil for those of a file that no program chose any for.
   mode?: integer
   --- Whether an agent wrote it.
@@ -70,6 +72,10 @@ local record Put
   --- Its bytes, asked for once its turn comes, as many files may come at once.
   body: function(): (string) | (nil, Failure)
   mode?: integer
+  --- When it changed, in milliseconds since 1970: now where nil.
+  at?: integer
+  --- Its inode number, where a program made it.
+  ino?: integer
 end
 
 --- A file that stays as it was, and why.
@@ -108,7 +114,7 @@ local function is_kept(path: string): boolean
 end
 
 --- All files but their bytes. The index `listed` holds the whole answer.
-local LIST <const> = "SELECT path, type, length(body), at, mode, agent FROM file ORDER BY path"
+local LIST <const> = "SELECT path, type, length(body), at, mode, agent, coalesce(ino, rowid) FROM file ORDER BY path"
 
 --- The files.
 local class Files
@@ -120,27 +126,27 @@ local class Files
     local out: mut {File} = {}
     for _, row in ipairs(rows) do
       out[#out + 1] = { path = row:text(1), type = row:text(2), size = row:integer(3), at = row:integer(4),
-        mode = if row:null(5) then nil else row:integer(5) end, agent = row:integer(6) == 1 }
+        mode = if row:null(5) then nil else row:integer(5) end, agent = row:integer(6) == 1, ino = row:integer(7) }
     end
     return out
   end
 
-  --- A file's bytes, its type, and its mode where one was chosen.
-  function read(self, path: string): (string, string, integer?) | (nil, Failure)
-    local rows, why = self.db:rows("SELECT body, type, mode FROM file WHERE path = ?1", { path })
+  --- A file's bytes, its type, its mode where one was chosen, when it was written, and its inode number.
+  function read(self, path: string): (string, string, integer?, integer, integer) | (nil, Failure)
+    local rows, why = self.db:rows("SELECT body, type, mode, at, coalesce(ino, rowid) FROM file WHERE path = ?1", { path })
     if rows == nil then return nil, why end
     local row = rows[1]
     if row == nil then return nil, Failure.new("no file " .. path) end
-    return row:blob(1), row:text(2), if row:null(3) then nil else row:integer(3) end
+    return row:blob(1), row:text(2), if row:null(3) then nil else row:integer(3) end, row:integer(4), row:integer(5)
   end
 
   --- Writes a file `at` that time, now where nil, for an `agent` or somebody else. It keeps the mode that it has where `mode`
-  --- is nil.
-  function write(self, path: string, body: string, mode?: integer, agent?: boolean, at?: integer): (true) | (nil, Failure)
+  --- is nil, and the inode number where `ino` is.
+  function write(self, path: string, body: string, mode?: integer, agent?: boolean, at?: integer, ino?: integer): (true) | (nil, Failure)
     if not is_name(path) then return nil, Failure.new(NAME) end
-    return self.db:run("INSERT INTO file (path, type, body, at, mode, agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (path) DO UPDATE SET type = excluded.type, body = excluded.body, at = excluded.at, mode = coalesce(excluded.mode, mode), agent = excluded.agent",
+    return self.db:run("INSERT INTO file (path, type, body, at, mode, agent, ino) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (path) DO UPDATE SET type = excluded.type, body = excluded.body, at = excluded.at, mode = coalesce(excluded.mode, mode), agent = excluded.agent, ino = coalesce(excluded.ino, ino)",
       { path, TYPES[path:match("%.(%w+)$") or ""] or "application/octet-stream", Sqlite.blob(body), at or (Clock.now_ns() // 1000000),
-        mode or Sqlite.NULL, if agent == true then 1 else 0 end })
+        mode or Sqlite.NULL, if agent == true then 1 else 0 end, ino or Sqlite.NULL })
   end
 
   --- Gives the file `from` the name `to`, in place of what has that name: whether there is such a file.
@@ -223,13 +229,13 @@ local class Files
             local kept, why2 = self:keep(one.path, saved, changed)
             if kept == nil then return nil, why2 end
           end
-          local wrote, why3 = self:write(one.path, body, one.mode, agent, saved.at)
+          local wrote, why3 = self:write(one.path, body, one.mode, agent, one.at or saved.at, one.ino)
           if wrote == nil then return nil, why3 end
           changed(one.path)
         end
       end
-      if #saved.lost > 0 then return true end
-      for _, path in ipairs(gone) do
+      local none: {string} = {}
+      for _, path in ipairs(if #saved.lost > 0 then none else gone end) do
         if agent and is_old(path) then
           if path:sub(-1) ~= "/" then lose(path, OURS) end
           continue
@@ -241,6 +247,11 @@ local class Files
         local removed, why3 = self.db:run("DELETE FROM file WHERE path = ?1", { path })
         if removed == nil then return nil, why3 end
         if self.db:changes() > 0 then changed(path) end
+      end
+      -- What stays though it moved is another file than the one at its new name, which has its number.
+      for _, path in ipairs(if #saved.lost > 0 then gone else none end) do
+        local anew, why4 = self.db:run("UPDATE file SET ino = NULL WHERE path = ?1", { path })
+        if anew == nil then return nil, why4 end
       end
       return true
     end)
@@ -314,18 +325,20 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   if ok == nil then return nil, why2 end
   local files, why3 = Sqlite.open(dir .. "/home.db", { writable = true })
   if files == nil then return nil, why3 end
-  local ok2, why4 = files:exec("CREATE TABLE IF NOT EXISTS file (path TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, at INTEGER NOT NULL, mode INTEGER, agent INTEGER NOT NULL DEFAULT 0)")
+  local ok2, why4 = files:exec("CREATE TABLE IF NOT EXISTS file (path TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, at INTEGER NOT NULL, mode INTEGER, agent INTEGER NOT NULL DEFAULT 0, ino INTEGER)")
   if ok2 == nil then return nil, why4 end
-  -- A store of a desktop from before this column has the person's files in it.
-  local has, why6 = files:rows("SELECT 1 FROM pragma_table_info('file') WHERE name = 'agent'")
-  if has == nil then return nil, why6 end
-  if #has == 0 then
-    ok2, why4 = files:exec("ALTER TABLE file ADD COLUMN agent INTEGER NOT NULL DEFAULT 0")
-    if ok2 == nil then return nil, why4 end
+  -- A store of a desktop from before these columns has the person's files in it.
+  for name, sort in pairs({ agent = "INTEGER NOT NULL DEFAULT 0", ino = "INTEGER" }) do
+    local has, why6 = files:rows("SELECT 1 FROM pragma_table_info('file') WHERE name = ?1", { name })
+    if has == nil then return nil, why6 end
+    if #has == 0 then
+      ok2, why4 = files:exec("DROP INDEX IF EXISTS listed; ALTER TABLE file ADD COLUMN " .. name .. " " .. sort)
+      if ok2 == nil then return nil, why4 end
+    end
   end
   -- What a list needs, by itself: a row has some of it after the file's bytes, all of which are read on the way there.
   -- A store that has no room for it opens without, and the next start tries again.
-  local _, _ = files:exec("CREATE INDEX IF NOT EXISTS listed ON file (path, type, length(body), at, mode, agent)")
+  local _, _ = files:exec("CREATE INDEX IF NOT EXISTS listed ON file (path, type, length(body), at, mode, agent, ino)")
   local held: Keys = { db = keys }
   local kept: Files = { db = files }
   local settled, why5 = Home.settle(held, kept)

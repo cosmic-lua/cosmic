@@ -19,6 +19,8 @@ const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-e
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
 const DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
+/** What a build left is kept up to this many bytes. */
+const BUILT_MOST = 1 << 30;
 const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
@@ -73,15 +75,15 @@ export class Kernel {
   /** Ends every connection: the tab's node is gone. */
   cut() { for (const take of this.conns.values()) take(null, 'the tab left the tailnet'); this.conns.clear(); this.early = []; this.dialing = 0; }
 
-  /** The tab's files, each with its path, a Blob and its mode. Each Blob is taken once for each time that it was written. */
+  /** The tab's files, each with its path, a Blob, its mode, when it changed and its number. Each Blob is taken once for each time that it was written. */
   home() {
     return this.next(async () => {
       const {files} = await this.cosmic('files');
-      this.files = new Map(await Promise.all(files.map(async ({path, at, size, mode}) => {
+      this.files = new Map(await Promise.all(files.map(async ({path, at, size, mode, ino}) => {
         const was = this.files.get(path);
-        return [path, {at, mode, blob: was?.at === at && was.blob.size === size ? was.blob : (await this.cosmic('read', {path})).blob}];
+        return [path, {at, mode, ino, blob: was?.at === at && was.blob.size === size ? was.blob : (await this.cosmic('read', {path})).blob}];
       })));
-      return [...this.files].map(([path, {blob, mode}]) => [path, blob, mode]);
+      return [...this.files].map(([path, {blob, mode, at, ino}]) => [path, blob, mode, at, ino]);
     });
   }
   /** Does `work` once all that was written before is kept, and before what comes after. */
@@ -92,7 +94,7 @@ export class Kernel {
   /** Writes `path`, for `from` or for the person. */
   write(path, bytes, from) { return this.change([[path, new Blob([bytes])]], [], from); }
   remove(path, from) { return this.change([], [path], from); }
-  /** Writes the files `put`, each a path, a Blob and maybe a mode, and removes those of `gone`, or fails with why one is refused. */
+  /** Writes the files `put`, each a path, a Blob and maybe a mode, when it changed and its number, and removes those of `gone`, or fails with why one is refused. */
   async change(put, gone, from) {
     const saved = await this.next(() => this.keep(put, gone, from));
     if (saved.lost.length) throw new Error(saved.lost[0].why);
@@ -100,7 +102,7 @@ export class Kernel {
   }
   /** The tab's own program keeps the files, and the versions from before an agent's change (cmd/cosmic/tabos/home.tl). */
   async keep(put, gone, from) {
-    const give = {}, files = put.map(([path, blob, mode], i) => { const file = `/tmp/save.${i}`; give[file] = blob; return {path, file, mode}; });
+    const give = {}, files = put.map(([path, blob, mode, at, ino], i) => { const file = `/tmp/save.${i}`; give[file] = blob; return {path, file, mode, at, ino}; });
     const saved = await this.cosmic('save', {put: files, gone, agent: !!from?.inside, give});
     await this.told(saved.changed, from, new Map([...put, ...gone.map(path => [path])].map(one => [one[0], one])), saved.at);
     return saved;
@@ -109,18 +111,18 @@ export class Kernel {
   async told(paths, from, known = new Map(), at) {
     const heard = [...this.live].some(program => program !== from || paths.some(path => !known.has(path)));
     const changes = await Promise.all(paths.map(async path => {
-      const [, blob = null, mode] = known.get(path) ?? [];
-      if (known.has(path) || !heard) return [path, blob, mode];
+      const [, blob = null, ...more] = known.get(path) ?? [];
+      if (known.has(path) || !heard) return [path, blob, ...more];
       // It is kept, whether or not it can be read now: a program then has what it had.
-      try { const file = await this.held(path); return [path, file?.blob ?? null, file?.mode ?? null]; } catch (error) { console.error(error); return [path]; }
+      try { const file = await this.held(path); return [path, file?.blob ?? null, file?.mode ?? null, file?.at, file?.ino]; } catch (error) { console.error(error); return [path]; }
     }));
-    for (const [path, blob] of changes) if (known.has(path) && blob) this.files.set(path, {at, blob}); else this.files.delete(path);
+    for (const [path, blob, , when = at] of changes) if (known.has(path) && blob) this.files.set(path, {at: when, blob}); else this.files.delete(path);
     for (const program of this.live) { const news = changes.filter(([path, blob]) => blob !== undefined && (program !== from || !known.has(path))); if (news.length) program.tell(news); }
     for (const [path] of changes) this.changed?.(path, from);
   }
   /** The bytes of `path`, or null where there is no such file. */
   async bytes(path) { const file = await this.held(path); return file && new Uint8Array(await file.blob.arrayBuffer()); }
-  /** The Blob of `path`, its mode and its type, or null. */
+  /** The Blob of `path`, its mode, its type, when it changed and its number, or null. */
   async held(path) {
     try { return await this.cosmic('read', {path}); } catch (error) {
       if ((await this.cosmic('files')).files.some(file => file.path === path)) throw error;
@@ -145,7 +147,7 @@ export class Kernel {
   }
 
   /** What was compiled of cosmic's own tree, or null where the page has none: without it `cosmic test` there takes minutes.
-   *  Each program gets it as it was published. What one adds goes to no other, as it is code that the next would run. */
+   *  It goes to a program where no build before it left its own. */
   builds() {
     const whole = async () => {
       const parts = [], signal = AbortSignal.timeout(BUILDS_MOST_MS);
@@ -157,7 +159,7 @@ export class Kernel {
       } while (parts.at(-1).size === BUILDS_PART);
       return new Blob(parts);
     };
-    return this.compiled ??= whole().catch(() => { this.compiled = null; return null; });
+    return this.compiled ??= whole().then(blob => blob && [...['', 'cosmic/', 'cosmic/build/'].map(at => [`${HOME}.cache/${at}`, null, 0o700]), [BUILDS, blob, 0o600]]).catch(() => { this.compiled = null; return null; });
   }
 
   /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints.
@@ -191,6 +193,9 @@ export class Kernel {
         finish(status);
       },
     };
+    // What a build left goes to the next one: the person's to the person's, and each agent's to its own, as it is code that the next runs.
+    // Of two at once, the one that ends last has its say, and what the other made is made again.
+    const keeper = agent ?? (program.guarded ? null : this);
     // What it starts by itself, as an agent does its worker: held as it is.
     exec ??= ({args: [, ...list], env: {TERM_PROGRAM, COSMIC_WINDOW, ...env}, terminal: [types, shows], policies}, run) => {
       const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, policies, out: (bytes, fd) => run.said(fd, bytes)});
@@ -206,6 +211,7 @@ export class Kernel {
       if (data.out) { took.first ??= performance.now() - began; printed += data.out.length; return void out(data.out, data.fd); }
       if (data.painted) return void paints?.(data.painted);
       if (data.put) return void this.save(data.put, data.gone, say, program);
+      if (data.built && keeper) keeper.built = data.built.reduce((sum, [, blob]) => sum + (blob?.size ?? 0), 0) > BUILT_MOST ? null : data.built;
       // A program whose file was refused did not do what it says it did.
       if ('exit' in data) return void this.saving.then(() => { program.took = data.read; took.memory = data.memory; program.kill(data.exit || (program.lost.size ? 5 : 0)); });
       if (data.start) {
@@ -246,13 +252,11 @@ export class Kernel {
         given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about(files.map(([path]) => path), words.some(word => /^(resume|--(continue|session|fork)(=.*)?)$/.test(word)))}}}));
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
       }
-      if (env.COSMIC_BUILD_CACHE === BUILDS) {
-        const builds = await this.builds();
-        if (builds) given[BUILDS] = new Uint8Array(await builds.arrayBuffer());
-      }
+      const built = [...keeper?.built ?? []];
+      if (env.COSMIC_BUILD_CACHE === BUILDS && !built.some(([path]) => path === BUILDS)) built.push(...await this.builds() ?? []);
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name];
-      await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, policies, windows: this.windows});
+      await this.command.start(worker, {args: ['cosmic', ...words], env, files, built, given, terminal, policies, windows: this.windows});
       if (over) return this.command.stop(worker);
       live = true; took.started = performance.now() - began;
       for (const changes of missed) worker.postMessage({changes});

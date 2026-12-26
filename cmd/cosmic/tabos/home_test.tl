@@ -89,6 +89,32 @@ local function test_a_store_from_before_opens(tmp: string)
   assert(whose(files) == "a=m")
 end
 
+local function test_a_store_with_no_inode_numbers_opens(tmp: string)
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/home.db", { writable = true }))
+    assert(db:exec("CREATE TABLE file (path TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, at INTEGER NOT NULL, mode INTEGER, agent INTEGER NOT NULL DEFAULT 0); " ..
+        "CREATE INDEX listed ON file (path, type, length(body), at, mode, agent); INSERT INTO file VALUES ('a', 'text/plain', x'6d', 1, NULL, 1)"))
+  end
+  local _, files = assert(Home.open(tmp))
+  local one = assert(files:list())[1]!
+  assert(one.path == "a" and one.agent and one.ino == 1)
+  assert(assert(files.db:rows("EXPLAIN QUERY PLAN " .. Home.LIST))[1]!:text(4):find("COVERING INDEX listed", 1, true) ~= nil)
+end
+
+local function test_a_file_keeps_its_time_and_its_number(tmp: string)
+  local _, files = assert(Home.open(tmp))
+  local function put(path: string, ino?: integer): Home.Put
+    return { path = path, body = function(): (string) | (nil, Failure) return path end, at = 5, ino = ino }
+  end
+  assert(files:save({ put("a", 1 << 50) }, {}, false))
+  local one = assert(files:list())[1]!
+  assert(one.at == 5 and one.ino == (1 << 50))
+  -- `a` goes to `b`, and stays, as the other name is refused: they are two files.
+  assert(#assert(files:save({ put("b", 1 << 50), put("a\nb") }, { "a" }, false)).lost == 1)
+  local both = assert(files:list())
+  assert(#both == 2 and both[1]!.ino ~= both[2]!.ino)
+end
+
 local function test_the_list_reads_no_files_bytes(tmp: string)
   local _, files = assert(Home.open(tmp))
   assert(assert(files.db:rows("EXPLAIN QUERY PLAN " .. Home.LIST))[1]!:text(4):find("COVERING INDEX listed", 1, true) ~= nil)
