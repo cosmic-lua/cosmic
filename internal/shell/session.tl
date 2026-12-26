@@ -79,6 +79,7 @@ local function standard(fd: integer): Flow.Open
   local function fill(): (string | false) | (nil, Failure)
     while true do
       if held ~= "" then return part(held) end
+      Flow.rest()
       local ready, late = Poll.readable(fd)
       if ready == nil then return nil, late end
       local text, _, errno = sys.read(fd, 65536)
@@ -138,7 +139,7 @@ function Session.new(request: Session.Request): Shell
     builtins[name] = builtin
   end
   local mask = Machine.umask()
-  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0, beside = 0,
+  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
     began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false }, {
       builtins = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,
@@ -227,11 +228,6 @@ local function converse(shell: Shell, input: Flow.Input): integer
     told.output:write(mark .. "\n")
     told.output:flush()
   end
-  local function tell_kept()
-    if not shell.kept then return end
-    shell.kept = false
-    tell("K")
-  end
   while true do
     local line: string | false = false
     local list: Syntax.List? = nil
@@ -293,7 +289,6 @@ local function converse(shell: Shell, input: Flow.Input): integer
         shell:writes(1):flush()
         shell:writes(2):flush()
         local text = prompt(shell, entry ~= "")
-        tell_kept()
         tell("A " .. tostring(shell.status) .. (if entry ~= "" then " more" .. quote else "" end))
         -- A page is told where a prompt begins and ends, in the marks that terminals know (OSC 133).
         if Machine.in_page() then
@@ -333,8 +328,6 @@ local function converse(shell: Shell, input: Flow.Input): integer
         wrong = read.why
         return
       end
-      tell_kept()
-      if shell.session.beside > 0 then tell("J") end
       tell("L " .. (whole:gsub("\n", "\r")))
       ran, list = whole, read.list
     end)

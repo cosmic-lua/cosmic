@@ -30,7 +30,9 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local Proxy = require("cosmic.tailnet.proxy")
+local HostName = require("internal.cosmic.host_name")
+local NetProxy = require("cosmic.net.proxy")
+local Router = require("cosmic.net.router")
 local Rand = require("cosmic.rand")
 local RelayConfig = require("internal.cosmic.relay_config")
 local Signal = require("cosmic.signal")
@@ -71,7 +73,7 @@ local record shared
     --- Connects through the node, found again where its process ended.
     reach: function(Held, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     --- Whether the process it goes through has an exit node carry public
-    --- hosts now ([`Proxy.carries_out`]); nil where that does not answer.
+    --- hosts now ([`NetProxy.carries_out`]); nil where that does not answer.
     carries: function(Held): boolean?
     --- Lets the node go, ending one started here.
     close: function(Held)
@@ -83,12 +85,12 @@ local record shared
     mut why: string
   end
   --- What `run` needs of a node: [`Tailnet.Node`], or a test's.
-  interface Joining is Proxy.Node
+  interface Joining is Router.Node
     up: function(Joining, timeout_ns?: integer): (true) | (nil, Failure)
     close: function(Joining)
   end
-  --- Makes a node, not joined yet, and what tells its tailnet's suffix.
-  type Make = function(of: shared.Node, err: function(line: string)): Joining, (function(): string)
+  --- Makes a node, not joined yet.
+  type Make = function(of: shared.Node, err: function(line: string)): Joining
   --- The longest a tunnel of the node's own user may go with no byte: an
   --- ssh session is left open for days.
   idle_ns: integer
@@ -306,11 +308,11 @@ end
 local INSIDE <const> = "COSMIC_TAILSCALE_RUN"
 
 --- The dial through the proxy of the `run` this process is in; nil for none.
-local function inner(): Proxy.Dial?
+local function inner(): NetProxy.Dial?
   local port, password = (Env.get(INSIDE) or ""):match("^(%d+):(%x+)$")
   local number = math.tointeger(tonumber(port))
   if number == nil then return nil end
-  return Proxy.through(Net.tcp("127.0.0.1", number), password)
+  return NetProxy.through(Net.tcp("127.0.0.1", number), password)
 end
 
 --- Whether this process is in a `run`, whose proxy `connect` can use.
@@ -358,7 +360,7 @@ end
 --- Serves a proxy over `dial` for the one program `argv`, and runs it to
 --- its end with the proxy's variables: its status, as [`run`] gives it.
 --- `on_start` is given the program once it runs. Runs in a task.
-function shared.launch(dial: Proxy.Dial, argv: {string}, err: function(line: string),
+function shared.launch(dial: NetProxy.Dial, argv: {string}, err: function(line: string),
                        on_start?: function(child: Child.Handle)): integer
   local status: integer = bare.undone
   local own, why = Net.listen(Net.tcp("127.0.0.1", 0))
@@ -373,8 +375,8 @@ function shared.launch(dial: Proxy.Dial, argv: {string}, err: function(line: str
   end
   local token = Codec.hex(bytes)
   local stop = accepting(own, function(conn: Net.Conn)
-    Proxy.serve(conn, {
-      dial = Proxy.or_direct(dial), password = token, timeouts = { idle_ns = shared.idle_ns },
+    NetProxy.serve(conn, {
+      dial = NetProxy.or_direct(dial), password = token, timeouts = { idle_ns = shared.idle_ns },
       log = shared.sayer(err),
     })
   end)
@@ -426,7 +428,7 @@ local class Hold is shared.Held
   make: shared.Make
   --- The way to the node; nil before the first [`take`], and while a
   --- later one is made.
-  mut dial?: Proxy.Dial
+  mut dial?: NetProxy.Dial
   mut node?: shared.Joining
   mut stop_sharing?: function()
   --- The [`take`] under way, which each caller waits for.
@@ -449,8 +451,8 @@ local class Hold is shared.Held
       end
       local up, gone = shared.up(state, self.err)
       if up then
-        local dial = Proxy.through(shared.socket(state))
-        local carries, silent = Proxy.carries_out(dial, Clock.seconds(3))
+        local dial = NetProxy.through(shared.socket(state))
+        local carries, silent = NetProxy.carries_out(dial, Clock.seconds(3))
         if carries ~= nil then
           if carries then self.carried = true end
           self.dial, self.borrowed = dial, true
@@ -463,7 +465,7 @@ local class Hold is shared.Held
         return false
       end
     end
-    local node, suffix = self.make(self.of, self.err)
+    local node = self.make(self.of, self.err)
     self.node = node
     local joined, why = node:up()
     if joined == nil then
@@ -474,12 +476,12 @@ local class Hold is shared.Held
       return false
     end
     if self.of.kept == true then shared.remember(self.of.hostname) end
-    local dial = Proxy.tailnet(node, { suffix = suffix })
+    local dial = Router.new({ Router.tailnet{ node = node } }):dialer()
     self.dial, self.borrowed = dial, false
     if listener ~= nil then
       -- Once the node is up: until then a command that shares it waits.
       self.stop_sharing = accepting(listener, function(conn: Net.Conn)
-        Proxy.serve(conn, { dial = dial, timeouts = { idle_ns = shared.idle_ns } })
+        NetProxy.serve(conn, { dial = dial, timeouts = { idle_ns = shared.idle_ns } })
       end)
     end
     return true
@@ -507,7 +509,7 @@ local class Hold is shared.Held
     if dial ~= nil then
       local conn, why = dial(host, port, timeout_ns)
       if conn ~= nil then return conn end
-      if not borrowed or Proxy.is_outside(why) then return nil, why end
+      if not borrowed or NetProxy.is_outside(why) then return nil, why end
       -- Another call may have found the node again meanwhile.
       if self.dial == dial and shared.running(self.of.state!) then return nil, why end
     end
@@ -520,7 +522,7 @@ local class Hold is shared.Held
   function carries(self): boolean?
     local dial = self.dial
     if dial == nil or not self.borrowed then return false end
-    local carries, _ = Proxy.carries_out(dial, Clock.seconds(3))
+    local carries, _ = NetProxy.carries_out(dial, Clock.seconds(3))
     return carries
   end
 
@@ -537,30 +539,25 @@ local class Hold is shared.Held
   end
 end
 
-local function standard_make(of: shared.Node, err: function(line: string)): shared.Joining, (function(): string)
-  local node = shared.node(of, err)
-  return node, function(): string return Proxy.suffix(node) end
-end
-
 --- A hold of the node `of`, which nothing has looked for yet. `make`
 --- stands in for a test's node. Each of its calls runs in a task.
 function shared.hold(of: shared.Node, err: function(line: string),
                      make?: shared.Make): shared.Held
-  local hold: Hold = { of = of, err = err, make = make or standard_make, dial = nil, borrowed = false, carried = false, node = nil,
+  local hold: Hold = { of = of, err = err, make = make or shared.node, dial = nil, borrowed = false, carried = false, node = nil,
     stop_sharing = nil, taking = nil, why = "" }
   return hold
 end
 
 --- Dials through `hold` for a program whose other connections go out by
---- the machine's own network ([`Proxy.or_direct`]). Once a node has had an
+--- the machine's own network ([`NetProxy.or_direct`]). Once a node has had an
 --- exit node carry its public hosts, one that has none leaves them
 --- unreached: the process that ran the first has ended, or was started
 --- again without.
-function shared.way(hold: shared.Held): Proxy.Dial
+function shared.way(hold: shared.Held): NetProxy.Dial
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local conn, why = hold:reach(host, port, timeout_ns)
-    if not Proxy.is_local(host) then
-      if conn ~= nil or not Proxy.is_outside(why) then
+    if not HostName.is_local(host) then
+      if conn ~= nil or not NetProxy.is_outside(why) then
         -- Another process may hold the node since it was found.
         if not hold.carried and hold:carries() ~= false then hold.carried = true end
       elseif hold.carried and hold:carries() ~= true then
@@ -659,7 +656,7 @@ function shared.forward(of: shared.Node, routes: {shared.Route}, err: function(l
       for i, listener in ipairs(listeners) do
         local route = routes[i]!
         local stop = accepting(listener, function(conn: Net.Conn)
-          Proxy.forward(conn, route.host, route.port, { dial = dial, log = say, timeouts = { idle_ns = shared.idle_ns } })
+          NetProxy.forward(conn, route.host, route.port, { dial = dial, log = say, timeouts = { idle_ns = shared.idle_ns } })
         end)
         stops[#stops + 1] = stop
         local at = assert(listener.address.port)
@@ -699,11 +696,11 @@ function shared.connect(state: string?, host: string, port: integer, err: functi
   local here = io or pipe.standard_io(0, 1)
   local status: integer = bare.undone
   local ok, raised = pcall(Poll.within, function()
-    local dial: Proxy.Dial? = nil
+    local dial: NetProxy.Dial? = nil
     if state == nil then
       dial = inner()
     elseif shared.up(state, err) then
-      dial = Proxy.through(shared.socket(state))
+      dial = NetProxy.through(shared.socket(state))
     end
     if dial == nil then
       err("cosmic: tailscale: no `cosmic tailscale` runs this node now: start `cosmic tailscale proxy` or `browse` first")

@@ -664,7 +664,7 @@ return assert(again[1])["n"]
   assert(big.text:find("narrow the query", 1, true) ~= nil and big.text:find("after 5", 1, true) ~= nil, big.text)
   local other = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
       "local _, why = Host.call(\"shell\", { command = \"id\" })\nreturn tostring(why)\n" }, context)
-  assert(other.text:find("serves no call", 1, true) ~= nil and other.text:find("it serves history", 1, true) ~= nil, other.text)
+  assert(other.text:find("serves no call", 1, true) ~= nil and other.text:find("history, mcp.call", 1, true) ~= nil, other.text)
   -- Host.store and Host.load are gone, and so are the calls they made.
   local gone = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
       "local _, why = Host.call(\"store.get\", { key = \"k\" })\nreturn tostring(why)\n" }, context)
@@ -1128,38 +1128,6 @@ local function test_a_snippet_edits_a_file_and_a_miss_says_which_edit()
   local last = assert(listed[#listed])
   assert(last.more ~= nil and last.more > 0 and #listed < 80, many.text)
   worker_close(w)
-end
-
---- A write refused beneath what a request names the worker's sandbox holding read-only says which name holds it and the --grant that reopens it; refused elsewhere, as beneath a source a
---- grant reopened, it says nothing of a grant.
-local function test_a_refused_write_is_told_as_held_only_where_the_worker_holds_it()
-  -- Root writes past a mode, so the refusal below needs another user: CI's runners are one.
-  if sys.geteuid() == 0 then
-    Test.skip("root writes past a directory's mode")
-    return
-  end
-  local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
-  assert(Fs.mkdirs(dir .. "/bin"))
-  assert(Fs.mkdirs(dir .. "/cosmic"))
-  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
-  assert(Fs.chmod(dir .. "/cosmic", 0x16d))
-  local code = "Host.write(\"cosmic/x.tl\", \"x\")\n"
-  -- The mode comes back however the cases end, so the scratch directory can go.
-  local ok, trouble = pcall(function()
-    for _, case in ipairs({ { held = dir .. "/cosmic", told = true }, { held = dir .. "/build", told = false } }) do
-      local w = set_of_worker()
-      -- Its first request starts it, under no policy, which names nothing held; the mode alone refuses the write.
-      assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["ok"] == true)
-      w.read_only = { case.held }
-      local answer = assert(worker_run(w, code, { cwd = dir, seconds = 60 }))
-      local why = tostring(answer["error"])
-      assert(answer["ok"] == false and why:find("host: write: ", 1, true) ~= nil, shown(answer))
-      assert((why:find("--grant cosmic:rwc", 1, true) ~= nil) == case.told, why)
-      worker_close(w)
-    end
-  end)
-  assert(Fs.chmod(dir .. "/cosmic", 0x1ed))
-  assert(ok, trouble)
 end
 
 --- What `answer` returned, as JSON text: "null" for nothing.

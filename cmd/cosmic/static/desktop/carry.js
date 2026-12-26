@@ -14,8 +14,8 @@ async function bytes(name) {
 export async function pack(cosmic, program, alone) {
   const [head] = await Promise.all([bytes('launcher.bin'), program.ready()]);
   return alone(async () => {
-    const {key} = await cosmic('download', {work: WORK, give: {[WORK + '/launcher']: head, [WORK + '/cosmic.db']: {index: program.index, parts: program.parts}}});
-    return {key, file: await cosmic('take', {path: `${WORK}/cosmic`})};
+    const {key, blob} = await cosmic('download', {work: WORK, give: {[WORK + '/launcher']: head, [WORK + '/cosmic.db']: {index: program.index, parts: program.parts}}});
+    return {key, file: blob};
   });
 }
 
@@ -32,6 +32,21 @@ export function hand({key, file}) {
   box.append(el('h1', 'Your desktop, in one file'), el('p', 'This key opens it. Keep it in your password manager: it is shown only now, and without it nobody can open the file.'), el('code', key), tools, said);
   document.body.append(box); box.showModal();
   return new Promise(over => box.addEventListener('close', () => { box.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000); over(saved); }));
+}
+
+/** Asks which desktop goes on, this one or the one that another device saved `at` that time, and does `act` with whether it is the other: resolves once
+ *  that is done, or once the person puts it off. */
+export function choose({at, changed}, act) {
+  const box = el('dialog', undefined, {id: 'carry'}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
+  const both = [['Go on with that one', true, 'main'], ['Keep this one', false, '']].map(([text, theirs, className]) => el('button', text, {className, onclick: async () => {
+    for (const one of both) one.disabled = true;
+    said.textContent = 'One moment.';
+    try { await act(theirs); box.close(); } catch (error) { said.textContent = error.message; for (const one of both) one.disabled = false; }
+  }}));
+  tools.append(...both);
+  box.append(el('h1', 'Another device saved this desktop'), el('p', `That was at ${new Date(at).toLocaleString()}. ${changed ? 'This one changed too, or the store does not know. The files that changed on the one you leave are kept in a folder.' : 'Nothing changed here since.'}`), tools, said);
+  document.body.append(box); box.showModal();
+  return new Promise(over => box.addEventListener('close', () => { box.remove(); over(); }));
 }
 
 /** Asks for the key of the carried desktop at the page's gate, and opens it, or the person begins with an empty one. `name` names that desktop, and `seal`

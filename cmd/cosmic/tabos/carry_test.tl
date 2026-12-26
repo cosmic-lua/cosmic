@@ -17,13 +17,13 @@ end
 local function test_all_comes_along_but_what_names_the_machine(tmp: string)
   local from, to, work = folder(tmp, "from"), folder(tmp, "to"), folder(tmp, "work")
   local keys, files = assert(Home.open(from))
-  local comes = { ["secret.openrouter"] = "a key", ["secret.touched"] = '{"a.tl":"agent"}', ["wireguard.config"] = "a tunnel", ["tab.control"] = "https://control.example",
+  local comes = { ["secret.openrouter"] = "a key", ["secret.notes"] = '{"a":"b"}', ["wireguard.config"] = "a tunnel", ["tab.control"] = "https://control.example",
     ["tab.name"] = "a-tab-of-mine" }
-  local stays = { ["_machinekey"] = "privkey:1", ["cookies"] = "[]", ["secret.reads"] = "{}", ["wireguard.on"] = "yes", ["tab.exit"] = "gopeer", ["tab.serve"] = "on", ["profile-1"] = "node" }
+  local stays = { ["_machinekey"] = "privkey:1", ["cookies"] = "[]", ["secret.hosts"] = "[]", ["wireguard.on"] = "yes", ["tab.exit"] = "gopeer", ["tab.serve"] = "on", ["profile-1"] = "node" }
   assert(keys:write_all(comes))
   assert(keys:write_all(stays))
-  assert(files:write("run.sh", "\0\xff", "text/plain", 493))
-  assert(files:write("d/", "", "text/plain"))
+  assert(files:write("run.sh", "\0\xff", 493, true))
+  assert(files:write("d/", ""))
   local key = assert(Carry.key())
   local sealed = assert(Carry.sealed(from, work, key))
   for _, value in pairs(comes) do
@@ -41,6 +41,7 @@ local function test_all_comes_along_but_what_names_the_machine(tmp: string)
   assert(there:read("tab.down") == "yes" and there:read("secret.carried") == "one" and there:read(Home.OPENING) == false)
   local body, _, mode = held:read("run.sh")
   assert(body == "\0\xff" and mode == 493 and #assert(held:list()) == 2)
+  assert(assert(held:list())[2]!.agent and not assert(held:list())[1]!.agent)
   assert(#assert(Fs.list(work)) == 0, "nothing that is open is left behind")
 end
 
@@ -64,8 +65,8 @@ end
 local function test_one_that_does_not_come_whole_leaves_nothing(tmp: string)
   local from, to, work = folder(tmp, "from"), folder(tmp, "to"), folder(tmp, "work")
   local keys, files = assert(Home.open(from))
-  assert(keys:write("secret.touched", '{"a.tl":"agent"}'))
-  assert(files:write("a.tl", "print(1)", "text/plain"))
+  assert(keys:write("secret.notes", '{"a":"b"}'))
+  assert(files:write("a.tl", "print(1)"))
   local key = assert(Carry.key())
   local sealed = assert(Carry.sealed(from, work, key))
   local there, held = assert(Home.open(to))
@@ -73,21 +74,21 @@ local function test_one_that_does_not_come_whole_leaves_nothing(tmp: string)
   local ok, why = Carry.open(sealed, key, "one", to, work)
   assert(ok == nil and tostring(why):find("no room", 1, true) ~= nil, tostring(why))
   assert(#assert(there.db:rows("SELECT name FROM keep")) == 0 and #assert(held:list()) == 0)
-  -- The keys come first: where they do not, no file is there without its mark.
+  -- The keys come first: where they do not, no file is there.
   assert(there.db:exec("CREATE TRIGGER full BEFORE INSERT ON keep BEGIN SELECT RAISE(ABORT, 'no room'); END"))
   assert(held.db:exec("DROP TRIGGER full"))
   assert(Carry.open(sealed, key, "one", to, work) == nil and #assert(held:list()) == 0)
   assert(there.db:exec("DROP TRIGGER full"))
   -- A tab that ended between the two parts had the keys alone: the next start takes them away, and then all comes.
-  assert(there:write_all({ [Home.OPENING] = "yes", ["secret.touched"] = "{}" }))
+  assert(there:write_all({ [Home.OPENING] = "yes", ["secret.notes"] = "{}" }))
   assert(Home.open(to))
   assert(#assert(there.db:rows("SELECT name FROM keep")) == 0)
   assert(Carry.open(sealed, key, "one", to, work))
-  assert(there:read("secret.touched") == '{"a.tl":"agent"}' and #assert(held:list()) == 1)
+  assert(there:read("secret.notes") == '{"a":"b"}' and #assert(held:list()) == 1)
   -- One that ended after them had all.
   assert(there:write(Home.OPENING, "yes"))
   assert(Home.open(to))
-  assert(there:read(Home.OPENING) == false and there:read("secret.touched") ~= false)
+  assert(there:read(Home.OPENING) == false and there:read("secret.notes") ~= false)
 end
 
 local function test_too_many_files_are_refused_with_their_size(tmp: string)
@@ -98,7 +99,7 @@ local function test_too_many_files_are_refused_with_their_size(tmp: string)
   end
   local key = assert(Carry.key())
   local sealed, why = Carry.sealed(from, work, key)
-  assert(sealed == nil and why!.message:find("210 MB, and a download takes 200 MB", 1, true) ~= nil, tostring(why))
+  assert(sealed == nil and why!.message:find("210 MB, and 200 MB", 1, true) ~= nil, tostring(why))
 end
 
 local function test_the_program_is_whole_and_has_the_sealed_part(tmp: string)

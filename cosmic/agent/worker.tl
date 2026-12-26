@@ -23,9 +23,7 @@
 --- agent ([`cosmic.agent.host`]): a line `{"id":1,"call":"history","call_id":1,"args":{...}}`, which
 --- [`Worker.Options.serve`] serves in the agent and the reply goes back on the worker's input, with the call's
 --- `call_id`: `{"call_id":1,"reply":...}` or `{"call_id":1,"failed":"..."}`. A snippet sets no global, which the checker
---- refuses; what it keeps for the next it writes to a file. Its standard input is /dev/null. A request to a worker under
---- a policy also names what that policy holds read-only, `"held":["/work/.git"]`, so that a write refused there is told
---- as held ([`cosmic.agent.policy`]'s `held_why`).
+--- refuses; what it keeps for the next it writes to a file. Its standard input is /dev/null.
 ---
 --- Under a policy the worker is held as Host.bash's programs are, with these changes. Where it runs no commands
 --- ([`Worker.Options.commands`] false), no grant keeps `x`, and it has no fork promise, so no program runs (on macOS
@@ -39,26 +37,25 @@
 --- that writes a program to its temporary directory can run it, which the sandbox's /tmp refuses. It is removed with
 --- the worker; one that an agent killed meanwhile left is removed when the next worker starts.
 ---
---- In a web page the worker is an instance of the program that the page starts, not a process. The page holds it, so a
---- policy is refused, and its environment and directory are the page's to give: `cwd`, `env` and `fds` are not read there.
+--- In a web page the page may run the worker elsewhere, with a copy of the files: `fds` are not handed on there.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
-local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
 local Sandbox = require("cosmic.sandbox")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
-local Wasm = require("internal.cosmic.wasm")
 
 local record Worker
   --- The most bytes of a snippet's output a result holds: 64KB.
   OUTPUT_BYTES: integer
+  --- The most bytes a program given an input answers ([`Worker.program`]): 512 MiB.
+  ANSWER_BYTES: integer
 
   --- What the worker writes on its output before (`kind` "start") and after ("end") the output of the request `id`.
   --- What comes before the start is not that request's: a program an earlier snippet started may still write. The
@@ -128,8 +125,6 @@ local record Worker
     base?: Child.Options
     --- The worker running, nil where none runs.
     mut handle?: Child.Handle
-    --- The same in a web page.
-    mut run?: Pages.Run
     --- Its response lines.
     mut lines?: Stream.Lines
     --- Its requests.
@@ -138,8 +133,6 @@ local record Worker
     mut output?: Stream.Reader
     --- The policy the running worker was started under: a run under another starts a new one.
     mut held?: Sandbox.Policy
-    --- What the running worker's policy holds read-only, each request naming it.
-    mut read_only: {string}
     --- Whether the running worker was started with commands: a run that differs starts a new one.
     mut held_commands?: boolean
     --- What the running worker loads code from, joined by commas ([`Worker.Options`] `modules`).
@@ -182,7 +175,7 @@ function Worker.new(argv?: {string}, base?: Child.Options): Worker.Set
     local self, _ = Proc.executable()
     command = { self or "cosmic", "agent", "worker" }
   end
-  return { argv = command, base = base, read_only = {}, next = 1, asking = 0, asks = 0, started = 0 }
+  return { argv = command, base = base, next = 1, asking = 0, asks = 0, started = 0 }
 end
 
 --- What the name of a worker's temporary directory begins with, before six random characters.
@@ -309,11 +302,10 @@ end
 
 --- Ends the worker of `set`, if one runs, and removes its temporary directory; the next snippet starts another.
 function Worker.close(set: Worker.Set)
-  local writer, handle, run, temp = set.writer, set.handle, set.run, set.temp
-  set.writer, set.lines, set.handle, set.run, set.output, set.temp = nil, nil, nil, nil, nil, nil
+  local writer, handle, temp = set.writer, set.handle, set.temp
+  set.writer, set.lines, set.handle, set.output, set.temp = nil, nil, nil, nil, nil
   if writer ~= nil then local _, _ = writer:close() end
   if handle ~= nil then local _, _ = handle:close() end
-  if run ~= nil then run:close() end
   if temp ~= nil then drop_temp(temp) end
 end
 
@@ -338,7 +330,7 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
       continue
     end
     if not grant is Sandbox.Path then
-      -- Every other kind stays as it is, so a cap still holds what is beneath a writable grant (.git).
+      -- Every other kind stays as it is, so a cap still holds what is beneath a writable grant (the program that runs the agent).
       grants[#grants + 1] = grant
       continue
     end
@@ -381,21 +373,6 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
   return { ...merged, grants = grants }
 end
 
---- Each path `policy` holds read-only beneath what it grants (its caps), absolute against `cwd`, the directory the
---- worker starts in.
-local function read_only_of(policy: Sandbox.Policy, cwd?: string): {string}
-  local base, _ = sys.realpath(cwd or ".")
-  local paths: mut {string} = {}
-  for _, cap in ipairs(Sandbox.caps(policy)) do
-    if cap.at_most:sub(1, 1) == "/" then
-      paths[#paths + 1] = cap.at_most
-    elseif base ~= nil then
-      paths[#paths + 1] = (if base == "/" then "" else base end) .. "/" .. cap.at_most
-    end
-  end
-  return paths
-end
-
 --- The worker of `set`, started under `opts` where none runs.
 local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | (nil, Failure)
   local lines = set.lines
@@ -412,21 +389,6 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
-  if Wasm.here then
-    -- The page alone can hold an instance, and its worker has nothing of this one's.
-    if opts.policy ~= nil then
-      return nil, Failure.new("worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without")
-    end
-    local asked, asked_why = Json.encode({ argv = Json.array(argv) })
-    if asked == nil then return nil, asked_why end
-    local run, why = Pages.run(asked)
-    if run == nil then return nil, Failure.within(why, "worker: starting it") end
-    local page_lines = Stream.lines(run.output)
-    set.run, set.writer, set.lines, set.output = run, run.input, page_lines, run.errors
-    set.held, set.held_commands, set.held_modules, set.read_only = nil, commands, modules, {}
-    set.started = set.started + 1
-    return page_lines
-  end
   local policy: Sandbox.Policy? = nil
   local temp: Worker.Temp? = nil
   local given = opts.policy
@@ -474,7 +436,6 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   lines = Stream.lines(reader)
   set.handle, set.writer, set.lines, set.output, set.temp = handle, writer, lines, output, temp
   set.held, set.held_commands, set.held_modules = opts.policy, commands, modules
-  set.read_only = if policy ~= nil then read_only_of(policy, opts.cwd) else {} end
   set.started = set.started + 1
   return lines
 end
@@ -693,7 +654,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
   local output: Output = { start = Worker.mark("start", id), finish = Worker.mark("end", id), started = false,
     ended = false, kept = "", cut = false, before = "", head = "", dropped = 0 }
   set.next = id + 1
-  local request, encode_why = Json.encode({ id = id, code = code, held = Json.array(set.read_only) })
+  local request, encode_why = Json.encode({ id = id, code = code })
   if request == nil then return nil, Failure.new("worker: " .. tostring(encode_why)) end
   local wrote, write_why = writer:write(request .. "\n")
   if not wrote then
@@ -831,14 +792,16 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
 end
 
 Worker.OUTPUT_BYTES = 64 * 1024
+Worker.ANSWER_BYTES = 512 * 1024 * 1024
 
 --- Runs this program, as `set` starts its worker (its `argv` but the closing `agent worker`), with `words` (a verb of
 --- cosmic and its arguments) in `cwd`, for at most `timeout_ns`: its standard output and standard error together. Under
 --- `policy` it is held as the worker is, but that it may start a process, and run this program alone: so
 --- `cosmic test` runs, and the processes it starts of itself, but no other program, with commands or without. What
---- runs is this program's core ([`Child.core`]), so the program's file may lie where a snippet may write.
+--- runs is this program's core ([`Child.core`]), so the program's file may lie where a snippet may write. With `input`,
+--- its standard input, its standard error is kept apart, and up to [`Worker.ANSWER_BYTES`] of its standard output.
 function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: Sandbox.Policy,
-                        timeout_ns?: integer): (Child.Result) | (nil, Failure)
+                        timeout_ns?: integer, input?: string): (Child.Result) | (nil, Failure)
   local given = set.argv
   local kept = #given
   if kept >= 3 and given[kept] == "worker" and given[kept - 1] == "agent" then kept = kept - 2 end
@@ -872,8 +835,9 @@ function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: 
     argv[#argv + 1] = word
   end
   local base = set.base
-  return Child.run(argv, { cwd = cwd, stdin = "null", stdout = "capture", stderr = "stdout", policy = held,
-    timeout_ns = timeout_ns or Child.FOREVER, env = if base ~= nil then base.env else nil end,
+  return Child.run(argv, { cwd = cwd, stdin = if input == nil then "null" else nil end, input = input, stdout = "capture",
+    stderr = if input == nil then "stdout" else "capture" end, capture_limit = if input ~= nil then Worker.ANSWER_BYTES else nil end,
+    policy = held, timeout_ns = timeout_ns or Child.FOREVER, env = if base ~= nil then base.env else nil end,
     fds = if base ~= nil then base.fds else nil end })
 end
 

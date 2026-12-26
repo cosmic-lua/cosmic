@@ -4,6 +4,9 @@
 --- A host and a path are given as the browser reads them, since the browser is what goes there.
 
 local Failure = require("cosmic.failure")
+local HostName = require("internal.cosmic.host_name")
+local Ip = require("internal.cosmic.ip")
+local Packet = require("cosmic.netstack.packet")
 local String = require("cosmic.string")
 
 --- A company whose models `cosmic agent` asks.
@@ -39,6 +42,9 @@ local record Request
   headers: {{string}}
   --- Whether it is `git`, started by a terminal's shell for the person.
   git: boolean
+  --- Whether it is an agent, which reaches the models with no question: the keys that go there are the tab's alone then, as
+  --- another's would tell its account what the agent read.
+  keyed: boolean
 end
 
 --- A request as the browser is to send it.
@@ -73,26 +79,21 @@ Ways.COMPANIES = {
 Ways.GITHUB = "github-token-kept-by-this-tab"
 local GIT_HOST_API <const> = "https://api.github.com"
 
---- The last names that are never the public's.
-local PRIVATE <const> = { "ts.net", "local", "internal", "localhost" }
-
 --- Whether the public is never asked for `host`: a name or an address of a tailnet, whose names end in `suffix` ("" for
---- none known), or of a private network.
+--- none known), or of a private network. What the browser would read as an address, though it is not written as one
+--- (`2130706433`), may be private. A domain itself, which others' names lie under, is the public's: `example.com` has a
+--- site where a tailnet's names end in it.
 function Ways.own(host: string, suffix: string): boolean
-  if String.contains(host, ":") then
-    return host:find("^f[cd]%x%x:") ~= nil or host:find("^fe[89ab]%x:") ~= nil or host == "::" or host == "::1"
+  local name = Ip.unmap_text(HostName.bare(host))
+  if name == "" or HostName.is_local(name) or Ip.partial(name) then return true end
+  local bytes = Packet.address(name)
+  if bytes ~= nil then return Ip.tailscale(bytes) end
+  for _, domain in ipairs({ "ts.net", "internal", suffix }) do
+    if HostName.under(name, domain) and name ~= HostName.bare(domain) then
+      return true
+    end
   end
-  local first, second = host:match("^(%d+)%.(%d+)%.%d+%.%d+$")
-  local a, b = math.tointeger(tonumber(first or "")), math.tointeger(tonumber(second or ""))
-  if a ~= nil and b ~= nil then
-    return a == 0 or a == 10 or a == 127 or (a == 100 and b >= 64 and b < 128) or (a == 169 and b == 254) or
-      (a == 172 and b >= 16 and b < 32) or (a == 192 and b == 168)
-  end
-  if not String.contains(host, ".") then return true end
-  for _, last in ipairs(PRIVATE) do
-    if String.ends_with(host, "." .. last) then return true end
-  end
-  return suffix ~= "" and String.ends_with(host, "." .. suffix)
+  return false
 end
 
 --- What the names of a tailnet end in, where `dns` is a machine's whole name there; "" where that is one label alone,
@@ -100,6 +101,27 @@ end
 function Ways.suffix(dns: string): string
   local rest = dns:lower():gsub("%.$", ""):match("^[^.]*%.(.*)$") or ""
   return if String.contains(rest, ".") then rest else "" end
+end
+
+--- The name and the port ("" for none) in `typed`, which has no scheme: of `me:word@grafana:3000/d`, `grafana` and `3000`. An IPv4
+--- address in IPv6's form is that of IPv4.
+function Ways.host(typed: string): (string, string)
+  local at = (typed:match("^[^/?#]*") or ""):gsub("^.*@", "")
+  local host = (at:match("^%[([^%]]*)%]") or at:match("^[^:]*") or ""):lower():gsub("%.$", "")
+  local high, low = host:match("^::ffff:(%x+):(%x+)$")
+  local a, b = math.tointeger(tonumber(high or "", 16)), math.tointeger(tonumber(low or "", 16))
+  if a ~= nil and b ~= nil then host = ("%d.%d.%d.%d"):format(a >> 8, a & 255, b >> 8, b & 255) end
+  return host, at:match(":(%d+)$") or ""
+end
+
+--- The addresses to try, in this order, for `typed`, which has no scheme. A `public` site is asked by https, or by http at a port that it
+--- names, and never by less because it was not reached. A machine's site is mostly http, and one of a Tailscale `service` is https; where nothing
+--- listens for the one, the other is tried.
+function Ways.sites(typed: string, service: boolean, public: boolean): {string}
+  local http, https = "http://" .. typed, "https://" .. typed
+  local host, port = Ways.host(typed)
+  if public then return { if port ~= "" and port ~= "443" then http else https end } end
+  return if service or String.ends_with(host, ".ts.net") then { https, http } else { http, https } end
 end
 
 --- Whether `host` is a company's, whose key goes by the browser alone.
@@ -146,6 +168,9 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
     for _, one in ipairs(Ways.COMPANIES) do
       local bare = name == "x-api-key" and value == one.stands
       if not bare and not (name == "authorization" and value == "Bearer " .. one.stands) then
+        if asked.keyed and asked.origin == one.origin and (name == "x-api-key" or name == "authorization") then
+          return nil, Failure.new("an agent goes to " .. one.name .. " with the key that this tab keeps alone: set it with `cosmic key " .. one.id .. "`")
+        end
         continue
       end
       if asked.origin ~= one.origin or coded or not takes(one, asked.path) then

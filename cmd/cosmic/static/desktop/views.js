@@ -1,10 +1,20 @@
-// The window of an app that is Teal alone, the file apps/NAME.tl (cosmic/ui.tl). The program runs with an agent's rights, as what
-// a page of an agent's runs does. It says what the window shows as data, a line of JSON for each view, and hears what the person
+// The window of an app that is Teal alone, the file apps/NAME.tl (cosmic/ui.tl). The program runs with an agent's rights. It
+// says what the window shows as data, a line of JSON for each view, and hears what the person
 // does there. Each part is one of PARTS, which this page makes: no markup, style, address or script of the app's comes here, so
 // its window needs no wall as a drawn page does.
-import {named, plainly} from './agent.js';
+import {plainly} from './agent.js';
+import {told} from './look.js';
 
-const LINE_MOST = 4 << 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
+const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
+/** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
+const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
+let surfaces = 0;
+/** The keys that an app hears, and when the last of all was pressed. */
+const HEARD = /^(.|Arrow\w+|Enter|Escape|Backspace|Delete|Home|End|Page\w+)$/u;
+let typed_at = 0;
+addEventListener('keydown', () => { typed_at = performance.now(); }, true);
+/** The colors of the desktop that a surface knows by name. */
+const COLORS = ['paper', 'bar', 'line', 'ink', 'text', 'soft', 'faint', 'blue', 'link', 'bad', 'star'];
 const encoder = new TextEncoder();
 const el = (name, ...kids) => { const node = document.createElement(name); node.append(...kids); return node; };
 const words = value => typeof value === 'string' ? value : '';
@@ -17,7 +27,7 @@ const field = tag => ({
   make: does => {
     const text = el(tag), node = el('label', el('span'), text);
     text.oninput = () => { node.typed = true; does('change', text.value); };
-    if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); node.typed = false; does('enter', text.value); } };
+    if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); if (event.repeat) return; node.typed = false; does('enter', text.value); } };
     return node;
   },
   set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
@@ -25,7 +35,7 @@ const field = tag => ({
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
   text: {make: () => el('p'), set: (node, {text}) => { node.textContent = words(text); }},
-  button: {make: does => { const node = el('button'); node.onclick = () => does('press', ''); return node; }, set: (node, {text, on, off}) => { node.textContent = words(text); node.classList.toggle('main', on === true); node.disabled = off === true; }},
+  button: {make: does => { const node = el('button'); let held = false; node.onclick = event => { node.clicked = event.detail > 0; if (node.clicked || !held) does('press', ''); }; node.onfocus = node.onblur = () => { node.clicked = false; }; node.onkeydown = event => { held = event.repeat; }; return node; }, set: (node, {text, on, off}) => { node.textContent = words(text); node.classList.toggle('main', on === true); node.disabled = off === true; }},
   field: field('input'), long: field('textarea'),
   check: {
     make: does => { const tick = Object.assign(el('input'), {type: 'checkbox'}); tick.onchange = () => does('change', tick.checked ? 'yes' : ''); return el('label', tick, el('span')); },
@@ -41,7 +51,61 @@ const PARTS = {
     },
   },
   meter: {make: () => el('label', el('span'), el('progress')), set: (node, {text, part}) => { node.firstChild.textContent = words(text); node.lastChild.value = Number(part) || 0; }},
+  slider: {
+    make: tell => {
+      const at = Object.assign(el('input'), {type: 'range', min: 0, max: 1, step: 'any'}), node = el('label', el('span'), at);
+      // Where the app has no time for each move, it hears of the last.
+      const sends = () => { if (node.waits) { node.waits = false; tell('change', at.value); } };
+      const tries = () => { if (node.isConnected && node.tell.busy()) requestAnimationFrame(tries); else sends(); };
+      at.oninput = () => { if (!node.waits) { node.waits = true; tries(); } };
+      // A press of a button comes after the move before it.
+      at.onpointerup = at.onblur = sends;
+      return node;
+    },
+    set: (node, {text, part}, heard) => { node.firstChild.textContent = words(text); const at = node.lastChild; at.ariaLabel = words(text); if (heard && !node.waits) at.value = Number(part) || 0; },
+  },
   picture: {make: () => el('img'), set: (node, {text, value}) => { const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(words(value)); node.alt = words(text); if (node.src !== src) node.src = src; }},
+  // The program draws on it by itself (surface.js), so another program gets another canvas.
+  surface: {
+    make: () => el('div'),
+    set: (node, {text, height}, heard, room) => {
+      if (--room.surfaces < 0) throw new Error(`the app shows more than ${SURFACES_MOST} surfaces`);
+      const {tell} = node, tall = Math.min(Math.max(1, Number(height) || 1), SIDE_MOST), name = words(text); node.style.height = tall + 'px'; node.tall = tall;
+      if (node.firstChild) node.firstChild.style.touchAction = node.does === undefined ? '' : 'none';
+      if (!tell.gives || (node.by === tell && node.name === name)) return;
+      node.ends?.();
+      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name; node.replaceChildren(page);
+      if (node.does !== undefined) page.style.touchAction = 'none';
+      let canvas = page.transferControlToOffscreen();
+      const sends = () => {
+        if (!page.isConnected || node.does === undefined) { waits.length = 0; return; }
+        if (!node.tell.busy()) node.tell(node.does, 'pointer', waits.shift().slice(0, 4).join(' '));
+        if (waits.length) requestAnimationFrame(sends);
+      };
+      const tells = (event, wheel = 0) => {
+        if (node.does === undefined || event.isPrimary === false) return;
+        const at = page.getBoundingClientRect(), down = event.buttons && event.type !== 'pointercancel' ? 1 : 0, last = waits.at(-1), now = [event.clientX - at.left, event.clientY - at.top, down, wheel, down !== was];
+        was = down;
+        // Moves that it has no time for are made one, and where it was pressed or let go is kept.
+        if (last && !last[4] && !now[4]) { now[3] += last[3]; waits[waits.length - 1] = now; } else if (waits.push(now) === 1) requestAnimationFrame(sends);
+      };
+      page.onpointerdown = event => { if (node.does !== undefined) page.setPointerCapture(event.pointerId); tells(event); };
+      page.onpointermove = page.onpointerup = page.onpointercancel = event => tells(event);
+      page.addEventListener('wheel', event => { if (node.does !== undefined) { event.preventDefault(); tells(event, event.deltaY); } }, {passive: false});
+      // It is as wide as its place, which is known once it stands there. One that was removed has no size either.
+      const sizes = () => {
+        if (!node.isConnected) return node.ends();
+        const wide = Math.min(node.clientWidth, WIDE_MOST), look = getComputedStyle(document.documentElement); if (!wide) return;
+        page.style.width = wide + 'px';
+        tell.gives({surface: id, name, canvas, wide, tall: node.tall, scale: Math.min(devicePixelRatio, 3, Math.sqrt(PIXELS_MOST / wide / node.tall)), colors: Object.fromEntries(COLORS.map(name => [name, look.getPropertyValue('--' + name).trim()]))}, canvas ? [canvas] : []);
+        canvas = null;
+      };
+      const observer = new ResizeObserver(sizes); told.add(sizes);
+      node.ends = () => { observer.disconnect(); told.delete(sizes); tell.gives({surface: id, gone: true}); };
+      // By the pixels of the screen it hears of another screen too, where the browser can tell.
+      try { observer.observe(node, {box: 'device-pixel-content-box'}); } catch { observer.observe(node); }
+    },
+  },
   head: {make: () => el('th'), set: (node, {text}) => { node.textContent = words(text); }},
   row: box('div'), column: box('div'), card: box('section'), table: box('table'), line: box('tr'), cell: box('td'),
 };
@@ -61,41 +125,43 @@ function fill(at, parts, tell, heard, room) {
     // A part stays where the program that drew it is another now.
     node.does = part.id; node.tell = tell;
     if (part.tone) node.dataset.tone = words(part.tone); else delete node.dataset.tone;
-    set(node, part, heard);
+    set(node, part, heard, room);
     if (kids) fill(kids(node), part.kids, tell, heard, room);
     all.add(node);
   }
-  for (const node of [...at.children]) if (!all.has(node)) node.remove();
+  for (const node of [...at.children]) if (!all.has(node)) { for (const one of [node, ...node.querySelectorAll('.ui-surface')]) one.ends?.(); node.remove(); }
   let next = at.firstElementChild;
   // One that is where it was is not moved, and one that is keeps its caret where the browser can do that.
   for (const node of all) if (node === next) next = next.nextElementSibling; else if (node.parentNode === at && at.moveBefore) at.moveBefore(node, next); else at.insertBefore(node, next);
 }
 
 /** Has the window `w` be the app that is the file `w.file`. `text()` gives the program, `{text, own}`: `own` is one that the desktop has itself, as
- *  there is no such file, and null where it has none either. `may(signal)` resolves to whether it may run, `hand()` gives what acts for it, and
+ *  there is no such file, and null where it has none either. `hand(own)` gives what acts for it, and
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
  *  A changed file is run beside the program that the window has, and takes its place once it shows something: until then, and where it does
  *  not work, the window stays as it is, and says why. */
-export function runs_app(w, kernel, {text, may, hand, opens, note}) {
+export function runs_app(w, kernel, {text, hand, opens, note}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
-  let live = null, next = null, turn = 0, first, title = w.name, asks = new AbortController();
-  const top = Object.assign(el('div'), {className: 'app'}), bar = Object.assign(el('div'), {className: 'trouble'});
+  const made = performance.now();
+  let live = null, next = null, turn = 0, first, title = w.name;
+  const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
   const end = run => { if (!run) return; clearInterval(run.timer); run.over = true; run.program.end(); setTimeout(() => run.program.kill(), END_MS); };
   /** Resolves once no program of this file runs, but for those of this window where `others`. */
   const ended = others => Promise.all([...kernel.live].filter(({agent}) => agent?.page?.rest && agent.page.file === w.file && !(others && agent.page === w)).map(({done}) => done));
   /** Ends what runs here, and resolves once that is so, also for a window of this file that was closed. */
-  const rest = async () => { turn++; asks.abort(); asks = new AbortController(); end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
+  const rest = async () => { turn++; end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
 
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
   const run = (code, own, mine, done) => {
-    const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(), problems = [];
+    const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(own), problems = [];
     // `pressed`: the presses that no view has answered yet, each of which may open something.
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event !== 'change') pressed.push(count); };
+    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') { pressed.push(count); its.pressed = Date.now(); } };
+    Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
@@ -103,14 +169,17 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
       last = performance.now();
       const now = JSON.parse(newest), fresh = one !== live; newest = null;
       // One that shows what no window can has no turn.
-      if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
+      if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
       // What was typed in the version before is told to this one, whose parts are where they were.
       const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
-      fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST});
+      fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
       for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
+      // Whoever typed `open NAME` plays with the next key.
+      if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
+      one.keys = now.keys === true;
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
@@ -122,7 +191,7 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);
         // A write that was refused is told here too, where the app itself knows nothing of it.
-        for (const line of lines) { note(`${title}: ${line.slice(0, 500)}`); if (problems.length < 20 && !line.startsWith('what the person had stays')) problems.push(line.slice(0, 500)); }
+        for (const line of lines) { note(`${title}: ${line.slice(0, 500)}`); if (problems.length < 20 && !line.startsWith('what was there before stays')) problems.push(line.slice(0, 500)); }
         return;
       }
       if (one.over) return;
@@ -159,30 +228,31 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   };
   const start = async () => {
     const mine = ++turn; let done;
-    asks.abort(); asks = new AbortController(); end(next); next = null;
-    const {signal} = asks;
+    end(next); next = null;
     first = new Promise(ok => { done = ok; });
     if (!live) { w.problems = []; if (!top.isConnected) say('Starting…'); }
     try {
       await ended(true);
-      for (let last; mine === turn;) {
-        const now = await text();
-        if (mine !== turn) return;
-        if (!now) { end(live); live = null; return over('The file of this app is gone.'); }
-        // It is again what it was before a change that did not work.
-        if (live?.code === now.text) { bar.remove(); w.problems = live.problems; return; }
-        // A yes is for the text that was there.
-        if (now.own || last === now.text) { next = run(now.text, now.own, mine, done); done = null; return; }
-        last = now.text;
-        const yes = await may(signal);
-        if (mine !== turn) return;
-        if (!yes) return over('You did not let this app run.');
-      }
+      const now = await text();
+      if (mine !== turn) return;
+      if (!now) { end(live); live = null; return over('The file of this app is gone.'); }
+      // It is again what it was before a change that did not work.
+      if (live?.code === now.text) { bar.remove(); w.problems = live.problems; return; }
+      next = run(now.text, now.own, mine, done); done = null;
     } catch (error) { if (mine === turn) over(error.message); } finally { done?.(); }
   };
   if (w.app) w.kind = () => 'app';
   // One that is folded away on a phone has no text as it is seen.
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
+  /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */
+  w.takes_key = event => {
+    const {key, repeat, target} = event;
+    if (!live?.keys || !HEARD.test(key) || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || target.closest?.('input, textarea, select') || document.querySelector('dialog:modal')) return false;
+    // A button that was reached by keys is pressed by them, and one that was clicked is not.
+    if ((key === 'Enter' || key === ' ') && target.closest?.('button') && !target.clicked) return false;
+    if (live.owed < (repeat ? 1 : KEYS_MOST)) live.send({key});
+    return true;
+  };
   /** Tells it that `from` changed the file `path`. Many that change at once are told at once. */
   w.follows = (path, from) => {
     if (path !== w.file) for (const one of [live, next]) if (one && one.program !== from) { one.files.add(path); one.late ??= setTimeout(() => { one.late = null; if (!one.over) one.send({files: [...one.files]}); one.files.clear(); }, 50); }
@@ -197,5 +267,3 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   Object.assign(w, {rest, draws: start, gone: rest});
   start();
 }
-/** What the person is asked for an app whose file an agent, or a program that ran an agent's, wrote unseen. */
-export const question = w => [`Let the app ${named(w)} run?`, `A program of an agent's wrote ${w.file}, or changed it. It reads and changes your files. It asks again before it reaches a host.`];

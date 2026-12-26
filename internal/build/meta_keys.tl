@@ -100,8 +100,8 @@ meta_keys.rows = {
   {
     key = "projected_code", class = "tree_wide",
     readers = { "internal.build.writer" },
-    why = "the signature of the projection's code, which the writer reads from a projection it wrote, to reuse " ..
-      "it for a change to the core's C alone. " .. tree_wide_why,
+    why = "the identity of the code that wrote the projection, less the core's C that writes no byte of one, which " ..
+      "the writer reads from a projection it wrote, to start from it after a change to that C alone. " .. tree_wide_why,
   },
   {
     key = "released_as", class = "tree_wide",
@@ -138,7 +138,7 @@ end
 --- ([`internal.build.declared_key`]'s `ProgramParts`). None is one a core
 --- reads before it watches (`main` and `core_sha256`, core/main.c).
 function meta_keys.moving(): string
-  return "key IN ('compiled_by', 'library_docs', 'linker', 'stamp_analyzer', 'stamp_coded', 'stamp_extras', " ..
+  return "key IN ('compiled_by', 'library_docs', 'stamp_analyzer', 'stamp_coded', 'stamp_extras', " ..
     "'stamp_harness', 'stamp_of', 'stamper', 'writer', 'written_by')"
 end
 

@@ -26,6 +26,7 @@
 ---
 --- What goes between the two is a line of JSON each way, on the program's input and output: [`Ui.Window`] has them.
 
+local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -34,6 +35,98 @@ local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Svg = require("cosmic.svg")
+
+--- How words on a surface stand to their place: they begin there, have their middle there, or end there.
+local enum Align
+  "left"
+  "center"
+  "right"
+end
+
+--- What draws on a surface, at places counted from its top left corner. A color is as CSS writes one, `"#ff8800"`, or a name
+--- of the desktop's, which goes with its look: "paper", "bar", "line", "ink", "text", "soft", "faint", "blue", "link", "bad"
+--- or "star". A mark with a number that is none, or a color that is none, is left out. What is drawn stays until the next `clear`, or until the size of the surface is another.
+local class Pen
+  --- How wide the surface is now, in pixels.
+  width: number
+  --- How high it is.
+  height: number
+  --- Whether [`Pen:shade`] draws here: false where the browser has no WebGPU or the computer no graphics card for it. It may turn
+  --- false later.
+  gpu: boolean
+  --- The bytes that the graphics card has of the last `shade`, or "". It is the desktop's own: leave it as it is.
+  mut held: string
+  --- What was drawn, as the desktop takes it.
+  marks: mut {{Json.Value}}
+
+  --- Draws `mark`, unless one of `numbers` is none, or without end, and says whether it did.
+  function mark(self, mark: {Json.Value}, numbers: {number}): boolean
+    for _, value in ipairs(numbers) do
+      if not (value - value == 0) then return false end
+    end
+    self.marks[#self.marks + 1] = mark
+    return true
+  end
+
+  --- Fills the whole surface with `color`, or makes it clear.
+  function clear(self, color?: string)
+    self:mark({ "clear", String.as_utf8(color or "") }, {})
+  end
+
+  --- A filled rectangle with its top left corner at (x, y).
+  function rect(self, x: number, y: number, width: number, height: number, color: string)
+    self:mark({ "rect", x, y, width, height, String.as_utf8(color) }, { x, y, width, height })
+  end
+
+  --- A filled circle around (x, y).
+  function circle(self, x: number, y: number, radius: number, color: string)
+    self:mark({ "circle", x, y, radius, String.as_utf8(color) }, { x, y, radius })
+  end
+
+  --- A line `width` wide through `points`: x and y of the first, then of the second, and so on.
+  function line(self, points: {number}, color: string, width?: number)
+    local wide = width or 1
+    if wide - wide == 0 then self:mark({ "line", points, String.as_utf8(color), wide }, points) end
+  end
+
+  --- The shape with corners at `points`, filled.
+  function shape(self, points: {number}, color: string)
+    self:mark({ "shape", points, String.as_utf8(color) }, points)
+  end
+
+  --- `words` at (x, y), which is on the line that they stand on, and `align` says where of them.
+  function text(self, x: number, y: number, words: string, color: string, size?: number, align?: Align)
+    self:mark({ "text", x, y, String.as_utf8(words), String.as_utf8(color), size or 14, align or "left" }, { x, y, size or 14 })
+  end
+
+  --- A picture of `width` by `height` with its top left corner at (x, y). `rgba` has four bytes for each of its pixels, row by
+  --- row: red, green, blue, and 255 where it covers what is below.
+  function pixels(self, x: number, y: number, width: integer, height: integer, rgba: string)
+    if width < 1 or height < 1 or #rgba ~= width * height * 4 then
+      error("ui: pixels takes a width and a height of 1 or more, and 4 bytes for each pixel", 2)
+    end
+    self:mark({ "pixels", x, y, width, height, Codec.base64(rgba) }, { x, y })
+  end
+
+  --- Fills the surface with what the graphics card makes of `shader`, text in WGSL with a function
+  --- `fn color(at: vec2f) -> vec4f`: the red, green and blue, and how much it covers, from 0 to 1, of the place `at`, in pixels from
+  --- the top left corner. It may read `surface.size`, `values[i]`, the numbers of `values`, and `data[i]`, a `u32` of each four bytes
+  --- of `data`. It has no names of its own such as `Surface`, `surface_corner`, `surface_color` or `clamp`.
+  ---
+  --- What changes from one drawing to the next goes in `values`: a shader is made ready once, and an app may have 64. `data` goes to
+  --- the card only where it is other than before. Where `gpu` is false nothing is drawn: draw in another way there. What is wrong in
+  --- a shader is told as the errors of the app are, with its line. One that takes more than a second for a frame is not drawn again,
+  --- as all windows wait for the card meanwhile.
+  function shade(self, shader: string, values?: {number}, data?: string)
+    if not self.gpu then return end
+    local given = values or {}
+    local now = data or ""
+    local bytes = if now == "" then "" elseif now == self.held then "=" else Codec.base64(now) end
+    if self:mark({ "shade", String.as_utf8(shader), Json.array(given), bytes }, given) then
+      self.held = now
+    end
+  end
+end
 
 local record Ui
   --- How a text looks: "title" is large, "strong" stands out, "soft" stands back, "bad" says that something is wrong,
@@ -67,12 +160,40 @@ local record Ui
     on?: boolean
     --- whether a button cannot be pressed
     off?: boolean
-    --- how full a meter is, from 0 to 1
+    --- how full a meter is, or where a slider stands, from 0 to 1
     part?: number
+    --- how high it is
+    height?: integer
+    --- what draws a surface
+    draw?: function(pen: Pen, seconds: number)
+    --- whether it is drawn all the time
+    moves?: boolean
     --- the parts in it
     kids?: {Node}
     --- what it does at `event`, with the value that it has then
     does?: function(event: string, value: string)
+  end
+
+  type Pen = Pen
+  type Align = Align
+
+  --- What the person's finger or mouse does on a surface.
+  record Pointer
+    --- from the left edge of the surface
+    x: number
+    --- from its top
+    y: number
+    --- whether it is pressed
+    down: boolean
+    --- how far a wheel was turned since the last one, in pixels: more than 0 is down
+    wheel: number
+  end
+
+  record SurfaceOptions
+    --- whether it is drawn anew each time that the screen is painted, not only after something happened
+    moves?: boolean
+    --- called as the pointer is pressed, moved or let go on it
+    pointer?: function(at: Ui.Pointer)
   end
 
   record ButtonOptions
@@ -93,6 +214,11 @@ local record Ui
     enter?: function(text: string)
   end
 
+  record OpenOptions
+    --- words that are then looked for in the window, which shows the first place that has them
+    find?: string
+  end
+
   --- What [`Ui.run`] takes.
   record App
     --- the window's title
@@ -105,19 +231,29 @@ local record Ui
     tick?: function()
     --- how many seconds lie between two calls of `tick`: 60 without it, 1 at least
     every?: integer
+    --- called with each key that is pressed while the window is in front and no field, box, list or slider has the focus, before
+    --- `draw`: a letter such as "a", "A" or " ", an arrow such as "ArrowLeft", "Enter", "Escape", "Backspace", "Delete", "Home",
+    --- "End", "PageUp" or "PageDown". One that is held comes again and again. The browser has all others, and what is
+    --- pressed with Ctrl, Alt or Command
+    key?: function(key: string)
   end
 
   --- What an app has to say and to hear, a line at a time, for a test of one: [`Ui.run`] does this with its input and
   --- output.
   ---
   --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
-  --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, or
+  --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, `"key": "a"`, or
   --- `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
-  --- "press", "change" or "enter", and `count` numbers what they did. `{}` has it draw.
+  --- "press", "change" or "enter", and `count` numbers what they did. On a surface it is "pointer", with a value such as
+  --- "10.5 20 1 0": [`Ui.Pointer`]'s x, y, whether it is down, and wheel. `{}` has it draw.
   ---
-  --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`, a tree of parts
-  --- with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it heard, and `every`
-  --- is there where the app has a `tick`. `open` has what [`Ui.open`] and [`Ui.edit`] were called with since the view before.
+  --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
+  --- tree of parts with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it
+  --- heard, `every` is there where the app has a `tick`, and `keys` where it has a `key`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
+  --- called with since the view before.
+  ---
+  --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200, "gpu": true, "held": false}` asks for what a surface shows, and the answer is no view:
+  --- `{"marks": [["clear", ""], …], "moves": false, "question": 3}`.
   record Window
     --- whose window it is
     app: App
@@ -127,6 +263,10 @@ local record Ui
     mut view: integer
     --- what the parts of the last views do, by the view and the part
     acts: mut {integer: {function(string, string)}}
+    --- the surfaces of the last view, by name
+    mut surfaces: {string: Node}
+    --- the bytes that the desktop has for the shader of each surface
+    mut held: {string: string}
   end
 
   --- The variable by which the desktop tells a program that it has a window.
@@ -134,6 +274,12 @@ local record Ui
 end
 
 Ui.IN_WINDOW = "COSMIC_WINDOW"
+
+--- Where the desktop answers a program ([`Ui.desk`]).
+local DESKTOP <const> = "/run/desktop.sock"
+
+--- How long it may take, in nanoseconds: a call may wait 100 seconds for each question to the person, or for what happens.
+local ANSWER_NS <const> = 600 * 1000000000
 
 --- The longest line that an app hears, which holds the text of one field.
 local LINE_MOST <const> = 8 << 20
@@ -230,14 +376,48 @@ function Ui.table(heads: {string}, rows: {{Ui.Node}}): Ui.Node
   return { kind = "table", kids = lines }
 end
 
+--- `part`, no less than 0 and no more than 1.
+local function within(part: number): number
+  return math.max(0, math.min(1, if part ~= part then 0 else part end))
+end
+
 --- A bar that is full where `part` is 1 and empty where it is 0, with `label` before it.
 function Ui.meter(label: string, part: number): Ui.Node
-  return { kind = "meter", text = label, part = math.max(0, math.min(1, if part ~= part then 0 else part end)) }
+  return { kind = "meter", text = label, part = within(part) }
 end
 
 --- A picture made with [`cosmic.svg`], such as a chart, for which `about` stands where it is not seen.
 function Ui.picture(picture: Svg.Node, about: string): Ui.Node
   return { kind = "picture", text = about, value = Svg.render(picture) }
+end
+
+--- A knob to drag, from 0 to 1, which stands at `value`. `change` is called with where it stands then.
+function Ui.slider(label: string, value: number, change: function(value: number)): Ui.Node
+  return {
+    kind = "slider",
+    text = label,
+    part = within(value),
+    does = function(_: string, now: string) change(tonumber(now) or 0) end,
+  }
+end
+
+--- A canvas that `draw` draws on, `height` high and as wide as its place, which the pen says. It is known by `about`, which
+--- is read to a person who does not see it: no two in a window have the same. `draw` is called after each view and each change of
+--- its size, and with `moves` each time that the screen is painted, with the seconds since some moment. A window has at most 8 surfaces, each at most 2048 high. The program draws on it by itself, so it stays quick where the page is busy.
+function Ui.surface(about: string, height: integer, draw: function(pen: Ui.Pen, seconds: number), opts?: Ui.SurfaceOptions): Ui.Node
+  local options: Ui.SurfaceOptions = opts or {}
+  local pointer = options.pointer
+  return {
+    kind = "surface",
+    text = about,
+    height = height,
+    draw = draw,
+    moves = options.moves,
+    does = if pointer ~= nil then function(_: string, value: string)
+      local x, y, down, wheel = value:match("^(%S+) (%S+) (%S+) (%S+)$")
+      pointer({ x = tonumber(x) or 0, y = tonumber(y) or 0, down = down == "1", wheel = tonumber(wheel) or 0 })
+    end else nil end,
+  }
 end
 
 --- `node`, known by `key` among the parts beside it. Give the parts of a list keys of their own where some come and go:
@@ -259,14 +439,17 @@ local record Drawn
   on?: boolean
   off?: boolean
   part?: number
+  height?: integer
   kids?: {Drawn}
   id?: integer
 end
 
 --- What is to open: see [`Ui.open`].
 local record Opened
-  what: string
+  what?: string
   edit?: boolean
+  window?: integer
+  find?: string
 end
 
 local record View
@@ -274,6 +457,7 @@ local record View
   count: integer
   title: string
   every?: integer
+  keys?: boolean
   open?: {Opened}
   root: Drawn
 end
@@ -283,24 +467,37 @@ local opened: mut {Opened} = {}
 
 --- Opens `what` on the desktop, as the word `open` of its shell does: a file, an app, one of its windows such as "guide", or
 --- a site, http://name/path. For what a button or Enter does: the desktop opens nothing without a press of the person's.
-function Ui.open(what: string)
-  opened[#opened + 1] = { what = what }
+function Ui.open(what: string, opts?: Ui.OpenOptions)
+  opened[#opened + 1] = { what = what, find = if opts ~= nil then opts.find else nil end }
+end
+
+--- Brings the window to the front whose number is `window`, as `look` of the desktop's server says them.
+function Ui.show(window: integer, opts?: Ui.OpenOptions)
+  opened[#opened + 1] = { window = window, find = if opts ~= nil then opts.find else nil end }
 end
 
 --- Opens the file `path` in the desktop's editor, as [`Ui.open`] opens one to be read.
-function Ui.edit(path: string)
-  opened[#opened + 1] = { what = path, edit = true }
+function Ui.edit(path: string, opts?: Ui.OpenOptions)
+  opened[#opened + 1] = { what = path, edit = true, find = if opts ~= nil then opts.find else nil end }
 end
 
 --- What an app hears.
 local record Heard
   files?: {string}
   tick?: boolean
+  key?: string
   view?: integer
   node?: integer
   event?: string
   value?: string
   count?: integer
+  surface?: string
+  question?: integer
+  gpu?: boolean
+  held?: boolean
+  seconds?: number
+  width?: number
+  height?: number
 end
 
 --- `text` as JSON takes it: a file or a program may have given bytes that are no text.
@@ -317,11 +514,16 @@ local function mapped<A is Some, B is Some>(list: {A}, f: function(A): B): {B}
   return out
 end
 
---- `node` as a view has it. What it does goes to `acts`, and its place there stands for it.
-local function drawn(node: Ui.Node, acts: mut {function(string, string)}): Drawn
+--- `node` as a view has it. What it does goes to `acts`, and its place there stands for it. A surface goes to `surfaces`.
+local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfaces: mut {string: Ui.Node}): Drawn
   local options, does, kids = node.options, node.does, node.kids
   if does ~= nil then acts[#acts + 1] = does end
   local id = if does ~= nil then #acts else nil end
+  if node.draw ~= nil then
+    local name = words(node.text) or ""
+    if surfaces[name] ~= nil then error("ui: two surfaces have the name \"" .. name .. "\"") end
+    surfaces[name] = node
+  end
   return {
     kind = node.kind,
     key = words(node.key),
@@ -333,14 +535,15 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}): Drawn
     on = node.on,
     off = node.off,
     part = node.part,
-    kids = if kids ~= nil then mapped(kids, function(kid: Ui.Node): Drawn return drawn(kid, acts) end) else nil end,
+    height = node.height,
+    kids = if kids ~= nil then mapped(kids, function(kid: Ui.Node): Drawn return drawn(kid, acts, surfaces) end) else nil end,
     id = id,
   }
 end
 
 --- The window of `app`, for a test. [`Ui.hear`] tells it what happens.
 function Ui.window(app: Ui.App): Ui.Window
-  return { app = app, count = 0, view = 0, acts = {} }
+  return { app = app, count = 0, view = 0, acts = {}, surfaces = {}, held = {} }
 end
 
 --- Has the app of `window` do what `line` says, and returns the view that it draws then, one line of JSON. Nil and a [`Failure`]
@@ -350,6 +553,21 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   if object == nil then return nil, why end
   local heard, wrong = Shape.record_of("Heard"):into(object)
   if heard == nil then return nil, wrong end
+  local surface = heard.surface
+  if surface ~= nil then
+    -- One that the last view does not have is drawn no more.
+    local marks: mut {{Json.Value}} = {}
+    local pen: Pen = { width = heard.width or 0, height = heard.height or 0, marks = marks, gpu = heard.gpu == true, held = if heard.held == true then window.held[surface] or "" else "" end }
+    local node = window.surfaces[surface]
+    local draw = if node ~= nil then node.draw else nil end
+    if draw ~= nil then draw(pen, heard.seconds or 0) end
+    local held: mut {string: string} = { [surface] = pen.held }
+    for name, bytes in pairs(window.held) do
+      if name ~= surface and window.surfaces[name] ~= nil then held[name] = bytes end
+    end
+    window.held = held
+    return Json.encode({ question = heard.question or 0, marks = Json.array(marks), moves = node ~= nil and node.moves == true })
+  end
   local app = window.app
   local changed, tick = app.changed, app.tick
   if changed ~= nil then
@@ -363,6 +581,8 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     if view < seen then window.acts[view] = nil end
   end
   if heard.tick == true and tick ~= nil then tick() end
+  local pressed, key = heard.key, app.key
+  if pressed ~= nil and key ~= nil then key(pressed) end
   window.count = heard.count or window.count
   local view, node, event = heard.view, heard.node, heard.event
   if view ~= nil and node ~= nil and event ~= nil then
@@ -372,7 +592,9 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     if does ~= nil then does(event, heard.value or "") end
   end
   local acts: mut {function(string, string)} = {}
-  local root = drawn(app.draw(), acts)
+  local surfaces: mut {string: Ui.Node} = {}
+  local root = drawn(app.draw(), acts, surfaces)
+  window.surfaces = surfaces
   window.view = window.view + 1
   window.acts[window.view] = acts
   local now: View = {
@@ -380,11 +602,33 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     count = window.count,
     title = String.as_utf8(app.title),
     every = if tick ~= nil then math.max(1, app.every or 60) else nil end,
+    keys = if key ~= nil then true else nil end,
     open = if #opened > 0 then opened else nil end,
     root = root,
   }
   opened = {}
   return Json.encode_any(now)
+end
+
+--- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
+--- `Ui.desk("look")` has the windows, and `Ui.desk("close", { windows = Json.array({ 3 }) })` closes one. `cosmic docs desktop-apps` lists
+--- them. "agent" and "tell" cost money: each press of a button, or of Enter in a field, pays for one of them at most, in the 5 seconds
+--- after it. Nil and a [`Failure`] where the
+--- desktop refused it, or there is none.
+function Ui.desk(what: string, args?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
+  local McpClient = require("cosmic.mcp.client")
+  local Net = require("cosmic.net")
+  local conn, unheard = Net.connect(Net.unix(DESKTOP), { timeout_ns = ANSWER_NS })
+  if conn == nil then return nil, Failure.within(unheard, "ui: the desktop") end
+  local desk = McpClient.stdio(conn, conn)
+  local got, why = desk:call(what, args or {})
+  local _, _ = desk:close()
+  if got == nil then return nil, why end
+  if got.isError == true then
+    local said = got.content[1]
+    return nil, Failure.new("ui: " .. (if said ~= nil then said.text else nil end or "the desktop refused it"))
+  end
+  return Json.object_of(got.structuredContent) or {}
 end
 
 --- Runs `app` until its window is closed: the last statement of its file. Raises where it is started elsewhere than on

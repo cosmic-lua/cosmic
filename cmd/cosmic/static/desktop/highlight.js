@@ -1,6 +1,7 @@
 // The colors of what is typed. The browser's own field takes the keys and shows the caret, and behind it lies the same
 // text in color. A key is shown at once, in the color of what it was typed in; then cosmic (cosmic/highlight.tl) reads the
 // text, and only the lines that it colors otherwise are written again.
+import {finder} from './find.js';
 const PLAIN_FROM = 400_000, SHOWN_PLAIN_FROM = 100_000, encoder = new TextEncoder();
 /** A new node of the class `className`. */
 export const el = (name, className) => Object.assign(document.createElement(name), {className});
@@ -90,13 +91,14 @@ export class Colors {
   /** Shows the field's text, which changed. */
   draw() {
     const text = this.field.value;
-    if (this.off || text.length > PLAIN_FROM) return this.plain();
+    if (!this.finds && (this.off || text.length > PLAIN_FROM)) return this.plain();
     const now = text.split('\n'), {shown} = this;
     let head = 0, tail = 0;
     while (head < shown.length && head < now.length && words(shown[head]) === now[head]) head++;
     while (tail < shown.length - head && tail < now.length - head && words(shown.at(-1 - tail)) === now.at(-1 - tail)) tail++;
     this.set([...shown.slice(0, head), ...now.slice(head, now.length - tail).map((line, i) => typed(head + i < shown.length - tail ? shown[head + i] : [], line)), ...shown.slice(shown.length - tail)], head, tail);
-    this.follow(); this.ask();
+    if (this.finds) this.field.classList.add('colored');
+    this.follow(); if (!this.off && text.length <= PLAIN_FROM) this.ask();
   }
   /** Takes `all` for the lines: the first `head` and the last `tail` are as they were. */
   set(all, head, tail) {
@@ -120,10 +122,10 @@ export class Colors {
         text = this.field.value;
         const spans = await this.read(text);
         if (this.off) return;
-        if (!spans) { this.off = true; return this.plain(); }
+        if (!spans) { this.off = true; return this.finds ? undefined : this.plain(); }
         if (text === this.field.value) this.color(text, spans);
       }
-    } catch { this.plain(); } finally { this.asking = false; }
+    } catch { if (!this.finds) this.plain(); } finally { this.asking = false; }
   }
   color(text, spans) {
     if (text.length > PLAIN_FROM) return this.plain();
@@ -140,6 +142,14 @@ export class Colors {
   parts(line) { const {shown} = this; return !this.off && shown.length === 1 && words(shown[0]) === line ? shown[0] : null; }
   /** Reads the text by `read` from now on, or shows the field's own where it is null. */
   by(read) { this.read = read; this.off = !read; this.draw(); }
+  /** Has the text lie behind the field, where `on`, also where it has no colors: there it can be marked. */
+  found(on) { this.finds = on; this.draw(); }
+  /** Where in the text the place `offset` of `node` is, which lies in a line behind the field. */
+  place(node, offset) {
+    const line = this.nodes.findIndex(one => one.contains(node)), before = document.createRange();
+    before.setStart(this.nodes[line], 0); before.setEnd(node, offset);
+    return this.shown.slice(0, line).reduce((all, line) => all + words(line).length + 1, 0) + before.toString().length;
+  }
   /** Lets the field show its own text. */
   plain() { this.field.classList.remove('colored'); this.back.replaceChildren(); this.nodes = []; this.shown = []; }
 }
@@ -154,5 +164,19 @@ export function editor(value, read) {
     const line = text.value.slice(0, text.selectionStart).split('\n').length - 1, at = colors.nodes[line]?.offsetTop ?? text.scrollHeight * line / text.value.split('\n').length;
     if (at < text.scrollTop || at > text.scrollTop + text.clientHeight - 60) text.scrollTop = Math.max(0, at - text.clientHeight / 3);
   };
-  return {node, text, reveal, draw: () => colors.draw()};
+  /** Looks for words in the text, as `finder` of find.js does, which lies behind the field. The last one shown is chosen in it, unless
+   *  the person went on in the text meanwhile. */
+  const finds = says => {
+    colors.found(true);
+    let went = false;
+    const goes = () => { went = true; }, steps = ['focus', 'input', 'keydown', 'pointerdown'], looks = finder(back, says, () => { text.scrollTop = back.scrollTop; });
+    for (const step of steps) text.addEventListener(step, goes);
+    return {look(words) { went = false; looks.look(words); }, go(step) { went = false; looks.go(step); }, drop(had) {
+      const mark = looks.drop();
+      for (const step of steps) text.removeEventListener(step, goes);
+      if (had && !went && mark?.startContainer.isConnected) text.setSelectionRange(colors.place(mark.startContainer, mark.startOffset), colors.place(mark.endContainer, mark.endOffset));
+      colors.found(false);
+    }};
+  };
+  return {node, text, reveal, finds, draw: () => colors.draw()};
 }

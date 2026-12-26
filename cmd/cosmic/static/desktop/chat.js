@@ -171,8 +171,9 @@ export class Chat {
   drop() { this.epoch++; const {program} = this; this.program = this.agent = this.starting = null; program?.kill(130); }
   give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
 
-  /** Sends `text`, of the person's, or of a page they clicked in, which takes back no No. */
-  async say(text, page = false) {
+  /** Sends `text`, of the person's, or of a page they clicked in, which takes back no No. `alone`: it goes without the words that
+   *  wait for the next message, and answers no question. */
+  async say(text, page = false, alone = page) {
     if (this.closed) throw new Error('that chat is closed');
     if (!text.trim() || this.stopped) return;
     if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
@@ -184,10 +185,10 @@ export class Chat {
     const {length} = await this.page.models();
     if (mine !== this.epoch) { if (!page) this.text.value ||= text; return; }
     if (!length) { this.text.value ||= text; return this.keyless(); }
-    if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page); }
+    if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page, alone); }
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
-    if (!page) this.unasks();
-    if (!page && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
+    if (!alone) this.unasks();
+    if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
     // What a page or another agent says answers no question of the person's.
@@ -215,7 +216,7 @@ export class Chat {
     if (w) this.turn.windows.add(w);
     this.turn.says.textContent = said;
   }
-  /** The files of the person's that the agent changed. */
+  /** The files that were there before, which the agent changed. */
   changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else { this.add(this.undos(names)); this.down(); } }
   /** A row with a button for each of the files `names`, which gives back what the person had. */
   undos(names) {
@@ -225,7 +226,7 @@ export class Chat {
       button.dataset.path = path;
       button.onclick = () => {
         button.disabled = true;
-        this.page.undo(path).then(agents => { for (const one of this.log.querySelectorAll('.undo')) if (one.dataset.path === path) one.textContent = `${agents ? 'Undo' : 'Redo'} ${path}`; }, error => this.bad(error.message)).finally(() => { button.disabled = false; });
+        this.page.undo(path).then(agents => { for (const one of this.log.querySelectorAll('.undo')) if (one.dataset.path === path) { one.textContent = agents === null ? `${path} is back` : `${agents ? 'Undo' : 'Redo'} ${path}`; if (agents === null) { one.dataset.path = ''; one.disabled = true; } } }, error => this.bad(error.message)).finally(() => { button.disabled = !button.dataset.path; });
       };
       row.append(button);
     }

@@ -7,6 +7,7 @@
 local Fuzz = require("cosmic.fuzz")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Packet = require("cosmic.netstack.packet")
 
 local A <const> = "100.64.0.1"
@@ -19,14 +20,14 @@ local B6 <const> = "fd7a:115c:a1e0::2"
 local function samples(): {string}
   local all: mut {string} = {}
   local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
-  local made_a = assert(Netstack.new({ addresses = { A, A6 }, seed = 1, output = function(packet: string)
+  local made_a = assert(Netstack.new({ addresses = { A, A6 }, seed = 1, output = NetstackFixture.whole(function(packet: string)
     all[#all + 1] = packet
     assert(b):input(packet)
-  end }))
-  local made_b = assert(Netstack.new({ addresses = { B, B6 }, seed = 2, output = function(packet: string)
+  end) }))
+  local made_b = assert(Netstack.new({ addresses = { B, B6 }, seed = 2, output = NetstackFixture.whole(function(packet: string)
     all[#all + 1] = packet
     assert(a):input(packet)
-  end }))
+  end) }))
   a, b = made_a, made_b
   for _, host in ipairs({ B, B6 }) do
     local listener = assert(made_b:listen(80))
@@ -80,7 +81,7 @@ local function fuzz_a_stack_takes_any_packet(): Fuzz.Target
       return edited
     end,
     check = function(input: string): boolean, string
-      local stack = assert(Netstack.new({ addresses = { B, B6 }, seed = 3 }))
+      local stack = NetstackFixture.held({ addresses = { B, B6 }, seed = 3 })
       local _ = assert(stack:listen(80))
       local _ = assert(stack:datagram(53))
       local before = stack.counts.dropped
@@ -91,7 +92,7 @@ local function fuzz_a_stack_takes_any_packet(): Fuzz.Target
       else
         Fuzz.label("taken")
       end
-      for _, out in ipairs(stack:packets()) do
+      for _, out in ipairs(NetstackFixture.sent(stack)) do
         local header, why = Packet.parse(out)
         if header == nil then
           return false, "the stack sent a packet that does not parse: " .. tostring(why)

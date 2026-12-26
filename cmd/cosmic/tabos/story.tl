@@ -356,12 +356,15 @@ cosmic docs "what you want"     find how
 git clone URL                   someone's code, to change       (cosmic key github)
 open chat                       someone who writes programs   (cosmic key openrouter)
 open agent                      one more of them, with a chat of its own
+LINE | comment WORDS            asks them about what a line prints
 cosmic tailscale up             your other machines
 cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
 cosmic lock                     a lock that only your passkey opens
 cosmic download                 all of this, in one file
+cosmic status                   how this tab stands           (cosmic update)
 
 open files                      more windows                  (open machines, open log)
+open search                     words in all windows and files (Cmd-F)
 ]==]
 
 --- `sky.svg` in the terminal's directory is the sky, where there is one.
@@ -413,7 +416,7 @@ local class Story
 
   function put(self, path: string, body: string): (true) | (nil, Failure)
     self.wrote[#self.wrote + 1] = path
-    return self.files:write(path, body, if path:find("%.csv$") ~= nil then "text/csv" elseif path:find("%.svg$") ~= nil then "image/svg+xml" else "text/plain; charset=utf-8" end)
+    return self.files:write(path, body)
   end
 
   function now(self, ask: Ask): (Now) | (nil, Failure)

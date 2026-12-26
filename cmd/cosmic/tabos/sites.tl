@@ -24,12 +24,15 @@ local record Ask
   method: string
   headers: {string: string}
   body: string?
-  --- Where it comes from: the origin of the page that asks, "" for none (what is typed).
+  --- Where it comes from: the origin of the page that asks, "" for none (what is typed), or "agent" for an agent or a page of the
+  --- desktop's own. That one is led to no other site: each is let go by the person, so the page looks at where it leads.
   from: string
   --- Whether it asks for a page to show, and not for a part of the one that asks. A part comes from its own site alone.
   page: boolean
   --- The page that asks for a part, whose cookies the answer brings.
   at: string?
+  --- Whether nothing listened where it asked last.
+  mut lost: boolean
 end
 
 local record Cookie
@@ -82,16 +85,24 @@ local function whole(ways: Tunnels.Ways, url: string): (Url.Parts, string) | (ni
   if not plain(parts.host) then
     return nil, Failure.new("not a name of a machine: " .. parts.host)
   end
-  local suffix = ways:suffix()
-  if parts.scheme == "https" and suffix ~= "" and parts.host:find("[.:]") == nil and ways:lookup(parts.host) ~= nil then
+  local name = if parts.scheme == "https" then ways:full(parts.host) else parts.host end
+  if name ~= parts.host then
     local rest = url:match("^%w+://[^/?#]*(.*)$") or ""
     local port = if parts.port ~= nil and parts.port ~= 443 then ":" .. tostring(parts.port) else "" end
-    local full = "https://" .. parts.host:lower() .. "." .. suffix .. port .. rest
+    local given = parts.userinfo
+    local user = if given ~= nil then given .. "@" else "" end
+    local full = "https://" .. user .. name .. port .. rest
     local again, bad2 = Url.parse(full)
     if again == nil then return nil, bad2 end
     return again, full
   end
   return parts, url
+end
+
+--- Where `res`, which `url` answered, leads.
+local function leads(res: Http.Response, url: string): string?
+  local to = res.headers["location"]
+  return if to ~= nil and res.status >= 300 and res.status <= 399 then Url.resolve(url, to) else nil end
 end
 
 local class Sites
@@ -194,8 +205,8 @@ local class Sites
 
   --- Opens `ask`, following its redirects: the response, whose body is still to read, where it was found, and what
   --- site led there last.
-  function open(self, ways: Tunnels.Ways, ask: Ask, wait: integer): (Http.Response, string, Url.Parts, string) | (nil, Failure)
-    local url, method, body, from = ask.url, ask.method, ask.body, ask.from
+  function open(self, ways: Tunnels.Ways, ask: Ask, wait: integer, at?: string): (Http.Response, string, Url.Parts, string) | (nil, Failure)
+    local url, method, body, from = at or ask.url, ask.method, ask.body, ask.from
     if method == "TRACE" or method == "TRACK" or method == "CONNECT" then
       return nil, Failure.new("no page may send " .. method)
     end
@@ -226,28 +237,47 @@ local class Sites
         -- A tailnet's certificates come from Let's Encrypt, whose servers offer no hybrid key exchange; WireGuard is around it.
         classical = true, ca = if self.ca ~= "" then self.ca else nil end, low_speed_bytes = if wait == Http.FOREVER then 0 else nil end,
         dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
-          return ways:dial(host, port, { timeout_ns = WAIT })
+          -- So it is too where the request's own time ends first.
+          ask.lost = true
+          local conn, why = ways.router:dial(host, port, WAIT)
+          ask.lost = conn == nil
+          if conn == nil then return nil, why end
+          return conn
         end })
       if res == nil then return nil, failed end
       local set = res.headers["set-cookie"]
       if set ~= nil then self:take(parts, set, false) end
-      local to = res.headers["location"]
-      if to == nil or res.status < 300 or res.status > 399 then return res, url, parts, from end
+      local to = leads(res, url)
+      if to == nil then return res, url, parts, from end
+      if from == "agent" then
+        local next_parts, bad = whole(ways, to)
+        if next_parts == nil then
+          local _, _ = res:close()
+          return nil, bad
+        end
+        if origin_of(next_parts) ~= site then return res, url, parts, from end
+      end
       local _, _ = res:close()
       if res.status == 303 or (method == "POST" and (res.status == 301 or res.status == 302)) then
         if method ~= "HEAD" then method, body = "GET", nil end
       end
-      local next_url = Url.resolve(url, to)
       -- What another site led to stays led by another site.
-      if from ~= "" and not same then from = "null" end
-      url = next_url
+      if from ~= "" and from ~= "agent" and not same then from = "null" end
+      url = to
     end
     return nil, Failure.new("too many redirects")
   end
 
-  --- All of what `ask` asks for.
-  function fetch(self, ways: Tunnels.Ways, ask: Ask): (Http.Response, string, string, string, string, string) | (nil, Failure)
-    local res, url, parts, from = self:open(ways, ask, WAIT)
+  --- All of what `ask` asks for, at the first of `urls` where something listens.
+  function fetch(self, ways: Tunnels.Ways, ask: Ask, urls: {string}): (Http.Response, string, string, string, string, string) | (nil, Failure)
+    local res, url, parts, from = self:open(ways, ask, WAIT, urls[1])
+    local other = urls[2]
+    -- What else fails, such as a certificate, is not a reason to go on without TLS.
+    if res == nil and other ~= nil and ask.lost then
+      local first = url
+      res, url, parts, from = self:open(ways, ask, WAIT, other)
+      if res == nil and ask.lost then return nil, first end
+    end
     if res == nil then return nil, url end
     local pieces: mut {string} = {}
     local size = 0
@@ -276,6 +306,11 @@ end
 local record Kept
   type Ask = Ask
   type Sites = Sites
+end
+
+--- Where `res`, which `url` answered, leads.
+function Kept.leads(res: Http.Response, url: string): string?
+  return leads(res, url)
 end
 
 --- The sites, with the cookies that `keys` holds.

@@ -10,7 +10,6 @@ local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
-local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Child = require("cosmic.child")
@@ -18,7 +17,7 @@ local fixture = require("internal.build.child_lua_fixture")
 local Bench = require("cosmic.bench")
 local GitFixture = require("internal.build.git_fixture")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" }, { calls = "setid" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" } } }
 
 --- HEAD, HEAD~1 and HEAD~2 of the scratch repository, its tag `v1`
 --- (an annotated tag, so its own object) and HEAD~2's a.txt.
@@ -930,6 +929,12 @@ local function test_an_empty_dot_git_is_no_repository(tmp: string)
   assert(Fs.mkdirs(dir .. "/.git"))
   local repo, why = Git.open(dir, { plain = true })
   assert(repo == nil and tostring(why):find("not inside a git worktree", 1, true) ~= nil, tostring(why))
+  assert(why.errno == sys.ENOENT)
+  -- One whose files are gone is a repository that cannot be read.
+  assert(Fs.mkdirs(tmp .. "/linked"))
+  assert(Fs.write(tmp .. "/linked/.git", "gitdir: " .. tmp .. "/gone\n"))
+  local linked, gone = Git.open(tmp .. "/linked", { plain = true })
+  assert(linked == nil and gone.errno == 0, tostring(gone))
 end
 
 --- The refusals a hostile worktree or repository meets: a path through
@@ -1616,103 +1621,23 @@ local function test_the_umask_cuts_each_mode(tmp: string)
   end
 end
 
---- core.sharedRepository gives the index the mode git gives it: what the group or all may do is added to the umask's
---- mode, and an octal mode stands alone.
-local function test_shared_repository_gives_the_index_its_mode(tmp: string)
+--- A repository a group shares is refused, and the message says how to turn that off; one that names the umask, or that
+--- turns it off, opens.
+local function test_a_repository_a_group_shares_is_refused(tmp: string)
   local root = tmp .. "/repo"
   empty(root, "main")
-  put(root, "a", "a\n")
   local config = assert(Fs.read(root .. "/.git/config"))
-  local plain = 0
-  local function mode(value: string): integer
+  local function open(value: string): string
     put(root, ".git/config", config .. "[core]\n\tsharedRepository" .. value .. "\n")
-    assert(assert(Git.open(root)):add({ "a" }))
-    return assert(Fs.stat(root .. "/.git/index")).mode & 0xFFF
+    local repo, why = Git.open(root)
+    return if repo ~= nil then "" else why.message end
   end
-  plain = mode(" = umask")
-  -- What the umask leaves of 0666, as git's lock files start.
-  local fd = assert(sys.open(tmp .. "/made", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1b6))
-  assert(sys.close(fd))
-  assert(plain == (assert(Fs.stat(tmp .. "/made")).mode & 0xFFF))
-  for _, value in ipairs({ " = false", " = 0" }) do
-    assert(mode(value) == plain, value)
+  for _, value in ipairs({ " = umask", " = false", " = 0" }) do
+    assert(open(value) == "", value .. ": " .. open(value))
   end
-  for value, want in pairs({ [" = group"] = 0x1B0, [" = true"] = 0x1B0, [""] = 0x1B0, [" = 1"] = 0x1B0,
-      [" = all"] = 0x1B4, [" = world"] = 0x1B4, [" = everybody"] = 0x1B4, [" = 2"] = 0x1B4 }) do
-    assert(mode(value) == (plain | want), value .. " gave " .. string.format("%o", mode(value)))
+  for _, value in ipairs({ " = group", " = true", "", " = 1", " = all", " = world", " = everybody", " = 2", " = 0660" }) do
+    assert(open(value):find("`git config core.sharedRepository umask` turns it off", 1, true) ~= nil, value .. ": " .. open(value))
   end
-  assert(mode(" = 0640") == 0x1A0 and mode(" = 0660") == 0x1B0, "an octal mode")
-  put(root, ".git/config", config .. "[core]\n\tsharedRepository = 0060\n")
-  local added, why = assert(Git.open(root)):add({ "a" })
-  assert(added == nil and tostring(why):find("core.sharedRepository is 0060", 1, true) ~= nil, tostring(why))
-  assert(not assert(Fs.status(root .. "/.git/index.lock")).exists, "the lock is left")
-end
-
---- core.sharedRepository gives what git shares of a repository the mode git gives it: loose objects, packs, refs, reflogs,
---- a linked worktree's HEAD, and each directory made for them, with its setgid bit. One that was there keeps its mode.
-local function test_shared_repository_covers_the_store_and_the_logs(tmp: string)
-  -- A system may refuse the setgid bit, or drop it, where the directory's group is not this user's.
-  assert(Fs.mkdirs(tmp .. "/probe"))
-  assert(sys.chmod(tmp .. "/probe", 0x1F8))
-  local _, _ = sys.chmod(tmp .. "/probe", 0x5F8)
-  local refused = 0x400 & ~assert(Fs.stat(tmp .. "/probe")).mode
-  local packs = "testdata/git/scratch/dotgit/objects/pack/"
-  local pack = ""
-  for _, name in ipairs(assert(Fs.list(packs))) do
-    if name:sub(-5) == ".pack" then pack = assert(Fs.read(packs .. name)) end
-  end
-  for value, want in pairs({ ["group"] = { dir = 0x5F8, file = 0x1B0, object = 0x120 },
-      ["all"] = { dir = 0x5FD, file = 0x1B4, object = 0x124 }, ["0640"] = { dir = 0x5E8, file = 0x1A0, object = 0x120 },
-      ["0600"] = { dir = 0x1C0, file = 0x180, object = 0x100 } }) do
-    local root = tmp .. "/" .. value
-    empty(root, "main")
-    local config = assert(Fs.read(root .. "/.git/config"))
-    put(root, ".git/config", config .. "[core]\n\tsharedRepository = " .. value .. "\n")
-    local before = assert(Fs.stat(root .. "/.git/refs/heads")).mode
-    put(root, "a", value .. "\n")
-    local repo = assert(Git.open(root))
-    assert(repo:add({ "a" }))
-    local oid = assert(repo:commit({ message = "one", author = WHO, committer = WHO }))
-    assert(repo:branch("x/y", WHO))
-    assert(repo:index_pack(pack))
-    assert(repo:worktree_add(tmp .. "/p-" .. value .. "/wt-" .. value, "HEAD"))
-    --- Raises unless `path` has the bits a named value adds, or exactly those of an octal one.
-    local function has(path: string, bits: integer)
-      local mode = assert(Fs.stat(root .. "/.git/" .. path)).mode & 0xFFF
-      assert(if value:sub(1, 1) == "0" then mode == bits else (mode & bits) == bits end,
-        value .. " " .. path .. " " .. string.format("%o", mode))
-    end
-    local object = "objects/" .. oid:sub(1, 2)
-    for _, dir in ipairs({ object, "objects/pack", "logs", "logs/refs/heads", "logs/refs/heads/x", "refs/heads/x", "worktrees" }) do
-      has(dir, (want.dir & ~refused) | (before & 0x400))
-    end
-    for _, dir in ipairs({ "p-" .. value, "p-" .. value .. "/wt-" .. value }) do
-      has("../../" .. dir, (want.dir & ~refused) | (before & 0x400))
-    end
-    for _, file in ipairs({ "index", "logs/HEAD", "logs/refs/heads/main", "refs/heads/main", "refs/heads/x/y",
-        "worktrees/wt-" .. value .. "/HEAD", "worktrees/wt-" .. value .. "/index" }) do
-      has(file, want.file)
-    end
-    has(object .. "/" .. oid:sub(3), want.object)
-    for _, name in ipairs(assert(Fs.list(root .. "/.git/objects/pack"))) do
-      has("objects/pack/" .. name, want.object)
-      assert((assert(Fs.stat(root .. "/.git/objects/pack/" .. name)).mode & 0x92) == 0, name .. " is writable")
-    end
-    assert(assert(Fs.stat(root .. "/.git/refs/heads")).mode == before, "a directory that was there")
-    assert(sys.chmod(root .. "/.git/logs/HEAD", 0x1A4))
-    put(root, "a", "two\n")
-    assert(repo:add({ "a" }))
-    assert(repo:commit({ message = "two", author = WHO, committer = WHO }))
-    has("logs/HEAD", want.file)
-  end
-  -- The mode is set before the file has its name, so a mode refused leaves no file.
-  local root = tmp .. "/refused"
-  empty(root, "main")
-  assert(Fs.mkdirs(root .. "/.git/objects/pack"))
-  put(root, ".git/config", assert(Fs.read(root .. "/.git/config")) .. "[core]\n\tsharedRepository = 0040\n")
-  local kept, why = assert(Git.open(root)):index_pack(pack)
-  assert(kept == nil and tostring(why):find("core.sharedRepository is 0040", 1, true) ~= nil, tostring(why))
-  assert(#assert(Fs.list(root .. "/.git/objects/pack")) == 0, "a file is left")
 end
 
 --- A checkout records what the tree holds and the stat data of the file it wrote, with no second read of it: where
@@ -2295,46 +2220,29 @@ local function bench_rev_deep_in_packed_history(b: Bench.B)
   end
 end
 
---- What config files name: each include, its own includes too, whatever an `includeIf` asks, there or not; and each
---- hooks directory. A device is passed over, a cycle ends, and what cannot be read as git reads it is refused.
-local function test_config_paths_names_includes_and_hooks(tmp: string)
-  assert(Fs.mkdirs(tmp))
-  local function write(name: string, text: string)
-    assert(Fs.write(tmp .. "/" .. name, text))
+--- A FIFO or a device that a repository holds or its config names, and a file past 1 MiB, do not hold or fill the
+--- process that opens it.
+local function test_open_waits_for_no_fifo(tmp: string)
+  local dir = tmp .. "/r"
+  assert(Git.init(dir))
+  local config = assert(Fs.read(dir .. "/.git/config"))
+  assert(sys.mkfifo(tmp .. "/fifo", 0x180))
+  assert(Fs.write(dir .. "/.git/config", config .. "[include]\n\tpath = " .. tmp .. "/fifo\n\tpath = /dev/zero\n"))
+  assert(Git.open(dir, { plain = true }))
+  for _, name in ipairs({ "commondir", "objects/info/alternates", "config" }) do
+    local file = dir .. "/.git/" .. name
+    assert(Fs.mkdirs(Fs.dirname(file)))
+    local _, _ = Fs.remove(file)
+    assert(sys.mkfifo(file, 0x180))
+    local repo, why = Git.open(dir, { plain = true })
+    if name == "config" then
+      assert(repo == nil and tostring(why):find("not a regular file", 1, true) ~= nil, tostring(why))
+    else
+      assert(repo ~= nil, tostring(why))
+    end
+    assert(Fs.remove(file))
   end
-  write("a", "[core]\n\thooksPath = .githooks\n[include]\n\tpath = b\n\tpath = gone\n\tpath = /dev/zero\n" ..
-      "[includeIf \"onbranch:never\"]\n\tpath = c\n")
-  write("b", "[include]\n\tpath = a\n")
-  write("c", "[core]\n\thooksPath = :(optional)/srv/hooks\n\thooksPath =\n\tworktree = ../..\n")
-  local paths = assert(Git.config_paths({ tmp .. "/a", tmp .. "/none" }))
-  local want = { tmp .. "/a", tmp .. "/b", tmp .. "/gone", "/dev/zero", tmp .. "/c", tmp .. "/none" }
-  assert(table.concat(paths.files, "\n") == table.concat(want, "\n"), table.concat(paths.files, "\n"))
-  assert(table.concat(paths.hooks, " ") == ".githooks /srv/hooks", table.concat(paths.hooks, " "))
-  assert(#paths.worktrees == 1 and paths.worktrees[1] == "../..")
-  local refusals: {string: string} = { ["[include]\npath = ~cosmic-test-absent/x\n"] = "not found",
-    ["[core]\nhooksPath = ~cosmic-test-absent/x\n"] = "not found", [("#"):rep(1024 * 1024 + 1)] = "larger than 1 MiB" }
-  for text, want_why in pairs(refusals) do
-    write("bad", text)
-    local got, why = Git.config_paths({ tmp .. "/bad" })
-    assert(got == nil and tostring(why):find(want_why, 1, true) ~= nil, text:sub(1, 40) .. ": " .. tostring(why))
-  end
-  -- `~name/` is the home the account service gives the account, whatever HOME says; the rest is as written.
-  local kept = assert(assert(Proc.user("root")).home)
-  write("home", "[include]\npath = ~root/x\n[core]\nhooksPath = ~root\n")
-  local homed = assert(Git.config_paths({ tmp .. "/home" }))
-  assert(homed.files[2] == kept .. "/x" and homed.hooks[1] == kept, tostring(homed.files[2]))
-  -- A subsection may hold a bracket, a quote or a backslash, and a line several headers.
-  write("odd", '[branch "a]b"] remote = x\n[branch "a\\"[\\\\"]\n\tremote = y\n[x] [core] hooksPath = odd\n')
-  assert(assert(Git.config_paths({ tmp .. "/odd" })).hooks[1] == "odd")
-  -- A line git refuses, or that this reader alone does, hides nothing below it.
-  write("bad", 'x\n[ "y"]\nz = 1\n[core\n[core]\n?\nhooksPath = odd\0x\n')
-  assert(assert(Git.config_paths({ tmp .. "/bad" })).hooks[1] == "odd")
-  -- Conditional includes past git's depth are not read, but where one is met again less deep, what it includes is.
-  for i = 1, 14 do
-    write("n" .. tostring(i), "[includeIf \"onbranch:x\"]\n\tpath = n" .. tostring(i + 1) .. "\n")
-  end
-  assert(#assert(Git.config_paths({ tmp .. "/n1" })).files == 11)
-  write("again", "[include]\n\tpath = n1\n\tpath = n9\n")
-  local again = assert(Git.config_paths({ tmp .. "/again" })).files
-  assert(again[#again] == tmp .. "/n15", table.concat(again, "\n"))
+  assert(Fs.write(dir .. "/.git/config", ("#"):rep(1024 * 1024 + 1)))
+  local large, large_why = Git.open(dir, { plain = true })
+  assert(large == nil and tostring(large_why):find("larger than 1 MiB", 1, true) ~= nil, tostring(large_why))
 end

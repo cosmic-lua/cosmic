@@ -203,22 +203,34 @@ Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a mod
 cosmic key openrouter
 ```
 
-The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. It asks you before it opens a site, reaches a host, or closes a window where something runs or is not saved:
+The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. It asks you before it opens a site or reaches a host. The rest of the desktop is free to it, but for a window with a text that you have not saved, and what was in a file before it changed it stays in `.old/`:
 
 ```sh
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
 ```
 
-`open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. An agent can also
-draw an app that stays. Ask one: "Make a side panel app that shows my agents."
+`open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. To speak of something that you
+see, select it and press Comment, or put `comment` behind a line:
+
+```sh
+cosmic check 2>&1 | comment what do I do about this
+```
+
+An agent can also draw an app that stays. Ask one: "Make a side panel app that shows my agents."
 
 An app is a file in `apps`, and it opens again with the desktop. `open NAME` opens one that you closed, and `rm` ends it. If
 one is in your way at the start, add `?plain` to the address: the desktop starts without apps and without your `desktop.css`.
 
-Encrypt what this tab keeps, with a passkey:
+Lock what this tab keeps with a passkey:
 
 ```sh
 cosmic lock
+```
+
+See the version, and whether the lock and your networks are on. `cosmic update` loads a newer version when there is one:
+
+```sh
+cosmic status
 ```
 
 Go on at another computer, with all that is here in one file:

@@ -24,6 +24,7 @@ local record View
   view: integer
   count: integer
   title: string
+  keys?: boolean
   every?: integer
   root: Part
 end
@@ -63,6 +64,7 @@ local function heard(window: Ui.Window, line: string): View
     count = Json.integer_of(fields["count"])!,
     title = Json.string_of(fields["title"])!,
     every = Json.integer_of(fields["every"]),
+    keys = Json.boolean_of(fields["keys"]),
     root = part_of(fields["root"]),
   }
 end
@@ -167,6 +169,25 @@ local function test_files_and_time_come_before_the_view()
   assert(heard(Ui.window(often), "{}").every == 1)
 end
 
+local function test_a_key_comes_before_the_view()
+  local seen = ""
+  local function draw(): Ui.Node return Ui.text(seen) end
+  local window = Ui.window({ title = "Test", draw = draw, key = function(key: string)
+    seen = seen .. key .. ";"
+  end })
+  assert(heard(window, "{}").keys == true)
+  assert(heard(window, '{"view": 1, "key": "ArrowLeft"}').root.text == "ArrowLeft;")
+  assert(heard(window, '{"view": 2, "key": " "}').root.text == "ArrowLeft; ;")
+  -- One that takes none is told of none.
+  local other = drawing(draw)
+  assert(heard(other, "{}").keys == nil and heard(other, '{"key": "a"}').root.text == "ArrowLeft; ;")
+end
+
+local function test_where_there_is_no_desktop_a_call_to_it_fails()
+  local got, why = Ui.desk("look")
+  assert(got == nil and why.message:find("the desktop", 1, true) ~= nil, tostring(why))
+end
+
 local function test_the_other_parts()
   local window = drawing(function(): Ui.Node
     return Ui.column({
@@ -200,14 +221,98 @@ local function test_what_is_opened_goes_with_the_next_view()
       return Ui.button("Go", function()
         Ui.open("guide")
         Ui.edit("notes.md")
+        Ui.show(3, { find = "plan" })
       end)
     end,
   })
   assert(Json.decode_object(Ui.hear(window, "{}")!)!["open"] == nil)
   local said = Ui.hear(window, '{"view": 1, "node": 1, "event": "press", "value": "", "count": 1}')!
-  assert(said:find('"open":[{"what":"guide"},{"edit":true,"what":"notes.md"}]', 1, true) ~= nil or
-      said:find('"open":[{"what":"guide"},{"what":"notes.md","edit":true}]', 1, true) ~= nil, said)
+  assert(Json.canonical(Json.encode_any(Json.decode_object(said)!["open"])!)! ==
+      '[{"what":"guide"},{"edit":true,"what":"notes.md"},{"find":"plan","window":3}]', said)
   assert(Json.decode_object(Ui.hear(window, "{}")!)!["open"] == nil)
+end
+
+local function test_a_surface_is_drawn_when_it_is_asked_for()
+  local seen: mut {Ui.Pointer} = {}
+  local window = Ui.window({
+    title = "Test",
+    draw = function(): Ui.Node
+      return Ui.surface("Chart", 200, function(pen: Ui.Pen, seconds: number)
+        pen:clear("paper")
+        pen:rect(1, 2, 3, 4, "ink")
+        pen:circle(5, 6, 7, "#ff8800")
+        pen:line({ 0, 0, seconds, pen.width }, "link")
+        pen:shape({ 0, 0, 1, 0, 1, 1 }, "star")
+        pen:text(1, 2, "\xff!", "text")
+        pen:rect(0 / 0, 0, 1, 1, "ink")
+        pen:line({ 0, math.huge }, "ink")
+        pen:line({ 0, 0, 1, 1 }, "ink", 0 / 0)
+        pen:rect(0, 0, 1, 1, "\xff")
+        pen:shade("fn color", { 1 }, "abcd")
+        pen:pixels(0, 0, 1, 1, "\0\0\0\xff")
+      end, { moves = true, pointer = function(at: Ui.Pointer) seen[#seen + 1] = at end })
+    end,
+  })
+  local asked = '{"surface": "Chart", "question": 7, "gpu": true, "seconds": 1.5, "width": 300, "height": 200}'
+  assert(Ui.hear(window, asked) == '{"marks":[],"moves":false,"question":7}', "a surface of no view")
+  local view = Ui.hear(window, "{}")!
+  assert(view:find('"height":200', 1, true) ~= nil and view:find("clear", 1, true) == nil, view)
+  local answer = Json.decode_object(Ui.hear(window, asked)!)!
+  assert(Json.integer_of(answer["question"]) == 7 and Json.boolean_of(answer["moves"]) == true and answer["view"] == nil)
+  local marks = Json.encode(answer["marks"]!)!
+  assert(marks == '[["clear","paper"],["rect",1,2,3,4,"ink"],["circle",5,6,7,"#ff8800"],["line",[0,0,1.5,300],"link",1],' ..
+      '["shape",[0,0,1,0,1,1],"star"],["text",1,2,"\u{FFFD}!","text",14,"left"],["rect",0,0,1,1,"\u{FFFD}"],["shade","fn color",[1],"YWJjZA=="],["pixels",0,0,1,1,"AAAA/w=="]]', marks)
+  -- The bytes go once, and again only to a surface that has none.
+  assert(Ui.hear(window, '{"surface": "Chart", "gpu": true, "held": true}')!:find('["shade","fn color",[1],"="]', 1, true) ~= nil)
+  assert(Ui.hear(window, '{"surface": "Chart", "gpu": true, "held": false}')!:find('[1],"YWJjZA=="]', 1, true) ~= nil)
+  assert(Ui.hear(window, '{"surface": "Chart", "held": true}')!:find("shade", 1, true) == nil, "no card")
+  assert(window.view == 1)
+  heard(window, '{"view": 1, "node": 1, "event": "pointer", "value": "1.5 20 1 -3", "count": 1}')
+  local at = seen[1]!
+  assert(at.x == 1.5 and at.y == 20 and at.down and at.wheel == -3)
+end
+
+local function test_the_bytes_of_a_shader_that_was_left_out_go_with_the_next()
+  local value, name = 1.0, "A"
+  local window = drawing(function(): Ui.Node
+    return Ui.surface(name, 1, function(pen: Ui.Pen, _: number)
+      pen:shade("s", { value }, if value == 1 then "old." else "new." end)
+    end)
+  end)
+  local function shown(): string
+    return Ui.hear(window, '{"surface": "' .. name .. '", "gpu": true, "held": true}')!
+  end
+  heard(window, "{}")
+  assert(shown():find("b2xkLg==", 1, true) ~= nil)
+  value = 0 / 0
+  assert(shown():find("shade", 1, true) == nil)
+  value = 2
+  assert(shown():find("bmV3Lg==", 1, true) ~= nil)
+  -- What a surface had is not kept once it is gone.
+  name = "B"
+  heard(window, "{}")
+  shown()
+  assert(window.held["A"] == nil and window.held["B"] == "new.")
+end
+
+local function test_a_slider_stands_between_its_ends()
+  local stood = 0.0
+  local window = drawing(function(): Ui.Node
+    return Ui.row({ Ui.slider("a", 0 / 0, function(value: number) stood = value end), Ui.slider("b", 7, function(_: number)
+    end) })
+  end)
+  local parts = heard(window, "{}").root.kids
+  assert(parts[1]!.part == 0 and parts[2]!.part == 1)
+  heard(window, '{"view": 1, "node": 1, "event": "change", "value": "0.25"}')
+  assert(stood == 0.25)
+end
+
+local function test_two_surfaces_have_two_names()
+  local function none(_: Ui.Pen, _: number) end
+  local window = drawing(function(): Ui.Node
+    return Ui.row({ Ui.surface("A", 1, none), Ui.surface("A", 1, none) })
+  end)
+  Test.raises(function() local _, _ = Ui.hear(window, "{}") end, "two surfaces")
 end
 
 local function test_a_line_that_is_none_is_refused()

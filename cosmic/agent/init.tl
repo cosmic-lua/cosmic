@@ -317,7 +317,7 @@ local record Agent
   --- or a snippet's call of the agent.
   record Call
     --- The tool's name (a snippet's [`Host.use`] too), or the snippet's
-    --- call's: history, git.add, git.commit, git.push, github.pr,
+    --- call's: history, git.push, github.pr,
     --- mcp.servers, mcp.tools or mcp.call.
     name: string
     --- What it was given, as the tool gets it: read it, and change none of it.
@@ -685,6 +685,15 @@ local function held_policy(s: Agent.Session): (Sandbox.Policy | false) | (nil, F
     JOINED[s] = nil
   end
   return policy
+end
+
+--- Reads the repository of `s` for its forge, held as its tools are ([`Tools.reads`]).
+function Agent.reads(s: Agent.Session, timeout_ns: integer): AgentGithub.Reads
+  local held, why = held_policy(s)
+  if held == nil then
+    return function(_: AgentGithub.Asked): (AgentGithub.Found) | (nil, Failure) return nil, why end
+  end
+  return Tools.reads(s.worker, s.cwd, if held ~= false then held else nil end, timeout_ns)
 end
 
 --- The paths a call by code of `name` with `input` touches: its tool's, where it is one code may call
@@ -2231,55 +2240,6 @@ end
 --- The agent [`Agent.new`] makes: [`Agent.Session`]'s fields, and its
 --- methods, each the function above of its name.
 local class AgentSession is Agent.Session
-  mut model: string
-  mut effort: string
-  mut sign: Auth.Sign
-  mut base_url?: string
-  mut provider: Provider
-  mut tools: {Tools.Tool}
-  mut system: string
-  mut where: string
-  cwd: string
-  mut send?: Agent.Send
-  mut sandbox?: {Sandbox.Policy}
-  mut commands: boolean
-  mut modules?: {string}
-  mut worker?: Worker.Set
-  mut mcp?: AgentMcp.Set
-  mut github?: AgentGithub.Forge
-  mut build?: string
-  mut on?: function(event: Agent.Event)
-  mut before?: Agent.Before
-  mut after?: Agent.After
-  mut on_failed?: string
-  mut steering?: function(): {string}
-  mut stopping?: function(): boolean
-  messages: mut {Json.Value}
-  mut db?: Sqlite.Handle
-  mut id?: integer
-  mut restarts: integer
-  mut ended: boolean
-  mut request?: function(path: string, letters: string): string?
-  mut pausing?: function(): boolean
-  mut paused: boolean
-  mut stopped: boolean
-  mut spent: boolean
-  mut last_reply?: string
-  mut sent_ns?: integer
-  mut read?: integer
-  mut read_to?: integer
-  mut context?: integer
-  mut price_step?: integer
-  mut no_images?: boolean
-  mut context_of?: string
-  mut compacted_at?: integer
-  mut holds_audio: boolean
-  mut summary_failures: integer
-  mut refused: boolean
-  mut affordable?: integer
-  mut drops_thinking: boolean
-  mut budget?: Agent.Budget
-
   function prompt(self, text: string, attachments?: {Attachment.Item}): (true) | (nil, Failure)
     return prompt(self, text, attachments)
   end

@@ -221,7 +221,7 @@ local function run_unlocked(file: string, argv: {string}, tree_root: Root, name:
     return nil
   end
   local run_stamp = require("internal.build.run_stamp")
-  local key = run_stamp.key(db, root, standing.own, run_stamp.own_tool(), name)
+  local key = run_stamp.key(db, standing.own, run_stamp.own_tool(), name)
   local _, _ = db:close()
   local database = build_paths.under(dir).projection
   if key == nil or not run_stamp.holds(dir, key, name, database) then return nil end
@@ -335,7 +335,7 @@ local function run(file: string, argv: {string}): integer
 
   -- Nothing the build reads has moved since the last good run of this module: the projection that run left is the
   -- one a build would write again ([`internal.build.run_stamp`]).
-  local stamp_key = run_stamp.key(handle.db, root, standing.own, tool, name)
+  local stamp_key = run_stamp.key(handle.db, standing.own, tool, name)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, name, database) then
     local _, _ = work.close(handle)
     return run_projected(file, argv, tree_root, name, database)

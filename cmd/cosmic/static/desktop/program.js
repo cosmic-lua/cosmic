@@ -1,31 +1,22 @@
 // Runs one cosmic program of the terminal, as a process of its own: an instance with its own memory and a copy of the
 // tab's files. It ends when this worker does. The page opens its streams and keeps what it changes.
-import {Host, PartedBytes} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy} from './host.mjs';
+import {Surfaces} from './surface.js';
 
-const streams = new Map(), kept = new Map(), modes = new Map(), encoder = new TextEncoder();
-// The page is told of each file that is opened to be read before all that comes after it: one may be an agent's.
-const opened = new Set(), READS = 2n, WRITES = 64n, hold = Host.prototype.hold;
-Host.prototype.hold = function (fd, open) {
-  const name = open.kind === 'file' && open.path && BigInt(open.rights) & READS ? outside(open.path) : null;
-  if (name) opened.add(name);
-  if (open.kind === 'file' && open.path && BigInt(open.rights) & WRITES && beyond(open.path)) held.delete(open.path);
-  return hold.call(this, fd, open);
-};
-const send = message => {
-  if (opened.size) { self.postMessage({opened: [...opened]}); opened.clear(); }
-  self.postMessage(message);
-};
-let next = 0, agent = false, host, database;
+const streams = new Map(), kept = new Map(), encoder = new TextEncoder();
+const send = message => self.postMessage(message);
+let next = 0, agent = false, host, database, surfaces = null;
 
 function remote(url, stream, held = false, named = true) {
-  // What the shell starts reads the files as the shell left them.
-  if (/exec:/.test(url)) changes();
   const id = ++next;
+  let unsent = 0;
   streams.set(id, stream);
   send({open: id, url, held, named});
   return {
+    // Of an offered file, whose page says when it has done what was written.
+    unsent: () => unsent, done() { unsent--; stream.host.shared.changed(); },
     // Whoever is told that a file is written finds it.
-    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); send({write: id, bytes: bytes.slice()}); },
+    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); if (stream.offered) unsent++; send({write: id, bytes: bytes.slice()}); },
     close() { streams.delete(id); send({close: id}); },
   };
 }
@@ -34,86 +25,136 @@ function remote(url, stream, held = false, named = true) {
  *  directory, which holds what programs keep for themselves. */
 const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
+const WINDOWS = '/dev/windows/', EVENTS = '/dev/events';
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
-
-/** Whether `path` is a file of this program alone, which the page never sees, and which files it had there so far. */
-const beyond = path => outside(path) === null && path !== '/cosmic.db', held = new Map();
-let away = false;
 
 /** Where a build of cosmic's own tree keeps what it compiled. The page gives what is there at first (`builds` in kernel.js). */
 const BUILDS = '/root/.cache/cosmic/build/cache.db';
 
 const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
-const NONE = new Uint8Array(), contents = node => node.bytes.bytes.subarray(0, node.bytes.size);
-const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+/** What each file and each empty directory was when the page last had it, by its name for the page: `bytes` and `count`, how
+ *  often they had changed, and the `mode`. */
+const known = node => ({bytes: node.bytes, count: node.bytes?.changes, mode: node.mode});
+const same = (node, was) => !!was && node.bytes === was.bytes && node.bytes?.changes === was.count;
 
-/** Takes a file that another program wrote, or removed, but leaves one that this program has open or has changed. */
-function take(name, bytes, mode) {
-  const path = inside(name).replace(/\/$/, ''), node = host.nodes.get(path), was = kept.get(name);
-  if (name.endsWith('/')) { if (bytes) { host.parents(path + '/'); kept.set(name, NONE); } else kept.delete(name); return; }
-  if (node && (node.kind !== 'file' || node.users > 0 || !was || !same(contents(node), was))) return;
-  if (!bytes) { if (node) host.nodes.delete(path); kept.delete(name); modes.delete(name); return; }
-  const {store} = host.store(path), fresh = store.create();
-  fresh.write(bytes, 0);
-  host.parents(path); host.nodes.set(path, host.node('file', fresh, store, mode ?? node?.mode)); kept.set(name, bytes);
-  // One that this program chose meanwhile is still to be told.
-  if (mode !== undefined || !modes.has(name)) modes.set(name, host.nodes.get(path).mode);
+/** The mode of a file for which nobody chose one: a program is one that runs. */
+const usual = blob => new FileReaderSync().readAsText(blob.slice(0, 16)) === 'SQLite format 3\0' ? 0o755 : 0o644;
+/** Puts the file or the empty directory `name` of the page in the program's memory, with `mode`, or null where nobody chose one. */
+function place(name, blob, mode) {
+  const path = inside(name);
+  host.parents(path);
+  if (name.endsWith('/')) return void kept.set(name, {});
+  const node = host.node('file', new BlobBytes(blob), host.store(path).store, mode ?? usual(blob));
+  host.nodes.set(path, node); kept.set(name, known(node));
+}
+/** Takes a file that another program wrote, or removed, but leaves one that this program has open or has changed. It has the
+ *  mode that it had where `mode` is undefined. */
+function take(name, blob, mode) {
+  const node = host.nodes.get(inside(name)), was = kept.get(name);
+  if (!name.endsWith('/') && node && (node.kind !== 'file' || node.users > 0 || !same(node, was))) return;
+  if (blob) {
+    const chose = was && node && node.mode !== was.mode;
+    place(name, blob, mode === undefined ? node?.mode : mode);
+    // A mode that this program chose meanwhile stays, and is still to be told.
+    if (chose) host.nodes.get(inside(name)).mode = node.mode;
+  } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
 }
 
-/** The bytes that `changes` last found at each path, and how often they had changed. */
-let found = new Map();
-/** Tells the page what the program changed since the last time. What did not change is not read, as a clone of cosmic is 100 MB. */
+/** Offers the events of the desktop, and the files of the windows that it has now, and takes back those of the others. */
+function windows(ids) {
+  if (!Host.PAUSES) return;
+  host.parents(WINDOWS);
+  if (!host.nodes.has(EVENTS)) host.offer(EVENTS, 'window:events', true);
+  for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !ids.includes(Number(path.slice(WINDOWS.length).split('/')[0]))) host.nodes.delete(path);
+  for (const id of ids) for (const name of ['ctl', 'body']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
+}
+
+/** Removes the folders that are empty now that another program took `names` out of them, but for those in `stay`. */
+function empties(names, stay) {
+  const above = path => path.slice(0, path.lastIndexOf('/')), has = new Map();
+  for (const path of host.nodes.keys()) has.set(above(path), (has.get(above(path)) ?? 0) + 1);
+  for (const name of names) for (let at = name.endsWith('/') ? inside(name).slice(0, -1) : above(inside(name)); at.startsWith(HERE) && !has.get(at) && !kept.has(outside(at) + '/') && !stay.has(outside(at) + '/') && host.nodes.get(at)?.kind === 'dir'; at = above(at)) {
+    host.nodes.delete(at); has.set(above(at), has.get(above(at)) - 1);
+  }
+}
+
+/** Tells the page what the program changed since the last time. */
 function changes() {
-  const known = found;
-  found = new Map();
-  const put = [], gone = [], seen = new Set();
-  const parents = new Set();
+  const put = [], gone = [], seen = new Set(), parents = new Set();
   for (const path of host.nodes.keys()) parents.add(path.slice(0, path.lastIndexOf('/')));
   for (const [path, node] of host.nodes) {
     // A directory is kept while it is empty, as a name that ends in a slash.
     const empty = node.kind === 'dir' && path.startsWith(HERE) && !parents.has(path);
-    // One that is open may get more after this.
-    if (node.kind === 'file' && held.get(path) !== node && beyond(path)) { away = true; if (!node.users) held.set(path, node); }
     const name = empty ? outside(path) + '/' : node.kind === 'file' && node.bytes ? outside(path) : null;
     if (!name) continue;
     seen.add(name);
-    const last = known.get(path);
-    if (!empty) found.set(path, {bytes: node.bytes, count: node.bytes.changes});
-    if (!empty && last?.bytes === node.bytes && last.count === node.bytes.changes && kept.has(name) && modes.get(name) === node.mode) continue;
-    const bytes = empty ? NONE : contents(node), was = kept.get(name);
-    if (was && same(was, bytes) && (empty || modes.get(name) === node.mode)) continue;
-    const now = bytes.slice();
-    kept.set(name, now);
+    const was = kept.get(name);
+    if (empty ? was : same(node, was) && was.mode === node.mode) continue;
+    const {bytes, size} = node.bytes ?? {};
     // A mode is told where the program chose it: another may have chosen since.
-    put.push(empty || modes.get(name) === node.mode ? [name, now] : [name, now, node.mode]);
-    if (!empty) modes.set(name, node.mode);
+    put.push([name, empty ? new Blob([]) : node.bytes.blob ?? new Blob([bytes.subarray(0, size)]), ...(empty || was?.mode === node.mode ? [] : [node.mode])]);
+    kept.set(name, empty ? {} : known(node));
   }
-  for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); modes.delete(name); gone.push(name); }
-  if (put.length || gone.length || away) send({put, gone, away});
-  away = false;
+  for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); gone.push(name); }
+  if (put.length || gone.length) send({put, gone});
 }
+
+/** The programs that the page runs for this one, each in a worker of its own (`away` in core/wasm/host.mjs). */
+const others = new Map();
+let begun = 0;
+/** Has the page run `asked`, which gets the files as they are now. */
+const away = asked => heard => {
+  changes();
+  const id = ++begun, tell = message => send({to: id, ...message});
+  others.set(id, heard);
+  send({start: id, ...asked});
+  return {input: input => tell({input}), end: () => tell({input: new Uint8Array()}), kill: () => { others.delete(id); tell({kill: true}); }};
+};
 
 self.onmessage = async ({data}) => {
   if (data.mark) return host.stdin.mark();
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
+  if (data.surface !== undefined) return surfaces?.take(data);
   if (data.blob) return database.take(data.part, data.blob);
-  if (data.changes) { for (const change of data.changes) take(...change); return; }
+  if (data.changes) {
+    // What goes makes room for what comes, as a file may take the name of a folder.
+    const gone = data.changes.filter(([, blob]) => !blob), put = data.changes.filter(([, blob]) => blob);
+    for (const change of gone) take(...change);
+    if (gone.length) empties(gone.map(([name]) => name), new Set(put.map(([name]) => name)));
+    for (const change of put) take(...change);
+    return;
+  }
+  if (data.windows && host) return windows(data.windows);
+  if (data.from) {
+    const heard = others.get(data.from);
+    if (data.bytes) return heard?.said(data.fd, data.bytes);
+    others.delete(data.from);
+    return heard?.over(data.over, data.read);
+  }
   if (data.stream) {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();
+    if (data.done) stream?.handler.done();
     if (data.bytes) stream?.push(data.bytes);
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
-  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal} = data, schemes = {};
-  for (const name of ['unix', 'exec', 'in', 'out', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
+  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal, policies = []} = data, schemes = {};
+  for (const name of ['unix', 'interrupt', 'complete', 'drawn', 'prompt', 'window']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
+  // A window draws here, with no way by the page.
+  if (env.COSMIC_WINDOW) surfaces = new Surfaces(line => host.stdin.push(encoder.encode(line + '\n')), text => send({out: encoder.encode(text + '\n'), fd: 2}));
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
-  const at = {'/cosmic.db': database, ...given};
-  for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
-  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => {
+  // The names of what the page itself does for a shell, where it finds programs.
+  const page = (env.COSMIC_SHELL_PAGE ?? '').split(' ').filter(name => name && name !== 'cosmic').map(name => '/bin/' + name);
+  const at = {'/cosmic.db': database, ...given, ...Object.fromEntries(page.map(path => [path, encoder.encode('#!page\n')]))};
+  // What a shell runs, and what an agent starts beside itself, may be ended as it computes. What any other program starts has
+  // the files that this one keeps to itself, as a build and its tests do, and runs here. So does a program that is a file.
+  const leaves = words[0] === 'sh' || (agent && words[1] !== 'worker');
+  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, policies: policies.map(text => new Policy(text)), away: asked => leaves && (asked.program === '/cosmic.db' || page.includes(asked.program)) ? away(asked) : null, out: (fd, bytes) => {
+    if (surfaces && fd === 1 && !(bytes = surfaces.takes(bytes))) return;
     // A shell that asks for the next line is done with the files of the last.
     // So is an agent once its turn ends, after which its program may be let go.
     // And a worker of an agent's, with each answer.
@@ -122,16 +163,18 @@ self.onmessage = async ({data}) => {
     send({out: bytes.slice(), fd});
   }});
   host.parents(HERE); host.parents(HOME);
+  for (const path of page) host.nodes.get(path).mode = 0o755;
   if (given[BUILDS]) {
     host.nodes.get(BUILDS).mode = 0o600;
     for (let at = BUILDS.lastIndexOf('/'); at > HOME.length; at = BUILDS.lastIndexOf('/', at - 1)) host.nodes.get(BUILDS.slice(0, at)).mode = 0o700;
   }
-  for (const [name, , mode] of files) if (name.endsWith('/')) host.parents(inside(name)); else { const node = host.nodes.get(inside(name)); node.mode = mode ?? node.mode; modes.set(name, node.mode); }
-  for (const [path, node] of host.nodes) held.set(path, node);
+  // A database may be a program, which starts only with a mode that lets it.
+  for (const [name, blob, mode] of files) place(name, blob, mode);
+  windows(data.windows);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.
-  const {stdin} = host, read = stdin.read;
+  const {stdin} = host, {read, back} = stdin;
   let took = 0;
   stdin.read = (into, done) => {
     const [first] = stdin.chunks, end = terminal && first ? first.indexOf(10) + 1 || first.length : 0;
@@ -140,6 +183,7 @@ self.onmessage = async ({data}) => {
     took += got;
     return got;
   };
+  stdin.back = bytes => { took -= bytes.length; back.call(stdin, bytes); };
   const timer = setInterval(changes, 1000);
   let status;
   try { status = await host.run(module); } catch (error) {

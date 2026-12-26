@@ -1,14 +1,16 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
 # JSON5 read alike; a longer script lives under .github/scripts/.
 {
-  name: "cloudflare trial",
+  name: "cloudflare",
 
-  # By hand alone: puts the desktop that use.cosmic.as has now, the newest
-  # commit of gh-pages, at the trial's workers.dev address as well
-  # (desktop/cloudflare/, ci/cloudflare.tl). use.cosmic.as itself stays as it is.
+  # Started by hand, or by who publishes: puts the desktop as the newest commit
+  # of gh-pages has it at Cloudflare (desktop/cloudflare/, ci/cloudflare.tl).
   "on": {workflow_dispatch: {}},
 
   permissions: {contents: "read"},
+
+  # Both jobs, so that no run puts back an older site than the one before it did.
+  concurrency: {group: "cloudflare", "cancel-in-progress": false},
 
   jobs: {
     lay: {
@@ -52,7 +54,6 @@
       # other branch either.
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       environment: {name: "cloudflare", deployment: false},
-      concurrency: {group: "cloudflare", "cancel-in-progress": false},
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
       steps: [

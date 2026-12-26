@@ -11,9 +11,11 @@
 // WebSocket, with its subprotocols after a `#`, and `schemes` adds others.
 // Programs listen at ports of the host's own loopback, which `connect` reaches too.
 //
-// A program is held to a policy where its parent, or the page by `policy`, gives
+// A program is held to a policy where its parent, or the page by `policies`, gives
 // one ([`Policy`]): it is refused what no grant of it gives.
 
+/** How long a program that the page runs elsewhere may go on once nobody reads what it prints. */
+const UNREAD_MS = 1000;
 const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
@@ -22,6 +24,8 @@ const KIND = {device: 2, dir: 3, file: 4, stream: 6, link: 7};
 const LINKS_MOST = 40;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
 const POLL_IN = 1, POLL_OUT = 2;
+// What WASI calls O_NONBLOCK; and the bit of a mode that says a named pipe (core/wasm/compat.h).
+const NONBLOCK = 4, PIPE = 0o10000;
 const UNREAD_MOST = 64 << 20, UNSENT_MOST = 1 << 20, PIPE_MOST = 1 << 16;
 const encoder = new TextEncoder(), decoder = new TextDecoder(), strict = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 
@@ -86,6 +90,8 @@ class Stream {
     this.handler.write(bytes);
     return bytes.length;
   }
+  /** Takes `bytes` back, which were read of it and not used. */
+  back(bytes) { this.chunks.unshift(bytes); this.unread += bytes.length; this.host.shared.changed(); }
   close() { this.ended = true; this.chunks = []; this.unread = 0; this.handler?.close(); }
 }
 
@@ -158,6 +164,7 @@ class PipeEnd {
     this.shared.changed();
     return bytes.length;
   }
+  back(bytes) { this.pipe.chunks.unshift(bytes); this.pipe.unread += bytes.length; this.shared.changed(); }
   close() { this.pipe.closed[this.side] = true; this.shared.changed(); }
 }
 
@@ -186,6 +193,7 @@ function reached(scheme, url) {
  *  was, and it may learn that a file is there, how long it is and where a link leads. */
 export class Policy {
   constructor(text) {
+    this.text = text;
     const {paths = [], caps = [], calls = [], connect = [], ...rest} = JSON.parse(text);
     const plain = ({path, letters}, of) => typeof path === 'string' && /^\/$|^(\/(?!\.\.?(\/|$))[^\/]+)+$/.test(path) && new RegExp(`^[${of}]*$`).test(letters);
     if (Object.keys(rest).length > 0 || !paths.every(one => plain(one, 'rwxc')) || !caps.every(one => plain(one, 'rx'))
@@ -267,6 +275,18 @@ class MemoryBytes {
     this.size = size;
   }
   flush() {}
+}
+/** Those of a Blob, which is read when something first asks for them: a program opens few of the files that it is given. This
+ *  works in a worker alone. */
+export class BlobBytes extends MemoryBytes {
+  constructor(blob) { super(); this.blob = blob; this.size = blob.size; }
+  load() {
+    if (this.blob) this.bytes = new Uint8Array(new FileReaderSync().readAsArrayBuffer(this.blob));
+    this.blob = null;
+  }
+  read(into, at) { this.load(); return super.read(into, at); }
+  room(size) { this.load(); super.room(size); }
+  resize(size) { if (size === 0 && this.blob) { this.blob = null; this.size = 0; } super.resize(size); }
 }
 const memoryFiles = {create: () => new MemoryBytes(), move() {}, remove() {}, list: () => []};
 
@@ -768,9 +788,10 @@ export class Host {
    *  program prints, `schemes` (name to `(url, stream, held, named) => handler`) and the [`Policy`] that holds the program, if
    *  one does. A program that is held reaches a host only by a scheme whose function has `direct` set: it leads to the host and port
    *  that `url` names and, with `held` true, to no other, as by a redirect. Where `named` is false then, only a `*` grants the host, which gives no machine
-   *  of a private network: a function that reaches one refuses it. */
-  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policy = null} = {}) {
-    Object.assign(this, {args, env, out, policies: policy ? [policy] : [], schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
+   *  of a private network: a function that reaches one refuses it. `policies` are those of one that holds it. `away` may have the page run
+   *  what this program starts somewhere else, such as in a worker of its own ([`Host.leave`]). */
+  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], away = null} = {}) {
+    Object.assign(this, {args, env, out, away, policies, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
     this.shared.table.set(1, {pid: 1, group: 1, parent: 0, bound: false, host: this, status: null});
     for (const path of ['/', '/dev', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
     for (const name of ['null', 'zero']) this.nodes.set('/dev/' + name, Object.assign(this.node('device', null, memoryFiles, 0o666), {name}));
@@ -890,6 +911,49 @@ export class Host {
     this.over(end);
     return end;
   }
+  /** Has the page run this program by `far({said, over})`, which gives `{input, end, kill}`: `said(fd, bytes)` is what the program prints, and
+   *  `over(code, read)` its end, with how much it read. This feeds it what stands behind its descriptor 0, and gives back what it did not read. */
+  async leave(far) {
+    const {descriptors} = this, input = descriptors.get(0), fed = [], said = [], into = new Uint8Array(65536);
+    let end = null, whole = false, unread;
+    const wake = () => this.changed();
+    const program = far({said: (fd, bytes) => { said.push([fd, bytes]); wake(); }, over: (code, read) => { end = {code, read}; wake(); }});
+    const feed = () => {
+      while (!whole && (input.kind !== 'stream' || input.side === 'writer' || input.readable())) {
+        const got = input.side === 'writer' ? 0 : input.kind === 'stream' ? input.read(into) : input.node?.bytes ? input.node.bytes.read(into, input.at) : 0;
+        if (input.node?.bytes) input.at += got;
+        if (got > 0) { fed.push(into.slice(0, got)); program.input(fed.at(-1)); } else { whole = true; program.end(); }
+      }
+    };
+    /** Whether what the program printed was taken. One whose reader has gone has a moment to end by
+     *  itself, and so to say how much it read, and is then ended by SIGPIPE. */
+    const print = ([fd, bytes]) => {
+      const open = descriptors.get(fd);
+      if (open.kind === 'device') { if (open.number) this.out(open.number, bytes); return true; }
+      if (open.kind === 'stream') { try { open.write(bytes); } catch (error) { if (error.errno === E.AGAIN) return false; if (error.errno !== E.PIPE) throw error; unread ??= setTimeout(() => this.stop(13), UNREAD_MS); } return true; }
+      if (open.flags & 1) open.at = open.node.bytes.size;
+      open.at += open.node.bytes.write(bytes, open.at); open.node.time = Date.now();
+      return true;
+    };
+    try {
+      while (!this.stopped) {
+        while (said.length && print(said[0])) said.shift();
+        if (this.stopped || (end && !said.length)) break;
+        if (!end) feed();
+        await new Promise(done => { this.wake = done; });
+      }
+      if (this.stopped) program.kill();
+      else if (end.read !== undefined) {
+        const left = joined(fed).subarray(end.read);
+        if (input.node?.bytes) input.at -= left.length; else if (input.kind === 'stream' && left.length) input.back(left);
+      }
+    } catch (error) {
+      program.kill();
+      this.over({code: -1, signal: 6});
+      throw error;
+    } finally { clearTimeout(unread); }
+    this.over(this.stopped ? {code: -1, signal: this.stopped.signal} : {code: end.code, signal: -1});
+  }
   over({code, signal}) {
     let first;
     for (const fd of [...this.descriptors.keys()]) {
@@ -901,14 +965,18 @@ export class Host {
     if (first) throw first;
   }
   async instance(module) {
-    const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: this.calls()});
+    // Those that may wait for what the page answers of an offered file.
+    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write'].includes(name);
+    const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
+    const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
     if (this.stopped) throw this.stopped;
     this.memory = exports.memory;
-    let status = exports.cosmic_wasm_start();
+    const pauses = call => Host.PAUSES ? WebAssembly.promising(call) : call, resume = pauses(exports.cosmic_wasm_resume);
+    let status = await pauses(exports.cosmic_wasm_start)();
     while (status === -1) {
       await this.wait(exports.cosmic_wasm_waiting.value);
       if (this.stopped) throw this.stopped;
-      status = exports.cosmic_wasm_resume();
+      status = await resume();
     }
     return status;
   }
@@ -931,6 +999,8 @@ export class Host {
     env.PWD = at;
     const made = {env, program, fds: fds.split(',').filter(Boolean).map(pair => pair.split('=').map(Number))};
     if (decoder.decode(head) === 'SQLite format 3\0' && this.program) return {...made, args: [words[0], '--database', program, ...words.slice(1)], module: this.shared.module};
+    // One that the page alone can run, elsewhere.
+    if (this.away) return {...made, args: words, module: null};
     refuse(E.NOEXEC);
   }
   /** The path that `path`, from the directory `from`, names once the links on the way are followed; one at its end is
@@ -957,6 +1027,7 @@ export class Host {
     return decoder.decode(bytes);
   }
   become({module, program, args, env}) {
+    if (!module) refuse(E.NOEXEC);
     Object.assign(this, {program, args, env});
     // As every descriptor of cosmic's is closed on exec: the standard streams stay.
     for (const fd of [...this.descriptors.keys()]) if (fd > 2) this.release(fd);
@@ -973,11 +1044,13 @@ export class Host {
       policies: policy ? [...this.policies, policy] : this.policies});
     const given = new Map([[0, 0], [1, 1], [2, 2], ...fds]);
     for (const [fd, ours] of given) if (!this.descriptors.has(ours)) refuse(E.BADF);
+    const far = this.away?.({program, args: module ? [args[0], ...args.slice(3)] : args, env, policies: host.policies.map(one => one.text), terminal: [0, 1, 2].map(fd => { const open = this.descriptors.get(given.get(fd)); return open === this.stdin || !!open.number; })});
+    if (!far && !module) refuse(E.NOEXEC);
     for (const [fd, ours] of given) host.hold(fd, this.descriptors.get(ours));
     host.root = Math.max(2, ...given.keys()) + 1;
     host.hold(host.root, {kind: 'dir', path: '/'});
     this.shared.table.set(pid, {pid, group, parent: this.pid, bound, host, status: null});
-    const life = host.live().catch(error => this.out(2, encoder.encode(`${args[0]}: ${error.stack ?? error}\n`)))
+    const life = (far ? host.leave(far) : host.live()).catch(error => this.out(2, encoder.encode(`${args[0]}: ${error.stack ?? error}\n`)))
       .finally(() => this.shared.lives.delete(life));
     this.shared.lives.add(life);
     return pid;
@@ -1118,6 +1191,31 @@ export class Host {
     }
   }
   changed() { this.wake?.(); }
+  /** Whether the browser can pause a program inside a call of the host's (JSPI). */
+  static PAUSES = 'Suspending' in WebAssembly && 'promising' in WebAssembly;
+  /** Resolves once `ready()`, for one call that the program is paused in, whatever coroutine or C it is under. All of the
+   *  program stands still meanwhile, its tasks too. */
+  async paused(ready) {
+    while (!this.stopped && !ready()) await new Promise(resolve => { this.wake = resolve; });
+    this.wake = null;
+    if (this.stopped) throw this.stopped;
+  }
+  /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
+   *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
+   *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told
+   *  to be a named pipe: who opens it with O_NONBLOCK, as the shell does with those, waits in `Poll` while its tasks go on. */
+  offer(path, url, lingers = false) {
+    this.parents(path);
+    this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url}));
+  }
+  async answered(path, url, flags, at) {
+    const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags});
+    try {
+      await this.paused(() => stream.open || stream.ended);
+      if (stream.failed) refuse(E.ACCES);
+    } catch (error) { stream.close(); throw error; }
+    this.view.setUint32(at, this.descriptor(stream), true);
+  }
 
   text(at, length) {
     try { return strict.decode(this.bytes(at, length).slice()); } catch { return refuse(E.ILSEQ); }
@@ -1301,7 +1399,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         this.bytes(at, 24).fill(0);
         this.view.setUint8(at, KIND[open.kind]);
-        this.view.setUint16(at + 2, open.kind === 'stream' ? 4 : open.flags ?? 0, true);
+        this.view.setUint16(at + 2, open.kind === 'stream' && !open.offered ? NONBLOCK : open.flags ?? 0, true);
         // No seek or tell of a device, which is how wasi-libc knows a terminal.
         u64(at + 8, open.kind === 'device' && open.number ? 0x1fffffdb : 0x1fffffff);
         u64(at + 16, 0x1fffffff);
@@ -1330,7 +1428,9 @@ export class Host {
       fd_read: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, open.node?.name === 'zero' ? this.parts(list, count, part => part.fill(0).length) : 0);
-        if (open.kind === 'stream') return u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
+        const read = () => u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
+        if (open.offered && !(open.flags & NONBLOCK) && !open.readable()) return this.paused(() => open.readable()).then(read);
+        if (open.kind === 'stream') return read();
         const {node} = this.file(fd, READS), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
         open.at += total;
         u32(at, total);
@@ -1342,7 +1442,9 @@ export class Host {
       fd_write: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, this.parts(list, count, part => { if (open.number) this.out(open.number, part.slice()); return part.length; }));
-        if (open.kind === 'stream') return u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
+        if (open.kind === 'stream') u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
+        if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); });
+        if (open.kind === 'stream') return;
         const {node} = this.file(fd, WRITES);
         if (open.flags & 1) open.at = node.bytes.size;
         const total = this.parts(list, count, (part, done) => node.bytes.write(part, open.at + done));
@@ -1397,6 +1499,7 @@ export class Host {
         node ??= this.make(path, 'file');
         this.making = undefined;
         if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, by: this, flags}));
+        if (node.url) return this.answered(path, `${node.url}?${rights & READS ? 'r' : ''}${rights & WRITES ? 'w' : ''}`, flags, at);
         if (node.kind === 'device') return u32(at, this.descriptor({kind: 'device', node, flags}));
         if (how & 8) node.bytes.resize(0);
         u32(at, this.descriptor({kind: 'file', node, path, by: this, at: 0, flags, rights}));
@@ -1500,14 +1603,15 @@ export class Host {
         u32(at, events.length);
       },
     };
+    const errno = error => {
+      if (error instanceof Refusal) return error.errno;
+      // A buffer too large to make, and what the browser refuses of its storage.
+      if (error instanceof RangeError || error.name === 'QuotaExceededError') return E.NOSPC;
+      if (error instanceof DOMException) return E.IO;
+      throw error;
+    };
     const guarded = call => (...words) => {
-      try { call(...words); return E.OK; } catch (error) { 
-        if (error instanceof Refusal) return error.errno;
-        // A buffer too large to make, and what the browser refuses of its storage.
-        if (error instanceof RangeError || error.name === 'QuotaExceededError') return E.NOSPC;
-        if (error instanceof DOMException) return E.IO;
-        throw error;
-      }
+      try { return call(...words)?.then(() => E.OK, errno) ?? E.OK; } catch (error) { return errno(error); }
     };
     return new Proxy({}, {get: (_, name) => guarded(table[name] ?? (() => refuse(E.NOSYS)))});
   }

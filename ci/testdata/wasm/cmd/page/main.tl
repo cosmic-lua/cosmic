@@ -280,6 +280,48 @@ local function nested(): integer
   return ran.code or 1
 end
 
+--- Reads and writes the files that the page answers, in a coroutine and beneath a call of C, where a wait for a descriptor
+--- raises.
+local function offered(): integer
+  local walk = coroutine.wrap(function()
+    print("offered " .. assert(Fs.read("/offered/word")))
+    local file <close> = assert(Fs.open_write("/offered/word"))
+    file:write("twice")!
+    print("written " .. assert(Fs.read("/offered/word")))
+    local _, refused = file:write("no")
+    print("refused " .. tostring(refused!.errno == sys.EINVAL))
+    local _, gone = Fs.read("/offered/gone")
+    print("gone " .. tostring(gone!.errno == sys.EACCES))
+  end)
+  walk()
+  print((string.gsub("beneath C: @", "@", function(): string
+    return assert(Fs.read("/offered/word"))
+  end)))
+  -- One whose bytes are long in coming is a pipe, for which a task waits while another runs.
+  print("lingers as a " .. assert(Fs.stat("/offered/news")).kind)
+  Poll.run(function()
+    local come = false
+    Poll.spawn(function()
+      local fd = assert(sys.open("/offered/news", sys.O_RDONLY | sys.O_NONBLOCK, 0))
+      local none, _, errno = sys.read(fd, 100)
+      print("nothing yet " .. tostring(none == nil and errno == sys.EAGAIN))
+      assert(Poll.readable(fd, Clock.seconds(5)))
+      come = true
+      print("news " .. assert(sys.read(fd, 100)))
+      local _, _ = sys.close(fd)
+    end)
+    Poll.spawn(function()
+      local turns = 0
+      while not come do
+        turns = turns + 1
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      print("others ran " .. tostring(turns > 3))
+    end)
+  end)
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "files" then return files() end
@@ -289,6 +331,7 @@ local function main(words: {string}): integer
   if word == "idle" then return 0 end
   if word == "tries" then return tries() end
   if word == "nested" then return nested() end
+  if word == "offered" then return offered() end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.
   local turns = 0
@@ -339,15 +382,16 @@ local function main(words: {string}): integer
   local _, unpinned = Http.get("https://far.example/", { pin = "sha256//" .. ("A"):rep(43) .. "=", timeout_ns = Clock.seconds(5) })
   print("pin " .. tostring(unpinned))
   print("plain " .. assert(Http.get("http://plain.example/x", { timeout_ns = Clock.seconds(5) })).body)
-  local set = Worker.new({ "page", "agent", "worker" })
+  local set = Worker.new({ "/bin/page", "agent", "worker" })
   for i = 1, 2 do
     local answer = assert(Worker.run(set, "print(" .. tostring(i) .. ")", { cwd = "/", seconds = 5, modules = {} }))
     print("worker " .. tostring(answer["ok"]) .. " " .. tostring(answer["output"]))
   end
   Worker.close(set)
   print("ended " .. assert(sys.read(assert(sys.open("/dev/url/ended:", sys.O_RDWR | sys.O_NONBLOCK, 0)), 100)))
-  local _, held = Worker.run(set, "print(1)", { cwd = "/", policy = { grants = {} } })
-  print("held " .. tostring(held))
+  local held = assert(Worker.run(set, "print(1)", { cwd = "/", seconds = 5, modules = {}, policy = { grants = {} } }))
+  print("held " .. tostring(held["ok"]) .. " " .. tostring(held["output"]))
+  Worker.close(set)
   local db <close> = assert(Sqlite.open("/data/visits.db", { writable = true }))
   assert(db:exec("CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY); INSERT INTO visits DEFAULT VALUES"))
   print("visits " .. tostring(assert(db:one("SELECT count(*) FROM visits")):as_text(1)))

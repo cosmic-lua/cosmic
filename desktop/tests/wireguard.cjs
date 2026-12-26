@@ -32,10 +32,12 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.equal(await ways(['10.77.0.1',false],['nas.home.test',false],['nas.home.test',true],['elsewhere.example.com',false],['elsewhere.example.com',true]),'node,node,node,browser,browser');
  await p.evaluate(()=>{tab.browse('nas.home.test/three')});await until(()=>p.frames().some(f=>f.parentFrame()));await p.waitForTimeout(2500);
  assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/far side, at \/three/);await p.screenshot({path:d+'/site.png'});
- // A page of an app that follows a site there: it asks once, and shows what the site answers.
- await p.evaluate(()=>{tab.kernel.drawn('apps/far.html',new TextEncoder().encode("<p id=far></p><script>cosmic.live('http://nas.home.test/live', (text, {error}) => far.textContent = text ?? error)</script>"));});await p.waitForTimeout(500);await t.type('open far');
- await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]');assert.match(await p.locator('#ask .text').innerText(),/read http:\/\/nas\.home\.test \?/);await p.click('#ask .yes');
- await until(async()=>/far side, at \/live/.test(await p.frames().at(-1).evaluate(()=>document.body.innerText).catch(()=>'')));await p.locator('.apps .close').click();await t.idle();
+ // A yes for a site is none for where that site leads, and the question goes with where it came from; what the person types goes there.
+ const last=()=>p.frames().filter(f=>f.parentFrame()).at(-1)?.evaluate(()=>document.body.innerText).catch(()=>''),away=async()=>{await p.evaluate(()=>{tab.desk.browse('http://nas.home.test/away')});await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]');assert.match(await p.locator('#ask .text').innerText(),/connect to 10\.77\.0\.1:80\?/);assert(!far.said.includes('/moved'));};
+ await away();await p.locator('.window.front .tools input').fill('http://nas.home.test/three');await p.locator('.window.front .tools input').press('Enter');await until(async()=>/at \/three/.test(await last()));assert(await p.locator('#ask').isHidden(),'the question went');await p.locator('.window.front .close').click();
+ await away();await p.click('#ask .no');await until(async()=>/did not let the page/.test(await last()));await p.locator('.window.front .close').click();
+ await away();await p.click('#ask .yes');await until(async()=>/at \/moved/.test(await last()));await p.locator('.window.front .close').click();
+ await t.run('cosmic hosts forget');await p.evaluate(()=>{tab.browse('http://nas.home.test/away')});await until(async()=>/at \/moved/.test(await last()));assert(await p.locator('#ask').isHidden());await p.locator('.window.front .close').click();
  assert.match(await t.run('cosmic wireguard status'),/last handshake/);
  // An up that fails changes nothing: the tunnel stays, and what is kept of it.
  assert.match(await up(URL_,'wrong-token-0123456789abcdef01234567'),/took no WebSocket/);assert.match(await t.run('cosmic fetch http://10.77.0.1/kept'),/at \/kept/);
@@ -56,7 +58,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  // Everything through it: a public name too, though not an agent's. While the relay is away, nothing goes another way.
  assert.match(await up('full.conf '+URL_),/every site is now reached/);assert.match(await t.run('cosmic fetch http://public.example.com/seven'),/at \/seven/);
  assert.equal(await ways(['public.example.com',false],['public.example.com',true],['elsewhere.example.com',false]),'node,browser,node');
- await p.evaluate(()=>{tab.browse('nas.home.test/typed')});await p.waitForTimeout(2500);assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/at \/typed/);
+ await p.evaluate(()=>{tab.browse('nas.home.test/typed it')});await p.waitForTimeout(2500);assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/at \/typed%20it/);
  r.kill();await p.waitForTimeout(500);await p.reload();await t.idle();
  assert.equal(await ways(['nas.home.test',true]),'node'); // For an agent that is a refusal, and no question to the public DNS.
  assert.equal(await ways(['public.example.com',false],['public.example.com',true]),'node,browser');assert.match(await t.run('cosmic fetch http://public.example.com/eight',90000),/tunnel|not up|relay/);

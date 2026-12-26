@@ -207,8 +207,7 @@ a wait blocks. [`core/wasm/host.mjs`] is the host for a web worker and for Node.
 program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
 or `tls:<host>:<port>`, where they would dial: the page says where it leads,
-and the TLS is the page's. An agent's worker is an instance that the page
-starts ([`Pages.run`]), as each program of a page's shell is. [`Net.listen`] opens
+and the TLS is the page's. [`Net.listen`] opens
 `listen:<host>:<port>:<backlog>`, a port of a loopback that the programs of one
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no
@@ -217,13 +216,24 @@ A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
 lays its database out in parts, the pages a start reads first, and
 `PartedBytes` loads each part when SQLite reads a page of it.
 
+A page can also offer a file whose bytes it makes when a program asks
+(`Host.offer`). To open it opens a stream, and an open, a read or a write
+pauses the program inside that call until the page answers, in any coroutine
+and under C, by JSPI (`WebAssembly.Suspending`). The whole program stands
+still meanwhile, its tasks too, and a shell hears no Ctrl-C, so a page must answer soon. A browser without
+JSPI has `Host.PAUSES` false, and its page offers no such file.
+
 That host has processes too. A program asks it for one by the files under
 `/dev/process/` ([`core/wasm/process.c`]), so a host with none answers
 `ENOSYS` and the module needs no import of its own. A child is another
 instance of the core in the same worker, on another cosmic database, and it
 shares its parent's files, pipes and locks. Only one runs at a time: a
 child runs while the others wait, so nothing stops one that computes, and
-a wait in C, as SQLite's for a lock, lets no other run. A pipe
+a wait in C, as SQLite's for a lock, lets no other run. So the page may run
+a child elsewhere (the host's `away`): the desktop gives each program of a
+shell, and each that an agent starts, a web worker and a copy of the files
+of its own, and can end it as it computes. The host joins its standard
+streams, its status and its policy to those of the start. A pipe
 takes 64 MB that nobody has read, then refuses more. A
 file has the mode it was given, as Linux keeps one for root, and nobody is
 held to it but a start, which needs a mode that lets it. A start with other credentials or a terminal is
@@ -675,8 +685,8 @@ input to the build, never to the runtime. one database holds:
   ([`internal/build/link_index.tl`]). a row holds what the link names (a
   symbol, a file, or a heading of one) and where it is. A parse keeps
   each link as written. it is resolved as the database is written,
-  when every module is known. what the files it names said signs the
-  database. `cosmic uses` lists links beside the uses, marked `link`,
+  when every module is known, from the files the build found, never from
+  the disk. `cosmic uses` lists links beside the uses, marked `link`,
   and lists them for a file's path too. `cosmic docs` counts them on a
   page.
 - **examples**: one row per worked example. an example is a
@@ -2393,7 +2403,6 @@ with the status `proposed`.
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
 [`Net.listen`]: ../cosmic/net.tl
-[`Pages.run`]: ../internal/cosmic/page_stream.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
 [`Store.holds`]: ../cosmic/store.tl

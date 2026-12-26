@@ -15,7 +15,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
 const module = await WebAssembly.compile(readFileSync(core));
@@ -306,30 +306,23 @@ const tls = (url, stream) => {
     if (asked.endsWith('xsent')) stream.push(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Length: ${url.length}\r\n\r\n${url}`));
   }, close() {}};
 };
-/** The worker of an agent, as a page runs one: it answers each request it reads, and prints on another stream. */
-function worker() {
-  const runs = new Map(), ends = [];
-  const of = kind => (url, stream) => {
-    const [, id, asked] = /^\w+:(\d+)(?::(.*))?$/.exec(url), run = runs.get(id) ?? {};
-    runs.set(id, Object.assign(run, asked ? {argv: JSON.parse(asked).argv} : {}, {[kind]: stream}));
-    stream.opened();
-    return {write: bytes => {
-      const {id, code} = JSON.parse(Buffer.from(bytes).toString()), mark = kind => `\0\0cosmic agent worker: ${kind} ${id}\0\0`;
-      const parts = [() => run.err.push(Buffer.from(`${mark('start')}${JSON.stringify(run.argv)} ${code}${mark('end')}`)),
-        () => run.out.push(Buffer.from(JSON.stringify({id, ok: true}) + '\n'))];
-      // Either may come first.
-      if (id % 2) parts.reverse();
-      parts[0]();
-      setTimeout(parts[1], 20);
-    }, close: () => { ends.push(kind); }};
-  };
-  return {...Object.fromEntries(['exec', 'in', 'out', 'err'].map(kind => [kind, of(kind)])),
-    wss: url => ({write() {}, close: () => { ends.push(url.replace(/=.*#/, '#')); }}), // it never opens
-    ended: (_, stream) => { stream.opened(); stream.push(Buffer.from(ends.join(' '))); return {write() {}, close() {}}; }};
-}
+const ends = [];
+/** The worker of an agent, which the page runs elsewhere: it answers each request it reads, and prints on another stream. */
+const away = ({args, policies, terminal}) => args[2] === 'worker' && (({said}) => ({input: bytes => {
+  const {id, code} = JSON.parse(Buffer.from(bytes).toString()), mark = kind => `\0\0cosmic agent worker: ${kind} ${id}\0\0`;
+  const parts = [() => said(2, Buffer.from(`${mark('start')}${JSON.stringify(args)} ${terminal} ${policies.map(text => new Policy(text).calls.length)} ${code}${mark('end')}`)),
+    () => said(1, Buffer.from(JSON.stringify({id, ok: true}) + '\n'))];
+  // Either may come first.
+  if (id % 2) parts.reverse();
+  parts[0]();
+  setTimeout(parts[1], 20);
+}, end: () => {}, kill: () => { ends.push('worker'); }}));
+const seen = {wss: url => ({write() {}, close: () => { ends.push(url.replace(/=.*#/, '#')); }}), // it never opens
+  ended: (_, stream) => { stream.opened(); stream.push(Buffer.from(ends.join(' '))); return {write() {}, close() {}}; }};
 /** The host of cmd/page, given `more` options, with all that program asks for. */
 function hosted(said, {env, ...more}) {
-  const host = new Host({schemes: {echo, tcp, tls, ...worker()}, env,
+  ends.length = 0;
+  const host = new Host({away, schemes: {echo, tcp, tls, ...seen}, env,
     out: (fd, bytes) => fd === 1 && said.push(bytes), ...more});
   setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
   return host;
@@ -339,8 +332,8 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
   'tailnet.control: no attempt reached the server (https: tailnet.control: the WebSocket: wss://silent.example/ts2021: timed out)\n' +
   'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
-  'plain GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["page","agent","worker","--modules","none"] print(${i})\n`).join('') +
-  `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol in exec out err\nheld worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without\nvisits ${visit}\n`;
+  'plain GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["/bin/page","agent","worker","--modules","none"] false,false,false  print(${i})\n`).join('') +
+  `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol worker\nheld true ["/bin/page","agent","worker","--modules","none"] false,false,false 0 print(1)\nvisits ${visit}\n`;
 
 /** A program laid out in parts runs on the bare core, in the directory PWD names. */
 async function parts() {
@@ -479,7 +472,7 @@ function hides() {
 function policies() {
   const reaches = (connect, url, direct = true) => {
     const at = [], scheme = url.slice(0, url.indexOf(':')), policy = new Policy(JSON.stringify({connect}));
-    const host = new Host({policy, schemes: {[scheme]: Object.assign((to, _, held) => { at.push(to, held); return {}; }, {direct})}});
+    const host = new Host({policies: [policy], schemes: {[scheme]: Object.assign((to, _, held) => { at.push(to, held); return {}; }, {direct})}});
     try { host.openUrl(url); } catch (error) { return error.errno; }
     return at;
   };
@@ -489,7 +482,7 @@ function policies() {
   assert.deepEqual(reaches(['100.101.1.2:*'], 'tcp:0x64.0x65.1.2:22'), ['tcp:100.101.1.2:22', true]);
   const names = connect => {
     let named;
-    const host = new Host({policy: new Policy(JSON.stringify({connect})), schemes: {tls: Object.assign((...given) => { named = given[3]; return {}; }, {direct: true})}});
+    const host = new Host({policies: [new Policy(JSON.stringify({connect}))], schemes: {tls: Object.assign((...given) => { named = given[3]; return {}; }, {direct: true})}});
     host.openUrl('tls:nas:443');
     return named;
   };
@@ -510,7 +503,7 @@ function policies() {
 
 /** Calls that no libc makes: each is refused, or does no more than it may. */
 async function calls() {
-  const box = new Host({files: {'/secret': new Uint8Array(4)}, policy: new Policy('{"paths":[{"path":"/data/box","letters":"rwc"},{"path":"/up","letters":"rwc"}]}')});
+  const box = new Host({files: {'/secret': new Uint8Array(4)}, policies: [new Policy('{"paths":[{"path":"/data/box","letters":"rwc"},{"path":"/up","letters":"rwc"}]}')]});
   const pool = await PrivateFiles.open('calls', {});
   box.mount('/data/box', pool);
   box.parents('/up/a/mount/');
@@ -557,7 +550,7 @@ async function calls() {
 async function programs() {
   const compiled = await WebAssembly.compile(readFileSync(program));
   for (const visit of [1, 2]) {
-    const said = [], host = hosted(said, {args: ['page']});
+    const said = [], host = hosted(said, {args: ['page'], files: {'/bin/page': Buffer.from('SQLite format 3\0')}});
     const files = await PrivateFiles.open('program', sealed);
     host.mount('/data', files);
     const status = await host.run(compiled);
@@ -565,6 +558,46 @@ async function programs() {
     assert.equal(Buffer.concat(said).toString(), output(visit));
     assert.equal(status, 7);
   }
+}
+
+/** A program reads and writes files that its page answers later, in any coroutine and beneath C. Node pauses one
+ *  from 24 on: all else here runs as in a browser that cannot. */
+async function offered() {
+  const said = [], told = [];
+  let word = 'late';
+  const late = (url, stream) => {
+    let unsent = 0;
+    setTimeout(() => {
+      if (url.startsWith('late:gone')) return stream.fail('it is gone');
+      stream.opened();
+      if (url === 'late:news?r') return void setTimeout(() => stream.push(Buffer.from('came')), 50);
+      if (url.endsWith('?r')) setTimeout(() => { stream.push(Buffer.from(word)); stream.end(); }, 5);
+    }, 5);
+    return {unsent: () => unsent, close() {}, write(bytes) {
+      unsent++;
+      setTimeout(() => { if (`${Buffer.from(bytes)}` === 'no') return stream.fail('not that'); word += ` ${Buffer.from(bytes)}`; unsent--; stream.host.shared.changed(); }, 5);
+    }};
+  };
+  const host = new Host({args: ['page', 'offered'], schemes: {late}, out: (fd, bytes) => (fd === 1 ? said : told).push(bytes)});
+  for (const name of ['word', 'gone']) host.offer(`/offered/${name}`, `late:${name}`);
+  host.offer('/offered/news', 'late:news', true);
+  assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(told).toString());
+  assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\nlingers as a fifo\nnothing yet true\nnews came\nothers ran true\n');
+  assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
+}
+
+/** What a Blob held is gone once it is cut to nothing, whether it was read before or not, and what is cut in part stays. */
+function blobs() {
+  // What a worker has to read a Blob at once, which Node has not.
+  globalThis.FileReaderSync = class { readAsArrayBuffer(blob) { return blob.whole.slice().buffer; } };
+  const whole = Buffer.from('SECRET'), into = Buffer.alloc(9);
+  for (const [read, size, then] of [[true, 0, '\0\0\0\0\0x'], [false, 0, '\0\0\0\0\0x'], [true, 2, 'SE\0\0\0x'], [false, 2, 'SE\0\0\0x']]) {
+    const bytes = new BlobBytes({size: whole.length, whole: new Uint8Array(whole)});
+    if (read) assert.equal(into.toString('latin1', 0, bytes.read(into, 0)), 'SECRET');
+    bytes.resize(size); bytes.write(Buffer.from('x'), 5);
+    assert.equal(into.toString('latin1', 0, bytes.read(into, 0)), then, `read ${read}, cut to ${size}`);
+  }
+  delete globalThis.FileReaderSync;
 }
 
 await agrees('plain', {spare: 8});
@@ -575,11 +608,13 @@ mounts();
 marks();
 hides();
 policies();
+blobs();
 await calls();
 await kept();
 if (program) {
   await programs();
   await parts();
+  if (Host.PAUSES) await offered(); else console.log('host_check: files that the page answers were not tried: this Node cannot pause a program');
 }
 for (let seed = 1; seed <= Number(runs); seed++) {
   try { await stops(seed); } catch (error) {

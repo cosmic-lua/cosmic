@@ -9,6 +9,9 @@
   html::before, html::after, body::before, body::after, #desk::before, #desk::after, .window::before, .window::after, .window:not(.agents):not(.apps) > header::before, .window > header::after { content: none !important; }
   #working { top: calc(10px + var(--roof)) !important; right: 12px !important; bottom: auto !important; left: auto !important; opacity: 1 !important; pointer-events: auto !important; translate: none !important; }
   #stop { opacity: 1 !important; pointer-events: auto !important; }
+  /* On a phone the window in front is the one that is seen, and no other. */
+  @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) { .window:not(.front), .window:not(.front) > header, .window:not(.front) > header::before { visibility: hidden !important; } .window:not(.front) { clip-path: inset(100%) !important; }
+    body:has(.window):not(.typing, .gazing) #all { display: block !important; visibility: visible !important; opacity: 1 !important; position: fixed !important; inset: auto auto env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px) !important; width: 62px !important; height: 52px !important; margin: 0 !important; transform: none !important; translate: none !important; scale: none !important; pointer-events: auto !important; z-index: 2147482000 !important; contain: layout paint !important; clip-path: none !important; filter: none !important; mask: none !important; } }
 }
 /* The colors are those of the theme Pierre Dark for protanopia and deuteranopia (npm @pierre/theme, Apache-2.0): blue and
    orange carry what red and green often do. The letters are IBM Plex (fonts/LICENSE.txt). */
@@ -22,6 +25,7 @@
   --ink: #fafafa; --text: #d4d4d4; --soft: #a3a3a3; --faint: #8a8a8a;
   --blue: #009fff; --link: #69b1ff; --bad: #ffa359; --pick: #19283c;
   --star: #fafafa; --glow: #97c4ff; --ember: #ffde80;
+  --thumb: 52px;
   --sans: Plex, system-ui, sans-serif; --mono: "Plex Mono", ui-monospace, Menlo, Consolas, monospace;
   font: 16px/1.4 var(--sans); color: var(--text); font-kerning: normal; -webkit-font-smoothing: antialiased;
 }
@@ -36,9 +40,6 @@ button { background: none; border: 0; padding: 5px 10px; border-radius: 5px; cur
 button:hover { background: var(--pick); color: var(--ink); }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
-
-#state { position: absolute; right: 16px; bottom: 12px; display: flex; gap: 14px; font-size: 14px; color: var(--faint); font-variant-numeric: tabular-nums; pointer-events: none; }
-#who.up::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 0; border-radius: 50%; background: var(--blue); }
 
 #desk { position: fixed; inset: var(--roof) 0 0; }
 /* The installed app without a title bar: the sky fills the window, and the desk with its windows starts below the
@@ -98,6 +99,11 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
 .window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window.front h2 { color: var(--ink); }
+.window .seek { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body > .picture)) .seek { visibility: hidden; }
+/* What is looked for in a window, below its body, so that it covers no match. Its marks are the browser's own, and lie over the colors of the text. */
+.find { flex: none; display: flex; align-items: center; gap: 2px; padding: 5px 16px 5px 8px; background: var(--bar); border-top: 1px solid var(--line); font-size: 14px; }
+.find input { flex: 1; min-width: 0; padding: 4px 9px; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; } .find .count { padding: 0 6px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; } .find button { padding: 4px 9px; } .find button:disabled { color: var(--edge); background: none; cursor: default; }
+::highlight(found) { background: #6b4a00; color: #fff; } ::highlight(found-now) { background: #ffde80; color: #111; }
 .window .close { padding: 3px 9px; font-size: 18px; line-height: 1.2; color: var(--soft); }
 .window .body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .window.wide { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; resize: none; }
@@ -136,7 +142,7 @@ iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light;
 .talk .asks { width: 92%; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--edge); } .talk .asks p { margin: 0; white-space: pre-wrap; } .talk .asks label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--soft); }
 .talk .asks :is(input, select, textarea) { min-width: 0; padding: 7px 10px; font: 15px/1.4 var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; } .talk .asks .tick { flex-direction: row-reverse; justify-content: start; align-items: center; gap: 8px; font-size: 15px; color: var(--text); }
 .talk .asks .choices { display: flex; flex-wrap: wrap; gap: 7px; } .talk .asks button { min-height: 36px; padding: 6px 15px; border: 1px solid var(--edge); border-radius: 9px; color: var(--ink); background: var(--pick); text-align: left; overflow-wrap: anywhere; }
-.talk .links { display: flex; flex-wrap: wrap; gap: 6px; } .talk .links button { max-width: 100%; padding: 3px 11px; border: 1px solid var(--edge); border-radius: 13px; color: var(--link); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talk .links { display: flex; flex-wrap: wrap; gap: 6px; } .talk .links button { max-width: 100%; padding: 3px 11px; border: 1px solid var(--edge); border-radius: 13px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .talk .links button:not(.main) { color: var(--link); }
 .talk #ask { position: static; translate: none; width: auto; padding: 12px 14px 14px; box-shadow: none; } .window .talk #ask .text { max-height: 9em; padding: 0; font: 600 15px/1.45 var(--sans); } body:has(.window.front .talk) #working.talks { display: none; } body.asking .window:has(#ask) { z-index: 2147483000 !important; }
 body.asking #comment { display: none; } #comment { position: fixed; z-index: 2147482999; padding: 4px 12px; border: 1px solid var(--edge); border-radius: 13px; background: var(--bar); color: var(--link); font-size: 13px; box-shadow: 0 4px 16px #0008; }
 .quotes { max-height: 30%; overflow-y: auto; padding: 8px 10px 0; border-top: 1px solid var(--line); } .quotes p { display: flex; gap: 6px; margin: 0 0 4px; padding-left: 9px; border-left: 3px solid var(--blue); color: var(--soft); font-size: 13px; } .quotes span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .quotes button { padding: 0 6px; } .quotes:not([hidden]) + .say { border-top: 0; }
@@ -179,43 +185,56 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
 
 /* The parts of an app that is Teal alone: views.js. */
 .app { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; } .app .ui { margin: 0; }
-.ui-column, .ui-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; } .ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; } .ui-row > :is(.ui-field, .ui-long, .ui-check, .ui-meter, .ui-column, .ui-card) { flex: 1 1 8em; }
+.ui-column, .ui-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; } .ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; } .ui-row > :is(.ui-field, .ui-long, .ui-check, .ui-meter, .ui-slider, .ui-column, .ui-card, .ui-surface) { flex: 1 1 8em; }
 .ui-card { padding: 12px 14px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; }
 .ui-text { white-space: pre-wrap; overflow-wrap: anywhere; } .ui-text:empty { display: none; }
 .ui[data-tone=title] { font-size: 22px; line-height: 1.3; color: var(--ink); } .ui[data-tone=strong] { font-weight: 600; color: var(--ink); } .ui[data-tone=soft] { color: var(--soft); } .ui[data-tone=bad] { color: var(--bad); } .ui[data-tone=code] { font-family: var(--mono); } .ui[data-tone=done] > span { color: var(--soft); text-decoration: line-through; }
-.ui:is(label) { display: flex; align-items: center; gap: 8px; min-width: 0; } .ui:is(label) > span:empty { display: none; } .ui-check > span { min-width: 0; overflow-wrap: anywhere; } .ui-check input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--blue); }
+.ui:is(label) { display: flex; align-items: center; gap: 8px; min-width: 0; } .ui:is(label) > span:empty { display: none; } .ui-check > span { min-width: 0; overflow-wrap: anywhere; } .ui-slider input { flex: 1; min-width: 6em; accent-color: var(--blue); } .ui-slider > span { flex: none; min-width: 6em; color: var(--soft); } .ui-check input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--blue); }
 .ui:is(.ui-field, .ui-long) > :last-child, .ui-choice select { box-sizing: border-box; min-width: 0; padding: 7px 10px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--edge); border-radius: 6px; } .ui:is(.ui-field, .ui-long) > :last-child { flex: 1; width: 100%; } .ui.ui-long { flex-direction: column; align-items: stretch; } .ui-long textarea { flex: none; min-height: 7em; resize: vertical; }
 .ui-meter progress { flex: 1; min-width: 4em; height: 10px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: var(--field); } .ui-meter progress::-webkit-progress-bar { background: var(--field); } .ui-meter progress::-webkit-progress-value { background: var(--blue); } .ui-meter progress::-moz-progress-bar { background: var(--blue); } .ui-meter > span { color: var(--soft); font-variant-numeric: tabular-nums; }
-.ui-table { border-collapse: collapse; width: 100%; } .ui-table :is(th, td) { padding: 6px 10px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); } .ui-table th { color: var(--soft); font-weight: 400; } .ui-cell > .ui-column { gap: 1px; } .ui-cell:last-child:not(:first-child) { padding-right: 0; } .ui-cell:last-child:not(:first-child) > .ui-row { justify-content: flex-end; } .ui-picture { display: block; max-width: 100%; }
+.ui-table { border-collapse: collapse; width: 100%; } .ui-table :is(th, td) { padding: 6px 10px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); } .ui-table th { color: var(--soft); font-weight: 400; } .ui-cell > .ui-column { gap: 1px; } .ui-cell:last-child:not(:first-child) { padding-right: 0; } .ui-cell:last-child:not(:first-child) > .ui-row { justify-content: flex-end; } .ui-picture { display: block; max-width: 100%; } .ui-surface { position: relative; overflow: hidden; } .ui-surface canvas { position: absolute; left: 0; top: 0; height: 100%; }
 .trouble { flex: none; max-height: 45%; overflow: auto; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bar); font-size: 14px; } .trouble p { margin: 0 0 6px; } .trouble pre { margin: 0; } .app[inert] { opacity: .6; }
 .app button:disabled { opacity: .6; cursor: default; } .wrong { overflow: auto; font: 13px/1.5 var(--mono); color: var(--bad); white-space: pre-wrap; } .body > .wrong { margin: 0 22px; } .wrong:empty { display: none; }
 
 /* The keys that a phone's keyboard lacks, or hides: phone.js. */
-#keys { display: none; order: 1; position: relative; flex: none; overflow-x: auto; scrollbar-width: none; background: var(--bar); border-top: 1px solid var(--line); touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+#keys { display: none; overflow-x: auto; scrollbar-width: none; background: var(--bar); border-top: 1px solid var(--line); touch-action: pan-x; user-select: none; -webkit-user-select: none; }
 #keys button { flex: 1 0 auto; min-width: 26px; height: 40px; padding: 0 6px; border-radius: 0; font: 15px var(--mono); color: var(--soft); } #keys .sign { display: none; } #desk:has(.window.front .editor) #keys .sign { display: block; } #keys button[aria-pressed=true] { background: var(--pick); color: var(--ink); }
 
+/* What a tap enters under a terminal: taps.js. */
+#words { display: none; flex: none; gap: 8px; padding: 6px 10px 8px; overflow-x: auto; scrollbar-width: none; user-select: none; -webkit-user-select: none; } #words button { flex: none; max-width: 100%; min-height: 40px; padding: 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; border: 1px solid var(--edge); border-radius: 20px; background: var(--bar); color: var(--link); font: 14px var(--mono); } #words.waits { opacity: .5; }
+::highlight(tapped) { background: var(--pick); color: var(--ink); }
+/* All windows, on a phone: phone.js. The button counts them, and lies over the bar of the one in front. */
+body { counter-reset: windows; } .window { counter-increment: windows; }
+#all { display: none; position: fixed; z-index: 2147482000; left: env(safe-area-inset-left, 0px); bottom: env(safe-area-inset-bottom, 0px); width: 62px; height: var(--thumb); padding: 0; }
+#all::before { content: counter(windows); display: block; width: 24px; margin: 0 auto; border: 2px solid var(--soft); border-radius: 6px; font: 600 13px/20px var(--sans); color: var(--ink); }
+/* A sheet from below. It covers the page, so that a tap beside it closes it and does nothing else. */
+.sheet { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: var(--text); background: rgb(0 0 0 / .5); } .sheet:popover-open { display: flex; flex-direction: column; justify-content: end; }
+.sheet > div { max-height: 80%; overflow-y: auto; padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--edge); border-radius: 14px 14px 0 0; background: var(--bar); }
+#windows p { display: flex; margin: 0; border-bottom: 1px solid var(--line); } #windows p > button { min-height: 52px; } #windows .to { display: flex; align-items: center; flex: 1; min-width: 0; text-align: left; font-weight: 600; color: var(--ink); white-space: nowrap; } #windows .to span { overflow: hidden; text-overflow: ellipsis; }
+#windows .to small { flex: none; margin-left: 10px; font-size: 13px; font-weight: 400; color: var(--link); } #windows .now { border-radius: 8px; background: var(--pick); } #windows .off { width: 52px; font-size: 22px; color: var(--soft); }
+#windows .new { gap: 8px; padding-top: 10px; border: 0; } #windows .new button { flex: 1; min-height: 46px; padding: 0; border: 1px solid var(--edge); border-radius: 8px; font-size: 14px; color: var(--link); }
 @media (hover: none) { button:not(.main):hover { background: none; } }
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   /* phone.js says how much of the page the keyboard leaves. */
   .typing #desk { top: calc(var(--seen-top) + var(--roof)); bottom: auto; height: calc(var(--seen) - var(--roof)); }
-  .typing #desk { padding-bottom: 0; }
-  /* The windows are a stack of title bars, and the one in front is open under its own. Alone, it needs no bar. */
-  #desk { display: flex; flex-direction: column; padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
-  .window, .window.wide { position: relative; inset: auto !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; flex: 0 1 min(44px, 8vh); }
-  .window.first { order: -1; } .window.front { flex: 1 0 50%; } .window:only-of-type > header { display: none; }
-  .window > header { flex: none; height: min(44px, 8vh); cursor: pointer; border-top: 1px solid var(--line); touch-action: manipulation; } .window.front > header { cursor: default; }
-  .window:not(.front) > header { flex: 1; min-height: 0; border-bottom: 0; } .window:not(.front) > .body { flex: 0; visibility: hidden; }
-  /* While the keyboard is open, the others are low, and thin lines where there are many: the text keeps the room. */
-  .typing .window:not(.front) { flex-basis: 24px; } .typing .window:not(.front) h2 { font-size: 12px; } .typing .window:not(.front) .close { visibility: hidden; }
-  .typing .window.front { flex-basis: calc(75% - 41px); }
-  #desk:has(> .window) #state { display: none; }
+  /* One window has the whole screen. Its title bar is at the bottom, under the thumb, with a button at its left for all windows (phone.js).
+     The others lie behind it as large as it is, so nothing in them is laid out anew; `@layer` above hides them. */
+  #desk { left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); }
+  .window, .window.wide { inset: 0 !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; }
+  .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 6px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
+  .window .close { min-width: 44px; font-size: 22px; } .window .seek { padding: 13px; } .window .fresh { padding: 12px 10px; }
+  body:has(.window):not(.typing, .gazing) #all { display: block; }
+  body:not(.typing) #words { display: flex; }
+  /* While the keyboard is open, the text has the room. */
+  .typing .window > header { display: none; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
+  #keys { position: absolute; z-index: 2147482000; left: 0; right: 0; bottom: 0; }
   /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades. */
   .window:has(> .body > .term), .painted #desk .window.window:has(> .body > .term), .painted #desk:has(> .window ~ .window) .window.window:has(> .body > .term) { background: rgb(10 10 10 / .84); }
   .term { overscroll-behavior: contain; -webkit-mask-image: linear-gradient(#0000, #000 16px); mask-image: linear-gradient(#0000, #000 16px); }
   /* A cursor that shows before the keyboard is open too. */
   .live input:placeholder-shown { background: linear-gradient(var(--blue), var(--blue)) 0 / .6em 100% no-repeat; }
   .typing #desk:has(.window.front :is(.term, .editor)) #keys { display: flex; } #desk:has(.window.front .editor) #keys button:not(.sign) { display: none; }
-  button { padding: 9px 10px; } .talk .asks button { min-height: 44px; } .talk .asks :is(input, select, textarea), .tools input, textarea, .say textarea, .colors { font-size: 16px; } .line .colors { font-size: inherit; }
+  button { padding: 9px 10px; } .talk .asks button { min-height: 44px; } .talk .asks :is(input, select, textarea), .find input, .tools input, textarea, .say textarea, .colors { font-size: 16px; } .line .colors { font-size: inherit; }
 }
 #carry { width: min(480px, calc(100% - 24px)); padding: 26px 28px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 10px; } #carry::backdrop { background: rgb(0 0 0 / .6); }
 #carry code { display: block; margin: 14px 0 18px; font: 600 17px/1.5 var(--mono); user-select: all; overflow-wrap: anywhere; } #carry p { color: var(--soft); }

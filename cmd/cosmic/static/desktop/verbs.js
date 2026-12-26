@@ -1,19 +1,21 @@
 // What the word `cosmic` does in a terminal: a few verbs are the tab's own work, whose words its program reads and says
 // (cmd/cosmic/tabos/commands.tl), the lock is the page's, and every other is cosmic itself, a program of its own.
+import {to64} from './kernel.js';
 
 /** The help of the verbs that only this page has. */
 const OWN = {
   lock: `usage: cosmic lock
 
-Encrypts the files and keys that this tab keeps. They are in this browser, on this computer.
-Your browser makes a passkey, which opens them each time the page loads.
+Locks the files and keys that this tab keeps. They are in this browser, on this computer, encrypted by a key that lies beside them.
+Your browser makes a passkey, which seals that key and is asked for each time the page loads. A copy of the key that somebody took
+before the lock still opens the files.
 Without the passkey, nobody can open them again: not you, either.
 
 \`cosmic unlock\` takes the lock off.
 `,
   unlock: `usage: cosmic unlock
 
-Takes the lock of \`cosmic lock\` off. The files and keys stay, and are no longer encrypted.
+Takes the lock of \`cosmic lock\` off. The files and keys stay, and the page opens them with no passkey.
 `,
   download: `usage: cosmic download
 
@@ -27,15 +29,22 @@ Whoever has the file and the key has all of it, and so do they with a copy of th
 This tab goes on as it is, and the two do not follow each other.
 Your tailnet sees the other one as a new machine, once you join there.
 `,
+  hosts: `usage: cosmic hosts [forget]
+
+Lists the hosts that you let agents and apps reach. You are asked once for each, and a yes is for all of them.
+\`cosmic hosts forget\` takes every yes back, and so does another network. What is connected stays so.
+\`plain\` stands before a host whose connection may not be encrypted.
+`,
   erase: `usage: cosmic erase
 
 Erases the files and keys that this tab keeps, after it has asked you.
+A desktop that you stored stays in the store: \`cosmic store off\` deletes that.
 `,
 };
 
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
-  constructor(terminal, kernel, tab, agent, mixed, noted) { Object.assign(this, {terminal, kernel, tab, agent, mixed, noted, stop: null}); }
+  constructor(terminal, kernel, tab, agent) { Object.assign(this, {terminal, kernel, tab, agent, stop: null}); }
   /** Waits for `promise`, or fails once Ctrl-C is pressed. */
   held(promise, undo) {
     return new Promise((done, fail) => {
@@ -49,17 +58,21 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
-    if (/^(key|lock|unlock|erase|wireguard)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
-    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    if (/^(key|lock|unlock|erase|wireguard|store)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
+    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|hosts|store|key|agent|status|update)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
-    if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
-    if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|down|logout|serve)$/.test(rest[0])) || /^((un)?lock|download)$/.test(verb))) await this.kernel.wary({mixed: this.mixed()}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
+    if (verb === 'hosts' && rest.length === 1 && rest[0] === 'forget') { await tab.forget_hosts(); io.out('Agents and apps ask you for each host again.\n'); return; }
+    if (verb === 'hosts' && !rest.length) { io.out((await tab.hosts()).map(name => name + '\n').join('') || 'You let no agent and no app reach a host yet.\n'); return; }
+    if (about && rest.length) throw new Error(`cosmic ${verb} takes no such words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
+    if (verb === 'store' || (verb === 'help' && which === 'store')) return this.stored(verb === 'help' ? ['store', '--help'] : words, io);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'serve'].includes(rest[0])) return this.asked(words, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help') && !rest.includes('-h')) return this.asked(words, io);
-    if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
-    if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
+    if (/^(status|update)$/.test(verb ?? '')) return this.asked(words, io);
+    if (verb === 'help' && /^(status|update)$/.test(which)) return this.asked([which, '--help'], io);
+    if (verb === 'lock') { io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. Your passkey opens the keys and files of this tab the next time you load the page.\n'); return; }
+    if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the page opens the keys and files with no passkey.\n'); return; }
     if (verb === 'download') {
       io.out('One moment: this puts your desktop in a file.\n');
       io.out(await tab.download() ? 'Saved. Where you want to go on: sh my-cosmic desktop\n' : 'The file was not saved.\n');
@@ -91,7 +104,7 @@ export class Verbs {
     }
     const own = works ? tab.agent(this.terminal) : null;
     if (own) Object.assign(own, {sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, mixed: this.mixed(), noted: this.noted, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
     if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));
@@ -104,8 +117,10 @@ export class Verbs {
 
   /** A command that the tab's program reads: what it asks the page to do first, and then what it says. */
   async asked(words, io) {
-    const {tab, terminal} = this, ask = {words, cwd: io.cwd}, held = more => this.held(tab.command({...ask, ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
+    const {tab, terminal} = this, ask = {words, cwd: io.cwd}, held = more => this.held(tab.command({...ask, locked: tab.locked(), ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
     let got = await held({});
+    // Said at once, as the page keeps what the terminal shows.
+    if (got.update) { terminal.print(got.text); return tab.update(); }
     if (got.seal) io.asks?.();
     if (got.seal) await this.quietly(async () => {
       await this.seal(io, got.begins);
@@ -114,8 +129,22 @@ export class Verbs {
       ask.typed = (await this.held(terminal.ask(got.question, true))).trim();
     });
     if (got.join) await this.held(tab.up({...got.join, login: url => { terminal.print('To add this tab to your tailnet, sign in and approve it:\n\n  '); terminal.link(url); terminal.print('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
-    if (got.ends) await tab[got.ends](); else if (got.seal || got.join) got = await held({again: true, locked: tab.locked()});
+    if (got.ends) await tab[got.ends](); else if (got.seal || got.join) got = await held({again: true});
     io.out(got.text);
+  }
+
+  /** `cosmic store`: the tab's program says what it needs, one thing at a time, and this gets it. */
+  async stored(words, io) {
+    const {tab, terminal} = this, given = {words, cwd: io.cwd};
+    for (let passkey; ;) {
+      // To open another desktop is not cut off half way.
+      const work = tab.store(given), got = await (words[1] === 'open' && given.typed ? work : this.held(work)), text = got.text.replace('{at}', () => new Date(got.at).toLocaleString());
+      if (!got.passkey && !got.question && !got.seal) { io.out(text); if (got.reload) tab.again(); return; }
+      if (text) terminal.print(text);
+      if (got.passkey) { passkey = await this.held(tab.passkey(got.passkey), tab.unask); given.secret = to64(passkey.secret); }
+      if (got.seal) await tab.sealed_by(passkey);
+      if (got.question) await this.quietly(async () => { given.typed = (await this.held(terminal.ask(got.question, got.hidden))).trim(); });
+    }
   }
 
   /** Does `work`, which asks for a key: what is typed ahead of the question is not shown, and goes to nothing else. */
@@ -135,7 +164,7 @@ export class Verbs {
       if (!/^(y|yes)?$/i.test(said)) { if (begins && /^\S{12,}$/.test(said) && said.startsWith(begins)) early = said; continue; }
       if (!tab.unsealed()) break;
       say('Your browser asks twice: to make a passkey, then to use it.\n');
-      try { await this.held(tab.lock(), tab.unask); say('Sealed. Your passkey opens this tab the next time you load the page.\n\n'); } catch (error) { if (error.stopped) throw error; say(`It is not sealed: ${error.message}\n\n`); }
+      try { await this.held(tab.lock(), tab.unask); say('Sealed. Your passkey opens this tab the next time you load the page.\n\n'); } catch (error) { if (error.stopped) throw error; say(`${tab.locked() ? 'Look at this' : 'It is not sealed'}: ${error.message}\n\n`); }
     }
     if (early !== null) this.terminal.queue.unshift(early);
   }
