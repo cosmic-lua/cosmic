@@ -4,7 +4,8 @@
 local Cors = require("cosmic.web.cors")
 local Web = require("cosmic.web")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- One partner site may read the API with its cookies; a preflight gets its
 --- response without calling a route.
@@ -31,4 +32,4 @@ function Example.trusted()
   assert(#origins == 1 and origins[1] == "https://app.example.com")
 end
 
-return Example -- checked: export_not_declared
+return Example

@@ -5,7 +5,8 @@
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A release as JSON decodes it: a [`Json.Value`], until a shape says otherwise.
 --- `null_value` keeps the draft's null, which `optional` reads as nil.
@@ -175,4 +176,4 @@ function Example.any()
   assert(tostring(bad) == "$[1]: want string, got integer", bad)
 end
 
-return Example -- checked: export_not_declared
+return Example

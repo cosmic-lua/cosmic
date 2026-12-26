@@ -8,7 +8,7 @@ import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
 import {about, desks, first, fresh, hold, leave, named as addressed, names as address, remove, tidy} from './desks.js';
-import {Agent, Asker, Hosts, named, plainly} from './agent.js';
+import {Agent, Asker, Hosts, named, plainly, quoted} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
@@ -1111,7 +1111,7 @@ function notes_shown() {
 }
 /** Where what is selected in a window was written: the folder of its file, or that of the line that printed it. */
 const folder_of = ({w, folder}) => folder ?? (w.terminal ? stands(w) : /^[^/].*\//.test(w.path ?? '') ? '~/' + w.path.replace(/\/[^/]*$/, '') : '~');
-const {show: offered_at, remarks} = commenting({
+const {show: offered_at, remarks, chosen: selected_now} = commenting({
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare,
   may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: bare(w.name ?? w.heading())})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
   adds: (id, one) => { const w = id ? talks_on().find(w => w.id === id) : talk_on() ?? chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
@@ -1218,7 +1218,22 @@ const hear = async (sound, type) => (await cosmic('hear', {body: to64(sound), ty
 const hearer = {missing: () => IOS || PHONE.matches ? null : voice.missing(), load: async told => { await voice.load(told); takes(voice.Recognition); }};
 Promise.resolve(hearer.missing()).then(left => { if (left === 0) takes(voice.Recognition); }).catch(() => {});
 /** Gives `words`, which the person said, to the agent of the window in front: that of a terminal which waits, or a chat's. Any other window has the first chat. */
-function says_to_agent(words) {
+/** Who gets what the person says of `about`, a selection: the terminal that it is in, where its agent listens, or the chat that it is in or whose agent the window
+ *  is of, or the one written to last. An agent that another began is no such one, unless the person wrote to it. */
+function hearer({w}) {
+  if (w.terminal && !w.agent && w.terminal.open_to_words()) return w;
+  const near = [w, w.agent?.talk?.w];
+  return talks_on(w).find(one => near.includes(one) || one.chat.wrote || !one.starter);
+}
+function says_to_agent(words, about) {
+  if (about) {
+    const to = hearer(about), text = noted([{...about, remark: words}]).trimEnd();
+    offered_at(null);
+    // The prompt has one line.
+    if (to?.terminal) return to.terminal.tells(`${quoted(about.words.replace(/\s+/g, ' ').trim(), 1500)} ${words}`);
+    if (to) front(to);
+    (to ? Promise.resolve(to.chat) : last_chat().then(talk)).then(chat => chat.say(text)).catch(error => note(error.message)); return;
+  }
   const w = in_front(), {terminal} = w ?? {};
   if (terminal && !w.agent && terminal.open_to_words()) return terminal.tells(words);
   (terminal || !w?.chat ? last_chat().then(talk) : Promise.resolve(w.chat)).then(chat => chat.say(words)).catch(error => note(error.message));
@@ -1530,7 +1545,7 @@ const stopped = error => splash('The tab did not start', error.message, 'Load ag
 function begin() { landing ??= land().catch(stopped).finally(() => { landing = null; }); }
 // Another desktop comes with a page of its own. What the page writes in the address itself is no such event.
 addEventListener('hashchange', () => { if (addressed()) location.reload(); });
-phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {hear, say: says_to_agent}); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {hear, chosen: selected_now, gets: about => { const to = hearer(about); return {w: to, name: to ? named(to) : 'Your last chat'}; }, say: says_to_agent}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

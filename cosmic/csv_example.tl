@@ -3,7 +3,8 @@
 
 local Csv = require("cosmic.csv")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Records keep quoted commas, quotes and line breaks; every field is
 --- a string, and nothing is read as a number.
@@ -91,4 +92,4 @@ function Example.column_names()
   assert(Csv.column_names({ "rowid" }, { "rowid" })[1] == "rowid_2")
 end
 
-return Example -- checked: export_not_declared
+return Example
