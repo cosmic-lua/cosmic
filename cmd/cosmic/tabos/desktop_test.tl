@@ -15,7 +15,7 @@ end
 
 local function test_a_call_is_told_by_its_types()
   same(told("read"), "d.read({window, from?: integer}): {text, title, next?: integer}")
-  same(told("machines"), "d.machines(): {machines: {{address, name, online: boolean, os, user}}}")
+  same(told("machines"), "d.machines(): {exit, joined: boolean, machines: {{exit, line, name, online: boolean, open, about?, address?, os?, user?}}}")
   same(told("tell"), "d.tell({say, window}): {window}")
   -- One of any names, and one with nothing to give as data.
   assert(told("style"):find("variables: {string: string}", 1, true) ~= nil, told("style"))

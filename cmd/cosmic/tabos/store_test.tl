@@ -3,6 +3,7 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Feedback = require("cmd.cosmic.tabos.feedback")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Home = require("cmd.cosmic.tabos.home")
@@ -58,10 +59,14 @@ local record Server
   --- The invites by name, and whether who asks is not their owner.
   invites: mut {string: Invited}
   mut guest: boolean
+  --- The key that feedback is sealed with, and what was sent.
+  mut hears?: string
+  feedback: mut {integer: string}
+  mut told: integer
 end
 
 local function server(): Server
-  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false }
+  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false, hears = nil, feedback = {}, told = 0 }
 end
 
 local function answer(status: integer, value: {string: Json.Value}): Stored.Reply
@@ -82,7 +87,7 @@ local function served(it: Server, method: string, url: string, headers: {string:
     return answer(401, { now = now })
   end
   local box = it.boxes[name]
-  if method == "POST" then
+  if method == "POST" and rest == "" then
     local said = assert(Json.decode_object(body))
     if said["invite"] ~= INVITE and said["invite"] ~= SECOND then
       return answer(403, { why = "no such invite" })
@@ -95,6 +100,34 @@ local function served(it: Server, method: string, url: string, headers: {string:
   if says ~= nil and method == "PUT" and rest:find("^/%d+$") ~= nil then return says end
   if box == nil then return answer(404, { why = "no such box" }) end
   if box.gone then return answer(410, { why = "the box was deleted" }) end
+  if rest == "/feedback" and method == "GET" then
+    local all: mut {Json.Value} = {}
+    for i = 1, it.told do
+      local one = it.feedback[i]
+      if one ~= nil then
+        all[#all + 1] = { number = i, name = "sam", at = now - 180000, size = #one }
+      end
+    end
+    return answer(200, { now = now, owner = not it.guest, key = it.hears or Json.null, feedback = if it.guest then Json.null else Json.array(all) end })
+  elseif rest == "/feedback" and method == "PUT" then
+    it.hears = Json.string_of(assert(Json.decode_object(body))["key"])
+    return answer(201, {})
+  elseif rest == "/feedback" then
+    it.told = it.told + 1
+    it.feedback[it.told] = body
+    return answer(201, {})
+  end
+  local nth = rest:match("^/feedback/(%d+)$")
+  if nth ~= nil then
+    local at = math.tointeger(tonumber(nth))!
+    local one = it.feedback[at]
+    if one == nil then return answer(404, { why = "no such feedback" }) end
+    if method == "DELETE" then
+      it.feedback[at] = nil
+      return answer(200, {})
+    end
+    return { status = 200, body = one }
+  end
   local who = rest:match("^/invite/([a-z0-9-]+)$")
   if who ~= nil or rest:find("^/invites") ~= nil then
     if box.kind ~= "desk" or it.guest then
@@ -453,6 +486,56 @@ local function test_the_owner_invites(tmp: string)
     refused("takes one name", { "invite", "sam", "kim" })
     it.guest = true
     refused("only the owner", { "invite", "sam" })
+  end)
+end
+
+local function test_feedback_is_for_the_owner_alone(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone, sam = device(it, tmp, "mac"), device(it, tmp, "phone"), device(it, tmp, "sam")
+    local function run(on: Stored.Store, words: {string}, typed?: string, held?: string): (Feedback.Answer) | (nil, Failure)
+      it.guest = on == sam
+      return Feedback.run(on, { words = words, typed = typed, held = held, about = "cosmic 1, a browser" })
+    end
+    local function news(on: Stored.Store): string
+      it.guest = on == sam
+      return assert(Feedback.news(on))
+    end
+    local function refused(what: string, on: Stored.Store, words: {string}, typed?: string, held?: string)
+      local got, why = run(on, words, typed, held)
+      assert(got == nil and why.message:find(what, 1, true) ~= nil, why!.message)
+    end
+    refused("has a stored desktop", sam, {})
+    assert(news(sam) == "")
+    assert(Stored.begin(mac, INVITE, ONE))
+    assert(Stored.open(phone, ONE, "before"))
+    assert(Stored.begin(sam, INVITE, OTHER))
+    -- Nothing seals to an owner who never looked.
+    refused("cannot get feedback yet", sam, { "hello" })
+    assert(news(mac) == "" and it.hears ~= nil)
+    -- It shows what goes, and sends it after a yes.
+    assert(assert(run(sam, {})).question == "What do you want to say? ")
+    assert(assert(run(sam, {}, " ")).text == "Nothing was sent.\n")
+    local shown = assert(run(sam, {}, "it broke\27[2J"))
+    assert(shown.text:find("it broke\\x1B[2J\n\ncosmic 1, a browser", 1, true) ~= nil and shown.held == "it broke\27[2J", shown.text)
+    assert(assert(run(sam, {}, "no", shown.held)).text == "Nothing was sent.\n" and it.told == 0)
+    assert(assert(run(sam, {}, "yes", shown.held)).text:find("^Sent") ~= nil)
+    assert(assert(run(sam, { "all", "good" }, "short", "all good")).text:find("^Sent") ~= nil and it.told == 2)
+    for _, body in ipairs(it.seen) do
+      assert(body:find("broke", 1, true) == nil and body:find("a browser", 1, true) == nil)
+    end
+    -- Each device of the owner reads it, and what it holds moves no terminal.
+    assert(news(phone):find("^2 new") ~= nil and news(sam) == "")
+    assert(assert(run(phone, {})).text:find("^   1  sam, 3 minutes ago\n   2  sam") ~= nil)
+    assert(news(phone) == "")
+    local whole = assert(run(mac, { "1" })).text
+    assert(whole:find("from sam, 3 minutes ago", 1, true) ~= nil and whole:find("\n> it broke\\x1B[2J\n> \n> cosmic 1, a browser\n", 1, true) ~= nil, whole)
+    assert(assert(run(mac, { "2" })).text:find("> all good\n$") ~= nil)
+    assert(assert(run(mac, { "1", "--done" })).text == "Deleted.\n")
+    refused("no such feedback", mac, { "1" })
+    refused("takes a number", mac, { "good", "work" })
+    it.feedback[2] = it.feedback[2]!:sub(1, -2) .. string.char(it.feedback[2]!:byte(-1)! ~ 1)
+    refused("not sealed for this desktop", mac, { "2" })
   end)
 end
 

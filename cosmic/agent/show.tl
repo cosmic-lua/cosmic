@@ -17,7 +17,7 @@
 ---       text(e)
 ---     end
 
-local type Agent = require("cosmic.agent")
+local Agent = require("cosmic.agent")
 local type AgentEdit = require("cosmic.edit")
 local Diff = require("cosmic.diff")
 local Json = require("cosmic.json")
@@ -391,6 +391,106 @@ function Show.session(history: Sessions.History, options?: Show.SessionOptions):
     end
   end
   return table.concat(out, "\n\n") .. "\n"
+end
+
+--- The column after `text`, in which a tab goes on to the next fourth one.
+local function column(text: string): integer
+  local at = 0
+  for c in text:gmatch(".") do
+    at = at + (if c == "\t" then 4 - at % 4 else 1 end)
+  end
+  return at
+end
+
+--- The agent's `text`, for a transcript. A code block that it leaves open is closed, or all that comes after it would be code; a
+--- fence in a list ends with its item. A block quote gets one more level, as one level is the user's words. One in a list stays.
+local function said(text: string): string
+  local lines: mut {string} = {}
+  local open: string? = nil
+  -- The column at which the text of the list item starts that the lines are in, or 0.
+  local item = 0
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local indent = column(line:match("^%s*") or "")
+    local mark, gap = line:match("^( ? ? ?[-*+])(%s*)")
+    if mark == nil then mark, gap = line:match("^( ? ? ?%d+[.)])(%s*)") end
+    local bare = line:gsub("%s", "")
+    local rule = #bare > 2 and (bare:find("^%-+$") ~= nil or bare:find("^%*+$") ~= nil)
+    local made = line
+    if open ~= nil then
+      local run = line:match("^ ? ? ?(```+)%s*$") or line:match("^ ? ? ?(~~~+)%s*$")
+      if run ~= nil and run:sub(1, #open) == open then open = nil end
+    elseif bare ~= "" and (item == 0 or indent < item) then
+      item = 0
+      if mark ~= nil and gap ~= nil and not rule and (gap ~= "" or bare == mark:gsub("%s", "")) then
+        local at = column(mark .. gap)
+        item = if gap == "" or at - #mark > 4 then #mark + 1 else at end
+      elseif line:find("^ ? ? ?>") ~= nil then
+        made = "> " .. line:sub(indent + 1)
+      else
+        open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
+      end
+    end
+    table.insert(lines, made)
+  end
+  if open ~= nil then table.insert(lines, open) end
+  return table.concat(lines, "\n")
+end
+
+--- `text` as a block quote, whose marks also hold in it a fence or an element that it leaves open.
+local function quoted(text: string): string
+  return "> " .. text:gsub("\n", "\n> "):gsub("> \n", ">\n")
+end
+
+--- What writes each message of a session, as the API takes it, to `out` as Markdown, for a transcript that grows: the user's words are
+--- a block quote, the agent's are plain, with its own quotes two levels deep or more, and each call with its result is a `<details>` whose summary is the call's title. A call is
+--- written once its result is there. Its input and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text, and
+--- [`Show.session`] tells what each request cost too.
+---
+---     local write = Show.transcript(function(text: string) io.write(text) end)
+---     write({ role = "user", content = "hi" }) -- writes > hi
+function Show.transcript(out: function(text: string), options?: Show.SessionOptions): function(message: Json.Value)
+  local most = options and options.most_lines
+  local begun = false
+  local calls: mut {string: Sessions.Part} = {}
+  local function put(text: string)
+    out((if begun then "\n" else "" end) .. text .. "\n")
+    begun = true
+  end
+  local function fold(summary: string, parts: {string})
+    local line = safe(summary):gsub("%s+", " "):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+    put("<details>\n<summary>" .. line .. "</summary>\n\n" .. table.concat(parts, "\n\n") .. "\n\n</details>")
+  end
+  return function(message: Json.Value)
+    for _, m in ipairs(Sessions.messages({ message })) do
+      for _, p in ipairs(m.parts) do
+        -- The first line keeps its indent, which may be that of code.
+        local words = ("\n" .. safe(p.text)):gsub("^%s*\n", ""):gsub("%s+$", "")
+        if p.kind == "text" then
+          -- A note on the budget has the user's role and is not the user's.
+          if words ~= "" and not (m.role == "user" and Agent.is_budget_note(p.text)) then
+            put(if m.role == "user" then quoted(words) else said(words) end)
+          end
+        elseif p.kind == "thinking" then
+          if words ~= "" then fold("Thought", { quoted(words) }) end
+        elseif p.kind == "tool_use" then
+          calls[p.call or ""] = p
+        elseif p.kind == "tool_result" then
+          local call = calls[p.call or ""]
+          local input = Json.object_of((Json.decode((call and call.input) or "{}"))) or {}
+          local name = (call and call.name) or "?"
+          local code = input["code"]
+          local parts: mut {string} = {}
+          table.insert(parts, if code is string then fence(code, "teal", most) else fence((call and call.input) or "{}", "json", most) end)
+          if p.text ~= "" then
+            table.insert(parts, fence(p.text, if p.is_error == true then "error" else "output" end, most))
+          end
+          fold(Show.title(input) or (if name == "run" then "Ran a program" else name .. " " .. Show.input(input) end), parts)
+        else
+          put((if m.role == "user" then "> (" else "(" end) .. safe(p.kind) .. ")")
+        end
+      end
+    end
+  end
 end
 
 return Show

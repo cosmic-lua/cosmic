@@ -27,11 +27,19 @@ export class Chat {
     this.quotes = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
     this.ear = new Ear(this.text, page.hear, why => { this.note(why); this.down(); });
     this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.halt, this.go); body.append(this.log, this.quoting, this.form);
-    this.form.onsubmit = event => { event.preventDefault(); this.say(this.text.value); };
+    this.form.onsubmit = event => { event.preventDefault(); this.sends(); };
     this.text.oninput = () => this.fit();
     this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
     this.halt.onclick = () => this.stop();
   }
+  /** Sends the message, once what is being said stands in it. */
+  async sends() {
+    if (this.sending) return;
+    if (this.ear.node && this.ear.state !== 'rests') { this.sending = true; try { if (!await this.ear.ends()) return; } finally { this.sending = false; } }
+    return this.say(this.text.value);
+  }
+  /** Keeps `text`, which cannot be sent now, in the field, after what stands there. */
+  keeps(text) { const {value} = this.text; if (value !== text) { this.text.value = value ? `${value} ${text}` : text; this.fit(); } }
   fit() { this.text.style.height = 'auto'; this.text.style.height = this.text.scrollHeight + 'px'; }
   /** Holds the words `quote`, from comment.js, for the message that the person writes next. */
   quote(quote) { this.quotes.push(quote); this.quotes.splice(0, this.quotes.length - QUOTES_MOST); this.shows(); this.text.focus(); }
@@ -175,16 +183,20 @@ export class Chat {
    *  wait for the next message, and answers no question. */
   async say(text, page = false, alone = page) {
     if (this.closed) throw new Error('that chat is closed');
-    if (!text.trim() || this.stopped) return;
-    if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
+    if (!text.trim()) return;
+    // What it cannot take now stays, to be sent later: words that were spoken stand nowhere else.
+    const no = this.stopped || this.page.elsewhere();
+    if (no && !page) this.keeps(text);
+    if (this.stopped) return;
+    if (no) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
     // One that comes back with the page learns its session first.
     if (this.closed) throw new Error('that chat is closed');
     const mine = this.epoch; clearTimeout(this.dozing);
     const {length} = await this.page.models();
-    if (mine !== this.epoch) { if (!page) this.text.value ||= text; return; }
-    if (!length) { this.text.value ||= text; return this.keyless(); }
-    if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page, alone); }
+    if (mine !== this.epoch) { if (!page) this.keeps(text); return; }
+    if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
+    if (this.page.elsewhere()) return this.say(text, page, alone);
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
