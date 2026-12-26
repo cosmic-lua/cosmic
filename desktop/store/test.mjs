@@ -115,5 +115,6 @@ try {
   assert.equal(is(await ask(other, 'GET', '/feedback'), 200, 'one waits').said.feedback.length, 1); await new Promise(done => setTimeout(done, 4100)); assert.deepEqual(await answer(asker), [half, false, false]); assert.equal(is(await ask(other, 'GET', '/feedback'), 200, 'none waits for ever').said.feedback.length, 0); is(await asking(two[0], 'two0'), 201, 'and one asks again'); assert.deepEqual(await answer(two[0]), [half, true, false]);
   // Pages.
   assert.equal((await ask(other, 'GET', '', undefined, {origin: 'https://use.cosmic.as'})).headers.get('access-control-allow-origin'), 'https://use.cosmic.as'); assert.equal((await ask(other, 'GET', '', undefined, {origin: 'https://use.cosmic.as.example'})).headers.get('access-control-allow-origin'), null); console.log('ok   for the desktop\'s page alone');
+  const owns = pair(); is(await ask(other, 'DELETE'), 200, 'the owner goes'); assert.deepEqual(await answer(two[0]), [null, false, false]); is(await asking(two[1], 'late'), 403, 'nobody to ask'); is(await make(owns, 'desk'), 201, 'and comes again'); assert.deepEqual(is(await ask(owns, 'GET', '/feedback'), 200, 'with nothing that it cannot open').said.feedback, []);
   over();
 } catch (error) { over(error); }
