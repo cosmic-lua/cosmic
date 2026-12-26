@@ -347,8 +347,8 @@ local function stored(desk: Desk): string
   end
   local last, _ = Json.decode_object(desk.read("store.last"))
   local at = if last ~= nil then Json.integer_of(last["at"]) else nil end
-  if at == nil then return "on: your other devices can open this desktop" end
-  return "on, last saved " .. require("cmd.cosmic.tabos.store").long(Clock.now_ns() // 1000000 - at) .. " ago: `cosmic store` says more"
+  if at == nil or at <= 0 then return "on: your other devices can open this desktop" end
+  return "on, last change saved " .. require("cmd.cosmic.tabos.store").long(Clock.now_ns() // 1000000 - at) .. " ago: `cosmic store` says more"
 end
 
 local function status(desk: Desk, asked: Asked): Answer

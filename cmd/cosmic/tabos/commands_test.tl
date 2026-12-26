@@ -129,7 +129,8 @@ runs       nothing
   says({ ["tab.control"] = "https://x" }, "tailnet    off: `cosmic tailscale up` brings this machine back\n")
   says({ ["store.key"] = "00" }, "store      a part of this desktop is stored")
   says({ ["store.on"] = "yes", ["store.due"] = "yes" }, "store      on, but your passkey does not open it yet")
-  says({ ["store.on"] = "yes", ["store.last"] = '{"number":3,"at":' .. tostring(Clock.now_ns() // 1000000 - 180000) .. "}" }, "store      on, last saved 3 minutes ago: `cosmic store` says more\n")
+  says({ ["store.on"] = "yes", ["store.last"] = '{"number":3,"at":' .. tostring(Clock.now_ns() // 1000000 - 180000) .. "}" }, "store      on, last change saved 3 minutes ago: `cosmic store` says more\n")
+  says({ ["store.on"] = "yes", ["store.last"] = '{"number":0,"at":0}' }, "store      on: your other devices")
   says({ ["store.on"] = "yes", trouble = "status 500" }, "store      on, but not up to date: status 500\n")
 end
 
