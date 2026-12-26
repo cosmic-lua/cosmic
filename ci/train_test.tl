@@ -83,10 +83,6 @@ local function context(w: World): Train.Context
         for _, start in ipairs(SILENT) do
           if line:sub(1, #start) == start then return { ok = true, output = "" } end
         end
-        -- No branch holds another's head unless the test makes one.
-        if line:find("^merge%-base %-%-is%-ancestor aa%d+ aa%d+$") ~= nil then
-          return { ok = false, output = "" }
-        end
         -- Outside the step's own pcall, which would take an error raised here.
         w.unknown[#w.unknown + 1] = line
         return { ok = false, output = "" }
@@ -219,19 +215,6 @@ local function test_a_train_is_built_of_the_ready_pull_requests()
   assert(w.ran[#w.ran] == NEW_TRAIN, w.ran[#w.ran])
   assert(#w.pushes == 1 and assert(w.pushes[1])["GIT_CONFIG_VALUE_0"] == "AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46YXBwLXRva2Vu")
   assert(#w.api == 0, "one whose owner need not act was told: " .. table.concat(w.api, "|"))
-end
-
---- One whose branch holds a draft waits for it: landing would bring the draft's commits to main too.
-local function test_one_that_holds_a_draft_waits()
-  local w = world()
-  w.get["git/matching-refs/heads/train/run-"] = "[]"
-  open(w, { 1, 2 })
-  w.get["pulls?state=open&base=main&sort=created&direction=asc&per_page=100"] = "[" .. pull(1) .. "," .. pull(2) .. "," ..
-    pull(3):gsub('"draft":false', '"draft":true') .. "]"
-  w.git["merge-base --is-ancestor aa3 " .. MAIN] = "!"
-  w.git["merge-base --is-ancestor aa3 aa1"] = ""
-  local said = step(w)
-  assert(said == "not ready, its branch holds #3, a draft: #1\nnot ready, it is a draft: #3\ntrain/run-77-1 holds 1: #2", said)
 end
 
 --- What put an older head off goes once the pull request boards: the trains' own comments, never another's that quotes

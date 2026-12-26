@@ -202,7 +202,7 @@ tree-prepare)
   for commit in "$EVAL_OLD" "$EVAL_NEW"; do
     # A model is asked in what these commits hold, so they are main's.
     # Main holds the commits of each pull request too, which passed no train.
-    git rev-list --first-parent HEAD | grep -qx "$(git rev-parse --verify --quiet "$commit^{commit}")" || refuse "not a commit main stood at: $commit"
+    git rev-list --first-parent HEAD | grep -qx "$(git rev-parse --verify --quiet "$commit^{commit}")" || refuse "not on main's own line: $commit"
     # The last of the tasks to land, which an older tree does not hold. Before #6287, older still, an agent counted a long
     # prompt at a fifth of its price, and passed its limit.
     git merge-base --is-ancestor 7a1280ae "$commit" || refuse "older than #6391, which a task undoes: $commit"

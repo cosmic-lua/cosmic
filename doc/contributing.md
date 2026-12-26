@@ -12,8 +12,8 @@ each PR stands alone and passes CI. changes that would conflict go in
 one PR, or in PRs landed one after another, each started from main once
 the one before has merged, or from the branch of the one before. a branch
 lands with its own commits, so a child never conflicts with its parent's; it
-holds the parent's changes too, so make it ready only once the parent has landed
-(no train takes it while the parent is a draft).
+holds the parent's changes too, so make it ready only once the parent has landed:
+else a train lands the parent with it, a draft or not.
 
 ## start a branch
 
