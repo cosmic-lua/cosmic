@@ -1,6 +1,7 @@
 --- `cosmic feedback`: words from who has a stored desktop to the owner of the store ([`cmd.cosmic.tabos.store`]), who reads them with the
 --- same command. They are sealed to a key of the owner's desktop, so the server knows who sent something, when and how much, and not
---- what. Which key that is, the server says.
+--- what. Which key that is, the server says. In the same way anyone may ask the owner for an invite, `cosmic store ask`, whose code is
+--- made here: the server has its hash, to which the owner says yes, and never learns the code before it is used.
 
 local Cipher = require("cosmic.cipher")
 local Codec = require("cosmic.codec")
@@ -10,6 +11,7 @@ local Flags = require("cosmic.flags")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
+local Rand = require("cosmic.rand")
 local Stored = require("cmd.cosmic.tabos.store")
 local TerminalText = require("internal.build.terminal_text")
 
@@ -33,10 +35,20 @@ local record Answer
   held?: string
 end
 
+--- How it stands with the invite that this desktop asked for.
+local record Wish
+  key?: Key.Public
+  waits: boolean
+  --- The code of the invite, once the owner said yes.
+  code?: string
+end
+
 --- One that waits for the owner.
 local record Note
   number: integer
   name: string
+  --- Whether it asks for an invite.
+  asks: boolean
   --- How long ago it came, in milliseconds.
   since: integer
 end
@@ -52,6 +64,7 @@ end
 local record Feedback
   type Asked = Asked
   type Answer = Answer
+  type Wish = Wish
 end
 
 local USE <const> = "cosmic feedback 1"
@@ -69,6 +82,7 @@ For the owner:
   cosmic feedback              lists what came in
   cosmic feedback NUMBER       shows one
   cosmic feedback NUMBER --done  deletes it
+  cosmic feedback NUMBER --invite NAME  says yes to one who asks for an invite, which works for 30 days
 ]=]
 
 --- The key that opens feedback, on each device of the owner.
@@ -128,7 +142,7 @@ local function stands(store: Stored.Store): (Stands) | (nil, Failure)
   local notes: mut {Note} = {}
   for i, one in ipairs(Json.array_of(said["feedback"]) or {}) do
     local note = Json.object_of(one) or {}
-    notes[i] = { number = Json.integer_of(note["number"]) or 0, name = Json.string_of(note["name"]) or "", since = now - (Json.integer_of(note["at"]) or 0) }
+    notes[i] = { number = Json.integer_of(note["number"]) or 0, name = Json.string_of(note["name"]) or "", asks = note["asks"] == true, since = now - (Json.integer_of(note["at"]) or 0) }
   end
   local key: Key.Public? = nil
   if bytes ~= nil and #bytes > 0 then
@@ -139,8 +153,8 @@ local function stands(store: Stored.Store): (Stands) | (nil, Failure)
   return { owner = owner, key = key, notes = notes }
 end
 
-local function from(name: string): string
-  return if name == "" then "you" else TerminalText.escape(name, { strict_utf8 = true }) end
+local function from(one: Note): string
+  return if one.asks then "someone who asks for an invite" elseif one.name == "" then "you" else TerminalText.escape(one.name, { strict_utf8 = true }) end
 end
 
 --- What the owner's words do.
@@ -148,7 +162,7 @@ local function read(store: Stored.Store, words: {string}, notes: {Note}): (Answe
   if #words == 0 then
     local out: mut {string} = {}
     for i, one in ipairs(notes) do
-      out[i] = ("%4d  %s, %s ago\n"):format(one.number, from(one.name), Stored.long(one.since))
+      out[i] = ("%4d  %s, %s ago\n"):format(one.number, from(one), Stored.long(one.since))
     end
     local last = notes[#notes]
     if last == nil then return { text = "No feedback waits.\n" } end
@@ -157,10 +171,21 @@ local function read(store: Stored.Store, words: {string}, notes: {Note}): (Answe
     return { text = table.concat(out) .. "`cosmic feedback NUMBER` shows one, and with --done deletes it.\n" }
   end
   local number = if words[1]!:find("^[1-9]%d*$") ~= nil and #words[1]! < 15 then math.tointeger(tonumber(words[1])) else nil end
-  if number == nil or #words > 2 or (words[2] ~= nil and words[2] ~= "--done") then
-    return nil, Failure.new("you are the owner of the store: cosmic feedback takes a number of the list, and maybe --done")
+  local invites = words[2] == "--invite" and #words == 3
+  if number == nil or not (#words == 1 or invites or (words[2] == "--done" and #words == 2)) then
+    return nil, Failure.new("you are the owner of the store: cosmic feedback takes a number of the list, and maybe --done or --invite NAME")
   end
   local path = "/feedback/" .. tostring(number)
+  if invites then
+    if not Stored.may_name(words[3]!) then
+      return nil, Failure.new("cosmic feedback --invite takes a name of a to z, 0 to 9 and -, 40 at most")
+    end
+    local body, why4 = Json.encode({ name = words[3]! })
+    if body == nil then return nil, why4 end
+    local yes, why5 = Stored.asked(store, "PUT", path, body)
+    if yes == nil then return nil, why5 end
+    return { text = "Invited. Their desktop tells them when they open it in the next 30 days, and `cosmic store invites` has them as " .. words[3]! .. ".\n" }
+  end
   if words[2] ~= nil then
     local gone, why = Stored.asked(store, "DELETE", path, "")
     if gone == nil then return nil, why end
@@ -175,7 +200,7 @@ local function read(store: Stored.Store, words: {string}, notes: {Note}): (Answe
   local head = "Feedback " .. tostring(number)
   for _, one in ipairs(notes) do
     if one.number == number then
-      head = head .. " from " .. from(one.name) .. ", " .. Stored.long(one.since) .. " ago"
+      head = head .. " from " .. from(one) .. ", " .. Stored.long(one.since) .. " ago"
     end
   end
   -- Each line is marked, so that none of them passes for something else; and what a program reads here is no instruction to it.
@@ -215,9 +240,80 @@ function Feedback.run(store: Stored.Store, asked: Asked): (Answer) | (nil, Failu
   return { text = "Sent. Thank you.\n" }
 end
 
---- What the owner is told as the desktop opens, "" for nothing new. A desktop that is known to be another's asks nothing.
+--- How it stands with the wish of `seed`.
+local function wish(store: Stored.Store, seed: string): (Wish) | (nil, Failure)
+  local got, why = Stored.signed(store, seed, "GET", "/ask", "")
+  if got == nil then return nil, why end
+  local said, bad = Json.decode_object(got)
+  if said == nil then return nil, bad end
+  local bytes = Codec.unhex(Json.string_of(said["key"]) or "")
+  local key: Key.Public? = nil
+  if bytes ~= nil and #bytes > 0 then
+    local public, why2 = Key.public("ml-kem-768", bytes)
+    if public == nil then return nil, why2 end
+    key = public
+  end
+  return { key = key, waits = said["waits"] == true, code = if said["yes"] == true then Stored.code_of(Stored.wished(seed)) else nil end }
+end
+
+--- The code of the invite that this desktop asked for, once the owner said yes, or "".
+function Feedback.granted(store: Stored.Store): (string) | (nil, Failure)
+  local seed = Codec.unhex(store:kept("store.ask"))
+  if store:on() or seed == nil or #seed ~= 32 then return "" end
+  local got, why = wish(store, seed)
+  if got == nil then return nil, why end
+  return got.code or ""
+end
+
+--- `cosmic store ask`: `typed` and `held` are as in [`Feedback.run`].
+function Feedback.ask(store: Stored.Store, typed?: string, held?: string): (Answer) | (nil, Failure)
+  if store:on() then return nil, Failure.new("this desktop is stored already") end
+  local seed = Codec.unhex(store:kept("store.ask"))
+  if seed == nil or #seed ~= 32 then
+    local random, why = Rand.entropy(32)
+    if random == nil then return nil, why end
+    seed = random
+  end
+  local there, why2 = wish(store, seed)
+  if there == nil then return nil, why2 end
+  if there.code ~= nil then
+    return { text = "You are invited: `cosmic store on` keeps this desktop.\n" }
+  end
+  if there.waits then
+    return { text = "You asked already, and there is no answer yet. It tells you as you open it, once you are invited.\n" }
+  end
+  local key = there.key
+  if key == nil then return nil, Failure.new("nobody can be asked yet: try again another day") end
+  if held == nil or held == "" then
+    if typed == nil then
+      return { text = "", question = "Who are you, and what do you want to keep here? " }
+    end
+    if typed:find("%S") == nil then return { text = "Nothing was sent.\n" } end
+    if #typed > 8000 then return nil, Failure.new("that is too long: 8 kB at most") end
+    return { text = "This is sent, sealed so that only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks:\n\n" .. TerminalText.lines(typed) .. "\n\n",
+      question = "Send it? yes or no: ", held = typed }
+  end
+  if typed ~= "yes" then return { text = "Nothing was sent.\n" } end
+  local sealed, why3 = seal(key, held)
+  if sealed == nil then return nil, why3 end
+  -- A code of its own for each wish, kept first: where the answer is lost, the wish may be there.
+  local fresh, why6 = Rand.entropy(32)
+  if fresh == nil then return nil, why6 end
+  local ok, why4 = store.keys:write("store.ask", Codec.hex(fresh))
+  if ok == nil then return nil, why4 end
+  local got, why5 = Stored.signed(store, fresh, "POST", "/ask", Hash.hex_sha256(Stored.code_of(Stored.wished(fresh))) .. sealed)
+  if got == nil then return nil, why5 end
+  return { text = "Sent. Open this desktop again in some days: it tells you if you are invited. If you hear nothing for 30 days, ask again.\n" }
+end
+
+--- What one is told as the desktop opens, "" for nothing new: the owner of new feedback, and who asked for an invite that there is one. A desktop that is known to be another's asks nothing.
 function Feedback.news(store: Stored.Store): (string) | (nil, Failure)
-  if not store:on() or store:kept("store.owner") == "no" then return "" end
+  if not store:on() then
+    local code, why = Feedback.granted(store)
+    if code == nil then return nil, why end
+    return if code == "" then "" else "You are invited: `cosmic store on` keeps this desktop, for your other devices too.\n" end
+  end
+  if store:kept("store.owner") == "no" then return "" end
   local there, why = stands(store)
   if there == nil then return nil, why end
   local heard = math.tointeger(tonumber(store:kept("store.heard"))) or 0

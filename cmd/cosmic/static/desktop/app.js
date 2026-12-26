@@ -20,6 +20,8 @@ import {HOLD_MS, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 import {taps} from './taps.js';
 import {speaks} from './speak.js';
+import * as Measure from './measure.js';
+Measure.reached('page');
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -54,7 +56,7 @@ const asked = new Map();
 function cosmic(what, more = {}) {
   return new Promise((done, fail) => {
     if (!worker) return fail(new Error('the tab is starting'));
-    asked.set(++count, [done, fail]);
+    asked.set(++count, [done, fail, what, performance.now()]);
     worker.postMessage({...more, id: count, do: what});
   });
 }
@@ -98,7 +100,7 @@ async function limited(answer) {
 }
 let looking = null;
 const on = {
-  ready() { started(); },
+  ready() { Measure.reached('node'); started(); },
   login({url}) {
     link = url;
     if (waiting) return waiting.login(url);
@@ -140,7 +142,7 @@ const on = {
     }, 150);
   },
   log({text}) { note(text); },
-  broken({why}) { note(why); halt(); failed?.(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); },
+  broken({why}) { note(why); Measure.broken(); halt(); failed?.(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); },
 };
 
 // --- the tailnet ------------------------------------------------------------------------------
@@ -235,6 +237,8 @@ const tab = {
   },
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
+  /** Asks for an invite to the store, in a window. */
+  ask_for_invite: () => ask_here(),
   /** Locks this tab with a passkey that was given. */
   sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret)),
   again: () => { leaving = true; location.reload(); },
@@ -395,8 +399,9 @@ function start(make) {
   mine.onmessage = ({data}) => {
     if (mine !== worker) return;
     if (data.event) return on[data.event]?.(data);
-    const [done, fail] = asked.get(data.id) ?? [];
+    const [done, fail, what, began] = asked.get(data.id) ?? [];
     asked.delete(data.id);
+    if (what && what !== 'measured') Measure.time('ask', what, performance.now() - began, !data.ok);
     if (data.ok) done?.(data.value); else fail?.(new Error(data.error));
   };
   mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
@@ -450,7 +455,7 @@ let leaving = false;
 async function erase() {
   if (!await hold()) throw new Error(ELSEWHERE);
   halt();
-  await clear(); localStorage.clear(); leaving = true;
+  Measure.forget(); await clear(); localStorage.clear(); leaving = true;
   location.reload();
 }
 /** Goes on as the tab was left: on its tailnet, where it was on one. */
@@ -528,7 +533,7 @@ async function desktop(make) {
   document.title = scene.title; if (scene.why) note(scene.why); heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  await lingered; await back(); heaven.open(hurry); localStorage['galaxy.seen'] = 'yes';
+  Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
   if (untold) { [...windows.values()].find(w => w.main)?.terminal.say(untold, 'hint'); untold = ''; }
@@ -539,7 +544,7 @@ async function desktop(make) {
   });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
-  // For the owner of the store alone. One that does not answer is no news.
+  // For the owner of the store, and for who asked for an invite. One that does not answer is no news.
   cosmic('store', {what: 'feedback'}).then(({said}) => { if (said) shellWindow().terminal.say(said, 'hint'); }).catch(() => {});
   if (carried() && (await tab.secret('carried')).value !== carried()) {
     shellWindow().terminal.say('This cosmic carries another desktop than the one you see.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
@@ -601,6 +606,23 @@ async function invite() {
   w.gone = () => { link = null; asking = false; covered('invite', false); over.abort(); clearTimeout(timer); if (!bare) tab.unask(); };
   yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
   tools.append(no, yes, ...without); w.body.append(tools); no.focus();
+}
+/** `cosmic store ask` in a window: words for the owner of the store, who alone can read them. */
+async function ask_here() {
+  const w = show('ask', 'Ask for an invite', 520, 460), say = text => w.body.replaceChildren(el('p', text, {className: 'empty'})), given = {words: ['store', 'ask']};
+  const first = await tab.store(given).catch(error => ({text: `You cannot ask now: ${error.message}`}));
+  if (!first.question) return say(first.text);
+  say('Your desktop can be kept for your other devices, sealed so that nobody else reads it. There is little room yet, so it takes an invite.');
+  const words = el('textarea', null, {className: 'words', rows: 5, maxLength: 4000, placeholder: first.question.trim()}), wrong = el('p', '', {className: 'empty'}), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
+  send.onclick = async () => {
+    send.disabled = true;
+    try {
+      let got = await tab.store({...given, typed: words.value});
+      if (got.question) got = await tab.store({...given, typed: 'yes', held: got.held});
+      say(got.text);
+    } catch (error) { wrong.textContent = `That did not work: ${error.message}`; send.disabled = false; }
+  };
+  tools.append(send); w.body.append(words, el('p', 'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', {className: 'empty'}), wrong, tools); words.focus();
 }
 /** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
 async function keep_here() {
@@ -786,6 +808,8 @@ const desk = {
     return {css, variables: variables(), problems, theirs: await kernel.drawn(LOOK, encoder.encode(css)) ? [LOOK] : []};
   },
   windows: stack,
+  /** What the query `sql` finds in what the desktop measured of itself, up to now. */
+  async measure(sql) { await Measure.flush(); return cosmic('measure', {sql}); },
   size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front,
   open: name => { open(name); return windows.get(name); },
   browse: (url, agent) => browse(url, 'agent', {agent}),
@@ -1127,6 +1151,10 @@ function shellWindow(another = false, was, agent = null) {
   if (w.key === 'terminal 1') {
     // The one that is always there: its shell may end, and another begins in it.
     w.node.querySelector('.close').remove(); w.main = true; w.node.classList.add('first');
+    // From the first prompt on, what the page measures is kept.
+    terminal.readies.push(() => {
+      try { Measure.begin(batch => cosmic('measured', batch), {phone: PHONE.matches, first: !seen_before, locked: tab.locked()}, () => ({programs: kernel.live.size, windows: windows.size})); } catch (error) { note(error.message); }
+    });
   }
   if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(scene.motd, 'hello');
   w.gone = () => { if (w.chat) { asker.over(); w.chat.shut(); } shell.stop(); };
@@ -1532,7 +1560,7 @@ function browse(url, from, {agent, title, html} = {}) {
   w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
-    const mine = ++turn; rests();
+    const mine = ++turn, began = performance.now(); rests();
     where.value = next; if (!plain.test(next)) w.title('Loading ' + unsigned(next)); keep.textContent = 'Keep';
     let page;
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
@@ -1573,6 +1601,7 @@ function browse(url, from, {agent, title, html} = {}) {
     // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
     const opened = new Map(), heard = new Set();
     let asking = 0, leaving = false;
+    const laid = performance.now();
     fresh.over = () => { for (const {stream} of opened.values()) if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
     fresh.onload = () => {
       fresh.onload = null;
@@ -1585,7 +1614,7 @@ function browse(url, from, {agent, title, html} = {}) {
         if (data.painted) return appears();
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
+        if (data.ready) { Measure.event('page', w.kind(), performance.now() - began, {bytes: page.bytes.length, framed: performance.now() - laid, ok: !page.failed}); port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
         // A page that takes the keyboard by this has it already.
         else if (data.finds) { if (document.activeElement === fresh && w.node.classList.contains('front')) seeks.open(w); }
         else if (data.found) finds_in?.({count: Number(data.found.count) || 0, now: Number(data.found.now) || 0, more: data.found.more === true});
@@ -1751,4 +1780,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {edit, locked: tab.locked, leave_open: tab.leave_open, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
