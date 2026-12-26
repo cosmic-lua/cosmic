@@ -847,7 +847,7 @@ function puts_by(w) {
   const title = w.name ?? w.heading(), said = w.says(), whole = {...one, kind: w.kind(), title, closed: new Date().toISOString()};
   const keep = async () => {
     await kernel.saving;
-    if (unsure && !(await files_of(id)).length) { closed.delete(id); return shows(); }
+    if (unsure && one.draft === undefined && !(await files_of(id)).length) { closed.delete(id); return shows(); }
     const {text: words} = await said;
     await kernel.write(shut_file(id), encoder.encode(JSON.stringify({...whole, body: bare(words)})));
     Object.assign(row, {writing: undefined, whole: undefined});

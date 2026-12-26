@@ -20,7 +20,7 @@ local function test_a_command_is_the_shells()
       "", "ls", "ls -la", "cat stars.csv", "cat notes all", "find . -name '*.tl'", "git status", "echo this is for you", "grep the notes", "mkdir my stuff", "sort stars.csv",
       "for x in a b c", "case this in", "while read line", "if test this = that", "export all the things", "open files", "yes", "which git", "kill 12 13", "X=1 foo the bar", "./run all of it",
       "find the files | sort", "cat 'all of it'", "cosmic sql is fun", "(cd to the moon)", "cat all", "date", "head notes stars.csv",
-      "sh build.sh all", "sh build.sh test all", "time sh build.sh all", "time ls to the moon", "cat a.txt all", "tar x all", "source env for prod", "deploy to prod", "deploy it all now", "tell k7f2 please look at the plan", "send k7f2", "send", "tell", "send; ls", "send && ls", "send | cat", "send --help", "tell $WINDOWID look at this", "tell \"$W\" hi to them", "tell k7f3 delete the build folder", "go test all", "flutter pub get now", "helm install my chart",
+      "sh build.sh all", "sh build.sh test all", "time sh build.sh all", "time ls to the moon", "cat a.txt all", "tar x all", "source env for prod", "deploy to prod", "deploy it all now", "tell k7f2 please look at the plan", "send k7f2", "send", "tell", "send; ls", "send k7f2; ls", "send k7f2;", "send >x", "send && ls", "send | cat", "send --help", "tell $WINDOWID look at this", "tell \"$W\" hi to them", "tell k7f3 delete the build folder", "go test all", "flutter pub get now", "helm install my chart",
   }) do
     assert(not agents(line), line)
   end
