@@ -26,7 +26,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local Merge = require("cosmic.merge")
+local Diff = require("cosmic.diff")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -554,7 +554,7 @@ local record Git
     --- and what was done: `up to date` (HEAD has `rev`), `fast-forward`
     --- (as [`fast_forward`]) or `merge`, a commit of both as parents and the
     --- message `Merge <rev>`, its files merged path by path: a change on
-    --- one side is kept, a file both changed is merged as [`Merge.three`]
+    --- one side is kept, a file both changed is merged as [`Diff.merge`]
     --- does, and added files, deleted files and mode changes are taken. A
     --- file one side renamed (the same blob, or at least half its lines, at
     --- a new path) takes the other side's change at its new path.
@@ -4590,7 +4590,6 @@ local class Repository is Git.Repo
   end
 
   function diff(self, paths?: {string}): (string) | (nil, Failure)
-    local Diff = require("cosmic.diff")
     local status, strouble = self:status()
     if status == nil then return nil, strouble end
     local changed: mut {string:boolean} = {}
@@ -7521,7 +7520,7 @@ local class Repository is Git.Repo
 
   --- The files of `ours` and `theirs`, each a change of `base`'s, merged
   --- as `git merge` does, path by path: a change on one side is taken; a
-  --- file both changed is merged by [`Merge.three`] and its modes by the
+  --- file both changed is merged by [`Diff.merge`] and its modes by the
   --- side that changed them. Refused, listing the paths, where both sides
   --- changed a path in ways that do not merge (a binary or symbolic link
   --- or submodule, a deletion against a change, text that conflicts, a
@@ -7590,7 +7589,7 @@ local class Repository is Git.Repo
         if mode == nil or bt:find("%z") ~= nil or ot:find("%z") ~= nil or tt:find("%z") ~= nil then
           clash = true
         else
-          local result = Merge.three(bt, ot, tt)
+          local result = Diff.merge(bt, ot, tt)
           if result.conflicts > 0 then
             clash = true
           else

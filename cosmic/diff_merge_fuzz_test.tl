@@ -1,11 +1,11 @@
---- Fuzz properties for [`Merge.three`]: a side that changes nothing gives way to the other, two equal sides are the
+--- Fuzz properties for [`Diff.merge`]: a side that changes nothing gives way to the other, two equal sides are the
 --- result, the sides may change places, and an edit that both sides make is made once or is a conflict, whatever else one
 --- of them changes.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
-local Merge = require("cosmic.merge")
+local Diff = require("cosmic.diff")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -45,16 +45,16 @@ local function fuzz_a_merge_holds_to_its_laws(): Fuzz.Target
     check = function(input: string): boolean, string
       local sides = Fuzz.unpack(input)
       local base, ours, theirs = Array.at(sides, 1), Array.at(sides, 2), Array.at(sides, 3)
-      if Merge.three(base, base, theirs).text ~= theirs then
+      if Diff.merge(base, base, theirs).text ~= theirs then
         return false, "ours unchanged does not give theirs"
       end
-      if Merge.three(base, ours, base).text ~= ours then
+      if Diff.merge(base, ours, base).text ~= ours then
         return false, "theirs unchanged does not give ours"
       end
-      if Merge.three(base, ours, ours).text ~= ours then
+      if Diff.merge(base, ours, ours).text ~= ours then
         return false, "the same change twice is not made once"
       end
-      local one, other = Merge.three(base, ours, theirs), Merge.three(base, theirs, ours)
+      local one, other = Diff.merge(base, ours, theirs), Diff.merge(base, theirs, ours)
       if one.conflicts ~= other.conflicts then
         return false, ("%d conflicts, and %d with the sides changed"):format(one.conflicts, other.conflicts)
       end
@@ -89,7 +89,7 @@ local function fuzz_an_edit_of_both_sides_is_made_once_or_a_conflict(): Fuzz.Tar
       local sides = Fuzz.unpack(input)
       local base, ours, theirs = Array.at(sides, 1), Array.at(sides, 2), Array.at(sides, 3)
       if theirs ~= base and ours ~= theirs then Fuzz.label("both edit") end
-      for _, merged in ipairs({ Merge.three(base, ours, theirs), Merge.three(base, theirs, ours) }) do
+      for _, merged in ipairs({ Diff.merge(base, ours, theirs), Diff.merge(base, theirs, ours) }) do
         if merged.conflicts == 0 then Fuzz.label("clean") end
         if merged.conflicts == 0 and merged.text ~= ours then
           return false, ("%q and %q, of %q, merge to %q"):format(ours, theirs, base, merged.text)
