@@ -1,0 +1,29 @@
+# Which file answers an address that is not the name of one, as Cloudflare reads it: `:name` is the rest of a part of a path. The first line that
+# fits counts. `cosmic desktop` (cmd/cosmic/desktop.tl) and the tests' server (desktop/serve.mjs) read it too.
+/ /index.html 200
+/invite /index.html 200
+/your /index.html 200
+/your/ /index.html 200
+/your/:name /index.html 200
+/your-:name /index.html 200
+/try/:a.txt /text/try/:a.txt 200
+/try/:name /index.html 200
+# The pages to read (cmd/cosmic/pages.tl). A name that has none is answered with 404.html of its folder, as 404. `/docs/:name.md` after
+# `/docs/:name` worked in `wrangler dev` and not online, where a rule to itself may be dropped, or the rules sorted. So the texts lie in
+# text/, and `:a` comes first in both orders.
+/docs /docs.html 200
+/docs/ /docs 301
+/docs/:a.md /text/docs/:a.md 200
+/docs/:name /docs/:name.html 200
+/errors /errors.html 200
+/errors/ /errors 301
+/errors/:a.md /text/errors/:a.md 200
+/errors/:name /errors/:name.html 200
+/guides /guides.html 200
+/guides/ /guides 301
+/guides/:a.md /text/guides/:a.md 200
+/guides/:name /guides/:name.html 200
+/help /help.html 200
+/help/ /help 301
+/help/:a.md /text/help/:a.md 200
+/help/:name /help/:name.html 200

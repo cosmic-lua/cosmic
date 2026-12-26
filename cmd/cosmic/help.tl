@@ -438,7 +438,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
       end
     end
     local gone = verb_list.removed[requested]
-    if gone ~= nil then
+    if gone ~= nil and not known then
       log:complain("help: cosmic " .. requested .. " was removed: " .. gone)
       return 2
     end

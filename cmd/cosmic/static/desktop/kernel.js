@@ -4,6 +4,7 @@ import {quoted} from './agent.js';
 import {LINK, from64, to64} from './bytes.js';
 import {netted} from './net.js';
 import {windowed} from './windows.js';
+import {Incoming, lines} from './worker_http.mjs';
 import * as Measure from './measure.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 /** The companies whose models `cosmic agent` asks (cmd/cosmic/tabos/ways.tl): where they are, and the variable of a program that holds
@@ -24,13 +25,6 @@ const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
 export const models = host => Object.values(MODELS).includes(host);
-
-const joined = parts => {
-  const all = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) { all.set(part, at); at += part.length; }
-  return all;
-};
 
 /** The file of the tab's own cosmic, for the programs. */
 export const COSMIC = '/cosmic.db';
@@ -388,31 +382,19 @@ export class Kernel {
   }
 
   /** An https request, in the words of HTTP/1.1, which the browser makes: one for each stream. */
-  browser(site, to, on) {
-    const stop = new AbortController();
-    let held = [], size = 0, head = null, sent = false;
-    const take = bytes => {
-      if (sent) return;
-      held.push(bytes); size += bytes.length;
-      if (size > REQUEST_MOST) { sent = true; return to({why: 'a request of more than 32 MB'}); }
-      if (!head) {
-        const all = joined(held), end = decoder.decode(all.subarray(0, 65536)).indexOf('\r\n\r\n');
-        if (end < 0) return;
-        const [line, ...lines] = decoder.decode(all).slice(0, end).split('\r\n'), [method, path] = line.split(' ');
-        const headers = lines.map(one => [one.slice(0, one.indexOf(':')).toLowerCase(), one.slice(one.indexOf(':') + 1).trim()]);
-        head = {method, path, headers, chunked: headers.some(([name, value]) => name === 'transfer-encoding' && /chunked/i.test(value)),
-          length: Number(headers.find(([name]) => name === 'content-length')?.[1] ?? 0)};
-        const start = encoder.encode(decoder.decode(all).slice(0, end + 4)).length;
-        held = [all.subarray(start)];
-      }
-      const all = joined(held), body = head.chunked ? unchunked(all) : all.length >= head.length ? all.subarray(0, head.length) : null;
-      held = [all];
-      if (!body) return;
-      sent = true;
-      this.fetched(site, head, body, to, stop.signal);
-    };
-    on(bytes => { try { take(bytes); } catch (error) { sent = true; to({why: error.message}); } }, () => stop.abort());
+  async browser(site, to, on) {
+    const came = new Incoming(), stop = new AbortController();
+    let size = 0;
+    on(bytes => {
+      if (size > REQUEST_MOST) return;
+      size += bytes.length; came.push(bytes);
+      if (size > REQUEST_MOST) { stop.abort(); to({why: 'a request of more than 32 MB'}); }
+    }, () => stop.abort());
     to({opened: true});
+    try {
+      const head = await came.head(), body = await came.whole(head), [method, path] = head.first.split(' ');
+      if (!stop.signal.aborted) await this.fetched(site, {method, path, headers: [...head.headers]}, body, to, stop.signal);
+    } catch (error) { if (!stop.signal.aborted) to({why: error.message}); }
   }
   async fetched({host, port, agent, keyed, inside, git, leads}, {method, path, headers}, body, to, signal) {
     const began = performance.now(), took = {sent: body?.length, got: 0, ok: false};
@@ -433,9 +415,8 @@ export class Kernel {
         await leads(signal); answer = await asks('follow');
       }
       took.first = performance.now() - began; took.status = answer.status;
-      let text = `HTTP/1.1 ${answer.status} ${answer.statusText || 'OK'}\r\nconnection: close\r\n`;
-      for (const [name, value] of answer.headers) if (!/^(content-length|content-encoding|transfer-encoding|connection)$/.test(name)) text += `${name}: ${value}\r\n`;
-      to({bytes: encoder.encode(text + '\r\n')});
+      // The browser undid what the body was packed with.
+      to({bytes: encoder.encode(`HTTP/1.1 ${answer.status} ${answer.statusText || 'OK'}\r\nconnection: close\r\n${lines([...answer.headers].filter(([name]) => name !== 'content-encoding'))}\r\n`)});
       if (answer.body) for (let reader = answer.body.getReader(), part; !(part = await reader.read()).done;) { took.got += part.value.length; to({bytes: part.value}); }
       took.ok = answer.ok; to({end: true});
     } catch (error) {
@@ -454,19 +435,4 @@ export function plain(host) {
   if (/^$|\.\.|\.$/.test(read)) throw new Error('not the name of a host: ' + host);
   const [, high, low] = /^::ffff:([\da-f]+):([\da-f]+)$/.exec(read) ?? [];
   return high ? [high, low].flatMap(part => [parseInt(part, 16) >> 8, parseInt(part, 16) & 255]).join('.') : read;
-}
-
-/** The body whose chunks `bytes` holds, or null while some are to come. */
-function unchunked(bytes) {
-  const parts = [];
-  for (let at = 0; ;) {
-    const end = bytes.indexOf(10, at);
-    if (end < 0) return null;
-    const [digits] = /^[0-9a-f]{1,8}(?=[;\s])/i.exec(decoder.decode(bytes.subarray(at, end + 1))) ?? [], size = parseInt(digits, 16);
-    if (!digits) throw new Error('a chunk with no size');
-    if (size === 0) return joined(parts);
-    if (bytes.length < end + 1 + size + 2) return null;
-    parts.push(bytes.subarray(end + 1, end + 1 + size));
-    at = end + 1 + size + 2;
-  }
 }
