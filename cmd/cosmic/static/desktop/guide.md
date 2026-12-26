@@ -226,6 +226,8 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
 
+The bar of `open chat` lists the models, and `cosmic agent model` does too: the one that you choose answers from then on.
+
 `open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. To speak of something that you
 see, select it and press Comment, or put `comment` behind a line:
 
