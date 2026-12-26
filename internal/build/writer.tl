@@ -81,13 +81,13 @@ end
 --- or a database with no `projected` row. It is read from the file
 --- itself, not from a record kept elsewhere, so a file that drifted from
 --- that record is never mistaken for what it describes.
-local function projected_signature(path: string, key?: string): string
+local function projected_signature(path: string): string
   local handle, _ = Sqlite.open(path)
   if handle == nil then
     return ""
   end
   -- A file another tool wrote may hold its signature as a value of any type.
-  local row, _ = handle:one("SELECT value FROM meta WHERE key = ?1", { text(key or "projected") })
+  local row, _ = handle:one("SELECT value FROM meta WHERE key = 'projected'")
   local _, _ = handle:close()
   if row == nil then
     return ""
@@ -113,6 +113,15 @@ local fill_deflated <const> =
   "WHERE (" .. AnalysisSchema.declaration("i.kind") .. " OR i.path IN (SELECT path FROM plan)) AND NOT EXISTS " ..
   "(SELECT 1 FROM deflated d WHERE d.source_hash = i.source_hash AND d.core = " ..
   deflating_core .. ") GROUP BY i.source_hash"
+
+--- Names this write's core in the rows of `deflated` and `compressed` that the core of a base made ([`usable_base`]):
+--- the two compress alike.
+local take_compressed <const>: {string} = {
+  "UPDATE deflated SET core = " .. deflating_core .. " WHERE core <> " .. deflating_core .. " AND core = " ..
+    "(SELECT lower(hex(value)) FROM prev.meta WHERE key = 'image_hash')",
+  "UPDATE compressed SET core = " .. deflating_core .. " WHERE core <> " .. deflating_core .. " AND core = " ..
+    "(SELECT lower(hex(value)) FROM prev.meta WHERE key = 'image_hash')",
+}
 
 local prune_deflated <const> =
   "DELETE FROM deflated WHERE core <> " .. deflating_core ..
@@ -287,22 +296,22 @@ local insert_typed_uses =
 --- one; `OR IGNORE` guards `examples`'s `UNIQUE (file, name)` against a
 --- literal duplicate declaration. `k` and `c` are materialized once,
 --- since `inputs` is an unindexed view that each example's lookup would
---- scan again.
+--- scan again, and `x` once, since each use of its `module` would look the module up again.
 local insert_examples =
   "WITH k AS MATERIALIZED (SELECT path, kind, file, source_hash FROM inputs " ..
   "WHERE path IN (SELECT path FROM plan) OR " .. AnalysisSchema.declaration("kind") .. "), " ..
   "c(path) AS MATERIALIZED (SELECT DISTINCT path FROM k " ..
-  "WHERE kind NOT IN ('test', 'example')) " ..
-  "INSERT OR IGNORE INTO out.examples (module, name, text, file, line, " ..
-  "source) " ..
-  "SELECT x.module, e.name, e.text, x.file, e.line, e.source " ..
-  "FROM (SELECT s.file, s.source_hash, " ..
+  "WHERE kind NOT IN ('test', 'example')), " ..
+  "x AS MATERIALIZED (SELECT s.file, s.source_hash, " ..
   "(SELECT c.path FROM c WHERE c.path = s.stem " ..
   "OR substr(s.stem, 1, length(c.path) + 1) = c.path || '_' " ..
   "ORDER BY length(c.path) DESC LIMIT 1) AS module " ..
   "FROM (SELECT file, source_hash, " ..
   "substr(path, 1, length(path) - length('_example')) AS stem " ..
-  "FROM k WHERE kind = 'example') s) x " ..
+  "FROM k WHERE kind = 'example') s) " ..
+  "INSERT OR IGNORE INTO out.examples (module, name, text, file, line, " ..
+  "source) " ..
+  "SELECT x.module, e.name, e.text, x.file, e.line, e.source FROM x " ..
   "JOIN examples e ON e.source_hash = x.source_hash " ..
   "WHERE x.module IS NOT NULL " ..
   "ORDER BY x.module, x.file, e.line"
@@ -386,8 +395,7 @@ local insert_catalog_extracted =
 --- write, since each is a function of what the table's test holds equal and
 --- of the identities [`usable_base`] holds equal. Each statement below is
 --- the full one beside it, with the base's rows for those modules in
---- its place and the order `ORDER BY` gave them: SQLite assigns the ids
---- of `docs` as it inserts, so they are the ones a full write assigns.
+--- its place. The docs are written whole ([`insert_docs`]): that takes a fifth of the time of a merge with the base's.
 local reused_modules <const> = "(SELECT path FROM temp.reused)"
 
 local make_reused <const> = {
@@ -425,22 +433,6 @@ local insert_modules_reusing <const> =
   "WHERE d.source_hash = i.source_hash AND d.core = " .. deflating_core ..
   ") AND EXISTS (SELECT 1 FROM kept_bytecode b WHERE b.key = p.key)) " ..
   "ORDER BY p.path"
-
-local insert_docs_reusing <const> =
-  "INSERT INTO out.docs (module, symbol, source_symbol, exported, kind, " ..
-  "signature, text, file, line) " ..
-  "SELECT module, symbol, source_symbol, exported, kind, signature, text, file, line FROM (" ..
-  "SELECT d.module AS module, d.id AS ordinal, d.symbol AS symbol, " ..
-  "d.source_symbol AS source_symbol, d.exported AS exported, d.kind AS kind, " ..
-  "d.signature AS signature, d.text AS text, d.file AS file, d.line AS line " ..
-  "FROM prev.docs d WHERE d.module IN " .. reused_modules .. " " ..
-  "UNION ALL " ..
-  "SELECT m.path, d.ordinal, d.symbol, d.source_symbol, d.exported, d.kind, " ..
-  "d.signature, d.text, i.file, d.line " ..
-  "FROM (SELECT path FROM plan WHERE path NOT IN " .. reused_modules .. " " ..
-  "UNION SELECT path FROM inputs WHERE " .. AnalysisSchema.declaration("kind") .. ") m " ..
-  "JOIN inputs i ON i.path = m.path " ..
-  "JOIN docs d ON d.source_hash = i.source_hash) ORDER BY module, ordinal"
 
 local insert_uses_reusing <const> =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, " ..
@@ -492,24 +484,21 @@ local carry_uses <const> =
 --- holds, so they are signed (`?4`, [`internal.build.link_index`]), and
 --- in a project what determines the standard library's docs they may
 --- name ([`link_index.running`]).
-local function signature_sql(metadata?: string): string
-  metadata = metadata or "('boot_hash', 'image_hash', 'runtime_basis')"
-  return "SELECT lower(hex(sha256(" ..
-    "coalesce((SELECT group_concat(p.path || ' ' || p.key || ' ' || i.file, " ..
-    "char(10) ORDER BY p.path) FROM plan p JOIN inputs i ON i.path = p.path " ..
-    "WHERE " .. AnalysisSchema.not_declaration("i.kind") .. "), '') || char(10) || " ..
-    "coalesce((SELECT group_concat(path || ' ' || source_hash, char(10) " ..
-    "ORDER BY path) FROM inputs WHERE " .. AnalysisSchema.declaration("kind") .. "), '') || char(10) || " ..
-    "coalesce((SELECT group_concat(key || ' ' || value, char(10) ORDER BY key) " ..
-    "FROM meta WHERE key IN " .. metadata .. "), '') || char(10) || " ..
-    "coalesce((SELECT group_concat(name || ' ' || lower(hex(sha256(data))), " ..
-    "char(10) ORDER BY name) FROM zoneinfo), '') || char(10) || " ..
-    "coalesce((SELECT group_concat(name || ' ' || sha256, char(10) ORDER BY name) " ..
-    "FROM web_assets), '') || char(10) || " ..
-    "coalesce((SELECT group_concat(path || ' ' || sha256, char(10) ORDER BY path) " ..
-    "FROM files WHERE " .. AnalysisSchema.static_files("path") .. "), '') || char(10) || ?1 || " ..
-    "char(10) || ?2 || char(10) || ?3 || char(10) || ?4)))"
-end
+local signature_sql <const> = "SELECT lower(hex(sha256(" ..
+  "coalesce((SELECT group_concat(p.path || ' ' || p.key || ' ' || i.file, " ..
+  "char(10) ORDER BY p.path) FROM plan p JOIN inputs i ON i.path = p.path " ..
+  "WHERE " .. AnalysisSchema.not_declaration("i.kind") .. "), '') || char(10) || " ..
+  "coalesce((SELECT group_concat(path || ' ' || source_hash, char(10) " ..
+  "ORDER BY path) FROM inputs WHERE " .. AnalysisSchema.declaration("kind") .. "), '') || char(10) || " ..
+  "coalesce((SELECT group_concat(key || ' ' || value, char(10) ORDER BY key) " ..
+  "FROM meta WHERE key IN ('boot_hash', 'image_hash', 'runtime_basis')), '') || char(10) || " ..
+  "coalesce((SELECT group_concat(name || ' ' || lower(hex(sha256(data))), " ..
+  "char(10) ORDER BY name) FROM zoneinfo), '') || char(10) || " ..
+  "coalesce((SELECT group_concat(name || ' ' || sha256, char(10) ORDER BY name) " ..
+  "FROM web_assets), '') || char(10) || " ..
+  "coalesce((SELECT group_concat(path || ' ' || sha256, char(10) ORDER BY path) " ..
+  "FROM files WHERE " .. AnalysisSchema.static_files("path") .. "), '') || char(10) || ?1 || " ..
+  "char(10) || ?2 || char(10) || ?3 || char(10) || ?4)))"
 
 --- The digest of the [`cosmic.mime`] this writer runs, which the `type`,
 --- `gzip` and `zstd` of a `payload` row come from: a compressed pair is kept
@@ -524,23 +513,8 @@ end
 --- `pending`, as the writer whose identity is `binary` would write it.
 local function signed(handle: work.Handle, result: importer.Result, pending: link_index.Pending,
                       binary: string): string?, string
-  local row, trouble = handle.db:one(signature_sql(),
+  local row, trouble = handle.db:one(signature_sql,
     { text(result.main or ""), text("portable-v1"), text(binary), text(pending.digest) })
-  if row == nil then
-    if trouble ~= nil then return nil, tostring(trouble) end
-    return nil, "the signature query answered no row"
-  end
-  return row:text(1), ""
-end
-
---- The signature of the projection of `result` less what the core's own C moves: [`signed`]'s, without the boot and
---- image hashes, and with the writer's code identity ([`identity.writer_code`]) in place of its identity. A projection
---- records it as `projected_code`; one whose `projected_code` is this write's differs from what this write would make
---- only in the rows that name the core ([`reusable`]).
-local function code_signed(handle: work.Handle, result: importer.Result, pending: link_index.Pending,
-                           code: string): string?, string
-  local row, trouble = handle.db:one(signature_sql("('runtime_basis')"),
-    { text(result.main or ""), text("portable-v1"), text(code), text(pending.digest) })
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
     return nil, "the signature query answered no row"
@@ -739,12 +713,6 @@ local function lean_signature(signature: string): string
   return Hash.hex_sha256("lean\n" .. signature)
 end
 
---- The keys of `meta` a projection names its core by, which [`reuse`] rewrites: those `project` carries from the working
---- database, and those it records of this write.
-local carried_meta <const> =
-  "('boot_hash', 'image_hash', 'built_from', 'runtime_basis', 'writer', 'stamper')"
-local written_meta <const> = "('projected', 'written_by', 'compiled_by', 'projected_code')"
-
 --- The signature of what is written of a part of the tree ([`writer.part_key`]), of what `signature` signs.
 local function part_signature(signature: string): string
   return Hash.hex_sha256("part\n" .. signature)
@@ -821,26 +789,22 @@ local carry_vendored <const> = {
     "SELECT kind, name, value FROM prev.ca_revoked ORDER BY rowid",
 }
 
---- The `meta` rows a projection and the working database must hold alike for
---- a base's rows to be the rows this write would make.
-local base_meta <const> = "('image_hash', 'runtime_basis', 'writer')"
-
 --- Whether the projection attached as `prev` may stand in for the rows a
---- write would fill: it was signed by the writer and the compiler this
---- write runs as (`by`, `tool`), on the core image this write has, under the schema it creates in
---- `out`, and it holds the same declarations by path, but for the two
---- the checker is given ([`internal.build.checker_declarations`]). Each of those decides
+--- write would fill: it was signed by the compiler this write runs as (`tool`), under the schema it creates in
+--- `out` and the same `runtime_basis`, and it holds the same declarations by path, but for the two
+--- the checker is given ([`internal.build.checker_declarations`]). And the same code wrote it: the writer this write runs
+--- as (`by`), on the core image this write has; or, where `code` is not "", code that differs in core C alone that no
+--- byte of a projection passes through ([`identity.writer_code`]). Each of those decides
 --- some row a module's own inputs do not, so where any differs, or cannot
 --- be read, the result is false and the projection is written whole.
-local function usable_base(db: Sqlite.Handle, by: string, tool: string): boolean
+local function usable_base(db: Sqlite.Handle, by: string, tool: string, code: string): boolean
   local function schema_rows(from: string, other: string): string
     return "(SELECT count(*) FROM (SELECT type, name, tbl_name, sql FROM " .. from ..
       ".sqlite_master EXCEPT SELECT type, name, tbl_name, sql FROM " .. other .. ".sqlite_master))"
   end
-  local function meta_rows(from: string, other: string): string
-    return "(SELECT count(*) FROM (SELECT key, value FROM " .. from .. ".meta WHERE key IN " ..
-      base_meta .. " EXCEPT SELECT key, value FROM " .. other .. ".meta WHERE key IN " ..
-      base_meta .. "))"
+  local function same_meta(key: string): string
+    return "(SELECT value FROM main.meta WHERE key = '" .. key .. "') IS " ..
+      "(SELECT value FROM prev.meta WHERE key = '" .. key .. "')"
   end
   local function named(key: string, parameter: string): string
     return "(SELECT count(*) FROM prev.meta WHERE key = '" .. key .. "' AND value = " ..
@@ -848,9 +812,10 @@ local function usable_base(db: Sqlite.Handle, by: string, tool: string): boolean
   end
   local rows, _ = db:rows(
     "SELECT " .. schema_rows("out", "prev") .. " + " .. schema_rows("prev", "out") .. " = 0 AND " ..
-      meta_rows("prev", "main") .. " + " .. meta_rows("main", "prev") .. " = 0 AND " ..
       "(SELECT count(*) FROM main.meta WHERE key IN ('runtime_basis', 'writer')) = 2 AND " ..
-      named("written_by", "?1") .. " AND " .. named("compiled_by", "?2") .. " AND " ..
+      same_meta("runtime_basis") .. " AND " .. named("compiled_by", "?2") .. " AND " ..
+      "((" .. same_meta("image_hash") .. " AND " .. same_meta("writer") .. " AND " .. named("written_by", "?1") ..
+      ") OR (?5 <> '' AND " .. named("projected_code", "?5") .. ")) AND " ..
       -- A lean write's rows ([`writer.write_result`]'s `lean`) leave out what a whole write would take from them.
       "NOT EXISTS (SELECT 1 FROM prev.meta WHERE key = '" .. writer.lean_key .. "') AND " ..
       "(SELECT count(*) FROM main.meta WHERE key = '" .. base_key .. "' AND value = " ..
@@ -860,7 +825,7 @@ local function usable_base(db: Sqlite.Handle, by: string, tool: string): boolean
       "(SELECT coalesce(group_concat(path, char(10)), '') FROM " ..
       "(SELECT path FROM inputs WHERE " .. AnalysisSchema.declaration("kind") .. " ORDER BY path))",
     { text(by), text(tool), text(CheckerDeclarations.prelude_module()),
-      text(CheckerDeclarations.stdlib_module()) })
+      text(CheckerDeclarations.stdlib_module()), text(code) })
   return holds(rows)
 end
 
@@ -869,7 +834,7 @@ end
 --- stand where `reusing`.
 local function extraction(reusing: boolean): {string}
   if reusing then
-    return { insert_catalog_extracted, insert_docs_reusing, insert_uses_reusing,
+    return { insert_catalog_extracted, insert_docs, insert_uses_reusing,
       insert_typed_uses_reusing, carry_uses, insert_declared_requires, insert_examples }
   end
   return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_declared_requires, insert_examples }
@@ -1022,7 +987,7 @@ end
 --- in.
 local function project(handle: work.Handle,
                        result: importer.Result, pending: link_index.Pending,
-                       signature: string, by: string, based: boolean, code_signature: string,
+                       signature: string, by: string, based: boolean, code: string,
                        lean: boolean): boolean, string
   local db = handle.db
   for _, statement in ipairs(schema.settings("out.")) do
@@ -1037,9 +1002,14 @@ local function project(handle: work.Handle,
       return false, tostring(failure)
     end
   end
-  local usable = based and usable_base(db, by, result.tool)
+  local usable = based and usable_base(db, by, result.tool, code)
   local reusing = usable and find_reused(db)
   local statements: mut {string} = {}
+  if reusing then
+    for _, statement in ipairs(take_compressed) do
+      statements[#statements + 1] = statement
+    end
+  end
   statements[#statements + 1] = prune_deflated
   statements[#statements + 1] = fill_deflated
   statements[#statements + 1] = prune_kept_bytecode
@@ -1095,7 +1065,7 @@ local function project(handle: work.Handle,
   end
   local carried, meta_trouble = db:exec(
     "INSERT INTO out.meta (key, value) SELECT key, value FROM meta " ..
-      "WHERE key IN " .. carried_meta)
+      "WHERE key IN ('boot_hash', 'image_hash', 'built_from', 'runtime_basis', 'writer', 'stamper')")
   if not carried then
     return false, tostring(meta_trouble)
   end
@@ -1227,7 +1197,7 @@ local function project(handle: work.Handle,
   local answered, answer_why = db:run(
     "INSERT INTO out.meta (key, value) VALUES ('projected', ?1), " ..
       "('written_by', ?2), ('compiled_by', ?3), ('projected_code', ?4)",
-    { text(signature), text(by), text(result.tool), text(code_signature) })
+    { text(signature), text(by), text(result.tool), text(code) })
   if not answered then return false, tostring(answer_why) end
   if lean then
     answered, answer_why = db:run("INSERT INTO out.meta (key, value) VALUES ('" .. writer.lean_key .. "', '1')", {})
@@ -1344,88 +1314,6 @@ function writer.signed(): writer.Signed
   return { signature = last_signed, links = last_links, rows = last_rows }
 end
 
---- The signature of the projection at `out` where it is the one this write would make but for the rows that name the core
---- ([`identity.writer_code`]): a write by the tree's own writer (`by` is `identities.writer`) whose
---- [`code_signed`] signature, `code_signature`, the file there records as `projected_code`, and in cosmic's own
---- tree under the vendored roots and revocations that write kept ([`vendored_key`]). A C-only edit moves the core
---- image, so every signature, yet no byte of the projection but those rows. "" for any other.
-local function reusable(handle: work.Handle, out: string, code_signature: string): string
-  if code_signature == "" or projected_signature(out, "projected_code") ~= code_signature then
-    return ""
-  end
-  local standing = projected_signature(out)
-  if standing == "" or not work.standing(handle).own then
-    return standing
-  end
-  local digest = vendored_digest(handle.root)
-  if digest == nil then
-    return ""
-  end
-  -- The roots and revocations kept are those of the projection there only where the record names its signature: the
-  -- working database writes more than one projection (the tool's, a program's), and keeps one record.
-  local rows, _ = handle.db:rows(
-    "SELECT count(*) FROM main.meta WHERE key = '" .. vendored_key .. "' AND value = ?1 || char(10) || ?2",
-    { text(standing), text(digest) })
-  if not holds(rows) then return "" end
-  return standing
-end
-
---- Records in the working database that the projection [`reusable`] found, signed `standing`, now stands for
---- `signature`: the first line of what `project` keeps under [`base_key`], [`vendored_key`] and [`linked_key`] where it names that
---- projection, so the next write finds its base and roots as a write of the projection would.
-local function rebase(handle: work.Handle, standing: string, signature: string): boolean, string
-  local updated, why = handle.db:run(
-    "UPDATE main.meta SET value = ?1 || substr(value, length(?2) + 1) " ..
-      "WHERE key IN ('" .. base_key .. "', '" .. vendored_key .. "', '" .. linked_key .. "') AND substr(value || char(10), 1, length(?2) + 1) = ?2 || char(10)",
-    { text(signature), text(standing) })
-  if not updated then return false, tostring(why) end
-  return true, ""
-end
-
---- Fills `aside`, attached as `out`, from a copy of the projection at `out_path` that [`reusable`] found, with the rows
---- that name the core rewritten to this write's: those `project` carries from the working database and those it
---- records ([`carried_meta`], [`written_meta`]). The copy is made holding the rebuild lock, where no other run writes
---- the file; one whose `projected_code` moved meanwhile is refused.
-local function reuse(handle: work.Handle, out_path: string, aside: string, result: importer.Result,
-                     signature: string, by: string, code_signature: string): boolean, string
-  local db = handle.db
-  local bytes, read_why = Fs.read(out_path)
-  if bytes == nil then return false, tostring(read_why) end
-  -- `VACUUM out INTO` writes its source's schema cookie (bytes 41 to 44 of the header) plus one: the copy is one vacuum
-  -- on from the database a whole write fills and vacuums, so one is taken back, and the file made is that write's.
-  local b1, b2, b3, b4 = string.byte(bytes, 41, 44)
-  if b1 == nil or b2 == nil or b3 == nil or b4 == nil then
-    return false, out_path .. ": the projection is too short to be a database"
-  end
-  local cookie = (((b1 * 256 + b2) * 256 + b3) * 256 + b4 - 1) % 4294967296
-  bytes = bytes:sub(1, 40) .. string.char(cookie // 16777216, (cookie // 65536) % 256, (cookie // 256) % 256,
-    cookie % 256) .. bytes:sub(45)
-  -- A journal a killed run left beside the copy would be rolled back into it as it is attached.
-  for _, suffix in ipairs({ "", "-journal", "-wal", "-shm" }) do
-    local _, _ = Fs.remove(aside .. suffix)
-  end
-  local wrote, write_why = Fs.write(aside, bytes)
-  if not wrote then return false, tostring(write_why) end
-  local attached, attach_why = db:run("ATTACH DATABASE ?1 AS out", { text(aside) })
-  if not attached then return false, tostring(attach_why) end
-  local stands, _ = db:rows("SELECT count(*) FROM out.meta WHERE key = 'projected_code' AND value = ?1",
-    { text(code_signature) })
-  if not holds(stands) then
-    return false, out_path .. ": the projection moved while this write waited for the rebuild lock"
-  end
-  local dropped, drop_why = db:exec("DELETE FROM out.meta WHERE key IN " .. carried_meta ..
-      " OR key IN " .. written_meta)
-  if not dropped then return false, tostring(drop_why) end
-  local carried, carry_why = db:exec(
-    "INSERT INTO out.meta (key, value) SELECT key, value FROM main.meta WHERE key IN " .. carried_meta)
-  if not carried then return false, tostring(carry_why) end
-  local recorded, record_why = db:run(
-    "INSERT INTO out.meta (key, value) VALUES ('projected', ?1), ('written_by', ?2), ('compiled_by', ?3), " ..
-      "('projected_code', ?4)", { text(signature), text(by), text(result.tool), text(code_signature) })
-  if not recorded then return false, tostring(record_why) end
-  return true, ""
-end
-
 --- Takes the project's rebuild lock for a write of `out`, waiting for it unless `reader` ([`writer.write_result`])
 --- asks, and returns whether this call took it: false where `out` is outside the build directory, or the lock is held
 --- by this run already. Nil where it could not be taken, with "" where another run holds it and `reader` waits for none.
@@ -1514,58 +1402,48 @@ function writer.write_result(handle: work.Handle, out: string,
     end
     return true, ""
   end
-  -- What the projection holds less the rows that name the core, for a write by the tree's own writer: a C-only edit
-  -- reuses the projection there rather than writing it again ([`reusable`]).
-  local code_signature = ""
-  -- A lean write's file is no projection to reuse: it records no code signature.
+  -- The code writing it less what a projection's bytes do not pass through, for a write by the tree's own writer: a base
+  -- of the same code is a base after a C-only edit too ([`usable_base`]). A lean write's file is no base: it records none.
+  local code = ""
   if by == identities.writer and lean ~= true then
-    local code, code_trouble = identity.writer_code(db)
-    if code == nil then return false, code_trouble end
-    local code_signed_as, code_sign_trouble = code_signed(handle, result, pending, code)
-    if code_signed_as == nil then return false, code_sign_trouble end
-    code_signature = code_signed_as
+    local named_code, code_trouble = identity.writer_code(db)
+    if named_code == nil then return false, code_trouble end
+    code = named_code
   end
-  local standing = reusable(handle, out, code_signature)
-  local reusing = standing ~= ""
-  if reusing then
-    local committed, commit_trouble = work.commit(handle)
-    if not committed then return false, commit_trouble end
-  else
-    local attached, attach_trouble = db:exec("ATTACH ':memory:' AS out")
-    if not attached then return false, tostring(attach_trouble) end
-    -- The file there, if it is a projection, is the base of the write ([`usable_base`]).
-    local based = false
-    local there_status, _ = Fs.status(out)
-    local there = there_status ~= nil and there_status.exists
-    if there == true then
-      local joined, _ = db:run("ATTACH DATABASE ?1 AS prev", { text(out) })
-      based = joined == true
-    end
-    local projected, project_trouble = project(handle, result, pending, signature, by, based, code_signature,
-      lean == true)
-    if not projected then
-      local _, _ = work.rollback(handle)
-      local _, _ = db:exec("DETACH out")
-      if based then
-        -- A base that passed [`usable_base`] yet cannot be read to its end (a page of it damaged) would fail every
-        -- write after this one the same way, since only a write that fills the rows whole replaces it.
-        local checked, _ = db:rows("PRAGMA prev.quick_check(1)")
-        local intact = says(checked, "ok")
-        local _, _ = db:exec("DETACH prev")
-        if not intact then
-          local _, _ = Fs.remove(out)
-        end
-      end
-      return false, project_trouble
-    end
-    local committed, commit_trouble = work.commit(handle)
+  local attached, attach_trouble = db:exec("ATTACH ':memory:' AS out")
+  if not attached then return false, tostring(attach_trouble) end
+  -- The file there, if it is a projection, is the base of the write ([`usable_base`]).
+  local based = false
+  local there_status, _ = Fs.status(out)
+  local there = there_status ~= nil and there_status.exists
+  if there == true then
+    local joined, _ = db:run("ATTACH DATABASE ?1 AS prev", { text(out) })
+    based = joined == true
+  end
+  local projected, project_trouble = project(handle, result, pending, signature, by, based, code,
+    lean == true)
+  if not projected then
+    local _, _ = work.rollback(handle)
+    local _, _ = db:exec("DETACH out")
     if based then
+      -- A base that passed [`usable_base`] yet cannot be read to its end (a page of it damaged) would fail every
+      -- write after this one the same way, since only a write that fills the rows whole replaces it.
+      local checked, _ = db:rows("PRAGMA prev.quick_check(1)")
+      local intact = says(checked, "ok")
       local _, _ = db:exec("DETACH prev")
+      if not intact then
+        local _, _ = Fs.remove(out)
+      end
     end
-    if not committed then
-      local _, _ = db:exec("DETACH out")
-      return false, commit_trouble
-    end
+    return false, project_trouble
+  end
+  local committed, commit_trouble = work.commit(handle)
+  if based then
+    local _, _ = db:exec("DETACH prev")
+  end
+  if not committed then
+    local _, _ = db:exec("DETACH out")
+    return false, commit_trouble
   end
 
   -- Written aside under `out`'s one fixed `.building` name, which no
@@ -1588,30 +1466,16 @@ function writer.write_result(handle: work.Handle, out: string,
     return false, lock_trouble
   end
   local _, _ = Fs.remove(out .. ".building")
-  local ok, trouble = true, ""
-  if reusing then
-    ok, trouble = reuse(handle, out, out .. ".reusing", result, signature, by, code_signature)
-  end
   -- Kept only for what reads the documentation, so a failure costs the modules left out their pages, not the write.
-  if ok and partial and is_projection then
+  if partial and is_projection then
     local _, _ = LeftRows.keep(db, layout, pending)
   end
-  if ok then
-    local vacuumed, vacuum_why = db:run("VACUUM out INTO ?1", { text(out .. ".building") })
-    ok, trouble = vacuumed == true, if vacuumed then "" else tostring(vacuum_why) end
-  end
+  local vacuumed, vacuum_why = db:run("VACUUM out INTO ?1", { text(out .. ".building") })
+  local ok, trouble = vacuumed == true, if vacuumed then "" else tostring(vacuum_why) end
   local _, _ = db:exec("DETACH out")
-  if reusing then
-    local _, _ = Fs.remove(out .. ".reusing")
-  end
   if ok then
     local rename_ok, rename_why = Fs.rename(out .. ".building", out)
     ok, trouble = rename_ok == true, if rename_ok then "" else tostring(rename_why) end
-  end
-  -- Recorded only once the reused projection stands at `out`: a write that stopped short leaves the record naming the
-  -- projection still there.
-  if ok and reusing then
-    ok, trouble = rebase(handle, standing, signature)
   end
   if ok and is_projection and not partial then LeftRows.drop(layout) end
   if took then

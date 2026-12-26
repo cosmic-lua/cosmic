@@ -106,7 +106,7 @@ end
 
 --- The release this binary was published as, `YYYYMMDD-<commit>`, which [`ci/prerelease.tl`] wrote in its database, or
 --- the commit of the checkout whose tool it is ([`fresh_tool.commit`]); nil for any other build.
-local function build_name(): string?
+function version.build_name(): string?
   local Store = require("cosmic.store")
   local release = Store.meta("released_as")
   if release ~= nil then return release end
@@ -116,7 +116,7 @@ end
 
 --- `cosmic --version`: the SHA-256 of the file this binary runs from,
 --- read in pieces, as a release's SHA256SUMS names it, then the build's
---- name where it has one ([`build_name`]): `cosmic <hex> [<name>]`.
+--- name where it has one ([`version.build_name`]): `cosmic <hex> [<name>]`.
 --- The digest is hashed once per file and kept ([`file_digest`]). In a page it is `cosmic wasm [<name>]`.
 function version.run(argv: {string}): integer
   local Proc = require("cosmic.proc")
@@ -127,7 +127,7 @@ function version.run(argv: {string}): integer
   end
   if require("internal.cosmic.wasm").here then
     -- A program in a page has no file of its own to hash: its database may come in parts, as it is read.
-    local name = build_name()
+    local name = version.build_name()
     log:say("cosmic wasm" .. (if name ~= nil then " " .. name else "" end))
     return 0
   end
@@ -142,7 +142,7 @@ function version.run(argv: {string}): integer
     return 5
   end
   require("cmd.cosmic.stale").say_if_stale()
-  local name = build_name()
+  local name = version.build_name()
   log:say("cosmic " .. digest .. (if name ~= nil then " " .. name else "" end))
   return 0
 end

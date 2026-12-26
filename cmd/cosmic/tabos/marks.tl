@@ -64,6 +64,7 @@ end
 --- The color of a pen, one of the desktop's own.
 local INK <const> = "#ffde80"
 local MARKS_MOST <const> = 2000
+local SHAPES_MOST <const> = 5000
 local SAID_MOST <const> = 200
 --- How far from a mark a word may be, in pixels, to be what it is about.
 local NEAR <const> = 60
@@ -122,16 +123,23 @@ local function pair(text: string?): (number?, number?)
   return tonumber(x), tonumber(y)
 end
 
---- The marks in the text of the file, "" for none. nil and a [`Failure`] where it is no XML.
+--- The marks in the text of the file, "" for none. Of a `transform` it reads the `translate` of a mark as a whole. nil and a
+--- [`Failure`] where it is no XML, or holds too much.
 function Marks.read(text: string): ({Marks.Mark}) | (nil, Failure)
   local out: mut {Marks.Mark} = {}
   if String.trim(text) == "" then return out end
   local root, why = Xml.tree(text, { local_names = true })
   if root == nil then return nil, why end
+  local count = 0
   for _, element in ipairs(Xml.children(root)) do
     local shapes: mut {Svg.Node} = {}
     shapes_of(element, {}, shapes)
-    if #shapes > 0 and #out < MARKS_MOST then
+    count = count + #shapes
+    -- A part of it would be written over the whole.
+    if #out >= MARKS_MOST or count > SHAPES_MOST then
+      return nil, Failure.new("it holds more than the desktop draws")
+    end
+    if #shapes > 0 then
       local x, y = pair((element.attributes["transform"] or ""):match("^translate(%b())$"))
       local left, top = pair(element.attributes["data-scroll"])
       local says = Xml.child(element, "title")
@@ -142,25 +150,30 @@ function Marks.read(text: string): ({Marks.Mark}) | (nil, Failure)
   return out
 end
 
+--- The line of the file for `mark`.
+local function line_of(mark: Marks.Mark): string
+  local attrs: mut {string: Svg.Value} = { transform = Svg.f("translate({} {})", mark.x, mark.y) }
+  if mark.window ~= nil then attrs["data-window"] = mark.window end
+  if mark.left ~= nil and mark.top ~= nil then
+    attrs["data-scroll"] = Svg.f("{} {}", mark.left, mark.top)
+  end
+  local group = Svg.g(attrs)
+  if mark.says ~= nil then
+    local title = Svg.el("title")
+    title.text = mark.says
+    group.kids[1] = title
+  end
+  for _, shape in ipairs(mark.shapes) do
+    group.kids[#group.kids + 1] = shape
+  end
+  return Svg.render(group)
+end
+
 --- The file that holds `marks`, a picture as large as the desktop, `width` by `height`.
 function Marks.write(marks: {Marks.Mark}, width: number, height: number): string
   local out: mut {string} = { Svg.f('<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" font-family="sans-serif" stroke-linecap="round" stroke-linejoin="round">', width, height) }
   for _, mark in ipairs(marks) do
-    local attrs: mut {string: Svg.Value} = { transform = Svg.f("translate({} {})", mark.x, mark.y) }
-    if mark.window ~= nil then attrs["data-window"] = mark.window end
-    if mark.left ~= nil and mark.top ~= nil then
-      attrs["data-scroll"] = Svg.f("{} {}", mark.left, mark.top)
-    end
-    local group = Svg.g(attrs)
-    if mark.says ~= nil then
-      local title = Svg.el("title")
-      title.text = mark.says
-      group.kids[1] = title
-    end
-    for _, shape in ipairs(mark.shapes) do
-      group.kids[#group.kids + 1] = shape
-    end
-    out[#out + 1] = Svg.render(group)
+    out[#out + 1] = line_of(mark)
   end
   out[#out + 1] = "</svg>\n"
   return table.concat(out, "\n")
@@ -394,13 +407,18 @@ function Marks.answer(ask: Object): (Object) | (nil, Failure)
     end
     local given: mut {string: Json.Value} = { shapes = Json.array(shapes) }
     local window, left, top, says = mark.window, mark.left, mark.top, mark.says
-    if window ~= nil then given["window"] = window end
+    if window ~= nil then given["window"] = window else given["x"], given["y"] = mark.x, mark.y end
     if left ~= nil and top ~= nil then given["left"], given["top"] = left, top end
     if says ~= nil then given["says"] = says end
     out[i] = given
   end
   local answer: mut {string: Json.Value} = { marks = Json.array(out) }
-  if add ~= nil or got.drop ~= nil then
+  local last = marks[#marks]
+  if add ~= nil and got.drop == nil and last ~= nil then
+    -- What another wrote stays as it is, also what the page does not draw.
+    local before = got.text:match("^(.*)</svg>%s*$")
+    answer["text"] = if before ~= nil then before .. line_of(last) .. "\n</svg>\n" else Marks.write(marks, got.width, got.height) end
+  elseif got.drop ~= nil then
     answer["text"] = Marks.write(marks, got.width, got.height)
   end
   return answer

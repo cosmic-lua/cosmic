@@ -48,7 +48,7 @@ const words_of = node => node.classList.contains('talk') ? Talk.words(node) : no
 
 export class Terminal {
   constructor(body) {
-    Object.assign(this, {past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
+    Object.assign(this, {past: [], entered: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
@@ -216,11 +216,11 @@ export class Terminal {
     const end = () => { const whole = line.map(([, part]) => part).join(''), said = masked(whole); if (said !== whole) put(line[0][0], said); else for (const [name, part] of line) put(name, part); line = []; };
     for (const [name, part] of all.reverse()) for (const piece of part.split(/(?<=\n)/)) { line.push([name, piece]); if (piece.endsWith('\n')) end(); }
     end();
-    return {text, past: this.past.slice(-200).map(masked)};
+    return {text, past: this.past.slice(-200).map(masked), entered: this.entered.slice(-20).filter(line => masked(line) === line)};
   }
-  back({text, past}) {
+  back({text, past, entered = []}) {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
-    this.past = past.map(String); this.at = this.past.length; this.down();
+    this.past = past.map(String); this.entered = entered.map(String); this.at = this.past.length; this.down();
   }
   /** The shell is to prompt, after a line that ended with `status`, or for the rest of one in which `quote` is open. */
   rest(status, quote) {
@@ -240,11 +240,13 @@ export class Terminal {
     this.warned = !!quote;
   }
   /** The shell waits for a line. */
-  ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); }
+  ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); this.turns(); }
+  /** Tells whoever asks that a line runs now, or that one has ended. */
+  turns() { this.node.dispatchEvent(new Event('turn', {bubbles: true})); }
   /** The shell runs `whole`, which stands at the prompt, also where it was typed while something else ran. */
   runs(whole) {
     if (!this.shown) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '', this.ran_line = whole;
-    this.idle = false; this.whole = whole;
+    this.idle = false; this.whole = whole; this.turns();
   }
   /** How wide a character is, in pixels. */
   wide() { const probe = el('span', ''); probe.textContent = '0'.repeat(50); this.out.append(probe); const wide = probe.getBoundingClientRect().width / 50; probe.remove(); return wide || 8; }
@@ -323,11 +325,14 @@ export class Terminal {
     this.tail = ''; this.prompt.textContent = ''; this.down();
     if (this.asking) { const {done} = this.asking; this.asking = null; this.field(); return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
+    if (this.idle && !this.goes_on) this.enters(line);
     this.at = this.past.length;
     this.shown = true;
     if (this.idle) { this.idle = false; this.ran_line = line; }
     this.program?.input(encoder.encode(line + '\n'));
   }
+  /** Keeps `line`, which the person entered at the prompt of the shell, or with a star, said to the agent. `past` also has what a program read. */
+  enters(line) { line = line.trimEnd(); if (line && !line.endsWith('\\')) this.entered.push(line); }
   /** Whether a line typed now may be the agent's: at the prompt of the shell, and nowhere else. */
   open_to_words() { return !!this.talk?.on && this.idle && !this.goes_on && !this.asking && !this.quiet && !this.queue.length && !this.holds; }
   /** Finds out whose the line at the prompt is, and shows it before it is entered. */
@@ -376,6 +381,7 @@ export class Terminal {
         // What is said while it works stands in its part, above.
         if (!talk.works()) this.put(this.signed() + line + '\n', 'typed');
         if (line !== this.past.at(-1)) this.past.push(line);
+        this.enters('✦ ' + line);
         this.at = this.past.length; this.down();
         talk.takes(line, since).catch(error => talk.note(error.message));
       }
@@ -408,6 +414,8 @@ export class Terminal {
     }
     this.hues.draw(); this.next(); this.aim();
   }
+  /** Gives `words` to the agent, whatever the shell makes of them. What is typed and not entered stays. */
+  tells(words) { const {input} = this, draft = input.value; input.value = words; this.to = 'agent'; this.send(); input.value = draft; this.hues.draw(); this.aim(); }
   /** Enters the line that stands at the prompt; with `other`, for the one that it is not shown for. */
   send(other = false) {
     const {input} = this, line = input.value; input.value = ''; this.go.hidden = true;

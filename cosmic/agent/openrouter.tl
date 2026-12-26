@@ -62,6 +62,9 @@ local record OpenRouter
   --- says, the least prompt that one of them has higher prices for, and whether it takes no images; nil where that
   --- cannot be told.
   context: function(model: string, get: function(path: string): string?): Provider.Context?
+  --- The models that take tools, as `--model` names them, those most used first, from what `get` reads of the API; nil
+  --- where it reads none. A variant that a name asks for after a colon is not among them, but for the free ones.
+  models: function(get: function(path: string): string?): {string}?
 end
 
 OpenRouter.COMPACT_AT = 100000
@@ -109,6 +112,21 @@ function OpenRouter.context(model: string, get: function(path: string): string?)
     if kind == "image" then no_images = false end
   end
   return { tokens = most, price_step = step, no_images = no_images }
+end
+
+--- The models that take tools; nil where `get` reads none.
+function OpenRouter.models(get: function(path: string): string?): {string}?
+  local decoded, _ = Json.decode_object(get("/models?supported_parameters=tools&sort=most-popular") or "")
+  local out: mut {string} = {}
+  for _, item in ipairs(Json.array_of(decoded and decoded["data"]) or {}) do
+    local each = Json.object_of(item)
+    local name = each and each["id"]
+    -- A name goes to a terminal and in a command line: only what one is made of.
+    if name is string and (name:match("^%w[%w%-._~]*/[%w%-._~]+$") or name:match("^%w[%w%-._~]*/[%w%-._~]+:free$")) ~= nil then
+      out[#out + 1] = name
+    end
+  end
+  return if #out > 0 then out else nil end
 end
 
 local ROOT <const> = "https://openrouter.ai/api/v1"
