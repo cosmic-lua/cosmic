@@ -234,6 +234,7 @@ export class Agent {
   async write({window, text, more = false}) {
     const w = this.window(window);
     if (!w.writes) return this.draw({window, title: w.name ?? w.heading(), html: text});
+    await w.check();
     w.writes(text, more, this.typed || this.from ? null : this);
     if (!more) this.desk.did(this, `wrote in “${w.heading()}”`, w);
   }
@@ -241,7 +242,7 @@ export class Agent {
   async save({window}) {
     const w = this.window(window);
     if (!w.saves) throw new Error('only an editor is saved');
-    if (!await w.saves()) throw new Error(w.heading());
+    await w.check(); await w.saves();
     this.desk.did(this, `saved “${w.heading()}”`, w);
   }
   /** Writes the file `path`, and answers once it is kept: for a window that edits it, as its text is. */

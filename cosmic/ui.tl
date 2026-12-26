@@ -421,7 +421,7 @@ function Ui.editor(name: string, text: string, opts: Ui.EditorOptions): Ui.Node
     on = opts.numbers,
     at = opts.caret,
     does = function(event: string, value: string)
-      if event == "change" and change ~= nil then change(value) end
+      if event == "typed" and change ~= nil then change(value) end
       if event == "save" and save ~= nil then save() end
       if event == "run" and run ~= nil then run() end
     end,
@@ -652,7 +652,7 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   local acts: mut {function(string, string)} = {}
   local surfaces: mut {string: Ui.Node} = {}
   local unsaved = app.unsaved
-  local root = drawn(app.draw(), acts, surfaces, heard.value)
+  local root = drawn(app.draw(), acts, surfaces, if heard.event == "typed" then heard.value else nil end)
   window.surfaces = surfaces
   window.view = window.view + 1
   window.acts[window.view] = acts
@@ -672,7 +672,7 @@ end
 
 --- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
 --- `Ui.desk("look")` has the windows, and `Ui.desk("close", { windows = Json.array({ 3 }) })` closes one. `cosmic docs desktop-apps` lists
---- them. "agent" and "tell" cost money: each press of a button, or of Enter in a field, pays for one of them at most, in the 5 seconds
+--- them. "agent" and "tell" cost money: each press of a button, of Enter in a field, or of Ctrl-S in an editor, pays for one of them at most, in the 5 seconds
 --- after it. Nil and a [`Failure`] where the
 --- desktop refused it, or there is none.
 function Ui.desk(what: string, args?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)

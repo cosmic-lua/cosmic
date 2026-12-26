@@ -6,10 +6,11 @@ import {plainly} from './agent.js';
 import {told} from './look.js';
 import {editor} from './highlight.js';
 
-const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000;
+const LINE_MOST = 8 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
+const PARTED = /\bui-(\w+)/;
 /** The keys that an app hears, and when the last of all was pressed. */
 const HEARD = /^(.|Arrow\w+|Enter|Escape|Backspace|Delete|Home|End|Page\w+)$/u;
 let typed_at = 0;
@@ -34,9 +35,9 @@ const field = tag => ({
   set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
 });
 /** Has `node` take what `soon` gives, unless it is told of another meanwhile. */
-function shown(node, soon, take) {
+function shown(node, soon, take, fails = error => { node.textContent = error.message; }) {
   if (!soon) return;
-  const mine = node.ready = Promise.resolve(soon).then(got => { if (node.ready === mine) take(got); }).catch(error => { if (node.ready === mine) node.textContent = error.message; });
+  const mine = node.ready = Promise.resolve(soon).then(got => { if (node.ready === mine) take(got); }).catch(error => { if (node.ready === mine) fails(error); });
 }
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
@@ -80,7 +81,7 @@ const PARTS = {
     },
     set: (node, {text, value}) => { const img = node.firstChild; img.alt = words(text); shown(node, node.tell.brings?.image(words(value)), src => { if (img.src !== src) img.src = src; }); },
   },
-  code: {make: () => Object.assign(el('pre'), {className: 'text', tabIndex: 0}), set: (node, {text, value}) => { if (node.textContent !== words(value) || !node.tell.brings) shown(node, node.tell.brings?.code(node, words(value), words(text)), () => {}); }},
+  code: {make: () => Object.assign(el('pre'), {className: 'text', tabIndex: 0}), set: (node, {text, value}) => { if (node.textContent !== words(value) || !node.tell.brings) shown(node, node.tell.brings?.code(node, words(value), words(text)), () => {}, () => { node.textContent = words(value); }); }},
   markdown: {
     make: () => Object.assign(el('div'), {className: 'page'}),
     set: (node, {value}) => { const {brings} = node.tell; if (brings && node.was !== words(value)) { node.was = words(value); shown(node, brings.markdown(node.was, to => node.tell(node.does, 'press', to)), all => node.replaceChildren(...all)); } },
@@ -89,19 +90,20 @@ const PARTS = {
   editor: {
     make: does => {
       const {node, text, draw, reveal, finds} = editor('', text => node.tell.brings?.colors(text, node.named)); let late;
-      Object.assign(node, {text, draw, finds, sends() { clearTimeout(late); if (node.waits) { node.waits = false; does('change', text.value); } }});
+      Object.assign(node, {text, draw, finds, sends() { clearTimeout(late); if (node.waits) { node.waits = false; does('typed', text.value); } }}); text.maxLength = TEXT_MOST;
       text.addEventListener('input', () => { node.waits = node.typed = true; node.given = undefined; node.tell.typed?.(); clearTimeout(late); late = setTimeout(node.sends, REST_MS); });
-      text.onkeydown = event => { const does_what = event.metaKey || event.ctrlKey ? {s: 'save', Enter: 'run'}[event.key] : null; if (!does_what) return; event.preventDefault(); if (!event.repeat) does(does_what, ''); };
+      text.onkeydown = event => { const does_what = event.metaKey || event.ctrlKey ? {s: 'save', Enter: 'run'}[event.key] : null; if (!does_what) return; event.preventDefault(); if (!event.repeat) does(does_what, '', event.isTrusted); };
       node.addEventListener('fit', reveal);
       return node;
     },
     set: (node, {text, value, on, at}, heard) => {
       const field = node.text, first = node.named === undefined; node.named = field.dataset.path = field.ariaLabel = words(text); node.classList.toggle('numbered', on === true);
       if (value === undefined || !heard || node.waits || value === node.given) return;
-      node.given = words(value); if (field.value === node.given) return;
+      node.given = words(value); if (field.value === node.given.replaceAll('\r\n', '\n')) return;
       node.typed = false;
       const {selectionStart, selectionEnd, scrollTop} = field; field.value = node.given;
-      const from = first && Number(at) ? new TextDecoder().decode(encoder.encode(field.value).subarray(0, Number(at))).length : selectionStart;
+      // `at` counts bytes, and the field makes one of the two that end a line of Windows.
+      const from = first && Number(at) ? new TextDecoder().decode(encoder.encode(node.given).subarray(0, Number(at))).replaceAll('\r\n', '\n').length : selectionStart;
       field.setSelectionRange(first ? from : selectionStart, first ? from : selectionEnd); field.scrollTop = scrollTop; node.draw();
     },
   },
@@ -161,7 +163,7 @@ function fill(at, parts, tell, heard, room) {
     seen.set(name, again + 1);
     const {make, set, kids} = PARTS[kind];
     let node = had.get(known);
-    if (!node) { node = make((event, value) => node.tell(node.does, event, value)); node.known = known; node.classList.add('ui', 'ui-' + kind); }
+    if (!node) { node = make((event, value, trusted) => node.tell(node.does, event, value, trusted)); node.known = known; node.classList.add('ui', 'ui-' + kind); }
     // A part stays where the program that drew it is another now.
     node.does = part.id; node.tell = tell;
     if (part.tone) node.dataset.tone = words(part.tone); else delete node.dataset.tone;
@@ -185,7 +187,15 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
   const made = performance.now();
   let live = null, next = null, turn = 0, first, title = w.name;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
-  const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
+  const say = (text, ...more) => { keeps(); top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
+  /** What was typed and no program has yet: `{kind, label, value}`. It outlives the program, and the next one is told of it. */
+  let typed = w.draft === undefined ? [] : [{kind: 'editor', label: w.path, value: w.draft}];
+  const fields = at => [...at.querySelectorAll('.ui-field, .ui-long, .ui-editor')].map(node => ({node, kind: PARTED.exec(node.className)[1], label: node.lastChild.ariaLabel}));
+  /** The one of `all` that `one` was typed in: an editor may have another name now, where there is no other. */
+  const same = (all, one) => all.find(({kind, label}) => kind === one.kind && label === one.label) ?? (one.kind === 'editor' ? all.find(({kind}) => kind === 'editor') : undefined);
+  const keeps = () => { if (top.isConnected) typed = [...fields(top).filter(({node}) => node.typed && (w.unsaved || !node.matches('.ui-editor'))).map(({node, kind, label}) => ({kind, label, value: node.lastChild.value})), ...typed.filter(one => one.kind === 'editor' && !same(fields(top), one))]; };
+  /** The text in the editor that is not saved, also where no program shows it now. */
+  w.unkept = () => { const text = top.isConnected && top.querySelector('.ui-editor textarea'); return text ? w.unsaved ? text.value : undefined : typed.find(({kind}) => kind === 'editor')?.value; };
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
   const end = run => { if (!run) return; clearInterval(run.timer); run.over = true; run.program.end(); setTimeout(() => run.program.kill(), END_MS); };
   /** Resolves once no program of this window's runs, also of one that was closed, but for those of this window where `others`. */
@@ -204,7 +214,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one !== live || node === undefined) return; if (event !== 'change') for (const text of top.querySelectorAll('.ui-editor')) text.sends(); one.send({node, event, value, count: ++count}); if (/^(press|enter|save|run)$/.test(event)) { pressed.push(count); its.pressed = Date.now(); } };
+    const tell = (node, event, value, trusted = true) => { if (one !== live || node === undefined) return; if (event !== 'typed') for (const text of top.querySelectorAll('.ui-editor')) text.sends(); one.send({node, event, value, count: ++count}); if (/^(press|enter|save|run)$/.test(event)) { pressed.push(count); if (trusted) its.pressed = Date.now(); } };
     Object.assign(tell, {brings, typed() { w.unsaved = true; w.sure = false; }, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
     const show = () => {
       drawing = null;
@@ -213,14 +223,26 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
       last = performance.now();
       const now = JSON.parse(newest), fresh = one !== live; newest = null;
       // One that shows what no window can has no turn.
-      if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
-      // What was typed in the version before is told to this one, whose parts are where they were.
-      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long, .ui-editor')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
+      if (fresh) {
+        if (mine !== turn) return;
+        const tried = el('div'); fill(tried, [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); keeps();
+        if (typed.some(one => one.kind === 'editor' && !same(fields(tried), one))) throw new Error('It shows no editor for the text that is not saved.');
+        end(live); live = one; next = null; w.html = code; w.problems = problems;
+      }
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
       if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) w.unsaved = now.unsaved === true;
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
-      for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
-      title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
+      if (!w.unsaved) w.sure = false;
+      // What was typed in the version before is told to this one.
+      if (fresh) for (const one of typed.splice(0)) {
+        const node = same(fields(top), one)?.node, text = node?.lastChild; if (!node) continue;
+        node.typed = true; if (one.kind === 'editor') tell.typed();
+        if (text.value !== one.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = one.value; text.setSelectionRange(selectionStart, selectionEnd); node.draw?.(); text.scrollTop = scrollTop; }
+        tell(node.does, one.kind === 'editor' ? 'typed' : 'change', one.value);
+      }
+      title = w.name = plainly(words(now.title)).slice(0, 100) || title;
+      // It says there that a change is not saved, until it is.
+      if (!w.sure) w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
@@ -241,7 +263,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
       }
       if (one.over) return;
       const lines = (left + out.decode(bytes, {stream: true})).split('\n'); left = lines.pop();
-      if (left.length > LINE_MOST) return fails('a view of the app has more than 4 MB');
+      if (left.length > LINE_MOST) return fails('a view of the app has more than 8 MB');
       for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
         if (!newest) began ||= performance.now();
         newest = line; one.owed--;

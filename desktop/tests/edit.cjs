@@ -18,8 +18,24 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   await e.locator('.close').click();ok('it is not closed unasked',/is not saved/.test((await its())?.title),await its());
   await p.evaluate(()=>tab.leave_open());await p.reload();await text().waitFor({timeout:30000});ok('it is there after a reload',await until(()=>text().inputValue(),x=>x==='mine')==='mine'&&(await its()).unsaved&&await file()==='three',await its());
   const source=fs.readFileSync(require('path').join(__dirname,'../apps/edit.tl'),'utf8');await put('apps/edit.tl',source.replaceAll('"Save"','"Keep"'));await e.getByRole('button',{name:'Keep'}).waitFor();ok('and in a changed editor',await text().inputValue()==='mine'&&(await its()).unsaved);
+  // One that moves the editor has the text all the same, and one that has none, or does not run, does not take the window.
+  const app=async(from,to)=>put('apps/edit.tl',source.replace(from,to)),body=()=>shows(e,/./);
+  await app('      Ui.row(tools),','      Ui.text("Above."), Ui.row(tools), Ui.text("Moved."),');await shows(e,/Moved/);ok('and where that moves it',await until(()=>text().inputValue(),x=>x==='mine')==='mine'&&(await its()).unsaved);
+  await app('      Ui.editor(path,','      Ui.nothing(path,');await shows(e,/does not work/);ok('a broken one does not take its place',await text().inputValue()==='mine');
+  await app('if path == "" then','if path ~= "" then');const none=await shows(e,/no editor for the text/);ok('nor one with no editor',/no editor for the text/.test(none)&&await text().inputValue()==='mine',none);
+  // An app that ends gives the text to the next one.
+  await app('  text, saved = now, false','  if now == "end" then error("over") end\n  text, saved = now, false');await until(()=>e.locator('.trouble').count(),x=>x===0);await wait(1500);await text().fill('end');await shows(e,/has ended/);
+  await p.evaluate(()=>tab.leave_open());await wait(2500);await put('apps/edit.tl',source.replaceAll('"Save"','"Keep"'));await shows(e,/Keep/);ok('what was typed is there after its app has ended',await until(()=>text().inputValue(),x=>x==='end')==='end'&&(await its()).unsaved);await text().fill('mine');await wait(300);
   await e.getByRole('button',{name:'Keep'}).click();ok('which saves it',await until(file,x=>x==='mine')==='mine'&&!(await until(its,x=>!x.unsaved)).unsaved);await e.getByRole('button',{name:'Saved'}).waitFor();
   await text().press('End');await text().pressSequentially(' too');await text().press('Control+s');ok('so does Ctrl-S',await until(file,x=>x==='mine too')==='mine too');await text().press('Control+z');ok('and Undo goes on after it',await text().inputValue()!=='mine too'&&(await its()).unsaved,await text().inputValue());
-  ok('nothing of the person\'s own is in .old/',!await p.evaluate(()=>tab.kernel.bytes('.old/e.txt').then(x=>x&&new TextDecoder().decode(x)==='mine')));await p.evaluate(()=>tab.kernel.remove('apps/edit.tl'));
+  ok('nothing of the person\'s own is in .old/',!await p.evaluate(()=>tab.kernel.bytes('.old/e.txt')));await p.evaluate(()=>tab.kernel.remove('apps/edit.tl'));
+  // A file that goes stays in its editor. One whose name begins with a dot is followed as well. An agent's text leaves the old one, and Run runs.
+  const edits=async name=>{await p.evaluate(name=>tab.edit(name),name);const at=p.locator(`textarea[data-path="${name}"]`);await at.waitFor();return at;};
+  await put('gone.txt','here');const gone=await edits('gone.txt');await p.evaluate(()=>tab.kernel.remove('gone.txt'));await wait(1000);ok('a file that is removed stays in its editor',await gone.inputValue()==='here');
+  await put('.dots','one');const dots=await edits('.dots');await put('.dots','two');ok('a file with a dot is followed',await until(()=>dots.inputValue(),x=>x==='two')==='two');
+  await put('a.txt','person');await edits('a.txt');const old=await p.evaluate(async()=>{const hand=tab.kernel.hand(),window=(await hand.act('look')).windows.find(w=>w.title==='a.txt').window;await hand.act('write',{window,text:'agent'});await hand.act('save',{window});const read=async name=>{const x=await tab.kernel.bytes(name);return x&&new TextDecoder().decode(x);};return[await read('a.txt'),await read('.old/a.txt')];});ok('what an agent saves leaves the old text',old[0]==='agent'&&old[1]==='person',old);
+  await put('r.tl','print("ran", 42)');await edits('r.tl');await window(/^r\.tl/).getByRole('button',{name:'Run'}).click();ok('Run runs it',/ran\s42/.test(await until(()=>t.text(),x=>/ran\s42/.test(x),10000)),[await t.text(),await window(/^r\.tl/).innerText()]);
+  await put('lfs.png','version https://git-lfs');await p.evaluate(()=>tab.desk.view('lfs.png'));ok('words with the name of a picture are words',/git-lfs/.test(await shows(window(/^lfs\.png$/),/git-lfs/)));
+  await put('l.md','[no](nofile.md)');await p.evaluate(()=>tab.desk.view('l.md'));const l=window(/^l\.md$/);await shows(l,/no/);await l.locator('.link').click();ok('a link to no file says so',/There is no file nofile\.md/.test(await shows(l,/There is no file/)));
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

@@ -144,7 +144,8 @@ cosmic apps/notes.tl # exits 1
 - [`Ui.desk`] makes the calls that an agent has, all but `ask`, `script` and `picture`: `Ui.desk("look")` gives the
   windows, `Ui.desk("shell", { line = "ls" })` runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
-  works once after each press of a button, or of Enter in a field.
+  works once after each press of a button, of Enter in a field, or of Ctrl-S in
+  an editor.
 
 ## replace a window of the desktop's own
 
@@ -157,7 +158,8 @@ The window that `open files` shows is such an app as well. A file
 3. Remove the file, and the desktop's own is back. The address with `?plain`
    after it shows the desktop's own too, so a bad version locks nobody out.
 
-`files` is the first of these windows. The others are still part of the page.
+These windows are apps of this kind: `files`, `search`, `machines`, `log`, and
+`view` and `edit`, which get the path of a file as their argument.
 
 ## test one
 
