@@ -243,3 +243,21 @@ local function test_transcript_folds_what_the_agent_did()
       "<details>\n<summary>read x</summary>\n\n```json\n{\"path\":\"x\"}\n```\n\n```error\nbad\n```\n\n</details>\n\n" ..
       "- ```\n  x\n  ```\n\n~~~\n```\n~~~\n\nOne.\n", text)
 end
+
+--- One level of quote is the user's: the agent's own quotes get one more, and its code none.
+local function test_transcript_keeps_the_agents_quotes_apart()
+  for text, want in pairs({
+      ["> a\nb\n> > c"] = "> > a\nb\n> > > c",
+      ["  >a"] = "> >a",
+      ["> ```\n> x"] = "> > ```\n> > x",
+      ["```\n> a\n```\n> b"] = "```\n> a\n```\n> > b",
+      ["- ```\n  > a\n  ```\n > b"] = "- ```\n  > a\n  ```\n> > b",
+      ["1. x\n\n   > a\n> b"] = "1. x\n\n   > a\n> > b",
+      ["x\n\n    > a"] = "x\n\n    > a",
+  }) do
+    local wrote = ""
+    local write = Show.transcript(function(part: string) wrote = wrote .. part end)
+    write({ role = "assistant", content = { { type = "text", text = "x\n\n" .. text } } })
+    assert(wrote == "x\n\n" .. want .. "\n", wrote)
+  end
+end

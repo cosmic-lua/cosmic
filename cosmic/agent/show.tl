@@ -393,23 +393,36 @@ function Show.session(history: Sessions.History, options?: Show.SessionOptions):
   return table.concat(out, "\n\n") .. "\n"
 end
 
---- `text` with the code fence that it leaves open, as a reply that was stopped may, closed: what comes after it is no
---- code. A fence in a list ends with its item.
-local function closed(text: string): string
+--- The agent's `text`, for a transcript. A code block that it leaves open is closed, or all that comes after it would be code; a
+--- fence in a list ends with its item. A block quote gets one more level, as one level is the user's words. One in a list stays.
+local function said(text: string): string
+  local lines: mut {string} = {}
   local open: string? = nil
-  local item = false
+  -- How far the text of the list item is indented that the lines are in, or 0.
+  local item = 0
   for line in (text .. "\n"):gmatch("(.-)\n") do
+    local indent = #(line:match("^ *") or "")
+    local mark, gap = line:match("^( ? ? ?[-*+])(%s+)")
+    if mark == nil then mark, gap = line:match("^( ? ? ?%d+[.)])(%s+)") end
+    local made = line
     if open ~= nil then
       local run = line:match("^ ? ? ?(```+)%s*$") or line:match("^ ? ? ?(~~~+)%s*$")
       if run ~= nil and run:sub(1, #open) == open then open = nil end
-    elseif line:find("^ ? ? ?[-*+]%s") ~= nil or line:find("^ ? ? ?%d+[.)]%s") ~= nil then
-      item = true
-    elseif not item or line:find("^%S") ~= nil then
-      item = false
+    elseif item > 0 and (indent >= item or line:find("%S") == nil) then
+      made = line
+    elseif mark ~= nil and gap ~= nil then
+      item = #mark + (if #gap > 4 then 1 else #gap end)
+    elseif line:find("^ ? ? ?>") ~= nil then
+      item = 0
+      made = "> " .. line:sub(indent + 1)
+    elseif item == 0 or indent == 0 then
+      item = 0
       open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
     end
+    table.insert(lines, made)
   end
-  return if open ~= nil then text .. "\n" .. open else text end
+  if open ~= nil then table.insert(lines, open) end
+  return table.concat(lines, "\n")
 end
 
 --- `text` as a block quote, whose marks also hold in it a fence or an element that it leaves open.
@@ -418,7 +431,7 @@ local function quoted(text: string): string
 end
 
 --- What writes each message of a session, as the API takes it, to `out` as Markdown, for a transcript that grows: the user's words are
---- a block quote, the agent's are plain, and each call with its result is a `<details>` whose summary is the call's title. A call is
+--- a block quote, the agent's are plain, with its own quotes two levels deep or more, and each call with its result is a `<details>` whose summary is the call's title. A call is
 --- written once its result is there. Its input and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text, and
 --- [`Show.session`] tells what each request cost too.
 ---
@@ -441,7 +454,7 @@ function Show.transcript(out: function(text: string), options?: Show.SessionOpti
       for _, p in ipairs(m.parts) do
         local words = String.trim(safe(p.text))
         if p.kind == "text" then
-          if words ~= "" then put(if m.role == "user" then quoted(words) else closed(words) end) end
+          if words ~= "" then put(if m.role == "user" then quoted(words) else said(words) end) end
         elseif p.kind == "thinking" then
           if words ~= "" then fold("Thought", { quoted(words) }) end
         elseif p.kind == "tool_use" then

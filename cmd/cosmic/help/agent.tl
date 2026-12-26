@@ -201,8 +201,8 @@
 --- - `--transcript file` writes the session as Markdown too, for
 ---   `tail -f`, an editor or a viewer: first what was said before, where
 ---   the run goes on with a session, then each part once it is done.
----   Your words are a block quote, the agent's are plain text, and
----   what it did is in `<details>`, its long programs and outputs
+---   Your words are a block quote, the agent's are plain text (a
+---   quote of its own is two levels deep), and what it did is in `<details>`, its long programs and outputs
 ---   cut (`cosmic agent show --full` has them whole). The file
 ---   holds what the tools read, so you alone can read it.
 --- - A run that ends mid-turn loses nothing: `cosmic agent resume` takes
