@@ -21,7 +21,13 @@ await has('cd proj; cosmic test a_test.tl',/0 ran, 1 stood/);await wrote();
 const disk=await t.p.evaluate(async()=>{const root=await navigator.storage.getDirectory(),said=[];for await(const pool of root.values())for await(const file of pool.values())if(/^built/.test(file.name)){const blob=await file.getFile();said.push([file.name,blob.size,/SQLite format|test_two/.test(await blob.text())]);if(file.name!=='built'){const w=await file.createWritable({keepExistingData:true});await w.write({type:'write',position:99,data:new Uint8Array(9)});await w.close();}}return said;});
 assert(disk.length>1&&disk.every(([,,open])=>!open),JSON.stringify(disk));
 await t.p.reload();await t.idle();await has('cd proj; cosmic test a_test.tl',/1 ran, 0 stood/);await wrote();
-await t.p.reload();await t.idle();await has('cd proj; cosmic test a_test.tl',/0 ran, 1 stood/);await t.run('cd ..');
+await t.p.reload();await t.idle();await has('cd proj; cosmic test a_test.tl',/0 ran, 1 stood/);// A build that changes nothing leaves the state in place; a write that fails takes away all that is there.
+const state=()=>t.p.evaluate(async()=>{const root=await navigator.storage.getDirectory(),said={};for await(const pool of root.values())for await(const file of pool.values())if(/^built/.test(file.name))said[file.name]=(await file.getFile()).size;return said;});
+await wrote();const stood=await state();assert(stood.built>0&&Object.keys(stood).length>1,JSON.stringify(stood));
+await t.p.evaluate(async()=>{const {disk}=tab.kernel;await disk.ask({files:[['/tmp/cosmic/x',new Blob(['x']),0o644],['/tmp/cosmic/y',{size:1<<20},0o644]]}).then(()=>{throw new Error('it was written');},()=>{});});assert.deepEqual(await state(),{built:0});
+await has('cosmic test a_test.tl',/0 ran, 1 stood/);await has('echo >> a_test.tl; cosmic test a_test.tl',/1 test passed/);await wrote();assert((await state()).built>0);
+await has('cosmic cache clean; echo done',/done/);await wrote();await t.p.reload();await t.idle();await has('cd proj; cosmic test a_test.tl',/1 ran, 0 stood/);
+await t.run('cd ..');
 // A mode comes back with an undo, and what another program writes does not take one away.
 const see=path=>t.p.evaluate(async path=>{await tab.kernel.saving;const f=(await tab.cosmic('files')).files.find(f=>f.path===path);return f&&(f.mode??null);},path),put=(...a)=>t.p.evaluate(([path,text,mode,inside])=>tab.kernel.change([[path,new Blob([text]),mode]],[],{inside}).then(()=>{}),a);
 await put('s.sh','mine',0o755,false);await put('s.sh','theirs',0o644,true);assert.equal(await see('s.sh'),0o644);await t.p.evaluate(()=>tab.kernel.undo('s.sh'));assert.equal(await see('s.sh'),0o755);

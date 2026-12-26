@@ -129,7 +129,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
   its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. The person's is on the disk too, beside
   the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. That is about 600 MB for a clone of cosmic. An agent's is in the page's
-  memory, so a reload drops it.
+  memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At

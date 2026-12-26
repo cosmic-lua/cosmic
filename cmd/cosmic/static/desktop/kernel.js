@@ -24,7 +24,7 @@ const DESKTOP = '/run/desktop.sock', JUDGE = '/run/judge.sock', TAILSCALED = '/v
 /** What a build left is kept up to this many bytes. */
 const BUILT_MOST = 1 << 30;
 /** What goes on from the builds before it. The others do not wait for what is on the disk. */
-const BUILDING = /^(build|check|docs|fix|lsp|sql|test|uses)$|\.tl$/;
+const BUILDING = /^(build|cache|check|compile|docs|fix|lsp|pack|profile|sql|test|todos|uses)$|\.tl$/;
 const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
 
 /** The mode of a symbolic link (program.js). */
@@ -69,7 +69,7 @@ class Run {
 
 /** What the person's builds left, on the disk: a worker of its own (built.js) reads and writes it. */
 class Built {
-  constructor(pool, secret) { Object.assign(this, {store: {pool, secret}, heard: []}); }
+  constructor(pool, secret) { Object.assign(this, {store: {pool, secret, published: BUILDS}, heard: []}); }
   /** What the worker answers to `message`. It starts with the first, as most who open the page build nothing. */
   ask(message) {
     if (!this.worker) {
@@ -179,12 +179,10 @@ export class Kernel {
 
   /** Has what the person's builds leave kept on the disk, in the store `pool`, whose key is `secret`; or with none, no more. */
   keeps(pool, secret) { this.disk?.end(); this.disk = pool ? new Built(pool, secret) : null; this.before = null; }
-  /** What the person's builds left, those before the page loaded too. */
+  /** What the person's builds left, those before the page loaded too: what is on the disk goes before what a program that did not wait
+   *  for it left since, as a state is one whole. */
   async left() {
-    await (this.before ??= this.disk?.ask({}).catch(error => { console.error(`what the last build left does not open: ${error.message}`); return []; }).then(was => {
-      const now = this.built ?? [], here = new Set(now.map(([path]) => path));
-      this.built = [...was.filter(([path]) => !here.has(path)), ...now];
-    }));
+    await (this.before ??= this.disk?.ask({}).catch(error => { console.error(`what the last build left does not open: ${error.message}`); return []; }).then(was => { if (was.length) this.built = was; }));
     return this.built;
   }
 
