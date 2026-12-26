@@ -171,8 +171,10 @@ local function shown(node: Syntax.Node): string
         text[#text + 1] = if part.kind == "text" then part.text elseif part.kind == "param" then "$" .. part.name else "$(...)" end
       end
       local whole = table.concat(text)
-      -- In quotes again where it needs them, so that a password of several words still reads as one.
-      words[#words + 1] = if whole == "" or whole:find("[%s'\"]") ~= nil then Syntax.quote(whole) else whole end
+      -- In quotes again where it needs them, after the `=` of `NAME=value`, so that a password of several words still reads as one.
+      local before, value = whole:match("^([%w_-]+=)(.*)$")
+      local rest = value or whole
+      words[#words + 1] = (before or "") .. (if whole == "" or rest:find("[%s'\"]") ~= nil then Syntax.quote(rest) else rest end)
     end
     return table.concat(words, " ")
   end
