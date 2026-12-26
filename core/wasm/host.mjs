@@ -16,7 +16,7 @@
 
 /** How long a program that the page runs elsewhere may go on once nobody reads what it prints. */
 const UNREAD_MS = 1000;
-const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
+const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CANCELED: 11, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
 const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
@@ -987,7 +987,7 @@ export class Host {
   }
   async instance(module) {
     // Those that may wait for what the page answers of an offered file.
-    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write'].includes(name);
+    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'path_remove_directory'].includes(name);
     const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
     const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
     if (this.stopped) throw this.stopped;
@@ -1040,7 +1040,9 @@ export class Host {
       rest.push(...target.split('/').reverse());
       if (target.startsWith('/')) parts.length = 0; else parts.pop();
     }
-    return '/' + parts.join('/');
+    const whole = '/' + parts.join('/'), numbers = this.nodes.get('/' + parts.slice(0, -1).join('/'))?.numbers, last = parts.at(-1);
+    if (numbers && /^[1-9]\d{0,4}$/.test(last) && Number(last) < 65536 && !this.nodes.has(whole)) { this.offer(whole, `${numbers}/${last}`, true); this.nodes.get(whole).unlisted = true; }
+    return whole;
   }
   target(node) {
     const bytes = new Uint8Array(node.bytes.size);
@@ -1189,6 +1191,7 @@ export class Host {
     });
   }
   async wait(record) {
+    this.broken = false;
     const view = this.view, fds = view.getUint32(record, true), count = view.getUint32(record + 4, true);
     const timeout = view.getBigInt64(record + 8, true), list = [];
     for (let i = 0; i < count; i++) list.push([view.getInt32(fds + 8 * i, true), view.getInt16(fds + 8 * i + 4, true)]);
@@ -1216,12 +1219,17 @@ export class Host {
   /** Whether the browser can pause a program inside a call of the host's (JSPI). */
   static PAUSES = 'Suspending' in WebAssembly && 'promising' in WebAssembly;
   /** Resolves once `ready()`, for one call that the program is paused in, whatever coroutine or C it is under. All of the
-   *  program stands still meanwhile, its tasks too. */
+   *  program stands still meanwhile, its tasks too, until `breaks` has the call fail. */
   async paused(ready) {
-    while (!this.stopped && !ready()) await new Promise(resolve => { this.wake = resolve; });
-    this.wake = null;
+    this.pausing = true;
+    while (!this.stopped && !this.broken && !ready()) await new Promise(resolve => { this.wake = resolve; });
+    this.wake = null; this.pausing = false;
     if (this.stopped) throw this.stopped;
+    if (this.broken) refuse(E.CANCELED);
   }
+  /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then, and those
+   *  that it makes before it waits in `Poll` again, where it hears it. */
+  breaks() { if (!this.pausing) return; this.broken = true; this.wake?.(); }
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
    *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
    *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told
@@ -1229,6 +1237,20 @@ export class Host {
   offer(path, url, lingers = false) {
     this.parents(path);
     this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url}));
+  }
+  /** Puts a directory at `path` that has a file for each number from 1 to 65535, as `offer` puts one, of the stream `url/NUMBER`. It does not list
+   *  them, as each opening of one may do something. */
+  offer_numbers(path, url) { this.parents(path + '/'); this.nodes.get(path).numbers = url; }
+  /** Lets a program remove the directory `path` of offered files, once it is empty: the page is asked by the stream `url?x`, and
+   *  answers when what it stands for is gone. */
+  offer_removal(path, url) { this.nodes.get(path).url = url; }
+  async removed(path, node) {
+    const stream = Object.assign(this.openUrl(`${node.url}?x`), {url: path, offered: true, flags: 0});
+    try {
+      await this.paused(() => stream.open || stream.ended);
+      if (stream.failed) refuse(E.ACCES);
+    } finally { stream.close(); }
+    if (this.nodes.get(path) === node) this.drop(path, node);
   }
   async answered(path, url, flags, at) {
     const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags});
@@ -1269,7 +1291,7 @@ export class Host {
   }
   children(path) {
     const under = path === '/' ? '/' : path + '/';
-    return [...this.nodes].filter(([at]) => at !== '/' && at.startsWith(under) && !at.includes('/', under.length))
+    return [...this.nodes].filter(([at, node]) => !node.unlisted && at !== '/' && at.startsWith(under) && !at.includes('/', under.length))
       .map(([at, node]) => [at.slice(under.length), node]);
   }
   make(path, kind) {
@@ -1466,7 +1488,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, this.parts(list, count, part => { if (open.number) this.out(open.number, part.slice()); return part.length; }));
         if (open.kind === 'stream') u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
-        if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); });
+        if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); }, error => { open.failed = open.ended = true; open.close(); throw error; });
         if (open.kind === 'stream') return;
         const {node} = this.file(fd, WRITES);
         if (open.flags & 1) open.at = node.bytes.size;
@@ -1540,6 +1562,7 @@ export class Host {
         if (path === '/' || this.mounts.some(mount => mount.path === path)) refuse(E.INVAL);
         this.changes(path);
         if (this.children(path).length > 0) refuse(E.NOTEMPTY);
+        if (node.url) return this.removed(path, node);
         this.drop(path, node);
       },
       path_unlink_file: (fd, name, length) => {
