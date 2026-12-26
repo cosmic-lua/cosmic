@@ -214,7 +214,7 @@ function links.check(reader: links.Reader, resolver: link_resolve.Resolver, file
   end
   -- What the file declares, once a link asked for it.
   local own: mut {Known} = {}
-  if facts ~= nil and facts.known ~= nil then own[1] = facts.known end -- checked: compare_disjoint
+  if facts ~= nil then own[1] = facts.known end
   local blocks = if facts ~= nil then facts.blocks else reader.blocks(kind, source, file) end
   for _, block in ipairs(blocks) do
     local found = link_text.parse(block.text)
@@ -308,7 +308,7 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
   end
   -- What the file declares is read once a span could name something.
   local held: mut {Known} = {}
-  if facts ~= nil and facts.known ~= nil then held[1] = facts.known end -- checked: compare_disjoint
+  if facts ~= nil then held[1] = facts.known end
   local function known(): Known
     local found = held[1]
     if found == nil then
@@ -328,7 +328,7 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
   end
   -- Each bracket to put in, by the byte it goes before.
   local inserts: mut {integer: string} = {}
-  local by_label: mut {string: {Brackets}} = {}
+  local by_label: mut {string: mut {Brackets}} = {}
   local label_target: mut {string: string} = {}
   local refused: mut {string: boolean} = {}
   local blocks = if facts ~= nil then facts.blocks else reader.blocks(kind, body, file) end
@@ -375,8 +375,9 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
             refused[key] = true
           end
           label_target[key] = said
-          by_label[key] = by_label[key] or {}
-          table.insert(by_label[key], { open = at, close = at + #span.written }) -- checked: overload_none -- untyped: call
+          local brackets: mut {Brackets} = by_label[key] or {}
+          by_label[key] = brackets
+          table.insert(brackets, { open = at, close = at + #span.written })
           inserts[at] = "["
           inserts[at + #span.written] = "]"
           out.linked[#out.linked + 1] = file .. ":" .. tostring(block.line + span.line - 1) ..

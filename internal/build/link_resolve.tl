@@ -8,6 +8,7 @@
 
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
+local Globals = require("internal.cosmic.globals")
 local link_text = require("internal.cosmic.link_text")
 
 local record link_resolve
@@ -248,7 +249,8 @@ local function headings_of(resolver: link_resolve.Resolver, path: string): {stri
     return cached
   end
   local text = resolver.context.read(path)
-  local read = if text ~= nil then link_resolve.anchors(text) else {} end -- checked: literal_needs_type
+  local read: {string: boolean} = {}
+  if text ~= nil then read = link_resolve.anchors(text) end
   resolver.headings[path] = read
   return read
 end
@@ -501,9 +503,7 @@ end
 --- does a step back into `_G` (`_G._G.print`) or into
 --- `package.loaded` or `package.preload`, which hold what this process
 --- happened to load, and `_G` again.
-local function standard(name: string): boolean
-  local globals: any = _G -- checked: unchecked_binding
-  local package_table: any = package -- checked: any_use
+local function standard_in(globals: any, package_table: any, name: string): boolean
   local value: any = globals
   local steps = 0
   for part in name:gmatch("[^.]+") do
@@ -521,6 +521,10 @@ local function standard(name: string): boolean
     end
   end
   return value ~= nil
+end
+
+local function standard(name: string): boolean
+  return standard_in(Globals.table(), package, name)
 end
 
 --- `path`, a link's path, as the file it names is spelled: a query
@@ -740,7 +744,7 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
   if name ~= nil then
     local dotted = name:gsub(":", ".")
     local own = declared()
-    if own.names[dotted] == true then
+    if link_text.sees(own, dotted) then
       return made("declared", { name = dotted }), ""
     end
     -- A global comes before a symbol, so one a later core adds shadows a symbol of its name.
@@ -950,7 +954,7 @@ function link_resolve.linkable(resolver: link_resolve.Resolver, from: string, co
     if alone and dotted:match("^[%l%d]+$") ~= nil and content:sub(-2) ~= "()" then
       return nil
     end
-    if declared().names[dotted] == true then
+    if link_text.sees(declared(), dotted) then
       if module_level()[dotted] == true then
         return { kind = "declared", name = dotted, module = "", symbol = "", path = "",
           anchor = "", file = "" }

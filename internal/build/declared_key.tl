@@ -1187,14 +1187,14 @@ local function of_tree(digests: declared_key.Digests, relative: string): string,
   return plain, digests.root .. "/" .. plain
 end
 
---- The digest of what a test of `spec` is given, but for its name, or
---- "refused " and why there is none.
-local inputs_of: function(declared_key.Digests, declared_key.Spec): string
+--- What digests the inputs of a key.
+local record Inputs
+end
 
 --- The key of the test `spec` describes, over what `digests` finds now,
 --- or nil and why there is none: a declared directory holds a link out
 --- of the tree ([`leads_out`]).
-function declared_key.compute(digests: declared_key.Digests, -- checked: not_assigned
+function declared_key.compute(digests: declared_key.Digests,
                               spec: declared_key.Spec): string?, string
   local started = monotonic_ns()
   -- All but the test's name is its module's, and the same for each of
@@ -1202,7 +1202,7 @@ function declared_key.compute(digests: declared_key.Digests, -- checked: not_ass
   -- Per host too, which `spec` names. And per program: a key with the program's modules left out ([`program_parts`]) holds another.
   local inputs = once(digests, "m\0" .. spec.group .. "\0" .. spec.host .. "\0" .. tostring(spec.cpu) .. "\0" ..
       tostring(spec.program), function(): string
-        return inputs_of(digests, spec)
+        return Inputs.inputs_of(digests, spec)
       end)
   digests.spent_ns = digests.spent_ns + (monotonic_ns() - started)
   if inputs:sub(1, 8) == "refused " then return nil, inputs:sub(9) end
@@ -1381,7 +1381,9 @@ function declared_key.preimage(digests: declared_key.Digests,
   return table.concat(lines, "\n"), ""
 end
 
-inputs_of = function(digests: declared_key.Digests, spec: declared_key.Spec): string
+--- The digest of what a test of `spec` is given, but for its name, or
+--- "refused " and why there is none.
+function Inputs.inputs_of(digests: declared_key.Digests, spec: declared_key.Spec): string
   local preimage, why = declared_key.preimage(digests, spec)
   if preimage == nil then return "refused " .. why end
   return hex_sha256(preimage)

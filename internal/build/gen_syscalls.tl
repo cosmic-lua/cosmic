@@ -209,7 +209,7 @@ local function annotation_lines(comment: string, first: integer): {string}, {int
 end
 
 --- `lines` without the blank lines at either end.
-local function trimmed(lines: mut {string}): {string}
+local function trimmed(lines: mut {string}): mut {string}
   local first, last = 1, #lines
   while first <= last and lines[first] == "" do
     first = first + 1
@@ -297,7 +297,7 @@ local function parse_call(name: string, lines: {string}): Call?, string
   if call.summary == "" then
     return nil, name .. ": the block says nothing about what it does"
   end
-  call.prose = trimmed(call.prose) -- checked: view_as_mut
+  call.prose = trimmed(call.prose)
   local n = #call.results
   if n ~= 0 and n ~= 1 and n ~= 3 and n ~= 4 then
     return nil, name .. ": declares " .. tostring(n) .. " returns; a syscall is " ..
@@ -375,7 +375,7 @@ local function parse_class(lines: {string}, at: {integer}): Class?, string
   if class.name == "" then
     return nil, "a class block names no class"
   end
-  class.prose = trimmed(class.prose) -- checked: view_as_mut
+  class.prose = trimmed(class.prose)
   if #class.fields == 0 then
     return nil, class.name .. ": the class has no fields"
   end
@@ -423,7 +423,7 @@ local function parse_alias(lines: {string}, at: {integer}): Alias?, string
   if alias.name == "" then
     return nil, "an alias block names no alias"
   end
-  alias.prose = trimmed(alias.prose) -- checked: view_as_mut
+  alias.prose = trimmed(alias.prose)
   if #alias.prose == 0 then
     return nil, alias.name .. ": the alias says nothing about what it is"
   end

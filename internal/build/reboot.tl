@@ -1099,8 +1099,14 @@ end
 --- `environment` is what both run in, this process's by default.
 --- Returns only when it cannot, saying why, and whether the boot's own
 --- checker refused the tree, which it has said itself.
-local function boot_stale(root: string, argv: {string}, environment?: mut {string:string}): string, boolean
-  local run_in = environment or running_in()
+local function boot_stale(root: string, argv: {string}, environment?: {string:string}): string, boolean
+  local run_in: mut {string: string} = running_in()
+  if environment ~= nil then
+    run_in = {}
+    for name, value in pairs(environment) do
+      run_in[name] = value
+    end
+  end
   if stage_of(run_in) ~= nil then
     return "the tool is still stale after a reboot", false
   end
@@ -1153,7 +1159,7 @@ function reboot.rebuild_failed(root: string, argv: {string},
   end
   log:complain("the tool cannot compile the tree and its compiler or checker has moved; " ..
       "booting it instead of rebuilding")
-  local booted, refused = boot_stale(root, argv, environment) -- checked: not_assignable
+  local booted, refused = boot_stale(root, argv, environment)
   -- Only a boot that failed returns: the compile failure it was to mend
   -- is then the first thing the person needs, unless the boot's checker,
   -- the tree's own, refused the tree and said why itself.

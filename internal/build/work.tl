@@ -979,7 +979,7 @@ local STAT_COLUMNS <const> = "ifnull(size, 0), ifnull(mtime_ns, -1), ifnull(ctim
 local function stands(row: Sqlite.Row, st: sys.Stat): boolean
   local ctime_ns = st.ctime_ns
   return st.size == row:integer(2) and file_time.ns(st.mtime, st.mtime_ns) == row:integer(3) and
-    ctime_ns ~= nil and file_time.ns(st.ctime, ctime_ns) == row:integer(4) and -- checked: compare_disjoint
+    file_time.ns(st.ctime, ctime_ns) == row:integer(4) and
     st.ino == row:integer(5) and st.dev == row:integer(6)
 end
 
@@ -1163,7 +1163,7 @@ local function put_row(put: Sqlite.Statement, file: string, st: sys.Stat,
                        mtime_ns: integer, settled: boolean,
                        data: string, sha256: string, kind?: string): boolean, string
   local changed: Sqlite.Param = Sqlite.NULL
-  if settled and st.ctime_ns ~= nil then -- checked: compare_disjoint
+  if settled then
     changed = file_time.ns(st.ctime, st.ctime_ns)
   end
   local tag: Sqlite.Param = Sqlite.NULL
@@ -1298,9 +1298,9 @@ local function running_tool(db: Sqlite.Handle): string?, string
   return identity.hash_over(db, "1")
 end
 
---- Reads the links of the files of `linked` not yet read (see its
---- definition, which needs [`identity.hash_over`]).
-local find_links: function(handle: work.Handle, texts: {string:string}): boolean, string
+--- What finds the links of a stage, which [`staging`] calls.
+local record Links
+end
 
 --- What the links a walk meets teach it: the ancestors of the root, found
 --- when the first link asks, and the first link that leads above the root.
@@ -1379,7 +1379,7 @@ end
 --- [`work.stage`] of `db`, the working database of `root`, where `handle` is the run's that holds it. Without one it
 --- is the stage's dry run, which writes nothing: it answers nil, and the first thing it found the stage would write,
 --- where the stage would write any row or the code that staged it was another than this process's.
-local function staging(db: Database, root: string, own_tree: boolean, handle?: work.Handle): work.Staged?, string -- checked: not_assigned
+local function staging(db: Database, root: string, own_tree: boolean, handle?: work.Handle): work.Staged?, string
   local dry = handle == nil
   -- A link is taken for what it leads to, so a project whose modules
   -- or tests are reached through one (`lib -> ../shared/lib`) builds
@@ -1578,8 +1578,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
           continue
         end
         local mtime_ns = file_time.ns(stat.mtime, stat.mtime_ns)
-        local settled = stat.ctime_ns ~= nil and -- checked: compare_disjoint
-          math.max(mtime_ns, file_time.ns(stat.ctime, stat.ctime_ns)) < now - settle_ns
+        local settled = math.max(mtime_ns, file_time.ns(stat.ctime, stat.ctime_ns)) < now - settle_ns
         -- At most the size the stat saw: a file that grows while it is
         -- read (a strace log in the tree, written as this run reads)
         -- is staged as it stood at the stat, not read without end.
@@ -1645,10 +1644,10 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
     end
     for path, st in pairs(discovery) do
       local mtime_ns = file_time.ns(st.mtime, st.mtime_ns)
-      local ctime_ns = if st.ctime_ns ~= nil then file_time.ns(st.ctime, st.ctime_ns) else nil end -- checked: compare_disjoint
-      local settled = ctime_ns ~= nil and math.max(mtime_ns, ctime_ns) < now - settle_ns
+      local ctime_ns = file_time.ns(st.ctime, st.ctime_ns)
+      local settled = math.max(mtime_ns, ctime_ns) < now - settle_ns
       local saved, why = discovery_put:run({ path, st.size, if settled then mtime_ns else Sqlite.NULL end,
-        if settled then ctime_ns or 0 else Sqlite.NULL end, st.ino, st.dev })
+        if settled then ctime_ns else Sqlite.NULL end, st.ino, st.dev })
       if not saved then
         discovery_put:close()
         finish(put)
@@ -1668,7 +1667,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       return nil, forget_trouble
     end
   end
-  local found, found_trouble = find_links(assert(handle, "a stage that writes holds the database"), texts)
+  local found, found_trouble = Links.find_links(assert(handle, "a stage that writes holds the database"), texts)
   if not found then
     return nil, found_trouble
   end
@@ -1870,7 +1869,7 @@ end
 --- again if it has changed since it was staged, so that it is staged
 --- again next time. Every row goes first when the code finding them is
 --- not the code that found them, and what no file holds goes after.
-find_links = function(handle: work.Handle, texts: {string:string}): boolean, string
+function Links.find_links(handle: work.Handle, texts: {string:string}): boolean, string
   local db = handle.db
   local finder, finder_trouble = links_finder(db)
   if finder == nil then

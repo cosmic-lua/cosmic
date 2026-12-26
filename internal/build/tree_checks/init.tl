@@ -306,18 +306,22 @@ end
 --- the zig cache with no `pinned_zig` ([`tree_build.unguarded_zig`]), the
 --- declarations read from `build`, the working database the projection was built from.
 local function promise_findings(root: string, build: work_schema.Database): {string}
-  local declared, declared_trouble = tree_build.requirements(build)
+  local modules, declared_trouble = tree_build.requirements(build)
   local fixtures, fixtures_trouble = tree_build.fixture_requirements(build)
   local unguarded, unguarded_trouble = tree_build.unguarded_zig(build)
-  if declared == nil then return { "tree checks: " .. declared_trouble } end
+  if modules == nil then return { "tree checks: " .. declared_trouble } end
   if fixtures == nil then return { "tree checks: " .. fixtures_trouble } end
   if unguarded == nil then return { "tree checks: " .. unguarded_trouble } end
+  local declared: mut {string: {string}} = {}
+  for module, names in pairs(modules) do
+    declared[module] = names
+  end
   for key, name in pairs(c_functions.prerequisites()) do
     -- No leg can promise a feature of the processor: the hosts a leg runs
     -- on differ, so a host that has it is held to it, and one that lacks it
     -- is not.
     if name:sub(1, 4) ~= "cpu:" then
-      declared["C function " .. key] = { name } -- checked: view_written
+      declared["C function " .. key] = { name }
     end
   end
   local legs, legs_trouble = tree_build.legs(root)

@@ -582,6 +582,16 @@ local function checked_of(checker: Checker, document: Document): Checked
   end
   local planned = syntax_read.plan_of(document.name, text, path, kind, own_tree, generated, parse)
   remember(checker, document, planned.requires, planned.parsed and not generated, planned.chunk, planned.known)
+  --- The refusals of `one`, then those of `other`.
+  local function joined(one: {plan.Refusal}, other: {plan.Refusal}): {plan.Refusal}
+    local all: mut {plan.Refusal} = {}
+    for _, refusals in ipairs({ one, other }) do
+      for _, refusal in ipairs(refusals) do
+        all[#all + 1] = refusal
+      end
+    end
+    return all
+  end
   local refusals = planned.refusals
   local subject = planned.plan
   if planned.halted and subject == nil then return checked(refusals) end
@@ -599,10 +609,7 @@ local function checked_of(checker: Checker, document: Document): Checked
   if text:find("record_of(", 1, true) ~= nil then tally.whole_splices = tally.whole_splices + 1 end
   local spliced, unresolved = TreeProgram.splice(program.build, path, document.name)
   if spliced == nil then
-    for _, refusal in ipairs(syntax_read.refusals_of({ unresolved })) do
-      refusals[#refusals + 1] = refusal -- checked: view_written
-    end
-    return checked(refusals)
+    return checked(joined(refusals, syntax_read.refusals_of({ unresolved })))
   end
   local function text_of(name: string): string?
     local listed_as = checker.source.modules[name]
@@ -612,10 +619,7 @@ local function checked_of(checker: Checker, document: Document): Checked
   local reading = held.built(program, document.name, text, path, kind == "test", text_of)
   local compiled = syntax_read.generated(assert(subject), reading, importer_hints(checker), planned.requires,
     function(name: string): boolean return checker.source.modules[name] ~= nil end, text_of)
-  for _, refusal in ipairs(compiled.refusals) do
-    refusals[#refusals + 1] = refusal -- checked: view_written
-  end
-  return checked(refusals, program.build:result(path, true), program.build.program)
+  return checked(joined(refusals, compiled.refusals), program.build:result(path, true), program.build.program)
 end
 
 --- What the stage lists `document` as, and whether the tree is cosmic's own: what a check reads of the document's own file

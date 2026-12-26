@@ -147,7 +147,7 @@ local function scan(text: string, comments: mut {string}): {string}
   local open: mut {mut {string: boolean} | boolean} = {}
   local function key(name: string)
     local keys = open[#open]
-    if keys is {string: boolean} then -- checked: is_on_record
+    if keys ~= nil and not (keys is boolean) then
       if keys[name] == true then say("the key " .. name .. " twice in one object") end
       keys[name] = true
     end
@@ -359,14 +359,16 @@ end
 
 --- Splits `t` at the comment on `line`, the line the token before it
 --- ended: that comment, then everything after it.
-local function trailing(t: Trivia, line: integer): string?, {string}
+local function trailing(t: Trivia, line: integer): string?, mut {string}
   if #t.entries > 0 and t.entries[1] ~= "" and t.lines[1] == line then
     return t.entries[1], { table.unpack(t.entries, 2) }
   end
   return nil, t.entries
 end
 
-local parse_value: function(r: Reader): flow.Node
+--- What reads a value, which [`parse_container`] calls and which calls that.
+local record Values
+end
 
 --- The string token at the reader's place, as the text it reads as.
 local function read_string(r: Reader): string
@@ -405,7 +407,7 @@ local function read_word(r: Reader): string
   return word
 end
 
-local function parse_container(r: Reader): flow.Node -- checked: not_assigned
+local function parse_container(r: Reader): flow.Node
   local open = r.text:sub(r.at, r.at)
   local close = if open == "{" then "}" else "]" end
   r.depth = r.depth + 1
@@ -445,7 +447,7 @@ local function parse_container(r: Reader): flow.Node -- checked: not_assigned
         if entry ~= "" then fail(key_line, "a comment between a key and its value") end
       end
     end
-    local value = parse_value(r)
+    local value = Values.parse_value(r)
     local after = trivia(r)
     local value_line = r.line - after.breaks
     local comment, rest = trailing(after, value_line)
@@ -461,7 +463,7 @@ local function parse_container(r: Reader): flow.Node -- checked: not_assigned
         comment, rest = on_comma, beyond
       else
         for _, entry in ipairs(more.entries) do
-          rest[#rest + 1] = entry -- checked: view_written
+          rest[#rest + 1] = entry
         end
       end
     elseif r.text:sub(r.at, r.at) ~= close then
@@ -472,7 +474,7 @@ local function parse_container(r: Reader): flow.Node -- checked: not_assigned
   end
 end
 
-parse_value = function(r: Reader): flow.Node
+function Values.parse_value(r: Reader): flow.Node
   local c = r.text:sub(r.at, r.at)
   if c == "{" or c == "[" then
     return parse_container(r)
@@ -490,7 +492,7 @@ function flow.parse(text: string): flow.Doc?, string
   local ok, raised = pcall(function(): string
     local head = trivia(r)
     if r.at > #text then fail(r.line, "no value") end
-    local root = parse_value(r)
+    local root = Values.parse_value(r)
     local foot = trivia(r)
     if r.at <= #text then fail(r.line, "more after the value") end
     local comment, rest = trailing(foot, r.line - foot.breaks)
