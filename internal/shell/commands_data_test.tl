@@ -458,7 +458,21 @@ patching file h (renamed from f)
 f
 g.txt
 h
-$ mkfifo d/x; printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/a/x\nrename from n\nrename to a/x\ndiff --git a/c b/d/x/y\nrename from c\nrename to d/x/y\n' > p; patch -s -p1 < p; echo $?; head -1 a n c; ls d; printf -- '--- a/n\n+++ /dev/null\n@@ -1 +0,0 @@\n-b 2\n' | patch n; echo $?; head -1 n
+$ printf 'diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ /dev/null\n@@ -1,5 +0,0 @@\n-one two\n-three four five\n-\n-One\n-ten\t11\ndiff --git a/a/x b/a/x\nnew file mode 100644\n--- /dev/null\n+++ b/a/x\n@@ -0,0 +1 @@\n+1\ndiff --git a/a/y b/a/y\nnew file mode 100644\n--- /dev/null\n+++ b/a/y\n@@ -0,0 +1 @@\n+2\n' > p; patch -p1 < p; ls -A a; printf 'diff --git a/c b/c\ncopy from c\ncopy to c\n' | patch -R -p1; echo $?; ls -A
+patching file a
+patching file a/x
+patching file a/y
+x
+y
+patch: the patch moves or copies `c` to itself
+2
+a
+c
+d
+n
+p
+s
+$ mkfifo d/x; printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/a/x\nrename from n\nrename to a/x\ndiff --git a/c b/q/r/c\nrename from c\nrename to q/r/c\ndiff --git a/s b/d/x/y\nrename from s\nrename to d/x/y\n' > p; patch -s -p1 < p; echo $?; head -1 a n c; ls -A . d; printf -- '--- a/n\n+++ /dev/null\n@@ -1 +0,0 @@\n-b 2\n' | patch n; echo $?; head -1 n
 patch: d/x: File exists
 patch: no file is changed
 1
@@ -470,6 +484,15 @@ b 2
 
 ==> c <==
 x:y:z
+.:
+a
+c
+d
+n
+p
+s
+
+d:
 f
 g.txt
 x

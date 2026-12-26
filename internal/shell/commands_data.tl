@@ -7,6 +7,7 @@ local Diff = require("cosmic.diff")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Rand = require("cosmic.rand")
 local RelativeName = require("internal.cosmic.relative_name")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -636,8 +637,6 @@ local record Patching
   first: mut {string: Patched | false}
   now: mut {string: Patched | false}
   order: mut {string}
-  --- What is written or gone on the disk so far.
-  changed: mut {string: boolean}
 end
 
 --- A copy that `-R` is to remove: where it is, the file there, what it is a copy of, and the text that makes it one.
@@ -685,62 +684,84 @@ local function write_patched(command: Command, path: string, file: Patched): boo
   return true
 end
 
---- Makes the directories above `path`, where a file that the patch takes away gives way to one.
-local function room_for(run: Patching, path: string): boolean
-  local command = run.command
+--- Makes the directories above `path`, and adds each to `made`.
+local function make_above(command: Command, path: string, made: mut {string}): boolean
   local dir = path:match("^(.*)/[^/]*$")
   if dir == nil or dir == "" then return true end
   local above = ""
   for part in (dir .. "/"):gmatch("([^/]*)/") do
     above = above .. part
-    if run.now[above] == false and run.first[above] ~= false and command:stat(above, true) ~= nil then
-      local gone, left = Fs.remove(command:path(above))
-      if not command:did(above, gone, left) then return false end
-      run.changed[above] = true
-    end
+    if above ~= "" and command:stat(above) == nil then made[#made + 1] = above end
     above = above .. "/"
   end
   local ok, trouble = Fs.mkdirs(command:path(dir))
   return command:did(dir, ok, trouble)
 end
 
---- Writes what the patch made of the files, and then removes those it moved or deleted. Where one cannot be written, each
---- file is put back as it was: the text that was on its way there may be nowhere else.
+--- A file set aside under another name.
+local record Aside
+  path: string
+  kept: string
+end
+
+--- Writes what the patch made of the files, and removes those it moved or deleted. Where the patch changes more than one,
+--- each is set aside under a name beside it until all are written, and gets its own name back where one is not: the text
+--- that is on its way to a file may be nowhere else, and a rename needs no room on the disk.
 local function put_patched(run: Patching)
   local command = run.command
-  local whole = true
+  local changed: mut {string} = {}
   for _, path in ipairs(run.order) do
+    if run.now[path] ~= run.first[path] then changed[#changed + 1] = path end
+  end
+  local aside: mut {Aside} = {}
+  local whole = true
+  local mark = "/.patch-" .. Rand.uuid()! .. "-"
+  if #changed > 1 then
+    for i, path in ipairs(changed) do
+      if whole and run.first[path] ~= false then
+        local kept = (path:match("^(.*)/[^/]*$") or ".") .. mark .. tostring(i)
+        local ok, trouble = Fs.rename(command:path(path), command:path(kept))
+        whole = command:did(path, ok, trouble)
+        if whole then aside[#aside + 1] = { path = path, kept = kept } end
+      end
+    end
+  end
+  local dirs: mut {string} = {}
+  local files: mut {string} = {}
+  for _, path in ipairs(changed) do
     local made = run.now[path]
-    if whole and made is Patched and made ~= run.first[path] then
-      whole = room_for(run, path) and write_patched(command, path, made)
-      if whole then run.changed[path] = true end
+    if whole and made is Patched then
+      whole = make_above(command, path, dirs) and write_patched(command, path, made)
+      if whole then files[#files + 1] = path end
+    elseif whole and #aside == 0 then
+      local ok, trouble = Fs.remove(command:path(path))
+      whole = command:did(path, ok, trouble)
     end
   end
   if whole then
-    for _, path in ipairs(run.order) do
-      if run.now[path] == false and run.first[path] ~= false and run.changed[path] ~= true then
-        local ok, trouble = Fs.remove(command:path(path))
-        command:did(path, ok, trouble)
-      end
+    for _, one in ipairs(aside) do
+      local ok, trouble = Fs.remove(command:path(one.kept))
+      command:did(one.kept, ok, trouble)
     end
     return
   end
-  for _, path in ipairs(run.order) do
-    if run.changed[path] == true and run.first[path] == false then
-      local ok, trouble = Fs.remove(command:path(path))
-      command:did(path, ok, trouble)
+  for _, path in ipairs(files) do
+    local ok, trouble = Fs.remove(command:path(path))
+    command:did(path, ok, trouble)
+  end
+  for i = #dirs, 1, -1 do
+    -- One that was not made, or holds what another program put there, stays.
+    local _, _, _ = sys.rmdir(command:path(dirs[i]!))
+  end
+  local back = true
+  for _, one in ipairs(aside) do
+    local ok, trouble = Fs.rename(command:path(one.kept), command:path(one.path))
+    if ok == nil then
+      command:say(one.path .. " is now `" .. one.kept .. "`: " .. trouble.message)
+      back = false
     end
   end
-  for _, path in ipairs(run.order) do
-    local was = run.first[path]
-    if run.changed[path] == true and was is Patched then
-      local now = command:stat(path, true)
-      -- The directory it gave way to, which held nothing else.
-      if now ~= nil and now.kind == "dir" then local _, _ = Fs.remove_tree(command:path(path)) end
-      local _ = write_patched(command, path, was)
-    end
-  end
-  command:say("no file is changed")
+  if back then command:say("no file is changed") end
 end
 
 local function patch(command: Command): integer
@@ -755,7 +776,7 @@ local function patch(command: Command): integer
   local fuzz = if options:has("F") then command:size(options.values["F"] or "2") else 2 end
   local above = options.values["d"] or ""
   local given = options.words[1]
-  local run: Patching = { command = command, first = {}, now = {}, order = {}, changed = {} }
+  local run: Patching = { command = command, first = {}, now = {}, order = {} }
   local status = 0
 
   -- The name of an entry before it, or after it, where `-R` makes one the other.
@@ -801,6 +822,9 @@ local function patch(command: Command): integer
     end
     local path = if given ~= nil then command:join(above, given) else patched(command, above, target) end
     local result = if moves then patched(command, above, new or "") else path end
+    if moves and result == path then
+      command:stop("the patch moves or copies `" .. path .. "` to itself", 2)
+    end
     if written ~= nil and (written:sub(1, 2) == "12" or written:sub(1, 2) == "16") then
       command:say(result .. ": the patch makes a link or a submodule, and only files are patched")
       status = 1
