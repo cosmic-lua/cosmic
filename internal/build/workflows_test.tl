@@ -2218,6 +2218,8 @@ local function test_the_check_of_the_javascript_modules_holds_trains_and_the_pub
   local text = assert(Fs.read(DIR .. "/js.yml"))
   local checked, laid = text:find("node js/check.mjs", 1, true), text:find("bin/cosmic pack", 1, true)
   assert(text:find('needs: ["release", "js"]', 1, true) ~= nil and checked ~= nil and laid ~= nil and checked < laid, "the modules go up with no wait for their check")
+  local older, up = text:find('[ \\"$how\\" != behind ]', 1, true), text:find('"put them at Cloudflare"', 1, true)
+  assert(older ~= nil and up ~= nil and older < up, "a run that is started once more names an older version as the latest")
 end
 
 local DOWNLOAD <const> = "actions/download-artifact@"

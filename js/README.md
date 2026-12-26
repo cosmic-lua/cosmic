@@ -47,7 +47,8 @@ bin/cosmic js/generate.tl --left   # what does not cross, and why
 ```
 
 the workflow [`js.yml`] does the same for the newest release once a day, or by hand, and
-[`js/publish.tl`] puts it in the R2 bucket `cosmic-js`, whose address is run.cosmic.as.
+[`js/publish.tl`] puts it in the R2 bucket `cosmic-js`, whose address is run.cosmic.as
+and whose CORS policy lets every site read it.
 
 ## how it works
 

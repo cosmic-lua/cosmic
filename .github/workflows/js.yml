@@ -133,7 +133,7 @@
         {
           name: "name no older version as the latest",
           env: {GH_TOKEN: "${{ github.token }}", VERSION: "${{ needs.release.outputs.version }}"},
-          run: "cd \"$RUNNER_TEMP\"; code=$(curl -sS --retry 5 -o up -w '%{http_code}' \"https://run.cosmic.as/latest?$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\"); [ \"$code\" != 404 ] || exit 0; [ \"$code\" = 200 ]; up=$(tr -cd 0-9a-f- < up | cut -c1-18); how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/${up#*-}...${VERSION#*-}\" --jq .status 2> why) || { cat why; grep -q 'HTTP 404' why; how=unknown; }; echo \"$VERSION is $how of $up\"; [ \"$how\" != behind ]",
+          run: "cd \"$RUNNER_TEMP\"; code=$(curl -sS --retry 5 -o up -w '%{http_code}' \"https://run.cosmic.as/latest?$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\"); [ \"$code\" != 404 ] || exit 0; [ \"$code\" = 200 ]; grep -Eqx '[0-9]{8}-[0-9a-f]{9}' up; up=$(cat up); how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/${up#*-}...${VERSION#*-}\" --jq .status 2> why) || { cat why; grep -q 'HTTP 404' why; how=unknown; }; echo \"$VERSION is $how of $up\"; [ \"$how\" != behind ]",
         },
         {
           name: "put them at Cloudflare",
