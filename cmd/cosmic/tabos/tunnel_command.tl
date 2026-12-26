@@ -11,6 +11,8 @@ local record Asked
   words: {string}
   --- The site of the page, which the relay has to name.
   origin: string
+  --- The relay that the person let this tab reach; nil where they were not asked yet.
+  let?: string
   --- What was typed as the relay's token; nil before it was asked for.
   token?: string
   --- The text of a file of the tab, by the name that was typed.
@@ -23,6 +25,8 @@ local record Answer
   text: string
   --- What it asks for first, hidden, and then asks this again with; nil for nothing. What is kept then is a secret.
   question?: string
+  --- The relay that the person is asked for first, where they were not; this is asked again then.
+  reach?: string
   --- Whether the next network is another's: the page and the cookies of a site go no further.
   other: boolean
 end
@@ -73,6 +77,8 @@ local function up(tunnel: Tunnels.Tunnel, asked: Asked): (Answer) | (nil, Failur
   -- What is wrong with the words and the file is told before a secret is asked for.
   local ready, bad = tunnel:ready({ config = config, relay = relay, token = if relay ~= nil then asked.token or ("x"):rep(64) else nil end })
   if ready == nil then return nil, bad end
+  local to = relay or tunnel:kept("relay")
+  if to ~= asked.let then return { text = "", reach = to, other = false } end
   if asked.token == nil and (relay ~= nil or name ~= nil) then
     return { text = "", question = if relay ~= nil then "The relay's token: " else "" end, other = false }
   end
