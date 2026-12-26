@@ -486,6 +486,16 @@ local function test_show_follows_a_session(tmp: string)
   assert(assert(child:wait(Clock.seconds(20))).code == Flags.UNDONE)
 end
 
+--- `show --follow` ends where the database is deleted, which forgets every session.
+local function test_show_ends_with_its_database(tmp: string)
+  local base = assert(Fs.absolute(tmp))
+  local child <close>, _, _ = followed(base)
+  local first, _ = Stream.lines(assert(child.stdout_stream)):next()
+  assert(first is string)
+  assert(Fs.remove(base .. "/home/.local/share/cosmic/agent/sessions.db"))
+  assert(assert(child:wait(Clock.seconds(20))).code == Flags.UNDONE)
+end
+
 --- `show --follow` ends where its reader goes, though nothing more is said.
 local function test_show_ends_with_its_reader(tmp: string)
   local base = assert(Fs.absolute(tmp))

@@ -465,11 +465,18 @@ local function cwd(r: Run): string
   return here or r.io.env("PWD") or "."
 end
 
---- The sessions database, or nil and why.
-local function store(r: Run): (Sqlite.Handle) | (nil, Failure)
+--- Where the sessions database lies, or nil and why.
+local function store_path(r: Run): (string) | (nil, Failure)
   local dir, why = Fs.data_dir("cosmic", { environment = r.environment })
   if dir == nil then return nil, Failure.within(why, "no data directory") end
-  return Sessions.open(dir .. "/agent/sessions.db")
+  return dir .. "/agent/sessions.db"
+end
+
+--- The sessions database, or nil and why.
+local function store(r: Run): (Sqlite.Handle) | (nil, Failure)
+  local path, why = store_path(r)
+  if path == nil then return nil, why end
+  return Sessions.open(path)
 end
 
 --- What `--modules` lets snippets load code from ([`Worker.Options`] `modules`): nil where it is not given, {} for
@@ -1994,6 +2001,14 @@ local function show(r: Run, got: Flags.Parsed): integer
   local records = Show.records()
   local write = Show.transcript(put, { most_lines = if got.set["--full"] == true then nil else 40 end, zone = zone })
   local json, follows = got.set["--json"] == true, got.set["--follow"] == true
+  -- Which file the database is: one deleted meanwhile is still open here, and gets no more.
+  local function file(): string
+    local path, _ = store_path(r)
+    if path == nil then return "" end
+    local at, _ = Fs.stat(path)
+    return if at == nil then "" else tostring(at.dev) .. ":" .. tostring(at.ino) end
+  end
+  local opened = file()
   local after = 0
   while delivered do
     local kept, why_not = Sessions.since(db, id, after)
@@ -2023,6 +2038,7 @@ local function show(r: Run, got: Flags.Parsed): integer
     -- True where the reader of a pipe has gone: nothing else is waited for.
     local gone, _ = Poll.wait(Fs.stdout.fd, 0, FOLLOWS)
     if gone == true then break end
+    if file() ~= opened then return lost(false, nil) end
   end
   local _, _ = db:close()
   return if delivered then bare.ok else bare.undone end

@@ -516,7 +516,7 @@ function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil
   return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }
 end
 
---- When session `id` was started, in Unix ms, or false where it is not there. An id is given again once its session is deleted, so
+--- When session `id` was started, in Unix seconds, or false where it is not there. An id is given again once its session is deleted, so
 --- the two together say which session it is.
 function Sessions.began(db: Sqlite.Handle, id: integer): (integer | false) | (nil, Failure)
   local rows, why = db:rows("SELECT started FROM sessions WHERE id = ?1", { { integer = id } })

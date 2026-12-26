@@ -421,12 +421,14 @@ local function said(text: string): string
   local item = 0
   -- Whether the line before is of a paragraph, which no empty item ends, and no number but 1.
   local para = false
+  -- Whether the line before starts an item and holds nothing else.
+  local empty = false
   for line in (text .. "\n"):gmatch("(.-)\n") do
     local indent = column(line:match("^%s*") or "")
     local mark, gap = line:match("^( ? ? ?[-*+])(%s*)")
     if mark == nil then mark, gap = line:match("^( ? ? ?%d+[.)])(%s*)") end
     local bare = line:gsub("%s", "")
-    local rule = #bare > 2 and (bare:find("^%-+$") ~= nil or bare:find("^%*+$") ~= nil)
+    local rule = #bare > 2 and (bare:find("^%-+$") ~= nil or bare:find("^%*+$") ~= nil or bare:find("^_+$") ~= nil)
     local made = line
     local starts = mark ~= nil and gap ~= nil and not rule and (gap ~= "" or bare == mark:gsub("%s", "")) and
       (not para or (gap ~= "" and bare ~= mark:gsub("%s", "") and (mark:find("%d") == nil or mark:find("^%s*1[.)]") ~= nil)))
@@ -434,20 +436,25 @@ local function said(text: string): string
     if open ~= nil then
       local run = line:match("^ ? ? ?(```+)%s*$") or line:match("^ ? ? ?(~~~+)%s*$")
       if run ~= nil and run:sub(1, #open) == open then open = nil end
+    elseif bare == "" and empty then
+      -- An item that starts with a blank line ends there.
+      item = 0
     elseif bare ~= "" and (item == 0 or indent < item) then
       item = 0
       if starts and mark ~= nil and gap ~= nil then
         local at = column(mark .. gap)
         item = if gap == "" or at - #mark > 4 then #mark + 1 else at end
       elseif line:find("^ ? ? ?>") ~= nil then
-        made, goes_on = "> " .. line:sub(indent + 1), true
+        made = "> " .. line:sub(indent + 1)
       else
         open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
-        -- No heading, rule or underline of a heading goes on.
-        goes_on = open == nil and not rule and line:find("^ ? ? ?#") == nil and bare:find("^[-=]+$") == nil
+        -- No heading, rule, code or underline of a heading goes on.
+        goes_on = open == nil and not rule and line:find("^ ? ? ?#") == nil and (para or indent < 4) and
+          not (para and bare:find("^[-=]+$") ~= nil)
       end
     end
     para = goes_on
+    empty = starts and item > 0 and indent < item and mark ~= nil and bare == mark:gsub("%s", "")
     table.insert(lines, made)
   end
   if open ~= nil then table.insert(lines, open) end
