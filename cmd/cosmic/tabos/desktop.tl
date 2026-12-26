@@ -45,6 +45,8 @@ local record Window
   file?: string
   --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit; empty where all is well
   problems: {string}
+  --- of an app: how long its first view took
+  ms?: integer
 end
 
 local record Desktop
@@ -296,6 +298,11 @@ local record Ran
   status?: integer
 end
 
+local record Query
+  --- one SELECT; without it, `summary`, what took the most time first
+  sql?: string
+end
+
 --- Asks the page to do `what` with `args`, and reads its answer as `gives`.
 local function put<A is Some, R is Some>(ask: Ask, what: string, gives: Shape.Typed<R>, args: A): (R) | (nil, Failure)
   local text, why = Json.encode_any(args)
@@ -372,7 +379,7 @@ end
 
 --- What the model is told of apps: `open` says it, as an app is there once it is opened.
 local APPS <const> = [==[
-An app is a program of yours with a window: Teal alone, the file apps/NAME.tl, which says what its window shows as data, with require("cosmic.ui"). It has all of cosmic: files, time, the network. Write it and open it in one snippet: nobody sees it before you open it, and what is wrong is in the problems that d.open gives, so mend it until there are none. It starts anew as its file changes and opens again with the desktop, and the person opens it by `open NAME` in a terminal. For example, a list that is kept in a file:
+An app is a program of yours with a window: Teal alone, the file apps/NAME.tl, which says what its window shows as data, with require("cosmic.ui"). It has all of cosmic: files, time, the network. Write it and open it in one snippet: nobody sees it before you open it, and what is wrong is in the problems that d.open gives, so mend it until there are none. d.open also gives ms, the time of its first view. It starts anew as its file changes and opens again with the desktop, and the person opens it by `open NAME` in a terminal. For example, a list that is kept in a file:
 Fs.mkdirs("apps")!
 Host.write("apps/books.tl", [=[
 local Fs = require("cosmic.fs")
@@ -411,7 +418,8 @@ Ui.run({
 })
 ]=])
 print(table.concat(d.open({ what = "books" }).problems, "\n"))
-draw gives the whole window, and is called at the start and after each thing that happened, a changed file too. The parts: Ui.text(text, tone?), tone "title" (large), "strong", "soft", "bad", "code" or "done"; Ui.button(label, press, {main?, off?}?); Ui.field(label, value, {hint?, long?, change?, enter?}), long for several lines; Ui.check(label, on, change); Ui.choice(label, options, value, change); Ui.slider(label, value, change), from 0 to 1; Ui.meter(label, part), a bar from 0 to 1; Ui.row(parts), Ui.column(parts), Ui.card(title, parts), Ui.table(heads, rows); Ui.picture(svg, about), a node of cosmic.svg; Ui.surface(about, height, draw, {moves?, pointer?}?), to draw on, as for a game; Ui.keyed(key, part) for the parts of a list that change. Ui.run also takes tick, called each `every` seconds, a whole number, and key, called with each key such as "ArrowLeft" that no field takes. Ui.open(what) and Ui.edit(path), at a press, open a window. Ui.desk("look", {}) makes any of these calls but ask, script and picture from the app, and gives its answer or nil and a failure; agent and tell need a press of the person's for each. Http.get(url, { timeout_ns = Clock.seconds(20) }) of cosmic.http reaches a site, for whose host the person is asked once. `cosmic docs cosmic.ui` has the rest.]==]
+draw gives the whole window, and is called at the start and after each thing that happened, a changed file too. The parts: Ui.text(text, tone?), tone "title" (large), "strong", "soft", "bad", "code" or "done"; Ui.button(label, press, {main?, off?}?); Ui.field(label, value, {hint?, long?, change?, enter?}), long for several lines; Ui.check(label, on, change); Ui.choice(label, options, value, change); Ui.slider(label, value, change), from 0 to 1; Ui.meter(label, part), a bar from 0 to 1; Ui.row(parts), Ui.column(parts), Ui.card(title, parts), Ui.table(heads, rows); Ui.picture(svg, about), a node of cosmic.svg; Ui.surface(about, height, draw, {moves?, pointer?}?), to draw on, as for a game; Ui.keyed(key, part) for the parts of a list that change. Ui.run also takes tick, called each `every` seconds, a whole number, and key, called with each key such as "ArrowLeft" that no field takes. Ui.open(what) and Ui.edit(path), at a press, open a window. Ui.desk("look", {}) makes any of these calls but ask, script and picture from the app, and gives its answer or nil and a failure; agent and tell need a press of the person's for each. Http.get(url, { timeout_ns = Clock.seconds(20) }) of cosmic.http reaches a site, for whose host the person is asked once. `cosmic docs cosmic.ui` has the rest.
+The desktop measures each app with no work of yours. Where one feels slow, look before and after you change it: d.measure({ sql = "SELECT kind, count(*) AS count, max(ms) AS most FROM event WHERE name = 'apps/books.tl' AND id >= (SELECT max(id) FROM event WHERE kind = 'app' AND name = 'apps/books.tl') GROUP BY kind" }) has what took over 50 ms since it last started: `view` is time in its draw and handlers, `draw` is too many parts.]==]
 
 --- What an agent may do at the desktop, each a question that `ask` takes to the page. A description is all that the model is
 --- told of a tool before it calls it: see [`DesktopServer.calls`].
@@ -479,6 +487,23 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
       "Runs a line in a terminal of yours that the person sees: `help` lists the commands, `cosmic help` those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
     asks(ask, "machines", nothing, Shape.record_of("Machines"),
       "The machines and sites of the person's tailnet, whether this tab is on one, and which of them carries every site, as the exit node."),
+    McpServer.tool(Shape.record_of("Query"), {
+      name = "measure",
+      call = function(args: Query, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+        local got, why = ask("measure", if args.sql ~= nil then { sql = args.sql } else {} end)
+        if got == nil then return nil, why end
+        return Mcp.structured(got)
+      end,
+      description = "Its `structured` is {rows, more}: each row by the names of its columns, without those that are NULL, and whether there are more. What the desktop measured of itself, in SQLite, to find what is slow or goes wrong. " ..
+        "summary(kind, name, count, failed, mean, half_under, most_under, most, total), in ms, where 95% took no longer than most_under. " ..
+        "event(id, start, at, kind, name, ms, more): what happened, with at in ms since 1970, start the id of the event `start` of that load of the page, and more a JSON " ..
+        "object, as more->>'status'. time(start, hour, kind, name, under, count, failed, total, most): the summary's counts, by hour and by powers of two of ms. What the person stopped has not failed. The kinds: " ..
+        "start (ms to the first prompt, none where the desktop's program ended before it; page, node, story, lingered and prompt say when each was there), program (its whole life, also where it waited for a person; started, first output, memory, status), request and connect, app (an app's first view), view (from what happened until its program answers with a view) and draw (what the page then takes to show it), which are events from 50 ms on, " ..
+        "page (framed: ms until its frame was there, while the page before it still stands), input (a key or press until it shows, where that took 16 ms or more), frame (a picture that took over 50 ms, by the script that held it), shift (what jumped, " ..
+        "share of the page), turn (an agent's), call (these calls), ask (what the page asked the desktop's program) and node (the same from inside, with what it waited for), holds (memory, stored) and error (by its place in the code). " ..
+        "An app is named by its file: name = 'apps/books.tl' finds its program, app, view and draw, and more->>'app' its requests. A program of the person's is named by its .tl file too. " ..
+        "There are no other names of files, none of hosts and nothing that was typed.",
+    }),
   }
 end
 

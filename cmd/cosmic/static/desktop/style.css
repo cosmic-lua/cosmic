@@ -129,6 +129,7 @@ iframe { grid-area: 1 / 1; width: 100%; height: 100%; border: 0; background: #ff
 
 .empty { max-width: 34em; margin: 0; padding: 20px 22px 4px; }
 .answers { display: flex; gap: 10px; margin: 18px 22px; }
+.window .words { flex: none; margin: 14px 22px 0; padding: 9px 12px; font: 15px/1.4 var(--sans); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; }
 
 .guide { padding: 6px 24px 26px; }
 /* The talk with the agent. */
