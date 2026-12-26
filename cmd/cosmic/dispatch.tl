@@ -632,8 +632,8 @@ function Dispatch.main(argv: {string}): integer
   -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
   -- The verb's own module of cmd.cosmic.cli alone: [`cmd.cosmic.cli`] loads every verb's.
-  local entry = require("cmd.cosmic.verb_list").verbs[verb]
-  local command = if chosen ~= nil and entry ~= nil then entry.command() else nil end
+  local load_command = require("cmd.cosmic.verb_help").commands[verb]
+  local command = if chosen ~= nil and load_command ~= nil then load_command() else nil end
   local options = if chosen ~= nil and command ~= nil then command.spec or {} else {} end -- checked: literal_needs_type
   -- A subcommand typed by no word (`fetch`'s `get`) runs for a line that names none, so its options are the verb's.
   local default_sub: string? = nil

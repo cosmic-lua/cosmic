@@ -188,8 +188,8 @@ local record Tried
 end
 
 local record Picture
-  --- the window of a drawing of yours
-  window: integer
+  --- the window, or none for the whole desktop
+  window?: integer
 end
 
 local record Place
@@ -350,9 +350,9 @@ local function said(kind: string, body: string): (string) | (nil, Failure)
   return HtmlMarkdown.write(tree)
 end
 
---- The picture of `window`, as the page draws it for `ask`: bytes that nothing here reads.
-local function pictured(ask: Ask, window: integer): (Mcp.ToolResult) | (nil, Failure)
-  local got, why = ask("picture", { window = window })
+--- The picture of `window`, or of the desktop, as the page draws it for `ask`: bytes that nothing here reads.
+local function pictured(ask: Ask, window?: integer): (Mcp.ToolResult) | (nil, Failure)
+  local got, why = ask("picture", if window ~= nil then { window = window } else {} end)
   if got == nil then return nil, why end
   local kind, data = got["type"], got["body"]
   if not (kind is string) or not (data is string) then
@@ -481,8 +481,9 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "press(\"ArrowRight\") in it presses a key. After you tried a game, draw it anew, so that the person finds it at its start."),
     McpServer.tool(Shape.record_of("Picture"), {
       name = "picture",
-      description = "Host.show(d.picture({window})) shows you a drawing of yours as the person sees it now: look at one where the layout matters, and mend what is cut " ..
-        "off, crowded or hard to read.",
+      description = "Host.show(d.picture({window})) shows you a window as the person sees it now, with what they drew over it, and Host.show(d.picture()) the whole desktop: " ..
+        "look at a drawing of yours where the layout matters, and mend what is cut off, crowded or hard to read, or at a mark of the person's that its words leave open, such as " ..
+        "writing by hand. For what a window says, read() costs less.",
       call = function(args: Picture, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
         return pictured(ask, args.window)
       end,
