@@ -1,3 +1,4 @@
+// run.mjs: by hand
 // The desktop's agent with a real model of Claude, by the Claude Code that is signed in on this computer, and no key:
 //
 //   MODEL=sonnet CLAUDE=/path/to/claude OUT=/tmp/claude-desktop node desktop/tests/claude.cjs [TASK…]

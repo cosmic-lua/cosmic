@@ -1,3 +1,4 @@
+// run.mjs: with WRANGLER
 // `cosmic store` between two browsers with one passkey, by way of the store itself (desktop/store), which runs in Cloudflare's own runtime on
 // this machine: WRANGLER names that program.
 const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=require('assert'),{spawn}=require('child_process'),{createHash}=require('crypto');const PORT=8789,AT=`http://localhost:${PORT}`,INVITE='an invite of the test';
