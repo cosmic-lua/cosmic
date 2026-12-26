@@ -1,5 +1,5 @@
 // What `cosmic lsp` knows of the names in an editor: those that fit where the person types, and the help of the one under the pointer.
-import {el} from './highlight.js';
+import {classed as el} from './dom.js';
 const REST_MS = 400, SHOWN_MOST = 200, MOST_PX = 280, WORD = /[A-Za-z_]\w*/g;
 
 /** Where the character `character` of `line`, a line of the colors, is. */
