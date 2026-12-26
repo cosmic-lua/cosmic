@@ -4,8 +4,9 @@
   name: "js",
 
   # The library as JavaScript modules (js/README.md). A pull request that changes how they are made has them made, and held to what
-  # Node says. Once a day, and by hand, the same is done for the newest release, and they go to run.cosmic.as/VERSION/, with the name that a pin
-  # of that release has, to stay there as they are.
+  # Node says, and a train boards none whose newest check here did not pass. What else changes the library is held by the types alone (js/js_tool_test.tl),
+  # and by the day's run. That one, or one by hand, does the same for the newest release, with the js/ of that release, and puts them at
+  # run.cosmic.as/VERSION/, with the name that a pin of the release has, to stay there as they are.
   "on": {
     pull_request: {
       types: ["opened", "synchronize", "reopened"],
@@ -39,12 +40,13 @@
           name: "find the newest release",
           id: "newest",
           env: {GH_TOKEN: "${{ github.token }}"},
-          run: "tag=$(gh api \"repos/$GITHUB_REPOSITORY/releases?per_page=50\" --jq '[.[] | select(.draft | not) | select(.tag_name | test(\"^[0-9]{8}-[0-9a-f]{40}$\"))] | max_by(.published_at).tag_name'); sha=${tag#*-}; version=$(printf %.18s \"$tag\"); how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$sha...main\" --jq .status); echo \"$tag; main is $how\"; [ \"$how\" = ahead ] || [ \"$how\" = identical ]; code=$(curl -sS --retry 5 -o up -w '%{http_code}' https://run.cosmic.as/latest); [ \"$code\" = 200 ] || [ \"$code\" = 404 ]; if [ \"$code\" = 200 ] && [ \"$(cat up)\" = \"$version\" ]; then echo \"$version is up\"; else printf '%s\\n' \"sha=$sha\" \"version=$version\" >> \"$GITHUB_OUTPUT\"; fi",
+          run: "tag=$(gh api \"repos/$GITHUB_REPOSITORY/releases?per_page=50\" --jq '[.[] | select(.draft | not) | select(.tag_name | test(\"^[0-9]{8}-[0-9a-f]{40}$\"))] | max_by(.published_at).tag_name'); sha=${tag#*-}; version=$(printf %.18s \"$tag\"); how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$sha...heads/main\" --jq .status); echo \"$tag; main is $how\"; [ \"$how\" = ahead ] || [ \"$how\" = identical ]; code=$(curl -sS --retry 5 -o up -w '%{http_code}' https://run.cosmic.as/latest); [ \"$code\" = 200 ] || [ \"$code\" = 404 ]; if [ \"$code\" = 200 ] && [ \"$(cat up)\" = \"$version\" ]; then echo \"$version is up\"; else printf '%s\\n' \"sha=$sha\" \"version=$version\" >> \"$GITHUB_OUTPUT\"; fi",
         },
       ],
     },
     # It holds no secret.
-    make: {
+    js: {
+      name: "js",
       needs: "release",
       if: "!cancelled() && (github.event_name == 'pull_request' || needs.release.outputs.sha != '')",
       "runs-on": "ubuntu-24.04",
@@ -100,7 +102,7 @@
       ],
     },
     publish: {
-      needs: ["release", "make"],
+      needs: ["release", "js"],
       # Main's copy alone gets the token, which the environment gives to no
       # other branch either.
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
@@ -127,6 +129,12 @@
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {name: "js", path: "${{ runner.temp }}/js"},
         },
+        # This job alone may be started once more, when a newer version is up. What no longer is in main's history holds nothing back.
+        {
+          name: "name no older version as the latest",
+          env: {GH_TOKEN: "${{ github.token }}", VERSION: "${{ needs.release.outputs.version }}"},
+          run: "cd \"$RUNNER_TEMP\"; code=$(curl -sS --retry 5 -o up -w '%{http_code}' \"https://run.cosmic.as/latest?$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\"); [ \"$code\" != 404 ] || exit 0; [ \"$code\" = 200 ]; up=$(tr -cd 0-9a-f- < up | cut -c1-18); how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/${up#*-}...${VERSION#*-}\" --jq .status 2> why) || { cat why; grep -q 'HTTP 404' why; how=unknown; }; echo \"$VERSION is $how of $up\"; [ \"$how\" != behind ]",
+        },
         {
           name: "put them at Cloudflare",
           env: {
@@ -135,11 +143,6 @@
             VERSION: "${{ needs.release.outputs.version }}",
           },
           run: "cd \"$RUNNER_TEMP/js\" && chmod +x cosmic && ./cosmic publish.tl \"$VERSION\" modules",
-        },
-        {
-          name: "see them at their address",
-          env: {VERSION: "${{ needs.release.outputs.version }}"},
-          run: "cd \"$RUNNER_TEMP/js/modules\"; for name in cosmic.wasm core.js key.js; do curl -fsS --compressed --retry 5 --retry-all-errors -H 'Origin: https://example.com' -D head -o up -w \"$name: %{size_download} bytes, %{time_total} s\\n\" \"https://run.cosmic.as/$VERSION/$name\"; cmp up \"$name\"; grep -i '^access-control-allow-origin: \\*' head; grep -i '^cache-control: .*immutable' head; grep -iE '^(content-encoding|content-type|cf-cache-status):' head; done",
         },
       ],
     },

@@ -1,5 +1,5 @@
 // Holds the modules that `bin/cosmic js/generate.tl` made to what Node says: `node js/check.mjs [DIR]`.
-import assert from 'node:assert/strict'; import crypto from 'node:crypto'; import {readdirSync} from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict'; import crypto from 'node:crypto'; import {readdirSync, readFileSync} from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url';
 
 const dir = path.resolve(process.argv[2] ?? import.meta.dirname + '/out'), load = file => import(pathToFileURL(`${dir}/${file}.js`));
 const all = Object.assign({}, ...await Promise.all(readdirSync(dir).filter(file => file.endsWith('.js')).map(file => load(file.slice(0, -3)))));
@@ -8,6 +8,9 @@ const bytes = text => new TextEncoder().encode(text), text = data => new TextDec
 const fails = (work, kind, words) => assert.throws(work, error => error instanceof CosmicError && error.kind === kind && words.test(error.message) || assert.fail(`${error?.name} ${error?.kind}: ${error?.message}`));
 
 const tests = {
+  'the program is the one that a browser is to hold it to'() {
+    const hash = crypto.createHash('sha256').update(readFileSync(`${dir}/cosmic.wasm`)).digest('base64'); assert(readFileSync(`${dir}/core.js`, 'utf8').includes(`'sha256-${hash}'`));
+  },
   'digests and codes are those of Node'() {
     const data = crypto.randomBytes(100_000);
     for (const name of ['sha256', 'sha384', 'sha512', 'sha3-256']) same(Hash.digest(name, data), crypto.createHash(name).update(data).digest());

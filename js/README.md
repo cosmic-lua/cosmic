@@ -10,7 +10,8 @@ const signature = key.sign('message');
 ```
 
 - the address names the version: the day and commit of a release, as a pin of cosmic
-  does. `https://run.cosmic.as/latest` names the newest. what is at a version never
+  does. `https://run.cosmic.as/latest` names the newest one there. a release that was not
+  the newest when the day's run came has none. what is at a version never
   changes, so a browser keeps it for a year and does not ask again.
 - a call answers at once, with no promise. the first import starts cosmic, which
   all modules of one version share.

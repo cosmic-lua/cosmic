@@ -2205,6 +2205,21 @@ local function test_the_desktops_check_holds_trains_and_the_deploy()
     "the desktop goes up with no wait for its tests")
 end
 
+--- The check of js.yml is one that a train asks for, and nothing goes up but after it.
+local function test_the_check_of_the_javascript_modules_holds_trains_and_the_publish()
+  assert(job_of(assert(decoded_workflows()[DIR .. "/js.yml"]).jobs, "js").name == "js" and
+      assert(Fs.read("ci/train.tl")):find('pull.head.sha, "js", true)', 1, true) ~= nil, "a train asks for another check than js.yml's")
+  for path, other in pairs(decoded_workflows()) do
+    for id, each in pairs(other.jobs) do
+      assert(path == DIR .. "/js.yml" or (id ~= "js" and each.name ~= "js"), path .. " has a job named js")
+    end
+  end
+  assert(assert(Fs.read(DIR .. "/train.yml")):find('"js"', 1, true) ~= nil, "js.yml's end starts no train")
+  local text = assert(Fs.read(DIR .. "/js.yml"))
+  local checked, laid = text:find("node js/check.mjs", 1, true), text:find("bin/cosmic pack", 1, true)
+  assert(text:find('needs: ["release", "js"]', 1, true) ~= nil and checked ~= nil and laid ~= nil and checked < laid, "the modules go up with no wait for their check")
+end
+
 local DOWNLOAD <const> = "actions/download-artifact@"
 local RETRY_IF <const> = "^steps%.([%w_-]+)%.outcome == 'failure'$"
 
