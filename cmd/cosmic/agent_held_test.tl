@@ -790,9 +790,11 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
   -- One to be written is the person's to open, whatever the judge would say, one that is open to read too.
   for _, dir in ipairs({ "other", "data" }) do
-    assert(seen[5]!:find("--grant " .. base .. "/home/" .. dir .. ":", 1, true) ~= nil, seen[5])
+    assert(seen[5]!:find("--grant " .. base .. "/home/" .. dir .. ":rwc", 1, true) ~= nil, seen[5])
   end
-  assert(seen[5]!:find("Auto mode opens a path with", 1, true) ~= nil, seen[5])
+  -- That reading would do is said only where the judge may open it, and it is closed.
+  assert(second:find("Auto mode may open", 1, true) == nil, second)
+  assert(select(2, seen[5]!:gsub("Auto mode may open", "")) == 1, seen[5])
   assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
 end
 

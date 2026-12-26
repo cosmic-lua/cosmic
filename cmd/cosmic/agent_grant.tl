@@ -26,7 +26,11 @@ local record AgentGrant
     --- Why the judge may not say yes, so that the person is asked; nil where it may.
     left?: string
   end
+  --- Why the judge may not open a path that it may open to read.
+  WRITTEN: string
 end
+
+AgentGrant.WRITTEN = "it would be written"
 
 --- What each letter lets the tools do.
 local WORDS <const>: {{string}} = { { "r", "read" }, { "w", "write" }, { "x", "run programs of" }, { "c", "create and remove files in" } }
@@ -43,7 +47,7 @@ local function left_of(path: string, letters: string, home?: string): string?
   if under:find("/.", 1, true) ~= nil then return "it is hidden" end
   -- macOS keeps in ~/Library what other systems keep in hidden directories.
   if (under .. "/"):find("^/*Library/") ~= nil then return "it is in ~/Library" end
-  if letters:find("[wc]") ~= nil then return "it would be written" end
+  if letters:find("[wc]") ~= nil then return AgentGrant.WRITTEN end
   return nil
 end
 

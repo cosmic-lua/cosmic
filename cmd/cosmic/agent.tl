@@ -2297,7 +2297,7 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   local function person(left?: string): string?, boolean
     if asker == nil then
       return no("nobody is there to ask: tell the user, who can start the session with --grant " .. grant .. "." ..
-          (if judged ~= nil and wanted.letters:find("[wc]") ~= nil then ' Auto mode opens a path with "r" alone.' else "" end))
+          (if judged ~= nil and left == AgentGrant.WRITTEN then ' Auto mode may open it to read ("r"), not to write.' else "" end))
     end
     local said = asker:once("the agent wants to " .. wanted.does,
       "Open it until this chat ends? What the agent left running then ends.", left)
