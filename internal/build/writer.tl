@@ -462,13 +462,15 @@ local carry_uses <const>: {string} = {
   "DELETE FROM out.uses WHERE from_module NOT IN " .. reused_modules,
 }
 
---- The modules and the declarations whose docs may not be the base's, in `temp.docs_moved`: those that do not stand.
+--- The modules and the declarations whose docs may not be the base's, in `temp.docs_moved`: those that do not stand. No
+--- table of the base but `docs` says which file a declaration was.
 local make_docs_moved <const>: {string} = {
   "DROP TABLE IF EXISTS temp.docs_moved",
   "CREATE TEMP TABLE docs_moved (path TEXT PRIMARY KEY) WITHOUT ROWID",
   "INSERT INTO temp.docs_moved (path) SELECT path FROM plan WHERE path NOT IN " .. reused_modules ..
     " UNION SELECT i.path FROM inputs i LEFT JOIN deflated d ON d.source_hash = i.source_hash AND d.core = " .. deflating_core ..
-    " LEFT JOIN prev.decls r ON r.path = i.path WHERE " .. AnalysisSchema.declaration("i.kind") .. " AND r.source IS NOT d.data",
+    " LEFT JOIN prev.decls r ON r.path = i.path WHERE " .. AnalysisSchema.declaration("i.kind") .. " AND (r.source IS NOT d.data OR " ..
+    "EXISTS (SELECT 1 FROM prev.docs b WHERE b.module = i.path AND b.file <> i.file))",
 }
 
 --- The docs of `temp.docs_moved` as this write would insert them, each with its place among its module's, and as the
