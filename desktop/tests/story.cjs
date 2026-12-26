@@ -18,7 +18,7 @@ await text.fill(was.replace('dodgerblue','orange'));await run();await t.p.waitFo
 await said('cosmic lost.tl','One word in it is wrong');await said('cosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv','It has no name');
 assert(/degrees\s+11\.9\s+-49\.5\s+sql: 1 row/.test(await t.text()),'what is printed keeps its order');
 // The caret waits where the name goes, and what is saved leads on.
-await t.type('edit stars.csv');const table=t.p.locator('.editor textarea').nth(1);await table.waitFor();await t.p.waitForFunction(()=>document.activeElement===document.querySelectorAll('textarea')[1]);
+await t.type('edit stars.csv');const table=t.p.locator('.editor textarea').nth(1);await table.waitFor();await t.p.waitForFunction(()=>document.activeElement===document.querySelectorAll('.editor textarea')[1]);
 await t.p.keyboard.type('Ada');assert(/\nAda,,11.90/.test(await table.inputValue()));await t.p.keyboard.press('Control+s');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('It has a name now'));
 // The windows go, the star comes near and to the middle, and they come back, all before the words.
 await t.type('cosmic sky.tl');await t.p.waitForSelector('.gazing');await t.p.waitForTimeout(3300);
