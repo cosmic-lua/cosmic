@@ -100,4 +100,3 @@ local function test_what_is_no_request_is_refused()
   assert(LocalApi.answer("hello\r\n\r\n", NODE, ""):find("^HTTP/1.1 400 ") ~= nil)
   assert(LocalApi.answer("GET /", NODE, ""):find("^HTTP/1.1 400 ") ~= nil)
 end
-
