@@ -419,6 +419,12 @@ local function test_a_project_is_held_to_the_error_slot_rules()
     Pipeline.over({ { "m.tl", breach } }, { ["m.tl"] = "module" }, project))
   assert(made == nil and why:find("M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
   assert(why:find("marker", 1, true) == nil, tostring(why))
+  -- a name nothing uses leaves every type known, so the breach is told beside it
+  local both = breach:gsub("s: string%)", "s: string, spare: integer)")
+  local _, both_why = Pipeline.generate(module_of("m", "m.tl", "module", both, {}),
+    Pipeline.over({ { "m.tl", both } }, { ["m.tl"] = "module" }, project))
+  assert(both_why:find("(unused_argument)", 1, true) ~= nil and
+      both_why:find("M.of: an exported function answers one result", 1, true) ~= nil, both_why)
   -- the same function returning a value or a reason is held
   local fine = table.concat({
     "local record M",

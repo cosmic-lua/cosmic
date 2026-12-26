@@ -9,7 +9,7 @@
 local Pipeline = require("internal.build.pipeline")
 
 local record SnippetFixture
-  --- Whether `text`, a module of its own, passes the checker with no warning: true and "", or false and the lines that
+  --- Whether `text`, a module of its own, passes the checker: true and "", or false and the lines that
   --- refuse it.
   compiles: function(text: string): boolean, string
 

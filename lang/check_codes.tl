@@ -265,6 +265,9 @@ local record Codes
   --- from there.
   catalog: {Row}
 
+  --- The codes whose errors leave every type of the module known: of a name that nothing uses, and of the spelling of a call.
+  spelling: {Code}
+
   --- The row of `code`.
   row: function(code: Code): Row?
 end
@@ -860,6 +863,8 @@ for i, r in ipairs(Codes.catalog) do
   codes[i] = r.code
 end
 Codes.codes = codes
+
+Codes.spelling = { "method_dot", "unused_variable", "unused_argument", "unused_function", "unused_type", "unread" }
 
 function Codes.row(code: Codes.Code): Codes.Row?
   for _, r in ipairs(Codes.catalog) do

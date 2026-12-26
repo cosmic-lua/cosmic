@@ -790,8 +790,8 @@ local function test_a_syntax_error_links_the_opener_it_names()
 end
 
 --- A diagnostic of the checker spans the place it names, not one word from its column; a finding about two places links the
---- second; a warning is published as one, though a build refuses it too.
-local function test_a_checker_diagnostic_carries_its_span_its_other_place_and_its_kind()
+--- second; an unused name is an error like another.
+local function test_a_checker_diagnostic_carries_its_span_and_its_other_place()
   local root = project()
   local text = 'local n: integer = "abc"\nlocal unused = 1\nprint(n)\n' ..
     "local function g(): integer return 1 end\nlocal function g(): integer return 2 end\nprint(g())\n"

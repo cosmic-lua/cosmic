@@ -259,8 +259,9 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
       check_count = check_count + 1
     end
   end
-  -- The type report is as true as the check: a module with an error, even one a marker holds, takes the syntax alone.
-  if #result.errors == 0 and next(checked.types) ~= nil then
+  -- The type report is as true as the check: a module with an error that leaves a type in doubt, even one a marker holds,
+  -- takes the syntax alone.
+  if #Driver.doubtful(result.errors) == 0 and next(checked.types) ~= nil then
     inputs.truthy = Truthy.typed(checked.types)
   end
   -- A method call of a record's function is the call of it on the record's table.

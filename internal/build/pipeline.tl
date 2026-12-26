@@ -22,6 +22,7 @@
 --- checked against is in that identity too, by the runtime basis.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ceilings = require("internal.build.ceilings")
+local Codes = require("lang.check_codes")
 local Computes = require("internal.build.computes")
 local ComputesList = require("internal.build.computes_list")
 local Markers = require("internal.build.markers")
@@ -632,7 +633,8 @@ local function interface_stands(result: Driver.Outcome, unheld: Driver.Unheld): 
   if not declarations_stand(result, unheld) then
     return false
   end
-  if #unheld.bodies == 0 then
+  local bodies = Driver.doubtful(unheld.bodies)
+  if #bodies == 0 then
     return true
   end
   local tokens = result.chunk.tokens
@@ -642,7 +644,7 @@ local function interface_stands(result: Driver.Outcome, unheld: Driver.Unheld): 
       local base = Node.base(n)
       local start = Lexer.offset(tokens, base.first)
       local finish = Lexer.offset(tokens, base.last) + #Lexer.text(tokens, base.last)
-      for _, e in ipairs(unheld.bodies) do
+      for _, e in ipairs(bodies) do
         local at = e.tree_offset or e.offset
         if at >= start and at < finish then
           doubted = true
@@ -696,7 +698,7 @@ local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Dri
   if subject == nil then
     return {}
   end
-  return filed(m.file, result, SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), result.errors,
+  return filed(m.file, result, SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), Driver.doubtful(result.errors),
     SyntaxContracts.is_private(built.index, m.file)).problems)
 end
 
@@ -1261,7 +1263,8 @@ local function breaches_alone(build: Driver.Build, result: Driver.Outcome, file:
   local subject = Report.of(build.program, result)
   if subject == nil or not SyntaxContracts.applies(file) then return {} end
   -- As in a run of the tree, a type error leaves which exemptions the module needs unknown.
-  local read = SyntaxContracts.check(subject, nil, nil, if #result.errors > 0 then result.errors else nil end)
+  local doubtful = Driver.doubtful(result.errors)
+  local read = SyntaxContracts.check(subject, nil, nil, if #doubtful > 0 then doubtful else nil end)
   local told: mut {Driver.Told} = {}
   for _, line in ipairs(read.unplaced) do
     told[#told + 1] = { text = line, file = file }
@@ -1286,12 +1289,13 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   local allowed: mut {string} = if declared_return == true then {}
     elseif options.throwaway == true then { "export_not_declared", "and_ternary", "mixed_operators" }
     else { "export_not_declared" } end
+  -- What a check of its own tree tells of a module the text reached, and the text is no worse for.
   local near_allowed: mut {string} = { "export_not_declared" }
-  -- Lax, an unused name is let pass; an unread value, the sign of a wrong name, is still told.
-  if options.lax == true then
-    for _, code in ipairs({ "unused_variable", "unused_argument", "unused_function", "unused_type" }) do
-      allowed[#allowed + 1] = code
-      near_allowed[#near_allowed + 1] = code
+  for _, code in ipairs(Codes.spelling) do
+    near_allowed[#near_allowed + 1] = tostring(code)
+    -- Lax, an unused name is let pass; an unread value, the sign of a wrong name, is still told.
+    if options.lax == true and tostring(code):find("^unused_") ~= nil then
+      allowed[#allowed + 1] = tostring(code)
     end
   end
   if options.goes_on == true then allowed[#allowed + 1] = "unread" end

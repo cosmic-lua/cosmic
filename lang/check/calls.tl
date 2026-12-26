@@ -2559,7 +2559,7 @@ function Calls.weak_mode(args: {Ast.Exp}): string?
   return nil
 end
 
---- The hint for `r.m(r, ...)`, a call of a method with `.` and its receiver as the first argument. `callee` is the type of the
+--- The refusal of `r.m(r, ...)`, a call of a method with `.` and its receiver as the first argument. `callee` is the type of the
 --- function: a method is a function whose first parameter is the declaration of the object it is read from, and the call
 --- passes a value of that declaration first.
 --- Whether `e` is a name, or a chain of fields of a name: a place that reads the same each time, with no call, method call or

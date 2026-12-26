@@ -32,6 +32,7 @@ local TestNames = require("internal.build.test_names")
 local Ceilings = require("internal.build.ceilings")
 local Check = require("lang.check")
 local Clock = require("cosmic.clock")
+local Codes = require("lang.check_codes")
 local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
 local Markers = require("internal.build.markers")
@@ -287,6 +288,9 @@ local record Driver
   --- project's, which no marker holds) every error. `text` is the module's own text where the result's is its stub, which
   --- keeps the lines and leaves the markers out.
   unheld: function(result: Outcome, markers: boolean, text?: string): Unheld
+
+  --- Those of `problems` that may leave a type of the module unknown: all but the ones of [`Codes.spelling`].
+  doubtful: function(problems: {Problem}): {Problem}
 
   --- The words of each of `told`.
   texts: function(told: {Told}): {string}
@@ -1543,6 +1547,19 @@ function Driver.texts(told: {Driver.Told}): {string}
   local out: mut {string} = {}
   for _, line in ipairs(told) do
     out[#out + 1] = line.text
+  end
+  return out
+end
+
+local SPELLING: mut {string: boolean} = {}
+for _, code in ipairs(Codes.spelling) do
+  SPELLING[tostring(code)] = true
+end
+
+function Driver.doubtful(problems: {Driver.Problem}): {Driver.Problem}
+  local out: mut {Driver.Problem} = {}
+  for _, p in ipairs(problems) do
+    if SPELLING[p.code] ~= true then out[#out + 1] = p end
   end
   return out
 end

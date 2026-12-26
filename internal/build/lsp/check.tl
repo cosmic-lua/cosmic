@@ -2,8 +2,7 @@
 --- the module it is, in memory, as the editor holds it, and what it then
 --- publishes.
 ---
---- What it publishes: the checker's syntax and type errors and its
---- warnings, which a build refuses as it refuses errors, each worded as a
+--- What it publishes: the checker's syntax and type errors, each worded as a
 --- build words it ([`internal.build.error_render`]), and what else a build refuses of a
 --- module: a `global`, a test that returns a value, an example that
 --- returns none, a [`Test.policy`] outside a test, a `require` that

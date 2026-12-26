@@ -70,7 +70,7 @@ local record SourceParse
   --- An error of a module.
   record Problem
     --- The stage that found an error: `syntax`, `scoped`, `declared` or `checked`; `build` for a refusal of
-    --- the build's own ([`internal.build.build_codes`]); `warning` for a warning.
+    --- the build's own ([`internal.build.build_codes`]).
     stage: string
     code: string
     msg: string
