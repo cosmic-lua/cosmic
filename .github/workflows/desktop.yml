@@ -88,7 +88,7 @@
         },
         {
           name: "run the browser tests",
-          run: "node desktop/tests/run.mjs",
+          run: "sh desktop/tests/race.sh",
         },
         {
           name: "draw the previews of the addresses",
