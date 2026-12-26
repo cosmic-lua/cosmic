@@ -33,6 +33,12 @@ What it does see: when a box is asked for and from where, its kind and invite, t
 Anyone can use up the requests that the free plan has for a day, 100,000 for the account: the store then answers no one until midnight UTC.
 The desktop goes on without it.
 
+The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass ([`ci/cloudflare.tl`]). A change of `migrations` in
+[`wrangler.json`] is made by hand, `wrangler deploy` at the commit that has it, as soon as that is on main: until then Cloudflare refuses the store there, and the page waits with it. Then
+start the workflow once more.
+
     node desktop/store/test.mjs WRANGLER      # in Cloudflare's own runtime on this machine; WRANGLER is that program
 
+[`ci/cloudflare.tl`]: ../../ci/cloudflare.tl
 [`server.js`]: server.js
+[`wrangler.json`]: wrangler.json

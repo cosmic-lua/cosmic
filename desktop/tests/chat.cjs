@@ -19,7 +19,7 @@ const D='local d = require("mcp.desktop")\n';
   ok('one line for what ran, which opens',(await all('.did summary')).at(-1)==='Ran a program'&&/print\("x"\)/.test(await p.evaluate(()=>[...document.querySelectorAll('.did')].at(-1).textContent)),await talk());
   play.reply='See `clock.html`, [out](https://example.com/x) and <b onclick=x>no</b>';
   await say('draw','local w = d.draw({title="Clock", html="<h1 id=a>12:00</h1>"})\nprint(w.file, w.window)');await rest();
-  ok('a drawing is a file',/^clock\.html\s+\d/.test(last()),last());
+  ok('a drawing is a file',/^clock\.html\s+[a-z]\w{3}/.test(last()),last());
   ok('no question for a drawing',!await t.ask());
   ok('it does not cover the talk',await p.evaluate(()=>{const [a,b]=['.talk','.window iframe'].map(x=>document.querySelector(x).closest('.window').getBoundingClientRect());return b.right<=a.left||b.left>=a.right;}));
   ok('the window is named',(await all('.links button')).join()==='Clock'&&(await all('.did summary')).at(-1)==='Drew “Clock”',await talk());
@@ -71,7 +71,7 @@ const D='local d = require("mcp.desktop")\n';
   await p.click('#ask .yes');await rest();ok('yes',/^true/.test(last()),last());
   ok('the question is gone from the talk',!await p.locator('.talk #ask').count());
   const id=await p.evaluate(()=>[...document.querySelectorAll('.window')].length);
-  await say('machines, while the chat is moved',`local id = 0
+  await say('machines, while the chat is moved',`local id = ""
 for _, w in ipairs(d.look().windows) do if w.here then id = w.window end end
 d.arrange({windows={{window=id, x=0, y=0, width=280, height=160, front=true}}})
 print(pcall(d.open, {what="http://three/"}))`);q=await asked();
@@ -105,7 +105,8 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   await p.evaluate(()=>tab.kernel.write('clock.html',new TextEncoder().encode('<h1>mine</h1>')));await p.waitForTimeout(300);
   await say('redraw','for _, w in ipairs(d.look().windows) do if w.kind == "drawing" then print(d.draw({window=w.window, title="Clock", html="<h1>new</h1>"}).file) end end');await p.click('#ask .yes',{timeout:8000}).catch(()=>{});await rest();
   ok('a drawing keeps the file that I changed',/^clock\.html/.test(last())&&await p.evaluate(async()=>(await tab.kernel.home()).find(([n])=>n==='.old/clock.html')?.[1].text())==='<h1>mine</h1>',last());
-  await t.type('cosmic agent chat --continue');await p.waitForTimeout(1500);
+  // The sessions of a window are in its folder, where a program in a terminal can go on with them.
+  await t.type(`XDG_DATA_HOME=~/.local/share/windows/${await p.evaluate(()=>tab.desk.windows().find(w=>w.chat&&!w.terminal).id)} cosmic agent chat --continue`);await p.waitForTimeout(1500);
   await say('meanwhile');ok('waits for the terminal that has the talk',/goes on in a terminal/.test(await talk())&&!await busy(),await talk());
   await t.type('from the terminal');await p.waitForTimeout(2500);await t.type('/exit');await t.idle();await p.waitForTimeout(1500);
   ok('shows what was said there',(await all('.mine')).at(-1)==='from the terminal',await talk());
@@ -116,21 +117,34 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   await p.waitForTimeout(3000);await p.reload();await p.waitForSelector('.say textarea',{timeout:30000});await say('early');await p.waitForTimeout(300);await rest();
   ok('early words stand once, at the end',(await all('.mine')).length===many+1&&(await all('.mine')).at(-1)==='early',[many,await all('.mine')]);
   await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await p.waitForTimeout(300);const model=said.length;
-  await say('lost','print("lost")');await p.click('.window .fresh');await p.waitForTimeout(3000);
-  ok('New drops what was to start',!(await all('.mine')).length&&said.length===model&&!await busy(),[said.length-model,await talk()]);snippets.length=0;
-  await p.click('.window .fresh');await p.waitForTimeout(500);ok('New begins another',!(await all('.mine')).length&&/Say what you want/.test(await talk()),await talk());
+  await say('lost','print("lost")');await p.locator('.window:has(.talk) .close').click();await p.waitForTimeout(3000);
+  ok('a close drops what was to start',!await p.locator('.talk').count()&&said.length===model,said.length-model);snippets.length=0;
+  const line=async words=>{const was=(await t.text()).length;await t.type(words);await t.idle();return (await t.text()).slice(was);};
+  // The chat comes back as the window that it was, by its id or its name, and New is another window.
+  const chats=()=>p.evaluate(()=>tab.desk.windows().filter(w=>w.chat&&!w.terminal).map(w=>w.id));const old=await p.evaluate(()=>[...tab.desk.closed.values()].at(-1));
+  ok('the closed one is kept',old?.kind==='chat'&&/"open":false/.test(await line(`cat /dev/windows/${old.id}/ctl`))&&/from the terminal/.test(await line(`grep terminal /dev/windows/${old.id}/body`)),old);
+  await t.type('open '+old.id);await p.waitForSelector('.talk .mine',{timeout:20000});await p.waitForTimeout(800);
+  ok('and opens again with its talk',(await chats()).join()===old.id&&(await all('.mine')).includes('early')&&!await p.evaluate(()=>tab.desk.closed.size),[await chats(),await all('.mine')]);
+  await p.click('.window .fresh');await p.waitForTimeout(1200);const two=await chats();
+  ok('New is another window',two.length===2&&two.includes(old.id),two);
+  await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).shut(),old.id);await p.waitForTimeout(500);ok('which begins anew',!(await all('.mine')).length&&/Say what you want/.test(await talk()),await talk());
   await say('fresh','print("f")');await rest();ok('which answers',(await all('.mine')).join()==='fresh',await talk());
+  // Removed, neither the window nor its session is there.
+  const files=()=>p.evaluate(async id=>(await tab.cosmic('files')).files.map(one=>one.path).filter(path=>path.includes(id)),old.id);
+  const before=await files();await t.type(`rm -r /dev/windows/${old.id}`);await p.waitForTimeout(1500);await t.idle();const now=await files();
+  ok('rm -r removes it with its session',before.some(path=>/sessions\.db$/.test(path))&&!now.length&&!(await line('ls /dev/windows')).includes(old.id),[before,now]);
+  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));
   await p.setViewportSize({width:390,height:780});await p.waitForTimeout(400);
   await say('phone','print(pcall(d.open, {what="http://four/"}))');q=await asked();ok('a phone: a question is a message',q.within,q);
   await p.screenshot({path:require('./lib.cjs').dir+'/phone-chat.png'});await p.click('#ask .yes');await rest();
   // No key; then one, and a first message, twice by a finger that shakes; and one more in the same session.
   await p.setViewportSize({width:1360,height:860});await t.type('cosmic key openrouter --clear');await p.waitForTimeout(800);await t.idle();
-  await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await p.click('.window .fresh');await p.waitForTimeout(600);
+  await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await p.click('.window .fresh');await p.waitForTimeout(600);await p.evaluate(()=>tab.desk.windows().filter(w=>w.chat&&!w.terminal).slice(1).forEach(w=>w.shut()));await p.waitForTimeout(400);
   ok('asks for a key',/Sign in with OpenRouter/.test(await talk()),await talk());
   const colors=await p.locator('.talk .links .main').evaluate(node=>{const {color,backgroundColor}=getComputedStyle(node);return [color,backgroundColor];});
   ok('its words are dark on blue',colors.join()==='rgb(10, 10, 10),rgb(0, 159, 255)',colors);
   await t.type('cosmic key openrouter');await p.waitForTimeout(300);await t.type('sk-or-v1-0123456789abcdef');await p.waitForTimeout(600);await t.idle();
-  play.wait=700;snippets.push('print("1")');await p.fill('.say textarea','with a key');await p.locator('.say .main').dblclick();await p.waitForTimeout(500);await say('steered');await rest();play.wait=0;
+  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));play.wait=700;snippets.push('print("1")');await p.fill('.say textarea','with a key');await p.locator('.say .main').dblclick();await p.waitForTimeout(500);await say('steered');await rest();play.wait=0;
   const agents=()=>p.evaluate(()=>[...tab.kernel.live].filter(x=>x.agent&&!x.inside).length);
   ok('a first message goes once, to one agent',(await all('.mine')).join()==='with a key,steered'&&await agents()===1&&!await busy()&&!await p.locator('.unsaid').count(),[await agents(),await talk()]);
   await p.locator('.window:has(.talk) .close').click();await p.waitForTimeout(300);ok('closed, no agent stays',await agents()===0,await agents());
