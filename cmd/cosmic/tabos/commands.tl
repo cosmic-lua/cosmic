@@ -1,5 +1,5 @@
 --- The commands of the tab's terminal that are the tab's own work: `cosmic tailscale`, `cosmic key`, `cosmic status` and `cosmic update`. It reads their
---- words and says theirs. What only the page can do, a passkey and a join, it asks of the page.
+--- words and says theirs. What only the page can do, a passkey and a join, it has the page do ([`cmd.cosmic.tabos.talk`]).
 
 local Carry = require("cmd.cosmic.tabos.carry")
 local Clock = require("cosmic.clock")
@@ -7,6 +7,7 @@ local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
+local type Talk = require("cmd.cosmic.tabos.talk")
 local Ways = require("cmd.cosmic.tabos.ways")
 local type HttpClient = require("cosmic.http")
 
@@ -38,56 +39,18 @@ local record Desk
   signed_in: function(pasted: string): (string) | (nil, Failure)
 end
 
---- What runs in a window.
-local record Running
-  --- The window's name, in quotes.
-  window: string
-  --- What runs there, in words.
-  runs: string
-end
-
 --- What the page gives.
 local record Asked
   --- The words after `cosmic`.
   words: {string}
-  --- Whether the page did what the first answer asked of it.
-  again: boolean
-  --- What was typed at the question then.
-  typed: string
-  --- Whether a passkey seals the store.
-  locked: boolean
   --- The version of the page that runs, "" where it was not published as one.
   page: string
-  --- What runs in the windows, but for this command.
-  runs: {Running}
-end
-
---- What the page does then.
-local record Answer
-  --- What it shows at the end.
-  text: string
-  --- Whether a secret is to be kept, so that a passkey is offered first.
-  seal?: boolean
-  --- What it says before the question, and the address that it links there.
-  before?: string
-  link?: string
-  --- What it asks for, hidden.
-  question?: string
-  --- How what it asks for begins.
-  begins?: string
-  --- What it joins with: the `name`, `control`, `key`, `auth` and `exit` that were given. After any of these it asks `again`.
-  join?: {string: string}
-  --- What of the page's own ends with the tailnet: `down` or `logout`.
-  ends?: string
-  --- Whether it loads itself anew, for a newer version.
-  update?: boolean
+  talk: Talk.Conversation
 end
 
 local record Commands
   type Desk = Desk
   type Asked = Asked
-  type Running = Running
-  type Answer = Answer
 end
 
 local TAILSCALE <const> = "cosmic tailscale up [--hostname=NAME] [--login-server=URL] [--control-key=KEY] [--auth-key=KEY] [--exit-node=NAME], down, logout or serve [on|off]"
@@ -141,7 +104,7 @@ end
 --- What each option of `up` is for the page.
 local UP <const>: {string: string} = { ["--hostname"] = "name", ["--login-server"] = "control", ["--control-key"] = "key", ["--auth-key"] = "auth", ["--exit-node"] = "exit" }
 
-local function up(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
+local function up(desk: Desk, asked: Asked): (string) | (nil, Failure)
   local spec: mut {string: boolean} = {}
   for option in pairs(UP) do
     spec[option] = true
@@ -151,19 +114,23 @@ local function up(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   if got == nil or #got.words > 0 then
     return nil, Failure.new("up takes options alone, each with a value: --hostname, --login-server, --control-key, --auth-key, --exit-node")
   end
-  local exit = got.values["--exit-node"]
-  if not asked.again then
-    local join: mut {string: string} = {}
-    for option, value in pairs(got.values) do
-      join[UP[option]!] = value
-    end
-    return { text = "", seal = desk.read("tab.control") == "", join = join }
+  local talk, join: Talk.Conversation, mut {string: Json.Value} = asked.talk, {}
+  for option, value in pairs(got.values) do
+    join[UP[option]!] = value
   end
+  if desk.read("tab.control") == "" then
+    talk:hush(true)
+    local early, over = talk:offer("")
+    if early == nil then return nil, over end
+    talk:hush(false)
+  end
+  local joined, alone = talk:does("join", join)
+  if joined == nil then return nil, alone end
   local me, why = desk.status()
   if me == nil then return nil, why end
   local name = bare(of(me, "dns"))
   local text = "This tab is " .. (if name ~= "" then name else of(me, "name") end) .. ", " .. of(me, "address") .. ".\n"
-  if (exit or "") ~= "" then
+  if (got.values["--exit-node"] or "") ~= "" then
     text = text .. (if desk.tunneled() then
       "The WireGuard tunnel carries every site, so " .. of(me, "exit") .. " carries none until `cosmic wireguard down`.\n"
       else
@@ -171,31 +138,44 @@ local function up(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
         "GitHub token, still use this browser. `cosmic tailscale up --exit-node=` ends that.\n"
       end)
   end
-  return { text = text }
+  return text
 end
 
-local function tailscale(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
-  local verb, word = asked.words[2], asked.words[3]
-  if verb == "up" then return up(desk, asked) end
-  if verb == "down" then
-    return { ends = "down", text = "The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n" }
-  elseif verb == "logout" then
-    return { ends = "logout", text = "The machine's key is erased here. Remove the machine from the tailnet's own list too.\n" }
-  elseif verb == "serve" then
-    if word == nil then
-      local me, lost = desk.status()
-      if me == nil then return nil, lost end
-      return { text = if me["serving"] == true then "on: your tailnet sees the files of this tab\n" else "off\n" end }
-    end
-    if not (word == "on" or word == "off") or #asked.words > 3 then
-      return nil, Failure.new("serve [on|off]: whether the tailnet sees the files of this tab")
-    end
-    local ok, why = desk.serve(word == "on")
-    if ok == nil then return nil, why end
-    if word == "off" then return { text = "" } end
+local function serve(desk: Desk, asked: Asked): (string) | (nil, Failure)
+  local word = asked.words[3]
+  if word == nil then
     local me, lost = desk.status()
     if me == nil then return nil, lost end
-    return { text = "Your tailnet sees the files of this tab at http://" .. bare(of(me, "dns")) .. "/\n" }
+    return if me["serving"] == true then "on: your tailnet sees the files of this tab\n" else "off\n" end
+  end
+  if not (word == "on" or word == "off") or #asked.words > 3 then
+    return nil, Failure.new("serve [on|off]: whether the tailnet sees the files of this tab")
+  end
+  if word == "on" then
+    local got, over = asked.talk.page("let", { text = "Let your tailnet see the files of this tab?",
+      why = "Any machine that your tailnet lets reach this one can then read them all, until `cosmic tailscale serve off`." })
+    if got == nil then return nil, over end
+    if got["yes"] ~= true then
+      return nil, Failure.new("the person did not let the tailnet see the files")
+    end
+  end
+  local ok, why = desk.serve(word == "on")
+  if ok == nil then return nil, why end
+  if word == "off" then return "" end
+  local me, lost = desk.status()
+  if me == nil then return nil, lost end
+  return "Your tailnet sees the files of this tab at http://" .. bare(of(me, "dns")) .. "/\n"
+end
+
+local function tailscale(desk: Desk, asked: Asked): (string) | (nil, Failure)
+  local verb = asked.words[2]
+  if verb == "up" then return up(desk, asked) end
+  if verb == "serve" then return serve(desk, asked) end
+  if verb == "down" or verb == "logout" then
+    local ok, why = asked.talk:does(verb)
+    if ok == nil then return nil, why end
+    return if verb == "down" then "The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n"
+      else "The machine's key is erased here. Remove the machine from the tailnet's own list too.\n" end
   end
   return nil, Failure.new(TAILSCALE)
 end
@@ -215,7 +195,7 @@ local function key_of(one: Ways.Company, text: string): boolean
 end
 
 --- Has the key of `id` that gave way to another be the one that is used, and that one be the last of those that wait.
-local function others(desk: Desk, id: string): (Answer) | (nil, Failure)
+local function others(desk: Desk, id: string): (string) | (nil, Failure)
   local name = "secret." .. id
   local held, now = desk.read(name .. Carry.OTHER), desk.read(name)
   local first = held:match("^[^\n]+")
@@ -227,10 +207,39 @@ local function others(desk: Desk, id: string): (Answer) | (nil, Failure)
     local ok, why = desk.write(one[1]!, one[2]!)
     if ok == nil then return nil, why end
   end
-  return { text = "The other key for " .. id .. " is used now" .. (if now ~= "" then ", and the one before it is kept: the same command brings it back" else "" end) .. ".\n" }
+  return "The other key for " .. id .. " is used now" .. (if now ~= "" then ", and the one before it is kept: the same command brings it back" else "" end) .. ".\n"
 end
 
-local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
+--- What the person gives as the key of `company`, or as the token of GitHub where that is nil: typed, or signed in for.
+local function given(desk: Desk, talk: Talk.Conversation, company?: Ways.Company): (string) | (nil, Failure)
+  talk:hush(true)
+  local begins = if company ~= nil then company.begins else "g" end
+  local typed, over = talk:offer(begins)
+  if typed == nil then return nil, over end
+  if company == nil then
+    if typed ~= "" then return typed end
+    talk:say("Make a token for the repositories you choose, with \"Contents\" and \"Pull requests\", read and write:\n\n  ")
+    talk:link("https://github.com/settings/personal-access-tokens/new")
+    talk:say("\n\n")
+    return talk:ask("GitHub token (github_pat_…): ", { hidden = true })
+  end
+  if company.id ~= "openrouter" then
+    if typed ~= "" then return typed end
+    return talk:ask(company.name .. " key (" .. begins .. "…): ", { hidden = true })
+  end
+  if typed == "" then
+    local page, lost = desk.sign_in()
+    if page == nil then return nil, lost end
+    talk:say("Sign in here, and copy the code that the page gives:\n\n  ")
+    talk:link(page)
+    talk:say("\n\n")
+    typed, over = talk:ask("Code, or a key (" .. begins .. "…): ", { hidden = true })
+    if typed == nil then return nil, over end
+  end
+  return desk.signed_in(typed)
+end
+
+local function key(desk: Desk, asked: Asked): (string) | (nil, Failure)
   local got, bad = Flags.parse(asked.words, 2, { ["--clear"] = false, ["--other"] = false })
   if got == nil then return nil, bad end
   local id, clear, other = got.words[1], got.set["--clear"] == true, got.set["--other"] == true
@@ -245,7 +254,7 @@ local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
       says(one.id)
     end
     says("github")
-    return { text = table.concat(out, "\n") .. "\n" }
+    return table.concat(out, "\n") .. "\n"
   end
   local company: Ways.Company? = nil
   for _, one in ipairs(Ways.COMPANIES) do
@@ -261,43 +270,28 @@ local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
       ok, why = desk.write("secret." .. id .. Carry.OTHER, "")
       if ok == nil then return nil, why end
     end
-    return { text = "Forgotten.\n" }
+    return "Forgotten.\n"
   end
   if other then return others(desk, id) end
-  if not asked.again then
-    if company ~= nil and company.id == "openrouter" then
-      local page, why = desk.sign_in()
-      if page == nil then return nil, why end
-      return { text = "", seal = true, question = "Code, or a key (" .. company.begins .. "…): ", begins = company.begins, link = page,
-        before = "Sign in here, and copy the code that the page gives:\n\n  " }
-    end
-    if company ~= nil then
-      return { text = "", seal = true, question = company.name .. " key (" .. company.begins .. "…): ", begins = company.begins }
-    end
-    return { text = "", seal = true, question = "GitHub token (github_pat_…): ", begins = "g", link = "https://github.com/settings/personal-access-tokens/new",
-      before = "Make a token for the repositories you choose, with \"Contents\" and \"Pull requests\", read and write:\n\n  " }
-  end
-  local kept = asked.typed
-  if company ~= nil and company.id == "openrouter" then
-    local traded, why = desk.signed_in(asked.typed)
-    if traded == nil then return nil, why end
-    kept = traded
-  end
+  local typed, unkept = given(desk, asked.talk, company)
+  if typed == nil then return nil, unkept end
   if company ~= nil then
-    if not key_of(company, kept) then
+    if not key_of(company, typed) then
       return nil, Failure.new("that is no " .. company.name .. " key; make one at " .. company.keys)
     end
-  elseif asked.typed:find("-", 1, true) ~= nil or not (is_key(asked.typed, "github_pat_", 20, 250) or (asked.typed:find("^gh[pous]_") ~= nil and is_key(asked.typed, asked.typed:sub(1, 4), 20, 250))) then
+  elseif typed:find("-", 1, true) ~= nil or not (is_key(typed, "github_pat_", 20, 250) or (typed:find("^gh[pous]_") ~= nil and is_key(typed, typed:sub(1, 4), 20, 250))) then
     return nil, Failure.new("that is no GitHub token")
   end
-  local ok, why = desk.write("secret." .. id, kept)
+  local lock, over = asked.talk:lock()
+  if lock == nil then return nil, over end
+  local ok, why = desk.write("secret." .. id, typed)
   if ok == nil then return nil, why end
-  return { text = "Kept in this tab" .. (if asked.locked then ", encrypted under your passkey. " else "; `cosmic lock` has your passkey open it. " end) ..
-      (if company ~= nil then
-        "Programs here never see it: the page adds it to requests for " .. company.origin:gsub("^https://", "") .. ".\n"
-        else
-        "Only git in your terminal uses it, scripts you run there too, and with GitHub alone. Programs and agents never see it.\n"
-        end) }
+  return "Kept in this tab" .. (if lock.locked then ", encrypted under your passkey. " else "; `cosmic lock` has your passkey open it. " end) ..
+    (if company ~= nil then
+      "Programs here never see it: the page adds it to requests for " .. company.origin:gsub("^https://", "") .. ".\n"
+      else
+      "Only git in your terminal uses it, scripts you run there too, and with GitHub alone. Programs and agents never see it.\n"
+      end)
 end
 
 --- The version of the page that its site has now.
@@ -329,9 +323,9 @@ local function tailnet(desk: Desk): string
 end
 
 --- A line for each thing that runs, after `before`.
-local function running(asked: Asked, before: string): string
+local function running(runs: {Talk.Running}, before: string): string
   local out: mut {string} = {}
-  for i, one in ipairs(asked.runs) do
+  for i, one in ipairs(runs) do
     out[i] = before .. one.window .. ": " .. one.runs:gsub("%s+", " ") .. "\n"
   end
   return table.concat(out)
@@ -353,7 +347,11 @@ local function stored(desk: Desk): string
   return "on, last change saved " .. require("cmd.cosmic.tabos.store").long(Clock.now_ns() // 1000000 - at) .. " ago: `cosmic store` says more"
 end
 
-local function status(desk: Desk, asked: Asked): Answer
+local function status(desk: Desk, asked: Asked): (string) | (nil, Failure)
+  local lock, over = asked.talk:lock()
+  if lock == nil then return nil, over end
+  local runs, over2 = asked.talk:running()
+  if runs == nil then return nil, over2 end
   local build, page, news = desk.build(), asked.page, ""
   if page == "" then
     news = "a cosmic on a computer serves this page: a newer cosmic there brings a newer desktop"
@@ -366,7 +364,7 @@ local function status(desk: Desk, asked: Asked): Answer
     { "desktop", if id == nil then "not known: " .. unnamed.message else id end },
     { "version", (build or "of no release") .. (if page ~= "" then ", page " .. page else "" end) },
     { "updates", news },
-    { "lock", if asked.locked then "on: your passkey opens this tab" else "off: `cosmic lock` has your passkey open this tab" end },
+    { "lock", if lock.locked then "on: your passkey opens this tab" else "off: `cosmic lock` has your passkey open this tab" end },
     { "tailnet", tailnet(desk) },
     { "wireguard", desk.tunnel() or "off" },
     { "store", stored(desk) },
@@ -375,34 +373,67 @@ local function status(desk: Desk, asked: Asked): Answer
   for i, row in ipairs(rows) do
     out[i] = ("%-10s %s\n"):format(row[1]!, row[2]!)
   end
-  local runs = if #asked.runs > 0 then "runs" .. running(asked, "           "):sub(5) else "runs       nothing\n" end
-  return { text = table.concat(out) .. runs }
+  return table.concat(out) .. (if #runs > 0 then "runs" .. running(runs, "           "):sub(5) else "runs       nothing\n" end)
 end
 
-local function update(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
+--- Whether something of `now` was not in `before`.
+local function more(before: {Talk.Running}, now: {Talk.Running}): boolean
+  local left: mut {string: integer} = {}
+  for _, one in ipairs(before) do
+    local name = one.window .. "\n" .. one.runs
+    left[name] = (left[name] or 0) + 1
+  end
+  for _, one in ipairs(now) do
+    local name = one.window .. "\n" .. one.runs
+    left[name] = (left[name] or 0) - 1
+    if left[name]! < 0 then return true end
+  end
+  return false
+end
+
+local function update(desk: Desk, asked: Asked): (string) | (nil, Failure)
   if asked.page == "" then
     return nil, Failure.new("a cosmic on a computer serves this page: start a newer cosmic there, then load the page again")
   end
   local there, why = newest(desk)
   if there == nil then return nil, why end
-  if there == asked.page then return { text = "This is the newest version.\n" } end
-  if #asked.runs == 0 then return { text = "There is a newer version.\n", update = true } end
-  return { text = "There is a newer version. The update ends what runs:\n\n" .. running(asked, "  ") .. "\n", update = true, question = "End it, and update? Type yes: " }
+  if there == asked.page then return "This is the newest version.\n" end
+  local talk = asked.talk
+  local runs, over = talk:running()
+  if runs == nil then return nil, over end
+  while true do
+    -- Said at once, as the page keeps what the terminal shows.
+    talk:say(if #runs == 0 then "There is a newer version.\n" else "There is a newer version. The update ends what runs:\n\n" .. running(runs, "  ") .. "\n" end)
+    if #runs > 0 then
+      local typed, stopped = talk:ask("End it, and update? Type yes: ")
+      if typed == nil then return nil, stopped end
+      if typed ~= "yes" then return "Nothing was changed.\n" end
+    end
+    -- What began since is told too.
+    local now, lost = talk:running()
+    if now == nil then return nil, lost end
+    if not more(runs, now) then break end
+    runs = now
+  end
+  -- The page loads anew.
+  local ok, failed = talk:does("update")
+  if ok == nil then return nil, failed end
+  return ""
 end
 
---- Does what `asked` says.
-function Commands.run(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
+--- Does what `asked` says: what the terminal shows at the end.
+function Commands.run(desk: Desk, asked: Asked): (string) | (nil, Failure)
   local verb = asked.words[1]
   if verb == "tailscale" or verb == "key" then
     if Flags.asks_help(asked.words, 2, {}) then
-      return { text = "usage: " .. (if verb == "key" then KEY else TAILSCALE end) .. "\n" }
+      return "usage: " .. (if verb == "key" then KEY else TAILSCALE end) .. "\n"
     end
     if verb == "key" then return key(desk, asked) end
     return tailscale(desk, asked)
   end
   if verb == "status" or verb == "update" then
     if Flags.asks_help(asked.words, 2, {}) then
-      return { text = "usage: " .. (if verb == "status" then STATUS else UPDATE end) }
+      return "usage: " .. (if verb == "status" then STATUS else UPDATE end)
     end
     if #asked.words > 1 then return nil, Failure.new("cosmic " .. verb .. " takes no words") end
     if verb == "status" then return status(desk, asked) end
