@@ -43,6 +43,11 @@ local function test_what_goes_in_a_line_is_one_word()
   same(pressed("$(x)'|.log"), "command tail '$(x)'\\''.log' # '$(x)'\\''' costs $5 <$(x)'|.log>")
   same(pressed("-r|.log"), "")
   same(pressed("a\27[2J|.log"), "")
+  -- What a program would take for an option is one at the start of a word.
+  local function took(line: string): integer
+    return #Open.find({ { match = [[at(\d*)(\S+)]], command = line } }, "at", "-x")
+  end
+  assert(took("git show HEAD$2") == 1 and took("git show $2") == 0 and took("git show $1$2") == 0 and took("$2") == 0)
 end
 
 local function test_a_rule_that_cannot_be_used()
@@ -56,7 +61,7 @@ local function test_a_rule_that_cannot_be_used()
   assert(wrong({ match = "(a", file = "a" }):find("rule 1, (a: ", 1, true) ~= nil)
   same(wrong({ match = "a", file = "a$" }), "open: rule 1, a: a $ in what it gives stands before a digit or another $")
   same(wrong({ match = "(a)", file = "$2" }), "open: rule 1, (a): match has no group 2")
-  for _, line in ipairs({ "grep '$1' .", 'echo "a $1"', [[echo "it's $1"]], [[echo "\"$1"]] }) do
+  for _, line in ipairs({ "grep '$1' .", 'echo "a $1"', [[echo "it's $1"]], [[echo "\"$1"]], [[echo \$1]] }) do
     assert(wrong({ match = "(a)", command = line }):find("stands in quotes", 1, true) ~= nil, line)
   end
   for _, line in ipairs({ "grep 'a' $1 '.'", [[echo it\'s $1]], [[echo "a '" $1]], "echo '$$' $1" }) do

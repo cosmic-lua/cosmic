@@ -562,7 +562,7 @@ async function desktop(make) {
     await tab.secret('carried', carried()).catch(error => note(error.message));
   }
   // After the command line has loaded, so that nothing is loaded twice.
-  all.then(() => { loaded = true; ready_soon(); return kept(); }).catch(error => note(error.message));
+  all.then(() => { loaded = true; ready_soon(); ruled(); return kept(); }).catch(error => note(error.message));
 }
 /** Whether a link's question waits for its answer, or for the tailnet. */
 let asking = false;
@@ -1688,7 +1688,8 @@ async function opens(hand, what, typing) {
   }
   if (got?.ruled) {
     if (/^com/.test(got.kind) && !hand.own) throw new Error(`a rule of open.tl makes this ${got.kind} of it: ${got.to}`);
-    if (hand.own || got.kind !== 'site') return goes(got, what);
+    // Its own `open` goes by the rules, and asks.
+    return hand.own || got.kind !== 'site' ? goes(got, what) : void await hand.act('open', {what});
   }
   const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)*\/$/.test(what) ? `http://${what}` : got?.kind === 'site' ? got.to : null;
   if (hand.own && (site || what.endsWith('/'))) return void browse(what);

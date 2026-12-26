@@ -86,6 +86,7 @@ end
 
 --- Whether a group stands in quotes in the line `template`. What it took becomes one word, which quotes around it would undo.
 local function in_quotes(template: string): boolean
+  if template:find("\\%$%d") ~= nil then return true end
   local open = ""
   for sign in template:gsub("\\[^$]", ""):gmatch("['\"$]%d?") do
     if sign:sub(1, 1) == open then
@@ -107,7 +108,7 @@ local function fault(rule: Open.Rule): string?
   local pattern, why = Regex.compile(rule.match)
   if pattern == nil then return tostring(why) end
   if rule.command ~= nil and in_quotes(template) then
-    return "a group stands in quotes in command: write it without, as it gets those that it needs"
+    return "a group stands in quotes, or behind a backslash, in command: write it without, as it gets the quotes that it needs"
   end
   for sign in template:gsub("%$%$", ""):gmatch("%$(.?)") do
     local number = if sign:find("^%d$") ~= nil then math.tointeger(tonumber(sign)) else nil end
@@ -150,11 +151,11 @@ local function find(rules: {Open.Rule}, before: string, after: string, whole: bo
         local fits = match.stop >= #before and match.stop >= match.start
         if fits then
           local option = false
-          local to = template:gsub("%$(.)", function(sign: string): string
+          local to = template:gsub("()%$(.)", function(place: integer, sign: string): string
             if sign == "$" then return "$" end
             local took = match:group(math.tointeger(tonumber(sign)) or 0) or ""
             if kind ~= "command" then return took end
-            option = option or took:sub(1, 1) == "-"
+            option = option or (took:sub(1, 1) == "-" and template:sub(1, place - 1):find("[^%s%d]$") == nil)
             return quoted(took)
           end)
           -- What is not seen in a line is no part of one, and what was printed gives a program no option.
