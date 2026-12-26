@@ -1484,8 +1484,8 @@ function reboot.every_core_into(argv: {string}, seen?: reboot.Seen,
   if directory == nil then return nil end
   local elsewhere, _ = rebuild_lock.held_elsewhere(directory)
   if elsewhere ~= false then return nil end
-  return (boot(home, argv, false, "this tool carries the host's core alone, and a portable program " ..
-      "needs every core (--host builds for this host with none of them)", environment or running_in(), every_core))
+  return (boot(home, argv, false, "this tool carries the host's core alone, and a portable program, " ..
+      "or one that carries Workers for Cloudflare, needs every core", environment or running_in(), every_core))
 end
 
 --- The staleness guard for a verb that runs `internal.build.*` Teal this binary
