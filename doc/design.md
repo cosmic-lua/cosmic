@@ -281,6 +281,10 @@ leaves the files as they were at one, and a sync costs nothing. An object that n
 dropped from memory, with no signal, and costs nothing until the next request
 starts it: so the host sets no timer for a wait that has no end. No clock moves
 there while the thread is held, so a sleep under a call of C is over at once.
+With `COPIES` as `near` there is an object for each Cloudflare location that a
+request comes in at, made near it, and `/data` is in memory. A program in the
+Worker itself would start anew too often: a start takes more than the 10 ms of
+CPU that the free plan gives a request.
 None of this needs JSPI. [`core/wasm/worker_check.mjs`] runs it in Cloudflare's
 own runtime, and stops that while it answers.
 

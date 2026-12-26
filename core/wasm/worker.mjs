@@ -1,5 +1,6 @@
 // A cosmic web server as a Worker at Cloudflare, which `cosmic deploy` puts there: `program.wasm` beside this file is the
-// program, built for wasm. One Durable Object runs it and keeps its files, and every request goes to it.
+// program, built for wasm. One Durable Object runs it and keeps its files, and every request goes to it. With COPIES `near`,
+// each of Cloudflare's places that people come in at has an object of its own instead, close to it, and none keeps files.
 //
 // - The program is started for the first request, and is stopped with no word some time after the last one. Its next start has
 //   what its files under /data held as its last answer went out (worker_files.mjs). /data is its working directory and its
@@ -51,16 +52,16 @@ function log() {
 export class Program extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.files = new DurableFiles(ctx.storage);
-    const words = Object.entries(env).filter(([, value]) => typeof value === 'string');
+    this.files = env.COPIES === 'near' ? null : new DurableFiles(ctx.storage);
+    const words = Object.entries(env).filter(([name, value]) => name !== 'COPIES' && typeof value === 'string');
     const kept = way => Object.assign((url, stream) => {
       const handler = way(url, stream), {write} = handler;
       // What the program tells others is not to be ahead of what it keeps.
-      return Object.assign(handler, {write: bytes => { this.files.commit(); write(bytes); }});
+      return Object.assign(handler, {write: bytes => { this.files?.commit(); write(bytes); }});
     }, {direct: true});
     this.host = new Host({args: ['program'], env: {HOME: '/data', ...Object.fromEntries(words), PWD: '/data'}, schemes: {tcp: kept(tcp), tls: kept(fetched)}, out: log()});
     this.host.parents('/data/');
-    this.host.mount('/data', this.files);
+    if (this.files) this.host.mount('/data', this.files);
     ctx.blockConcurrencyWhile(() => this.started());
   }
   /** Runs the program, and resolves once it listens. */
@@ -80,7 +81,7 @@ export class Program extends DurableObject {
   }
   async fetch(request) {
     const [port] = this.host.shared.ports.keys();
-    return ask(this.host, port, request, () => this.files.commit());
+    return ask(this.host, port, request, () => this.files?.commit());
   }
 }
 
@@ -91,7 +92,8 @@ export default {
     if (client) headers.set('x-forwarded-for', client);
     headers.set('x-forwarded-proto', new URL(request.url).protocol.slice(0, -1));
     try {
-      return await env.PROGRAM.get(env.PROGRAM.idFromName('one')).fetch(new Request(request, {headers, redirect: 'manual'}));
+      const name = env.COPIES === 'near' ? `near ${request.cf?.colo}` : 'one';
+      return await env.PROGRAM.get(env.PROGRAM.idFromName(name)).fetch(new Request(request, {headers, redirect: 'manual'}));
     } catch (error) {
       console.error(String(error?.stack ?? error));
       return new Response('the program did not answer: its log says why\n', {status: 502});

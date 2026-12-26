@@ -142,6 +142,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   press Send, and nowhere before. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
   iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it, and draws none that is there.
+- [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
+  they stand, and those that were closed, and brings them back.
 - [`sites.js`] is the windows of sites, of files and of drawn pages, each in a frame.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
@@ -240,6 +242,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`find.js`]: ../cmd/cosmic/static/desktop/find.js
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
+[`frames.js`]: ../cmd/cosmic/static/desktop/frames.js
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
@@ -252,6 +255,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
+[`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js

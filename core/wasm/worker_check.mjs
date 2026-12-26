@@ -168,8 +168,10 @@ try {
   assert.notEqual(small, files);
   writeFileSync(`${folder}/worker/worker_files.mjs`, small);
   copyFileSync(`${folder}/out/worker`, `${folder}/worker/program.wasm`);
-  writeFileSync(`${folder}/worker/wrangler.json`, JSON.stringify({name: 'check', main: 'worker.mjs', compatibility_date: '2026-12-01', vars: {GIVEN: 'given'},
-    durable_objects: {bindings: [{name: 'PROGRAM', class_name: 'Program'}]}, migrations: [{tag: '1', new_sqlite_classes: ['Program']}]}));
+  const config = {name: 'check', main: 'worker.mjs', compatibility_date: '2026-12-01', vars: {GIVEN: 'given'},
+    durable_objects: {bindings: [{name: 'PROGRAM', class_name: 'Program'}]}, migrations: [{tag: '1', new_sqlite_classes: ['Program']}]};
+  const configure = vars => writeFileSync(`${folder}/worker/wrangler.json`, JSON.stringify({...config, vars: {...config.vars, ...vars}}));
+  configure({});
   start();
   await up();
 
@@ -241,6 +243,21 @@ try {
   assert.equal(Number(await text('/visit')), answered + 1);
   assert.match(log, /the program is over: it ended with 3/);
   ok('a program that ended starts anew');
+
+  // Of a copy near whoever asks nothing is kept, nor is it the one that keeps files.
+  await stop();
+  configure({COPIES: 'near'});
+  for (let i = 0; i < 2; i++) {
+    start();
+    await up();
+    assert.deepEqual([await text('/visit'), await text('/visit')], ['1', '2']);
+    await stop();
+  }
+  configure({COPIES: 'one'});
+  start();
+  await up();
+  assert.equal(Number(await text('/visit')), answered + 2);
+  ok('a copy near whoever asks');
 } catch (error) {
   console.log(log.slice(-4000));
   throw error;
