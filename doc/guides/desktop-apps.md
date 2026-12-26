@@ -166,7 +166,7 @@ An agent on the desktop writes `apps/NAME.tl` and opens it, like you. Where ther
 is no folder `apps` yet, a program makes it first with [`Fs.mkdirs`]. It also
 has calls for the desktop itself, and a line `desk CALL NAME=VALUE` in a
 terminal makes the same ones, all but `ask`: `desk look`, `desk open what=files`,
-or `desk arrange '{"tile": [1, 2]}'`.
+or `desk arrange tile=k7f2,b3x9`.
 
 - `look` lists the windows with their places and problems, `read` gives what one
   holds, and `app` gives the source of an app: `desk app name=files`.

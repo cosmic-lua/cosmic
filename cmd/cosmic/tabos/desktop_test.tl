@@ -14,12 +14,12 @@ local function told(name: string): string
 end
 
 local function test_a_call_is_told_by_its_types()
-  same(told("read"), "d.read({window: integer, from?: integer}): {text, title, next?: integer}")
+  same(told("read"), "d.read({window, from?: integer}): {text, title, next?: integer}")
   same(told("machines"), "d.machines(): {machines: {{address, name, online: boolean, os, user}}}")
-  same(told("tell"), "d.tell({say, window: integer}): {window: integer}")
+  same(told("tell"), "d.tell({say, window}): {window}")
   -- One of any names, and one with nothing to give as data.
   assert(told("style"):find("variables: {string: string}", 1, true) ~= nil, told("style"))
-  same(told("picture"), "d.picture({window: integer})")
+  same(told("picture"), "d.picture({window})")
 end
 
 local function test_a_window_is_told_whole_once()

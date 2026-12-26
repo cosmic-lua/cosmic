@@ -145,13 +145,14 @@ export class Shell {
         return void await tab.open(got ? [got.to, got.line, got.column].filter(Boolean).join(':') : words[0]);
       }
       case 'desk': {
-        // What an agent may do at the desktop, for scripts too: `desk look`, `desk open what=files`, `desk arrange '{"tile": [1, 2]}'`.
+        // What an agent may do at the desktop, for scripts too: `desk look`, `desk open what=files`, `desk arrange tile=k7f2,b3x9`.
         const [what = 'look', ...rest] = words, args = rest[0]?.startsWith('{') ? JSON.parse(rest.join(' ')) : Object.fromEntries(rest.map(word => {
           const at = word.indexOf('='), value = word.slice(at + 1);
           if (at < 1) throw new Error('desk CALL NAME=VALUE…, or desk CALL JSON; desk look shows the windows');
           try { return [word.slice(0, at), JSON.parse(value)]; } catch { return [word.slice(0, at), value]; }
         }));
         if (typeof args.what === 'string' && what === 'wait') args.what = args.what.split(',');
+        for (const name of ['windows', 'tile']) if (typeof args[name] === 'string') args[name] = args[name].replace(/^\[|\]$/g, '').split(',').map(one => one.trim());
         const hand = this.agent ?? tab.hand();
         if (!this.agent) { hand.typed = true; hand.seen = this.seen ??= hand.seen; }
         try { io.out(JSON.stringify(await this.verbs.held(hand.act(what, args)), null, 2) + '\n'); } finally { if (!this.agent) hand.end(); }
