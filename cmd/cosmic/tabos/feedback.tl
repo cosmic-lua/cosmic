@@ -137,6 +137,7 @@ local function stands(store: Stored.Store): (Stands) | (nil, Failure)
       if body == nil then return nil, why4 end
       local put, why5 = Stored.asked(store, "PUT", "/feedback", body)
       if put == nil then return nil, why5 end
+      bytes = mine.public.bytes
     end
   end
   local notes: mut {Note} = {}
@@ -216,7 +217,10 @@ function Feedback.run(store: Stored.Store, asked: Asked): (Answer) | (nil, Failu
   local held, typed = asked.held, asked.typed
   local there, why = stands(store)
   if there == nil then return nil, why end
-  if there.owner then return read(store, asked.words, there.notes) end
+  -- With words at hand, the owner tells themself, as the page does for them.
+  if there.owner and (held == nil or held == "") then
+    return read(store, asked.words, there.notes)
+  end
   local key = there.key
   if key == nil then
     return nil, Failure.new("the owner cannot get feedback yet: try again another day")
@@ -233,6 +237,7 @@ function Feedback.run(store: Stored.Store, asked: Asked): (Answer) | (nil, Failu
   end
   local sent = if typed == "yes" then held .. "\n\n" .. asked.about elseif typed == "short" then held else nil end
   if sent == nil then return { text = "Nothing was sent.\n" } end
+  if #sent > WORDS_MOST + 1000 then return nil, Failure.new("that is too long: 100 kB at most") end
   local sealed, why2 = seal(key, sent)
   if sealed == nil then return nil, why2 end
   local ok, why3 = Stored.asked(store, "POST", "/feedback", sealed)
