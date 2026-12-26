@@ -15,7 +15,7 @@ Test.policy{}
 local TOKENS <const> = { "# ", "## ", "#", "`", "``", "```", "```js\n", "~~~", "*", "**", "_", "__", "~~", "[", "]", "](",
   "](javascript:a)", "](http://a.b 't')", "](b 't\"x=y')", "[a](javascript:a)", "(", ")", "![", "<", ">", "</p>", "<script>", "<a href='", "<http://a.b/>", "<x@y.z>",
   "javascript:", "data:", "&", "&lt;", "&#106;", "\\", "\"", "'", "> ", "- ", "* ", "1. ", "7) ", "\n", "\n\n", "|", "| a | b |\n",
-  "|---|:-:|\n", "---", "===", "    ", "\t", " ", "  \n", "a", "b c", "=", "\0", "\r\n", "\xc3\xa9", "\xff", "\xc2\xa0" }
+  "|---|:-:|\n", "\n<details>\n", "<details open><summary>", "</summary>\n", "\n</details>\n", "---", "===", "    ", "\t", " ", "  \n", "a", "b c", "=", "\0", "\r\n", "\xc3\xa9", "\xff", "\xc2\xa0" }
 
 local function gen_text(src: Fuzz.Source): string
   local parts: mut {string} = {}
@@ -29,6 +29,7 @@ end
 local WRITTEN <const>: {string: {string: boolean}} = {
   p = {}, h1 = {}, h2 = {}, h3 = {}, h4 = {}, h5 = {}, h6 = {}, blockquote = {}, ul = {}, ol = { start = true }, li = {}, hr = {}, br = {},
   pre = {}, code = { class = true }, em = {}, strong = {}, del = {}, a = { href = true, title = true, rel = true },
+  details = { open = true }, summary = {},
   table = {}, thead = {}, tbody = {}, tr = {}, th = { class = true, align = true }, td = { class = true, align = true },
 }
 

@@ -16,6 +16,8 @@ let typed_at = 0;
 addEventListener('keydown', () => { typed_at = performance.now(); }, true);
 /** The colors of the desktop that a surface knows by name. */
 const COLORS = ['paper', 'bar', 'line', 'ink', 'text', 'soft', 'faint', 'blue', 'link', 'bad', 'star'];
+/** How long a window shows the page or the canvas before, while the next one is not painted yet. */
+export const HOLD_MS = 2000;
 const encoder = new TextEncoder();
 const el = (name, ...kids) => { const node = document.createElement(name); node.append(...kids); return node; };
 const words = value => typeof value === 'string' ? value : '';
@@ -107,25 +109,31 @@ const PARTS = {
       field.setSelectionRange(first ? from : selectionStart, first ? from : selectionEnd); field.scrollTop = scrollTop; node.draw();
     },
   },
-  // The program draws on it by itself (surface.js), so another program gets another canvas.
+  // The program draws on it by itself (surface.js), so another program gets another canvas. The one before is seen until that is painted.
   surface: {
     make: () => el('div'),
     set: (node, {text, height}, heard, room) => {
       if (--room.surfaces < 0) throw new Error(`the app shows more than ${SURFACES_MOST} surfaces`);
       const {tell} = node, tall = Math.min(Math.max(1, Number(height) || 1), SIDE_MOST), name = words(text); node.style.height = tall + 'px'; node.tall = tall;
-      if (node.firstChild) node.firstChild.style.touchAction = node.does === undefined ? '' : 'none';
-      if (!tell.gives || (node.by === tell && node.name === name)) return;
+      if (node.lastChild) node.lastChild.style.touchAction = node.does === undefined ? '' : 'none';
+      if (!tell.gives) return;
+      if (node.by === tell) { if (node.name !== name) { node.name = node.lastChild.ariaLabel = name; tell.gives({surface: node.surface, name}); } return; }
       node.ends?.();
-      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name; node.replaceChildren(page);
+      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name; node.surface = id;
+      const paints = () => { tell.paints.delete(id); page.classList.remove('unseen'); while (page.previousSibling) page.previousSibling.remove(); };
+      node.querySelector('.unseen')?.remove(); for (const one of node.children) one.style.pointerEvents = 'none';
+      if (node.firstChild) { page.className = 'unseen'; tell.paints.set(id, paints); setTimeout(paints, HOLD_MS); }
+      node.append(page);
       if (node.does !== undefined) page.style.touchAction = 'none';
       let canvas = page.transferControlToOffscreen();
       const sends = () => {
-        if (!page.isConnected || node.does === undefined) { waits.length = 0; return; }
+        if (node.surface !== id || !page.isConnected || node.does === undefined) { waits.length = 0; return; }
         if (!node.tell.busy()) node.tell(node.does, 'pointer', waits.shift().slice(0, 4).join(' '));
         if (waits.length) requestAnimationFrame(sends);
       };
       const tells = (event, wheel = 0) => {
-        if (node.does === undefined || event.isPrimary === false) return;
+        // One that another program's stands over hears no more, also of a drag that began on it.
+        if (node.surface !== id || node.does === undefined || event.isPrimary === false) return;
         const at = page.getBoundingClientRect(), down = event.buttons && event.type !== 'pointercancel' ? 1 : 0, last = waits.at(-1), now = [event.clientX - at.left, event.clientY - at.top, down, wheel, down !== was];
         was = down;
         // Moves that it has no time for are made one, and where it was pressed or let go is kept.
@@ -139,7 +147,7 @@ const PARTS = {
         if (!node.isConnected) return node.ends();
         const wide = Math.min(node.clientWidth, WIDE_MOST), look = getComputedStyle(document.documentElement); if (!wide) return;
         page.style.width = wide + 'px';
-        tell.gives({surface: id, name, canvas, wide, tall: node.tall, scale: Math.min(devicePixelRatio, 3, Math.sqrt(PIXELS_MOST / wide / node.tall)), colors: Object.fromEntries(COLORS.map(name => [name, look.getPropertyValue('--' + name).trim()]))}, canvas ? [canvas] : []);
+        tell.gives({surface: id, name: node.name, canvas, wide, tall: node.tall, scale: Math.min(devicePixelRatio, 3, Math.sqrt(PIXELS_MOST / wide / node.tall)), colors: Object.fromEntries(COLORS.map(name => [name, look.getPropertyValue('--' + name).trim()]))}, canvas ? [canvas] : []);
         canvas = null;
       };
       const observer = new ResizeObserver(sizes); told.add(sizes);
@@ -218,7 +226,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
     const tell = (node, event, value, trusted = true) => { if (one !== live || node === undefined) return; if (event !== 'typed') for (const text of top.querySelectorAll('.ui-editor')) text.sends(); const text = area(); if (text) w.sends?.(text.value); one.send({node, event, value, count: ++count}); if (/^(press|enter|save|run)$/.test(event)) { pressed.push(count); if (trusted) its.pressed = Date.now(); } };
-    Object.assign(tell, {brings, typed() { w.unsaved = true; w.sure = false; }, says(what) { note(`${title}: ${what}`); w.title(`${title}: ${what}`); }, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
+    Object.assign(tell, {brings, typed() { w.unsaved = true; w.sure = false; }, says(what) { note(`${title}: ${what}`); w.title(`${title}: ${what}`); }, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0, paints: new Map()});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
@@ -257,7 +265,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
     };
     const fails = why => { errors = why; one.program.kill(1); };
     const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
-    one.program = kernel.start([...(own ? ['-e', code] : [w.file]), ...(w.path === undefined ? [] : [w.path])], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, out: (bytes, fd) => {
+    one.program = kernel.start([...(own ? ['-e', code] : [w.file]), ...(w.path === undefined ? [] : [w.path])], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, paints: id => tell.paints.get(id)?.(), out: (bytes, fd) => {
       if (fd === 2) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);

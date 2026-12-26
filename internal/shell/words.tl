@@ -2,6 +2,7 @@
 --- and the `cosmic agent ask` that a line of words runs, in one session for each shell.
 
 local Auth = require("cosmic.agent.auth")
+local Choice = require("cosmic.agent.choice")
 local Clock = require("cosmic.clock")
 local Complete = require("internal.shell.complete")
 local Defer = require("cosmic.defer")
@@ -161,6 +162,15 @@ local class Prompt
     if session is integer then
       argv[#argv + 1] = "--session"
       argv[#argv + 1] = tostring(session)
+      -- What was chosen since goes for the shell's own session too.
+      local env = self:env()
+      local function get(name: string): string? return env[name] end
+      local path = Choice.path(get)
+      local choice: (string | false)? = if path ~= nil then Choice.read(path) else false end
+      if choice is string and Choice.fits(choice, get) then
+        argv[#argv + 1] = "--model"
+        argv[#argv + 1] = choice
+      end
     end
     argv[#argv + 1] = "-"
     local about = if session is integer then "" else " " .. self.mark end

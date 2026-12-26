@@ -72,7 +72,7 @@ const D='local d = require("mcp.desktop")\n';
   ok('the question is gone from the talk',!await p.locator('.talk #ask').count());
   const id=await p.evaluate(()=>[...document.querySelectorAll('.window')].length);
   await say('machines, while the chat is moved',`local id = 0
-for _, w in ipairs(d.look().windows) do if w.kind == "chat" then id = w.window end end
+for _, w in ipairs(d.look().windows) do if w.here then id = w.window end end
 d.arrange({windows={{window=id, x=0, y=0, width=280, height=160, front=true}}})
 print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   ok('a question that would not be seen whole there lies over the windows',!q.within,q);

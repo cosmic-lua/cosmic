@@ -271,7 +271,7 @@ local record Ui
   --- called with since the view before.
   ---
   --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200, "gpu": true, "held": false}` asks for what a surface shows, and the answer is no view:
-  --- `{"marks": [["clear", ""], …], "moves": false, "question": 3}`.
+  --- `{"marks": [["clear", ""], …], "moves": false, "question": 3}`. One that the last view does not have is answered with `"unknown": true`.
   record Window
     --- whose window it is
     app: App
@@ -624,7 +624,7 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
       if name ~= surface and window.surfaces[name] ~= nil then held[name] = bytes end
     end
     window.held = held
-    return Json.encode({ question = heard.question or 0, marks = Json.array(marks), moves = node ~= nil and node.moves == true })
+    return Json.encode({ question = heard.question or 0, marks = Json.array(marks), moves = node ~= nil and node.moves == true, unknown = node == nil })
   end
   local app = window.app
   local changed, tick = app.changed, app.tick
