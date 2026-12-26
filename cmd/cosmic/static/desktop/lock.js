@@ -2,7 +2,7 @@
 // gives a secret that only it can make, which wraps the key. So a lock, or its end, changes one small file.
 // A password manager's extension may answer for the browser, and hand its bytes over in another form: only one that can
 // be read in one way is taken.
-import {from64, to64} from './kernel.js';
+import {from64, to64} from './bytes.js';
 
 const encoder = new TextEncoder();
 const FORM = {

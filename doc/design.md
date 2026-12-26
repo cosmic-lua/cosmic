@@ -265,7 +265,7 @@ failure says that the call is absent.
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes
 a change of several names one step, so a closed tab or a loss of power leaves
-the old state or the new. With a key, each block is sealed with
+the old state or the new. Each block is sealed with
 XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
 hide or notice: how many files there are and how long, an older copy of a
 file or of a part put back, and a file cut short. Other code of the same origin is trusted.

@@ -1,5 +1,6 @@
 // Runs one cosmic program of the terminal, as a process of its own: an instance with its own memory and a copy of the
 // tab's files. It ends when this worker does. The page opens its streams and keeps what it changes.
+import {LINK} from './bytes.js';
 import {BlobBytes, Host, PartedBytes, Policy} from './host.mjs';
 import {Surfaces} from './surface.js';
 
@@ -55,8 +56,7 @@ function left() {
 const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
 /** What each file and each empty directory was when the page last had it, by its name for the page: `bytes` and `count`, how
  *  often they had changed, and the `mode`. */
-/** The page keeps a symbolic link as a file of its target, with this mode, as git does. */
-const LINK = 0o120777, mode_of = node => node.kind === 'link' ? LINK : node.mode;
+const mode_of = node => node.kind === 'link' ? LINK : node.mode;
 const known = node => ({bytes: node.bytes, count: node.bytes?.changes, mode: mode_of(node)});
 const same = (node, was) => !!was && node.bytes === was.bytes && node.bytes?.changes === was.count;
 

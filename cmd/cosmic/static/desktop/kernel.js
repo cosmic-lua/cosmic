@@ -1,17 +1,11 @@
 // The page's part of a program's system calls: it starts programs, joins their streams to the tailnet, to the browser's
 // own fetch or to one another, and keeps their files.
 import {quoted} from './agent.js';
+import {LINK, from64, to64} from './bytes.js';
 import {netted} from './net.js';
 import {windowed} from './windows.js';
 import * as Measure from './measure.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
-export const from64 = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), c => c.charCodeAt(0));
-export function to64(bytes) {
-  if (bytes.toBase64) return bytes.toBase64();
-  let text = '';
-  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  return btoa(text);
-}
 /** The companies whose models `cosmic agent` asks (cmd/cosmic/tabos/ways.tl): where they are, and the variable of a program that holds
  *  a word in place of the key. */
 const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.openai.com', OPENROUTER_API_KEY: 'openrouter.ai'};
@@ -21,15 +15,13 @@ const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-e
 const KEY_HEADERS = /^(authorization|x-api-key|x-github-api-version)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
-const MEETS_MS = 30_000, DESKTOP = '/run/desktop.sock', JUDGE = '/run/judge.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
+const MEETS_MS = 30_000, DESKTOP = '/run/desktop.sock', JUDGE = '/run/judge.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/';
 /** What a build left is kept up to this many bytes. */
 const BUILT_MOST = 1 << 30;
 /** What goes on from the builds before it. The others do not wait for what is on the disk. */
 const BUILDING = /^(build|cache|check|compile|docs|fix|lsp|pack|profile|sql|test|todos|uses)$|\.tl$/;
-const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
+const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20;
 
-/** The mode of a symbolic link (program.js). */
-const LINK = 0o120777;
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
 export const models = host => Object.values(MODELS).includes(host);
 
@@ -44,15 +36,6 @@ const joined = parts => {
 export const COSMIC = '/cosmic.db';
 /** Where the version of a file that the person had is kept, once an agent changes it. */
 export const before = path => '.old/' + path;
-/** Whether the directory `at` is in a clone of cosmic, one of the `files`. */
-function cosmics(at, files) {
-  const names = new Set(files.map(([name]) => name));
-  if (!(at + '/').startsWith(HERE)) return false;
-  for (let base = (at + '/').slice(HERE.length); ; base = base.replace(/[^/]*\/$/, '')) {
-    if (names.has(base + 'cmd/cosmic/main.tl') && names.has(base + 'bin/zig')) return true;
-    if (!base) return false;
-  }
-}
 
 /** What a program started. `asked` notes that it asked for a key itself, and `stop` ends it. */
 class Run {
@@ -70,7 +53,7 @@ class Run {
 
 /** What the person's builds left, on the disk: a worker of its own (built.js) reads and writes it. */
 class Built {
-  constructor(pool, secret) { Object.assign(this, {store: {pool, secret, published: BUILDS}, heard: []}); }
+  constructor(pool, secret) { Object.assign(this, {store: {pool, secret}, heard: []}); }
   /** What the worker answers to `message`. It starts with the first, as most who open the page build nothing. */
   ask(message) {
     if (!this.worker) {
@@ -187,22 +170,6 @@ export class Kernel {
     return this.built;
   }
 
-  /** What was compiled of cosmic's own tree, or null where the page has none: without it `cosmic test` there takes minutes.
-   *  It goes to a program where no build before it left its own. */
-  builds() {
-    const whole = async () => {
-      const parts = [], signal = AbortSignal.timeout(BUILDS_MOST_MS);
-      // desktop/publish.sh cuts it: each part but the last is full. All of them, or nothing.
-      do {
-        const got = await fetch(new URL('builds.db.' + 'abcdefgh'[parts.length], import.meta.url), {signal});
-        if (!got.ok) return null;
-        parts.push(await got.blob());
-      } while (parts.at(-1).size === BUILDS_PART);
-      return new Blob(parts);
-    };
-    return this.compiled ??= whole().then(blob => blob && [...['', 'cosmic/', 'cosmic/build/'].map(at => [`${HOME}.cache/${at}`, null, 0o700]), [BUILDS, blob, 0o600]]).catch(() => { this.compiled = null; return null; });
-  }
-
   /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints.
    *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
    *  `exec(asked, run)` runs what a terminal's shell starts, and gives its status. `policies` are the texts of those that hold the program.
@@ -285,8 +252,6 @@ export class Kernel {
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready(), this.meets()]).then(async ([files, {env: held}]) => {
       if (over) return;
       const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
-      // The shell hands on what it was started with, so this comes last.
-      if (/^(build|check|fix|lsp|test)$/.test(words[0]) && cosmics(env.PWD, files)) env.COSMIC_BUILD_CACHE = BUILDS;
       const given = {}, mine = words.some(word => /^--mcp(=|$)/.test(word));
       if (agent && !inside && mine) say('the servers are those of --mcp alone, so the agent does not see the desktop\n');
       if (agent && !inside && !mine) {
@@ -298,7 +263,6 @@ export class Kernel {
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
       }
       const built = [...(keeper === this && BUILDING.test(words[0]) ? await this.left() : keeper?.built) ?? []];
-      if (env.COSMIC_BUILD_CACHE === BUILDS && !built.some(([path]) => path === BUILDS)) built.push(...await this.builds() ?? []);
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name]; else if (agent?.by_person) env.COSMIC_AGENT_JUDGE = JUDGE;
       await this.command.start(worker, {args: ['cosmic', ...words], env, files, built, given, terminal, policies, windows: this.windows, machines: this.machines});

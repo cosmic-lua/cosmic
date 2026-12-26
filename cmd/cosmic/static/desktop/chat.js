@@ -2,13 +2,12 @@
 // person writes in. What is said and done there goes, a line for each thing, to `session` (session.js), which the window's app
 // apps/chat.tl draws. A talk at the prompt of a terminal draws it itself (prompt.js).
 import {noted} from './comment.js';
+import {classed as el} from './dom.js';
 import {Ear} from './hear.js';
 import * as Measure from './measure.js';
 import {Session} from './session.js';
-import {bare} from './terminal.js';
 
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
-const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
 const STOP_MS = 1200, NOTES_MOST = 50, LINKS_MOST = 6, JUDGED_MOST = 12;
 
