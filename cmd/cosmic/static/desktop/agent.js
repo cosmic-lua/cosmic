@@ -544,7 +544,7 @@ export class Agent {
     return this.look();
   }
   async close({windows}) {
-    const all = windows.map(id => this.window(id)), written = all.find(w => w.unsaved || w.chat?.text.value.trim());
+    const all = windows.map(id => this.window(id)), written = all.find(w => w.unsaved || w.chat?.text.value.trim() || w.chat?.notes.length);
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
     // A line that the person types is their word.
     if (written && !this.typed) throw new Error(`window ${written.id}, ${plainly(written.name ?? written.heading())}, holds a text of the person's that is not saved: ask them to save it or send it${all.length > 1 ? '. None of the windows was closed' : ''}`);

@@ -164,8 +164,8 @@ export class Chat {
    *  wait for the next message, and answers no question. `answers`: a question's buttons and fields gave it. */
   async say(text, page = false, alone = page, answers = false) {
     if (this.closed) throw new Error('that chat is closed');
-    const notes = !alone && !answers && this.notes.length > 0;
-    if (!text.trim() && !notes) return;
+    const takes = !alone && !answers, empty = () => !text.trim() && !(takes && this.notes.length);
+    if (empty()) return;
     // What it cannot take now stays, to be sent later: words that were spoken stand nowhere else.
     const no = this.stopped || this.page.elsewhere();
     if (no && !page && !answers) this.keeps(text);
@@ -182,8 +182,10 @@ export class Chat {
     if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
     if (this.page.elsewhere()) return this.say(text, page, alone, answers);
     if (!page && !answers && text.trim() === '/clear') return this.clears();
+    // Another message may have taken the notes meanwhile.
+    if (empty()) return;
     if (!alone) this.unasks();
-    if (notes) { text = noted(this.notes.splice(0)) + (text.trim() ? '\n' + text : ''); this.shows(); }
+    if (takes && this.notes.length) { text = noted(this.notes.splice(0)) + (text.trim() ? '\n' + text : ''); this.shows(); }
     const steers = this.busy, own = !page && !answers; if (!alone) this.unsaid = [];
     // A program has the keys that there were when it began.
     if (this.picked && !steers && this.program && this.signed !== String(signed)) { this.drop(); mine = this.epoch; }
@@ -253,7 +255,7 @@ export class Chat {
     if (windows.length || turn.files.size) this.left([...turn.files], windows);
   }
   /** What the person wrote that the agent has not heard, with the words it is about. */
-  unsent() { return [...this.unsaid, this.draft(), this.text.value].filter(Boolean).join('\n'); }
+  unsent(notes = true) { return [...this.unsaid, notes ? this.draft() : '', this.text.value].filter(Boolean).join('\n'); }
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
     if (!this.busy || this.stopped) return;

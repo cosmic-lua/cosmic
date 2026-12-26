@@ -60,5 +60,8 @@ local function test_where_too_many_stand_the_last_ones_are_open()
   assert(shown(spots, 500, 430) == "a b (c) (d)")
   spots[1], spots[4] = spots[4]!, spots[1]!
   assert(shown(spots, 500, 430) == "(a) b (c) d")
+  for i, place in ipairs(Layout.columns(500, 100, spots)) do
+    assert(place.height == 36 and place.y + place.height <= 100 and (i == 1) == (place.y == 6))
+  end
   assert(shown(spots, 500, 60) == "(a) (b) (c) (d)", "a desktop with no room breaks nothing")
 end

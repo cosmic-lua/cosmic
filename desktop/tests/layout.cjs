@@ -18,6 +18,12 @@ const drag=async(name,x,y)=>{const at=await p.locator('.window',{has:p.locator(`
 await drag('b.txt',1000,850);assert.match(await shown(),/b\.txt$/,await shown());await drag('b.txt',300,5);assert.match(await shown(),/^b\.txt/,await shown());
 // An agent that places one has it stand in a column too, and one that closes leaves its room.
 await p.evaluate(()=>tab.desk.windows().find(w=>w.path==='b.txt').shut());await until(two.includes('1 |')&&(await shown()).startsWith('1')?'1 | a.txt':'a.txt | 1');
+// What is pressed stays below the pointer: in a full column a press on the title line of a small window opens it once it is over.
+await p.setViewportSize({width:800,height:300});for(let i=0;i<60&&!/\(/.test(await shown());i++)await wait(100);const small=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.node.offsetHeight===36);return {id:w.id,key:w.key,y:w.node.offsetTop};});
+const title=await p.evaluateHandle(id=>tab.desk.windows().find(w=>w.id===id).node.querySelector('h2'),small.id),spot=await title.asElement().boundingBox();await p.mouse.move(spot.x+10,spot.y+9);await p.mouse.down();await wait(400);assert.equal(await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).node.offsetHeight,small.id),36);
+await p.mouse.up();await p.waitForFunction(id=>tab.desk.windows().find(w=>w.id===id).node.offsetHeight>36,small.id);
+// The columns come back with the room.
+await p.setViewportSize({width:1360,height:860});await until(two);
 // Free again, they stay as they are.
 const was=await box();await write('.config/cosmic/settings','desktop: layout free\n');await p.waitForFunction(()=>!document.querySelector('#desk.columns'));await wait(300);assert.deepEqual(await box(),was);assert.equal(free.length,2);
 await write('.config/cosmic/settings','desktop: layout rows\n');await p.waitForFunction(()=>tab.desk.log().some(line=>/layout is one of free, columns/.test(JSON.stringify(line))));

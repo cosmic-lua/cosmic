@@ -311,13 +311,17 @@ const tab = {
   tells(id, text, typed) {
     const w = talks().find(w => w.id === id);
     if (!w) throw new Error(`window ${id} has no agent to talk with; desk agents lists those that have`);
-    desk.sayable(text, w); return typed ? w.chat.say(text, false, true) : w.chat.say(`From a line in a terminal:\n\n${text}`, true);
+    desk.sayable(text, w); if (!typed) unasked++;
+    return typed ? w.chat.say(text, false, true) : w.chat.say(`From a line in a terminal:\n\n${text}`, true);
   },
   /** Sends the notes that wait for the agent of the window `id`, or for the one agent that has some, and gives their number. */
-  sends(id) {
+  async sends(id) {
     const all = talks().filter(w => w.chat.notes.length && (id === undefined || w.id === id));
     if (all.length !== 1) throw new Error(all.length ? `notes wait in more windows than one: send ${all.map(w => w.id).join(', or send ')}` : `no notes wait${id === undefined ? '' : ` in window ${id}`}`);
-    const [{chat}] = all, {length} = chat.notes; chat.say('').catch(error => note(error.message)); return length;
+    const [w] = all, {length} = w.chat.notes;
+    if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic key openrouter');
+    desk.asked(); desk.sayable(w.chat.draft(), w); w.chat.say('').catch(error => note(error.message));
+    return length;
   },
   install: () => install(), edit: (path, at) => edit(path, undefined, true, at), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
@@ -330,7 +334,7 @@ function lent(agent) {
 /** Where the first chat and the terminals keep the sessions of agents. */
 const SESSIONS = '/home/tab/.local/share', in_terminal = home => [...agents.values()].some(agent => agent.terminal && agent.sessions === home);
 const events = new Events();
-events.heard = event => { if (event.what === 'opened' || event.what === 'closed') { shows(); lays(); } };
+events.heard = event => { if (event.what === 'opened' || event.what === 'closed') { shows(); notes_shown(); lays(); } };
 /** Tells the programs the files of each window (windows.js). */
 function shows() {
   const files = ['ctl', 'body', 'settings'], talks = [...files, 'session'], open = [...talks, 'in', 'draft'];
@@ -784,11 +788,12 @@ function shape() {
 }
 /** What brings `w` back, but for the text of an editor that was saved. */
 function record(w) {
-    const {left, top, width, height} = w.node.style, one = {key: w.key, id: w.id, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
+    const {left, top, width, height} = w.node.style, one = {key: w.key, id: w.id, at: [left, top, width, height], wide: w.node.classList.contains('wide'), ...(layout === 'columns' && w.at ? {across: w.at.across} : {})};
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
     if (w.chat && !w.terminal) one.name = w.name;
-    if (w.chat && !w.terminal && w.chat.unsent()) one.draft = w.chat.unsent();
+    if (w.chat && !w.terminal && w.chat.unsent(false)) one.draft = w.chat.unsent(false);
+    if (w.chat?.notes.length) one.notes = w.chat.notes.map(({range, ...note}) => note);
     if (w.label) one.label = w.label;
     // What a chat was set to is its session's once it has answered.
     const chosen = {...(w.chat && !w.terminal ? {...(w.chosen?.tag === undefined ? {} : {tag: w.chosen.tag}), ...(w.chat.picked ? {model: w.chat.picked} : {})} : w.chosen)}; if (Object.keys(chosen).length) one.chosen = chosen;
@@ -814,7 +819,7 @@ function read_closed(id, bytes) {
   const good = {chat: /^chat/, terminal: /^terminal /, editor: /^edit ./}[one?.kind]?.test(one.key) && words(one.at) && one.at.length === 4 && typeof one.title === 'string' && typeof one.closed === 'string' &&
     (one.kind !== 'terminal' || (words(one.past) && Array.isArray(one.text) && one.text.every(words)));
   if (!good) throw new Error('it is no closed window');
-  const {app, page, ...rest} = one;
+  const {app, page, notes, ...rest} = one;
   return {...rest, id};
 }
 /** Finds the closed windows, but for those that are `open` again. */
@@ -836,6 +841,8 @@ function puts_by(w) {
   if (w.lost) return;
   // Of a talk whose program did not start yet, only its files say whether there is one.
   const talked = w.chat?.id > 0 || (w.chat?.id === 0 && !w.terminal && (w.chat.busy || w.chat.sent.length > 0)), unsure = !!w.chat && w.chat.id === null, one = record(w), {id} = w;
+  // Any program may write the file of a closed chat, so its notes, which are the person's word, stand in the message field, where all of them is seen.
+  if (one.notes) { one.draft = w.chat.unsent(); delete one.notes; }
   if (w.agent || !(talked || unsure || one.draft !== undefined || w.terminal?.past.length)) return;
   const title = w.name ?? w.heading(), said = w.says(), whole = {...one, kind: w.kind(), title, closed: new Date().toISOString()};
   const keep = async () => {
@@ -908,10 +915,10 @@ async function keepShape() {
   await tab.secret('desk', now);
   shaped = now;
 }
-function placedAs(w, {at, wide, label, chosen}) {
+function placedAs(w, {at, across, wide, label, chosen}) {
   const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
   Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
-  w.node.classList.toggle('wide', wide); if (layout === 'columns') stands_at(w);
+  w.node.classList.toggle('wide', wide); stands_at(w); if (typeof across === 'number') w.at.across = across;
   if (label) w.labels(label);
   if (chosen) { w.chosen = {...chosen}; w.sets?.(); if (chosen.tag !== undefined) tagged(w); }
   return w;
@@ -946,7 +953,7 @@ function anew(one) {
   if (one.key.startsWith('view ')) { view(one.key.slice(5)).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ') && DEVICE.test(one.key.slice(5))) { devices.push(one); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
-  else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) { const {text} = chat(Number(one.key.slice(5) || 1), one.name).chat; if (one.draft) { text.value = one.draft; text.dispatchEvent(new Event('input')); } } else return null;
+  else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) { const talk = chat(Number(one.key.slice(5) || 1), one.name).chat, {text} = talk; for (const note of one.notes ?? []) talk.adds(note); if (one.draft) { text.value = one.draft; text.dispatchEvent(new Event('input')); } } else return null;
   return placedAs(windows.get(one.key), one);
 }
 /** Whether the tab is on no tailnet that a window of a site would wait for. */
@@ -1000,7 +1007,7 @@ async function back() {
   if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
   top ??= windows.get('terminal 1');
   pen.fresh();
-  await layouts();
+  await layouts(true);
   if ((await tab.files()).some(file => file.path === LOOK)) await dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message));
   front(top); ((!top.terminal && top.chat?.text) || (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
 }
@@ -1181,30 +1188,40 @@ function fresh_id() {
 /** The setting of the desktop itself, a line of the person's file of defaults: `desktop: layout columns`. */
 const LAYOUT = {name: 'layout', value: 'free', choices: ['free', 'columns']};
 let layout = LAYOUT.value, laying;
-/** Reads that setting. */
-async function layouts() {
+/** Reads that setting; at the `start`, windows that came back bring their columns. */
+async function layouts(start = false) {
   const got = (await begins(['desktop'], [LAYOUT]).catch(error => { note(error.message); return []; }))[0]?.value ?? LAYOUT.value;
   if (got === layout) return;
   layout = got; $('desk').classList.toggle('columns', got === 'columns');
-  for (const w of windows.values()) stands_at(w);
+  for (const w of windows.values()) if (!start || !w.at) stands_at(w); else lays();
 }
-/** Keeps where `w` stands now, or where the person let go of it, as parts of the desktop, for the next layout. */
-function stands_at(w, x = w.node.offsetLeft + w.node.offsetWidth / 2, y = w.node.offsetTop + w.node.offsetHeight / 2) {
-  const {width, height} = desk.size(); w.at = {across: x / width, down: y / height}; lays();
+/** Keeps where `w` stands, or where the person let go of it, as parts of the desktop, for the next layout. Its style says so also where it has the whole screen. */
+function stands_at(w, x, y) {
+  const {width, height} = desk.size(), [left, top, wide, tall] = ['left', 'top', 'width', 'height'].map(side => parseFloat(w.node.style[side]) || 0);
+  w.at = {across: (x ?? left + wide / 2) / width, down: (y ?? top + tall / 2) / height}; lays();
 }
-/** Has the windows stand where the layout puts them (cmd/cosmic/tabos/layout.tl), once what goes on now is done. */
+/** Has the windows stand where the layout puts them (cmd/cosmic/tabos/layout.tl), once what goes on now is done, and no pointer is down: what it presses or drags stays below it. */
 function lays() {
   if (layout !== 'columns' || PHONE.matches) return;
   clearTimeout(laying); laying = setTimeout(async () => {
+    if (pressed) { waits = true; return; }
     const mine = laying, {width, height} = desk.size(), all = stack();
-    const {places} = await cosmic('layout', {width, height, spots: all.map(({id, at}) => ({id, ...at}))});
+    const {places} = await cosmic('layout', {width, height, spots: all.map(({id, at}) => ({id, ...at}))}).catch(error => { note(error.message); return {places: []}; });
     if (mine !== laying) return;
+    if (pressed) { waits = true; return; }
     for (const {id, x, y, width: wide, height: tall} of places) {
       const w = all.find(w => w.id === id);
-      Object.assign(w.node.style, {left: x + 'px', top: y + 'px', width: wide + 'px', height: tall + 'px'}); w.at = {across: (x + wide / 2) / width, down: (y + tall / 2) / height};
+      Object.assign(w.node.style, {left: x + 'px', top: y + 'px', width: wide + 'px', height: tall + 'px'});
+      // It stays of the column that it was put in, also while there is room for fewer.
+      w.at = {across: w.at?.across ?? (x + wide / 2) / width, down: (y + tall / 2) / height};
     }
   });
 }
+let pressed = false, waits = false;
+const lifted = () => { pressed = false; if (waits) { waits = false; lays(); } };
+addEventListener('pointerdown', () => { pressed = true; }, true); addEventListener('pointerup', lifted, true); addEventListener('pointercancel', lifted, true);
+// A mouse that is let go over a page in a frame tells only that page.
+addEventListener('pointermove', event => { if (pressed && !event.buttons) lifted(); }, true);
 addEventListener('resize', () => lays());
 /** The ids that windows have or had, and those of the windows that were open last: of an app by `app FILE`, of others by their key. Sites and terminals
  *  are counted anew, so they bring theirs. */
@@ -1213,9 +1230,10 @@ const used = new Set(), expected = new Map();
 const ahead = new Map(), AHEAD_MS = 2000;
 function el(name, text, more = {}) { const node = document.createElement(name); if (text != null) node.textContent = text; return Object.assign(node, more); }
 function front(w) {
+  const was = w.node.classList.contains('front');
   w.node.style.zIndex = ++height;
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
-  w.node.dispatchEvent(new Event('turn', {bubbles: true})); lays();
+  w.node.dispatchEvent(new Event('turn', {bubbles: true})); if (!was) lays();
   // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
   if (!PHONE.matches || w.node.contains(document.activeElement)) return;
   // Who writes in a sheet or a question goes on there.
@@ -1264,10 +1282,14 @@ function show(key, title, wide, tall, right = false, id = expected.get(key)) {
     head.ondblclick = event => { if (!event.target.closest('button, select') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
       if (event.target.closest('button, select') || node.classList.contains('wide') || PHONE.matches) return;
-      const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop;
+      const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop, at = {left: node.offsetLeft, top: node.offsetTop};
       head.setPointerCapture(event.pointerId);
       head.onpointermove = e => { node.style.left = e.clientX - x + 'px'; node.style.top = Math.max(0, e.clientY - y) + 'px'; };
-      head.onpointerup = head.onpointercancel = e => { head.onpointermove = null; if (layout === 'columns') { const desk = $('desk').getBoundingClientRect(); stands_at(w, e.clientX - desk.left, e.clientY - desk.top); } };
+      head.onpointercancel = () => { head.onpointermove = null; };
+      head.onpointerup = e => {
+        const moved = e.clientX - x !== at.left || e.clientY - y !== at.top; head.onpointermove = null;
+        if (moved && layout === 'columns') { const desk = $('desk').getBoundingClientRect(); stands_at(w, e.clientX - desk.left, e.clientY - desk.top); }
+      };
     };
     windows.set(key, w); $('desk').append(node); events.tell('opened', {window: w.id, title});
   }
@@ -1292,7 +1314,7 @@ addEventListener('keydown', event => { if (!event.defaultPrevented && (event.tar
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (!leaving && (reporting?.() || [...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
+  if (!leaving && (reporting?.() || document.querySelector('#remark:not([hidden]) textarea')?.value.trim() || [...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
 const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log: () => own('log'), guide, pen: () => pen.starts(), chat: last_chat, agent: () => { another_chat(talk()?.next); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
@@ -1689,8 +1711,8 @@ const folder_of = ({w, folder}) => folder ?? (w.terminal ? stands(w) : /^[^/].*\
 const {show: offered_at, remarks} = commenting({
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare,
   may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: bare(w.name ?? w.heading())})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
-  adds: (id, one) => { const w = [...windows.values()].find(w => w.id === id && w.chat) ?? talk_on() ?? chat(); try { w.chat.adds(one); } catch (error) { note(error.message); } return w.id; },
-  sends: id => { try { tab.sends(id); } catch (error) { note(error.message); } },
+  adds: (id, one) => { const w = id ? talks_on().find(w => w.id === id) : talk_on() ?? chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
+  sends: id => { tab.sends(id).catch(error => note(error.message)); },
   opens: async got => {
     const named_so = await tab.meant(got.raw.trim(), folder_of(got));
     return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));

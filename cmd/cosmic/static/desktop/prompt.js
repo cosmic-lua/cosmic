@@ -29,7 +29,7 @@ export class Talk extends Chat {
     this.since = [this.since, since].filter(Boolean).join('\n').slice(-3000);
     if (!this.works()) this.part('talk asked');
     const mine = this.coming = {};
-    try { await this.say(line); } finally { if (this.coming === mine) this.coming = null; this.text.value = ''; }
+    try { await this.say(line); } finally { if (this.coming === mine) { this.coming = null; this.page.working(); } this.text.value = ''; }
   }
   /** With the person's words goes what they saw since, so that "why did that fail?" needs no look. `SHOWED` in cmd/cosmic/agent_auto.tl knows it by how it begins. */
   give(command) {

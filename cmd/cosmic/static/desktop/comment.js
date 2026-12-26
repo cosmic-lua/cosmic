@@ -92,12 +92,18 @@ function remarking(page) {
   const make = (name, more) => Object.assign(document.createElement(name), more);
   const form = make('form', {id: 'remark', hidden: true}), words = make('p'), field = make('textarea', {rows: 2, placeholder: 'Your remark', ariaLabel: 'Your remark'}), to = make('select', {ariaLabel: 'Agent that gets it'});
   const add = make('button', {className: 'main', textContent: 'Add'}), send = make('button', {type: 'button', textContent: 'Send'}), row = make('div');
-  row.append(to, add, send); form.append(words, field, row); document.body.append(form);
+  const wrong = make('p', {className: 'bad', role: 'status'}), off = make('button', {type: 'button', textContent: '×', ariaLabel: 'Drop this remark'});
+  row.append(to, off, add, send); form.append(words, field, wrong, row); document.body.append(form);
   let now = null;
-  const shut = () => { form.hidden = true; now = null; field.value = ''; };
-  /** Keeps the note, and gives the chat that has it. */
-  const adds = () => { const {range, words, from} = now, id = page.adds(to.value, {words, from, range, remark: field.value.trim()}); shut(); return id; };
-  const sends = () => page.sends(adds());
+  const shut = () => { form.hidden = true; now = null; field.value = wrong.textContent = ''; };
+  const lists = () => to.replaceChildren(...page.talks(now.w).map(({id, title}) => make('option', {value: id, textContent: title})));
+  /** Keeps the note, and gives the chat that has it. Where that chat takes none, the line stays, and says why. */
+  const adds = () => {
+    const {range, words, from} = now;
+    try { const id = page.adds(to.value, {words, from, range, remark: field.value.trim()}); shut(); return id; } catch (error) { lists(); wrong.textContent = error.message; return null; }
+  };
+  const sends = () => { const id = adds(); if (id !== null) page.sends(id); };
+  off.onclick = shut;
   form.onsubmit = event => { event.preventDefault(); if (event.isTrusted && now) adds(); };
   send.onclick = event => { if (event.isTrusted && now) sends(); };
   field.onkeydown = event => {
@@ -107,9 +113,9 @@ function remarking(page) {
   };
   return (got, at = {}) => {
     // What was written on other words is not lost.
-    if (now && field.value.trim()) adds();
-    now = got; words.textContent = got.words.replace(/\s+/g, ' ').trim().slice(0, 200);
-    to.replaceChildren(...page.talks(got.w).map(({id, title}) => make('option', {value: id, textContent: title})));
+    if (now && field.value.trim() && adds() === null) return;
+    now = got; wrong.textContent = ''; words.textContent = got.words.replace(/\s+/g, ' ').trim().slice(0, 200);
+    lists();
     form.hidden = false;
     const {offsetWidth: width, offsetHeight: height} = form, room = self.visualViewport?.height ?? innerHeight, put = (wish, most) => Math.max(8, Math.min(most - 8, Number.isFinite(wish) ? wish : most / 2)) + 'px';
     form.style.left = put(parseFloat(at.left), innerWidth - width); form.style.top = put(parseFloat(at.top), room - height);

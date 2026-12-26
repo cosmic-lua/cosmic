@@ -28,7 +28,7 @@ end
 ---
 --- A window stays in the column where it is, and a new one goes to the column that has the fewest. No column is empty: it takes one of
 --- those that have more. Where a column has more windows than fit, those that were in front last are open, and of the others the
---- title line is seen.
+--- title line is seen. Where not even those fit, they overlap.
 function Layout.columns(width: integer, height: integer, spots: {Layout.Spot}): {Layout.Place}
   local places: mut {Layout.Place} = {}
   local count = math.min(#spots, COLUMNS, math.max(1, width // WIDE))
@@ -83,11 +83,15 @@ function Layout.columns(width: integer, height: integer, spots: {Layout.Spot}): 
     table.sort(latest)
     local last_open = latest[open]!
     local tall = math.max(LINE, (room - LINE * (#column - open)) // open)
-    local y = GAP
+    -- How far one stands below the end of the one before it.
+    local y, step = GAP, GAP
+    if LINE * #column > room and #column > 1 then
+      step = math.min(GAP, math.max(0, height - GAP - LINE) // (#column - 1) - LINE)
+    end
     for _, one in ipairs(column) do
       local high = if one <= last_open then tall else LINE end
       table.insert(places, { id = spots[one]!.id, x = GAP + (c - 1) * (wide + GAP), y = y, width = wide, height = high })
-      y = y + high + GAP
+      y = y + high + step
     end
   end
   return places
