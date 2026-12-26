@@ -15,6 +15,7 @@ import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting, quoted} from './comment.js';
 import {finder, finding} from './find.js';
+import {FILE as MARKS, marking} from './marks.js';
 import {colored, editor} from './highlight.js';
 import {HOLD_MS, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
@@ -305,7 +306,7 @@ function shows() { kernel.shows([...[...windows.values()].map(w => w.id), ...clo
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of [...windows.values(), ...ahead.values()]) w.follows?.(path, from); if (own_name(path)) unready(); ready_soon(); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of [...windows.values(), ...ahead.values()]) w.follows?.(path, from); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -883,6 +884,7 @@ async function back() {
   // The tunnel may have come up meanwhile, and told so before there was a window that waits.
   if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
   top ??= windows.get('terminal 1');
+  pen.fresh();
   if ((await tab.files()).some(file => file.path === LOOK)) await dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message));
   front(top); ((!top.terminal && top.chat?.text) || (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
 }
@@ -1105,7 +1107,7 @@ document.addEventListener('fullscreenchange', () => { if (document.fullscreenEle
 addEventListener('beforeunload', event => {
   if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log, guide, chat: last_chat, agent: () => { another_chat(talk()?.model); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
+const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log, guide, pen: () => pen.starts(), chat: last_chat, agent: () => { another_chat(talk()?.model); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
 /** The windows of the desktop's own that are apps (apps/ beside this file), each with its title and size. The person's file of the same name,
  *  apps/NAME.tl, takes its place. */
@@ -1411,6 +1413,11 @@ const talk_on = w => [w, w?.agent?.talk?.w, ...desk.windows()].find(one => one?.
 commenting({
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare, front,
   chat: w => talk_on(w) ?? chat(), may: w => !!talk_on(w) || windows.get('terminal 1')?.chat?.on === true,
+});
+const pen = marking({
+  desk: $('desk'), windows: stack, title: w => bare(w.name ?? w.heading()), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
+  read: async () => decoder.decode(await kernel.bytes(MARKS) ?? new Uint8Array()), cosmic: ask => cosmic('marks', {width: $('desk').clientWidth, height: $('desk').clientHeight, ...ask}),
+  ask: words => { const w = talk_on() ?? chat(); front(w); w.chat.quote({words, from: `what I drew on the desktop, the file ${MARKS}`}); },
 });
 /** What the page does for the talk of `w`: `number` is that of a chat, and `titled` its title. Each window has sessions of its own, as two
  *  programs cannot write the same. */
