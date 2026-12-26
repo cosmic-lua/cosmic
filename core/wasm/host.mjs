@@ -1539,7 +1539,7 @@ export class Host {
         if (this.store(into).store !== this.store(from).store) refuse(E.XDEV);
         if (old && (old.kind === 'dir') !== (node.kind === 'dir')) refuse(old.kind === 'dir' ? E.ISDIR : E.NOTDIR);
         if (old?.kind === 'dir' && this.children(into).length > 0) refuse(E.NOTEMPTY);
-        for (const [path, one] of [...this.nodes].filter(([path]) => path === from || path.startsWith(from + '/'))) {
+        for (const [path, one] of node.kind === 'dir' ? [...this.nodes].filter(([path]) => path === from || path.startsWith(from + '/')) : [[from, node]]) {
           const moved = into + path.slice(from.length);
           one.store.move(one.bytes, this.store(path).within, this.store(moved).within);
           this.nodes.delete(path);

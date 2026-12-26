@@ -168,7 +168,7 @@ local function read(store: Stored.Store, words: {string}, notes: {Note}): (Answe
     if last == nil then return { text = "No feedback waits.\n" } end
     local ok, why = store.keys:write("store.heard", tostring(last.number))
     if ok == nil then return nil, why end
-    return { text = table.concat(out) .. "`cosmic feedback NUMBER` shows one, and with --done deletes it.\n" }
+    return { text = table.concat(out) .. "`cosmic feedback NUMBER` shows one, with --done deletes it, and with --invite NAME says yes to one who asks for an invite.\n" }
   end
   local number = if words[1]!:find("^[1-9]%d*$") ~= nil and #words[1]! < 15 then math.tointeger(tonumber(words[1])) else nil end
   local invites = words[2] == "--invite" and #words == 3

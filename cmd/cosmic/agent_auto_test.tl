@@ -240,6 +240,10 @@ local function test_a_later_run_knows_what_was_allowed()
     assert(judged:refusal("label", "7") == nil and kept[1] == "label7")
     assert(s.last:find('\\"done\\":\\"pay\\"', 1, true) ~= nil, s.last)
     assert(assert(judged:refusal("mail", "")):find("disk full", 1, true) ~= nil)
+    -- What was let by for a talk that the person cleared is not told of.
+    table.insert(s.earlier, { role = "assistant", content = Json.array({ { type = "clear" } }) })
+    on(s, "pay again")
+    assert(judged:refusal("pay", "40") == nil and s.last:find('\\"done\\":\\"', 1, true) == nil, s.last)
   end)
 end
 
