@@ -59,6 +59,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
 local Innermost = require("internal.cosmic.innermost_guard")
+local Measured = require("internal.cosmic.measured")
 local Poll = require("cosmic.poll")
 
 -- The raw module behind this one lives under the reserved
@@ -1412,7 +1413,13 @@ local function fetched(url: string, opts: Fetch.Options, sent: Sent?): (Response
   elseif method == "POST" and body == nil then
     body = ""
   end
+  local began = if Measured.tell ~= nil then Clock.monotonic_ns() else 0 end
   local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, opts)
+  local tell = Measured.tell
+  if tell ~= nil then
+    local at = require("cosmic.url").parse(url)
+    tell("request", if at ~= nil then at.host else "" end, began, got == nil or got.status >= 400)
+  end
   if got == nil then return nil, why end
   local response: Response = {
     status = got.status, headers = got.headers, url = got.url, script = opts.script, closed = false, body = got.body, skip = nil,
