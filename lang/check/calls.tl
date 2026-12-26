@@ -70,13 +70,13 @@ local record Prepared
   --- How many positions the arguments fill, the last one's values included.
   mut count: integer
   --- Set when the last argument is a call or `...` that ends in `T...`.
-  mut tail: Type?
+  mut tail?: Type
   --- Whether the last argument may add values (a call or `...`).
   open: boolean
   --- The lists of a last argument that returns several, which are no values.
-  mut lists: {Alt}?
+  mut lists?: {Alt}
   --- The last argument, when it was expanded.
-  mut last: Ast.Exp?
+  mut last?: Ast.Exp
   --- Set where `lists` are passed on: a function called with them takes each as untrusted data ([`Calls.takes_lists`]).
   mut passed?: boolean
 end
@@ -93,14 +93,14 @@ local record Unmet
 end
 
 local record Instance
-  fn: Fn?
+  fn?: Fn
   why: string
   --- The type parameters that a shape the arguments lack left with no type, and nothing else reported (the instance
   --- holds `invalid` for them).
-  holes: {integer}?
+  holes?: {integer}
   --- One for each generic function passed as an argument that could not be taken because a type it was found for does
   --- not meet its bound: what `bound_unmet` says of it.
-  unmets: {Unmet}?
+  unmets?: {Unmet}
 end
 
 --- The steps of a generic call.
@@ -313,8 +313,8 @@ local function arity_problem(f: Fn, off: integer, n: integer, open: boolean): st
     return "too many"
   end
   if not open then
-    for pos = n + off + 1, np do
-      if f.params[pos].omittable ~= true then -- checked: nil_not_allowed
+    for pos, param in ipairs(f.params) do
+      if pos > n + off and param.omittable ~= true then
         return "too few"
       end
     end
@@ -334,7 +334,7 @@ local function tail_problem(ctx: Ctx, f: Fn, off: integer, n: integer, tail: Typ
   local maybe = ctx.store:optional(tail)
   local np = #f.params - off
   for pos = n + 1, np do
-    local want = f.params[pos + off].type -- checked: nil_not_allowed
+    local want = f.params[pos + off]!.type
     if strict == true then
       -- a function that raises where a value is missing, nil or not: the tail may be empty
       return pos, want, true
@@ -359,8 +359,8 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
   local np = #f.params - off
   local fixed = Naming.fixed(ctx, ctx.callee_module)
   local required = 0
-  for pos = 1 + off, #f.params do
-    if f.params[pos].omittable ~= true then -- checked: nil_not_allowed
+  for pos, param in ipairs(f.params) do
+    if pos > off and param.omittable ~= true then
       required = pos - off
     end
   end
@@ -458,7 +458,7 @@ function Calls.prepare(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asser
   local n = #args
   local last = args[n]
   local open = last ~= nil and ((last.kind == "Call") or (last.kind == "MethodCall") or (last.kind == "Vararg"))
-  local prep: Prepared = { known = {}, pending = {}, count = n, open = open } -- checked: literal_missing
+  local prep: Prepared = { known = {}, pending = {}, count = n, open = open }
   -- The arguments before an expanding last one are typed as the others; the last one gives the values it is known to
   -- give, and the tail.
   local written = if open then n - 1 else n end
@@ -956,7 +956,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   local tail = prep.tail
   if tail ~= nil then
     for pos = prep.count + 1, #c.params - off do
-      Generics.match(solver, c.params[pos + off].type, tail, "into", prep.count + 1) -- checked: nil_not_allowed
+      Generics.match(solver, c.params[pos + off]!.type, tail, "into", prep.count + 1)
     end
     local rest = c.rest
     if rest ~= nil then
@@ -1182,7 +1182,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
     local held = given[i]
     local bound = tp.bound
     if bound ~= nil then
-      if held.tag ~= "invalid" and not below(ctx, held, bound) and not walks_any(ctx, c, held) then -- checked: nil_not_allowed
+      if held ~= nil and held.tag ~= "invalid" and not below(ctx, held, bound) and not walks_any(ctx, c, held) then
         local builtin = Types.builtin_bound(bound)
         local lacking = Calls.lacking(ctx, held, bound)
         local msg = tq(ctx, held) .. " is the type parameter " .. quoted(Calls.parameter_name(ctx, c, i)) .. " of " .. name ..
@@ -1225,13 +1225,12 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
     end
   end
   if #problems > 0 and not loud then
-    return { why = problems[1], unmets = unmets } -- checked: literal_missing
+    return { why = problems[1], unmets = unmets }
   end
   local made = Relation.specialize(store, c, given)
   local sparse: Type? = nil
-  for i = 1, #c.tparams do
-    local held = given[i]
-    if made ~= nil and sparse == nil and (held.tag == "nil" or ((held.tag == "union") and held.nilable)) then -- checked: nil_not_allowed
+  for _, held in ipairs(given) do
+    if made ~= nil and sparse == nil and (held.tag == "nil" or ((held.tag == "union") and held.nilable)) then
       sparse = Calls.sparse(made)
     end
   end
@@ -1241,14 +1240,14 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       report(ctx, "array_of_optional", node, msg, "use a map `{integer: T}` for sparse data, or pass a value that is not " ..
           "optional: test it for nil first", { show(ctx, sparse) })
     end
-    return { why = msg, unmets = unmets } -- checked: literal_missing
+    return { why = msg, unmets = unmets }
   end
   if made == nil then
     if loud then
       report(ctx, "not_assignable", node, name .. " with these type arguments nests more than " .. tostring(Types.max_depth) ..
           " types deep", "name a part of the arguments with a record, which a type does not unfold")
     end
-    return { why = "its instance nests too deep", unmets = unmets } -- checked: literal_missing
+    return { why = "its instance nests too deep", unmets = unmets }
   end
   return { fn = made, why = "", holes = holes, unmets = unmets }
 end
@@ -1654,7 +1653,7 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
               failure = "argument " .. tostring(i) .. " is " .. tq(ctx, t) .. (if want ~= nil then ", where " .. wanted ..
                   " is wanted" else ", which it does not take" end)
               break
-            elseif pending[i] == true and (want == nil or not literal_fits(ctx, args[i], want)) then -- checked: index_may_be_nil
+            elseif pending[i] == true and (want == nil or not literal_fits(ctx, args[i]!, want)) then
               failure = "argument " .. tostring(i) .. " is a literal that is not " .. (if want ~= nil then "a " .. wanted else "taken" end)
               break
             end
@@ -1791,8 +1790,8 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
       local text = show(ctx, t)
       shown[#shown + 1] = text
     else
-      local literal = args[i]
-      shown[#shown + 1] = if (literal.kind == "String") then "string" elseif (literal.kind == "Boolean") then "boolean" elseif -- checked: nil_not_allowed
+      local literal = args[i]!
+      shown[#shown + 1] = if (literal.kind == "String") then "string" elseif (literal.kind == "Boolean") then "boolean" elseif
         (literal.kind == "FunctionLit") then "function" else "table" end
     end
   end
@@ -1959,7 +1958,7 @@ function Calls.refine(ctx: Ctx, call: Literals.Call, f: Fn): Fn
     if trouble ~= nil then
       return f
     end
-    local params: mut {Types.Param} = { f.params[1] } -- checked: index_may_be_nil
+    local params: mut {Types.Param} = { f.params[1]! }
     for _, kind in ipairs(kinds) do
       params[#params + 1] = { type = Calls.kind_type(ctx, kind) }
     end
@@ -2053,7 +2052,7 @@ function Calls.refine_overloads(ctx: Ctx, call: Literals.Call, list: {Type}): {T
       if #callback.params <= #given then
         local params: mut {Types.Param} = {}
         for i = 1, #callback.params do
-          params[i] = { type = given[i] } -- checked: index_may_be_nil
+          params[i] = { type = given[i]! }
         end
         local made = ctx.store:fn({ tparams = callback.tparams, params = params, rest = nil, rets = callback.rets })
         out[#out + 1] = Calls.with_callback(ctx, each, made)
@@ -2492,8 +2491,8 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
   -- The mark says what the last dispatch of the call found: a loop's body is walked again until it settles.
   ctx.plain_calls[node.id] = nil
   local list = cands or { ft }
-  local first = list[1]
-  if first.tag == "invalid" then -- checked: nil_not_allowed
+  local first = list[1]!
+  if first.tag == "invalid" then
     unchecked_arguments(ctx, args)
     return unknown_lists(ctx)
   elseif first.tag == "any" then

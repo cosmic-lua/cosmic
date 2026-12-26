@@ -873,9 +873,9 @@ function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Ty
       -- No common type, but each arm may be what the position wants.
       local ok = true
       for i, arm in ipairs(node.arms) do
-        ok = expect(ctx, arm.value, types[i], expected, " as an arm of this `if`") and ok -- checked: index_may_be_nil
+        ok = expect(ctx, arm.value, types[i]!, expected, " as an arm of this `if`") and ok
       end
-      local _ = expect(ctx, node.else_value, types[#types], expected, " as an arm of this `if`") -- checked: index_may_be_nil
+      local _ = expect(ctx, node.else_value, types[#types]!, expected, " as an arm of this `if`")
       return expected
     end
     if ctx.united_literals[node.id] == true then
@@ -883,7 +883,7 @@ function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Ty
       return ctx.store:union(types)
     end
     report(ctx, "arms_differ", node, "the arms of this `if` have no common type: " .. listed(type_names(ctx, types)),
-      "type the result: `local name: " .. show(ctx, types[1]) .. " = if ... end`, or make the arms one type") -- checked: index_may_be_nil
+      "type the result: `local name: " .. show(ctx, types[1]!) .. " = if ... end`, or make the arms one type")
     return Context.kept(ctx, node, ctx.store:union(types))
   end
   return both

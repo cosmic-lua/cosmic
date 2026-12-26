@@ -17,11 +17,11 @@ local record Values
   --- One type for each value, a call or `...` at the end expanded to what it returns.
   types: mut {Type}
   --- Set when the last expression ends in `T...` or is `...`: any number more values of this type.
-  mut tail: Type?
+  mut tail?: Type
   --- Set when the last expression is a call with several lists, which are no values.
-  mut lists: {Alt}?
+  mut lists?: {Alt}
   --- The last expression, when it was expanded.
-  mut last: Ast.Exp?
+  mut last?: Ast.Exp
 end
 
 local record ValueLists
@@ -42,7 +42,7 @@ end
 
 --- The type of `...` in the function being checked, reporting the one that has none.
 function ValueLists.vararg_rest(ctx: Ctx, e: Ast.Node): Type
-  local rest = ctx.frames[#ctx.frames].rest -- checked: nil_not_allowed
+  local rest = ctx.frames[#ctx.frames]!.rest
   if rest == nil then
     report(ctx, "vararg_outside", e, "`...` is used in a function that has no rest parameter",
       "declare the rest parameter `...: T`")
@@ -201,7 +201,7 @@ end
 --- The types of the expressions of `list`, each checked with the type its position expects (`wants[i]`, else
 --- `rest_want`), the last expanded when it is a call or `...`.
 function ValueLists.values_of(ctx: Ctx, list: {Ast.Exp}, wants: {integer: Type}?, rest_want: Type?): Values
-  local out: Values = { types = {} } -- checked: literal_missing
+  local out: Values = { types = {} }
   local n = #list
   for i, e in ipairs(list) do
     local want = rest_want
@@ -218,7 +218,7 @@ function ValueLists.values_of(ctx: Ctx, list: {Ast.Exp}, wants: {integer: Type}?
         for _, item in ipairs(alts[1].items) do
           out.types[#out.types + 1] = item
         end
-        out.tail = alts[1].tail -- checked: nil_not_allowed
+        out.tail = alts[1]!.tail
       elseif #alts == 0 then
         out.types[#out.types + 1] = ctx.store.never
       else

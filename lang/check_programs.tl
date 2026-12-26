@@ -467,10 +467,10 @@ end
 local function standard_program(prelude: string, stdlib: string):
     Declarations.Program, {string: Scopes.Global}, Programs.Run, Programs.Run
   local program = Declarations.new()
-  local globals: {string: Scopes.Global} = {}
+  local globals: mut {string: Scopes.Global} = {}
   local function add(file: string, text: string)
     for name, g in pairs(Scopes.declared(Parser.parse(Lexer.lex(text, file), file, "decl").chunk)) do
-      globals[name] = g -- checked: view_written
+      globals[name] = g
     end
   end
   add("lang/prelude.d.tl", prelude)
@@ -570,18 +570,18 @@ local function own_fact(v: any, kinds: string, name: string, strings?: {string},
       fails("a " .. kind .. ", the checker proved not " .. kinds)
     end
   end
-  local function among(list: {any}, value: any): boolean
-    for _, each in ipairs(list) do
+  local function among(list: {any: any}, value: any): boolean
+    for _, each in pairs(list) do
       if each == value then
         return true
       end
     end
     return false
   end
-  if strings ~= nil and kind == "string" and not among(strings, v) then -- checked: any_use
+  if strings ~= nil and kind == "string" and not among(strings, v) then
     fails("the string " .. tostring(v) .. ", the checker proved one of " .. table.concat(strings, ","))
   end
-  if v is {string: any} then -- checked: is_on_record
+  if v is {any: any} then
     if tables ~= nil and not among(tables, getmetatable(v)) then
       fails("a table of another class than the checker proved")
     end
@@ -596,7 +596,7 @@ local function own_fact(v: any, kinds: string, name: string, strings?: {string},
     elseif tag ~= nil and tags ~= nil then
       local field = v[tag]
       local listed = if tags is string then words_of(tags) else tags end
-      if not among(listed, field) then -- checked: any_use
+      if not among(listed, field) then
         fails("a table whose " .. tag .. " is " .. tostring(field) .. ", the checker proved one of " .. table.concat(listed, ","))
       end
     end

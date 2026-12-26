@@ -215,13 +215,13 @@ local record Declarations
     --- unless it is "declared".
     mut lower?: function(depth: integer, collections: integer)
     --- What its uses must meet ([`Declarations.Program.lower`] computes it when asked).
-    requires?: Requires
+    mut requires?: Requires
     --- How many arrays and maps the lowering in progress was inside when this alias began, so that a use of
     --- the alias inside itself tells whether an array or a map lies between.
-    mut collections: integer?
+    mut collections?: integer
     --- The declaration of kind `alias` that stands for it, once a use inside its own body needs a name to
     --- hold: the alias is then recursive, and its uses are that declaration's.
-    decl: Decl?
+    mut decl?: Decl
   end
 
   --- Which type parameters of a declaration or alias have to be dense (not optional) or keys, and which pass
@@ -279,15 +279,15 @@ local record Declarations
   --- A module as the program knows it.
   record Module
     name: string
-    export?: Entry
+    mut export?: Entry
     --- The type of what the module returns when that is no declaration but its type is written: a function with
     --- written parameters (a `local function` or a literal), or a local declared with a type.
-    value?: Type
+    mut value?: Type
     --- Whether [`Declarations.Program.lower`] ran for it.
-    lowered: boolean
+    mut lowered: boolean
     --- Whether it declares a global (a type or a value): a module that every other can name with no `require`.
     mut globals: boolean
-    errors: {Error}
+    errors: mut {Error}
     --- The names of the type parameters of the generic functions it declares, by the id of each one's type, so an
     --- error shows a function with the names its author wrote ([`Types.kept_names`]).
     mut fn_names?: mut {integer: {string}}
@@ -311,7 +311,7 @@ local record Declarations
     modules: mut {string: Module}
     --- The entries of declarations by module and names, and the declared globals by name.
     entries: mut {string: Entry}
-    globals: {string: Entry}
+    globals: mut {string: Entry}
     mut waiting: mut {Waiting}
     --- The names of the language's own modules: a `require` of one resolves to the binary's own module, which no module
     --- of the program can stand for, and a `require` of one the program lacks is a global to use directly.
@@ -321,7 +321,7 @@ local record Declarations
     requires: mut {Decl: Requires}
     --- The types of the values a declaration file declares as globals (`global print <const> = Lib.print`,
     --- `global arg: {string}`), by name: one type, or the overloads of a function in the order they are declared.
-    values: {string: {Type}}
+    values: mut {string: {Type}}
     --- The names of the parameters of each global a declaration file binds to a function field of a record
     --- (`global tostring <const> = StandardLibrary.tostring`), as the field writes them (as `params` keeps them), by
     --- name: a function type holds no names, so a tool that names the arguments of a call (completion) reads them here.
@@ -332,13 +332,13 @@ local record Declarations
     --
     -- TODO: write the statics into the row of the declaration, once the rows of the checker are written: a
     -- module that imports it reads them from the program until then.
-    statics: mut {Decl: {string: Types.Field}}
+    statics: mut {Decl: mut {string: Types.Field}}
     --- The fields of a record of a module in cosmic's grammar that are never nil and that no statement of the module gives
     --- the table of its functions (`function R.m(...)` or `R.m = ...` at the top level), by name: the table holds nil for
     --- each. A value of the record holds them: `size: integer`, or `m: function(self: R, ...)` that the constructor fills.
     --- False for one that a statement gives, but below a `return` that may hand the table out: only a module that requires
     --- this one may find nil.
-    absent: mut {Decl: {string: boolean}}
+    absent: mut {Decl: mut {string: boolean}}
     --- The names of the parameters a function field of a declaration writes, by field name and in order, from the first
     --- declaration of it (`find: function(s: string, pattern: string)` gives `{ "s", "pattern" }`): "" where only a type
     --- is written, and no name for `...`. A function type holds no names ([`Types`]), so a tool that names the arguments
@@ -708,7 +708,7 @@ local record Build
   supers: mut {Type}
   fields: mut {Types.Field}
   methods: mut {Types.Method}
-  mut array: Type?
+  mut array?: Type
   mut array_mut?: boolean
   --- The DDL of a class of `local schema`.
   mut schema?: string
@@ -728,8 +728,8 @@ end
 --- A use of a declaration or alias with type arguments.
 local record Use
   node: Ast.Node
-  decl: Decl?
-  alias: AliasInfo?
+  decl?: Decl
+  alias?: AliasInfo
   args: {Type}
   names: {{string}}
   --- The bound of each argument that is a type parameter of the code around, by the argument's index from 1.
@@ -771,18 +771,20 @@ local record Ctx
   mut kids: mut {integer: Ast.Node}
   lowering: boolean
   --- The checks that wait for every declaration of the module to be defined.
-  checks: mut {function(): boolean}
+  mut checks: mut {function(): boolean}
   --- The bound of each type parameter that has one, and the parameters whose bound was refused, by the id of the
   --- binding.
   bounds: mut {integer: Type}
   unbounded: mut {integer: boolean}
   --- The `function R.m` statements of the module's top level, by the declaration `R` names, and the ids of
   --- those whose signature was lowered with the declaration.
-  statics: mut {Decl: {Ast.Function}}
+  statics: mut {Decl: mut {Ast.Function}}
   static_done: mut {integer: boolean}
 end
 
-local lower_type: function(ctx: Ctx, t: Ast.Type): Type
+--- The steps that others call before they are written.
+local record Lower
+end
 
 -- Errors ---------------------------------------------------------------------------------
 
@@ -1045,7 +1047,6 @@ end
 
 --- What to write for a type the library no longer declares, by `<module> <name>`.
 local MOVED_TYPES <const>: {string:string} = {
-  ["cosmic.fetch Response"] = "it is `Http.Reply` now, of `cosmic.http`",
   ["cosmic.http Body"] = "it is `Http.Reply` now",
 }
 
@@ -1147,10 +1148,8 @@ end
 
 -- Aliases -----------------------------------------------------------------------------------
 
-local lower_bound: function(ctx: Ctx, p: Ast.TypeParam): Type?
-
 --- Lowers the alias, which names a type with its own type parameters as the one binder.
-local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias) -- checked: not_assigned*2
+local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias)
   alias.state = "lowering"
   alias.collections = ctx.collections
   local saved = ctx.frames
@@ -1159,7 +1158,7 @@ local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias) -- c
   ctx.alias_depth = ctx.alias_depth + 1
   local params: mut {Types.DeclParam} = {}
   for i, p in ipairs(node.typeparams) do
-    params[i] = { name = p.name.name, bound = lower_bound(ctx, p) }
+    params[i] = { name = p.name.name, bound = Lower.lower_bound(ctx, p) }
   end
   local body: Type
   if ctx.alias_depth > MAX_ALIAS_NESTING then
@@ -1167,7 +1166,7 @@ local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias) -- c
         tostring(MAX_ALIAS_NESTING) .. " aliases", "name a part of the chain with a record, which a type does not unfold")
     body = ctx.store.invalid
   else
-    body = lower_type(ctx, node.type)
+    body = Lower.lower_type(ctx, node.type)
   end
   ctx.alias_depth = ctx.alias_depth - 1
   ctx.frames = saved
@@ -1214,7 +1213,7 @@ end
 local function lower_arguments(ctx: Ctx, t: Ast.TypeName): {Type}
   local args: mut {Type} = {}
   for i, a in ipairs(t.args) do
-    args[i] = lower_type(ctx, a)
+    args[i] = Lower.lower_type(ctx, a)
   end
   return args
 end
@@ -1252,7 +1251,7 @@ local function use_entry(ctx: Ctx, t: Ast.TypeName, e: Entry): Type
       made = store:named(decl, args)
     end
     if #args > 0 and made.tag ~= "invalid" then
-      table.insert(ctx.uses, { -- checked: literal_missing
+      table.insert(ctx.uses, {
         node = t, decl = decl, args = args, names = binder_names(ctx.frames), held = held_bounds(ctx, args),
       })
     end
@@ -1269,7 +1268,7 @@ local function use_entry(ctx: Ctx, t: Ast.TypeName, e: Entry): Type
       -- The use is in an array or a map of the alias's own body (`type Json = string | {Json}`): the alias
       -- is named, so that a type does not have to hold itself.
       local named = alias.decl or store:declare("alias", alias.module, alias.names, 0)
-      alias.decl = named -- checked: field_fixed
+      alias.decl = named
       return store:named(named, {})
     end
     report_at(ctx, "alias_cycle", t, "the alias " .. quoted(alias.name) .. " names itself, with no declaration between",
@@ -1300,7 +1299,7 @@ local function use_entry(ctx: Ctx, t: Ast.TypeName, e: Entry): Type
         tostring(MAX_DEPTH) .. " types deep", "name a part of the arguments with a record, which a type does not unfold")
     return store.invalid
   end
-  table.insert(ctx.uses, { -- checked: literal_missing
+  table.insert(ctx.uses, {
     node = t, alias = alias, args = args, names = binder_names(ctx.frames), held = held_bounds(ctx, args),
   })
   return made
@@ -1371,7 +1370,7 @@ local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
 end
 
 --- The bound of a type parameter, an interface used with no arguments or a built-in bound, or nil where it has none.
-lower_bound = function(ctx: Ctx, p: Ast.TypeParam): Type?
+function Lower.lower_bound(ctx: Ctx, p: Ast.TypeParam): Type?
   local written = p.bound
   if written == nil then
     return nil
@@ -1477,17 +1476,18 @@ end
 local function lower_rets(ctx: Ctx, rets: Ast.Rets): {Types.Alt}
   local alts: mut {Types.Alt} = {}
   for l, list in ipairs(rets.lists) do
-    local alt: Types.Alt = { items = {} }
+    local items: mut {Type} = {}
+    local tail: Type? = nil
     local variadic = rets.variadic[l] == true
     for i, item in ipairs(list) do
       if variadic and i == #list then
-        alt.tail = lower_type(ctx, item) -- checked: field_fixed
+        tail = Lower.lower_type(ctx, item)
       else
-        local lowered = lower_type(ctx, item)
-        alt.items[#alt.items + 1] = lowered -- checked: view_written
+        local lowered = Lower.lower_type(ctx, item)
+        items[#items + 1] = lowered
       end
     end
-    alts[#alts + 1] = alt
+    alts[#alts + 1] = { items = items, tail = tail }
   end
   -- A type parameter with a bound is never nil: no bound holds `nil`.
   local function bounded(v: Types.Var): boolean
@@ -1555,7 +1555,7 @@ end
 local function lower_bounds(ctx: Ctx, params: {Ast.TypeParam}): {Types.TParam}
   local out: mut {Types.TParam} = {}
   for i, p in ipairs(params) do
-    out[i] = { bound = lower_bound(ctx, p) }
+    out[i] = { bound = Lower.lower_bound(ctx, p) }
   end
   return out
 end
@@ -1568,7 +1568,7 @@ local function lower_function(ctx: Ctx, t: Ast.TypeFunction): Type
   local params: mut {Types.Param} = {}
   local rest: Type?
   for _, p in ipairs(t.params) do
-    local lowered = lower_type(ctx, p.type)
+    local lowered = Lower.lower_type(ctx, p.type)
     if p.variadic then
       rest = lowered
     else
@@ -1595,7 +1595,7 @@ end
 local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): Type
   local store = ctx.store
   if (t.kind == "TypeArray") then
-    local element = lower_type(ctx, t.element)
+    local element = Lower.lower_type(ctx, t.element)
     if nilable(element) then
       report_at(ctx, "array_of_optional", t, "the elements of " .. quoted(Types.display(store:array(element, mutable), binder_names(ctx.frames))) ..
           " may be nil, and an array is dense",
@@ -1610,8 +1610,8 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
     end
     return store:array(element, mutable)
   elseif (t.kind == "TypeMap") then
-    local key = lower_type(ctx, t.key)
-    local value = lower_type(ctx, t.value)
+    local key = Lower.lower_type(ctx, t.key)
+    local value = Lower.lower_type(ctx, t.value)
     local refusal = key_refusal(key, if (key.tag == "var") then variable_bound(ctx, key) else nil end)
     if refusal == "float_key" then
       report_at(ctx, "float_key", t.key, "a map is keyed by `integer`, not `number`: a float key faults on NaN and `1.0` is the key `1`",
@@ -1661,7 +1661,7 @@ local function lower_collection(ctx: Ctx, t: Ast.Type, mutable: boolean): Type
   return made
 end
 
-lower_type = function(ctx: Ctx, t: Ast.Type): Type
+function Lower.lower_type(ctx: Ctx, t: Ast.Type): Type
   local store = ctx.store
   local out: Type
   if (t.kind == "TypeName") then
@@ -1678,7 +1678,7 @@ lower_type = function(ctx: Ctx, t: Ast.Type): Type
     local fields: mut {Types.Field} = {}
     local open = false
     for _, f in ipairs(t.fields) do
-      local lowered = lower_type(ctx, f.type)
+      local lowered = Lower.lower_type(ctx, f.type)
       ctx.types[f.id] = lowered
       open = open or lowered.open > 0
       fields[#fields + 1] = { name = assert(f.name), type = lowered, omittable = f.optional }
@@ -1696,7 +1696,7 @@ lower_type = function(ctx: Ctx, t: Ast.Type): Type
   elseif (t.kind == "TypeUnion") then
     local members: mut {Type} = {}
     for _, m in ipairs(t.members) do
-      local lowered = lower_type(ctx, m)
+      local lowered = Lower.lower_type(ctx, m)
       members[#members + 1] = lowered
     end
     if tallest(members) >= MAX_DEPTH then
@@ -1710,7 +1710,7 @@ lower_type = function(ctx: Ctx, t: Ast.Type): Type
       table.insert(ctx.unions, { node = t, type = out, names = binder_names(ctx.frames) })
     end
   elseif (t.kind == "TypeOptional") then
-    local inner = lower_type(ctx, t.inner)
+    local inner = Lower.lower_type(ctx, t.inner)
     if inner.height >= MAX_DEPTH then
       out = attempt(ctx, t, function(): Type
         return store:optional(inner)
@@ -1833,7 +1833,7 @@ local function declare_one(ctx: Ctx, node: Ast.Node, place: Place, seen: mut {st
   if kind ~= nil then
     local arity = #typeparams_of(node)
     local made: mut {Decl} = {}
-    local ok = pcall(function() -- checked: alternatives_as_value
+    local ok, _ = pcall(function()
       made[1] = ctx.store:declare(kind, module, names, arity)
     end)
     if not ok then
@@ -1849,7 +1849,7 @@ local function declare_one(ctx: Ctx, node: Ast.Node, place: Place, seen: mut {st
     ctx.decls[base_of(node).id] = declared
   elseif (node.kind == "Alias") then
     local count = #node.typeparams
-    local alias: AliasInfo = { -- checked: literal_missing
+    local alias: AliasInfo = {
       name = name, module = module, names = names, count = count, tparams = {},
       state = if ctx.lowering then "declared" else "unavailable" end,
     }
@@ -1870,7 +1870,7 @@ local function declare_one(ctx: Ctx, node: Ast.Node, place: Place, seen: mut {st
   ctx.entry_of[base_of(node).id] = entry
   ctx.by_binding[binding.id] = entry
   if scope_of(node) == "global" and place.top and #place.names == 0 and top then
-    program.globals[name] = entry -- checked: view_written
+    program.globals[name] = entry
     ctx.info.globals = true
   end
   return { names = names, module = module, top = top }
@@ -1878,7 +1878,7 @@ end
 
 --- Declares every declaration of the module: at the top, in members, and in function bodies.
 local function declare_all(ctx: Ctx)
-  local seen: {string: boolean} = {}
+  local seen: mut {string: boolean} = {}
   local nodes: mut {Ast.Node} = { ctx.input.chunk }
   local places: mut {Place} = { { names = {}, module = ctx.module, top = true } }
   local kids = ctx.kids
@@ -1892,7 +1892,7 @@ local function declare_all(ctx: Ctx)
     nodes[#nodes] = nil
     places[#places] = nil
     if DECLARATIONS[node.kind] == true then
-      local inside = declare_one(ctx, node, place, seen) -- checked: view_as_mut
+      local inside = declare_one(ctx, node, place, seen)
       if inside ~= nil then
         local members = members_of(node)
         for i = #members, 1, -1 do
@@ -2016,7 +2016,7 @@ local function lower_fn(ctx: Ctx, fn: Ast.Fn, tparams: {Types.TParam}, typeparam
     local given = p.type
     local lowered: Type = store.invalid
     if given ~= nil then
-      lowered = lower_type(ctx, given)
+      lowered = Lower.lower_type(ctx, given)
     else
       typed = false
     end
@@ -2182,7 +2182,7 @@ local function lower_method(ctx: Ctx, build: Build, m: Ast.Method)
       local given = p.type
       local lowered: Type = store.invalid
       if given ~= nil then
-        lowered = lower_type(ctx, given)
+        lowered = Lower.lower_type(ctx, given)
       else
         report_at(ctx, "param_untyped", p, "the parameter " .. quoted(pname) .. " of the method " .. quoted(m.name.name) ..
             " has no type, and a method's signature is part of its class",
@@ -2244,7 +2244,7 @@ end
 
 --- The field `m` of a record, interface or class.
 local function lower_field(ctx: Ctx, build: Build, m: Ast.FieldDecl)
-  local ft = lower_type(ctx, m.type)
+  local ft = Lower.lower_type(ctx, m.type)
   -- A field that may be nil (`name?: T`, or a type that has `nil` in it) is never a metamethod.
   if m.omittable or nilable(ft) then
     -- A class refuses every such name already (`class_metamethod`), and one mistake is one error. The global `metatable` is
@@ -2314,8 +2314,8 @@ local function collect_statics(ctx: Ctx)
       local entry = if binding ~= nil then ctx.by_binding[binding] else nil end
       local decl = if entry ~= nil then entry.decl else nil end
       if decl ~= nil and (decl.kind == "record" or decl.kind == "class" or decl.kind == "userdata") then
-        local list = ctx.statics[decl] or {}
-        list[#list + 1] = stat -- checked: view_written
+        local list: mut {Ast.Function} = ctx.statics[decl] or {}
+        list[#list + 1] = stat
         ctx.statics[decl] = list
       end
     end
@@ -2325,7 +2325,7 @@ end
 --- Notes the fields of the records of the module that are never nil and that no statement gives the table of the record
 --- ([`Declarations.Program.absent`]): one at the top level, or, for a record of a block or a function, any.
 local function note_absent(ctx: Ctx)
-  local given: {Decl: {string: boolean}} = {}
+  local given: mut {Decl: mut {string: boolean}} = {}
   local function declared_by(head: Ast.Exp?): Decl?
     local binding = if head ~= nil and (head.kind == "Name") then head.binding else nil end
     local entry = if binding ~= nil then ctx.by_binding[binding] else nil end
@@ -2340,9 +2340,9 @@ local function note_absent(ctx: Ctx)
   local function note(head: Ast.Exp, field: string)
     local decl = declared_by(head)
     if decl ~= nil then
-      local names = given[decl] or {}
-      names[field] = names[field] == true or not (handed and decl == exported) -- checked: view_written
-      given[decl] = names -- checked: view_written
+      local names: mut {string: boolean} = given[decl] or {}
+      names[field] = names[field] == true or not (handed and decl == exported)
+      given[decl] = names
     end
   end
   local function note_statement(stat: Ast.Node)
@@ -2389,8 +2389,8 @@ local function note_absent(ctx: Ctx)
       for _, f in ipairs(body.fields) do
         local known = (given[decl] or {})[f.name]
         if known ~= true and f.omittable ~= true and not nilable(f.type) then
-          local names = ctx.program.absent[decl] or {}
-          names[f.name] = known == nil -- checked: view_written
+          local names: mut {string: boolean} = ctx.program.absent[decl] or {}
+          names[f.name] = known == nil
           ctx.program.absent[decl] = names
         end
       end
@@ -2429,9 +2429,7 @@ local function lower_supers(ctx: Ctx, build: Build, supers: {Ast.TypeName})
 end
 
 --- Gives the declaration its body, and queues the checks that read other bodies.
-local queue_checks: function(ctx: Ctx, build: Build, names: {{string}})
-
-local function finish_build(ctx: Ctx, build: Build, frames_names: {{string}}) -- checked: not_assigned
+local function finish_build(ctx: Ctx, build: Build, frames_names: {{string}})
   local store = ctx.store
   local body: Types.Body = {
     tparams = build.tparams, supers = build.supers, fields = build.fields, array = build.array,
@@ -2452,7 +2450,7 @@ local function finish_build(ctx: Ctx, build: Build, frames_names: {{string}}) --
     end)
     return
   end
-  queue_checks(ctx, build, frames_names)
+  Lower.queue_checks(ctx, build, frames_names)
 end
 
 --- The DDL of the schema `e` names as a value: a `local schema` of the module declared before, or one a record names
@@ -2566,12 +2564,12 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
   local store = ctx.store
   local params = typeparams_of(node)
   push_frame(ctx, true, params)
-  local build: Build = { -- checked: literal_missing
+  local build: Build = {
     node = node, decl = decl, self_type = store:named(decl, identity(store, #params)), tparams = {},
     supers = {}, fields = {}, methods = {}, first_of = {}, overloads = {},
   }
   for _, p in ipairs(params) do
-    local bound = lower_bound(ctx, p)
+    local bound = Lower.lower_bound(ctx, p)
     build.tparams[#build.tparams + 1] = { name = p.name.name, bound = bound }
   end
   local supers: {Ast.TypeName} = {}
@@ -2585,7 +2583,7 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
   if (node.kind == "Record") then
     local array = node.array
     if array ~= nil then
-      local part = lower_type(ctx, array)
+      local part = Lower.lower_type(ctx, array)
       if (part.tag == "array") then
         build.array = part.element
         build.array_mut = part.mut
@@ -2640,8 +2638,8 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
     elseif build.overloads[name] == nil then
       build.overloads[name] = false
       build.first_of[name] = f
-      local named = ctx.program.statics[decl] or {}
-      named[name] = { name = name, type = lower_static(ctx, f), mut = false, omittable = false, -- checked: view_written
+      local named: mut {string: Types.Field} = ctx.program.statics[decl] or {}
+      named[name] = { name = name, type = lower_static(ctx, f), mut = false, omittable = false,
         params = fn_param_names(f.fn) }
       ctx.program.statics[decl] = named
     end
@@ -2930,7 +2928,7 @@ local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
   return true
 end
 
-queue_checks = function(ctx: Ctx, build: Build, names: {{string}})
+function Lower.queue_checks(ctx: Ctx, build: Build, names: {{string}})
   -- A schema's class holds the members of the class it lists as they are.
   if #build.supers == 0 or build.schema ~= nil then
     return
@@ -3289,9 +3287,8 @@ end
 --- an array or the value of a map, or an argument another declaration needs of its own.
 local function scan_requires(roots: {Type}): Requires
   local req: Requires = { dense = {}, flows = {} }
-  local seen: {string: boolean} = {}
-  local walk: function(t: Type, level: integer)
-  walk = function(t: Type, level: integer) -- checked: not_assigned
+  local seen: mut {string: boolean} = {}
+  local function walk(t: Type, level: integer)
     if t.open <= level then
       return
     end
@@ -3299,7 +3296,7 @@ local function scan_requires(roots: {Type}): Requires
     if seen[mark] == true then
       return
     end
-    seen[mark] = true -- checked: view_written
+    seen[mark] = true
     if (t.tag == "array") then
       local e = t.element
       if (e.tag == "var") and e.depth == level then
@@ -3376,20 +3373,17 @@ end
 --- Whether parameter `index` (from 0) of what `req` describes must be dense, or nil where a declaration it passes the
 --- parameter to has no body yet. A key is a bound, `Key`.
 local function must_be_dense(program: Program, req: Requires, index: integer,
-                             seen: mut {Decl: {string: boolean}}): boolean?
+                             seen: mut {Decl: mut {string: boolean}}): boolean?
   if req.dense[index + 1] == true then
     return true
   end
   for _, flow in ipairs(req.flows) do
     if flow.from == index then
-      local marks = seen[flow.to]
-      if marks == nil then
-        marks = {}
-        seen[flow.to] = marks
-      end
+      local marks: mut {string: boolean} = seen[flow.to] or {}
+      seen[flow.to] = marks
       local mark = tostring(flow.into)
       if marks[mark] ~= true then
-        marks[mark] = true -- checked: view_written
+        marks[mark] = true
         local theirs = requires_of(program, flow.to)
         if theirs == nil then
           return nil
@@ -3434,7 +3428,7 @@ local function check_use(ctx: Ctx, use: Use): boolean
     req = alias.requires
     if req == nil then
       req = scan_requires({ body })
-      alias.requires = req -- checked: field_fixed
+      alias.requires = req
     end
     name = alias.name
   elseif decl ~= nil then
@@ -3586,7 +3580,7 @@ local function declare_values(ctx: Ctx, node: Ast.Local)
       end
     end
     if #found > 0 then
-      ctx.program.values[b.name] = found -- checked: view_written
+      ctx.program.values[b.name] = found
       -- A binding again drops the names of the one before.
       if named ~= nil then
         ctx.program.value_params[b.name] = named
@@ -3606,14 +3600,14 @@ local function enter(ctx: Ctx, node: Ast.Node): {Ast.Node}?, boolean
   end
   if (node.kind == "Local") then
     for _, t in ipairs(node.types) do
-      local _ = lower_type(ctx, t)
+      local _ = Lower.lower_type(ctx, t)
     end
     if ctx.decl_file and node.scope == "global" then
       declare_values(ctx, node)
     end
     return nil, false
   elseif (node.kind == "IsTest") or (node.kind == "Cast") then
-    local _ = lower_type(ctx, node.type)
+    local _ = Lower.lower_type(ctx, node.type)
     return nil, false
   elseif (node.kind == "LocalFunction") or (node.kind == "Function") then
     local params = node.typeparams
@@ -3698,7 +3692,7 @@ local function new_ctx(program: Program, input: Declarations.Input, lowering: bo
   return {
     program = program, store = program.store, input = input, module = input.module, filename = input.filename,
     tokens = input.chunk.tokens, scoped = input.scoped, decl_file = input.dialect == "decl", info = info,
-    frames = {}, entry_of = {}, by_binding = {}, types = {}, decls = {}, aliases = {}, errors = info.errors, -- checked: view_as_mut
+    frames = {}, entry_of = {}, by_binding = {}, types = {}, decls = {}, aliases = {}, errors = info.errors,
     unions = {}, uses = {}, tainted = {}, alias_depth = 0, collections = 0, kids = {}, lowering = lowering, checks = {},
     bounds = {}, unbounded = {}, statics = {}, static_done = {},
   }
@@ -3822,7 +3816,7 @@ local function lower_declared(ctx: Ctx): Declarations.Lowered
   end
   local export = ctx.info.export
   if export == nil or export.instance == true then
-    ctx.info.value = find_value(ctx) -- checked: field_fixed
+    ctx.info.value = find_value(ctx)
   end
   for _, site in ipairs(ctx.unions) do
     ctx.checks[#ctx.checks + 1] = function(): boolean
@@ -3834,13 +3828,13 @@ local function lower_declared(ctx: Ctx): Declarations.Lowered
       return check_use(ctx, use)
     end
   end
-  ctx.info.lowered = true -- checked: field_fixed
+  ctx.info.lowered = true
   for _, check in ipairs(ctx.checks) do
     if not check() then
       program.waiting[#program.waiting + 1] = { module = ctx.module, run = check }
     end
   end
-  ctx.checks = {} -- checked: field_fixed
+  ctx.checks = {}
   retry_waiting(program)
   return {
     module = ctx.module, errors = in_order(ctx.errors), decls = ctx.decls, types = ctx.types, aliases = ctx.aliases,
@@ -3854,7 +3848,7 @@ local class Made is Declarations.Program
     local ctx = new_ctx(self, input, false)
     declare_all(ctx)
     local info = ctx.info
-    info.export = find_export(ctx) -- checked: field_fixed
+    info.export = find_export(ctx)
     ctx.kids = {}
   end
 
@@ -3883,7 +3877,7 @@ local class Made is Declarations.Program
       for _, ctx in ipairs(ctxs) do
         if ctx.info.export == nil then
           local export = find_export(ctx)
-          ctx.info.export = export -- checked: field_fixed
+          ctx.info.export = export
           found = found or export ~= nil
         end
       end
@@ -3959,11 +3953,11 @@ function Declarations.layer(base: Program): Program
   for k, v in pairs(base.values) do
     values[k] = v
   end
-  local statics: mut {Decl: {string: Types.Field}} = {}
+  local statics: mut {Decl: mut {string: Types.Field}} = {}
   for k, v in pairs(base.statics) do
     statics[k] = v
   end
-  local absent: mut {Decl: {string: boolean}} = {}
+  local absent: mut {Decl: mut {string: boolean}} = {}
   for k, v in pairs(base.absent) do
     absent[k] = v
   end

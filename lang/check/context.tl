@@ -106,7 +106,7 @@ local record Members
   --- value of the record, which the code generator writes as `R.m(v, ...)`. Not members of the value: a read of `v.m`, an
   --- interface the record lists and a relation of types do not see them.
   receiving: mut {string: Member}
-  by_name: mut {string: {Member}}
+  by_name: mut {string: mut {Member}}
   array: Type?
   --- Whether the array part is `mut` (`record R is mut {T}`).
   array_mut: boolean
@@ -189,9 +189,9 @@ end
 --- A loop being walked: where its `break`s and `continue`s leave from.
 local record Loop
   --- The states at the `break`s, met: nil where none.
-  breaks: Flow.State?
+  mut breaks?: Flow.State
   --- The states at the `continue`s, met.
-  continues: Flow.State?
+  mut continues?: Flow.State
   --- What the loop knows of the arrays it fills in order, where it counts from 1 by 1.
   grow: Grow?
   --- What the loop knows of the keys around its index, where it counts the keys of an array.
@@ -360,12 +360,12 @@ local record Ctx
   --- The nodes a left-leaning chain visits and has not yet applied, the innermost last.
   spine: mut {Ast.Exp}
   --- The overloads the callee last found, and the node that found them.
-  mut cands: {Type}?
-  mut cand_node: Ast.Node?
+  mut cands?: {Type}
+  mut cand_node?: Ast.Node
   --- The locals that a function literal is given to and no type is written for, by id: their type shows each parameter.
   written_functions: mut {integer: boolean}
   --- The statement after the one that the walk of a block is at, as that one begins.
-  mut after: Ast.Stat?
+  mut after?: Ast.Stat
   --- The `or` that has an `and` for its left operand, by the id of the `and`.
   ternaries: mut {integer: Ast.Binary}
   --- The `and` and `or` operators that were refused, by id: what holds one as a condition says nothing more of it, where
@@ -384,7 +384,7 @@ local record Ctx
   --- ([`Context.untrusted`]) before its arguments were checked.
   plain_calls: mut {integer: integer}
   --- The offsets of the names the scope builder reported unknown, once asked for.
-  mut unknown: {integer: boolean}?
+  mut unknown?: {integer: boolean}
   invalid: Type
   nil_type: Type
   --- What is known at the point the walk has reached ([`lang.flow`]), and how many passes of a loop that is
@@ -414,14 +414,14 @@ local record Ctx
   --- The module of the declaration the last member read took its member from, "" where it had none.
   mut member_module: string
   --- The expression that read it.
-  mut member_node: Ast.Node?
+  mut member_node?: Ast.Node
   --- The call argument being checked: [`Naming.report`] gives it to the error it files.
-  mut argument: Codes.Argument?
+  mut argument?: Codes.Argument
   --- The module of the declaration that wants the value being checked, where that value is a field of a literal or a
   --- receiver and not an `argument`; "" for any other.
   mut wanted_by: string
   --- Added to the fix of an error reported now: what a call spilling values into later parameters did ([`Calls.spill_note`]).
-  mut spill: string?
+  mut spill?: string
   --- The loops being walked, innermost last.
   mut loops: mut {Loop}
   --- The reads of a map, by the id of the node: an index read that may be nil there is a missing key, not a key past
@@ -446,14 +446,14 @@ local record Ctx
   ties: mut {integer: mut {Tie}}
   --- By the id of a function: the locals it reads from outside (named where it is made), and those an assignment may
   --- change after it is made ([`Scopes.Capture.after`]), which no fact of the code around it holds inside it.
-  reads: mut {integer: {Scopes.Var}}
-  unfixed: mut {integer: {integer: boolean}}
+  reads: mut {integer: mut {Scopes.Var}}
+  unfixed: mut {integer: mut {integer: boolean}}
   --- What the program does with the locals that hold a table literal ([`Writes.privacy`]), worked out the first time a write
   --- asks.
-  mut privacy: Privacy?
+  mut privacy?: Privacy
   --- The names of the fields the program writes of each table literal it gives a local, by the id of the literal's node
   --- ([`TableLiterals.writes`]), worked out the first time a literal asks.
-  mut literal_writes: {integer: {string: boolean}}?
+  mut literal_writes?: {integer: {string: boolean}}
   --- The records inferred for literals with named items, by the text of their fields ([`TableLiterals.inferred`]).
   inferred: mut {string: Decl}
   --- The reads of narrowed places, by the id of the node of the read.
@@ -520,7 +520,7 @@ local record Ctx
   --- program may mean as a `number`.
   starts: mut {integer: string}
   --- The name the assignment being checked writes, which `refused` in [`lang.check`] reads for the fix of a `number` it refuses.
-  mut written: Ast.Name?
+  mut written?: Ast.Name
   --- The name of the function of the string library each local that is given one and never assigned holds, by id.
   library: mut {integer: string}
   --- The type each local declares in its statement, by the id of the local's binding: where a view that is written is
@@ -533,14 +533,14 @@ local record Ctx
   --- Whether the type of each node is kept in `types`.
   typed: boolean
   --- The field read last in a chain and the type of the value it was read from, for the refusal of a method called with `.`.
-  mut field_node: Ast.Node?
-  mut field_base: Type?
+  mut field_node?: Ast.Node
+  mut field_base?: Type
   --- The errors that leave every type known, kept apart from `errors` until the module is checked.
   spelled: mut {Codes.Error}
   mut unite: function(Type, Type): Type
   mut covers: function(Type, Type): boolean
   --- What [`lang.generics`] reads types through, made when a generic call first needs it.
-  mut hooks: Generics.Hooks?
+  mut hooks?: Generics.Hooks
 end
 
 -- Helpers ------------------------------------------------------------------------------------

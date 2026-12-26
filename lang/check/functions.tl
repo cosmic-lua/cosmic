@@ -28,7 +28,8 @@ end
 function Functions.alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
   local alts: mut {Alt} = {}
   for l, list in ipairs(rets.lists) do
-    local alt: Alt = { items = {} }
+    local items: mut {Type} = {}
+    local tail: Type? = nil
     local variadic = rets.variadic[l] == true
     local never = false
     for i, item in ipairs(list) do
@@ -36,13 +37,13 @@ function Functions.alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
       if t.tag == "never" then
         never = true
       elseif variadic and i == #list then
-        alt.tail = t -- checked: field_fixed
+        tail = t
       else
-        alt.items[#alt.items + 1] = t -- checked: view_written
+        items[#items + 1] = t
       end
     end
     if not never then
-      alts[#alts + 1] = alt
+      alts[#alts + 1] = { items = items, tail = tail }
     end
   end
   return alts
