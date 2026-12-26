@@ -1,13 +1,11 @@
---- Fuzz properties for [`Patch.apply`] and [`Diff.parse`], which take a patch from elsewhere: a patch made of mutated
---- text and of hostile names raises nothing, changes nothing outside its root (a link to a directory outside it, a
---- link to a file, and the files beside the root stay as they were), makes nothing under `.git`, and leaves the
---- tree exactly as it was whenever it is refused or a hunk does not fit.
+--- Fuzz properties for the `patch` command of `cosmic sh`, which takes a patch from elsewhere: one made of mutated text and
+--- of hostile names raises nothing, changes nothing outside its directory (a link to a directory outside it, a link to a
+--- file, and the files beside it stay as they were), makes nothing under `.git`, and gives no file a set-user bit.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
-local Diff = require("cosmic.diff")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
-local Patch = require("cosmic.patch")
+local Transcript = require("internal.shell.transcript")
 
 --- Patches that apply to the tree [`prepare`] makes, and so give the mutations something to break.
 local SAMPLES <const> = {
@@ -66,7 +64,8 @@ local function snapshot(dir: string): string
   local files = assert(Fs.walk(dir))
   for _, path in ipairs(files) do
     local stat = assert(Fs.stat(dir .. "/" .. path))
-    local body = assert(Fs.read(dir .. "/" .. path))
+    -- A patch may take the right to read a file away.
+    local body = Fs.read(dir .. "/" .. path) or "no right to read it"
     local line = path .. "\0" .. tostring(stat.mode & 0xfff) .. "\0" .. body
     parts[#parts + 1] = line
   end
@@ -91,64 +90,54 @@ local function snapshot(dir: string): string
   return table.concat(parts, "\n")
 end
 
---- Applies `text` to a fresh tree with `opts`, and checks the rules above.
-local function check_patch(tmp: string, text: string, opts: Patch.Options): boolean, string
+--- Runs `patch` with `words` and `text` in a fresh tree, and checks the rules above.
+local function check_patch(tmp: string, text: string, words: string, dry: boolean): boolean, string
   local root, base = prepare(tmp)
+  assert(Fs.write(base .. "/p", text))
   local before_root, before_outside = snapshot(root), snapshot(base .. "/outside")
-  local before_beside = assert(Fs.read(base .. "/beside"))
-  local result: Patch.Result? = nil
-  local ok, outcome = pcall(function()
-    local entries, _ = Diff.parse(text, { strip = 1 })
-    if entries == nil then return end
-    local applied, _ = Patch.apply(root, entries, opts)
-    result = applied
+  local ok, outcome = pcall(function(): string
+    return Transcript.play("$ cd '" .. root .. "' && patch -p1 " .. words .. " < ../p\n", "")
   end)
   if not ok then return false, "raised: " .. tostring(outcome) end
   if snapshot(base .. "/outside") ~= before_outside then
     return false, "a file outside the root changed"
   end
-  if assert(Fs.read(base .. "/beside")) ~= before_beside then
+  if assert(Fs.read(base .. "/beside")) ~= "b\n" or #assert(Fs.list(base)) ~= 4 then
     return false, "a file beside the root changed"
   end
   for _, path in ipairs(assert(Fs.walk(root))) do
-    local stat = assert(Fs.stat(root .. "/" .. path))
-    if ("/" .. path .. "/"):find("/.git/", 1, true) ~= nil then
+    if ("/" .. path .. "/"):lower():find("/.git/", 1, true) ~= nil then
       return false, "a .git was made: " .. path
     end
-    if (stat.mode & 0xe00) ~= 0 then
+    if (assert(Fs.stat(root .. "/" .. path)).mode & 0xe00) ~= 0 then
       return false, "a file got a setuid, setgid or sticky bit: " .. path
     end
   end
-  if assert(Fs.status(root .. "/.git")).exists then return false, "a .git was made" end
-  local unchanged = true
-  local seen = result
-  if seen ~= nil then unchanged = not seen.applied end
-  if (unchanged or opts.dry_run == true) and snapshot(root) ~= before_root then
-    return false, "a refused patch changed the tree"
-  end
+  local after = snapshot(root)
+  if dry and after ~= before_root then return false, "a dry run changed the tree" end
+  if after ~= before_root then Fuzz.label("changed") end
   return true, ""
 end
 
--- Whatever the patch says, it stays in its root and a refusal changes nothing.
-local function fuzz_a_patch_from_elsewhere_stays_in_its_root(tmp: string): Fuzz.Target
+local function fuzz_a_patch_from_elsewhere_stays_in_its_directory(tmp: string): Fuzz.Target
   return Fuzz.target({
-    name = "patch stays in root",
+    name = "patch stays in its directory",
     gen = gen_patch,
+    requires = { "changed" },
     check = function(input: string): boolean, string
-      return check_patch(tmp, input, {})
+      return check_patch(tmp, input, "", false)
     end,
   })
 end
 
--- The same patch undone, or tried with fuzz, holds to the same rules.
-local function fuzz_an_undone_or_fuzzy_patch_stays_in_its_root(tmp: string): Fuzz.Target
+local function fuzz_an_undone_or_tried_patch_stays_in_its_directory(tmp: string): Fuzz.Target
   return Fuzz.target({
-    name = "patch reverse and fuzz stay in root",
+    name = "patch undone or tried",
     gen = gen_patch,
     check = function(input: string): boolean, string
-      local ok, why = check_patch(tmp, input, { reverse = true })
+      local ok, why = check_patch(tmp, input, "-R", false)
       if not ok then return false, why end
-      return check_patch(tmp, input, { fuzz = 2, dry_run = true })
+      return check_patch(tmp, input, "--dry-run", true)
     end,
   })
 end

@@ -316,6 +316,63 @@ one two
 ]==], Transcript.FILES)
 end
 
+--- What git writes of a file that moves, is copied, or changes its mode, as GNU patch does it; and names that it refuses.
+local function test_a_git_patch_moves_copies_and_sets_modes()
+  Transcript.holds([==[
+$ printf 'diff --git a/a b/o/h\nrename from a\nrename to o/h\n--- a/a\n+++ b/o/h\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\ndiff --git a/n b/m\nsimilarity index 100%%\ncopy from n\ncopy to m\ndiff --git a/c b/c\nold mode 100644\nnew mode 104755\ndiff --git a/e b/e\nnew file mode 100755\n' > p; patch -p1 < p; ls; head -1 o/h; cmp n m; ls -l c e | cut -c1-10; patch -R -p1 < p; ls; head -1 a; ls -l c | cut -c1-10
+patching file o/h (renamed from a)
+patching file m (copied from n)
+patching file c
+patching file e
+c
+d
+e
+m
+n
+o
+p
+s
+X
+-rwxr-xr-x
+-rwxr-xr-x
+patching file a (renamed from o/h)
+patching file m
+patching file c
+patching file e
+a
+c
+d
+n
+o
+p
+s
+one two
+-rw-r--r--
+$ printf 'diff --git a/a b/c\nrename from a\nrename to c\n' > p; patch -p1 < p; echo $?; ls
+patch: c: the patch makes this file, and it is there already
+1
+a
+c
+d
+n
+p
+s
+$ printf 'diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+a\n' > p; patch -p1 < p; echo $?; printf -- '--- /dev/null\n+++ b/.GIT/hooks/x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; printf -- '--- /dev/null\n+++ b//../x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; ls -A
+patch: l: the patch makes a link or a submodule, and only files are patched
+1
+patch: the patch names `.GIT/hooks/x`, which is git's own; name the file to patch it all the same
+2
+patch: the patch names `../x`, which is outside of this directory
+2
+a
+c
+d
+n
+p
+s
+]==], Transcript.FILES)
+end
+
 local function test_refusals_and_line_ends()
   Transcript.holds([==[
 $ gzip -f -S '' a; echo $?; head -1 a; ln -s l l; readlink -f l; echo $?; timeout infinity echo b
