@@ -279,7 +279,7 @@ const tab = {
   // The programs' own home, of names with a dot, is not shown.
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => new Uint8Array(await (await cosmic('read', {path})).blob.arrayBuffer()),
-  hosts: async () => [...await hosts.list()].sort(), forget_hosts, write: (path, bytes) => kernel.write(path, bytes),
+  hosts: async () => [...await hosts.list()].sort(), forget_hosts, auto: async say => { if (say) await tab.secret('auto', say === 'off' ? say : ''); return desk.auto(); }, write: (path, bytes) => kernel.write(path, bytes),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
@@ -294,13 +294,13 @@ const tab = {
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
   /** What acts at the desktop for a program, an app, or a page that leads elsewhere, as an agent may: whoever takes it ends it. */
   hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
-  /** Sends the words of `quote` to the chat with `remark`; without one, they wait there for what the person writes next. `terminal` ran the line. */
-  async comment(quote, remark, terminal) {
+  /** Sends the words of `quote` to the chat with `remark`; without one, they wait there for what the person writes next. `terminal` ran the line, which the person `typed`, or a script did. */
+  async comment(quote, remark, terminal, typed = true) {
     if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic key openrouter');
     const at = document.activeElement, w = talk_on() ?? chat();
     // A long word is no word, and slow to look for keys in.
     quote.words = bare(quote.words.replace(/\S{200,}/g, '…'));
-    if (remark) { at?.focus({preventScroll: true}); desk.sayable(remark, w); front(w); return w.chat.say(`${quoted(quote)}\n${remark}`, false, true); }
+    if (remark) { at?.focus({preventScroll: true}); desk.sayable(remark, w); front(w); return typed ? w.chat.say(`${quoted(quote)}\n${remark}`, false, true) : w.chat.say(`From a line in a terminal:\n\n${quoted(quote)}\n${remark}`, true); }
     front(w); w.chat.quote(quote);
     // The person may type elsewhere by now.
     if (at !== terminal.input || at.value) at?.focus({preventScroll: true});
@@ -875,15 +875,19 @@ const desk = {
     if (w?.chat.stopped) throw new Error('it is being stopped: write again in a moment');
     if (w?.chat.page.elsewhere()) throw new Error('its sessions are in use in a terminal: wait until that ends');
   },
-  /** Gives the agent in `w` a message of `agent`'s, which says whose it is. */
+  /** Gives the agent in `w` a message of `agent`'s, which says whose it is: `OTHERS` in cmd/cosmic/agent_auto.tl knows it by that. */
   say(agent, w, text) {
     desk.sayable(text, w);
     unasked++; w.due = true;
-    const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : null);
-    w.chat.say(from ? `From ${from}:\n\n${text}` : text, true).catch(error => note(error.message)).finally(() => { w.due = false; });
+    const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : 'a line in a terminal');
+    w.chat.say(`From ${from}:\n\n${text}`, true).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
+  /** Whether `host` is of the person's own network. Nobody else is asked for its name. */
+  own: async host => await kernel.route(host, true) === 'node',
+  /** Whether auto mode may answer for the person. */
+  auto: async () => (await tab.secret('auto')).value !== 'off',
   machines: () => cosmic('machines'), log: () => lines,
   /** The source of the app `name`: the person's, or the desktop's own. */
   async app(name) {
@@ -1335,6 +1339,8 @@ function talked(w, {number, held, titled}) {
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
       const agent = tab.agent(null, seen);
+      // What the person did not write says so: `Auto.serve` in cmd/cosmic/agent_auto.tl.
+      agent.by_person = true;
       // What happened while no program of it ran is news to the next.
       agent.seen = seen.heard ??= agent.seen; agent.heard = seen.read ??= agent.heard;
       const program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', ...(number === 1 ? {} : {XDG_DATA_HOME: w.sessions})}});
@@ -1661,7 +1667,7 @@ function browse(url, from, {agent, title, html} = {}) {
             if (leaving) return;
             leaving = true;
             const text = `Go to ${to.href.slice(0, 1000)} ?`, why = `The page ${named(w)} wants to leave for it.`;
-            const yes = await (w.agent ? w.agent.leave(text, why, w.node) : asker.ask(text, why, {about: w.node}));
+            const yes = await (w.agent ? w.agent.leave(text, why, w.node, to) : asker.ask(text, why, {about: w.node}));
             // A page that was told no is not heard again.
             leaving = yes === false;
             if (!yes) return;
