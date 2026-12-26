@@ -100,7 +100,7 @@ const PARTS = {
       return node;
     },
     set: (node, {text, value, on, at}, heard) => {
-      const field = node.text, first = node.named === undefined; node.named = field.dataset.path = field.ariaLabel = words(text); node.classList.toggle('numbered', on === true);
+      const field = node.text, first = node.named === undefined; node.named = field.dataset.path = field.ariaLabel = words(text); node.classList.toggle('numbered', on === true); node.classList.toggle('prose', /\.(md|markdown)$/i.test(node.named));
       if (value === undefined || !heard || node.waits || value === node.given) return;
       node.given = words(value); if (field.value === node.given.replaceAll('\r\n', '\n')) return;
       node.typed = false;
