@@ -383,8 +383,8 @@ end
 --- The script `name` that this cosmic carries.
 local function script(name: string): string?, string
   local databases = Store.databases()
-  -- The desktop's page has the host too, and one copy does for both.
-  local path = (if name == "host.mjs" then "desktop/" else "worker/" end) .. name
+  -- The desktop's page has these two as well, and one copy does for both.
+  local path = (if name == "host.mjs" or name == "worker_http.mjs" then "desktop/" else "worker/" end) .. name
   -- The binary's own database is always the last of them.
   local rows, why = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = path } })
   if rows == nil then return nil, tostring(why) end
