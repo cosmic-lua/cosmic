@@ -26,6 +26,7 @@ local files = require("cosmic.cloudflare.files")
 local plan = require("cosmic.cloudflare.plan")
 local type Cloudflare = require("cosmic.cloudflare.definition")
 local type Failure = require("cosmic.failure")
+local source_run = require("internal.cosmic.source_run")
 
 local record deploy
   --- What a run reads and does: what a test stands in for.
@@ -383,15 +384,12 @@ local function script(name: string): string?, string
   return row:bytes(1), ""
 end
 
---- The program `name` at `path` for wasm. One that `cosmic build` made carries it. Run from its source it is built by the
+--- The program `name` at `path` for wasm. One that `cosmic build` made carries it. For one run from its source it is built by the
 --- `cosmic` that runs this one, whose own complaints go to standard error.
 local function build(path: string, name: string): string?, string
-  local databases = Store.databases()
-  local own = Array.at(databases, #databases)
-  -- `cosmic` itself has no such row.
-  local main = own:rows("SELECT 1 FROM meta WHERE key = 'main' AND value <> ''")
-  if main ~= nil and #main > 0 then
-    local rows = own:rows("SELECT data FROM payload WHERE program = 'worker' AND path = ?1", { { text = name } })
+  if source_run.script == nil then
+    local databases = Store.databases()
+    local rows = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'worker' AND path = ?1", { { text = name } })
     local row = rows and rows[1]
     if row == nil then
       return nil, "this program does not carry " .. path .. ": write it out in the source as `program = \"cmd/" .. name .. "\"`"
