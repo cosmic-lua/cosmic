@@ -157,13 +157,12 @@ token: those go by the browser. The config and the token lie with the node's key
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`find.js`]: ../cmd/cosmic/static/desktop/find.js
-[`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
-[`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
+[`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
