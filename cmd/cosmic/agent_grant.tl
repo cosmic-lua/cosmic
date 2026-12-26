@@ -4,10 +4,10 @@
 --- session ends between two requests to the model, and its starter starts it again with one more `--grant`; it then goes
 --- on with the same turn. The grant ends with the run.
 ---
---- The judge decides alone on reading what lies beneath the home and has no hidden name on its way (one below it opens with
---- it). The rest is the person's to answer, each path to be written with it: what is written there (a script, a git hook)
---- may run outside the sandbox later. What a
---- `--grant` may not reach (the agent's own files, its keys and MCP config) is refused as ever.
+--- The judge decides alone on reading, and running programs of, what lies beneath the home and has no hidden name on its
+--- way (one below it opens with it). The rest is the person's to answer, each path to be written too: what is written
+--- there (a script, a git hook) may run outside the sandbox later. What a `--grant` may not reach (the agent's own files,
+--- its keys and MCP config) is refused as ever.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -47,8 +47,8 @@ local function left_of(path: string, letters: string, home?: string): string?
   return nil
 end
 
---- What a request for `path` with `letters` in the working directory `cwd` asks for. Nil
---- and why where nobody is asked.
+--- What a request for `path` with `letters` in the working directory `cwd` asks for. Nil and why where
+--- nobody is asked.
 function AgentGrant.wanted(path: string, letters: string, cwd: string, home?: string): (AgentGrant.Wanted) | (nil, Failure)
   local real, why = Fs.absolute(path)
   if real == nil then return nil, why end

@@ -1591,7 +1591,7 @@ local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
   local tell = r.tell_auto
   if tell ~= nil then tell(on) end
   local unasked = "pushes, pull requests and MCP calls are made with no question"
-  r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model judges each new host and path, push, pull request and MCP call"
+  r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model judges each new host, path to read, push, pull request and MCP call"
     elseif asks(r, got) then "off: you are asked about each new host and path, and " .. unasked
     else "off: each new host stays closed, and " .. unasked end))
   return true
@@ -2296,7 +2296,8 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   end
   local function person(left?: string): string?, boolean
     if asker == nil then
-      return no("nobody is there to ask: tell the user, who can start the session with --grant " .. grant .. ".")
+      return no("nobody is there to ask: tell the user, who can start the session with --grant " .. grant .. "." ..
+          (if judged ~= nil and wanted.letters:find("[wc]") ~= nil then ' Auto mode opens a path with "r" alone.' else "" end))
     end
     local said = asker:once("the agent wants to " .. wanted.does,
       "Open it until this chat ends? What the agent left running then ends.", left)

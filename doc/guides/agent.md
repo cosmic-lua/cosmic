@@ -511,10 +511,11 @@ These flags change it:
   say more. A snippet can also ask for a path as the session runs, with
   `Host.request_access(path, "r")`: a `chat` at a terminal asks you, and
   `--auto` asks the judge. A directory opens with all that is in it,
-  hidden files too. The judge decides alone only on reading, and only
-  a path in your home with no hidden name in the path itself. The rest,
-  and each path to be written, it leaves to you. After a yes the session starts again with the path open, and goes
-  on with the same turn: programs that a snippet left running end, MCP
+  hidden files too. The judge decides alone only on a path to read (or
+  to run programs of) in your home, with no hidden name in the path
+  itself. The rest, and each path to be written, it leaves to you.
+  After a yes the session starts again with the path open, and goes on
+  with the same turn: programs that a snippet left running end, MCP
   servers start anew, and so does a `--budget`. One run opens at most 16
   paths. After a no the same request is not heard again until you
   write, and after three none is.

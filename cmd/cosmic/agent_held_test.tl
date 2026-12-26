@@ -766,7 +766,7 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
     'local ok, why = pcall(Host.request_access, "../home/.hidden", "r")\nprint(ok, why)',
     'Host.request_access("../home/data", "r")\nprint((require("cosmic.fs").read("../home/data/a.txt")))',
     'local Fs = require("cosmic.fs")\nprint((Fs.read("../home/data/a.txt")), (Fs.write("../home/data/b.txt", "b")), (Fs.read("../home/other/a.txt")))',
-    'print(pcall(Host.request_access, "../home/other", "rwc"))',
+    'print(pcall(Host.request_access, "../home/other", "rwc"))\nprint(pcall(Host.request_access, "../home/data", "rwc"))',
     'Host.reply("ANSWER")',
   }
   local judges: mut {string} = {}
@@ -788,8 +788,11 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   assert(third:find("INSIDE", 1, true) == nil and third:find("PERSON-WORDS", 1, true) ~= nil, third)
   assert(fourth:find("INSIDE\\tnil\\tnil", 1, true) ~= nil, fourth)
   assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
-  -- One to be written is the person's to open, whatever the judge would say.
-  assert(seen[5]!:find("--grant " .. base .. "/home/other:rwc", 1, true) ~= nil, seen[5])
+  -- One to be written is the person's to open, whatever the judge would say, one that is open to read too.
+  for _, dir in ipairs({ "other", "data" }) do
+    assert(seen[5]!:find("--grant " .. base .. "/home/" .. dir .. ":", 1, true) ~= nil, seen[5])
+  end
+  assert(seen[5]!:find("Auto mode opens a path with", 1, true) ~= nil, seen[5])
   assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
 end
 
