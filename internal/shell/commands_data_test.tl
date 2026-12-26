@@ -373,6 +373,93 @@ s
 ]==], Transcript.FILES)
 end
 
+--- A patch works its files out before it writes any: files change places, a copy is of the file as it was, and a refusal, a
+--- file that is not a copy any more, or one that is none leaves what is there.
+local function test_a_patch_loses_no_file()
+  Transcript.holds([==[
+$ printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/a\nrename from n\nrename to a\n' > p; patch -p1 < p; head -1 a n; patch -p1 < p; head -1 a; printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/u\nrename from n\nrename to u\n' | patch -p1; head -1 n u; ls a
+patching file n (renamed from a)
+patching file a (renamed from n)
+==> a <==
+b 2
+
+==> n <==
+one two
+patching file n (renamed from a)
+patching file a (renamed from n)
+one two
+patching file n (renamed from a)
+patching file u (renamed from n)
+==> n <==
+one two
+
+==> u <==
+b 2
+ls: a: No such file or directory
+[1]
+$ printf -- 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\ndiff --git a/a b/z\ncopy from a\ncopy to z\n' > p; patch -p1 < p; head -1 a z; patch -R -p1 < p; ls; head -1 a; patch -R -p1 < p; echo $?; ls; head -1 a
+patching file a
+patching file z (copied from a)
+==> a <==
+X
+
+==> z <==
+one two
+patching file a
+patching file z
+a
+c
+d
+n
+p
+s
+one two
+patching file a
+patch: a: hunk 1 does not match the text near line 1
+patch: a is as it was
+patch: no file `z` to patch
+1
+a
+c
+d
+n
+p
+s
+one two
+$ cp n m; echo more >> m; printf 'diff --git a/n b/m\ncopy from n\ncopy to m\n' | patch -R -p1; echo $?; tail -1 m; printf 'diff --git a/n b/a\nrename from n\nrename to a\ndiff --git a/a b/z\nrename from a\nrename to z\n--- a/a\n+++ b/z\n@@ -1 +1 @@\n-no\n+yes\n' | patch -p1; echo $?; head -1 a n
+patching file m
+patch: m is no longer a copy of n, and is kept
+1
+more
+patching file a (renamed from n)
+patching file z (renamed from a)
+patch: a: hunk 1 does not match the text near line 1
+patch: a is as it was
+patch: the patch writes over `a` and did not move it; no file is changed
+1
+==> a <==
+one two
+
+==> n <==
+b 2
+$ printf -- '--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\n--- a/../x\n+++ b/../x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; head -1 a; printf 'diff --git a/a b/d/../../q\nrename from a\nrename to d/../../q\n' | patch -p1; ln -s d l; printf 'diff --git a/a b/l/q\ncopy from a\ncopy to l/q\n' | patch -p1; printf 'diff --git a/d b/e\nrename from d\nrename to e\n' | patch -p1; echo $?; printf 'diff --git a/a b/a\ndeleted file mode 100644\n' | patch -p1; echo $?; ls d; head -1 a
+patching file a
+patch: the patch names `../x`, which is outside of this directory
+2
+one two
+patch: the patch names `d/../../q`, which is outside of this directory
+patch: the patch names `l/q`, and `l` is a link; name the file to patch it all the same
+patch: d: it is a dir, and only files are patched
+1
+patching file a
+patch: a has more in it than the patch deletes, and is kept
+1
+f
+g.txt
+one two
+]==], Transcript.FILES)
+end
+
 local function test_refusals_and_line_ends()
   Transcript.holds([==[
 $ gzip -f -S '' a; echo $?; head -1 a; ln -s l l; readlink -f l; echo $?; timeout infinity echo b

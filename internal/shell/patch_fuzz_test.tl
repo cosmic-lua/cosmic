@@ -5,7 +5,10 @@
 
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
+local Test = require("cosmic.test")
 local Transcript = require("internal.shell.transcript")
+
+Test.policy{ grants = { { calls = "setid" } } }
 
 --- Patches that apply to the tree [`prepare`] makes, and so give the mutations something to break.
 local SAMPLES <const> = {
@@ -15,6 +18,9 @@ local SAMPLES <const> = {
   "--- a/f\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-a\n-b\n-c\n",
   "diff --git a/f b/h\nsimilarity index 100%\nrename from f\nrename to h\n",
   "diff --git a/f b/f\nold mode 100644\nnew mode 100755\n",
+  "diff --git a/f b/h\ncopy from f\ncopy to h\n--- a/f\n+++ b/h\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+  "diff --git a/f b/sub/g\nrename from f\nrename to sub/g\ndiff --git a/sub/g b/f\nrename from sub/g\nrename to f\n",
+  "diff --git a/f b/sub/set\ncopy from sub/set\ncopy to h\n--- a/sub/set\n+++ b/sub/set\n@@ -1 +1 @@\n-u\n+v\n",
   "diff --git a/f b/f\nold mode 100644\nnew mode 104755\n",
   "diff --git a/out b/out\nnew file mode 120000\n--- /dev/null\n+++ b/out\n@@ -0,0 +1 @@\n+/etc/passwd\n",
   "--- a/out/secret\n+++ b/out/secret\n@@ -1 +1 @@\n-s\n+pwned\n",
@@ -52,6 +58,7 @@ local function prepare(tmp: string): string, string
   assert(Fs.write(base .. "/outside/secret", "s\n"))
   assert(Fs.write(base .. "/root/f", "a\nb\nc\n"))
   assert(Fs.write(base .. "/root/sub/g", "x\n"))
+  assert(Fs.write(base .. "/root/sub/set", "u\n", 0x9ed))
   assert(Fs.symlink(base .. "/outside", base .. "/root/link"))
   assert(Fs.symlink(base .. "/outside/secret", base .. "/root/out"))
   assert(Fs.write(base .. "/beside", "b\n"))
@@ -109,7 +116,8 @@ local function check_patch(tmp: string, text: string, words: string, dry: boolea
     if ("/" .. path .. "/"):lower():find("/.git/", 1, true) ~= nil then
       return false, "a .git was made: " .. path
     end
-    if (assert(Fs.stat(root .. "/" .. path)).mode & 0xe00) ~= 0 then
+    -- One file has the bit, and keeps it while its text is its own.
+    if (assert(Fs.stat(root .. "/" .. path)).mode & 0xe00) ~= 0 and Fs.read(root .. "/" .. path) ~= "u\n" then
       return false, "a file got a setuid, setgid or sticky bit: " .. path
     end
   end
@@ -140,4 +148,15 @@ local function fuzz_an_undone_or_tried_patch_stays_in_its_directory(tmp: string)
       return check_patch(tmp, input, "--dry-run", true)
     end,
   })
+end
+
+--- New text, and a copy, run as no other user.
+local function test_changed_text_loses_the_set_user_bit()
+  Transcript.holds([==[
+$ chmod 4755 a; printf 'diff --git a/a b/z\ncopy from a\ncopy to z\n' | patch -p1; printf -- '--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\n' | patch -p1; ls -l a z | cut -c1-10
+patching file z (copied from a)
+patching file a
+-rwxr-xr-x
+-rwxr-xr-x
+]==], Transcript.FILES)
 end
