@@ -158,10 +158,10 @@ function change(pool, model) {
 }
 
 /** A pool holds what the program wrote, over many openings. */
-async function agrees(name, how) {
+async function agrees() {
   const model = new Map();
   for (let opening = 0; opening < 12; opening++) {
-    const pool = await PrivateFiles.open(name, how);
+    const pool = await PrivateFiles.open('sealed', sealed);
     assert.deepEqual(new Map(pool.list().map(({path, bytes}) => [path, contents(bytes)])), model);
     for (let i = 0; i < 60; i++) {
       change(pool, model);
@@ -207,10 +207,12 @@ async function refusals() {
     await assert.rejects(PrivateFiles.open(name, how), error => error.message.includes(words) || assert.fail(error.message));
     for (const file of pools.get(name)?.values() ?? []) assert(!file.held, 'a refused opening holds a file');
   };
-  await refused('sealed', {}, 'are sealed');
+  await refused('sealed', {}, '32 bytes');
   await refused('sealed', {key: new Uint8Array(32), module}, 'another key');
   await refused('sealed', {key: new Uint8Array(3), module}, '32 bytes');
-  await refused('plain', {key, module}, 'no mark of a key');
+  (await PrivateFiles.open('unmarked', sealed)).close();
+  pools.get('unmarked').get('pool').bytes = new Uint8Array();
+  await refused('unmarked', sealed, 'no mark of a key');
   const pool = await PrivateFiles.open('sealed', sealed);
   await assert.rejects(PrivateFiles.open('sealed', sealed), /open in another tab/);
   await assert.rejects(PrivateFiles.open('sealed', {...sealed, wait: 60}), /open in another tab/);
@@ -522,7 +524,7 @@ function policies() {
 /** Calls that no libc makes: each is refused, or does no more than it may. */
 async function calls() {
   const box = new Host({files: {'/secret': new Uint8Array(4)}, policies: [new Policy('{"paths":[{"path":"/data/box","letters":"rwc"},{"path":"/up","letters":"rwc"}]}')]});
-  const pool = await PrivateFiles.open('calls', {});
+  const pool = await PrivateFiles.open('calls', sealed);
   box.mount('/data/box', pool);
   box.parents('/up/a/mount/');
   box.mount('/up/a/mount', {list: () => []});
@@ -637,8 +639,7 @@ function blobs() {
   globalThis.Blob = Blob; delete globalThis.FileReaderSync;
 }
 
-await agrees('plain', {spare: 8});
-await agrees('sealed', sealed);
+await agrees();
 await refusals();
 await tampering();
 mounts();

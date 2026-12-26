@@ -1499,11 +1499,7 @@ async function land() {
   uses(pool, store);
   if (!store) return desktop(true);
   if (store.broken) throw new Error(store.broken);
-  // One from before a store had a key.
-  if (!store.lock && !store.key) {
-    await lingered;
-    return splash('A new version', 'The files in this tab are from an older version of the desktop, which this one does not open. Start over erases them, and gives you a new desktop.', '', null, true);
-  }
+  if (!store.lock && !store.key) throw new Error('This desktop has no key, so nothing opens its files.');
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
     let wrong = '';
