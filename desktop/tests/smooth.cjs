@@ -60,5 +60,17 @@ end }
  // What the drawing before had at its left edge is gone where this one has nothing.
  const box=await p.locator('.ui-surface canvas').last().boundingBox();got=await colors({x:box.x+10,y:box.y+50},()=>p.waitForTimeout(1500));
  ok('nothing stays of the drawing before',got.seen.length>1&&got.seen.every(one=>[own[0],'17,17,17'].includes(one)),got);
+ // One that has another name after each move of the mouse, which comes before the one before was drawn.
+ await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].at(-1).click());
+ await put('apps/moved.tl',`local Ui = require("cosmic.ui")
+local count = 0
+Ui.run{ title = "Moved", draw = function(): Ui.Node
+  return Ui.surface("at " .. tostring(count), 200, function(pen: Ui.Pen) pen:clear("rgb(${RED})") end, { pointer = function(_: Ui.Pointer) count = count + 1 end })
+end }
+`);
+ await p.locator('.term').first().locator('.live input').fill('open moved');await p.keyboard.press('Enter');const moved='.window.front .ui-surface canvas';
+ await p.waitForSelector(moved,{timeout:15000});await p.waitForTimeout(700);const there=await p.locator(moved).boundingBox(),label=()=>p.locator(moved).getAttribute('aria-label'),first=await label();
+ got=await colors({x:there.x+there.width/2,y:there.y+there.height/2},async()=>{for(let i=0;i<120;i++){await p.mouse.move(there.x+20+i,there.y+20);await p.waitForTimeout(8);}});
+ ok('names that come fast leave no gap',got.seen.join(' ')===RED&&await label()!==first,[got,first,await label()]);
  await ctx.close();
 })().catch(error=>{console.log('FAIL',error);process.exit(1);});

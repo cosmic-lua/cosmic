@@ -7,7 +7,7 @@ import {told} from './look.js';
 
 const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
-const SURFACES_MOST = 8, HOLD_MS = 2000, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
+const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
 /** The keys that an app hears, and when the last of all was pressed. */
 const HEARD = /^(.|Arrow\w+|Enter|Escape|Backspace|Delete|Home|End|Page\w+)$/u;
@@ -15,6 +15,8 @@ let typed_at = 0;
 addEventListener('keydown', () => { typed_at = performance.now(); }, true);
 /** The colors of the desktop that a surface knows by name. */
 const COLORS = ['paper', 'bar', 'line', 'ink', 'text', 'soft', 'faint', 'blue', 'link', 'bad', 'star'];
+/** How long a window shows the page or the canvas before, while the next one is not painted yet. */
+export const HOLD_MS = 2000;
 const encoder = new TextEncoder();
 const el = (name, ...kids) => { const node = document.createElement(name); node.append(...kids); return node; };
 const words = value => typeof value === 'string' ? value : '';
@@ -73,11 +75,12 @@ const PARTS = {
       const {tell} = node, tall = Math.min(Math.max(1, Number(height) || 1), SIDE_MOST), name = words(text); node.style.height = tall + 'px'; node.tall = tall;
       if (node.lastChild) node.lastChild.style.touchAction = node.does === undefined ? '' : 'none';
       if (!tell.gives) return;
-      if (node.by === tell) { if (node.name !== name) { node.name = node.lastChild.ariaLabel = name; node.sizes(); } return; }
+      if (node.by === tell) { if (node.name !== name) { node.name = node.lastChild.ariaLabel = name; tell.gives({surface: node.surface, name}); } return; }
       node.ends?.();
-      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name;
+      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name; node.surface = id;
       const paints = () => { tell.paints.delete(id); page.classList.remove('unseen'); while (page.previousSibling) page.previousSibling.remove(); };
-      node.querySelector('.unseen')?.remove(); if (node.firstChild) { page.className = 'unseen'; tell.paints.set(id, paints); setTimeout(paints, HOLD_MS); }
+      node.querySelector('.unseen')?.remove(); for (const one of node.children) one.style.pointerEvents = 'none';
+      if (node.firstChild) { page.className = 'unseen'; tell.paints.set(id, paints); setTimeout(paints, HOLD_MS); }
       node.append(page);
       if (node.does !== undefined) page.style.touchAction = 'none';
       let canvas = page.transferControlToOffscreen();
@@ -97,7 +100,7 @@ const PARTS = {
       page.onpointermove = page.onpointerup = page.onpointercancel = event => tells(event);
       page.addEventListener('wheel', event => { if (node.does !== undefined) { event.preventDefault(); tells(event, event.deltaY); } }, {passive: false});
       // It is as wide as its place, which is known once it stands there. One that was removed has no size either.
-      const sizes = node.sizes = () => {
+      const sizes = () => {
         if (!node.isConnected) return node.ends();
         const wide = Math.min(node.clientWidth, WIDE_MOST), look = getComputedStyle(document.documentElement); if (!wide) return;
         page.style.width = wide + 'px';

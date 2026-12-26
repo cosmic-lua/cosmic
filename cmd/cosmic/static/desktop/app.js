@@ -16,7 +16,7 @@ import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
 import {finder, finding} from './find.js';
 import {colored, editor} from './highlight.js';
-import {runs_app} from './views.js';
+import {HOLD_MS, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 
 const $ = id => document.getElementById(id);
@@ -1403,8 +1403,6 @@ const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
-/** How long a window shows the page before, while the next one is not painted yet. */
-const HOLD_MS = 2000;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
 /** How many sources a page may follow. */
@@ -1632,7 +1630,7 @@ function browse(url, from, {agent, title, html} = {}) {
     now?.over.abort();
     // What the person let the page before do is not for this one.
     if (other) { helper?.end(); noes = helper?.noes ?? noes; helper = null; }
-    page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
+    const was = w.site(); page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
@@ -1737,6 +1735,8 @@ function browse(url, from, {agent, title, html} = {}) {
       fresh.contentWindow.postMessage('open', '*', [port2, hand]);
     };
     w.body.querySelector('.still')?.remove(); frame?.over(); halt(); frame = fresh; port_now = null;
+    // Nothing of one site stands under the address of another.
+    if (was !== w.site()) frames.replaceChildren();
     for (const one of [...frames.children]) if (one.classList.contains('unseen')) one.remove(); else one.inert = true;
     fresh.className = 'unseen'; frames.append(fresh); holds_on ??= setTimeout(appears, HOLD_MS);
   }

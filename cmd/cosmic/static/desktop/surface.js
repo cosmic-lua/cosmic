@@ -37,7 +37,7 @@ export class Surfaces {
   /** `push` gives the program a line, `say` tells the person what went wrong, and `paints` tells that a surface is seen, once. */
   constructor(push, say, paints) { Object.assign(this, {push, say, paints, all: new Map(), said: new Set(), questions: 0, left: '', passes: false, text: new TextDecoder()}); this.shaders = new Shaders(why => this.once(why), () => { for (const one of this.all.values()) { one.late = !!one.question; this.ask(one); } }, () => { for (const one of this.all.values()) one.held = null; }); }
   /** Has the surface `id`, which the program calls `name`, be `wide` by `tall`, with `scale` pixels to one of the program's, on `canvas`, or on the
-   *  one that it has; or, where it is `gone`, be no more. */
+   *  one that it has; or have another name alone; or, where it is `gone`, be no more. */
   take({surface: id, gone, canvas, ...how}) {
     const one = this.all.get(id) ?? (canvas && {id, pen: canvas.getContext('2d'), shaders: this.shaders});
     if (!one) return;
@@ -45,7 +45,7 @@ export class Surfaces {
     this.all.set(id, one);
     if (canvas) canvas.oncontextrestored = () => this.ask(one);
     // What was asked is drawn at the size that it was asked for, and the next at this one, so a slow app is not asked again and again.
-    if (one.question) one.next = how; else { this.be(one, how); this.ask(one); }
+    if (one.question) one.next = {...one.next, ...how}; else { this.be(one, how); this.ask(one); }
   }
   /** Has `one` be as `how` says. Under another name it is another drawing, so what the card has for it goes, and the canvas is empty once that is drawn. */
   be(one, how) {
@@ -77,14 +77,14 @@ export class Surfaces {
     return rest ? encoder.encode(rest) : null;
   }
   draw(line) {
-    const {question, marks, moves} = JSON.parse(line), one = [...this.all.values()].find(one => one.question === question);
+    const {question, marks, moves, unknown} = JSON.parse(line), one = [...this.all.values()].find(one => one.question === question);
     if (!one) return;
     const {pen, wide, tall, scale} = one, {canvas} = pen, across = Math.round(wide * scale), down = Math.round(tall * scale);
-    // A canvas is empty after a change of its size, so that waits for what is drawn then.
-    if (one.other || canvas.width !== across || canvas.height !== down) { one.other = false; canvas.width = across; canvas.height = down; }
+    // A canvas is empty after a change of its size, so that waits for what is drawn then: not for the answer about a name that is gone.
+    if (!unknown && (one.other || canvas.width !== across || canvas.height !== down)) { one.other = false; canvas.width = across; canvas.height = down; }
     pen.setTransform(scale, 0, 0, scale, 0, 0);
     for (const [what, ...how] of marks) try { DRAWS[what](pen, one, ...how); } catch (error) { this.once(`it did not draw a ${what}: ${error.message}`); }
-    if (!one.painted && marks.length) { one.painted = true; requestAnimationFrame(() => requestAnimationFrame(() => this.paints(one.id))); }
+    if (!one.painted && !unknown && !marks.some(([what, code]) => what === 'shade' && this.shaders.waits(code))) { one.painted = true; requestAnimationFrame(() => requestAnimationFrame(() => this.paints(one.id))); }
     const ends = () => { if (one.gone) return; const {next, late} = one; this.be(one, next); Object.assign(one, {question: 0, next: null, late: false, drawn: null}); if (moves || next || late) this.ask(one); };
     if (one.drawn) { one.question = WORKS; one.drawn.then(ends); } else ends();
   }
