@@ -1600,7 +1600,7 @@ function talked(w, {number, titled}) {
       // What the person did not write says so: `Auto.serve` in cmd/cosmic/agent_auto.tl.
       agent.by_person = true;
       // What happened while no program of it ran is news to the next.
-      agent.seen = seen.heard ??= agent.seen; agent.heard = seen.read ??= agent.heard;
+      agent.heard = seen.heard ??= agent.heard;
       const program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', XDG_DATA_HOME: w.sessions}});
       agent.begin(program);
       return {agent, program};

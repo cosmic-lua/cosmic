@@ -145,11 +145,14 @@ cosmic apps/notes.tl # exits 1
   and the yes is kept for all apps and agents.
   A public site answers only where it lets pages of a browser read it.
 
-- [`Ui.desk`] makes the calls that an agent has, all but `ask`, `script` and `picture`: `Ui.desk("look")` gives the
-  windows, `Ui.desk("shell", { line = "ls" })` runs a line in a terminal, and
+- [`Ui.desk`] makes the calls that an agent has, all but `ask`, `script` and `picture`: `Ui.desk("shell", { line = "ls" })`
+  runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
   works once after each press of a button, of Enter in a field, or of Ctrl-S in
   an editor.
+- `/dev/windows` has the windows as files, which an app reads and writes as any
+  others: `ctl` of each tells of it and moves or closes it, `body` is what it
+  holds, and `settings` what may be set.
 
 ## replace a window of the desktop's own
 
@@ -195,19 +198,20 @@ the app spent in SQLite.
 An agent on the desktop writes `apps/NAME.tl` and opens it, like you. Where there
 is no folder `apps` yet, a program makes it first with [`Fs.mkdirs`]. It also
 has calls for the desktop itself, and a line `desk CALL NAME=VALUE` in a
-terminal makes the same ones, all but `ask`: `desk look`, `desk open what=files`,
-or `desk arrange tile=k7f2,b3x9`.
+terminal makes the same ones, all but `ask`: `desk open what=files`
+or `desk app name=files`.
 
-- `look` lists the windows with their places and problems, `read` gives what one
-  holds, and `app` gives the source of an app: `desk app name=files`.
-- `open`, `arrange` and `close` handle windows, and `shell` runs a line in a
-  terminal.
+- The windows themselves are files, for an agent too: `cat /dev/windows/*/ctl`
+  lists them with their places and problems, `echo close > /dev/windows/k7f2/ctl`
+  closes one, and `cat /dev/events` tells what happens.
+- `open` opens a window, `app` gives the source of an app, and `shell` runs a
+  line in a terminal.
 - `draw` shows a page of HTML that an agent wrote, such as a chart. Its scripts
   reach no file, command or site, so what it shows is in it. `script` and
   `picture` try such a page.
 - `style` changes the look: `desktop.css` is a file of yours, over the
   desktop's own style.
-- `wait` hears what happens. `agent`, `tell` and `agents` start and reach other
+- `agent`, `tell` and `agents` start and reach other
   agents, `ask` puts a question to the person, and `machines` lists those of the
   tailnet.
 

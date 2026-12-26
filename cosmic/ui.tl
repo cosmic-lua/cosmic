@@ -713,7 +713,7 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
 end
 
 --- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
---- `Ui.desk("look")` has the windows, and `Ui.desk("close", { windows = Json.array({ 3 }) })` closes one. `cosmic docs desktop-apps` lists
+--- `Ui.desk("shell", { line = "ls" })` runs a line in a terminal. The windows are files, in `/dev/windows`. `cosmic docs desktop-apps` lists
 --- them. "agent" and "tell" cost money: each press of a button, of Enter in a field, or of Ctrl-S in an editor, pays for one of them at most, in the 5 seconds
 --- after it. Nil and a [`Failure`] where the
 --- desktop refused it, or there is none.

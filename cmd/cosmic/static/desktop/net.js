@@ -19,7 +19,7 @@ export function netted(rest, hand, kernel, program, to, on) {
   on(() => {}, () => {});
   if (!rest.endsWith('?r')) return fail(new Error('it is only read'));
   const says = async () => {
-    const {machines, ...own} = await hand.act('machines');
+    const {machines, ...own} = await hand.does('machines');
     if (name) return machines.find(one => one.address === kernel.peers.get(name)) ?? Promise.reject(new Error('that machine is not there any more'));
     const {name: called, address} = own.joined ? await kernel.cosmic('status') : {};
     return {...own, ...(called ? {name: called, address} : {})};

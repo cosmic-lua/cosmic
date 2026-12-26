@@ -1,6 +1,6 @@
 // The desktop as programs use it: events, `desk`, agents that start agents, apps that stay. Needs `node desktop/serve.mjs`.
-const {start}=require('./agent.cjs');
-const D='local d = require("mcp.desktop")\n';
+const {start,WINDOWS}=require('./agent.cjs');
+const D='local d = require("mcp.desktop")\n'+WINDOWS;
 (async()=>{
   const t=await start(process.env.PROF||require('./lib.cjs').dir+'/ui'),{p,ctx,play,snippets,said}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
@@ -11,9 +11,9 @@ const D='local d = require("mcp.desktop")\n';
   const last=()=>said.at(-1);
 
   // The shell and a program of the person's.
-  await t.type('desk look');await t.idle();ok('desk look',/"windows": \[[\s\S]*"kind": "terminal"/.test(await term()),(await term()).slice(-500));
+  await t.type('desk app name=files');await t.idle();ok('desk makes the calls of an agent',/"built_in": true/.test(await term()),(await term()).slice(-500));
   await t.type('desk open what=files x=20 y=30');await t.idle();ok('desk open',(await all('.window h2')).includes('Files'));
-  await t.type('desk nothing');await t.idle();ok('desk tells what is no call',/no such request/.test(await term()));
+  await t.type('desk look');await t.idle();ok('desk tells what is no call',/no such call: want one of open/.test(await term()));
   // Two agents at once in two terminals: no session is lost.
   await p.evaluate(()=>tab.open('another'));await wait(2500);play.wait=500;
   const second=p.locator('.term').nth(1).locator('.live input');
@@ -28,14 +28,13 @@ const D='local d = require("mcp.desktop")\n';
 
   // Events.
   await t.type('open chat');await p.waitForSelector('.say textarea');await wait(2000);
-  await say('watch','d.wait({what={"file","ended"}, seconds=1})\nassert(require("cosmic.fs").write("x.txt", "1"))\nd.shell({line="false"})\nlocal out: mut {string} = {}\nfor _, e in ipairs(d.wait({what={"file","ended","opened"}, seconds=3}).events) do out[#out+1] = e.what .. ":" .. tostring(e.path or e.line or e.title) .. ":" .. tostring(e.status) end\nprint(table.concat(out, " "))');await rest();
-  ok('files, lines and windows are told',/ended:false:1/.test(last())&&/opened:/.test(last()),last());
+  await say('watch','local events <close> = Fs.open_read("/dev/events")!\nassert(Fs.write("x.txt", "1"))\nd.shell({line="false"})\nlocal said = ""\nwhile not said:find("\\"ended\\"", 1, true) do said = said .. tostring(events:read(8000)!) end\nprint(said)');await rest();
+  ok('files, lines and windows are told',/"ended"[^\n]*"line":"false"[^\n]*"status":1/.test(last())&&/"opened"/.test(last())&&/"path":"x.txt"/.test(last()),last());
   await say('input','print("read", (require("cosmic.fs").stdin:read(10)))');await rest();ok('a snippet has no input',/^read\s+(false|nil)/.test(last()),last());
-  await say('odd','print(pcall(d.wait, {what={"nonsense"}}))');await rest();ok('no such kind',/wait takes some of/.test(last()),last());
   // An agent that starts two, waits for them, and writes to one.
   play.by=text=>/^From the agent/.test(text)?`local d = require("mcp.desktop")\nprint("I am", "${/part (\w)/.exec(text)?.[1]??'again'}")`:null;
   play.reply='All done';
-  await say('team','local a = d.agent({say="part A", title="Ann"}).window\nlocal b = d.agent({say="part B"}).window\nd.arrange({tile={a, b}})\nlocal idle: mut {string: string} = {}\nwhile not (idle[a] and idle[b]) do\n  local got = d.wait({what={"agent"}, seconds=25}).events\n  if #got == 0 then break end\n  for _, e in ipairs(got) do if e.state == "idle" then idle[e.window!] = e.text! end end\nend\nprint("idle", idle[a], idle[b])\nd.tell({window=a, say="again"})\nd.wait({what={"agent"}, seconds=5})\nfor _, w in ipairs(d.agents().agents) do print(w.title, w.state, w.you) end');await rest();
+  await say('team','local a = d.agent({say="part A", title="Ann"}).window\nlocal b = d.agent({say="part B"}).window\nctl(a, "place 0 0 50% 100%\\nplace 0 0 40% 100%")\nctl(b, "place 50% 0 40% 100%")\nlocal events <close> = Fs.open_read("/dev/events")!\nlocal idle: mut {string: string} = {}\nwhile not (idle[a] and idle[b]) do\n  for line in tostring(events:read(8000)!):gmatch("[^\\n]+") do local e = Json.decode_object(line)! if e["state"] == "idle" then idle[tostring(e["window"])] = tostring(e["text"]) end end\nend\nprint("idle", idle[a], idle[b])\nd.tell({window=a, say="again"})\nlocal _ = events:read(8000)!\nfor _, w in ipairs(d.agents().agents) do print(w.title, w.state, w.you) end');await rest();
   const team=said.find(x=>/^idle/m.test(x))??"";ok("starts two agents and waits for them",/idle\s+All done\s+All done/.test(team)&&/Ann\s+(working|idle)/.test(team)&&/Chat\s+working\s+true/.test(team),[team,last()]);
   ok('each in a chat of its own',(await all('.window h2')).filter(x=>/^(Ann|Agent 3)/.test(x)).length===2,await all('.window h2'));
   ok('the message says whom it is from',/From the agent in window \w+, “Chat”:\s+part A/.test((await all('.talk .mine')).join('|')),await all('.talk .mine'));
@@ -95,7 +94,7 @@ print(w.file, table.concat(w.problems, "; "))`;
   // A name with an escape would end the <style> of each page.
   await say('sheet','local s = d.style({css=":root { --x\\\\3c\\\\2fstyle\\\\3e: 1; --open: (a; } :root { --y: 2 }"})\nlocal odd = 0\nfor name in pairs(s.variables) do if name:find("<", 1, true) ~= nil then odd = odd + 1 end end\nprint(odd, s.variables["--open"], s.variables["--sky"] ~= nil, d.style({css=":root { --pick: #e0a030 }"}).problems[1])\nd.style({css=""})');await rest();
   ok('no variable ends a style',/^0\s+nil\s+true\s+text is hard to read: --ink on --pick/.test(last()),last());
-  await say('html','local w = d.draw({title="Light", html="<style>@layer base { html{--text:#222;background:#fff} }</style><p id=light>l</p>"})\nprint(d.script({window=w.window, js="return getComputedStyle(document.documentElement).backgroundColor + getComputedStyle(light).color"}).value, d.read({window=w.window}).title)\nprint(pcall(d.script, {window=w.window, js="return \'x\'.repeat(70000)"}))\nprint(d.script({window=w.window, js="return 1"}).text)');await rest();
+  await say('html','local w = d.draw({title="Light", html="<style>@layer base { html{--text:#222;background:#fff} }</style><p id=light>l</p>"})\nprint(d.script({window=w.window, js="return getComputedStyle(document.documentElement).backgroundColor + getComputedStyle(light).color"}).value, body(w.window))\nprint(pcall(d.script, {window=w.window, js="return \'x\'.repeat(70000)"}))\nprint(d.script({window=w.window, js="return 1"}).text)');await rest();
   ok('a style of the page wins',/^"rgb\(255, 255, 255\)rgb\(34, 34, 34\)"/.test(last())&&/more than 64 KB/.test(last()),last());
   const chats=()=>p.locator('.window:has(.talk)').count(),many=await chats();
   await say('bad','print(pcall(d.agent, {say=" "}))\nprint(#d.agents().agents)');await rest();ok('one that says nothing leaves no chat',await chats()===many,await chats());
@@ -106,9 +105,9 @@ print(w.file, table.concat(w.problems, "; "))`;
   {const all=(await term()).split('agent sessions').at(-1);ok('chat and terminal lose nothing of each other',/between/.test(all)&&/claude-sonnet[^\n]*watch/.test(all),all.slice(-900));}
   // What is unsent stays, whatever the agent does; what works ends with its window.
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});
-  ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.act('close',{windows:[id]}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));
+  ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.does('close',{window:id}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));
   await p.evaluate(()=>{tab.desk.windows().find(w=>w.key==='chat').chat.text.value='';});
-  await say('wait on','while true do d.wait({what={"closed"}, seconds=60}) end');await p.waitForFunction(()=>tab.desk.events.waiting.size===1,null,{timeout:20000}).catch(()=>{});const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
+  await say('wait on','local events <close> = Fs.open_read("/dev/events")!\nwhile true do local _ = events:read(8000)! end');await p.waitForFunction(()=>tab.desk.events.waiting.size===1,null,{timeout:20000}).catch(()=>{});const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
   ok('nobody waits after Stop',waited===1&&await waits()===0,[waited,await waits()]);
   await p.waitForTimeout(6500);await p.reload();await p.waitForSelector('.window.apps',{timeout:30000});
   ok('it is there after a reload, with no question',await panel(/has agents/)&&!await t.ask(),[await all('.window.apps'),await t.ask()]);

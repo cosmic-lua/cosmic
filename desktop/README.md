@@ -35,11 +35,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   in a terminal acts for the person, also where an agent wrote it, as in any other system.
   [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
   and the files' names, and the calls, which are written there once, as types with their descriptions.
-- All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in [`agent.js`]): an agent as
+- All use the desktop by the same calls (`open`, `draw`, `shell`, `agent`, … in [`agent.js`]): an agent as
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
-  socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait`
-  hears of it.
-- [`windows.js`] gives each window as files too, `/dev/windows/ID/ctl` and `body`, with the rights of those calls:
+  socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens,
+  which `/dev/events` tells.
+- [`windows.js`] gives each window as files, `/dev/windows/ID/ctl` and `body`, with the same rights, and no call does what they do:
   `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/k7f2/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
   terminal's own. Where something runs in a window, its row says what (`runs`), and `echo stop > …/ctl` ends it, as Ctrl-C or
   Stop does. What is written to the `body` of an editor or a
