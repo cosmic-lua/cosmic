@@ -7,8 +7,8 @@ local Json = require("cosmic.json")
 
 local type Ask = {string: Json.Value}
 
---- How a line is asked for: one that is `hidden` as it is typed; one that is `by_hand`, which the shell of an agent does not answer, as it does no hidden
---- one; or `words`, whose lines are one answer where several are pasted.
+--- How a line is asked for: one that is `hidden` as it is typed; one that is `by_hand`, which is shown once it is entered, and which the shell of an agent does not
+--- answer, as it answers no hidden one; or `words`, whose lines are one answer where several are pasted.
 local record Asking
   hidden?: boolean
   by_hand?: boolean

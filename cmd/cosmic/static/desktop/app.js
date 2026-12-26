@@ -249,7 +249,8 @@ const tab = {
   },
   async unlock() {
     if (!tab.locked()) throw new Error('this tab has no lock');
-    keep.key = await Lock.open(keep.lock);
+    const {signal} = Lock.over, key = await Lock.open(keep.lock);
+    signal.throwIfAborted(); keep.key = key;
     await relock(null);
   },
   /** Saves a cosmic with the desktop in it. */
