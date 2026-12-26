@@ -354,11 +354,11 @@ export class Agent {
     this.desk.did(this, `tried “${w.name}”`, w);
     return w.tries(js);
   }
-  /** A picture of a drawing: a page of an agent's draws it of itself, so it shows nothing that the page has not. */
+  /** A picture of a window, or of the whole desktop, with what the person drew there: it shows no more than read() and look() tell. */
   async picture({window}) {
     if (this.page) throw new Error('a page takes no picture of another');
-    const w = this.drawing(window), got = await w.pictured();
-    this.desk.did(this, `looked at “${w.name}”`, w);
+    const w = window === undefined ? undefined : this.window(window), got = await this.desk.picture(w).catch(error => { throw new Error(`this browser drew no picture (${error.message}): go by read() and look()`); });
+    this.desk.did(this, w ? `looked at “${w.name ?? w.heading()}”` : 'looked at the desktop', w);
     return got;
   }
   async draw({app = false, title, html, window, ...place}) {

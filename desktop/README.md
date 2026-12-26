@@ -67,8 +67,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
   holds the ways out; it needs Playwright's `chromium` channel, as its headless shell connects ahead for no page.
-- `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
-  desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
+- `picture` gives the agent an image of a window, or of the whole desktop, with what the pen drew over it. The page copies itself into an SVG
+  image and draws that ([`picture.js`]). What looks like a key is left out. A drawn page does the same in its frame, and the site of a machine gives no picture. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
   the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
@@ -150,6 +150,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
+[`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
