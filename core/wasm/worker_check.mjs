@@ -13,7 +13,7 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {gunzipSync} from 'node:zlib';
 import {Host} from './host.mjs';
-import {Incoming, fetched} from './worker_http.mjs';
+import {Incoming, ask, fetched} from './worker_http.mjs';
 
 const [wrangler, port = '8791'] = process.argv.slice(2), here = import.meta.dirname, tree = `${here}/../..`;
 const sleep = ms => new Promise(done => setTimeout(done, ms)), ok = what => console.log('ok   ' + what);
@@ -29,6 +29,9 @@ async function cuts() {
     for await (const part of came.body(head)) said.push(part);
     assert.equal(Buffer.concat(said).toString(), 'hello!');
   }
+  const latin = new Incoming();
+  latin.push(Buffer.from('HTTP/1.1 200 OK\r\nA: \xe9\r\n\r\n', 'latin1'));
+  assert.equal((await latin.head()).headers.get('a'), '\xe9', 'a head that is not UTF-8');
   for (const [head, sent] of [[{length: 5}, 'four'], [{chunked: true, length: null}, '5\r\nab'], [{chunked: true, length: null}, 'zz\r\n']]) {
     const came = new Incoming();
     came.push(Buffer.from(sent));
@@ -45,6 +48,7 @@ async function asks() {
   globalThis.fetch = async (url, how) => {
     asked.push([url, how.method, how.headers.get('x-a'), how.headers.has('host'), how.redirect, how.body ? await new Response(how.body).text() : null]);
     if (url.endsWith('/refused')) throw new Error('refused there');
+    if (url.endsWith('/zstd')) return new Response('as it came', {headers: {'content-encoding': 'zstd', 'content-length': '10'}});
     return new Response('moved', {status: 302, headers: {location: '/x', 'content-encoding': 'gzip', 'content-length': '3'}});
   };
   try {
@@ -61,10 +65,59 @@ async function asks() {
     assert.equal((await run('POST /b HTTP/1.1\r\nHost: a.example\r\nContent-Length: 4\r\n\r\nbody')).replace(/content-type.*\r\n/, ''), said);
     assert.equal(await run('GET /refused HTTP/1.1\r\n\r\n'), 'failed');
     assert.equal(await run('GET @b.example/ HTTP/1.1\r\n\r\n'), 'failed');
-    assert.deepEqual(asked, [['https://a.example:443/a?b', 'GET', '1', false, 'manual', null], ['https://a.example:443/b', 'POST', null, false, 'manual', 'body'],
+    assert.match(await run('GET /zstd HTTP/1.1\r\n\r\n'), /content-length: 10\r\n.*content-encoding: zstd\r\n.*\r\nas it came$/s);
+    assert.deepEqual(asked.slice(0, 3), [['https://a.example:443/a?b', 'GET', '1', false, 'manual', null], ['https://a.example:443/b', 'POST', null, false, 'manual', 'body'],
       ['https://a.example:443/refused', 'GET', null, false, 'manual', null]]);
   } finally { globalThis.fetch = fetch; }
   ok('requests of the program');
+}
+
+/** The program with no runtime around it: what is kept before an answer goes on, whoever goes away, and that one that nobody asks
+ *  waits with no timer, which would keep the object in memory. */
+async function alone(program) {
+  const {setTimeout: real, clearTimeout: clear} = globalThis, timers = new Set();
+  const host = new Host({args: ['program'], env: {PWD: '/data', HOME: '/data'}, out: () => {}});
+  host.parents('/data/');
+  host.run(await WebAssembly.compile(program)).catch(() => {});
+  while (host.shared.ports.size === 0) await sleep(1);
+  const [port] = host.shared.ports.keys(), events = [], to = (path, kept, how) => ask(host, port, new Request('http://a.example' + path, how), kept);
+
+  const kept = () => events.push('kept'), said = (await to('/endless', kept)).body.getReader();
+  assert.deepEqual(events, ['kept'], 'the files are kept before the head goes on');
+  for (let i = 0; i < 3; i++) {
+    const before = events.length;
+    await said.read();
+    // One more piece may wait to be read.
+    assert(events.length > before || events.length > i + 2, 'the files are kept before each piece goes on');
+  }
+  await said.cancel();
+  for (let i = 0; await (await to('/closed', kept)).text() !== '1'; i++) { assert(i < 100, 'the program goes on for nobody'); await sleep(10); }
+  await assert.rejects(to('/visit', () => { throw new Error('a full disk'); }), /a full disk/);
+  let times = 0;
+  const cut = await to('/news', () => { if (++times > 1) throw new Error('a full disk'); });
+  await assert.rejects(cut.text(), /a full disk/);
+
+  globalThis.setTimeout = (done, ms) => { const timer = real(() => { timers.delete(timer); done(); }, ms); timers.add(timer); return timer; };
+  globalThis.clearTimeout = timer => { timers.delete(timer); clear(timer); };
+  try {
+    await (await to('/visit', kept)).text();
+    for (let i = 0; timers.size > 0; i++) { assert(i < 200, 'a timer waits though nobody asks'); await new Promise(done => real(done, 10)); }
+    // Not only between two of them.
+    await new Promise(done => real(done, 300));
+    assert.equal(timers.size, 0, 'a timer waits though nobody asks');
+  } finally { Object.assign(globalThis, {setTimeout: real, clearTimeout: clear}); }
+
+  // A program that does not read what it is sent: no more is taken of whoever sends it.
+  let pulled = 0;
+  const body = new ReadableStream({async pull(to) { pulled++; await sleep(1); to.enqueue(new Uint8Array(1000)); }}, {highWaterMark: 0});
+  let end;
+  const full = {connect: (_, came) => { end = () => came.end(); return {write: () => {}, unsent: () => 1 << 21, close: () => {}, taken: () => {}}; }};
+  const asked = ask(full, 1, new Request('http://a.example/', {method: 'POST', body, duplex: 'half'}), kept);
+  await sleep(50);
+  assert(pulled < 5, `${pulled} pieces were taken`);
+  end();
+  await assert.rejects(asked);
+  ok('a program alone');
 }
 
 const folder = mkdtempSync(`${tmpdir()}/worker-check-`), at = `http://127.0.0.1:${port}`;
@@ -101,6 +154,7 @@ try {
   await asks();
   cpSync(`${tree}/ci/testdata/wasm`, `${folder}/program`, {recursive: true});
   execFileSync(`${tree}/bin/cosmic`, ['build', '--arch', 'wasi-wasm32', '-o', `${folder}/out`, 'cmd/worker'], {cwd: `${folder}/program`, stdio: 'inherit'});
+  await alone(readFileSync(`${folder}/out/worker`));
   mkdirSync(`${folder}/worker`);
   for (const name of ['worker.mjs', 'worker_http.mjs', 'host.mjs']) copyFileSync(`${here}/${name}`, `${folder}/worker/${name}`);
   // Less room, so that blocks leave memory and come back.
@@ -117,6 +171,7 @@ try {
     `GET /head?a=%20b 127.0.0.1:${port} CLIENT http none é given /data /data`);
   const head = await get('/head', {method: 'HEAD'});
   assert.deepEqual([head.status, head.bytes.length, head.headers.getSetCookie()], [200, 0, ['a=1', 'b=2']]);
+  assert.equal((await get('/large?image/png', {method: 'HEAD'})).headers.get('content-length'), '1500000');
   assert.equal((await get('/nowhere')).status, 404);
   ok('a request and its answer');
 

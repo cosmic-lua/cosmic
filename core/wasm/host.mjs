@@ -1209,7 +1209,7 @@ export class Host {
       if (list.some(([fd, events]) => (events & POLL_OUT) && this.descriptors.get(fd)?.open)) left = Math.min(left, 10);
       await new Promise(resolve => {
         // One that never ends has none: a timer keeps the program of a Worker in memory, and paid for (worker.mjs).
-        const timer = left === 0x7fffffff ? undefined : setTimeout(resolve, left);
+        const timer = until === Infinity ? undefined : setTimeout(resolve, left);
         this.wake = () => { clearTimeout(timer); resolve(); };
       });
       this.wake = null;
