@@ -9,7 +9,7 @@ local function test_a_choice_is_kept_and_forgotten(tmp: string)
   local path = assert(Choice.path(function(name: string): string?
     return if name == "XDG_CONFIG_HOME" then tmp else nil end
   end))
-  assert(path == tmp .. "/cosmic/agent-model")
+  assert(path == tmp .. "/cosmic/settings")
   assert(Choice.path(function(_: string): string? return nil end) == nil)
   assert(Choice.read(path) == false)
   assert(Choice.keep(path))
@@ -21,9 +21,21 @@ local function test_a_choice_is_kept_and_forgotten(tmp: string)
   assert(Choice.read(path) == "openai/gpt-6-luna:free")
   assert(Choice.keep(path))
   assert(Choice.read(path) == false)
-  for _, bad in ipairs({ "", "\n", "--effort\n", "a b" }) do
-    assert(Fs.write(path, bad))
+  for _, bad in ipairs({ "", "--effort", "a b" }) do
+    assert(Fs.write(path, "agent: model " .. bad .. "\n"))
     local none, why = Choice.read(path)
-    assert(none == nil and tostring(why):find("agent-model", 1, true) ~= nil, bad)
+    assert(none == nil and tostring(why):find("settings", 1, true) ~= nil, bad)
   end
+end
+
+local function test_a_file_behind_a_link_stays_there(tmp: string)
+  local real, path = tmp .. "/dotfiles", tmp .. "/settings"
+  assert(Fs.write(real, "# mine\neditor: wrap off", 0x1a4))
+  assert(Fs.symlink(real, path))
+  assert(Choice.keep(path, "haiku"))
+  assert(assert(Fs.read(real)) == "# mine\neditor: wrap off\nagent: model haiku\n")
+  assert(assert(Fs.lstat(path)).kind == "link" and (assert(Fs.stat(real)).mode & 0x1ff) == 0x1a4)
+  assert(Fs.remove(real))
+  local none, why = Choice.keep(path, "opus")
+  assert(none == nil and tostring(why):find("not there", 1, true) ~= nil and assert(Fs.lstat(path)).kind == "link")
 end

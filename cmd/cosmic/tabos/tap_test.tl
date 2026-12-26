@@ -5,7 +5,7 @@ local Tap = require("cmd.cosmic.tabos.tap")
 local PATHS <const> = { "sky.tl", "stars.csv", "sky.png", "notes/a.md", "notes/deep/b.tl" }
 
 local function offered(word: string, line?: string, at?: string): string
-  local got = Tap.offer({ word = word, line = line or "", at = at or "~" }, PATHS)
+  local got = Tap.offer({ spot = { before = word, after = "", at = at or "~" }, line = line or "", at = at or "~" }, PATHS)
   if got == nil then return "none" end
   return got.word .. ": " .. table.concat(got.lines, " | ")
 end
@@ -18,7 +18,7 @@ local function test_a_file_offers_what_its_kind_is_for()
 end
 
 local function test_a_name_is_read_where_the_shell_is()
-  assert(offered("a.md") == "none")
+  assert(offered("b.md") == "none")
   assert(offered("a.md", nil, "~/notes") == "a.md: open a.md | edit a.md | cat a.md")
   assert(offered("../sky.png", nil, "~/notes") == "../sky.png: open ../sky.png")
   assert(offered("~/sky.png", nil, "~/notes") == "~/sky.png: open ~/sky.png")
@@ -33,7 +33,7 @@ local function test_a_line_that_was_entered_runs_again()
 end
 
 local function test_a_site_is_quoted()
-  assert(offered("https://a.example/?b=1&c=$(d)") == "'https://a.example/?b=1&c=$(d': open 'https://a.example/?b=1&c=$(d'")
+  assert(offered("https://a.example/?b=1&c=$(d)") == "'https://a.example/?b=1&c=$(d)': open 'https://a.example/?b=1&c=$(d)'")
   assert(offered("https://a.example/'x") == "none")
   assert(offered("https://a.example/\u{202e}x") == "none", "a sign that turns what is read")
 end

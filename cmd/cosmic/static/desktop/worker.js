@@ -106,7 +106,8 @@ async function main() {
   const {pool, key, ca, store, make: first, module, database: {index, parts}} = await begun;
   database = new PartedBytes(index, parts, text => say({event: 'log', text}));
   if (first) await make(pool, key);
-  const files = await PrivateFiles.open(pool, {key, module});
+  // This page has the lock, so who has the files yet is the page before it, on its way out.
+  const files = await PrivateFiles.open(pool, {key, module, wait: 10_000});
   host = new Host({args: ['cosmic', '--database', '/cosmic.db', 'desktop', '--node'], files: {'/cosmic.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {}), ...(store ? {TAB_STORE: store} : {})}, schemes: {page},
     out: (_fd, bytes) => say({event: 'log', text: decoder.decode(bytes).trimEnd()})});
   await host.mount('/data', files);
