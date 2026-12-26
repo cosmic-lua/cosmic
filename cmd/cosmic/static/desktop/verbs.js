@@ -1,6 +1,6 @@
 // What the word `cosmic` does in a terminal: a few verbs are the tab's own work, whose words its program reads and says
 // (cmd/cosmic/tabos/commands.tl), the lock is the page's, and every other is cosmic itself, a program of its own.
-import {to64} from './kernel.js';
+import {to64} from './bytes.js';
 
 /** The help of the verbs that only this page has. */
 const OWN = {
