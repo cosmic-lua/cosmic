@@ -213,7 +213,11 @@ async function refusals() {
   await refused('plain', {key, module}, 'no mark of a key');
   const pool = await PrivateFiles.open('sealed', sealed);
   await assert.rejects(PrivateFiles.open('sealed', sealed), /open in another tab/);
-  pool.close();
+  await assert.rejects(PrivateFiles.open('sealed', {...sealed, wait: 60}), /open in another tab/);
+  // One that is let go in time is waited for.
+  const next = PrivateFiles.open('sealed', {...sealed, wait: 60_000});
+  setTimeout(() => pool.close(), 60);
+  (await next).close();
 }
 
 /** A changed byte, and a block put in another's place, is an I/O error. */
@@ -517,6 +521,15 @@ async function calls() {
   };
   assert.equal(open('secret', 0, 2n), -2);
   const mine = open('data/box/mine', 1, (1n << 29n) - 1n);
+  // What a directory lists is what a walk of all the files finds in it, whatever came and went.
+  const lists = path => box.children(path).map(([name]) => name).sort(), under = path => path === '/' ? '/' : path + '/';
+  const walked = path => [...box.nodes.keys()].filter(at => at !== '/' && at.startsWith(under(path)) && !at.includes('/', under(path).length)).map(at => at.slice(under(path).length)).sort();
+  for (const name of ['one', 'two', 'three/four']) { box.parents('/list/' + name); box.nodes.set('/list/' + name, box.node('file', null, box.store('/list').store)); }
+  assert.deepEqual(lists('/list'), ['one', 'three', 'two']);
+  for (const gone of ['/list/one', '/list/one', '/list/three/four', '/list/three', '/list/none']) box.nodes.delete(gone);
+  assert.deepEqual(lists('/list'), ['two']);
+  assert.deepEqual(lists('/list/three'), []);
+  for (const path of ['/', '/list', '/data', '/data/box', '/up', '/up/a']) assert.deepEqual(lists(path), walked(path), path);
   view.setUint32(8192, 100, true);
   view.setUint32(8196, 8, true);
   for (const at of [-8192n, -1n, 1n << 60n]) {
@@ -580,9 +593,9 @@ async function offered() {
   };
   const host = new Host({args: ['page', 'offered'], schemes: {late}, out: (fd, bytes) => (fd === 1 ? said : told).push(bytes)});
   for (const name of ['word', 'gone']) host.offer(`/offered/${name}`, `late:${name}`);
-  host.offer('/offered/news', 'late:news', true);
+  host.offer('/offered/news', 'late:news', true); host.offer_numbers('/offered/ports', 'late:ports');
   assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(told).toString());
-  assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\nlingers as a fifo\nnothing yet true\nnews came\nothers ran true\n');
+  assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\nport late twice, 0 listed, none past the last: true\nlingers as a fifo\nnothing yet true\nnews came\nothers ran true\n');
   assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
 }
 
