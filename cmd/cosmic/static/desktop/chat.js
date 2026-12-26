@@ -200,7 +200,9 @@ export class Chat {
     const mine = this.epoch; clearTimeout(this.dozing);
     const {length} = await this.page.models();
     if (mine !== this.epoch) { if (!page && !answers) this.keeps(text); return; }
-    if (!length) { if (!answers && (!page || !this.text.value)) this.keeps(text); return this.keyless(); }
+    // The question stays, with what stands in its fields.
+    if (!length && answers) return void this.note('There is no key for a model any more: cosmic key openrouter');
+    if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
     if (this.page.elsewhere()) return this.say(text, page, alone, answers);
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!alone) this.unasks();

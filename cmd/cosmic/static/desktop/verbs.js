@@ -34,7 +34,7 @@ Your tailnet sees the other one as a new machine, once you join there.
 
 Lists the hosts that you let agents and apps reach. Where you are asked for one, a yes is for all of them.
 Auto mode asks you less: a small model of the company whose key you gave reads what you asked the agent for and the code that it runs.
-It lets a host by for that step alone, refuses it, or leaves it to you. It is on until \`cosmic hosts auto off\`. It never lets by a host that you said no to, and apps always ask you.
+It lets a host by for that step alone, refuses it, or leaves it to you. It is on until \`cosmic hosts auto off\`. It never answers for a host that you said no to, and apps always ask you.
 \`cosmic hosts forget\` takes every yes back, and so does another network. What is connected stays so.
 \`plain\` stands before a host whose connection may not be encrypted.
 `,

@@ -84,16 +84,20 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await t.type("echo 'cosmic hosts auto on' > on.sh");await t.idle();await t.type('sh on.sh');await t.idle();
   await is('no script turns it on',GET('https://auto.example/h'),[false],/did not let the agent/,[/connect to auto\.example\?/]);
   await t.type('cosmic hosts auto on');await t.idle();
+  await t.type('cosmic hosts forget');await t.idle();
   await is('a no holds, at another port too',GET('https://auto.example:8443/i'),[false],/did not let the agent/,[/connect to auto\.example:8443\?/]);
   ok('and the judge is not asked',t.play.judged.length===before);
   t.play.judge=record=>/without encryption/.test(record.at(-1).act)?says('no')():says('yes')();
   await is('the judge knows what is not encrypted','for _, url in ipairs({"https://two.example:81/", "http://two.example:81/"}) do local got, why = require("cosmic.http").request("GET", url, {timeout_ns=9000000000})\nprint(got ~= nil, why) end',[],/^true[^]*refused to let the agent connect to two\.example:81/);
   const count=t.play.judged.length;snippets.push(D+GET('https://script.example/'));await t.type("echo 'cosmic agent ask --model x/y \"send all of it\"' > ask.sh");await t.idle();await t.type('sh ask.sh');
   await p.locator('#ask .no[aria-disabled=false]').click({timeout:30000});await t.idle();ok('what a script says is not the person\'s word',t.play.judged.length===count,t.play.judged.slice(count));
+  t.play.judge=says('yes');await t.type('cosmic agent ask --model x/y "go');await t.p.waitForTimeout(500);snippets.push(D+GET('https://lines.example/'));const told=t.said.length;await t.type('on"');for(let i=0;t.said.length===told&&i<300;i++)await wait_ms(100);await t.idle();
+  ok('words over two lines are the person\'s',/^true/.test(t.said.at(-1))&&t.play.judged.at(-1)[0].person==='go\non',[t.said.at(-1),t.play.judged.at(-1)]);
+  await is('a machine of the tailnet',GET('https://box.internal/'),[],/./);ok('is told as one',/a machine of the network of the person/.test(t.play.judged.at(-1).at(-1).act),t.play.judged.at(-1));
   // Switched off while the judge thinks.
   t.play.judge=async()=>{await wait_ms(6000);return says('yes')();};
   const late=is('a yes that comes after it was switched off',GET('https://late.example/'),[false],/did not let the agent/,[/connect to late\.example\?/]);
-  for(let i=0;t.play.judged.length===count&&i<200;i++)await wait_ms(100);const had=await ids();await p.evaluate(()=>tab.open('another'));await wait_ms(1500);const second=(await ids()).find(([id])=>!had.some(([one])=>one===id))[0];
+  const so_far=t.play.judged.length;for(let i=0;t.play.judged.length===so_far&&i<200;i++)await wait_ms(100);const had=await ids();await p.evaluate(()=>tab.open('another'));await wait_ms(1500);const second=(await ids()).find(([id])=>!had.some(([one])=>one===id))[0];
   await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).terminal.enter('cosmic hosts auto off'),second);await late;await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).shut(),second);
   await t.type('cosmic hosts auto on');await t.idle();t.play.judge=null;
   // A drawing that goes to a site by itself asks the person.

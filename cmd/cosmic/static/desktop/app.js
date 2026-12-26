@@ -841,6 +841,8 @@ const desk = {
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
+  /** Whether `host` is of the person's own network. Nobody else is asked for its name. */
+  own: async host => await kernel.route(host, true) === 'node',
   /** Whether auto mode may answer for the person. */
   auto: async () => (await tab.secret('auto')).value !== 'off',
   machines: () => cosmic('machines'),
@@ -1618,7 +1620,7 @@ function browse(url, from, {agent, title, html} = {}) {
             if (leaving) return;
             leaving = true;
             const text = `Go to ${to.href.slice(0, 1000)} ?`, why = `The page ${named(w)} wants to leave for it.`;
-            const yes = await (w.agent ? w.agent.leave(text, why, w.node) : asker.ask(text, why, {about: w.node}));
+            const yes = await (w.agent ? w.agent.leave(text, why, w.node, to) : asker.ask(text, why, {about: w.node}));
             // A page that was told no is not heard again.
             leaving = yes === false;
             if (!yes) return;

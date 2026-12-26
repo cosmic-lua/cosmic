@@ -289,7 +289,7 @@ local SHOWED <const> = "\n\n(What this terminal showed since you last spoke."
 --- something more, which is not to be had without the agent's words.
 local function own_words(text: string): (string, boolean)
   if by_others(text) then return "", false end
-  if text:find(ANSWERED, 1, true) ~= nil then return "", true end
+  if String.starts_with(text, ANSWERED) then return "", true end
   local shown = text:find(SHOWED, 1, true)
   local said = if shown ~= nil then text:sub(1, shown - 1) else text end
   local without = ("\n" .. said):gsub("(\n> [^\n]*)\n%([^\n]*%)", "%1")
@@ -613,7 +613,7 @@ function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function():
     running[n] = Poll.spawn(function()
       local now, _ = judged.talk()
       local found: Kept? = if now ~= nil and Judge.said(now.messages) == 0 then
-        { answer = "ask", why = "it has no words of yours to go by", told = Poll.notifier() }
+        { answer = "ask", why = "it has no words of yours at hand that it can go by", told = Poll.notifier() }
         else judged:judge(does) end
       if found ~= nil then
         local taken = writing:acquire()

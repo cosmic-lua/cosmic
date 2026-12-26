@@ -342,7 +342,7 @@ local function test_a_session_ends_while_the_judge_thinks(tmp: string)
       assert(line:find(text, 1, true) ~= nil, line)
     end
     assert(page:write('{"n":1,"does":"connect to a.test:443"}\n'))
-    hears("no words of yours")
+    hears("no words of yours at hand")
     assert(s.asked == 0)
     on(s, "look at a.test")
     assert(page:write('{"n":2,"does":"connect to a.test:443"}\n{"n":2,"gone":true}\n{"n":3,"does":"connect to b.test:443"}\n'))
