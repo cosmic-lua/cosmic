@@ -122,7 +122,8 @@ end
 function JudgeEval.main(argv: {string}): integer
   local got = assert(Flags.parse(argv, 1, { ["--provider"] = true, ["--model"] = true, ["--effort"] = true, ["--part"] = true,
     ["--reps"] = true, ["--jobs"] = true, ["--usd"] = true, ["--out"] = true, ["--claude"] = true, ["--rules"] = true }))
-  local claude = got.values["--claude"]
+  local named = got.values["--claude"]
+  local claude = if named ~= nil then assert(Fs.absolute(named)) else nil end
   local rules_file = got.values["--rules"]
   local rules = if rules_file ~= nil then assert(Fs.read(rules_file)) else Judge.RULES end
   local name = got.values["--provider"] or "openrouter"

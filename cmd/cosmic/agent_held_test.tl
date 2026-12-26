@@ -781,7 +781,7 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
       input = { code = steps[#seen] or "" } } }, stop_reason = "tool_use" }))
   end)
   assert(ran.code == 0 and #seen == 5 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. " " .. tostring(#seen) .. ": " .. ran.err)
-  assert(#judges == 1 and judges[1]:find("which works in", 1, true) ~= nil and judges[1]:find("read the directory", 1, true) ~= nil and judges[1]:find("/home/data", 1, true) ~= nil and
+  assert(#judges == 1 and judges[1]:find("which works in \\\\\\\"" .. base .. "/work", 1, true) ~= nil and judges[1]:find("read the directory", 1, true) ~= nil and judges[1]:find("/home/data", 1, true) ~= nil and
       judges[1]:find("PERSON-WORDS", 1, true) ~= nil, judges[1])
   local second, third, fourth = seen[2], seen[3], seen[4]
   assert(second:find("nobody is there to ask", 1, true) ~= nil, second)
