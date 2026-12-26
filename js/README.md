@@ -4,11 +4,14 @@ the standard library for a web page: a page imports a module, and calls it as Te
 does. the code runs in the page, as wasm.
 
 ```js
-import {Key} from 'https://…/key.js';
+import {Key} from 'https://run.cosmic.as/20261227-0123abcde/key.js';
 const key = Key.generate('p256');
 const signature = key.sign('message');
 ```
 
+- the address names the version: the day and commit of a release, as a pin of cosmic
+  does. `https://run.cosmic.as/latest` names the newest. what is at a version never
+  changes, so a browser keeps it for a year and does not ask again.
 - a call answers at once, with no promise. the first import starts cosmic, which
   all modules of one version share.
 - names are cosmic's own. bytes ([`Codec.Bytes`]) are a `Uint8Array`, and where
@@ -42,6 +45,9 @@ node js/check.mjs                  # holds them to what Node says
 bin/cosmic js/generate.tl --left   # what does not cross, and why
 ```
 
+the workflow [`js.yml`] does the same for the newest release once a day, or by hand, and
+[`js/publish.tl`] puts it in the R2 bucket `cosmic-js`, whose address is run.cosmic.as.
+
 ## how it works
 
 - [`js/types.tl`] reads the functions and types of the modules from their sources.
@@ -54,9 +60,11 @@ bin/cosmic js/generate.tl --left   # what does not cross, and why
 
 [`Codec.Bytes`]: ../cosmic/codec.tl
 [`Failure`]: ../cosmic/failure.tl
+[`js.yml`]: ../.github/workflows/js.yml
 [`js/answer.tl`]: answer.tl
 [`js/core.js`]: core.js
 [`js/glue.tl`]: glue.tl
 [`js/page.tl`]: page.tl
+[`js/publish.tl`]: publish.tl
 [`js/types.tl`]: types.tl
 [`Stream.lines`]: ../cosmic/stream.tl

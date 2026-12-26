@@ -1,4 +1,3 @@
-// TODO: no job of CI runs this; the workflow that is to publish the modules shall, before it does.
 // Holds the modules that `bin/cosmic js/generate.tl` made to what Node says: `node js/check.mjs [DIR]`.
 import assert from 'node:assert/strict'; import crypto from 'node:crypto'; import {readdirSync} from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url';
 

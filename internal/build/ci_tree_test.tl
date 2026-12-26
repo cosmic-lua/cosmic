@@ -23,6 +23,7 @@ Test.policy{
     { path = "cmd/", letters = "r" },
     { path = "doc/", letters = "r" },
     { path = "desktop/", letters = "r" },
+    { path = "js/", letters = "r" },
     { path = "ci/run_names.json", letters = "r" },
     { path = ".github/workflows", letters = "r" },
     { path = "ci/darwin-tests.txt", letters = "r" },
@@ -189,10 +190,10 @@ local function test_the_platform_lists_name_test_modules_of_the_tree()
   end
 end
 
---- Each path macos.yml and desktop.yml list names a file, or a pattern (`dir/**`, or a `*` in the last part) that a file matches, so
+--- Each path macos.yml, desktop.yml and js.yml list names a file, or a pattern (`dir/**`, or a `*` in the last part) that a file matches, so
 --- that a rename drops none out of the pull requests that run there.
 local function test_the_paths_that_run_a_check_name_files()
-  for _, workflow in ipairs({ "macos.yml", "desktop.yml" }) do
+  for _, workflow in ipairs({ "macos.yml", "desktop.yml", "js.yml" }) do
     local list = assert(assert(Fs.read(".github/workflows/" .. workflow)):match("\n      paths: %[\n(.-)\n      %]"))
     local count = 0
     for directory, pattern in list:gmatch('"([^"]+)/([^"/]+)"') do
