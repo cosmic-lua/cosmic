@@ -436,7 +436,9 @@ local class Desk
       local got, why = TunnelCommand.run(self.tunnel, { words = table.move(typed, 2, #typed, 1, {}), origin = Json.string_of(ask["origin"]) or "",
         token = if again then said else nil end,
         file = function(name: string): (string) | (nil, Failure)
-          local body, _ = self.files:read(TunnelCommand.path(name, cwd))
+          local real, unread = self.files:real(TunnelCommand.path(name, cwd))
+          if real == nil then return nil, unread end
+          local body, _ = self.files:read(real)
           if body == nil then return nil, Failure.new("no such file: " .. name) end
           return body
         end })
@@ -769,7 +771,10 @@ local class Desk
       body = "<!doctype html><meta name=viewport content='width=device-width'><title>a browser tab</title><h1>Files in a browser tab</h1><ul>" .. table.concat(rows) .. "</ul>"
     else
       local name, _ = Url.unescape(path)
-      local data, type_or_why = self.files:read(if name ~= nil and not hidden(name) then plain(name) else "" end)
+      local real: string? = nil
+      if name ~= nil and not hidden(name) then real = self.files:real(plain(name)) end
+      -- A link may lead to a file that is not shown.
+      local data, type_or_why = self.files:read(if real ~= nil and not hidden(real) then real else "" end)
       if data ~= nil then
         body, kind = data, type_or_why
       else
@@ -1354,7 +1359,8 @@ local class Desk
         if name ~= nil then names[#names + 1] = name end
       end
       local function file(name: string): string?
-        local body, _ = self.files:read("components/" .. name)
+        local real, _ = self.files:real("components/" .. name)
+        local body, _ = self.files:read(real or "")
         return body
       end
       local html = ask["html"]
@@ -1368,13 +1374,19 @@ local class Desk
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end
+      -- With `raw`, a link itself.
+      if ask["raw"] ~= true then
+        local real, unread = self.files:real(path)
+        if real == nil then return nil, unread end
+        path = real
+      end
       local body, kind, mode, at, ino = self.files:read(path)
       if body == nil then return nil, kind end
       -- The page takes it from there as a Blob (worker.js).
       local file = "/tmp/read." .. tostring(ask["id"])
       local wrote, why = Fs.write(file, body)
       if wrote == nil then return nil, why end
-      local got: mut {string: Json.Value} = { file = file, type = kind, at = at, ino = ino }
+      local got: mut {string: Json.Value} = { file = file, path = path, type = kind, at = at, ino = ino }
       if mode ~= nil then got["mode"] = mode end
       return got
     elseif what == "save" then
@@ -1389,6 +1401,12 @@ local class Desk
         local path, file, mode, at, ino = change["path"], change["file"], change["mode"], change["at"], change["ino"]
         if not (path is string) or not (file is string) then
           return nil, Failure.new("save takes files, each with its path")
+        end
+        -- A program has followed the links itself, and writes one as a link.
+        if ask["raw"] ~= true then
+          local real, unread = self.files:real(path)
+          if real == nil then return nil, unread end
+          path = real
         end
         put[i] = { path = path, mode = if mode is integer then mode else nil end,
           at = if at is integer then at else nil end, ino = if ino is integer then ino else nil end, body = function(): (string) | (nil, Failure)
