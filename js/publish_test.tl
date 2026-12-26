@@ -9,8 +9,8 @@ local VERSION <const> = "20261226-b9f563291"
 local FILES <const> = { ["core.js"] = "core", ["cosmic.wasm"] = "wasm", ["qr.d.ts"] = "types" }
 
 --- Publishes `files` as `version` in a bucket that holds `up`, and gives what was put there, in order. `answers` has the status of what does not
---- go well, by method and key, and `seen` changes what its address gives.
-local function published(up: mut {string:string}, version: string, files: {string:string}, answers?: {string:integer}, seen?: function(mut Http.Reply)): {string}
+--- go well, by method and key, and `seen` is what its address says instead, by the name of the header, `status` or `body`.
+local function published(up: mut {string:string}, version: string, files: {string:string}, answers?: {string:integer}, seen?: {string:string}): {string}
   local dir = assert(Fs.mkdtemp("js-"))
   for name, body in pairs(files) do
     assert(Fs.write(dir .. "/" .. name, body))
@@ -30,10 +30,12 @@ local function published(up: mut {string:string}, version: string, files: {strin
     end,
     see = function(key: string): Http.Reply
       local had = with[key] or { ["Content-Type"] = "text/javascript; charset=utf-8", ["Cache-Control"] = "public, max-age=31536000, immutable" }
-      local reply: mut Http.Reply = { status = 200, body = up[key] or "", headers = { ["content-type"] = had["Content-Type"]!,
-        ["cache-control"] = had["Cache-Control"]!, ["access-control-allow-origin"] = "*" } }
-      if seen ~= nil then seen(reply) end
-      return reply
+      local is: mut {string:string} = { ["status"] = "200", ["body"] = up[key] or "", ["content-type"] = had["Content-Type"]!, ["cache-control"] = had["Cache-Control"]!,
+        ["access-control-allow-origin"] = "*" }
+      for name, value in pairs(seen or {}) do
+        is[name] = value
+      end
+      return { status = math.tointeger(tonumber(is["status"]!)!)!, body = is["body"]!, headers = is }
     end,
   })
   return put
@@ -60,17 +62,10 @@ local function test_latest_names_no_version_that_is_not_whole_or_not_readable()
     Test.raises(function() published(up, VERSION, FILES, { [answer] = 403 }) end, says)
     assert(up["latest"] == nil, answer)
   end
-  local changes: {function(mut Http.Reply)} = {
-    function(reply: mut Http.Reply) reply.status = 404 end,
-    function(reply: mut Http.Reply) reply.body = "other" end,
-    function(reply: mut Http.Reply) reply.headers = { ["content-type"] = reply.headers["content-type"]!, ["cache-control"] = reply.headers["cache-control"]! } end,
-    function(reply: mut Http.Reply) reply.headers = { ["content-type"] = reply.headers["content-type"]!, ["access-control-allow-origin"] = "*" } end,
-    function(reply: mut Http.Reply) reply.headers = { ["cache-control"] = reply.headers["cache-control"]!, ["access-control-allow-origin"] = "*" } end,
-  }
-  for i, seen in ipairs(changes) do
+  for name, value in pairs({ ["status"] = "404", ["body"] = "other", ["content-type"] = "text/plain", ["cache-control"] = "no-store", ["access-control-allow-origin"] = "" }) do
     local up: mut {string:string} = {}
-    Test.raises(function() published(up, VERSION, FILES, nil, seen) end, "is not as a page needs it")
-    assert(up["latest"] == nil, "case " .. tostring(i))
+    Test.raises(function() published(up, VERSION, FILES, nil, { [name] = value }) end, "is not as a page needs it")
+    assert(up["latest"] == nil, name)
   end
 end
 
