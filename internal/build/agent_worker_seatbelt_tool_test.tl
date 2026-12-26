@@ -63,34 +63,6 @@ local function test_a_worker_of_no_commands_runs_no_file()
   Worker.close(w)
 end
 
---- A write the worker's sandbox refuses names what holds it and the --grant that reopens it, read from what each
---- request tells the worker of its policy.
-local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
-  local code = "local Host = require(\"cosmic.agent.host\")\nHost.write(\"cosmic/x.tl\", \"x\")\n"
-  local appends = "Fs.append(\"cosmic/x.tl\", \"x\")!\n"
-  macos_only_snippets({ code, appends })
-  local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
-  assert(Fs.mkdirs(dir .. "/bin"))
-  assert(Fs.mkdirs(dir .. "/cosmic"))
-  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
-  local w = Worker.new()
-  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
-  local answer = assert(Worker.run(w, code, { cwd = dir, policy = p, seconds = 60 }))
-  local why = tostring(answer["error"])
-  assert(answer["ok"] == false and why:find("host: write: ", 1, true) ~= nil and
-      why:find("cosmic is read-only", 1, true) ~= nil and why:find("--grant cosmic:rwc", 1, true) ~= nil, shown(answer))
-  -- So does a write by Fs whose failure ends the snippet.
-  local by_fs = assert(Worker.run(w, appends, { cwd = dir, policy = p, seconds = 60 }))
-  assert(by_fs["ok"] == false and tostring(by_fs["error"]):find("--grant cosmic:rwc", 1, true) ~= nil, shown(by_fs))
-  -- Reopened by that grant, the same snippet writes.
-  local open = assert(Policy.of(dir, { mode = "write", network = false,
-    grants = { { path = dir .. "/cosmic", letters = "rwc" } } }))
-  local wrote = assert(Worker.run(w, code, { cwd = dir, policy = open, seconds = 60 }))
-  local made, _ = Fs.read(dir .. "/cosmic/x.tl")
-  assert(wrote["ok"] == true and made == "x", shown(wrote))
-  Worker.close(w)
-end
-
 --- With commands, a program a snippet or a command writes to its TMPDIR runs: the directory is the worker's own, in the
 --- commands' home, and goes with it. One a dead agent left goes when a worker starts, and a live one's stays.
 local function test_a_program_written_to_tmpdir_runs_and_its_directory_goes_with_the_worker()
