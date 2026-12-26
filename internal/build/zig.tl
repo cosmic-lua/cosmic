@@ -472,8 +472,9 @@ end
 --- tree or applies a record is this file's to load. zig compiles `zig
 --- build`'s maker, and the cache code it runs, from its library at run
 --- time, so a record there fixes what `zig build` does without a zig of
---- our own (07 changes the allocator that a wasm core has from it); the compiler's own copy of that code is fixed only in a
---- rebuilt zig. Nil and "" when there are no records, nil and why when
+--- our own; the compiler's own copy of that code is fixed only in a
+--- rebuilt zig. Record 07 is of the allocator, which a wasm core has
+--- from that library. Nil and "" when there are no records, nil and why when
 --- the library cannot be written: every zig command then fails, `cc` and
 --- `env` among them, rather than run on a library the tree did not ask
 --- for. Builds that start at once before it exists each copy it, and all
