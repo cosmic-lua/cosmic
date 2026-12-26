@@ -14,7 +14,10 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  await has('git clone https://github.com/owner/repo','into repo, with its newest commit only');
  assert(asked.every(line=>line.endsWith(' ')),'no token yet');
  await has('cd repo; git status; ls -a','on branch main, level with origin/main','nothing changed','run.sh');
- await has('cat link.tl','hi.tl');
+ // A link stays one from program to program, and leads to its file.
+ await has('cat link.tl','print("hi")');await has('ls -l link.tl','link.tl -> hi.tl');await has('git status','nothing changed');
+ // One that a program makes is one for the next.
+ await t.run('ln -s run.sh made.sh');await has('git status','made.sh');await has('./made.sh','run');await has('rm made.sh; git status','nothing changed');
  await has('git switch -c topic','on the new branch topic');
  await has('echo changed >> a.txt; mkdir -p new; echo one > new/b.txt; git status','changed    a.txt','new/b.txt');
  await has('git diff','+changed');
