@@ -431,7 +431,7 @@ local record Web
   app: function(spec: Types.AppSpec): Types.App
   --- Runs `app` over [`Server.serve`]: its lifespan first, in a task of
   --- the server's run before it listens, then the server until it stops,
-  --- then the lifespan's cleanup. [`Web.serve`] is this function.
+  --- then the lifespan's cleanup.
   ---
   --- It returns once the server stops: SIGHUP, SIGINT or SIGTERM stops it, as
   --- `server:stop()` does. It returns nil and a [`Failure`] when:
