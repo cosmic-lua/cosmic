@@ -17,7 +17,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   from before this that no passkey locks is not opened: the page offers to start over.
 - [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages. `New` opens another chat, and `open chat` the last one again. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
-  the question is kept in the window's folder until they say something.
+  the question is kept in the window's folder until they say something. The list in its bar holds the models that
+  `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
 - [`prompt.js`] has a terminal's prompt take plain words for the agent beside commands, once there is a key. The shell says whose
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
@@ -227,6 +228,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
+[`tests/models.cjs`]: tests/models.cjs
 [`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/shader.cjs`]: tests/shader.cjs

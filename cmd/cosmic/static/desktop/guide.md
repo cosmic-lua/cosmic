@@ -233,6 +233,8 @@ A window that you close stays there if it held something of its own: a talk with
 is not saved. `grep -il heron /dev/windows/*/body` finds an old talk, `open k7f2` brings that window back, and `rm -r /dev/windows/k7f2`
 removes it for good. What looks like a key is not shown there.
 
+The bar of `open chat` lists the models, and `cosmic agent model` does too: the one that you choose answers from then on.
+
 `open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. To speak of something that you
 see, select it and press Comment, or put `comment` behind a line:
 
