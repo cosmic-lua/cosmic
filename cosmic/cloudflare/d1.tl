@@ -1,11 +1,11 @@
---- A D1 database: SQLite at Cloudflare, which many copies of a program share (`cosmic deploy --near`).
+--- A D1 database: SQLite at Cloudflare, which many copies of a program share.
 ---
 ---     local db = assert(D1.named("DB"))
 ---     assert(db:run("INSERT INTO visits (path) VALUES (?1)", { "/" }))
 ---     local rows = assert(db:rows("SELECT count(*) FROM visits"))
 ---     print(rows[1]!:integer(1))
 ---
---- `cosmic deploy --near --d1 DB=<database id> cmd/hello` gives a Worker the database. On another machine set `DB` to
+--- `d1 = { DB = "notes" }` in the project's `cloudflare.tl` ([`cosmic.cloudflare`]) gives a Worker the database. On another machine set `DB` to
 --- `https://api.cloudflare.com/client/v4/accounts/<account>/d1/database/<database id>`, and CLOUDFLARE_API_TOKEN to a token
 --- that may edit D1.
 ---
@@ -226,7 +226,7 @@ local record D1
 end
 
 --- The database whose address the variable `name` holds, or nil and why there is none: the variable is not set, or names
---- neither Cloudflare's API nor what `cosmic deploy --d1` gives. `env` is the environment: the process's when nil.
+--- neither Cloudflare's API nor what `cosmic deploy` gives. `env` is the environment: the process's when nil.
 function D1.named(name: string, env?: {string:string}): (D1.Database) | (nil, Failure)
   local at, why = Store.named("d1", name, env)
   if at == nil then return nil, why end

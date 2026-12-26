@@ -24,6 +24,7 @@
 --- raises for a call that changes the directory in a way it does not follow. On the checked core it also sees what
 --- SQLite does to the databases opened while it records, and to their journals (core/database_record.c).
 
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local type Fuzz = require("cosmic.fuzz")
@@ -409,6 +410,17 @@ end
 
 local record Disk
   type Record = Record
+end
+
+--- Makes each [`sys.fsync`] a success that does nothing, until what it returns closes: keep it in a `<close>`
+--- variable. Each real sync waits on whatever else the host writes, and hundreds of them on a busy disk pass a test's
+--- deadline. A [`Disk.record`] begun after it still notes each sync. SQLite's syncs are its own: open a file whose test
+--- asks nothing of a loss of power with `synchronous = "off"`.
+function Disk.unsynced(): Defer
+  local fsync = testing.swap_call("fsync", function(_fd: integer): (true) | (false, string, integer)
+    return true
+  end)
+  return Defer.new(function() local _ = testing.swap_call("fsync", fsync) end)
 end
 
 --- The name a descriptor's directory gives `name`.
