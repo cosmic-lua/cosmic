@@ -1,9 +1,8 @@
 // The windows as files, /dev/windows/ID: in the shell, in a pipe, in a program, and for an agent.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{
 const d=L.dir+'/windows';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d),{p}=t;await t.idle();
-/** The ids of the windows, in the order in which they came. */
-const came=[],ids=async()=>{const all=await p.evaluate(()=>tab.desk.windows().map(w=>w.id));came.push(...all.filter(id=>!came.includes(id)));return came.filter(id=>all.includes(id));},run=async line=>{await p.locator('.live .entry').first().focus();const said=await t.run(line,20000);return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
-// A hint of the desktop's may stand beside what is printed.
+/** The ids of the windows, in the order in which they came; and what a line prints, without the desktop's own hints beside it. */
+const came=[],ids=async()=>{const all=await p.evaluate(()=>tab.desk.windows().map(w=>w.id));came.push(...all.filter(id=>!came.includes(id)));return came.filter(id=>all.includes(id));},run=async line=>{await p.locator('.live .entry').first().focus();let said=await t.run(line,20000);for(const hint of await p.locator('.term .hint').allInnerTexts())said=said.replace(hint.trim(),'');return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
 const lists=async()=>{const all=/^[a-z][a-z0-9]{3}(\s+[a-z][a-z0-9]{3})*$/m.exec(await run('ls /dev/windows'))[0].split(/\s+/);return came.filter(id=>all.includes(id)).concat(all.filter(id=>!came.includes(id)));};
 const edits=async name=>{await run(`echo 'hello from ${name}' > ${name}`);await p.evaluate(name=>tab.edit(name),name);await p.waitForFunction(name=>document.querySelector(`textarea[data-path="${name}"]`)?.value,name);return (await ids()).at(-1);};
 const [main]=await ids(),one=await edits('one.txt'),two=await edits('two.txt');

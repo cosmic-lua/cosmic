@@ -6,6 +6,7 @@ local Failure = require("cosmic.failure")
 local Home = require("cmd.cosmic.tabos.home")
 local Key = require("cosmic.key")
 local Router = require("cosmic.net.router")
+local TalkFixture = require("cmd.cosmic.tabos.talk_fixture")
 local TunnelCommand = require("cmd.cosmic.tabos.tunnel_command")
 local Tunnels = require("cmd.cosmic.tabos.tunnel")
 
@@ -41,9 +42,14 @@ local function test_the_command_reads_its_words_before_it_asks_for_a_secret(tmp:
   local keys = assert(Home.open(tmp))
   local tunnel = Tunnels.open(keys, function(_line: string) end, function() end)
   local home = config("10.77.0.0/16")
-  local let: string? = nil
-  local function say(words: {string}, token?: string): string
-    local got, why = TunnelCommand.run(tunnel, { words = words, origin = "https://desk.example", token = token, let = let,
+  local left, did = 0, ""
+  local function say(words: {string}, person?: TalkFixture.Person): string
+    local played = TalkFixture.play(person or {})
+    local got, why = TunnelCommand.run(tunnel, { words = words, origin = "https://desk.example", talk = played.talk,
+      leaves = function(): (true) | (nil, Failure)
+        left = left + 1
+        return true
+      end,
       file = function(name: string): (string) | (nil, Failure)
         if name == "home.conf" then return home end
         if name == "bad.conf" then
@@ -51,8 +57,8 @@ local function test_the_command_reads_its_words_before_it_asks_for_a_secret(tmp:
         end
         return nil, Failure.new("no such file: " .. name)
       end })
-    if got == nil then return "refused: " .. why.message end
-    return if got.reach ~= nil then "reach " .. got.reach else got.question or got.text end
+    did = table.concat(played.did, "|")
+    return if got == nil then "refused: " .. why.message else got end
   end
   assert(say({ "status" }):find("This tab has no tunnel", 1, true) ~= nil)
   assert(say({ "up" }):find("refused: this tab has no tunnel yet", 1, true) ~= nil)
@@ -64,20 +70,18 @@ local function test_the_command_reads_its_words_before_it_asks_for_a_secret(tmp:
   local bad = say({ "up", "bad.conf", "--relay", "wss://r.example/" })
   assert(bad:find("^refused: ") ~= nil and bad:find("secret-and-wrong", 1, true) == nil, bad)
   for _, relay in ipairs({ "wss://r.example/", "ws://127.0.0.1:1081/", "ws://localhost/" }) do
-    let = nil
-    assert(say({ "up", "home.conf", "--relay", relay }) == "reach " .. relay)
-    assert(say({ "up", "home.conf", "--relay=wss://other.example/", "--relay", relay }) == "reach " .. relay, "the last one counts")
-    let = relay
-    assert(say({ "up", "home.conf", "--relay", relay }) == "The relay's token: ", relay)
+    -- The relay is asked for first, the last one that is named, and nothing goes on without it.
+    assert(say({ "up", "home.conf", "--relay=wss://other.example/", "--relay", relay }, { refuses = { reach = "no" } }) == "refused: no" and did == 'reach {"url":"' .. relay .. '"}', did)
+    assert(say({ "up", "home.conf", "--relay", relay }) == "refused: stopped" and did == 'reach {"url":"' .. relay .. '"}|hush {"on":true}|ask hidden The relay\'s token: ', did)
   end
-  let = "wss://r.example/"
-  assert(say({ "up", "home.conf", "--relay=wss://r.example/" }, "short"):find("refused: wireguard: the relay's token", 1, true) ~= nil)
+  assert(say({ "up", "home.conf", "--relay=wss://r.example/" }, { typed = { "short" } }):find("refused: wireguard: the relay's token", 1, true) ~= nil)
   assert(say({ "up", "a", "b" }):find("refused: cosmic wireguard up", 1, true) ~= nil and say({ "sideways" }):find("refused: cosmic", 1, true) ~= nil)
   assert(keys:read("wireguard.config") == false, "nothing of an up that failed is kept")
   assert(keys:write_all({ ["wireguard.config"] = home, ["wireguard.token"] = "t", ["wireguard.on"] = "yes" }))
   assert(say({ "status" }) == "The tunnel is not up yet.\n")
   assert(say({ "down" }):find("is down", 1, true) ~= nil and say({ "status" }) == "The tunnel is down.\n")
-  assert(say({ "down", "--forget" }):find("erased", 1, true) ~= nil and keys:read("wireguard.token") == "" and keys:read("wireguard.config") == "")
+  assert(left == 0)
+  assert(say({ "down", "--forget" }):find("erased", 1, true) ~= nil and left == 1 and keys:read("wireguard.token") == "" and keys:read("wireguard.config") == "")
 end
 
 local function test_a_file_is_found_from_the_shells_folder()

@@ -16,6 +16,7 @@ import {Terminal, bare} from './terminal.js';
 import {COSMIC, Unloaded, VERSION, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {questions} from './questions.js';
+import {commands} from './commands.js';
 import {ELSEWHERE, LOCAL, runner} from './store.js';
 import {frames} from './frames.js';
 import {layouts} from './layout.js';
@@ -81,6 +82,8 @@ async function limited(answer) {
   }
   return new Uint8Array(await new Blob(parts).arrayBuffer());
 }
+/** Tells cosmic what `work()` gives, or why it gives nothing, to its question `ask`. */
+const answers = (ask, work) => Promise.resolve().then(work).then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: error.message})).catch(() => {});
 let looking = null;
 const on = {
   ready() { Measure.reached('node'); },
@@ -104,9 +107,9 @@ const on = {
     if (waiting) { waiting.fail(new Error(why || 'given up')); waiting = null; } else if (why) note(why);
   },
   desk({ask, agent, what, with: args}) {
-    Promise.resolve().then(() => { const one = agents.get(agent); if (!one) throw new Error('the agent has ended'); return one.act(what, args); })
-      .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: error.message})).catch(() => {});
+    answers(ask, () => { const one = agents.get(agent); if (!one) throw new Error('the agent has ended'); return one.act(what, args); });
   },
+  talk(event) { hears(event); },
   /** A request of the tab's own program, not of one that runs in it. */
   web({ask, url, bytes, raw, body, ...how}) {
     fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 60_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
@@ -131,12 +134,11 @@ const on = {
 let joining = false, up = false, waiting = null, link = null, given = 0;
 /** Gives up a join, also one that no node knows of yet, while the control server's key is asked for. */
 function giveUp() {
-  given++; letting.join?.abort();
+  given++; letting?.abort();
   if (waiting && !joining) { waiting.fail(new Error('given up')); waiting = null; }
 }
-/** What gives up the question that each command asks, by the command. */
-const letting = {};
-const asking_for = what => { letting[what]?.abort(); return (letting[what] = new AbortController()).signal; };
+/** What gives up the question whether this tab may go to its control server. */
+let letting = null;
 /** Has the person let this tab itself go to the server at `url`, as any program's connection does (`connect` in kernel.js): it then brings the tab into a network. */
 async function lets(url, signal) {
   const {hostname, port, protocol} = new URL(url), tls = /^(https|wss):$/.test(protocol), hand = Object.assign(tab.hand(), {from: 'this tab'});
@@ -144,7 +146,7 @@ async function lets(url, signal) {
 }
 async function join(control, key, name, auth_key, mine = given, asked = false) {
   if (mine !== given) throw new Error('given up');
-  if (!asked) await lets(control, asking_for('join'));
+  if (!asked) { letting?.abort(); await lets(control, (letting = new AbortController()).signal); }
   if (!key && control === TAILSCALE) key = TAILSCALE_KEY;
   if (!key) {
     const answer = await fetch(control + '/key?v=151', {referrerPolicy: 'no-referrer', credentials: 'omit'}).catch(() => null);
@@ -194,20 +196,7 @@ const tab = {
     // The next tailnet may be another's.
     await leave_network();
   },
-  /** A command of the terminal that the tab's own program reads: what it says, and may ask first. */
-  async command(more) {
-    const [verb, what, word] = more.words;
-    const begun = (verb === 'wireguard' && what === 'up') || (verb === 'tailscale' && what === 'serve') ? asking_for(verb) : null, asks = more => cosmic('command', {...more, origin: location.origin, page: VERSION, stamp: stamp()});
-    if (verb === 'tailscale' && what === 'serve' && word === 'on') {
-      const hand = tab.hand();
-      try { if (!await hand.leave('Let your tailnet see the files of this tab?', 'Any machine that your tailnet lets reach this one can then read them all, until `cosmic tailscale serve off`.', undefined, {signal: begun})) throw new Error('the person did not let the tailnet see the files'); } finally { hand.end(); }
-    }
-    let got = await asks(more);
-    if (got.reach) { await lets(got.reach, begun); if (begun.aborted) throw new Error('stopped'); got = await asks({...more, let: got.reach}); }
-    if (got.other) await leave_network();
-    return got;
-  },
-  cancel: verb => { letting[verb]?.abort(); return verb === 'wireguard' ? cosmic('wireguard cancel').catch(() => {}) : undefined; },
+  command: (...how) => command(...how),
   locked: () => !!keep.lock,
   /** The desktops of this browser: what each is called, its address, and what it is, in words. */
   desktops: async () => (await desks()).filter(one => one.whole).map(one => ({id: one.id, at: `${location.origin}/#${one.id}`, about: one.name === keep.pool ? 'this one' : about(one)})),
@@ -227,17 +216,13 @@ const tab = {
     await cosmic('store', {what: 'door', secret: to64(secret), title}).catch(error => note(error.message));
     return {id, secret, title};
   },
-  /** `cosmic store` with what was `given` for it so far. Another desktop comes with nothing at work beside it. */
-  async store(given) {
-    const ask = () => tab.command({...given, locked: tab.locked()});
-    if (given.words[0] !== 'store' || given.words[1] !== 'open') return ask();
-    if (!given.typed) { busy(); return ask(); }
-    // What is typed as the other one comes would go with this one.
-    return change(async () => {
-      await typed_kept(); const at = document.activeElement; $('desk').inert = true;
-      try { const got = await ask(); if (got.reload) leaving = true; return got; } finally { if (!leaving) { $('desk').inert = false; at?.focus(); } }
-    });
-  },
+  /** Fails where something is at work that another desktop would cut off. */
+  idle: () => busy(),
+  /** Does `work`, as another desktop comes in the place of this one: what is typed as it comes would go with this one. */
+  still: work => change(async () => {
+    await typed_kept(); const at = document.activeElement; $('desk').inert = true;
+    try { return await work(); } finally { if (!leaving) { $('desk').inert = false; at?.focus(); } }
+  }),
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
   /** Whether what the person says can reach the owner of the store. */
@@ -264,7 +249,8 @@ const tab = {
   },
   async unlock() {
     if (!tab.locked()) throw new Error('this tab has no lock');
-    keep.key = await Lock.open(keep.lock);
+    const {signal} = Lock.over, key = await Lock.open(keep.lock);
+    signal.throwIfAborted(); keep.key = key;
     await relock(null);
   },
   /** Saves a cosmic with the desktop in it. */
@@ -559,6 +545,7 @@ async function back() {
 }
 const seeks = finding(in_front, text => search(text));
 
+const {hears, command} = commands({cosmic, tab, reach: lets, leaves: leave_network, answers, given: () => ({origin: location.origin, page: VERSION, stamp: stamp(), browser: navigator.userAgent})});
 const {invite, ask_here, report_judge, reporting} = questions({cosmic, tab, note, show, windows, opens: open, joining: () => joining, TAILSCALE});
 
 // --- the agents of the terminals ----------------------------------------------------------------
@@ -1443,12 +1430,13 @@ async function bring(id, all) {
     const pool = fresh(), say = text => { $('note').textContent = text; };
     works(true);
     try {
-      const passkey = await Lock.ask(), given = {words: ['store', 'open', '--here'], secret: to64(passkey.secret), title: passkey.title, typed: 'yes'};
+      const passkey = await Lock.ask();
       say('Opening…');
       if (!await hold(pool)) throw new Error(ELSEWHERE);
       uses(pool);
       await start('to come');
-      await tab.command({...given, locked: false}); await tab.sealed_by(passkey); await tab.command({...given, locked: true});
+      // Nothing is here yet that it could cut off, and the person has said all of it.
+      await command(['store', 'open', '--here'], {say() {}, idle() {}, replace() {}, reload() {}, ask: () => ({typed: 'yes'}), passkey: () => ({secret: to64(passkey.secret), title: passkey.title}), seal: () => tab.sealed_by(passkey)});
       const came = (await cosmic('store', {what: 'id'})).id, there = all.find(one => one.id === came);
       if (there) { halt(); await remove(pool); leave(); picked = {name: there.name}; address(came); return begin(); }
       await cosmic('called', {pool, name: came});
