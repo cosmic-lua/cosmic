@@ -58,7 +58,7 @@
 --- datagrams for clients that have no UDP, such as a web page: they come
 --- over a WebSocket, and go on as UDP.
 ---
----     (umask 077; cosmic rand token > relay.token)
+---     (umask 077; cosmic -e 'print(Codec.base64url(Rand.entropy(32)!))' > relay.token)
 ---     cosmic wireguard relay --token-file relay.token --origin https://app.example.com 192.0.2.1:51820
 ---
 --- It sends only to the endpoints on its command line, and only what has

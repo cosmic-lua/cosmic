@@ -28,8 +28,8 @@ end
 local function test_a_verb_loads_its_own_cli_module_alone(tmp: string)
   local before = clis()
   assert(#before == 0, "a module of cmd.cosmic.cli was loaded before the verb ran: " .. table.concat(before, ", "))
-  local ran = invoke.run({ "rand", "int", "1", "1" }, { cwd = tmp })
+  local ran = invoke.run({ "time", "add", "2026-01-31", "1d" }, { cwd = tmp })
   assert(ran.code == 0, "exited with status " .. tostring(ran.code) .. "; stderr: " .. ran.stderr)
   local loaded = clis()
-  assert(#loaded == 1 and loaded[1] == "cmd.cosmic.help.rand", "`cosmic rand` loads " .. table.concat(loaded, ", "))
+  assert(#loaded == 1 and loaded[1] == "cmd.cosmic.help.time", "`cosmic time` loads " .. table.concat(loaded, ", "))
 end

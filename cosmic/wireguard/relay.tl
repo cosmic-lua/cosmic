@@ -103,8 +103,8 @@ function Relay.is_message(data: string): boolean
   return SIZES[kind] == #data
 end
 
---- Whether `text` may be a token: at least [`Relay.TOKEN_LEAST`] letters, digits, `-` and `_`, as `cosmic rand token`
---- prints, all of which a subprotocol's name may hold.
+--- Whether `text` may be a token: at least [`Relay.TOKEN_LEAST`] letters, digits, `-` and `_`,
+--- as base64url writes, all of which a subprotocol's name may hold.
 function Relay.is_token(text: string): boolean
   return #text >= Relay.TOKEN_LEAST and #text <= 255 and text:find("^[%w_-]+$") ~= nil
 end
