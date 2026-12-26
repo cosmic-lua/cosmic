@@ -100,7 +100,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
 .window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window.front h2 { color: var(--ink); }
-.tags { flex: none; display: flex; gap: 4px; padding: 3px 8px; overflow-x: auto; scrollbar-width: none; background: var(--bar); border-bottom: 1px solid var(--line); } .tags button { flex: none; padding: 2px 9px; border-radius: 5px; white-space: pre; font: 12px/1.6 var(--mono); color: var(--link); } .tags input { flex: 1; min-width: 0; padding: 2px 9px; font: 12px/1.6 var(--mono); }
+.tags { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 8px; background: var(--bar); border-bottom: 1px solid var(--line); } .tags button { padding: 2px 9px; border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font: 12px/1.6 var(--mono); color: var(--link); } .tags input { flex: 1; min-width: 0; padding: 2px 9px; font: 12px/1.6 var(--mono); }
 .window .tag { padding: 4px 8px; color: var(--faint); font-size: 16px; line-height: 1; } .window:not(.front) .tag { visibility: hidden; }
 .window :is(.seek, .pencil) { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body .picture)) .seek, .window:not(.front) .pencil { visibility: hidden; }
 /* The pen, and what it drew: marks.js. A question of the page lies under no mark. */

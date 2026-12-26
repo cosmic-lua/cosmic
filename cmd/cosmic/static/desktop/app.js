@@ -1233,7 +1233,11 @@ async function tagged(w) {
   if (mine !== w.tagging) return;
   w.tag = tag;
   const row = w.node.querySelector('.tags') ?? el('div', null, {className: 'tags'});
-  row.replaceChildren(...commands.map(line => el('button', line, {onclick: () => does_command(w, line).catch(error => note(error.message))})));
+  // What the person types there stays, and so does a row that is the same.
+  if (row.querySelector('input') || (commands.length && commands.join('\n') === [...row.children].map(one => one.textContent).join('\n'))) return;
+  // A program may set it: a press that meant what stood there before does nothing.
+  const since = performance.now();
+  row.replaceChildren(...commands.map(line => el('button', line, {onclick: () => { if (performance.now() - since > 500) does_command(w, line).catch(error => note(error.message)); }})));
   if (commands.length) w.body.before(row); else row.remove();
 }
 /** Has `value` be the commands of `w` alone. */
@@ -1246,12 +1250,13 @@ async function does_command(w, line) {
 }
 /** Has the person type the commands of `w` in the place of the row. Enter keeps them, and Escape leaves them as they were. */
 function types_tags(w) {
-  if (w.node.querySelector('.tags input')) return void tagged(w);
+  const over = () => { row.replaceChildren(); return tagged(w); };
+  if (w.node.querySelector('.tags input')) return w.node.querySelector('.tags input').focus();
   const row = w.node.querySelector('.tags') ?? el('div', null, {className: 'tags'}), field = el('input', null, {value: w.tag, spellcheck: false, autocapitalize: 'off', autocomplete: 'off', placeholder: w.path === undefined ? 'ls; Settings' : 'wc -w $file; Settings', ariaLabel: 'Commands of this window, with ; between them'});
   field.onkeydown = async event => {
-    if (event.key === 'Escape') { event.stopPropagation(); return void tagged(w); }
+    if (event.key === 'Escape') { event.stopPropagation(); return void over(); }
     if (event.key !== 'Enter' || event.isComposing) return;
-    try { const {changes} = await cosmic('settings', {list: [{...TAG, value: w.tag}], text: `tag ${field.value}`}); if (changes.length) await tags(w, changes[0].value); else await tagged(w); } catch (error) { w.title(error.message); }
+    try { const {changes} = await cosmic('settings', {list: [{...TAG, value: w.tag}], text: `tag ${field.value}`}); if (changes.length) w.chosen = {...w.chosen, tag: changes[0].value}; await over(); reread(w); } catch (error) { w.title(error.message); }
   };
   row.replaceChildren(field); w.body.before(row); field.focus();
 }
@@ -1466,11 +1471,16 @@ function puts(line) {
   const w = stack().find(w => w.terminal?.idle && !w.agent && !w.terminal.input.value) ?? shellWindow(true), {input} = w.terminal;
   front(w); input.value = line; input.dispatchEvent(new Event('input', {bubbles: true})); input.focus();
 }
-/** Enters `words` as a line of the shell, in `folder`: in the terminal `like`, where it is one that is free, or another. Several lines stand at the prompt. */
+/** The folder that the terminal of `w` stands in, as its prompt says it. */
+const stands = w => { const at = w.terminal.prompt.textContent.replace(/\s*\S\s*$/, ''); return at.startsWith('~') ? at : '~'; };
+/** Enters `words` as a line of the shell, in `folder`: in the terminal `like`, where it is one that is free, or another. What is not one short line
+ *  stands at the prompt. */
 async function runs_line(words, folder, like) {
-  const free = w => w?.terminal?.idle && !w.agent && !w.terminal.input.value, w = free(like) ? like : stack().find(free) ?? shellWindow(true), {terminal} = w;
-  const at = terminal.prompt.textContent.replace(/\s*\S\s*$/, ''), {line, runs} = await cosmic('line', {words, folder, at: at.startsWith('~') ? at : '~'});
+  const free = w => w?.terminal?.idle && !w.agent && !w.terminal.input.value, old = free(like) ? like : stack().find(free), w = old ?? shellWindow(true), {terminal} = w;
+  const at = stands(w), {line, runs} = await cosmic('line', {words, folder, at});
   if (!line) throw new Error('that is no line of the shell');
+  // Another line, or the person, may have come first.
+  if (old && !(free(w) && stands(w) === at)) return runs_line(words, folder, like);
   front(w);
   if (runs) { terminal.input.focus(); terminal.enter(line); } else { terminal.input.value = line; terminal.input.dispatchEvent(new Event('input', {bubbles: true})); terminal.input.focus(); }
 }
@@ -1540,13 +1550,13 @@ const talk_on = w => [w, w?.agent?.talk?.w, ...desk.windows()].find(one => one?.
 const remarked = w => !!talk_on(w) || windows.get('terminal 1')?.chat?.on === true;
 const remarks = got => { const w = talk_on(got.w) ?? chat(); front(w); w.chat.quote(got); };
 /** Where what is selected in a window was written: the folder of its file, or that of the line that printed it. */
-const folder_of = ({w, folder}) => folder ?? (/^[^/.].*\//.test(w.path ?? '') ? '~/' + w.path.replace(/\/[^/]*$/, '') : '~');
+const folder_of = ({w, folder}) => folder ?? (w.terminal ? stands(w) : /^[^/].*\//.test(w.path ?? '') ? '~/' + w.path.replace(/\/[^/]*$/, '') : '~');
 const offered_at = commenting({
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare, comments: remarks,
   may: remarked,
   opens: async got => {
     const named_so = await tab.meant(got.raw.trim(), folder_of(got));
-    return named_so && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));
+    return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));
   },
   runs: got => { runs_line(got.raw, folder_of(got), got.w).catch(error => note(error.message)); },
 });

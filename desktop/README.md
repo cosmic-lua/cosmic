@@ -47,8 +47,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `w.settings()`, and an app by [`cosmic/ui.tl`]'s `settings`: an editor has `wrap` and `numbers`, a chat has `model`. What a new window begins with
   is in `~/.config/cosmic/settings`, as `editor: wrap off`, `*.md: numbers on` or `NAME: size 20` for the app `NAME`; `agent: model haiku` there is what
   `cosmic agent model` keeps. What was set of an editor or an app stays with its window. [`tests/settings.cjs`] tests this.
-- Each window has the setting `tag`: commands with a `;` between two, of which the page makes a row of buttons under the title. A button shows just what
-  it enters, by the same way as Run (below), with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]); an editor is saved first. The
+- Each window has the setting `tag`: commands with a `;` between two, of which the page makes a row of buttons under the title. A button shows the
+  whole command that it enters, with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]), and it runs in the folder of that file. An
+  editor is saved first. The
   word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. [`tests/tags.cjs`] tests this.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
