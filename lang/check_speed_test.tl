@@ -43,8 +43,10 @@ end
 
 local function check(p: Prepared)
   local result = Check.check(p.program, p.input, p.lowered)
-  local first = result.errors[1]
-  assert(#result.errors == 0, if first ~= nil then first.msg else "" end)
+  for _, e in ipairs(result.errors) do
+    -- The programs are made of names that nothing uses.
+    assert(e.code == "unread" or tostring(e.code):find("^unused_") ~= nil, e.msg)
+  end
 end
 
 local FORMS <const>: {string: function(n: integer): string} = {

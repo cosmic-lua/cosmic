@@ -182,6 +182,18 @@ local record Codes
     "paren_is"
     -- a global with no declaration, or a require of a module that returns nothing the checker has a type for
     "unchecked_binding"
+    -- a method called with `.` and its receiver named twice, `r.m(r)`
+    "method_dot"
+    -- a local, loop variable or match binding that nothing reads or assigns
+    "unused_variable"
+    -- a parameter that nothing reads or assigns
+    "unused_argument"
+    -- a function that nothing calls or reads, a recursive call apart
+    "unused_function"
+    -- a type (a record, interface, class, enum or alias, or a module that is one) that nothing names or reads
+    "unused_type"
+    -- a name that is assigned and never read
+    "unread"
   end
 
   --- The call whose argument an error is about: set on an error filed for a value given to a parameter (a refusal by
@@ -253,9 +265,14 @@ local record Codes
   --- from there.
   catalog: {Row}
 
+  --- The codes whose errors leave every type of the module known: of a name that nothing uses, and of the spelling of a call.
+  spelling: {Code}
+
   --- The row of `code`.
   row: function(code: Code): Row?
 end
+
+local UNUSED_FIX <const> = "name it `_` or `_<name>` to say it is meant to be unused, or remove it"
 
 --- The row of `code`, one of the codes [`lang.declarations`] also has, as that catalog words it.
 local function shared(code: Codes.Code): Codes.Row
@@ -804,6 +821,41 @@ Codes.catalog = {
       "rule can judge: it is typed `invalid`, which relates to every type, so it is reported where it stands",
     fix = "read the value from a module that declares it (`cosmic docs <name>` finds one), or have the " ..
       "required module return a record it declares" },
+  {
+    code = "method_dot", rule = "a method is called on its receiver",
+    why = "a function that takes its own type as its first parameter is a method, and `r.m(r)` names the receiver twice; " ..
+      "`r:m()` passes it once, and cannot pass another by mistake",
+    fix = "write <receiver>:<method>(<arguments>)",
+  },
+  {
+    code = "unused_variable", rule = "names are used",
+    why = "a local, loop variable or match binding that nothing reads or assigns is dead code, or a name the program " ..
+      "meant to use and spelled otherwise",
+    fix = UNUSED_FIX,
+  },
+  {
+    code = "unused_argument", rule = "names are used",
+    why = "a parameter that nothing reads or assigns is a value the function ignores, or a name the body spelled " ..
+      "otherwise",
+    fix = UNUSED_FIX,
+  },
+  {
+    code = "unused_function", rule = "names are used",
+    why = "a local function that nothing calls or reads (a recursive call of its own body is not a use) is dead code",
+    fix = "remove it, or return it from the module if other files call it",
+  },
+  {
+    code = "unused_type", rule = "names are used",
+    why = "a type that no annotation names and no code reads is dead code, or a module required for the type it " ..
+      "returns and never used",
+    fix = "remove it, or use it in the signature or annotation it was meant for",
+  },
+  {
+    code = "unread", rule = "names are used",
+    why = "a name that is assigned and never read holds a value nothing looks at, so the assignments are dead, or the " ..
+      "read is missing",
+    fix = "read <name> where its value is wanted, or remove it and the assignments to it",
+  },
 }
 
 local codes: mut {Codes.Code} = {}
@@ -811,6 +863,8 @@ for i, r in ipairs(Codes.catalog) do
   codes[i] = r.code
 end
 Codes.codes = codes
+
+Codes.spelling = { "method_dot", "unused_variable", "unused_argument", "unused_function", "unused_type", "unread" }
 
 function Codes.row(code: Codes.Code): Codes.Row?
   for _, r in ipairs(Codes.catalog) do

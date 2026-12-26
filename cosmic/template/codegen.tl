@@ -83,7 +83,7 @@
 --- is required is named by the last word of its path, or that word, `_`
 --- and a number when the name is taken, reserved, or a keyword, so a name
 --- is never declared twice. A name a
---- loop or `with` does not read is written `_`, which is not a warning.
+--- loop or `with` does not read is written `_`, so that it is not unused.
 --- A range's index is `ipairs`'s, an integer from 1.
 
 local types = require("cosmic.template.types")

@@ -222,7 +222,7 @@ local function helper_trouble(file: string, name: string): string?
   return nil
 end
 
---- The stage and the code of a finding, as a marker holds it: the stage of a warning is one no marker names.
+--- The stage and the code of a finding, as a marker holds it.
 local function key_of(problem: Driver.Problem): string
   return problem.stage .. " " .. problem.code
 end

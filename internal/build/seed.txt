@@ -42,6 +42,7 @@ lang/check/returned.tl
 lang/check/table_literals.tl
 lang/check/tests.tl
 lang/check/unfilled.tl
+lang/check/unused.tl
 lang/check/values.tl
 lang/check/writes.tl
 lang/check_codes.tl
@@ -62,4 +63,3 @@ lang/sql.tl
 lang/syntax_codes.tl
 lang/truthy.tl
 lang/types.tl
-lang/warnings.tl

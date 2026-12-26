@@ -140,7 +140,7 @@ local function test_a_swallowed_violation_is_reported_by_every_run(tmp: string)
   assert(#violations(root) == 1, tostring(#violations(root)) .. " rows")
 end
 
---- What a drawn program leaves unused of its header, read, so that the tool, which refuses a warning, takes it, and the
+--- What a drawn program leaves unused of its header, read, so that the tool, which refuses an unused name, takes it, and the
 --- module's export: the program is run by `run` and not as the module loads, so that a test can catch a failed `assert`.
 local FOOTER <const> = table.concat({
   "local _nums, _opts = nums, opts",

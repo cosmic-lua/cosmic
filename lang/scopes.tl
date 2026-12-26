@@ -42,7 +42,7 @@
 --- checker never narrows a local any function assigns, wherever the function is
 --- made, so the write cannot invalidate a test. A declaration whose name is already visible, in an
 --- enclosing scope, the same scope or the declared globals, is the error
---- `shadows`, as the fork's `redeclaration` warning is, with the same
+--- `shadows`, with these
 --- exceptions: a name that begins with `_`, `self`, a nested type declaration
 --- and `local x = x`, which copies the outer value ([`Var.copies`]).
 ---
@@ -179,7 +179,7 @@ local record Scopes
     --- Whether it is a type declared in the body of another type, named through it (`Outer.Inner`).
     nested: boolean
     --- For `local function f`, the id of the [`Ast.Fn`](lang.ast) it binds: the reads inside it are the function's own
-    --- (a recursive call), which [`lang.warnings`] does not count as use.
+    --- (a recursive call), which [`lang.check.unused`] does not count as use.
     fn?: integer
   end
 

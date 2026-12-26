@@ -1,8 +1,8 @@
 --- The rule behind every code the checker emits, as one table of rows and as rows of the build database's `catalog`.
 ---
 --- A code is emitted by the lexer, the parser, the scope builder, the generator ([`lang.syntax_codes`] holds the rows of
---- these four), the lowering of declarations ([`lang.declarations`]), the checker's expressions and flow ([`lang.check_codes`]), the
---- warnings ([`lang.warnings`]) or the build's own refusals ([`internal.build.build_codes`]). Each module lists its codes, and
+--- these four), the lowering of declarations ([`lang.declarations`]), the checker's expressions and flow ([`lang.check_codes`])
+--- or the build's own refusals ([`internal.build.build_codes`]). Each module lists its codes, and
 --- [`ErrorCatalog.problems`] says where a code has no row, a row names no code, or a row leaves a part of the rule out.
 ---
 --- [`ErrorCatalog.insert`] writes a row per code to the `catalog` table ([`internal.build.schema`]) with the kind `code`, the module
@@ -21,7 +21,6 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxCodes = require("lang.syntax_codes")
-local Warnings = require("lang.warnings")
 local bind = require("internal.build.bind")
 local plural = require("internal.build.plural")
 
@@ -34,7 +33,6 @@ local record ErrorCatalog
     "generator"
     "declarations"
     "checker"
-    "warning"
     "build"
   end
 
@@ -42,8 +40,6 @@ local record ErrorCatalog
   record Row
     code: string
     stage: Stage
-    --- `error`, or the kind of the warning (`unused`, `unread`, `hint`).
-    kind: string
     rule: string
     why: string
     fix: string
@@ -59,7 +55,7 @@ local record ErrorCatalog
   end
 
   --- Every code that can be emitted, in the order the stages run: the lexer's, the parser's own, the scope builder's, the
-  --- declarations', the checker's, the warnings', the generator's and the build's own. A code a user sees in `(code)` is one
+  --- declarations', the checker's, the generator's and the build's own. A code a user sees in `(code)` is one
   --- of these;
   --- [`lang.relation`]'s `Code` names the reason inside a refusal's message and is no error code. A code two stages emit (`float_key` of the declarations and
   --- the checker) is listed once, under the first.
@@ -103,10 +99,8 @@ local function home_of(stage: ErrorCatalog.Stage): Home
     return { module = "lang.declarations", file = "lang/declarations.tl" }
   elseif stage == "checker" then
     return { module = "lang.check", file = "lang/check_codes.tl" }
-  elseif stage == "build" then
-    return { module = "internal.build.build_codes", file = "internal/build/build_codes.tl" }
   end
-  return { module = "lang.warnings", file = "lang/warnings.tl" }
+  return { module = "internal.build.build_codes", file = "internal/build/build_codes.tl" }
 end
 
 --- What emits a code, as a row says it.
@@ -123,10 +117,8 @@ local function words_of(row: ErrorCatalog.Row): string
     return "declaration error"
   elseif row.stage == "checker" then
     return "type error"
-  elseif row.stage == "build" then
-    return "build refusal"
   end
-  return "warning (" .. row.kind .. ")"
+  return "build refusal"
 end
 
 function ErrorCatalog.emitted(): {ErrorCatalog.Emitted}
@@ -153,9 +145,6 @@ function ErrorCatalog.emitted(): {ErrorCatalog.Emitted}
   for _, code in ipairs(Codes.codes) do
     add(code, "checker")
   end
-  for _, code in ipairs(Warnings.codes) do
-    add(code, "warning")
-  end
   for _, code in ipairs(Codegen.codes) do
     add(code, "generator")
   end
@@ -166,11 +155,10 @@ function ErrorCatalog.emitted(): {ErrorCatalog.Emitted}
 end
 
 --- A row made of a catalog's.
-local function row_of(code: string, stage: ErrorCatalog.Stage, kind: string, rule: string, why: string,
-                      fix: string): ErrorCatalog.Row
+local function row_of(code: string, stage: ErrorCatalog.Stage, rule: string, why: string, fix: string): ErrorCatalog.Row
   local home = home_of(stage)
   return {
-    code = code, stage = stage, kind = kind, rule = rule, why = why, fix = fix, module = home.module, file = home.file,
+    code = code, stage = stage, rule = rule, why = why, fix = fix, module = home.module, file = home.file,
   }
 end
 
@@ -178,33 +166,30 @@ end
 local function all_rows(): {ErrorCatalog.Row}
   local out: mut {ErrorCatalog.Row} = {}
   for _, r in ipairs(SyntaxCodes.lexer) do
-    out[#out + 1] = row_of(tostring(r.code), "lexer", "error", r.rule, r.why, r.fix)
+    out[#out + 1] = row_of(tostring(r.code), "lexer", r.rule, r.why, r.fix)
   end
   for _, r in ipairs(SyntaxCodes.parser) do
-    out[#out + 1] = row_of(tostring(r.code), "parser", "error", r.rule, r.why, r.fix)
+    out[#out + 1] = row_of(tostring(r.code), "parser", r.rule, r.why, r.fix)
   end
   for _, r in ipairs(SyntaxCodes.scopes) do
-    out[#out + 1] = row_of(tostring(r.code), "scopes", "error", r.rule, r.why, r.fix)
+    out[#out + 1] = row_of(tostring(r.code), "scopes", r.rule, r.why, r.fix)
   end
   for _, r in ipairs(SyntaxCodes.generator) do
-    out[#out + 1] = row_of(tostring(r.code), "generator", "error", r.rule, r.why, r.fix)
+    out[#out + 1] = row_of(tostring(r.code), "generator", r.rule, r.why, r.fix)
   end
   local declared: mut {string: boolean} = {}
   for _, r in ipairs(Declarations.catalog) do
     declared[tostring(r.code)] = true
-    out[#out + 1] = row_of(tostring(r.code), "declarations", "error", r.rule, r.why, r.fix)
+    out[#out + 1] = row_of(tostring(r.code), "declarations", r.rule, r.why, r.fix)
   end
   -- The checker's catalog copies the rows of the codes the declarations also have: theirs is the one row.
   for _, r in ipairs(Codes.catalog) do
     if declared[tostring(r.code)] ~= true then
-      out[#out + 1] = row_of(tostring(r.code), "checker", "error", r.rule, r.why, r.fix)
+      out[#out + 1] = row_of(tostring(r.code), "checker", r.rule, r.why, r.fix)
     end
   end
-  for _, r in ipairs(Warnings.catalog) do
-    out[#out + 1] = row_of(tostring(r.code), "warning", tostring(r.kind), r.rule, r.why, r.fix)
-  end
   for _, r in ipairs(BuildCodes.catalog) do
-    out[#out + 1] = row_of(tostring(r.code), "build", "error", r.rule, r.why, r.fix)
+    out[#out + 1] = row_of(tostring(r.code), "build", r.rule, r.why, r.fix)
   end
   return out
 end
