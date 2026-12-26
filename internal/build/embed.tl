@@ -637,10 +637,11 @@ end
 
 --- Puts into `out`, whose modules are a program's, what [`Cloudflare.main`] uploads where the program carries it: each program
 --- that a [`Cloudflare.Worker`] names, built for wasm on the core that `wasm` gives, and the scripts that go up beside it, which
---- `binary` has. The rest of a program that carries no [`cosmic.cloudflare.deploy`] stays as it is. "", or why not.
-local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project: string, roots: string?, stamp: string?,
-                             wasm: embed.CoreFor): string
-  local deploys, trouble = out:rows("SELECT 1 FROM main.modules WHERE path = 'cosmic.cloudflare.deploy'")
+--- `binary` has. A program with no module of the project's that requires [`cosmic.cloudflare`] gets none. "", or why not.
+local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project: string, wasm: embed.CoreFor): string
+  -- A program that requires the store carries the whole library, so what counts is a module of the project's that asks for it.
+  local deploys, trouble = out:rows("SELECT 1 FROM main.imports i JOIN project.modules p ON p.path = i.path " ..
+      "WHERE i.requires = 'cosmic.cloudflare' LIMIT 1")
   if deploys == nil then return tostring(trouble) end
   if #deploys == 0 then return "" end
   local sources, unread = out:rows(
@@ -665,7 +666,8 @@ local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project:
     if #there == 0 then
       return "cmd/" .. name .. ", which it puts at Cloudflare, has no main.tl that compiles"
     end
-    local database, unmade = embed.database(project, main, roots, stamp)
+    -- With no roots and no stamp, as a deploy run from its source builds it: both put the same bytes at Cloudflare.
+    local database, unmade = embed.database(project, main)
     if database == nil then return "cmd/" .. name .. ": " .. unmade end
     local module, unwritten = artifact.host_program(core, database)
     if module == nil then return "cmd/" .. name .. ": " .. unwritten end
@@ -852,7 +854,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       end
     end
     if wasm ~= nil then
-      local why = carry_workers(out, binary, project, roots, stamp, wasm)
+      local why = carry_workers(out, binary, project, wasm)
       if why ~= "" then return nil, Failure.new(why) end
     end
     -- The browser-side files [`cosmic.web`] serves under /_web/, only for a program whose closure requires
@@ -1239,6 +1241,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   end
   --- The core of the Workers that a program carries, asked for once.
   local for_workers: raw_store.Core? = nil
+  local coreless = false
   local function wasm_core(): raw_store.Core?, string
     if for_workers ~= nil then return for_workers, "" end
     local found, why = embed.arch_core(artifact.wasm_system)
@@ -1247,7 +1250,10 @@ local function build_tree(root: string, host?: boolean, under?: {string},
       local trusted, _ = embed.portable.prefix()
       report.host_only = trusted ~= nil and artifact.host_only(trusted)
     end
-    if found == nil then return nil, why end
+    if found == nil then
+      coreless = true
+      return nil, why
+    end
     for_workers = found
     return found, ""
   end
@@ -1256,7 +1262,14 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     if name == nil then
       return failed(main, main .. " is not a cmd/<name>/main.tl")
     end
-    local database, database_trouble = embed.database(source, main, roots, stamp, wasm_core)
+    local database, database_trouble = embed.database(source, main, roots, stamp,
+      -- One for wasm runs as a Worker, and deploys none.
+      if arch == artifact.wasm_system then nil else wasm_core end)
+    if database == nil and coreless then
+      -- The tool lacks a core, which says nothing of the programs.
+      tidy()
+      return nil, answer(name .. ": " .. database_trouble)
+    end
     if database == nil then
       return failed(name, name .. ": " .. database_trouble)
     end

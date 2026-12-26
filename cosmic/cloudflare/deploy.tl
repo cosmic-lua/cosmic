@@ -9,6 +9,7 @@
 ---
 --- [`Cloudflare.main`]: init.tl
 --- [`plan`]: plan.tl
+--- @tree
 
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
@@ -20,13 +21,13 @@ local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
+local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local remote = require("cosmic.cloudflare.remote")
 local files = require("cosmic.cloudflare.files")
 local plan = require("cosmic.cloudflare.plan")
 local type Cloudflare = require("cosmic.cloudflare.definition")
 local type Failure = require("cosmic.failure")
-local source_run = require("internal.cosmic.source_run")
 
 local record deploy
   --- What a run reads and does: what a test stands in for.
@@ -42,6 +43,8 @@ local record deploy
     --- The script `name` of core/wasm, or nil and why not.
     script: function(name: string): string?, string
   end
+  --- The program `name` for wasm that `from`, the database of a program that `cosmic build` made, carries, or nil and why not.
+  carried: function(from: Sqlite.Handle, name: string): string?, string
   --- The options of the line.
   mut command: Flags.Command
 end
@@ -370,13 +373,17 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
   return done()
 end
 
+--- This program's own database, which is always the last.
+local function own(): Sqlite.Handle
+  local databases = Store.databases()
+  return Array.at(databases, #databases)
+end
+
 --- The script `name` that this program carries: `cosmic`, or one that `cosmic build` made of a deploy.
 local function script(name: string): string?, string
-  local databases = Store.databases()
   -- The desktop's page has the host too, and one copy does for both.
   local path = (if name == "host.mjs" then "desktop/" else "worker/" end) .. name
-  -- The binary's own database is always the last of them.
-  local rows = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = path } })
+  local rows = own():rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = path } })
   local row = rows and rows[1]
   if row == nil then
     return nil, "this program carries no Worker: `cosmic build` puts one in for each `program = \"cmd/NAME\"` that the source writes out"
@@ -384,20 +391,25 @@ local function script(name: string): string?, string
   return row:bytes(1), ""
 end
 
+function deploy.carried(from: Sqlite.Handle, name: string): string?, string
+  local rows, why = from:rows("SELECT data FROM payload WHERE program = 'worker' AND path = ?1", { { text = name } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then
+    return nil, "this program does not carry cmd/" .. name .. ": write it out in the source as `program = \"cmd/" .. name .. "\"`"
+  end
+  local module, broken = Compress.decode("zstd", row:bytes(1), { max_bytes = MOST_BYTES })
+  if module == nil then return nil, "cmd/" .. name .. ": " .. tostring(broken) end
+  return module, ""
+end
+
 --- The program `name` at `path` for wasm. One that `cosmic build` made carries it. For one run from its source it is built by the
 --- `cosmic` that runs this one, whose own complaints go to standard error.
 local function build(path: string, name: string): string?, string
-  if source_run.script == nil then
-    local databases = Store.databases()
-    local rows = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'worker' AND path = ?1", { { text = name } })
-    local row = rows and rows[1]
-    if row == nil then
-      return nil, "this program does not carry " .. path .. ": write it out in the source as `program = \"cmd/" .. name .. "\"`"
-    end
-    local module, broken = Compress.decode("zstd", row:bytes(1), { max_bytes = MOST_BYTES })
-    if module == nil then return nil, path .. ": " .. tostring(broken) end
-    return module, ""
-  end
+  -- Only `cosmic` can build, however it came to run this: any other program would start itself.
+  local mains = own():rows("SELECT value FROM meta WHERE key = 'main'")
+  local main = mains and mains[1]
+  if main == nil or main:text(1) ~= "cmd.cosmic.main" then return deploy.carried(own(), name) end
   local dir, unmade = Fs.mkdtemp("cosmic-deploy-")
   if dir == nil then return nil, tostring(unmade) end
   local function made(): string?, string

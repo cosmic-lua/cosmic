@@ -22,7 +22,7 @@
 ---
 --- `cosmic build cmd/deploy` makes one file of it that carries each program its Workers run, built for wasm, and deploys them
 --- from a machine with no `cosmic`. For that the source writes out each `program`, as a `require` does its module: one that is
---- put together as it runs is not found. Files are read from the disk as it deploys.
+--- put together as it runs is not found, which the deploy says before it changes anything. Files are read from the disk as it deploys.
 ---
 --- It reads the account from CLOUDFLARE_ACCOUNT_ID and from CLOUDFLARE_API_TOKEN a token that may edit Workers Scripts, and D1 and
 --- Workers KV Storage where the app has any. The value of a secret comes from the variable of that name here, where the Worker has

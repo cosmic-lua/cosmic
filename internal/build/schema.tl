@@ -149,8 +149,9 @@ local ORIGINS <const> = "CREATE TABLE origins " .. [[(module TEXT PRIMARY KEY,
 -- ([`cosmic.mime`]), the gzip of the bytes when that is worth
 -- sending ([`Mime.gzip`]), else NULL, and their zstd when that is
 -- ([`Mime.zstd`]), else NULL. [`cosmic.web.assets`] reads it from the
--- program's own database, where every row is "", the program's own laid
--- over the shared ones ([`internal.build.embed`]).
+-- program's own database, where such a row is "", the program's own laid
+-- over the shared ones ([`internal.build.embed`], which also puts the
+-- Workers there that a program deploys).
 local PAYLOAD <const> = "CREATE TABLE payload " .. [[(program TEXT NOT NULL DEFAULT '',
                   path TEXT NOT NULL,
                   data BLOB NOT NULL,
