@@ -1,5 +1,5 @@
-// A picture of what a page shows now, for an agent: the page's own copy, drawn by the browser as an image. A drawing makes one of
-// itself, in its frame (frame.html), and the desktop one of a window, or of all of them, with what the pen drew over them.
+// A picture of what a page shows now, for an agent: the page's own copy, drawn by the browser as an image. The page of a file
+// or of an agent makes one of itself, in its frame (frame.html), and the desktop one of a window, or of all of them, with what the pen drew over them.
 import {bare, barred} from './terminal.js';
 
 /** Draws the page as a data: address. `change(copy, twin)` may change the copy first, where `twin(node)` is what stands there for a node of the page, and `cut` is the part that is wanted.
@@ -69,9 +69,9 @@ function masked(copy) {
   for (const node of copy.querySelectorAll('input[value]')) node.setAttribute('value', node.type === 'password' ? '' : bare(node.getAttribute('value')));
 }
 
-/** A picture of the window `w` of `all`, without its title bar, or of the whole desktop. No dialog is in one, as it may show a key, nor the pen. What looks like a key is left out of all but a drawing, which an agent wrote. */
+/** A picture of the window `w` of `all`, without its title bar, or of the whole desktop. No dialog is in one, as it may show a key, nor the pen. What looks like a key is left out of all but such a page. */
 export async function pictured(all, w) {
-  // A drawing gives its own picture, and no other frame lets one be made.
+  // The page of a file or of an agent gives its own picture, and that of a site none.
   const seen = w ? [w] : all, inner = new Map(await Promise.all(seen.flatMap(one => [...one.node.querySelectorAll('iframe')].filter(frame => frame.checkVisibility()).map(async frame => {
     try { const {type, body} = await one.pictured(); return [frame, `data:${type};base64,${body}`]; } catch { return [frame, null]; }
   }))));

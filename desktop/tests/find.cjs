@@ -22,12 +22,11 @@ await t.type('open z.html');await p.waitForSelector('iframe');await p.waitForTim
 await finds('three','1 of 2');await p.keyboard.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='2 of 2');await finds('one two three','1 of 1');await p.keyboard.press('Escape');
 const box=await p.locator('iframe').boundingBox();await p.mouse.click(box.x+200,box.y+120);await p.keyboard.press('Control+f');await bar.waitFor({timeout:3000});
 await p.locator('.window.front .close').click();assert.equal(await p.locator('.find').count(),0,'the bar goes with its window');
-// A page learns no words but those that are typed for it, and takes no keys by the bar; the caret of an editor stays where the person put it.
-await p.evaluate(()=>tab.kernel.write('spy.html',new TextEncoder().encode('<p>needle</p><script>const {exec}=RegExp.prototype,all=[];const {matchAll}=String.prototype;String.prototype.matchAll=function(what){all.push(what.source);document.title=all.join();return matchAll.call(this,what);}</script>')));
-const spied=async()=>p.frames().at(-1).evaluate(()=>document.title);
+// Another page gets none of the words; the caret of an editor stays where the person put it.
+await p.evaluate(()=>tab.kernel.write('spy.html',new TextEncoder().encode('<p>needle, private words</p>')));const marked=async()=>p.frames().at(-1).evaluate(()=>CSS.highlights.size);
 await p.locator('.window.first h2').click();await p.keyboard.press('Control+f');await bar.fill('private words');await p.keyboard.press('Escape');
-await t.type('open spy.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.locator('.window:has(iframe) .seek').click();await p.waitForTimeout(300);assert.equal(await bar.inputValue(),'');assert.equal(await spied(),'');
-await finds('needle','1 of 1');assert.equal(await spied(),'needle');await p.getByRole('button',{name:'Load again'}).click();await p.waitForTimeout(1500);assert.equal(await spied(),'','another page is told nothing');
+await t.type('open spy.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.locator('.window:has(iframe) .seek').click();await p.waitForTimeout(300);assert.equal(await bar.inputValue(),'');assert.equal(await marked(),0);
+await finds('needle','1 of 1');assert.equal(await marked(),2);await p.getByRole('button',{name:'Load again'}).click();await p.waitForTimeout(1500);assert.equal(await marked(),0,'another page is told nothing');
 await bar.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='1 of 1');await p.keyboard.press('Escape');await p.locator('.window.front .close').click();
 await t.type('edit y.txt');const text=p.locator('.editor textarea').last();await text.waitFor();await p.waitForTimeout(600);await text.click();await p.keyboard.press('Control+f');await finds('two','1 of 2');await text.click();await p.keyboard.press('Control+End');await p.keyboard.type('more');await p.locator('.find button').last().click();await p.keyboard.type('!');
 assert.equal(await text.inputValue(),'one two\nthree two\nmore!');
@@ -44,10 +43,10 @@ await p.keyboard.press('Control+Shift+f');await result('terminal').getByRole('bu
 await bar.fill('another');await p.getByRole('button',{name:'Everywhere'}).click();await p.waitForFunction(()=>[...document.querySelectorAll('.ui-field input')].some(one=>one.value==='another'));await result('notes.md').first().waitFor();
 // Letters of any script, and any space. An app has no words looked for in a page before the person enters them.
 await p.evaluate(()=>tab.kernel.write('fr.txt',new TextEncoder().encode('une ÉCOLE   ici\n')));await p.keyboard.press('Control+Shift+f');await field.fill('école ici');await result('fr.txt').waitFor();
-await t.type('open spy.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.keyboard.press('Control+Shift+f');await field.fill('needle');await result('tab:/spy.html').getByRole('button').click();await p.waitForFunction(()=>document.querySelector('.find .count')?.textContent==='Enter finds it');assert.equal(await spied(),'');
+await t.type('open spy.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.keyboard.press('Control+Shift+f');await field.fill('needle');await result('tab:/spy.html').getByRole('button').click();await p.waitForFunction(()=>document.querySelector('.find .count')?.textContent==='Enter finds it');assert.equal(await marked(),0);
 // Neither Ctrl-G, a letter, nor an Enter that was held down since the press in the app enters them.
 await p.keyboard.press('Control+g');await p.keyboard.press('End');await p.keyboard.type('x');await p.keyboard.press('Backspace');await p.keyboard.down('Shift');await p.keyboard.up('Shift');
-await bar.evaluate(one=>one.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true})));await p.waitForTimeout(300);assert.equal(await spied(),'');
+await bar.evaluate(one=>one.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true})));await p.waitForTimeout(300);assert.equal(await marked(),0);
 await bar.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='1 of 1');
 // Words of any length do not end the search, and what the desktop's own search reads is no act of an agent's.
 await p.keyboard.press('Control+Shift+f');await field.fill('long '.repeat(4000));await p.waitForTimeout(500);await field.fill('école ici');await result('fr.txt').waitFor();

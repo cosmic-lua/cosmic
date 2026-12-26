@@ -301,10 +301,10 @@ local function test_a_closure_store_holds_what_the_compiler_made(tmp: string)
 end
 
 --- Whatever of the projection moves the bytes of a store moves its address, which is all a key holds of it: each
---- column of each row, changed alone, and each row taken out, for a store of each kind: every other one of them from `first`, since all take some 6 s. The closure leaves out a
+--- column of each row, changed alone, and each row taken out, for a store of each kind: every fourth one of them from `first`, since a half of them passed the 10 s limit of a test on a busy machine. The closure leaves out a
 --- module it names by type alone (`other`), and holds one that declares it reads the text of a walk
 --- ([`internal.build.code_walk`]), so a store keeps [`internal.build.link_files`] for its source.
-local function every_other_row(tmp: string, first: integer)
+local function every_fourth_row(tmp: string, first: integer)
   local root = tmp .. "/a"
   assert(Fs.mkdirs(root .. "/internal/build/reads"))
   local empty <const> = "local record R\n  a: integer\nend\nreturn R\n"
@@ -397,7 +397,7 @@ local function every_other_row(tmp: string, first: integer)
   end
   local moved: mut {string:integer} = {}
   local missed: mut {string} = {}
-  for index = first, #edits, 2 do
+  for index = first, #edits, 4 do
     local edit = assert(edits[index])
     assert(Fs.write(changed, original))
     local changing = assert(Sqlite.open(changed, { writable = true }))
@@ -416,18 +416,26 @@ local function every_other_row(tmp: string, first: integer)
     end
   end
   assert(#missed == 0, "moved a store and not its address:\n" .. table.concat(missed, "\n"))
-  -- A project whose rows reach no store would prove nothing: 175, 175 and 47 of these moved when written.
+  -- A project whose rows reach no store would prove nothing: 88, 88 and 23 or more of these moved when written.
   for _, kind in ipairs(kinds) do
-    assert((moved[kind.name] or 0) >= 30, kind.name .. ": " .. tostring(moved[kind.name]) .. " edits moved it")
+    assert((moved[kind.name] or 0) >= 15, kind.name .. ": " .. tostring(moved[kind.name]) .. " edits moved it")
   end
 end
 
 local function test_a_row_that_moves_a_store_moves_its_address(tmp: string)
-  every_other_row(tmp, 1)
+  every_fourth_row(tmp, 1)
 end
 
-local function test_another_row_that_moves_a_store_moves_its_address(tmp: string)
-  every_other_row(tmp, 2)
+local function test_a_second_row_that_moves_a_store_moves_its_address(tmp: string)
+  every_fourth_row(tmp, 2)
+end
+
+local function test_a_third_row_that_moves_a_store_moves_its_address(tmp: string)
+  every_fourth_row(tmp, 3)
+end
+
+local function test_a_fourth_row_that_moves_a_store_moves_its_address(tmp: string)
+  every_fourth_row(tmp, 4)
 end
 
 --- A lookup over a closure store -- `cosmic uses` or `cosmic docs` run

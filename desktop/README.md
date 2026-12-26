@@ -72,10 +72,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - A window keeps what is its own in `.local/share/windows/ID`: the sessions of its agent, and, once it is closed, what it showed. So a closed
   chat or terminal, or a text that was not saved, is still in `/dev/windows`, with `"open":false` in its `ctl`, until `rm -r /dev/windows/ID`
   removes it with that folder. An agent and an app close and remove windows as the person does, with no question. One whose change cannot be kept, such as an app's, stays open at `close`; `rm -r` drops it. Of a window that an agent opened for itself (`yours`), only what was not saved or sent is kept. `open ID` opens it again. A window that only shows a file leaves nothing.
-- A page that an agent draws shows what is in it. Its scripts read nothing else: no file, no site, no command, and none of the calls above.
-  A link asks the person each time, unless its host has a yes. A site of the tailnet or the tunnel then opens in its window, and any other
-  in a tab of the browser. What goes
-  wrong in it is told to the agent, which tries it with `script`. It has the look of the desktop, whose variables every page of
+- A page that an agent draws shows what is in it, and stands still: it runs no scripts, and neither does an HTML file. What moves, or answers
+  a press, is an app. A link asks the person each time, unless its host has a yes. A site of the tailnet or the tunnel then opens in its window, and any other
+  in a tab of the browser. What is not in
+  the page, or does not fit, is told to the agent. It has the look of the desktop, whose variables every page of
   a file can use, and so has a page that uses them or has no style.
 - An app is Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
   runs it and draws that, from a closed list of parts, so no markup, style, address or script of the app's comes to the page: its window needs no
@@ -104,14 +104,14 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - A time in a Markdown file, as RFC 3339 writes it with its zone, shows how long ago it was ([`times.js`]). A hover or a press shows it
   whole. [`tests/times.cjs`] tests this.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
-  address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
-  152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
-  holds the ways out; it needs Playwright's `chromium` channel, as its headless shell connects ahead for no page.
+  address. So [`frame.html`] makes the page of a file or of an agent anew, from the elements and attributes that it knows to load nothing, under a
+  policy that lets no script run. [`tests/wall.cjs`] holds the ways out; it needs Playwright's `chromium` channel, as its headless shell connects
+  ahead for no page.
 - A window that is drawn again does not flash: the page before stays below the new one, seen but `inert`, until [`frame.html`] tells
   that the new one is painted, for 2 seconds at most. A page of another site leaves at once. The canvas of an app whose program is another now
   stays in the same way. [`tests/smooth.cjs`] looks at the screen for it.
 - `picture` gives the agent an image of a window, or of the whole desktop, with what the pen drew over it. The page copies itself into an SVG
-  image and draws that ([`picture.js`]). What looks like a key is left out of all but a drawn page, which makes its own picture in its frame.
+  image and draws that ([`picture.js`]). What looks like a key is left out of all but the page of a file or of an agent, which makes its own picture in its frame.
   The site of a machine gives none. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
@@ -121,7 +121,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   wait, and the words that they are on are marked. The one who gets them is the agent whose words or window it is, or else the one that the person wrote to last, and the line can
   name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
   sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
-  for it, and none of the three in one that stands without its scripts.
+  for it.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -163,12 +163,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   what comes along. Files, windows and the keys of models and of GitHub do; the keys of the
   tailnet's node, the cookies of its sites and the leave to read a site do not. The page that such a file serves names it in
   `data-carries`, and asks for its key where the browser has no desktop at that address.
-- `out/builds.db`, where it is there, is laid out too, in parts (`builds.db.a` and on), which `builds` in `kernel.js` joins: what was compiled of cosmic's own tree, with which `cosmic test` in a clone
-  of cosmic takes about 30 s the first time, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
-  out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
 - A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
   its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. The person's is on the disk too, beside
-  the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. That is about 600 MB for a clone of cosmic. An agent's is in the page's
+  the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. An agent's is in the page's
   memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - A browser keeps several desktops side by side ([`desks.js`]), each in a directory of its own, with its files, keys and lock, and one tab at a time has
   it. `/#ID` opens one, `/#new` makes another, and `/#open`, or an id that the browser does not have, brings one from the store. The plain address opens
@@ -180,7 +177,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   says which passkey it takes, and `cosmic store` which one opens the stored desktop.
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
   its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
-  the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
+  the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself.
 - `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand, and what runs in
   each window; `cosmic update` loads the newer one, and asks first where that ends something. `doing` in `app.js` says what runs, for all of these;
   the shell of a terminal tells it of its jobs (`&`). A version is the folder that the site's page names, and `programs.sh` writes the commit in the program.
