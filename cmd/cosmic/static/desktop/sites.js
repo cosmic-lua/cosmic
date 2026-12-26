@@ -8,6 +8,7 @@ import {VERSION, beside} from './parts.js';
 import {finder} from './find.js';
 import {imaged} from './picture.js';
 import {HOLD_MS} from './views.js';
+import {bare} from './terminal.js';
 import * as Measure from './measure.js';
 
 const decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -24,7 +25,7 @@ const unsigned = url => url.replace(/^(\w+:\/\/)?[^/?#]*@/, '$1');
 export const SENT_MOST = 1 << 16;
 const BODY_MOST = 4 << 20;
 /** What one page may have at a time, and up to how many windows a page may open more. */
-const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
+const DRAWN = 'tab:/drawn', SELECTED_MOST = 4000, STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** Whether the page `html` has the colors of the desktop from the start: it uses them, or has no style of its own. */
 const wears = html => /var\(--|<c-/.test(html) || !/<style|\sstyle\s*=|stylesheet/i.test(html);
 /** How long a script may take that an agent tries in its drawing. */
@@ -34,8 +35,9 @@ const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 4
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
 
 /** The sites of a desktop. `cosmic`, `kernel`, `tab`, `hosts` and `asker` are its own, `windows` has its windows by their keys,
- *  `shows(key, url, agent, id)` gives a new one, and `finds(w)` opens the bar in which the person says what to find. */
-export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds}) {
+ *  `shows(key, url, agent, id)` gives a new one, `finds(w)` opens the bar in which the person says what to find, and
+ *  `offers(got)` shows the buttons for the words that are selected in a page, or none for null. */
+export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds, offers}) {
   // Who waits for the bytes of each stream, and how many windows there were.
   const pieces = new Map();
   let count = 0;
@@ -185,6 +187,8 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds}
           if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
           if (data.ready) { Measure.event('page', w.kind(), performance.now() - began, {bytes: page.bytes.length, framed: performance.now() - laid, ok: !page.failed}); port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder), pictures: String(imaged)}}); finds_in?.({other: true}); }
           // A page that takes the keyboard by this has it already.
+          // What the page says is selected: its own word for it, so no button runs that.
+          else if (data.selected) { const {words, x, y} = data.selected, box = fresh.getBoundingClientRect(), raw = String(words).slice(0, SELECTED_MOST), scale = box.width / fresh.offsetWidth; if (document.activeElement === fresh && w.node.classList.contains('front')) offers(raw.trim() ? {words: bare(raw), raw, w, framed: true, from: `in window ${w.id}, ${JSON.stringify(w.name ?? w.heading())}`, at: {right: box.left + Math.min(Math.max(0, Number(x) * scale || 0), box.width), bottom: box.top + Math.min(Math.max(0, Number(y) * scale || 0), box.height)}} : null); }
           else if (data.finds) { if (document.activeElement === fresh && w.node.classList.contains('front')) finds(w); }
           else if (data.found) finds_in?.({count: Number(data.found.count) || 0, now: Number(data.found.now) || 0, more: data.found.more === true});
           else if (data.problem) { if (wired && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }

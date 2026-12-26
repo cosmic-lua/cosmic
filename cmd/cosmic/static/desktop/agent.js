@@ -174,6 +174,7 @@ export class Agent {
     if (!told) judged.ask({n, gone: true});
     // They may have switched it off meanwhile.
     if (!await this.desk.auto()) return null;
+    if (told?.answer) this.talk?.judged?.({does, answer: told.answer, why: String(told.why)});
     if (told?.answer !== 'yes' && told?.answer !== 'no') return told;
     const said = `auto mode ${told.answer === 'yes' ? 'let it' : 'refused to'} ${does}: ${told.why}`;
     // A program may try the same again and again.
