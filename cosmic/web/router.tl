@@ -251,7 +251,9 @@ local function reserved(prefix: {string}, segments: {Types.Segment}): boolean
   return first ~= nil and first.kind == "literal" and first.text == RESERVED
 end
 
-local compile: function(routes: {Types.Route}, ctx: Router.Context, root: Types.Node)
+--- Adds routes to a trie: a mount among them compiles its own.
+local record Compile
+end
 
 --- Adds a leaf route to the trie.
 local function add_leaf(route: Types.Route, ctx: Router.Context, root: Types.Node)
@@ -295,7 +297,7 @@ local function add_leaf(route: Types.Route, ctx: Router.Context, root: Types.Nod
   for _, mw in ipairs(ctx.chain) do
     stack[#stack + 1] = mw
   end
-  for _, mw in ipairs(route.middleware or {}) do -- checked: condition_type
+  for _, mw in ipairs(route.middleware) do
     stack[#stack + 1] = mw
   end
   local handler = Middleware.compose(stack, assert(route.handler))
@@ -410,7 +412,7 @@ end
 
 --- Adds a mount to the trie, compiling its routes into a router of their
 --- own or taking its handler.
-local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.Node) -- checked: not_assigned
+function Compile.mount(route: Types.Route, ctx: Router.Context, root: Types.Node)
   local parsed, why = parse(route.pattern, true)
   if parsed == nil then
     refuse(("mount %q"):format(tostring(route.pattern)), why)
@@ -434,7 +436,7 @@ local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.No
   for _, mw in ipairs(ctx.chain) do
     own[#own + 1] = mw
   end
-  for _, mw in ipairs(route.middleware or {}) do -- checked: condition_type
+  for _, mw in ipairs(route.middleware) do
     own[#own + 1] = mw
   end
   if route.name ~= "" and route.name:find(":", 1, true) ~= nil then
@@ -463,7 +465,7 @@ local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.No
     }
     local sub: Built = { root = new_node(), policy = ctx.policy, names = ctx.names,
       verbs = ctx.verbs, miss = inner.miss, mount_path = full_prefix }
-    compile(assert(route.routes), inner, sub.root)
+    Compile.routes(assert(route.routes), inner, sub.root)
     mount.router = sub
   end
   node.mount = mount
@@ -473,13 +475,13 @@ local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.No
   end
 end
 
-compile = function(routes: {Types.Route}, ctx: Router.Context, root: Types.Node)
+function Compile.routes(routes: {Types.Route}, ctx: Router.Context, root: Types.Node)
   for _, route in ipairs(routes) do
     if type(route) ~= "table" then
       error("web: routes must be built by Web.route, Web.mount and the like", 3)
     end
     if route.routes ~= nil or route.fallback ~= nil then
-      add_mount(route, ctx, root)
+      Compile.mount(route, ctx, root)
     else
       add_leaf(route, ctx, root)
     end
@@ -660,7 +662,7 @@ function Router.build(routes: {Types.Route}, terminal: Types.Handler, policy?: T
   }
   local router: Built = { root = new_node(), policy = ctx.policy, names = ctx.names,
     verbs = ctx.verbs, miss = terminal, mount_path = "" }
-  compile(routes, ctx, router.root)
+  Compile.routes(routes, ctx, router.root)
   return router
 end
 

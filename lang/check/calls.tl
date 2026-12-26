@@ -921,6 +921,17 @@ local function silent_function(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, i
   return nil
 end
 
+--- Whether `c`, a type parameter of which is solved as `held`, walks a table of which nothing is known (`{any: any}`): `Key`
+--- does not hold `any`, and `next` and `pairs` only read what they are given.
+local function walks_any(ctx: Ctx, c: Fn, held: Type): boolean
+  if held.tag ~= "any" then return false end
+  for _, name in ipairs({ "next", "pairs" }) do
+    local values = ctx.program.values[name]
+    if values ~= nil and values[1] == c then return true end
+  end
+  return false
+end
+
 --- The function type `c`, which is generic, as a call with these arguments instantiates it: each type parameter solved
 --- from the receiver and the arguments, then from what the call is `expected` to return, then from a literal whose position
 --- names a parameter nothing else solved (typed on its own; of a function that leaves a parameter untyped, the types it
@@ -1171,7 +1182,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
     local held = given[i]
     local bound = tp.bound
     if bound ~= nil then
-      if held.tag ~= "invalid" and not below(ctx, held, bound) then -- checked: nil_not_allowed
+      if held.tag ~= "invalid" and not below(ctx, held, bound) and not walks_any(ctx, c, held) then -- checked: nil_not_allowed
         local builtin = Types.builtin_bound(bound)
         local lacking = Calls.lacking(ctx, held, bound)
         local msg = tq(ctx, held) .. " is the type parameter " .. quoted(Calls.parameter_name(ctx, c, i)) .. " of " .. name ..

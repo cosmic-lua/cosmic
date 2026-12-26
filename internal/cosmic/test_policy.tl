@@ -121,6 +121,10 @@ local record test_policy
     timeout?: integer
   end
 
+  --- What `skip` raises to end a test: whatever class the worker makes it of.
+  interface Ending
+  end
+
   --- What runs the test module of this process, as it tells [`cosmic.test`]. Every field but `loaded` is optional.
   record Runner
     --- Whether the module has loaded: a call of `policy` after that is refused, and one of `skip` before it.
@@ -129,7 +133,7 @@ local record test_policy
     handed?: function(test_policy.Declared)
     --- Called with the reason each `skip` is given and the need it names: what it returns `skip` raises, to end the
     --- test, and nil lets the test go on.
-    skipped?: function(string, string?): {string:string}?
+    skipped?: function(string, string?): Ending?
     --- Called with the reason `passed_unchecked` is given.
     deliberate?: function(string)
     --- The project root's parent directory, as the worker reads it.

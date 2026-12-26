@@ -216,7 +216,7 @@ local record Check
     --- checker left it after the narrowing there; the callee of a call of an overloaded function has the overload taken. These
     --- have none: the target of an assignment, the string of a `require`, the head name of a `function M.f()` statement, a `...`,
     --- a type name (see [`Declarations.Lowered.types`]) and a node the checker did not reach (a body it skipped).
-    types: {integer: Type}
+    types: mut {integer: Type}
     --- The function each call and method call took, by the id of the call node (empty where `typed` is false): the type of
     --- the callee for a call of one function, the overload taken (instantiated, for a generic one) for a call of several.
     --- A method call has no node for its callee, so this is the only place its function type is kept
@@ -729,8 +729,17 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
     end
   end
   if ctx.cand_node == e then
+    local cands = ctx.cands
     ctx.cands, ctx.cand_node = nil, nil
-    report(ctx, "overload_value", e, subject(ctx, e) .. " has several overloads, which are no value: only a call picks one",
+    -- A place declared as one function type picks the overload that fits it, and `any` takes the function whole.
+    local want = if expected ~= nil then Types.unfold(expected) else nil end
+    if want ~= nil and want.tag == "any" then return want, alts end
+    if cands ~= nil and want ~= nil and want.tag == "fn" then
+      for _, cand in ipairs(cands) do
+        if ctx.judge:subtype(cand, want) then return want, alts end
+      end
+    end
+    report(ctx, "overload_value", e, subject(ctx, e) .. " has several overloads, which are no value: a call picks one, or the type of the place does",
       "call it where you use it, or write a function of the one you mean: `function(...) return " .. text_of(ctx, e) ..
         "(...) end`")
     return ctx.invalid, alts

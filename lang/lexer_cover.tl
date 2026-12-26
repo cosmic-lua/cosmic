@@ -16,7 +16,7 @@
 local Lexer = require("lang.lexer")
 
 local find = string.find
-local byte: function(string, integer): integer? = string.byte -- checked: overload_value
+local byte: function(string, integer): integer? = string.byte
 
 local record Cover
   --- Whether `lexed` tiles `source`, or `false` and the first place it does

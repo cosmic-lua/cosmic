@@ -127,7 +127,7 @@ end
 
 --- `string.dump` of the Lua `source`, as a module's bytecode is stored.
 local function dumped(source: string, strip: boolean): string
-  return string.dump(assert(load(source)), strip) -- checked: not_assignable
+  return string.dump(assert(load(source)), strip)
 end
 
 --- The harness's digest, which every key holds, is what a worker runs and

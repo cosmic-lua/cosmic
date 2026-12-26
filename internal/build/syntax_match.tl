@@ -112,7 +112,7 @@ local function capture_of(node: Ast.Node): string?
   elseif kind == "TypeName" then
     local path = f["path"]
     local args = f["args"]
-    if path is {string} and #path == 1 and args is {any} and #args == 0 then -- checked: is_on_record*2
+    if path is {string} and #path == 1 and args is {any} and #args == 0 then -- checked: is_on_record
       text = path[1] -- checked: any_use
     end
   end
@@ -134,7 +134,7 @@ local function rest_of(node: Ast.Node): string?
     local call = fields_of(f["call"])
     local args = call["args"]
     local callee = as_node(call["callee"])
-    if call["kind"] == "Call" and args is {any} and #args == 0 and callee ~= nil then -- checked: is_on_record
+    if call["kind"] == "Call" and args is {any} and #args == 0 and callee ~= nil then
       return rest_of(callee)
     end
     return nil
@@ -206,7 +206,7 @@ local function match_list(st: State, pl: {any}, nl: {any}, depth: integer): bool
     end
     for i = 1, #pl do
       local a, b = pl[i], nl[i]
-      if not (a is {any} and b is {any} and match_list(st, a, b, 1)) then -- checked: is_on_record*2
+      if not (a is {any} and b is {any} and match_list(st, a, b, 1)) then
         return false
       end
     end
@@ -276,7 +276,7 @@ local function match_field(st: State, kind: string, field: string, depth: intege
     end
     return pv == nv
   end
-  return pv is {any} and nv is {any} and match_list(st, pv, nv, depth) -- checked: is_on_record*2
+  return pv is {any} and nv is {any} and match_list(st, pv, nv, depth)
 end
 
 match_node = function(st: State, p: Ast.Node, n: Ast.Node): boolean

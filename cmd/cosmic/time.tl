@@ -94,7 +94,7 @@ end
 --- offset and civil fields.
 local function record_of(seen: Seen): {string: Json.Value}
   local c = Time.civil(seen.ns, seen.zone)
-  local out: mut {string: Json.Value} = {
+  local out: {string: Json.Value} = {
     epoch = seen.ns // NS,
     rfc3339 = Time.format_rfc3339(seen.ns, seen.zone),
     offset = c.offset,
@@ -103,9 +103,8 @@ local function record_of(seen: Seen): {string: Json.Value}
     year = c.year, month = c.month, day = c.day,
     hour = c.hour, minute = c.minute, second = c.second, nanosecond = c.ns,
     weekday = c.weekday, yday = c.yday,
+    zone = if seen.zone.name == "Etc/UTC" then "UTC" else seen.zone.name end,
   }
-  local zone = if seen.zone.name == "Etc/UTC" then "UTC" else seen.zone.name end
-  if zone ~= nil then out["zone"] = zone end
   return out
 end
 
@@ -165,7 +164,7 @@ local function read_input(text: string, zone: Time.Zone?,
   local year, month, day, hour, minute, tail = text:match(
     "^(%d%d%d%d)%-(%d%d)%-(%d%d)[Tt](%d%d):(%d%d)(.*)$")
   if tail ~= nil and (tail == "" or tail:match("^:%d%d$") ~= nil or tail:match("^:%d%d%.%d+$") ~= nil) then
-    local c: Time.CivilFields = { -- checked: literal_shape
+    local c: Time.Wall = {
       year = math.tointeger(tonumber(year))!, month = math.tointeger(tonumber(month))!,
       day = math.tointeger(tonumber(day))!, hour = math.tointeger(tonumber(hour))!,
       minute = math.tointeger(tonumber(minute))!, second = 0, ns = 0,

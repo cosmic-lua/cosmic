@@ -48,19 +48,10 @@ local casts: {string: string} = {
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
   ["cmd/cosmic/dispatch.tl:run_projected"] =
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
-  ["cosmic/time.tl:make_zone"] =
-    "Teal's metatable record has no __metatable, which Lua reads; rawset takes a map",
 
   ["cosmic/shape.tl:trust"] =
     "the one cast from any, to the `{A}` of a list, of a dense table of what the element spec checked, " ..
     "which Json.array then marks a JSON array",
-  ["cosmic/web/dev.tl:injected"] =
-    "a reply is copied by every key it holds, so a field the record " ..
-    "gains later is kept; a record with fields of different types " ..
-    "lists only through a map view, and back through a cast",
-  ["cosmic/web/request.tl:Made:get"] =
-    "a request's slots hold values of every key's type in one table; " ..
-    "`set` stores a T under its Key<T>, so the one read back is that T",
 }
 
 --- The string fields rule 9 lets be compared with literals, each

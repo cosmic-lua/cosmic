@@ -37,7 +37,7 @@ local function run(source: string, truthy?: function(e: Ast.Exp): boolean): any,
   local result = generated(source, truthy)
   local first = result.errors[1]
   assert(#result.errors == 0, if first ~= nil then first.msg else "" end)
-  local env: mut {string: any} = { print = print, pcall = pcall, error = error, select = select, table = table, math = math, -- checked: any_use*4, overload_value*2
+  local env: mut {string: any} = { print = print, pcall = pcall, error = error, select = select, table = table, math = math, -- checked: any_use*4
     type = type, ipairs = ipairs, pairs = pairs } -- checked: any_use*3
   local chunk = assert(load(result.text, "=t", "t", env))
   return chunk()
@@ -1121,7 +1121,7 @@ local function run_classes(source: string): any, any, any, any, any
   assert(#result.errors == 0, if first ~= nil then first.msg else "" end)
   -- No `setmetatable` and no `getmetatable`: a class reaches the metatable through the reserved form alone, which only
   -- the compiler's loader reads.
-  local env: mut {string: any} = { tostring = tostring, pcall = pcall, error = error, select = select, ipairs = ipairs } -- checked: any_use*3, overload_value*2
+  local env: mut {string: any} = { tostring = tostring, pcall = pcall, error = error, select = select, ipairs = ipairs } -- checked: any_use*3
   local chunk = assert(Compiled.load(result.text, "=t", env))
   return chunk()
 end

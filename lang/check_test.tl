@@ -182,7 +182,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "overload_value", source = "local f = string.gsub\n",
-    msg = "`string.gsub` has several overloads, which are no value: only a call picks one",
+    msg = "`string.gsub` has several overloads, which are no value: a call picks one, or the type of the place does",
     fix = "write a function of the one you mean: `function(...) return string.gsub(...) end`",
   },
   {

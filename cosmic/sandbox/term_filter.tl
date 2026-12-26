@@ -56,7 +56,6 @@
 --- UTF-8 character or a sequence cut by the end of a chunk, which waits
 --- for the next.
 
-local byte <const> = string.byte -- checked: overload_value
 local find <const> = string.find
 local sub <const> = string.sub
 local char <const> = string.char
@@ -298,7 +297,7 @@ function TermFilter.new(): Filter
         if last ~= nil then at = last + 1 end
       end
       if at <= size then
-        local b = byte(chunk, at) -- untyped: call
+        local b = chunk:byte(at)!
         at = at + 1
         if st.state == GROUND then
           ground(b)

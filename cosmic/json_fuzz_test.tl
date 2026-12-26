@@ -152,11 +152,11 @@ local function finite(value: any): any
     if value ~= value or value == math.huge or value == -math.huge then return Json.null end -- checked: any_use
     return value -- checked: any_use
   end
-  if not (value is {any: any}) then return value end -- declared: key_type
+  if not (value is {any: any}) then return value end
   local out: mut {any: any} -- declared: key_type
   local marked: {any} = Json.array()
-  if Json.is_array(value) then out = marked as {any: any} else out = {} end -- declared: key_type -- checked: cast_refused
-  for k, v in pairs(value) do -- checked: any_use
+  if Json.is_array(value) then out = marked as {any: any} else out = {} end -- checked: cast_refused
+  for k, v in pairs(value) do
     out[k] = finite(v)
   end
   return out
@@ -990,7 +990,7 @@ end
 local CHARS <const> = { "a", "Z", "0", " ", '"', "\\", "/", "\n", "\t", "\r", "\b", "\f", "\0", "\31", "\127",
   "\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80" }
 
-local function recipe_value(r: Recipe, depth: integer, parent?: {any: any}): any -- declared: key_type
+local function recipe_value(r: Recipe, depth: integer, parent?: mut {any: any}): any -- declared: key_type
   local op = next_byte(r) % 13
   if depth > 6 and op >= 7 then op = op % 7 end
   if op == 0 then return nil end -- checked: any_use
@@ -1045,7 +1045,7 @@ local function recipe_value(r: Recipe, depth: integer, parent?: {any: any}): any
     return t -- checked: any_use
   end
   if op == 11 then
-    local odd: {{any: any}} = { { [true] = 1 }, { [1.5] = 1 }, { [0] = 1 }, { 1, nil, 3 }, -- declared: key_type
+    local odd: {mut {any: any}} = { { [true] = 1 }, { [1.5] = 1 }, { [0] = 1 }, { 1, nil, 3 }, -- declared: key_type
       { [40] = 1 }, { 1, a = 2 }, { [{}] = 1 }, { ["\xff"] = 1 } }
     return odd[next_byte(r) % #odd + 1]
   end

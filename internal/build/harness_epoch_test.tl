@@ -69,7 +69,7 @@ end
 --- `string.dump` of the Lua `source`, with its debug information or without: the bytecode of a module
 --- the way the tree stores it, or what the core runs of it.
 local function dumped(source: string, strip: boolean): string
-  return string.dump(assert(load(source)), strip) -- checked: not_assignable
+  return string.dump(assert(load(source)), strip)
 end
 
 --- The digests the harness holds ([`internal.build.test_key`]'s `harness`) of `copy`

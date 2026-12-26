@@ -269,7 +269,7 @@ end
 --- A checked run keeps no verdict of a test whose worker met a violation: a row in its report, or rows it kept
 --- no record of (`dropped`) each count.
 local function test_a_report_with_a_row_or_dropped_rows_met_something()
-  local function reported(violations: {worker.Violation}?, dropped: integer?): worker.Report
+  local function reported(violations: mut {worker.Violation}?, dropped: integer?): worker.Report
     return { loaded = true, passed = true, message = "", elapsed_ns = 1, load_hits = {}, test_hits = {},
       modules = {}, violations = violations, dropped = dropped }
   end

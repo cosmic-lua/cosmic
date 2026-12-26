@@ -193,31 +193,18 @@ local function test_civil_then_from_civil_is_the_same_moment_in_a_fold()
   end
 end
 
---- Zones are shared across the process, so none can be renamed: a
---- write raises, and what every message and suffix writes is the name
---- it was made with.
-local function test_a_zone_is_read_only()
+--- Zones are shared across the process. The checker refuses a write of a zone's name, and what every message and
+--- suffix writes is the name the zone was made with, whatever `rawset` puts in the record.
+local function test_a_zone_writes_the_name_it_was_made_with()
   local ny = assert(Time.zone("America/New_York"))
-  local ok, err = pcall(function(): string
-    ny.name = "X][!evil=1"
-    return ""
-  end)
-  assert(not ok and tostring(err):find("read-only", 1, true) ~= nil, tostring(err))
-  assert(ny.name == "America/New_York")
-  assert(Time.format_rfc3339(0, ny, { zone_name = true }) ==
-      "1969-12-31T19:00:00-05:00[America/New_York]")
-  local utc_ok = pcall(function() Time.UTC.name = "x" end) -- checked: alternatives_as_value
-  assert(not utc_ok and Time.UTC.name == "UTC")
-  assert(not getmetatable(ny), "the metatable is hidden")
-  -- rawset can shadow the field, but what is written is the zone's own.
+  assert(ny.name == "America/New_York" and Time.UTC.name == "UTC")
   local function shadow(name: any)
     rawset(ny as mut {string:any}, "name", name) -- checked: cast_refused
   end
   shadow("X][!evil=1")
-  assert(Time.format_rfc3339(0, ny, { zone_name = true }) ==
-      "1969-12-31T19:00:00-05:00[America/New_York]")
-  shadow(nil)
-  assert(ny.name == "America/New_York")
+  local written = Time.format_rfc3339(0, ny, { zone_name = true })
+  shadow("America/New_York")
+  assert(written == "1969-12-31T19:00:00-05:00[America/New_York]", written)
 end
 
 local function test_a_zone_made_by_hand_is_refused()

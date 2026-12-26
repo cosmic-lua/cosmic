@@ -84,13 +84,13 @@ local record Programs
   record Execution
     run: Run
     --- Whether the checker took the program (no error but the `unchecked_*` of values it has no type for) and it ran.
-    ran: boolean
+    mut ran: boolean
     --- The Lua that ran, or "".
-    lua: string
+    mut lua: string
     --- What the program printed, one string per call of `print`, its arguments tab separated.
-    printed: {string}
+    printed: mut {string}
     --- The error the run raised, or nil: a nil operand, a `fact violated` or an `assert` that failed.
-    fault: string?
+    mut fault: string?
   end
 
   --- Checks `source` and, where the checker takes it, writes it as Lua and runs it with `print` collected; a `require` of one
@@ -214,7 +214,9 @@ do
   local record Lib
     print: function(...: any)
     tostring: function(any): string
-    rawlen: function<A>({A}): integer
+    rawlen: function({any:any}): integer
+    next: function<K is Key, V>(t: {K:V}, index?: K): (K?, V?)
+    rawget: function(t: any, index: any): any
     select: function(integer, ...: any): any...
     tonumber: function(any): number?
     tonumber: function(any, integer): integer?
@@ -264,6 +266,8 @@ do
   global tostring <const> = Lib.tostring
   global select <const> = Lib.select
   global rawlen <const> = Lib.rawlen
+  global next <const> = Lib.next
+  global rawget <const> = Lib.rawget
   global tonumber <const> = Lib.tonumber
   global ipairs <const> = Lib.ipairs
   global pairs <const> = Lib.pairs
@@ -648,27 +652,39 @@ function Programs.execute(source: string, facts: boolean, modules?: {string: str
   if facts then
     wraps = FactWraps.of(run.result.narrowed, "t", run.chunk)
   end
-  done.lua = generated(run, wraps, kind_only) -- checked: field_fixed
-  local loader: function(name: string): any
-  local env: mut {string: any} = {
-    assert = assert, ipairs = ipairs, pairs = pairs, math = math, tostring = tostring, tonumber = tonumber, type = type, error = error, pcall = pcall, xpcall = xpcall, -- checked: any_use*6, overload_value*4
-    string = string, table = table, select = select, setmetatable = setmetatable, getmetatable = getmetatable, -- checked: any_use*4, overload_value
-    coroutine = coroutine, -- checked: any_use
-    require = function(name: string): any -- checked: any_use, not_assigned
-      return loader(name)
-    end,
-  }
+  done.lua = generated(run, wraps, kind_only)
+  -- What a program run here sees of the globals.
+  local env: mut {string: any} = {}
+  put(env, "assert", assert)
+  put(env, "coroutine", coroutine)
+  put(env, "error", error)
+  put(env, "getmetatable", getmetatable)
+  put(env, "ipairs", ipairs)
+  put(env, "math", math)
+  put(env, "next", next)
+  put(env, "pairs", pairs)
+  put(env, "pcall", pcall)
+  put(env, "rawget", rawget)
+  put(env, "rawlen", rawlen)
+  put(env, "select", select)
+  put(env, "setmetatable", setmetatable)
+  put(env, "string", string)
+  put(env, "table", table)
+  put(env, "tonumber", tonumber)
+  put(env, "tostring", tostring)
+  put(env, "type", type)
+  put(env, "xpcall", xpcall)
   put(env, "print", function(...: any)
     local parts: mut {string} = {}
     for i = 1, select("#", ...) do
       parts[i] = tostring((select(i, ...)))
     end
     local line = table.concat(parts, "\t")
-    done.printed[#done.printed + 1] = line -- checked: view_written
+    done.printed[#done.printed + 1] = line
   end)
   put(env, "__fact", hook or own_fact)
-  local loaded: {string: any} = {}
-  loader = function(name: string): any
+  local loaded: mut {string: any} = {}
+  put(env, "require", function(name: string): any
     local held = loaded[name]
     if held ~= nil then
       return held
@@ -682,18 +698,18 @@ function Programs.execute(source: string, facts: boolean, modules?: {string: str
       error("the Lua of " .. name .. " does not load: " .. tostring(module_why), 2)
     end
     local value = module_chunk()
-    loaded[name] = value -- checked: view_written
+    loaded[name] = value
     return value
-  end
+  end)
   local chunk, why = Compiled.load(MUST .. done.lua, "=t", env)
   if chunk == nil then
-    done.fault = "the Lua does not load: " .. tostring(why) -- checked: field_fixed
+    done.fault = "the Lua does not load: " .. tostring(why)
     return done
   end
   local ok, err = pcall(chunk)
-  done.ran = true -- checked: field_fixed
+  done.ran = true
   if not ok then
-    done.fault = tostring(err) -- checked: field_fixed
+    done.fault = tostring(err)
   end
   return done
 end

@@ -508,7 +508,7 @@ local function standard(name: string): boolean
   local steps = 0
   for part in name:gmatch("[^.]+") do
     steps = steps + 1
-    if value is {any: any} then -- declared: key_type
+    if value is {any: any} then
       if rawequal(value, package_table) and (part == "loaded" or part == "preload") then
         return false
       end

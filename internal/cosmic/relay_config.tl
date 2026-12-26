@@ -315,7 +315,7 @@ end
 --- Returns the upstream, nil for none; the second value is why the variable cannot be used, ""
 --- otherwise.
 function relay_config.upstream(env: {string:string}): relay_config.Upstream?, string
-  local value = env.https_proxy or env["HTTPS_PROXY"] -- checked: map_field
+  local value = env["https_proxy"] or env["HTTPS_PROXY"]
   if value == nil or value == "" then return nil, "" end
   local scheme, beyond = value:match("^(%a[%w+.-]*)://(.*)$")
   local rest = value
@@ -346,23 +346,24 @@ function relay_config.upstream(env: {string:string}): relay_config.Upstream?, st
   if host == "" or port == nil then
     return nil, "https_proxy has no usable host:port (http://[user:password@]host[:port])"
   end
-  local upstream: relay_config.Upstream = { host = lower(host), port = port, no_proxy = {} }
+  local authorization: string? = nil
   if userinfo ~= nil and userinfo ~= "" then
     local user, password = userinfo:match("^([^:]*):?(.*)$")
     local name, name_why = Url.unescape(user or "")
     if name == nil then return nil, "https_proxy's user: " .. tostring(name_why) end
     local secret, secret_why = Url.unescape(password or "")
     if secret == nil then return nil, "https_proxy's password: " .. tostring(secret_why) end
-    upstream.authorization = "Basic " .. Codec.base64(name .. ":" .. secret) -- checked: field_fixed
+    authorization = "Basic " .. Codec.base64(name .. ":" .. secret)
   end
-  for entry in ((env.no_proxy or env["NO_PROXY"] or "") .. ","):gmatch("([^,]*),") do -- checked: map_field
+  local no_proxy: mut {string} = {}
+  for entry in ((env["no_proxy"] or env["NO_PROXY"] or "") .. ","):gmatch("([^,]*),") do
     local trimmed = String.trim(entry)
     if trimmed ~= "" then
       local lowered = lower(trimmed)
-      upstream.no_proxy[#upstream.no_proxy + 1] = lowered
+      no_proxy[#no_proxy + 1] = lowered
     end
   end
-  return upstream, ""
+  return { host = lower(host), port = port, no_proxy = no_proxy, authorization = authorization }, ""
 end
 
 --- The names [`relay_config.decode`] reads, each to whether it may be
@@ -518,9 +519,8 @@ local function upstream_of(query: Url.Query): relay_config.Upstream?, string
   if skipped == nil then return nil, skipped_why end
   local addresses, addresses_why = list_of(query, "upstream.addresses", false)
   if addresses == nil and addresses_why ~= "" then return nil, addresses_why end
-  local up: relay_config.Upstream = { host = host, port = port, no_proxy = skipped, addresses = addresses }
-  local authorization = one_of(query, "upstream.authorization")
-  if authorization ~= nil then up.authorization = authorization end -- checked: field_fixed
+  local up: relay_config.Upstream = { host = host, port = port, no_proxy = skipped, addresses = addresses,
+    authorization = one_of(query, "upstream.authorization") }
   local problem = relay_config.upstream_problem(up)
   if problem ~= nil then return nil, "upstream." .. problem end
   return up, ""

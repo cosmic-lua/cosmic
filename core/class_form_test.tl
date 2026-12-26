@@ -10,7 +10,7 @@ Test.policy{}
 --- `string.dump` of `chunk`, which a loader makes: the one place the vararg return of that type meets the single one
 --- `string.dump` declares.
 local function dump(chunk: function(...: any): any...): string
-  return string.dump(chunk) -- checked: not_assignable
+  return string.dump(chunk)
 end
 
 --- Runs `source` as a chunk and returns its results.

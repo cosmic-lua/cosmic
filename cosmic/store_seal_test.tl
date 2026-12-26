@@ -290,7 +290,7 @@ end
 --- same bytes, and a name already sealed or a main beside it is refused.
 local function test_seal_carries_an_extra_module_as_the_main(tmp: string)
   attach(tmp)
-  local extra: Store.Extra = { name = "main", bytecode = string.dump((assert(load("return 1")))), -- checked: not_assignable
+  local extra: Store.Extra = { name = "main", bytecode = string.dump((assert(load("return 1")))),
     source = "return 1\n", requires = { "fixture.leaf", "fixture.nowhere" } }
   local path = tmp .. "/extra.db"
   local digest = assert(Store.seal({ "fixture.leaf" }, path, { extra = extra, unchecked_bytecode = true }))

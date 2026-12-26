@@ -334,25 +334,51 @@ local record Passed
   mut failure?: Failure
 end
 
---- A Reader over `source` that fails with [`OVER_LIMIT`] when it would pass
---- `limit` bytes, and what it passed so far.
+--- A Reader over `source` that fails with [`OVER_LIMIT`] when it would pass `limit` bytes.
+local class Counted is Stream.Reader
+  source: Stream.Reader
+  limit: integer
+  passed: Passed
+
+  function read(self, max?: integer): (string | false) | (nil, Failure)
+    local passed = self.passed
+    local chunk, why = self.source:read(math.min(max or CHUNK, self.limit + 1 - passed.bytes))
+    if chunk == nil then
+      passed.failure = why
+      return nil, why
+    end
+    if chunk == false then return false end
+    passed.bytes = passed.bytes + #chunk
+    if passed.bytes > self.limit then
+      passed.failure = OVER_LIMIT
+      return nil, OVER_LIMIT
+    end
+    return chunk
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A Reader of nothing whose `close` discards what `upload` holds.
+local class Discarding is Stream.Reader
+  upload: Input.Multipart
+
+  function read(self, _max?: integer): (string | false) | (nil, Failure)
+    return false
+  end
+
+  function close(self): (true) | (nil, Failure)
+    self.upload:discard()
+    return true
+  end
+end
+
+--- A [`Counted`] over `source`, and what it passed so far.
 local function counted(source: Stream.Reader, limit: integer): Stream.Reader, Passed
   local passed: Passed = { bytes = 0 }
-  local function failed(why: Failure): nil, Failure
-    passed.failure = why
-    return nil, why
-  end
-  local reader: Stream.Reader = { -- checked: literal_shape
-    read = function(_self: Stream.Reader, max?: integer): (string | false) | (nil, Failure)
-      local chunk, why = source:read(math.min(max or CHUNK, limit + 1 - passed.bytes))
-      if chunk == nil then return failed(why) end
-      if chunk == false then return false end
-      passed.bytes = passed.bytes + #chunk
-      if passed.bytes > limit then return failed(OVER_LIMIT) end
-      return chunk
-    end,
-    close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
-  }
+  local reader: Counted = { source = source, limit = limit, passed = passed, skip = nil }
   return reader, passed
 end
 
@@ -593,15 +619,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
     -- The app closes a request's bodies when the handler has returned, or
     -- once a reply that streams a Reader is written: the files go with
     -- them.
-    local cleanup: Stream.Reader = { -- checked: literal_shape
-      read = function(_self: Stream.Reader, _max?: integer): (string | false) | (nil, Failure)
-        return false
-      end,
-      close = function(_self: Stream.Reader): (true) | (nil, Failure)
-        m:discard()
-        return true
-      end,
-    }
+    local cleanup: Discarding = { upload = m, skip = nil }
     req.cleanups[#req.cleanups + 1] = cleanup
   end
   return remember({ value = m })
@@ -829,7 +847,9 @@ local function sorted_names(fields: {string: Shape.Node}): {string}
   return names
 end
 
-local bind_record: function(w: Walk, prefix: string, spec: Shape.Node, depth: integer): {string: Json.Value}
+--- The binders of a record's fields, each of which may call the other.
+local record Bind
+end
 
 --- Whether some name starts with `prefix` and a dot.
 local function nested_present(q: Url.Query, prefix: string): boolean
@@ -858,11 +878,11 @@ local function bind_list(w: Walk, field: string, spec: Shape.Node): Json.Value?
   return Json.array(out)
 end
 
-local function bind_node(w: Walk, field: string, spec: Shape.Node, depth: integer): Json.Value? -- checked: not_assigned
+function Bind.node(w: Walk, field: string, spec: Shape.Node, depth: integer): Json.Value?
   local kind = spec.kind
   if kind == "record" then
     if spec.optional and not nested_present(w.q, field) then return nil end
-    return bind_record(w, field, spec, depth + 1)
+    return Bind.record(w, field, spec, depth + 1)
   elseif kind == "list" then
     return bind_list(w, field, spec)
   elseif kind == "map" then
@@ -888,7 +908,7 @@ local function component(name: string, prefix: string): string?
   return (rest:match("^([^.]*)"))
 end
 
-bind_record = function(w: Walk, prefix: string, spec: Shape.Node, depth: integer): {string: Json.Value}
+function Bind.record(w: Walk, prefix: string, spec: Shape.Node, depth: integer): {string: Json.Value}
   local fields = assert(spec.fields)
   local names = sorted_names(fields)
   if spec.strict == true then
@@ -909,7 +929,7 @@ bind_record = function(w: Walk, prefix: string, spec: Shape.Node, depth: integer
   local out: mut {string: Json.Value} = {}
   for _, name in ipairs(names) do
     local field = if prefix == "" then name else prefix .. "." .. name end
-    local value = bind_node(w, field, assert(fields[name], "a record spec's names are all in its fields"), depth)
+    local value = Bind.node(w, field, assert(fields[name], "a record spec's names are all in its fields"), depth)
     if value ~= nil then out[name] = value end
   end
   return out
@@ -1044,7 +1064,7 @@ function Input.bind_strings<T>(q: Url.Query, spec: Shape.Spec<T>, opts?: Types.I
   end
   local w: Walk = { q = q, source = (opts and opts.source) or "form", errors = {},
     repeated = opts ~= nil and opts.repeated == "error" }
-  local tree = bind_record(w, "", node, 0)
+  local tree = Bind.record(w, "", node, 0)
   if #w.errors > 0 then
     return { invalid = invalid(422, w.errors, without(q, opts and opts.secret)) }
   end
