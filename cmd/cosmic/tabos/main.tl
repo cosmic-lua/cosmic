@@ -270,13 +270,14 @@ local class Desk
     end
   end
 
-  --- What the page asks of the store by itself. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
+  --- What the page asks of the store by itself. `stands`: whether the desktop is stored and its passkey opens it. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
   --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
   --- whether there was one. `door`: the passkey of `secret` opens it too, and `due` comes before
   --- that passkey locks this tab. What the person is to be told is `said`, which a `settle` before a `reload` leaves for the `look` after it.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
     if self:kept("store.on") == "" then return { on = false } end
+    if what == "stands" then return { on = self:kept("store.due") == "" } end
     if what == "save" then
       self:save()
       return { on = true }
@@ -1131,6 +1132,20 @@ local class Desk
         return nil, Failure.new("hear takes a sound and its type")
       end
       return self:hear(sound, kind)
+    elseif what == "tap" then
+      local word, line, at = ask["word"], ask["line"], ask["at"]
+      if not (word is string) or not (line is string) or not (at is string) then
+        return nil, Failure.new("tap takes a word, its line and a directory")
+      end
+      local list, why = self.files:list()
+      if list == nil then return nil, why end
+      local paths: mut {string} = {}
+      for i, f in ipairs(list) do
+        paths[i] = f.path
+      end
+      local got = require("cmd.cosmic.tabos.tap").offer({ word = word, line = line, at = at }, paths)
+      if got == nil then return { lines = Json.array({}) } end
+      return { word = got.word, lines = Json.array(got.lines) }
     elseif what == "components" then
       -- Those that the pages of agents have, and with `html`, a page that is made whole.
       local Components = require("cmd.cosmic.tabos.components")

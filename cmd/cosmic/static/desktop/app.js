@@ -1,6 +1,6 @@
 // The desktop: its windows, the store and its lock. The tailnet and the files are cosmic's work, in worker.js; what the
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
-import {invitation, invitations, waiting as invited} from './invite.js';
+import {invitation, invitations, stores as invited_to_store, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, told, variables} from './look.js';
@@ -18,6 +18,7 @@ import {finder, finding} from './find.js';
 import {colored, editor} from './highlight.js';
 import {runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
+import {taps} from './taps.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -558,6 +559,7 @@ let asking = false;
 async function invite() {
   // Whoever opened this page may change its address: the question on the screen stays the one that is answered.
   if (asking) { try { invitation(); } catch { /* It is dropped all the same. */ } return note('A second link was not used: one is being answered.'); }
+  if (invited_to_store()) return keep_here();
   const was = await cosmic('hello'), w = show('invitation', 'Join a tailnet?', 520, 360);
   const say = (...words) => { w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))); };
   let link;
@@ -604,6 +606,32 @@ async function invite() {
   w.gone = () => { link = null; asking = false; covered('invite', false); over.abort(); clearTimeout(timer); if (!bare) tab.unask(); };
   yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
   tools.append(no, yes, ...without); w.body.append(tools); no.focus();
+}
+/** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
+async function keep_here() {
+  asking = true;
+  const w = show('invitation', 'Keep your desktop?', 520, 340), say = (...words) => w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))), over = () => { asking = false; w.gone = undefined; };
+  let gone = false, link;
+  w.gone = () => { gone = true; asking = false; tab.unask(); };
+  try { link = invitation(); } catch (error) { over(); return say(`The link that opened this page cannot be used: ${error.message}.`); }
+  if ((await cosmic('store', {what: 'stands'})).on) { over(); return say('This desktop is stored already. The link that opened this page was not used.'); }
+  if (gone) return;
+  const given = {words: ['store', 'on'], typed: link.code}, no = el('button', 'Not now', {onclick: () => { w.node.querySelector('.close').click(); }}), yes = el('button', 'Keep it, with a passkey', {className: 'main', disabled: true}), tools = el('div', null, {className: 'answers'});
+  yes.onclick = async () => {
+    say('One moment…');
+    try {
+      let got = await tab.store(given);
+      if (got.passkey && !gone) { say(got.text); given.secret = to64((await tab.passkey(got.passkey)).secret); if (!gone) got = await tab.store(given); }
+      // What was closed half way goes no further, and what ended then is told all the same.
+      if (gone) return given.secret && !got.passkey ? note(got.text) : undefined;
+      say(got.text); over();
+    } catch (error) { if (gone) return given.secret ? note(`Your desktop may not open elsewhere yet: ${error.message}. \`cosmic store\` says how it stands.`) : undefined; delete given.secret; yes.textContent = 'Try again'; say(`That did not work: ${error.message}`); w.body.append(tools); }
+  };
+  say('You are invited to keep this desktop: its files, keys and windows are saved as you work, and your passkey opens it on your other devices.',
+    'It is sealed on this device, so nobody else can read it, not even the server. A lost passkey means lost files.',
+    'If you have a stored desktop on another device already, type `cosmic store open` in the terminal instead.');
+  // Not at once, as an answer that was on its way is none.
+  tools.append(no, yes); w.body.append(tools); no.focus(); setTimeout(() => { yes.disabled = false; }, 1000);
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
@@ -896,6 +924,7 @@ function el(name, text, more = {}) { const node = document.createElement(name); 
 function front(w) {
   w.node.style.zIndex = ++height;
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
+  w.node.dispatchEvent(new Event('turn', {bubbles: true}));
   // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
   if (!PHONE.matches || w.node.contains(document.activeElement)) return;
   // Who writes in a sheet or a question goes on there.
@@ -1723,7 +1752,7 @@ async function arrive() {
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
-phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: () => [...windows.values()].find(w => w.node.classList.contains('front')), offer: tapped => cosmic('tap', tapped)}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
