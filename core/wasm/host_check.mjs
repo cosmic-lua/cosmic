@@ -474,9 +474,9 @@ async function drains() {
   let room = false;
   host.memory = memory;
   host.descriptors.set(9, {kind: 'stream', open: true, failed: 0, readable: () => false, writable: () => room});
-  // One descriptor, at 64, that waits for POLLOUT.
+  // One descriptor, at 64, that waits for POLL_OUT of host.mjs.
   view.setUint32(0, 64, true); view.setUint32(4, 1, true); view.setBigInt64(8, -1n, true);
-  view.setInt32(64, 9, true); view.setInt16(68, 4, true);
+  view.setInt32(64, 9, true); view.setInt16(68, 2, true);
   setTimeout(() => { room = true; }, 30);
   const woke = await Promise.race([host.wait(0).then(() => true), new Promise(done => setTimeout(done, 5000, false))]);
   assert(woke, 'a wait for room does not end');
