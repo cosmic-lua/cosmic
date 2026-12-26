@@ -969,7 +969,8 @@ local function replay(
       end
     elseif kind == "item" then
       if given_alt ~= nil and wanted_alt ~= nil and index ~= nil then
-        local from, to = given_alt.items[index], wanted_alt.items[index]
+        -- an item past those wanted is matched with the tail wanted
+        local from, to = given_alt.items[index], wanted_alt.items[index] or wanted_alt.tail
         if from == nil or to == nil then
           return nil, nil, "an item that is not there"
         end
