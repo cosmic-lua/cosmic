@@ -270,13 +270,14 @@ local class Desk
     end
   end
 
-  --- What the page asks of the store by itself. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
+  --- What the page asks of the store by itself. `stands`: whether the desktop is stored and its passkey opens it. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
   --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
   --- whether there was one. `door`: the passkey of `secret` opens it too, and `due` comes before
   --- that passkey locks this tab. What the person is to be told is `said`, which a `settle` before a `reload` leaves for the `look` after it.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
     if self:kept("store.on") == "" then return { on = false } end
+    if what == "stands" then return { on = self:kept("store.due") == "" } end
     if what == "save" then
       self:save()
       return { on = true }
