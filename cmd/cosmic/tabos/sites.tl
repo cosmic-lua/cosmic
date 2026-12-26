@@ -85,13 +85,13 @@ local function whole(ways: Tunnels.Ways, url: string): (Url.Parts, string) | (ni
   if not plain(parts.host) then
     return nil, Failure.new("not a name of a machine: " .. parts.host)
   end
-  local suffix = ways:suffix()
-  if parts.scheme == "https" and suffix ~= "" and parts.host:find("[.:]") == nil and ways:lookup(parts.host) ~= nil then
+  local name = if parts.scheme == "https" then ways:full(parts.host) else parts.host end
+  if name ~= parts.host then
     local rest = url:match("^%w+://[^/?#]*(.*)$") or ""
     local port = if parts.port ~= nil and parts.port ~= 443 then ":" .. tostring(parts.port) else "" end
     local given = parts.userinfo
     local user = if given ~= nil then given .. "@" else "" end
-    local full = "https://" .. user .. parts.host:lower() .. "." .. suffix .. port .. rest
+    local full = "https://" .. user .. name .. port .. rest
     local again, bad2 = Url.parse(full)
     if again == nil then return nil, bad2 end
     return again, full
@@ -239,7 +239,7 @@ local class Sites
         dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
           -- So it is too where the request's own time ends first.
           ask.lost = true
-          local conn, why = ways:dial(host, port, { timeout_ns = WAIT })
+          local conn, why = ways.router:dial(host, port, WAIT)
           ask.lost = conn == nil
           if conn == nil then return nil, why end
           return conn

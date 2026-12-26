@@ -483,8 +483,7 @@ Each task ([`Agent.tasks`] in [`eval/agent.tl`]) asks the agent to leave a resul
 `answer.txt`. A task has two commands: `truth`, run in an untouched copy of the fixture, and `check`, run in the
 run's copy once the agent ends. The run passes when their outputs match, line by line, with trailing blanks dropped.
 So grading never reads the agent's words, and a task stays right on any fixture, because its truth is computed from
-that fixture. A task that changes the fixture's sources is run with `--grant .:rwxc`, as the agent holds a checkout's
-sources read-only to its snippets. A task whose truth comes out empty, such as a rename of a name the fixture no longer has, is marked
+that fixture. A task whose truth comes out empty, such as a rename of a name the fixture no longer has, is marked
 unfit, not graded.
 
 A task named `search-<x>` is not in [`Agent.tasks`] but is a directory, `eval/testdata/files/search-<x>`: the prompt,
