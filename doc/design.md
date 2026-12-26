@@ -222,6 +222,8 @@ pauses the program inside that call until the page answers, in any coroutine
 and under C, by JSPI (`WebAssembly.Suspending`). The whole program stands
 still meanwhile, its tasks too, and a shell hears no Ctrl-C, so a page must answer soon. A browser without
 JSPI has `Host.PAUSES` false, and its page offers no such file.
+`Host.offer_numbers` puts a directory with such a file for each port, which
+it does not list, as each opening of one is a connection.
 
 That host has processes too. A program asks it for one by the files under
 `/dev/process/` ([`core/wasm/process.c`]), so a host with none answers
