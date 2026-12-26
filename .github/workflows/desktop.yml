@@ -185,17 +185,6 @@
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           with: {"persist-credentials": false},
         },
-        # A trial of speech that is on that branch alone.
-        {
-          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
-          with: {
-            ref: "gh-pages",
-            path: "pages",
-            "sparse-checkout": "/voice/\n",
-            "sparse-checkout-cone-mode": false,
-            "persist-credentials": false,
-          },
-        },
         {
           name: "download the program",
           id: "programs-download",
@@ -243,7 +232,7 @@
         {
           name: "lay out the site",
           # reads: desktop/publish.sh
-          run: "sh desktop/publish.sh site && mv pages/voice site/ && echo \"$GITHUB_SHA\" > site/commit.txt",
+          run: "sh desktop/publish.sh site && echo \"$GITHUB_SHA\" > site/commit.txt",
         },
         # Without it, who has the page of that version open starts anew: no reason to hold a mend back.
         {
