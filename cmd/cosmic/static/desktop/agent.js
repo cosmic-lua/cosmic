@@ -517,20 +517,20 @@ export class Agent {
     this.put(w, place);
     this.desk.did(this, `placed “${w.heading()}”`, w);
   }
-  /** Closes a window, whoever asks. What was not saved stays with it (`puts_by` in app.js); where it cannot, the window stays. */
-  close({window, sure = false}) {
+  /** Closes a window, whoever asks. What was not saved stays with it (`puts_by` in app.js); where it cannot, the window stays. `lost`: nothing
+   *  of it is kept. */
+  close({window, lost = false}) {
     const w = this.window(window), title = w.name ?? w.heading();
     if (w.main) throw new Error('the first terminal stays: it cannot close');
-    if (!sure && this.desk.loses(w)) throw new Error(`window ${window}, ${plainly(title)}, holds a change that is not saved and cannot be kept with it: save it first, or drop it by \`rm -r /dev/windows/${window}\``);
+    if (!lost && this.desk.loses(w)) throw new Error(`window ${window}, ${plainly(title)}, holds a change that is not saved and cannot be kept with it: save it first, or drop it by \`rm -r /dev/windows/${window}\``);
     this.free(w);
-    w.sure = true; w.shut();
+    Object.assign(w, {sure: true, lost}); w.shut();
     this.desk.did(this, `closed “${title}”`);
   }
   /** Removes a window, open or closed, with what it held: a chat with its session, an editor with a text that is not saved. */
   async remove({window}) {
     const {desk} = this, shut = desk.closed.get(window), w = shut ? null : this.window(window), title = shut?.title ?? w.name ?? w.heading();
-    // Nothing of it is kept.
-    if (w) { w.lost = !w.main; await this.close({window, sure: true}); }
+    if (w) await this.close({window, lost: true});
     await desk.removes(window);
     desk.did(this, `removed “${title}”`);
   }

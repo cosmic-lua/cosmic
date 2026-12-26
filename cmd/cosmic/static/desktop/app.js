@@ -824,6 +824,7 @@ async function removes(id) {
   await row?.writing;
   closed.delete(id);
   try { await kernel.saving; const all = await files_of(id); if (all.length) await kernel.change([], all); } catch (error) { if (row) closed.set(id, row); throw error; } finally { shows(); }
+  await keepShape();
 }
 let shaped = '';
 /** The sites of a tailnet that were open, until it is there. */
