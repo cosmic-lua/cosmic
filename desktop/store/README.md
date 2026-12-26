@@ -1,6 +1,6 @@
 # The store of sealed desktops
 
-[`server.js`] is a Worker of Cloudflare that keeps [desktops](../README.md) which their owners sealed. It holds boxes, each named by a
+[`boxes.tl`] is a web server that keeps [desktops](../README.md) which their owners sealed. `cosmic deploy` puts it at Cloudflare as the Worker `cosmic-boxes`, and it runs anywhere else as well. It holds boxes, each named by a
 public key, and lets in only what that key signed. It has no mail addresses and no passwords, no names but those that its owner gave the invites, and no key that opens what it holds.
 
 - A `desk` box holds a desktop, and a `door` box holds, sealed by a passkey, the key of one.
@@ -10,7 +10,7 @@ public key, and lets in only what that key signed. It has no mail addresses and 
   It makes a desk for 7 days, and doors for as long as that desk is there.
   A desk can take three times those bytes of the account's storage, for what it holds, what it held before and what comes: the free plan has 5 GB
   for all.
-- The first invite is the owner's. The secret `OWNER` of the Worker is the SHA-256 of its code: `wrangler secret put OWNER`. With another one,
+- The first invite is the owner's. The variable `OWNER` of the program is the SHA-256 of its code, which the Worker has as a secret. With another one,
   the old owner's desk stays, and invites nobody. The desk that it made invites others, with `cosmic store invite NAME`, sees how large each
   one's desk is and when it was saved, and ends an invite with the boxes that it made. The names are the owner's own, and the server can read
   them.
@@ -22,7 +22,7 @@ public key, and lets in only what that key signed. It has no mail addresses and 
 - Who has no invite asks for one, `cosmic store ask`, with words that are sealed in the same way. The code is made on their device: the server
   gets its hash, and never learns the code before it is used, and the owner says yes to that, `cosmic feedback NUMBER --invite NAME`. The invite then makes a desk for 30 days.
   A network asks 3 times a day, 50 wait at most, each for 30 days, and the server keeps the network's address
-  for one day, to count that. Who has very many networks can fill those 50 places: the owner then says no to them, one by one.
+  for one day, to count that. No timer runs there: what has a time of its own goes with the first write after it. Who has very many networks can fill those 50 places: the owner then says no to them, one by one.
 - A desk takes 6000 writes a day, each piece and each new number one, and a door 100. An invite makes 100 boxes in all, those that are gone
   among them.
 - A new number drops every piece that no number has, those of another device too: one that was refused sends its pieces again.
@@ -30,15 +30,21 @@ public key, and lets in only what that key signed. It has no mail addresses and 
   only after those.
 
 What it does see: when a box is asked for and from where, its kind and invite, the names that the owner gave the invites, and how large its pieces are and which of them changed.
-Anyone can use up the requests that the free plan has for a day, 100,000 for the account: the store then answers no one until midnight UTC.
+Anyone can use up the requests that the free plan has for a day, 100,000 for the account: the store then answers no one until midnight UTC. The same holds for
+the 100,000 rows that all programs of the account may write in a day: a piece of 1 MB is about 20, and a small one or a new number 2 to 5.
 The desktop goes on without it.
 
-The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass ([`ci/cloudflare.tl`]). A change of `migrations` in
-[`wrangler.json`] is made by hand, `wrangler deploy` at the commit that has it, as soon as that is on main: until then Cloudflare refuses the store there, and the page waits with it. Then
-start the workflow once more.
+The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass. The site waits where the store does not answer. The first time, and to give it another
+`OWNER`, a person puts it there, with an API token of Cloudflare's as [web-deploy.md] says:
 
-    node desktop/store/test.mjs WRANGLER      # in Cloudflare's own runtime on this machine; WRANGLER is that program
+    sh desktop/store/lay.sh /tmp/store && cd /tmp/store
+    OWNER=... cosmic deploy --name cosmic-boxes --env OWNER cmd/boxes
 
-[`ci/cloudflare.tl`]: ../../ci/cloudflare.tl
-[`server.js`]: server.js
-[`wrangler.json`]: wrangler.json
+On a machine of one's own, `cosmic build cmd/boxes` there makes a program that listens at PORT of the loopback and keeps its files where it is
+started. [`boxes_test.tl`] tests it, and [`../tests/store.cjs`] with two browsers, in
+Cloudflare's own runtime where WRANGLER names that program.
+
+[`../tests/store.cjs`]: ../tests/store.cjs
+[`boxes.tl`]: boxes.tl
+[`boxes_test.tl`]: boxes_test.tl
+[web-deploy.md]: ../../doc/guides/web-deploy.md

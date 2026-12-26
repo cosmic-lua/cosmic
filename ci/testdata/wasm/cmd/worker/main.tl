@@ -192,6 +192,11 @@ return function(): integer
       return { status = 200, until_gone = true, body = endless }
     elseif path == "/closed" then
       return { status = 200, body = tostring(closed) .. " " .. tostring(made) }
+    elseif path == "/refused" then
+      assert(Fs.write("/data/refused", "its commit is refused"))
+      return { status = 200, body = "it is kept" }
+    elseif path == "/there" then
+      return { status = 200, body = tostring(assert(Fs.status("/data/refused")).exists) }
     elseif path == "/end" then
       Poll.spawn(function()
         assert(Clock.sleep(Clock.ms(20)))

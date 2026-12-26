@@ -1,10 +1,11 @@
-// run.mjs: with WRANGLER
-// `cosmic store` between two browsers with one passkey, by way of the store itself (desktop/store), which runs in Cloudflare's own runtime on
-// this machine: WRANGLER names that program.
-const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=require('assert'),{spawn}=require('child_process'),{createHash}=require('crypto');const PORT=8789,AT=`http://localhost:${PORT}`,INVITE='an invite of the test';
-const from=path.resolve(__dirname,'../store'),dir=fs.mkdtempSync(L.dir+'/store-');for(const name of ['server.js','wrangler.json'])fs.copyFileSync(`${from}/${name}`,`${dir}/${name}`);
-fs.writeFileSync(dir+'/.dev.vars',`OWNER=${createHash('sha256').update(INVITE).digest('hex')}\n`);
-const server=spawn(process.env.WRANGLER??'wrangler',['dev','--port',PORT],{cwd:dir,detached:true,stdio:'ignore',env:{...process.env,WRANGLER_SEND_METRICS:'false',CI:'1'}});const over=()=>{try{process.kill(-server.pid)}catch{}};
+// `cosmic store` between two browsers with one passkey, by way of the store itself (desktop/store): in Cloudflare's own
+// runtime on this machine, where WRANGLER names that program, and else as a program of its own.
+const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=require('assert'),{execFileSync,spawn}=require('child_process'),{createHash}=require('crypto');const PORT=8789,AT=`http://localhost:${PORT}`,INVITE='an invite of the test';
+const tree=path.resolve(__dirname,'../..'),dir=fs.mkdtempSync(L.dir+'/store-'),{WRANGLER}=process.env,OWNER=createHash('sha256').update(INVITE).digest('hex');execFileSync('sh',[tree+'/desktop/store/lay.sh',dir+'/project']);
+execFileSync(tree+'/bin/cosmic',['build',...(WRANGLER?['--arch','wasi-wasm32']:['--host']),'-o',dir+'/out','cmd/boxes'],{cwd:dir+'/project',stdio:'ignore'});
+if(WRANGLER){for(const name of ['worker.mjs','worker_files.mjs','worker_http.mjs','worker_stores.mjs','host.mjs'])fs.copyFileSync(`${tree}/core/wasm/${name}`,`${dir}/${name}`);fs.copyFileSync(dir+'/out/boxes',dir+'/program.wasm');
+ fs.writeFileSync(dir+'/wrangler.json',JSON.stringify({name:'boxes',main:'worker.mjs',compatibility_date:'2026-12-01',vars:{COPIES:'one',OWNER},durable_objects:{bindings:[{name:'PROGRAM',class_name:'Program'}]},migrations:[{tag:'1',new_sqlite_classes:['Program']}]}));}
+const server=WRANGLER?spawn(WRANGLER,['dev','--port',PORT],{cwd:dir,detached:true,stdio:'ignore',env:{...process.env,WRANGLER_SEND_METRICS:'false',CI:'1'}}):spawn(dir+'/out/boxes',{cwd:dir,detached:true,stdio:'ignore',env:{OWNER,PORT}});const over=()=>{try{process.kill(-server.pid)}catch{}};
 // run.mjs ends what takes too long so, and tries again: the port has to be free then.
 process.on('SIGTERM',()=>{over();process.exit(1);});
 /** One keeper of passkeys for all browsers, as Chromium's own test one gives no other browser what makes its secrets. */
