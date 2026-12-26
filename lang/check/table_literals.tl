@@ -645,11 +645,11 @@ function TableLiterals.check_elements(ctx: Ctx, exps: {Ast.Exp}, vals: Values, e
                                       module: string)
   ctx.wanted_by = module
   for i, t in ipairs(vals.types) do
-    local _ = expect(ctx, exps[math.min(i, #exps)], t, element, " as an element of " .. of) -- checked: index_may_be_nil
+    local _ = expect(ctx, exps[math.min(i, #exps)]!, t, element, " as an element of " .. of)
   end
   local tail, several, last = vals.tail, vals.lists, vals.last
   if tail ~= nil and tail.tag ~= "invalid" then
-    local _ = expect(ctx, exps[#exps], tail, element, " as an element of " .. of) -- checked: index_may_be_nil
+    local _ = expect(ctx, exps[#exps]!, tail, element, " as an element of " .. of)
   end
   ctx.wanted_by = ""
   if several ~= nil and last ~= nil then
@@ -1075,7 +1075,7 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
       "give the tag field of the member it is (`kind = \"...\"`) or a field only that member declares, or type " ..
         "the literal first: `local v: Member = {...}`")
   elseif shape == "empty" then
-    local fix = "write an item, or type the literal as the one it is: `local v: " .. show(ctx, candidates[1]) .. " = {}`" -- checked: index_may_be_nil
+    local fix = "write an item, or type the literal as the one it is: `local v: " .. show(ctx, candidates[1]!) .. " = {}`"
     if (written.tag == "named") then
       local advised = Refusals.advice[written.decl.module .. " " .. written.decl.name .. " empty"]
       if advised ~= nil then
@@ -1085,7 +1085,7 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
     report(ctx, "literal_ambiguous", e, "this literal has no items, so it could be any of " .. listed(type_names(ctx, candidates)), fix)
   else
     report(ctx, "literal_ambiguous", e, "this literal could be any of " .. listed(type_names(ctx, candidates)),
-      "type the literal as the one it is: `local v: " .. show(ctx, candidates[1]) .. " = {...}`") -- checked: index_may_be_nil
+      "type the literal as the one it is: `local v: " .. show(ctx, candidates[1]!) .. " = {...}`")
   end
   return nil
 end

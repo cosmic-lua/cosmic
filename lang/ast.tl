@@ -524,11 +524,11 @@ local record Ast
 
   --- The fields of each kind that hold a node, a list of nodes or a scalar
   --- the tree is read by, in source order. `doc` is not among them.
-  fields: {string: {string}}
+  fields: mut {string: {string}}
 
   --- For each kind, how deep the list is in each field of `fields`: 0 for a
   --- node or a scalar, 1 for a list, 2 for a list of lists.
-  depths: {string: {integer}}
+  depths: mut {string: {integer}}
 
   --- Numbers the nodes of `chunk` in pre-order, from 1, and returns how many there are. It
   --- keeps its own stack, so a chain of any length is numbered.
@@ -600,8 +600,8 @@ for kind, spec in pairs(SPEC) do
     names[#names + 1] = name
     depths[#depths + 1] = #stars
   end
-  Ast.fields[kind] = names -- checked: view_written
-  Ast.depths[kind] = depths -- checked: view_written
+  Ast.fields[kind] = names
+  Ast.depths[kind] = depths
 end
 
 local type Visit = function(Ast.Node)

@@ -320,11 +320,13 @@ local function array_of(s: Generics.Solver, t: Type): Type?, boolean
   return nil, false
 end
 
-local visit: function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.Direction, at: integer)
+--- What matches a type, which the matchers of its parts call before it is written.
+local record Match
+end
 
 --- A union pattern with one member that names variables (`A?`, `{A} | string`): that member against what the type
 --- found has beside the members the pattern spells out.
-local function visit_union(s: Generics.Solver, pattern: Types.Union, actual: Type, dir: Generics.Direction, at: integer) -- checked: not_assigned
+local function visit_union(s: Generics.Solver, pattern: Types.Union, actual: Type, dir: Generics.Direction, at: integer)
   local open: Type? = nil
   local plain: mut {Type} = {}
   for _, m in ipairs(pattern.members) do
@@ -347,7 +349,7 @@ local function visit_union(s: Generics.Solver, pattern: Types.Union, actual: Typ
     if pattern.nilable and (actual.tag == "union") and actual.nilable then
       target = s.store:non_nil(actual)
     end
-    visit(s, open, target, dir, at)
+    Match.visit(s, open, target, dir, at)
     return
   end
   local rest: mut {Type} = {}
@@ -372,7 +374,7 @@ local function visit_union(s: Generics.Solver, pattern: Types.Union, actual: Typ
   if #rest == 0 then
     return
   end
-  visit(s, open, s.store:union(rest), dir, at)
+  Match.visit(s, open, s.store:union(rest), dir, at)
 end
 
 --- Matches the values of the list `a` against those of the list `p`, in order.
@@ -380,12 +382,12 @@ local function visit_list(s: Generics.Solver, p: Types.Alt, a: Types.Alt, dir: G
   for i, item in ipairs(p.items) do
     local found = a.items[i]
     if found ~= nil then
-      visit(s, item, found, dir, at)
+      Match.visit(s, item, found, dir, at)
     end
   end
   local p_tail, a_tail = p.tail, a.tail
   if p_tail ~= nil and a_tail ~= nil then
-    visit(s, p_tail, a_tail, dir, at)
+    Match.visit(s, p_tail, a_tail, dir, at)
   end
 end
 
@@ -416,7 +418,7 @@ local function list_for(s: Generics.Solver, lists: {Types.Alt}, a: Types.Alt, di
   return one
 end
 
-visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.Direction, at: integer)
+function Match.visit(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.Direction, at: integer)
   if pattern.open == 0 then
     return
   end
@@ -432,7 +434,7 @@ visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.
     -- A union of shapes (`{integer} | {string}` for `{T}`) is each member in turn: the members give `T` the type they
     -- agree on, or conflict, and a member that nil makes of it is the argument check's to refuse.
     for _, m in ipairs(actual.members) do
-      visit(s, pattern, m, dir, at)
+      Match.visit(s, pattern, m, dir, at)
     end
     return
   end
@@ -448,43 +450,43 @@ visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.
       taint(s, pattern)
     elseif pattern.mut then
       if changes then
-        visit(s, pattern.element, element, "both", at)
+        Match.visit(s, pattern.element, element, "both", at)
       elseif dir == "from" then
-        visit(s, pattern.element, element, "from", at)
+        Match.visit(s, pattern.element, element, "from", at)
       else
         taint(s, pattern)
       end
     elseif dir == "from" and changes then
       taint(s, pattern)
     else
-      visit(s, pattern.element, element, dir, at)
+      Match.visit(s, pattern.element, element, dir, at)
     end
   elseif (pattern.tag == "map") then
     local body = if (actual.tag == "named") and not actual.value and
         (Types.inferred_record(actual.decl) or Types.shape_record(actual.decl)) then actual.decl.body else nil end
     if body ~= nil and not pattern.mut then
       -- A record inferred for a literal of named items, or one in braces, is a map of strings to its fields, read only.
-      visit(s, pattern.key, s.store.string, "both", at)
+      Match.visit(s, pattern.key, s.store.string, "both", at)
       for _, f in ipairs(body.fields) do
-        visit(s, pattern.value, s.store:non_nil(f.type), dir, at)
+        Match.visit(s, pattern.value, s.store:non_nil(f.type), dir, at)
       end
     elseif not ((actual.tag == "map")) then
       taint(s, pattern)
     elseif pattern.mut then
       if actual.mut then
-        visit(s, pattern.key, actual.key, "both", at)
-        visit(s, pattern.value, actual.value, "both", at)
+        Match.visit(s, pattern.key, actual.key, "both", at)
+        Match.visit(s, pattern.value, actual.value, "both", at)
       elseif dir == "from" then
-        visit(s, pattern.key, actual.key, "both", at)
-        visit(s, pattern.value, actual.value, "from", at)
+        Match.visit(s, pattern.key, actual.key, "both", at)
+        Match.visit(s, pattern.value, actual.value, "from", at)
       else
         taint(s, pattern)
       end
     elseif dir == "from" and actual.mut then
       taint(s, pattern)
     else
-      visit(s, pattern.key, actual.key, "both", at)
-      visit(s, pattern.value, actual.value, dir, at)
+      Match.visit(s, pattern.key, actual.key, "both", at)
+      Match.visit(s, pattern.value, actual.value, dir, at)
     end
   elseif (pattern.tag == "named") then
     if not ((actual.tag == "named")) or actual.value ~= pattern.value then
@@ -493,7 +495,7 @@ visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.
       for i, p in ipairs(pattern.args) do
         local a = actual.args[i]
         if a ~= nil then
-          visit(s, p, a, "both", at)
+          Match.visit(s, p, a, "both", at)
         end
       end
     elseif dir == "into" and pattern.decl.kind == "interface" then
@@ -504,7 +506,7 @@ visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.
           for i, p in ipairs(pattern.args) do
             local a = listed.args[i]
             if a ~= nil then
-              visit(s, p, a, "both", at)
+              Match.visit(s, p, a, "both", at)
             end
           end
           break
@@ -516,7 +518,7 @@ visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.
         for k = 1, #pairs_of - 1, 2 do
           local p, a = pairs_of[k], pairs_of[k + 1]
           if p ~= nil and a ~= nil then
-            visit(s, p, a, "both", at)
+            Match.visit(s, p, a, "both", at)
           end
         end
       elseif not found then
@@ -533,12 +535,12 @@ visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.
     for i, p in ipairs(pattern.params) do
       local a = actual.params[i]
       if a ~= nil then
-        visit(s, p.type, a.type, flip(dir), at)
+        Match.visit(s, p.type, a.type, flip(dir), at)
       end
     end
     local rest, actual_rest = pattern.rest, actual.rest
     if rest ~= nil and actual_rest ~= nil then
-      visit(s, rest, actual_rest, flip(dir), at)
+      Match.visit(s, rest, actual_rest, flip(dir), at)
     end
     if #pattern.rets == 1 and #actual.rets == 1 then
       visit_list(s, pattern.rets[1]!, actual.rets[1]!, dir, at)
@@ -558,7 +560,7 @@ visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.
 end
 
 function Generics.match(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.Direction, at: integer)
-  visit(s, pattern, actual, dir, at)
+  Match.visit(s, pattern, actual, dir, at)
 end
 
 function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
@@ -604,7 +606,7 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
       target = s.store:map(wanted.key, wanted.value)
     end
   end
-  visit(aside, pattern, target, "from", 0)
+  Match.visit(aside, pattern, target, "from", 0)
   for index in pairs(aside.invalid_at) do
     s.invalid_at[index] = true
   end

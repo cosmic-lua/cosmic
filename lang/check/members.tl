@@ -9,6 +9,7 @@ local type Named = Types.Named
 local type Decl = Types.Decl
 local type Ctx = Context.Ctx
 local type Members = Context.Members
+local type Member = Context.Member
 
 local record Lookup
   KIND_WORDS: {Types.DeclKind: string}
@@ -61,14 +62,14 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
   for _, f in ipairs(body.fields) do
     -- A function field that every value holds and no statement gives the table of the functions is not in that table.
     if not (value and (decl.kind == "class" or (absent[f.name] == true and takes_receiver(ctx, decl, f.type)))) then
-      local list = index.by_name[f.name] or {}
-      list[#list + 1] = { type = f.type, mut = f.mut == true, method = false, params = f.params } -- checked: view_written
+      local list: mut {Member} = index.by_name[f.name] or {}
+      list[#list + 1] = { type = f.type, mut = f.mut == true, method = false, params = f.params }
       index.by_name[f.name] = list
     end
   end
   for _, m in ipairs(body.methods) do
-    local list = index.by_name[m.name] or {}
-    list[#list + 1] = { type = m.type, mut = false, method = true, params = m.params } -- checked: view_written
+    local list: mut {Member} = index.by_name[m.name] or {}
+    list[#list + 1] = { type = m.type, mut = false, method = true, params = m.params }
     index.by_name[m.name] = list
   end
   if not value then
@@ -85,8 +86,8 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
   end
   if value then
     for name, f in pairs(ctx.program.statics[decl] or {}) do
-      local list = index.by_name[name] or {}
-      list[#list + 1] = { type = f.type, mut = false, method = false, params = f.params } -- checked: view_written
+      local list: mut {Member} = index.by_name[name] or {}
+      list[#list + 1] = { type = f.type, mut = false, method = false, params = f.params }
       index.by_name[name] = list
     end
   else

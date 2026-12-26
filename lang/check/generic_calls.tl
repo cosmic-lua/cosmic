@@ -43,8 +43,9 @@ function GenericCalls.union_method(ctx: Ctx, node: Ast.MethodCall, u: Union): Ty
     ctx.cands, ctx.cand_node = nil, nil
     local read = member_read(ctx, node, m, node.name)
     local declared: {Type} = { read }
-    if ctx.cand_node == node and ctx.cands ~= nil then
-      declared = ctx.cands -- checked: nil_not_allowed
+    local cands = ctx.cands
+    if ctx.cand_node == node and cands ~= nil then
+      declared = cands
     end
     ctx.cands, ctx.cand_node = nil, nil
     if read.tag == "invalid" then

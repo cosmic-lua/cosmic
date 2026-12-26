@@ -29,8 +29,9 @@ local record Gen
   options: Programs.Options
 end
 
-local gen_exp: function(g: Gen, depth: integer)
-local gen_block: function(g: Gen, depth: integer, loop: boolean, keep?: boolean)
+--- The makers that others call before they are written.
+local record Walk
+end
 
 local function pick(g: Gen, choices: {string}): string
   local choice = assert(choices[g.draw(1, #choices)], "the draw is within the choices")
@@ -80,19 +81,19 @@ local function use(g: Gen): string
   return name
 end
 
-local function gen_list(g: Gen, depth: integer, max: integer) -- checked: not_assigned
+local function gen_list(g: Gen, depth: integer, max: integer)
   local n = 0
   while n == 0 or more(g, n, max) do
     if n > 0 then
       add(g, ",")
     end
     n = n + 1
-    gen_exp(g, depth)
+    Walk.gen_exp(g, depth)
   end
 end
 
 --- A function literal or the rest of a `local function`: `(params) body end`.
-local function gen_function(g: Gen, depth: integer) -- checked: not_assigned
+local function gen_function(g: Gen, depth: integer)
   local mark = #g.seen
   add(g, "(")
   for i = 1, g.draw(0, 2) do
@@ -101,21 +102,21 @@ local function gen_function(g: Gen, depth: integer) -- checked: not_assigned
     declare(g, name, false)
   end
   add(g, ")", "\n")
-  gen_block(g, depth - 1, false)
+  Walk.gen_block(g, depth - 1, false)
   add(g, "end")
   forget(g, mark)
 end
 
-gen_exp = function(g: Gen, depth: integer)
+function Walk.gen_exp(g: Gen, depth: integer)
   local k = g.draw(1, if depth > 0 then 9 else 3 end)
   if k <= 3 then
     add(g, use(g))
   elseif k == 4 then
     add(g, tostring(g.draw(0, 99)))
   elseif k == 5 then
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
     add(g, pick(g, { "+", "..", "==", "and", "or" }))
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
   elseif k == 6 then
     add(g, use(g), "(")
     gen_list(g, depth - 1, 2)
@@ -174,10 +175,10 @@ local function gen_statement(g: Gen, depth: integer, loop: boolean)
       add(g, "]", ",")
     end
     add(g, name, "=")
-    gen_exp(g, depth)
+    Walk.gen_exp(g, depth)
     if indexed then
       add(g, ",")
-      gen_exp(g, depth)
+      Walk.gen_exp(g, depth)
     end
   elseif k == 5 then
     add(g, use(g), "(")
@@ -191,64 +192,64 @@ local function gen_statement(g: Gen, depth: integer, loop: boolean)
     return
   elseif k == 7 then
     add(g, "do", "\n")
-    gen_block(g, depth - 1, loop)
+    Walk.gen_block(g, depth - 1, loop)
     add(g, "end")
   elseif k == 8 then
     add(g, "if")
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
     add(g, "then", "\n")
-    gen_block(g, depth - 1, loop)
+    Walk.gen_block(g, depth - 1, loop)
     if g.draw(1, 2) == 1 then
       add(g, "elseif")
-      gen_exp(g, depth - 1)
+      Walk.gen_exp(g, depth - 1)
       add(g, "then", "\n")
-      gen_block(g, depth - 1, loop)
+      Walk.gen_block(g, depth - 1, loop)
     end
     if g.draw(1, 2) == 1 then
       add(g, "else", "\n")
-      gen_block(g, depth - 1, loop)
+      Walk.gen_block(g, depth - 1, loop)
     end
     add(g, "end")
   elseif k == 9 then
     add(g, "while")
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
     add(g, "do", "\n")
-    gen_block(g, depth - 1, true)
+    Walk.gen_block(g, depth - 1, true)
     add(g, "end")
   elseif k == 10 then
     local name = pick(g, POOL)
     add(g, "for", name, "=", "1", ",", "#", "{")
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
     add(g, "}", "do", "\n")
     declare(g, name, true)
-    gen_block(g, depth - 1, true)
+    Walk.gen_block(g, depth - 1, true)
     add(g, "end")
   elseif k == 11 then
     local first, second = pick(g, POOL), pick(g, POOL)
     add(g, "for", first, ",", second, "in", "pairs", "(", "{")
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
     add(g, "}", ")", "do", "\n")
     declare(g, first, true)
     declare(g, second, false)
-    gen_block(g, depth - 1, true)
+    Walk.gen_block(g, depth - 1, true)
     add(g, "end")
   elseif k == 12 then
     -- The `until` reads the names of the body.
     add(g, "repeat", "\n")
-    gen_block(g, depth - 1, true, true)
+    Walk.gen_block(g, depth - 1, true, true)
     add(g, "until")
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
   elseif loop then
     add(g, "break")
   else
     add(g, "print", "(")
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
     add(g, ")")
   end
   forget(g, mark)
 end
 
-gen_block = function(g: Gen, depth: integer, loop: boolean, keep?: boolean)
+function Walk.gen_block(g: Gen, depth: integer, loop: boolean, keep?: boolean)
   local mark = #g.seen
   local n = 0
   while more(g, n, 5) do
@@ -258,7 +259,7 @@ gen_block = function(g: Gen, depth: integer, loop: boolean, keep?: boolean)
   end
   if g.draw(1, 6) == 1 then
     add(g, "return")
-    gen_exp(g, depth - 1)
+    Walk.gen_exp(g, depth - 1)
     add(g, "\n")
   end
   if keep ~= true then
@@ -268,7 +269,7 @@ end
 
 function Programs.generate(draw: function(min: integer, max: integer): integer, options: Programs.Options): string
   local g: Gen = { draw = draw, out = {}, seen = {}, readonly = {}, options = options }
-  gen_block(g, 3, false)
+  Walk.gen_block(g, 3, false)
   return table.concat(g.out, " ")
 end
 

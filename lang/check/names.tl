@@ -148,7 +148,7 @@ local function global_value(ctx: Ctx, node: Ast.Name): Type
       ctx.cands = values
       ctx.cand_node = node
     end
-    return values[1] -- checked: index_may_be_nil
+    return values[1]!
   end
   local entry = program.globals[node.text]
   local decl = if entry ~= nil then entry.decl else nil end

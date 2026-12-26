@@ -81,8 +81,9 @@ function Fields.member_types(ctx: Ctx, t: Named, name: string): {Member}?
   if held == nil and t.value then
     local nested = nested_integer_enum(ctx, t.decl, name)
     if nested ~= nil then
-      held = { { type = declaration_value(ctx, nested), mut = false, method = false } }
-      index.by_name[name] = held
+      local made: mut {Member} = { { type = declaration_value(ctx, nested), mut = false, method = false } }
+      index.by_name[name] = made
+      return made
     end
   end
   return held
@@ -331,7 +332,7 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
       ctx.cands = all
       ctx.cand_node = node
     end
-    return put_in(ctx, t, list[1].type) -- checked: nil_not_allowed
+    return put_in(ctx, t, list[1]!.type)
   elseif (t.tag == "union") then
     -- Read as a value, the member is the union of their types; a call is typed by `union_method` in [`lang.check.generic_calls`] and not by this.
     local key = tostring(t.id) .. "." .. name

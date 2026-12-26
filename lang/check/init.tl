@@ -721,11 +721,11 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
   end
   local alts: {Alt}? = nil
   for i = #ctx.spine, base + 1, -1 do
-    local n = ctx.spine[i]
+    local n = ctx.spine[i]!
     ctx.spine[#ctx.spine] = nil
-    t, alts = apply(ctx, n, t, if i == base + 1 or n == ternary then expected else nil end, wants_lists and i == base + 1) -- checked: nil_not_allowed
+    t, alts = apply(ctx, n, t, if i == base + 1 or n == ternary then expected else nil end, wants_lists and i == base + 1)
     if typed then
-      types[base_of(n).id] = t -- checked: nil_not_allowed
+      types[base_of(n).id] = t
     end
   end
   if ctx.cand_node == e then
@@ -1334,7 +1334,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
             "local is never assigned", { show(ctx, want) })
         Tests.closes(ctx)
       elseif b.attr == "close" then
-        check_closable(ctx, b, wants[i]) -- checked: index_may_be_nil
+        check_closable(ctx, b, wants[i]!)
         Tests.closes(ctx)
       end
     end
@@ -1390,7 +1390,8 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       if (literal.kind == "String") then
         ctx.consts[b.id] = literal.value
       else
-        ctx.library[b.id] = Calls.library_value(ctx, literal) -- checked: nil_not_allowed
+        local named = Calls.library_value(ctx, literal)
+        if named ~= nil then ctx.library[b.id] = named end
         local columns, many = Calls.result_columns(ctx, literal)
         if columns ~= nil then
           if many then
@@ -1403,8 +1404,8 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
     end
     if want ~= nil then
       if t ~= nil and counted then
-        local at = s.values[math.min(i, #s.values)]
-        local _ = expect(ctx, at, t, want, " as the value of " .. quoted(b.name)) -- checked: nil_not_allowed
+        local at = s.values[math.min(i, #s.values)]!
+        local _ = expect(ctx, at, t, want, " as the value of " .. quoted(b.name))
       end
       ctx.vars[b.id] = want
     elseif t ~= nil and counted then
@@ -1423,7 +1424,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, b.id), given, want)
     end
     if b.attr == "close" then
-      check_closable(ctx, b, ctx.vars[b.id], written, if want ~= nil then t else nil end, -- checked: index_may_be_nil
+      check_closable(ctx, b, ctx.vars[b.id]!, written, if want ~= nil then t else nil end,
         opened_rewrite(ctx, s, b, after))
       Tests.closes(ctx)
     end
@@ -1520,7 +1521,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
     end
     if (base.tag == "named") then
       local list = member_types(ctx, base, target.name)
-      if list == nil or list[1].method then -- checked: nil_not_allowed
+      if list == nil or list[1]!.method then
         field_unknown(ctx, target, base, target.name)
         return nil, false
       end
@@ -1861,13 +1862,13 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       want = ctx.nil_type
     end
     if t ~= nil and want ~= nil then
-      local at = s.values[math.min(i, #s.values)]
+      local at = s.values[math.min(i, #s.values)]!
       -- Only a literal nil deletes the key of a map; any other value is one of its value type.
-      local written = peel(at) -- checked: nil_not_allowed
+      local written = peel(at)
       if not (deletes[i] == true and (written.kind == "Nil")) then
         ctx.written = if target.kind == "Name" then target else nil end
         ctx.wanted_by = if target.kind == "Field" then ctx.given_by[target.id] or "" else "" end
-        local _ = expect(ctx, at, t, want, " in the assignment to " .. subject(ctx, target)) -- checked: nil_not_allowed
+        local _ = expect(ctx, at, t, want, " in the assignment to " .. subject(ctx, target))
         ctx.written, ctx.wanted_by = nil, ""
       end
     end
@@ -1995,7 +1996,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     local info = ctx.program.modules[ctx.input.module]
     local ok = #s.values == 0 or (info ~= nil and (info.export ~= nil or info.value ~= nil))
     if not ok then
-      report(ctx, "export_not_declared", s, "this module returns " .. subject(ctx, s.values[1]) .. ", which no declaration describes", -- checked: index_may_be_nil
+      report(ctx, "export_not_declared", s, "this module returns " .. subject(ctx, s.values[1]!) .. ", which no declaration describes",
         "return a record, class, interface or enum of the module, or a local declared with its type" ..
           (if ctx.input.entry == true then "; a file run sets its exit code with `return function(argv: {string}): integer`" else "" end))
     end
@@ -2091,14 +2092,14 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     end
     return
   end
-  if several ~= nil then
+  if several ~= nil and last ~= nil then
     for _, got in ipairs(given) do
       local fits = false
       for _, alt in ipairs(alts) do
         fits = fits or Returned.fits(ctx, got.items, got.tail, alt)
       end
       if not fits then
-        report(ctx, "not_assignable", last, subject(ctx, last) .. " answers a list of values this function does not", -- checked: nil_not_allowed*2
+        report(ctx, "not_assignable", last, subject(ctx, last) .. " answers a list of values this function does not",
           "return values of one of the lists this function declares")
         break
       end
@@ -2145,8 +2146,8 @@ local function check_return(ctx: Ctx, s: Ast.Return)
             ", string` result, where `string` is wanted",
           "a reason is \"\" on success: `return " .. written .. ", \"\"`, and the failure's text beside a failure " ..
             "(`Counts.open` in `cosmic docs project` shows one)")
-      elseif want ~= nil then
-        local _ = expect(ctx, at, t, want, " as return value " .. tostring(i)) -- checked: nil_not_allowed
+      elseif want ~= nil and at ~= nil then
+        local _ = expect(ctx, at, t, want, " as return value " .. tostring(i))
       end
     end
     local tail = vals.tail
@@ -2154,14 +2155,15 @@ local function check_return(ctx: Ctx, s: Ast.Return)
       -- The `T...` the last value ends in: the values it gives are what follows, and any of them may be missing.
       local maybe = ctx.store:optional(tail)
       local fix = "varargs end in nil: test the first value (`local v = ... if v == nil then ... end`) and return it"
-      for i = count + 1, #alt.items do
-        if not below(ctx, tail, alt.items[i]) then -- checked: index_may_be_nil
-          local _ = expect(ctx, last, tail, alt.items[i], " as return value " .. tostring(i)) -- checked: index_may_be_nil
+      for i, item in ipairs(alt.items) do
+        if i <= count then continue end
+        if not below(ctx, tail, item) then
+          local _ = expect(ctx, last, tail, item, " as return value " .. tostring(i))
           return
-        elseif not below(ctx, maybe, alt.items[i]) then -- checked: index_may_be_nil
+        elseif not below(ctx, maybe, item) then
           report(ctx, "nil_not_allowed", last, subject(ctx, last) .. " ends in `" .. show(ctx, tail) .. "...`, so return value " ..
-              tostring(i) .. " may be missing, where " .. tq(ctx, alt.items[i]) .. " is wanted", -- checked: index_may_be_nil
-            fix, { show(ctx, maybe), show(ctx, alt.items[i]) }) -- checked: index_may_be_nil
+              tostring(i) .. " may be missing, where " .. tq(ctx, item) .. " is wanted",
+            fix, { show(ctx, maybe), show(ctx, item) })
           return
         end
       end
@@ -2255,7 +2257,7 @@ end
 
 --- Opens a loop: where its `break`s and `continue`s are met.
 local function open_loop(ctx: Ctx, grow?: Grow, span?: Span, lost?: Lost): Loop
-  local loop: Loop = { grow = grow, span = span, lost = lost } -- checked: literal_missing
+  local loop: Loop = { grow = grow, span = span, lost = lost }
   ctx.loops[#ctx.loops + 1] = loop
   return loop
 end
@@ -2592,8 +2594,8 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   if several ~= nil and last ~= nil then
     local _ = first_value(ctx, last, several)
   elseif iterator == nil then
-    local first = s.iterators[1]
-    report(ctx, "no_value", first, subject(ctx, first) .. " answers nothing, so there is no iterator to loop over", -- checked: nil_not_allowed*2
+    local first = s.iterators[1]!
+    report(ctx, "no_value", first, subject(ctx, first) .. " answers nothing, so there is no iterator to loop over",
       "iterate with `ipairs(...)`, `pairs(...)` or an iterator function")
   end
   local before = #ctx.errors
@@ -2624,10 +2626,10 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
         known[i] = value
       end
     end
-    local given: Prepared = { known = known, pending = {}, count = math.max(0, math.min(2, #vals.types - 1)), open = false } -- checked: literal_missing
+    local given: Prepared = { known = known, pending = {}, count = math.max(0, math.min(2, #vals.types - 1)), open = false }
     before = #ctx.errors
     generic_iterator = iterator
-    solved = Calls.solve(ctx, s.iterators[1], text_of(ctx, s.iterators[1]), iterator, s.iterators, given, 0, nil, nil, true) -- checked: index_may_be_nil*2
+    solved = Calls.solve(ctx, s.iterators[1]!, text_of(ctx, s.iterators[1]!), iterator, s.iterators, given, 0, nil, nil, true)
     local made = solved.fn
     if made ~= nil then
       iterator = made
@@ -2708,7 +2710,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       passed_back(ctx, stepped, iterator, vals.types, types[1], held ~= nil and held.kind == "function")
     end
   else
-    report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
+    report(ctx, "not_callable", s.iterators[1]!, subject(ctx, s.iterators[1]!) .. " is " .. tq(ctx, iterator) ..
         ", which is no iterator function",
       "iterate a list with `ipairs(...)`, a map with `pairs(...)`, or pass an iterator function", { show(ctx, iterator) })
     for i = 1, #s.vars do
@@ -2716,10 +2718,10 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     end
   end
   if solved ~= nil and generic_iterator ~= nil then
-    Calls.holes(ctx, s.iterators[1], text_of(ctx, s.iterators[1]), generic_iterator, solved, before) -- checked: index_may_be_nil*2
+    Calls.holes(ctx, s.iterators[1]!, text_of(ctx, s.iterators[1]!), generic_iterator, solved, before)
   end
   for i, v in ipairs(s.vars) do
-    ctx.vars[v.id] = types[i] -- checked: index_may_be_nil
+    ctx.vars[v.id] = types[i] or ctx.invalid
   end
   local entry = ctx.flow
   local grow: Grow? = nil
@@ -2778,8 +2780,8 @@ local function declaration_bodies(ctx: Ctx, node: Ast.Node, decl: Decl?)
     end
     local seen: mut {Decl: boolean} = {}
     while #to_visit > 0 do
-      local super = table.remove(to_visit)
-      if (super.tag == "named") and seen[super.decl] ~= true then -- checked: nil_not_allowed
+      local super = assert(table.remove(to_visit))
+      if (super.tag == "named") and seen[super.decl] ~= true then
         seen[super.decl] = true
         LoadOrder.implement(ctx.load, super.decl, decl)
         local above = super.decl.body
@@ -2833,7 +2835,7 @@ local function function_statement(ctx: Ctx, s: Ast.Function)
   end
   local text = head.text
   for i = 2, #s.path do
-    text = text .. "." .. s.path[i].text -- checked: nil_not_allowed
+    text = text .. "." .. s.path[i]!.text
   end
   local ft = function_type(ctx, s.fn, nil, quoted(text))
   if (owner.tag == "named") and owner.value and owner.decl.kind == "integer_enum" then
@@ -2846,14 +2848,14 @@ local function function_statement(ctx: Ctx, s: Ast.Function)
   elseif owner.tag ~= "invalid" then
     local field_type: Type = owner
     for i = 2, #s.path do
-      local part = s.path[i]
+      local part = s.path[i]!
       -- No rewrite: a `function a.b()` names its path, and `!` is no part of a name.
-      local base = readable(ctx, s.path[i - 1], field_type, "it has no member to define", true) -- checked: index_may_be_nil
+      local base = readable(ctx, s.path[i - 1]!, field_type, "it has no member to define", true)
       if base == nil then
         field_type = ctx.invalid
         break
       end
-      field_type = member_read(ctx, part, base, part.text) -- checked: nil_not_allowed*2
+      field_type = member_read(ctx, part, base, part.text)
       ctx.cands, ctx.cand_node = nil, nil
     end
     if field_type.tag ~= "invalid" then
@@ -2996,9 +2998,9 @@ local function jump_statement(ctx: Ctx, leaves: boolean)
   if loop ~= nil then
     local f = ctx.flow
     if leaves then
-      loop.breaks = merge_maybe(ctx, f, loop.breaks) -- checked: field_fixed
+      loop.breaks = merge_maybe(ctx, f, loop.breaks)
     else
-      loop.continues = merge_maybe(ctx, f, loop.continues) -- checked: field_fixed
+      loop.continues = merge_maybe(ctx, f, loop.continues)
     end
   end
   ctx.flow = Flow.dead(ctx.flow)
@@ -3131,7 +3133,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   for _, t in ipairs(input.chunk.body.stats) do
     tops[t.id] = true
   end
-  local ctx: Ctx = { -- checked: literal_missing
+  local ctx: Ctx = {
     walk = { expr = expr, lists_of = lists_of, leaf = leaf, evaluate = evaluate, edges = edges, block = block, stats = stats,
       stat = stat },
     program = program, store = store, judge = program.judge, input = input, lowered = lowered, scoped = input.scoped,
@@ -3204,19 +3206,13 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   -- captures the scope builder found.
   for _, v in ipairs(ctx.scoped.list) do
     for _, c in ipairs(v.captures) do
-      local reads = ctx.reads[c.fn]
-      if reads == nil then
-        reads = {}
-        ctx.reads[c.fn] = reads
-      end
-      reads[#reads + 1] = v -- checked: view_written
+      local reads: mut {Scopes.Var} = ctx.reads[c.fn] or {}
+      ctx.reads[c.fn] = reads
+      reads[#reads + 1] = v
       if c.after then
-        local unfixed = ctx.unfixed[c.fn]
-        if unfixed == nil then
-          unfixed = {}
-          ctx.unfixed[c.fn] = unfixed
-        end
-        unfixed[v.id] = true -- checked: view_written
+        local unfixed: mut {integer: boolean} = ctx.unfixed[c.fn] or {}
+        ctx.unfixed[c.fn] = unfixed
+        unfixed[v.id] = true
       end
     end
   end
@@ -3274,7 +3270,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     if a.offset ~= b.offset then
       return a.offset < b.offset
     end
-    return position[a] < position[b] -- checked: nil_not_allowed
+    return (position[a] or 0) < (position[b] or 0)
   end)
   -- An argument of a call is typed again where what the call takes changes with it: one fault is told once.
   local errors: mut {Codes.Error} = {}
