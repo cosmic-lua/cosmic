@@ -80,9 +80,9 @@ function switches(desk, {all, front, opens}) {
   const rows = make('div'), list = sheet('windows', rows), button = make('button', {id: 'all', ariaLabel: 'All windows', popoverTargetElement: list});
   const draw = () => rows.replaceChildren(...all().map(w => {
     const {classList} = w.node, says = [classList.contains('agents') && 'Agent', classList.contains('apps') && 'App', {asks: 'asks you', working: 'at work'}[w.state]].filter(Boolean).join(', ');
-    const to = make('button', {className: 'to', onclick: () => goes(w)}, make('span', {}, w.label ? `${w.heading()} (${w.label})` : w.heading(), ...(w.warned ? [make('small', {}, w.warned)] : [])), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
-    // One that is not saved stays, and says so here too.
-    if (!w.main) row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { if (all().includes(w)) w.shut(); draw(); }}));
+    const to = make('button', {className: 'to', onclick: () => goes(w)}, make('span', {}, w.label ? `${w.heading()} (${w.label})` : w.heading()), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
+    // One that is not saved says so in its bar, and stays.
+    if (!w.main) row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { if (all().includes(w)) w.shut(); if (all().includes(w)) goes(w); else draw(); }}));
     return row;
   }), make('p', {className: 'new'}, ...Object.entries(opens).map(([name, open]) => make('button', {textContent: name, onclick: () => { list.hidePopover(); open(); }}))));
   list.addEventListener('beforetoggle', event => { if (event.newState === 'open') draw(); });
@@ -96,7 +96,7 @@ function switches(desk, {all, front, opens}) {
     from = null;
     if (Math.abs(far) >= SWIPE_LEAST && there.length > 1) front(there.at((at + (far < 0 ? 1 : -1)) % there.length));
   });
-  desk.addEventListener('click', event => { if (bar(event) && !event.target.closest('button')) list.showPopover(); });
+  desk.addEventListener('click', event => { if (bar(event) && !event.target.closest('button, select')) list.showPopover(); });
   desk.after(button, list);
 }
 
@@ -109,11 +109,6 @@ export function phone(desk, windows) {
   // iOS makes the page larger when a field with small letters is typed in. This stops that, and not the fingers' own zoom.
   if (IOS) { document.querySelector('meta[name=viewport]').content += ', maximum-scale=1'; desk.addEventListener('input', plain, true); }
   keys(desk);
-  // While a field has the focus, iOS brings the keyboard back over a word that is chosen by a long press beside it, and shows neither the choice nor its menu.
-  document.addEventListener('selectionchange', () => {
-    const chosen = getSelection(), field = document.activeElement?.closest('.live'), at = chosen.anchorNode?.parentElement;
-    if (PHONE.matches && field && !chosen.isCollapsed && at?.closest('.term') && !at.closest('.live')) document.activeElement.blur();
-  });
   let last = '100%', back;
   const fit = () => {
     clearTimeout(back);

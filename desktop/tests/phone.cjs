@@ -48,9 +48,6 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await t.p.locator('#all').tap();const whose=await list.locator('small',{hasText:'Agent'}).boundingBox();assert(whose.x>200&&whose.x+whose.width<=402-52,JSON.stringify(whose));await shot('whose');assert.deepEqual(await list.evaluate(node=>[getComputedStyle(node).opacity,getComputedStyle(node.querySelector('small')).color]),['1','rgb(105, 177, 255)']);
  await list.getByRole('button',{name:'Terminal',exact:true}).tap();await t.p.waitForTimeout(100);assert.equal(await t.p.evaluate(()=>getComputedStyle([...document.querySelectorAll('.window.agents')].at(-1)).clipPath),'inset(100%)');
  await t.p.evaluate(()=>tab.kernel.remove('desktop.css'));await t.p.evaluate(()=>{const w=document.querySelector('.window.agents');w.classList.remove('agents');tab.desk.windows().find(({node})=>node===w).title('Terminal 2')});await t.p.locator('#all').tap();await list.getByRole('button',{name:'Terminal 2',exact:true}).tap();await t.type('edit sky.tl');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='sky.tl');
- // One that is not saved keeps its name in the list, with why it stays below it.
- await t.p.locator('.front textarea').fill('changed');await t.p.locator('#all').tap();await list.getByRole('button',{name:'Close sky.tl'}).tap();const stays=list.locator('.now .to');
- assert.equal((await stays.innerText()).replace(/\s+/g,' ').trim(),'sky.tl Not saved. Close it again to drop the change.');await shot('unsaved');await stays.tap();await shot('unsaved-bar');assert.equal(await front(),'sky.tl');
  // A swipe along the bar goes to the next window, and round; one that is short does not.
  const swipe=far=>t.p.evaluate(far=>{const at=document.querySelector('.front h2'),tell=(type,clientX)=>at.dispatchEvent(new PointerEvent(type,{clientX,clientY:780,bubbles:true}));tell('pointerdown',200);tell('pointerup',200+far)},far);
  const touch=await t.ctx.newCDPSession(t.p),finger=async far=>{const at=(type,...x)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:x.map(x=>({x,y:780}))});await at('touchStart',200);for(const part of [.3,.6,1])await at('touchMove',200+far*part);await t.p.waitForTimeout(100);await at('touchEnd');};
@@ -77,6 +74,13 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await line.fill('echo x >> lines.txt');assert(await line.evaluate(node=>!node.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertLineBreak',bubbles:true,cancelable:true}))));await t.p.waitForTimeout(500);
  assert.equal(await t.p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('lines.txt'))),'x\n');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
+ // A long press selects the word there while the keyboard is open, which iOS does not do by itself, and the tap after it is none.
+ const press=async(ms,far=0)=>t.p.evaluate(async([ms,far])=>{const out=document.querySelector('.first .out'),walk=document.createTreeWalker(out,4);let node;while((node=walk.nextNode()))if(/cosmic/.test(node.data))var last=node;
+  const range=document.createRange(),i=last.data.indexOf('cosmic');range.setStart(last,i);range.setEnd(last,i+6);last.parentElement.scrollIntoView({block:'center'});const {x,y}=range.getBoundingClientRect(),target=last.parentElement;
+  const send=(name,x)=>target.dispatchEvent(new TouchEvent(name,{bubbles:true,cancelable:true,touches:name==='touchend'?[]:[new Touch({identifier:1,target,clientX:x+9,clientY:y+6})]}));
+  send('touchstart',x);if(far)send('touchmove',x+far);await new Promise(done=>setTimeout(done,ms));return [!send('touchend',x),getSelection().toString(),document.activeElement===document.body];},[ms,far]);
+ await line.focus();assert.deepEqual(await press(100),[false,'',false],'a tap stays one');assert.deepEqual(await press(600,30),[false,'',false],'and a swipe');
+ const held=await press(600);assert(held[0]&&held[2]&&/cosmic/.test(held[1]),JSON.stringify(held));await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();
  // What is chosen in the text has the focus alone: iOS would else bring its keyboard back over it.
  await t.p.evaluate(()=>getSelection().selectAllChildren(document.querySelector('.first .out')));await t.p.waitForFunction(()=>document.activeElement===document.body);
  assert(await t.p.evaluate(()=>getSelection().toString().length>0),'the choice stays');await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();

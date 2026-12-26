@@ -16,7 +16,7 @@
 
 /** How long a program that the page runs elsewhere may go on once nobody reads what it prints. */
 const UNREAD_MS = 1000;
-const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
+const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CANCELED: 11, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
 const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
@@ -32,8 +32,11 @@ const encoder = new TextEncoder(), decoder = new TextDecoder(), strict = new Tex
 class Exit extends Error {
   constructor(status) { super('exit ' + status); this.status = status; }
 }
-class Refusal extends Error {
-  constructor(errno) { super('errno ' + errno); this.errno = errno; }
+/** Why a call is refused. It is no Error, which would take the time to note its stack: a build looks for thousands of files that
+ *  are not there. */
+class Refusal {
+  constructor(errno) { this.errno = errno; this.message = 'errno ' + errno; }
+  toString() { return this.message; }
 }
 /** Ends an instance whose process goes on in the program `request` names. */
 class Become extends Error {
@@ -44,6 +47,22 @@ const refuse = errno => { throw new Refusal(errno); };
 const touched = node => { node.time = node.changed = Date.now(); };
 /** A place in a file or a size, which a call gives as 64 bits: before a file's start there may be what a store keeps of it. */
 const place = given => given >= 0n && given <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(given) : refuse(E.INVAL);
+
+/** The files by their paths, and what each directory holds by name, so that to list one does not go through all the files. */
+class Nodes extends Map {
+  held = new Map();
+  within(path) { return this.held.get(path === '/' ? '' : path) ?? []; }
+  set(path, node) {
+    const at = path.lastIndexOf('/'), above = path.slice(0, at);
+    if (path !== '/') { if (!this.held.has(above)) this.held.set(above, new Map()); this.held.get(above).set(path.slice(at + 1), node); }
+    return super.set(path, node);
+  }
+  delete(path) {
+    const at = path.lastIndexOf('/'), beside = this.held.get(path.slice(0, at));
+    if (beside?.delete(path.slice(at + 1)) && beside.size === 0) this.held.delete(path.slice(0, at));
+    return super.delete(path);
+  }
+}
 
 /** A stream of bytes between the program and the page. Its handler, `{write(bytes), close(), unsent?()}`, has what the
  *  program writes; whoever feeds it calls `opened`, `push`, `end` and `fail`. */
@@ -227,7 +246,7 @@ export class Policy {
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Map(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set()}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set()}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
   /** What `pid` names of `parent`'s children: one, a group for a number below -1, any for -1. */
   of(parent, pid) {
@@ -607,15 +626,16 @@ class SealedBytes extends PooledBytes {
  *  their first bytes. One worker at a time has a pool: a second is refused. */
 export class PrivateFiles {
   /** Opens the pool `name`, or makes it. It holds `spare` files ready: as many can a program make, directories
-   *  included, before it waits once.
+   *  included, before it waits once. Where a page is loaded again, the browser lets go of the files of the worker before a
+   *  moment later: they are waited for, `wait` milliseconds at most.
    *
    *  A pool made with `key`, 32 bytes, is sealed, by the cipher of `module`, a compiled cosmic program: names and bytes
    *  are read and changed with that key alone, and a changed byte is an I/O error. What it does not hide is how many
    *  files there are and how long each is. What it does not notice is an older copy of a file or a part of one put back
    *  in its place, or a file cut short. */
-  static async open(name, {key, module, spare = 32} = {}) {
+  static async open(name, {key, module, spare = 32, wait = 0} = {}) {
     const files = new PrivateFiles();
-    Object.assign(files, {title: name, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, closed: false,
+    Object.assign(files, {title: name, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, closed: false,
       cipher: key === undefined ? null : await Cipher.open(key, module), dirty: key === undefined ? null : new Set()});
     const root = await navigator.storage.getDirectory();
     files.directory = await root.getDirectoryHandle(name, {create: true});
@@ -644,7 +664,12 @@ export class PrivateFiles {
     return files;
   }
   async handle(name) {
-    const file = await this.directory.getFileHandle(String(name), {create: true}), handle = await file.createSyncAccessHandle();
+    const file = await this.directory.getFileHandle(String(name), {create: true});
+    let handle;
+    while (!handle) try { handle = await file.createSyncAccessHandle(); } catch (error) {
+      if (error.name !== 'NoModificationAllowedError' || performance.now() > this.until) throw error;
+      await new Promise(done => setTimeout(done, 20));
+    }
     if (this.closed) {
       handle.close();
       throw new Error(`the files "${this.title}" were closed`);
@@ -987,7 +1012,7 @@ export class Host {
   }
   async instance(module) {
     // Those that may wait for what the page answers of an offered file.
-    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write'].includes(name);
+    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'path_remove_directory'].includes(name);
     const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
     const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
     if (this.stopped) throw this.stopped;
@@ -1040,7 +1065,9 @@ export class Host {
       rest.push(...target.split('/').reverse());
       if (target.startsWith('/')) parts.length = 0; else parts.pop();
     }
-    return '/' + parts.join('/');
+    const whole = '/' + parts.join('/'), numbers = this.nodes.get('/' + parts.slice(0, -1).join('/'))?.numbers, last = parts.at(-1);
+    if (numbers && /^[1-9]\d{0,4}$/.test(last) && Number(last) < 65536 && !this.nodes.has(whole)) { this.offer(whole, `${numbers}/${last}`, true); this.nodes.get(whole).unlisted = true; }
+    return whole;
   }
   target(node) {
     const bytes = new Uint8Array(node.bytes.size);
@@ -1189,6 +1216,7 @@ export class Host {
     });
   }
   async wait(record) {
+    this.broken = false;
     const view = this.view, fds = view.getUint32(record, true), count = view.getUint32(record + 4, true);
     const timeout = view.getBigInt64(record + 8, true), list = [];
     for (let i = 0; i < count; i++) list.push([view.getInt32(fds + 8 * i, true), view.getInt16(fds + 8 * i + 4, true)]);
@@ -1215,12 +1243,17 @@ export class Host {
   /** Whether the browser can pause a program inside a call of the host's (JSPI). */
   static PAUSES = 'Suspending' in WebAssembly && 'promising' in WebAssembly;
   /** Resolves once `ready()`, for one call that the program is paused in, whatever coroutine or C it is under. All of the
-   *  program stands still meanwhile, its tasks too. */
+   *  program stands still meanwhile, its tasks too, until `breaks` has the call fail. */
   async paused(ready) {
-    while (!this.stopped && !ready()) await new Promise(resolve => { this.wake = resolve; });
-    this.wake = null;
+    this.pausing = true;
+    while (!this.stopped && !this.broken && !ready()) await new Promise(resolve => { this.wake = resolve; });
+    this.wake = null; this.pausing = false;
     if (this.stopped) throw this.stopped;
+    if (this.broken) refuse(E.CANCELED);
   }
+  /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then, and those
+   *  that it makes before it waits in `Poll` again, where it hears it. */
+  breaks() { if (!this.pausing) return; this.broken = true; this.wake?.(); }
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
    *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
    *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told
@@ -1228,6 +1261,20 @@ export class Host {
   offer(path, url, lingers = false) {
     this.parents(path);
     this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url}));
+  }
+  /** Puts a directory at `path` that has a file for each number from 1 to 65535, as `offer` puts one, of the stream `url/NUMBER`. It does not list
+   *  them, as each opening of one may do something. */
+  offer_numbers(path, url) { this.parents(path + '/'); this.nodes.get(path).numbers = url; }
+  /** Lets a program remove the directory `path` of offered files, once it is empty: the page is asked by the stream `url?x`, and
+   *  answers when what it stands for is gone. */
+  offer_removal(path, url) { this.nodes.get(path).url = url; }
+  async removed(path, node) {
+    const stream = Object.assign(this.openUrl(`${node.url}?x`), {url: path, offered: true, flags: 0});
+    try {
+      await this.paused(() => stream.open || stream.ended);
+      if (stream.failed) refuse(E.ACCES);
+    } finally { stream.close(); }
+    if (this.nodes.get(path) === node) this.drop(path, node);
   }
   async answered(path, url, flags, at) {
     const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags});
@@ -1266,11 +1313,7 @@ export class Host {
     const parent = this.nodes.get(path.slice(0, path.lastIndexOf('/')) || '/') ?? refuse(E.NOENT);
     if (parent.kind !== 'dir') refuse(E.NOTDIR);
   }
-  children(path) {
-    const under = path === '/' ? '/' : path + '/';
-    return [...this.nodes].filter(([at]) => at !== '/' && at.startsWith(under) && !at.includes('/', under.length))
-      .map(([at, node]) => [at.slice(under.length), node]);
-  }
+  children(path) { return [...this.nodes.within(path)].filter(([, node]) => !node.unlisted); }
   make(path, kind) {
     this.place(path);
     const {store, within} = this.store(path);
@@ -1465,7 +1508,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, this.parts(list, count, part => { if (open.number) this.out(open.number, part.slice()); return part.length; }));
         if (open.kind === 'stream') u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
-        if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); });
+        if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); }, error => { open.failed = open.ended = true; open.close(); throw error; });
         if (open.kind === 'stream') return;
         const {node} = this.file(fd, WRITES);
         if (open.flags & 1) open.at = node.bytes.size;
@@ -1539,6 +1582,7 @@ export class Host {
         if (path === '/' || this.mounts.some(mount => mount.path === path)) refuse(E.INVAL);
         this.changes(path);
         if (this.children(path).length > 0) refuse(E.NOTEMPTY);
+        if (node.url) return this.removed(path, node);
         this.drop(path, node);
       },
       path_unlink_file: (fd, name, length) => {

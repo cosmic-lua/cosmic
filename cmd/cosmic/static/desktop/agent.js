@@ -27,7 +27,7 @@ export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]
  *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. The secret `noes`
  *  has those that they said no to: auto mode answers for no port of such a host, until each no has become a yes. */
 export class Hosts {
-  constructor(secret) { Object.assign(this, {secret, all: null, nos: null, over: new AbortController()}); }
+  constructor(secret) { Object.assign(this, {secret, all: null, over: new AbortController(), nos: null, listened: new Set()}); }
   list() { return this.all ??= this.secret('hosts').then(({value}) => new Set(JSON.parse(value || '[]')), error => { this.all = null; throw error; }); }
   name(host, port, tls) { return `${tls ? '' : 'plain '}${place(host.toLowerCase().replace(/\.$/, ''), port)}`; }
   async has(...at) { return (await this.list()).has(this.name(...at)); }
@@ -37,7 +37,7 @@ export class Hosts {
   async heard(yes, host, name) { const nos = await this.noes(); nos.delete(`${host} ${name}`); if (!yes) nos.add(`${host} ${name}`); await this.secret('noes', JSON.stringify([...nos].slice(-NOES_KEPT))); if (yes) await this.add(name); }
   async refused(host) { return [...await this.noes()].some(one => one.startsWith(host + ' ')); }
   /** Asks for each anew: also for what is asked now, and by who was let through before. A no stays. */
-  forget() { this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
+  forget() { this.listened.clear(); this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
 }
 
 /** What takes all clicks while it stands: the page's own modal dialog, and a sheet of a phone (phone.js). A question waits under it. */
@@ -132,7 +132,7 @@ export class Asker {
 const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
   'Before you open a site or reach a host at a port, auto mode weighs it by what the person asked for, or they are asked: either may say no. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
-  'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
+  'A public site answers only where it lets pages of a browser read it. You cannot push with git or see a key: tell the person the command for it. In your terminal, `cosmic status` and `cosmic agent model` tell how the tab stands and which model answers; `cosmic agent model NAME`, `cosmic update`, `cosmic tailscale up` or `down`, `cosmic lock` and `cosmic unlock` ask the person first. ' +
   'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30, PARTS_MOST = 2000;
 
@@ -174,6 +174,7 @@ export class Agent {
     if (!told) judged.ask({n, gone: true});
     // They may have switched it off meanwhile.
     if (!await this.desk.auto()) return null;
+    if (told?.answer) this.talk?.judged?.({does, answer: told.answer, why: String(told.why)});
     if (told?.answer !== 'yes' && told?.answer !== 'no') return told;
     const said = `auto mode ${told.answer === 'yes' ? 'let it' : 'refused to'} ${does}: ${told.why}`;
     // A program may try the same again and again.
@@ -215,11 +216,21 @@ export class Agent {
   }
   /** Tells the person which files of theirs it changed. */
   changed(names) { this.desk.did(this, `changed ${names.slice(0, 3).map(plainly).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`); this.talk?.changed(names); }
-  /** Asks for a page of this agent's, which may outlive it and wants to go `to` a URL, as `Asker.ask` does. */
-  async leave(text, why, about, to) {
+  /** Has the person let whoever is behind this listen on `port` for the machines of the tailnet: once for each port, until the page is loaded again. */
+  async hears(port, signal) {
+    const {hosts} = this.desk, {over, listened} = hosts, who = this.from ?? 'the agent', until = AbortSignal.any([this.over.signal, over.signal, signal]);
+    if (this.over.signal.aborted) throw new Error('the agent has ended');
+    if (listened.has(port)) return;
+    if (!await this.leave(`Let ${who} listen on port ${port}?`, 'Any machine that your tailnet lets reach this one can then call it there, and what it sends goes to the program. A yes is for this port, for all programs here, until the page is loaded again.', undefined, {signal: until, host: `listen ${port}`}) || until.aborted) throw new Error(`the person did not let ${who} listen on port ${port}`);
+    listened.add(port);
+  }
+  /** Asks for a page of this agent's, which may outlive it, as `Asker.ask` does. `to` is the URL that it wants to go to. A yes answers all that wait with the
+   *  same `host`. */
+  async leave(text, why, about, {to, signal, host} = {}) {
     if (this.noes >= NOES_MOST) return false;
-    const yes = await this.asker.ask(text, why, {about, by: this, signal: this.over.signal.aborted ? undefined : this.over.signal});
-    if (yes === false) { this.noes++; const [host, port, tls] = reached(to), {hosts} = this.desk; await hosts.heard(false, host.toLowerCase().replace(/\.$/, ''), hosts.name(host, port, tls)); }
+    const yes = await this.asker.ask(text, why, {about, by: this, host, signal: signal ?? (this.over.signal.aborted ? undefined : this.over.signal)});
+    if (yes === false) this.noes++;
+    if (yes === false && to) { const [at, port, tls] = reached(to), {hosts} = this.desk; await hosts.heard(false, at.toLowerCase().replace(/\.$/, ''), hosts.name(at, port, tls)); }
     return yes;
   }
   /** What the model is told of the desktop before it asks. `files` are the names of all. A session that `goes_on` is told what
@@ -250,7 +261,7 @@ export class Agent {
 
   window(id) {
     const w = this.desk.windows().find(w => w.id === id);
-    if (!w) throw new Error(`there is no window ${id}: look() lists them`);
+    if (!w) throw new Error(this.desk.closed.has(id) ? `window ${id} is closed: open ${id} brings it back` : `there is no window ${id}: look() lists them`);
     return w;
   }
   row(w) {
@@ -264,7 +275,7 @@ export class Agent {
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, keep: 1, label: 1, stops: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, keep: 1, label: 1, stops: 1, settings: 1, close: 1, remove: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
     if (!does) throw new Error('no such request');
     return timed('call', what, async () => this[what](args));
   }
@@ -274,6 +285,8 @@ export class Agent {
   }
   /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
   async read({window}) {
+    const shut = this.desk.closed.get(window);
+    if (shut) { if (!this.own) this.desk.did(this, `read “${shut.title}”`); return {title: shut.title, text: (await this.desk.contents(window))?.body ?? ''}; }
     const w = this.window(window), name = w.name ?? w.heading();
     const got = await w.says();
     // A program of the desktop's own, as the search, reads for the person.
@@ -301,8 +314,9 @@ export class Agent {
   }
   /** Writes the file `path`, and answers once it is kept: for a window that edits it, as its text is. */
   async keep({path, text}) {
+    const its = this.page?.keeps && this.page.path === path;
     path = path.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
-    if (this.page?.keeps && this.page.path === path) await this.page.keeps(text);
+    if (its || (this.page?.keeps && this.page.path === path)) await this.page.keeps(text);
     else { const theirs = await this.desk.drawn(path, text); if (theirs.length) this.changed(theirs); }
     return {path};
   }
@@ -312,6 +326,12 @@ export class Agent {
     this.free(w);
     w.labels([...plainly(String(label ?? '')).trim()].slice(0, 40).join(''));
     this.desk.did(this, `labeled “${w.heading()}”`, w);
+  }
+  /** The settings of a window as a text, or sets those that the lines of `text` name. */
+  async settings({window, text}) {
+    const w = this.window(window), done = await this.desk.settings(w, text);
+    if (text !== undefined) { if (done.length) this.desk.did(this, `set ${done.map(({name, value}) => `${name} ${plainly(value)}`).join(', ').slice(0, 200)} in “${w.heading()}”`, w); return; }
+    return done;
   }
   /** The source of an app. */
   app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }
@@ -367,18 +387,20 @@ export class Agent {
       const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems} : {})};
     }
-    let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
-    if (!/^\w+:/.test(what)) {
-      const files = await desk.files();
-      if (files.includes(`apps/${path}.tl`) && !files.includes(path)) path = `apps/${path}.tl`;
-      if (!files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
-      const w = await desk.view(path, this);
+    const got = await desk.meant(what), back = !got && await desk.reopened(what);
+    if (back) { desk.did(this, `opened “${back.name ?? back.heading()}” again`, back); return placed(back); }
+    if (got && /^com/.test(got.kind)) throw new Error(`a rule of the person's open.tl makes this ${got.kind} of it: ${got.to}`);
+    if (got && got.kind !== 'site') {
+      if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder: open a file`);
+      const w = await desk.view(got.to, this, got);
       if (w.rest && !had.has(w)) w.opener = this;
-      desk.did(this, `opened ${path}`, w); placed(w);
+      desk.did(this, `opened ${got.to}`, w); placed(w);
       // What is wrong with an app shows once it runs.
       const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems, ms: w.ms} : {})};
     }
+    if (got) what = got.to;
+    if (!/^\w+:/.test(what)) throw new Error(`there is no file ${what}; a site is named http://…`);
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
     await this.reach(...reached(url), {text: `Let ${this.from ?? 'the agent'} open ${url.href} ?`, does: `open the site ${url.href} in a window`});
@@ -510,10 +532,20 @@ export class Agent {
     this.desk.did(this, `closed ${all.length === 1 ? 'a window' : all.length + ' windows'}`);
     return this.look();
   }
+  /** Removes a window, open or closed, with what it held: a chat with its session. */
+  async remove({window}) {
+    const {desk} = this, shut = desk.closed.get(window), w = shut ? null : this.window(window), title = shut?.title ?? w.name ?? w.heading();
+    // It leaves no old copy, as a file does that an agent changes.
+    if (!this.quiet && w?.agent !== this && !await this.asker.ask(`Let ${this.from ?? 'the agent'} remove “${plainly(title)}” for good?`, 'What the window holds goes with it.', {by: this})) throw new Error('the person said no');
+    if (w?.node.isConnected) await this.close({windows: [window]});
+    await desk.removes(window);
+    desk.did(this, `removed “${title}”`);
+  }
   async shell({line, seconds = 30}) {
     if (/[\n\r]/.test(line)) throw new Error('one line at a time');
     const w = this.desk.shell(this);
     this.desk.did(this, `ran ${line}`, w);
+    if (w.terminal.asking || w.terminal.quiet) throw new Error(`your terminal, window ${w.id}, asks the person something: they answer there`);
     if (w.terminal.watching || (w.terminal.began && !w.terminal.idle)) throw new Error(`a line still runs in your terminal, window ${w.id}: read() shows what it prints, and close() of the window ends it`);
     const {output, ended, status} = await w.terminal.watched(line, whole(seconds, 1, 100) * 1000, this.over.signal);
     return {window: w.id, output: output.slice(-OUTPUT_MOST), ended, ...(ended ? {status} : {})};

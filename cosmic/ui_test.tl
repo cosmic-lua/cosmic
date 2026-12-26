@@ -267,14 +267,14 @@ local function test_what_is_opened_goes_with_the_next_view()
       return Ui.button("Go", function()
         Ui.open("guide")
         Ui.edit("notes.md")
-        Ui.show(3, { find = "plan" })
+        Ui.show("k7f2", { find = "plan" })
       end)
     end,
   })
   assert(Json.decode_object(Ui.hear(window, "{}")!)!["open"] == nil)
   local said = Ui.hear(window, '{"view": 1, "node": 1, "event": "press", "value": "", "count": 1}')!
   assert(Json.canonical(Json.encode_any(Json.decode_object(said)!["open"])!)! ==
-      '[{"what":"guide"},{"edit":true,"what":"notes.md"},{"find":"plan","window":3}]', said)
+      '[{"what":"guide"},{"edit":true,"what":"notes.md"},{"find":"plan","window":"k7f2"}]', said)
   assert(Json.decode_object(Ui.hear(window, "{}")!)!["open"] == nil)
 end
 
@@ -351,6 +351,23 @@ local function test_a_slider_stands_between_its_ends()
   assert(parts[1]!.part == 0 and parts[2]!.part == 1)
   heard(window, '{"view": 1, "node": 1, "event": "change", "value": "0.25"}')
   assert(stood == 0.25)
+end
+
+local function test_a_window_has_settings()
+  local size = 14
+  local window = Ui.window({
+    title = "Test",
+    draw = function(): Ui.Node return Ui.text(tostring(size)) end,
+    settings = function(): {Ui.Setting}
+      return { { name = "size", value = tostring(size), least = 10, most = 30, change = function(value: string)
+        size = math.tointeger(tonumber(value)) or 0
+      end } }
+    end,
+  })
+  local first = Ui.hear(window, "{}")!
+  assert(first:find('"settings":[{"least":10,"most":30,"name":"size","value":"14"}]', 1, true) ~= nil, first)
+  assert(heard(window, '{"setting": "size", "value": "16"}').root.text == "16")
+  assert(heard(window, '{"setting": "other", "value": "18"}').root.text == "16")
 end
 
 local function test_two_surfaces_have_two_names()

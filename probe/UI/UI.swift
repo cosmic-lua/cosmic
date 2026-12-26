@@ -24,7 +24,7 @@ final class UI: XCTestCase {
     self.port = port
     safari.launch()
     safari.open(URL(string: "http://localhost:\(port)/")!)
-    sleep(25)
+    sleep(40)
     shot("1-start")
     for name in ["Close", "Dismiss", "Not Now"] where safari.buttons[name].exists { safari.buttons[name].tap() }
     mark("swipes"); swipe(0.3, 0.7); sleep(2); swipe(0.7, 0.2); sleep(2); swipe(0.7, 0.2); sleep(3)
@@ -33,7 +33,8 @@ final class UI: XCTestCase {
     mark("hold, no field"); at(0.35, 0.4).press(forDuration: 1.3); sleep(1); shot("1-no-field")
     mark("tap: keyboard"); at(0.9, 0.3).tap(); sleep(1); at(0.9, 0.3).tap(); sleep(3); shot("2-keyboard")
     mark("hold, keyboard open"); at(0.35, 0.25).press(forDuration: 1.3); sleep(1); shot("3-open"); sleep(2); shot("4-open-later")
-    mark("tap: keyboard"); at(0.9, 0.3).tap(); sleep(1); at(0.9, 0.3).tap(); sleep(3); shot("5-keyboard")
+    mark("run it"); at(0.5, 0.72).tap(); sleep(2); shot("5-pressed")
+    mark("tap: keyboard"); at(0.9, 0.3).tap(); sleep(1); at(0.9, 0.3).tap(); sleep(3)
     mark("the check mark"); at(0.9, 0.61).tap(); sleep(3); shot("6-closed")
     mark("hold, keyboard closed"); at(0.35, 0.4).press(forDuration: 1.3); sleep(1); shot("7-closed-hold"); sleep(2); shot("8-later")
   }
