@@ -77,6 +77,14 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
   the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
+- [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
+  window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
+  moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
+  changes its width. [`cmd/cosmic/tabos/marks.tl`] reads and writes the file, and gives each mark a title in
+  words, such as `a ring around "n4" in window 2 (a.tl), line 5`, so that a program or an agent with no eyes knows what is meant.
+  While the pen is out, two fingers, or Ctrl and the wheel, show the desktop up to six times as large, and the pen draws finer.
+  They may write the file too: the page draws a short list of shapes from it, and none of its markup. A new mark is added to the end of what
+  is there; the eraser writes the file anew, with those shapes alone. [`tests/marks.cjs`] tests this.
 - [`hear.js`] takes what the person says after a press on the microphone. On an iPhone the browser's own recognition hears it, by Apple,
   and the words come while they are said. Elsewhere, and where an iPhone does not let the page have that, a recording goes to
   OpenRouter or OpenAI, by the key that the tab holds. The words come into the message field, to be read before they are sent.
@@ -154,6 +162,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
+[`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
 [`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
@@ -168,6 +177,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
+[`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
@@ -182,6 +192,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
+[`tests/marks.cjs`]: tests/marks.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
