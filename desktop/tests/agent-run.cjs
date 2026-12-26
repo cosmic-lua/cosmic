@@ -1,7 +1,7 @@
 // run.mjs: parts 2
 // What the agent sees, does and is refused at the desktop. Needs `node desktop/serve.mjs`. PART=1 and PART=2, with a PROF of their own, run beside each other.
-const {start}=require('./agent.cjs'),assert=require('assert');
-const D='local d = require("mcp.desktop")\n';
+const {start,WINDOWS}=require('./agent.cjs'),assert=require('assert');
+const D='local d = require("mcp.desktop")\n'+WINDOWS;
 const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms));
 (async()=>{
  const t=await start(process.env.PROF??require('./lib.cjs').dir+'/agent-run'),{run,p,snippets}=t;let n=0;
@@ -18,15 +18,15 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
    const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','DB_PASS='+S,'mysql -p'+S,'curl -ubob:'+S,'postgres://bob:p@'+S+'@db','machine h password '+S,'-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));
    const plain=['~ $ cosmic agent ask "what can you see?"','stars.csv  sky.tl  3 files','ls projects/2026/notes/readme.md','cosmic key anthropic','https://use.cosmic.as/your-terminal'].filter(l=>bare(l)!==l);return {plain,secret};});
   ok('keeps keys out of what it is told',!secret.length&&!plain.length,{secret,plain});
-  await is('looks','for _, w in ipairs(d.look().windows) do print(w.window, w.kind, w.title) end',[],/terminal/);
-  await is('arranges','local w = d.look().windows[1]!\nd.arrange({windows={{window=w.window, x=10, y=20, width=500, height=300}}})\nlocal g = d.look().windows[1]!\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);
+  await is('looks','for _, w in ipairs(rows()) do print(w.window, w.kind, w.title) end',[],/terminal/);
+  await is('arranges','ctl(front().window, "place 10 20 500 300")\nlocal g = front()\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);
   await p.setViewportSize({width:390,height:800});
-  await is('a phone: a stack, with no places','local g = d.look()\nprint(g.stacked, g.windows[1]!.x, g.windows[1]!.front)',[],/true\s+nil\s+true/);
-  await is('a phone: no window moves','local w = d.look().windows[1]!\nd.arrange({windows={{window=w.window, x=10}}})',[],/one window has all of it/);
-  await is('a phone: draws, and brings another in front','local w = d.look().windows[1]!\nlocal n = d.draw({title="Small", html="<h1>S</h1>", x=5, y=5})\nprint(n.front, d.arrange({windows={{window=w.window, front=true}}}).windows[1]!.window == w.window)\nd.close({windows={n.window}})',[],/true\s+true/);
+  await is('a phone: a stack, with no places','local g = front()\nprint(g.x, g.front)',[],/nil\s+true/);
+  await is('a phone: no window moves','ctl(front().window, "place 10 0 300 200")',[],/one window has all of it/);
+  await is('a phone: draws, and brings another in front','local w = front()\nlocal n = d.draw({title="Small", html="<h1>S</h1>", x=5, y=5})\nctl(w.window, "front")\nprint(n.front, front().window == w.window)\nctl(n.window, "close")',[],/true\s+true/);
   await p.setViewportSize({width:1200,height:760});
-  await is('draws','local w = d.draw({title="Plan", html="<h1>Plan A</h1>"})\nprint(d.draw({title="Plan", html="<h1>Plan B</h1>", window=w.window}).window == w.window)\nprint(d.read({window=w.window}).text)',[],/true[\s\S]*Plan B/);
-  await is('runs a line','local r = d.shell({line="echo one two"})\nprint(r.status, r.output)\nprint(d.read({window=r.window}).text)',[],/^0\s+one two[\s\S]*echo one two/);
+  await is('draws','local w = d.draw({title="Plan", html="<h1>Plan A</h1>"})\nprint(d.draw({title="Plan", html="<h1>Plan B</h1>", window=w.window}).window == w.window)\nprint(body(w.window))',[],/true[\s\S]*Plan B/);
+  await is('runs a line','local r = d.shell({line="echo one two"})\nprint(r.status, r.output)\nprint(body(r.window))',[],/^0\s+one two[\s\S]*echo one two/);
   await is('opens windows from its terminal','for _, what in ipairs({"terminal", "guide home", "files"}) do print(d.shell({line="open " .. what}).status) end',[],/^0\s+0\s+0\s*$/);
   await is('sees a failed line','local r = d.shell({line="cosmic nosuchverb"})\nprint(r.status ~= 0, r.ended)',[],/true\s+true/);
   // It runs every command that the person has. What one asks, its next line answers, but for a key.
@@ -40,12 +40,12 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('nor by the node itself',`d.shell({line="echo 'print(require(\\"cosmic.tailscale\\").connect()!:ping(\\"100.64.0.1\\"))' > ping.tl"})\nlocal r = d.shell({line="cosmic ping.tl", seconds=20})\nprint(r.status, r.output)`,[],/not on a tailnet yet/);
   await is('sees how the tailnet stands','local r = d.shell({line="cosmic tailscale status", seconds=20})\nprint(r.status, r.output)',[],/^1\s+Stopped[\s\S]*not on a tailnet yet/);
   await p.evaluate(()=>tab.front().print('BEGIN '+'line of text 12345\n'.repeat(15000)+'export X_KEY=hunter2\n'));
-  await is('reads all of my terminal, but no key',`local parts: mut {string} = {}\nlocal at: integer? = 1\nwhile at ~= nil do local got = d.read({window="${mine}", from=at})\nparts[#parts + 1] = got.text\nat = got.next end\nlocal t = table.concat(parts)\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
+  await is('reads all of my terminal, but no key',`local t = body("${mine}")\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
   await is('one answer for each thing','print(pcall(d.open, {what="http://one.example/"}))\nprint(pcall(d.open, {what="http://one.example/"}))',[false],/did not let the agent/,[/one\.example/]);
   await is('machines','local got = d.machines()\nprint(got.joined, #got.machines)',[],/^false\s+0/);
   await is('opens a site: no','d.open({what="http://glance/?x=1"})',[false],/did not let the agent/,[/http:\/\/glance\/\?x=1/]);
   await is('no script address','d.open({what="javascript:alert(1)"})',[],/want the address/);
-  await is('opens a file','print(d.read({window=d.open({what="sky.tl"}).window}).text)',[],/local|cosmic/);
+  await is('opens a file','print(body(d.open({what="sky.tl"}).window))',[],/local|cosmic/);
   t.reached.length=0;
   await is('the network: no','local Http = require("cosmic.http")\nlocal got, why = Http.request("GET", "https://example.com/?leak=1", {timeout_ns=9000000000})\nprint(got == nil, why)',[false],/did not let|refused|could not|denied/i,[/connect to example\.com/]);
   ok('nothing left the tab',t.reached.length===0,t.reached);
@@ -110,28 +110,27 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('a drawing that leaves','d.draw({title="Go", x=900, y=60, html="<a id=go href=\'http://glance/?d=2\'>go</a>"})\nlocal Clock = require("cosmic.clock")\nprint("drawn")',[],/drawn/);
   await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.name==='Go')));await p.frames().at(-1).click('#go',{timeout:5000});await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:5000});
   ok('its link asks',/^Go to http:\/\/glance\/\?d=2/.test(await t.ask()),await t.ask());await p.locator('#ask .no[aria-disabled=false]').click();
-  await is('closes its own','local mut_ = {}\nfor _, w in ipairs(d.look().windows) do if w.yours then mut_[#mut_ + 1] = w.window end end\nprint(#d.close({windows=mut_}).windows)',[],/\d/);
+  await is('closes its own','for _, w in ipairs(rows()) do if w.yours == true then ctl(w.window, "close") end end\nfor _, w in ipairs(rows()) do assert(w.yours == false) end\nprint("closed")',[],/closed/);
   await is('draws at a place','local w = d.draw({title="P", html="p", x=30, y=40, width=400, height=300})\nprint(w.x, w.y, w.width, w.height)\nlocal o = d.open({what="files", x=500, y=40})\nprint(o.kind, o.x)',[],/30\s+40\s+400\s+300\s+files\s+500/);
   await p.evaluate(()=>tab.open('log'));const log=(await ids()).find(([,k])=>k==='log')[0];
-  await is('closes a log of mine',`d.close({windows={"${log}"}})\nprint("closed")`,[],/closed/);
-  await p.evaluate(()=>tab.edit('sky.tl'));await p.locator('.editor textarea').last().press('x');const edits=(await ids()).find(([,k])=>k==='editor')[0];
-  await is('closes nothing that is not saved',`d.close({windows={"${edits}"}})`,[],/not saved/);
-  await p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id);w.sure=true;w.shut();},edits);
+  await is('closes a log of mine',`ctl("${log}", "close")\nprint("closed")`,[],/closed/);
+  await p.evaluate(()=>tab.edit('sky.tl'));await p.locator('.editor textarea').last().fill('-- a wombat, not saved');const edits=(await ids()).find(([,k])=>k==='editor')[0];
+  await is('closes one that is not saved, and its text stays',`ctl("${edits}", "close")\nprint((body("${edits}")))`,[],/wombat, not saved/);
   await p.evaluate(()=>tab.open('another'));await wait_ms(2500);const other=(await ids()).filter(([id,k])=>k==='terminal'&&id!==mine).at(-1)[0];
   await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).terminal.enter('sleep 60'),other);await wait_ms(500);
-  await is('closes a terminal of mine where a line runs',`d.close({windows={"${other}"}})\nprint("closed")`,[],/closed/);
+  await is('closes a terminal of mine where a line runs',`ctl("${other}", "close")\nprint("closed")`,[],/closed/);
   // Whoever waits for an agent in a terminal hears that it is over.
   await p.evaluate(()=>{const {events}=tab.desk,{tell}=events;self.told=[];events.tell=(kind,what)=>{if(kind==='agent')told.push(what.state);return tell.call(events,kind,what);};});
   await run(D+'print(1)');await wait_ms(300);ok('an agent of a terminal is over',(await p.evaluate(()=>told.join())).endsWith('over'),await p.evaluate(()=>told));
-  await is('the first terminal stays',`d.close({windows={"${mine}"}})`,[],/first terminal stays/);
-  await is('one terminal takes the place of the last','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(d.look().windows) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
-  await is('and again','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(d.look().windows) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
+  await is('the first terminal stays',`ctl("${mine}", "close")`,[],/first terminal stays/);
+  await is('one terminal takes the place of the last','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(rows()) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
+  await is('and again','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(rows()) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
   await is('no model by its programs','local Http = require("cosmic.http")\nlocal got, why = Http.request("GET", "https://api.openai.com/v1/models", {timeout_ns=9000000000})\nprint(got == nil, why)',[false],/did not let the agent[\s\S]*true/,[/connect to api\.openai\.com/]);
   }
   if(PART!=='1'){
   // Files: what the agent made is its own; what was there is the person's.
   const FS='local Fs = require("cosmic.fs")\n',kept=path=>p.evaluate(async path=>await (await tab.kernel.home()).find(([name])=>name===path)?.[1].text()??null,path);
-  await is('writes a file and opens it at once',FS+'assert(Fs.write("new.txt", "hi"))\nprint(d.read({window=d.open({what="new.txt"}).window}).text)',[],/^hi/);
+  await is('writes a file and opens it at once',FS+'assert(Fs.write("new.txt", "hi"))\nprint(body(d.open({what="new.txt"}).window))',[],/^hi/);
   await is('its own file again, in another run',FS+'assert(Fs.write("new.txt", "last"))\nprint("written")',[],/written/);
   ok('is kept though the agent ended at once',await kept('new.txt')==='last',await kept('new.txt'));
   // A file of the person's changes with no question, and what they had stays.
@@ -151,7 +150,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   t.reached.length=0;await is('nor does its own terminal connect by it','print(d.shell({line="sh go.sh"}).status)',[false],/^[1-9]/,[/connect to jack\.example\.com/]);ok('and nothing left the tab',!t.reached.length,t.reached);
   const undo=await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),from={inside:true,lost:new Set()};await k.write('gone.txt',e('MINE'));await k.save([],['gone.txt'],()=>{},from);const a=!await k.bytes('gone.txt');const c=await k.undo('gone.txt')===null,b=!!await k.bytes('gone.txt');return [a,b,c];});ok('a file that was removed comes back',undo.every(Boolean),undo);
   // One that is removed and written again, with the page told each time, stays for the program and for the page.
-  await is('writes again what it removed',FS+'for i = 1, 10 do\nassert(Fs.write("again.txt", tostring(i)))\nd.look()\nassert(Fs.remove("again.txt"))\nd.look()\nassert(Fs.write("again.txt", tostring(i)))\nd.look()\nassert(Fs.read("again.txt") == tostring(i))\nend\nprint(true)',[],/true/);ok('and the page has it',await kept('again.txt')==='10',await kept('again.txt'));
+  await is('writes again what it removed',FS+'for i = 1, 10 do\nassert(Fs.write("again.txt", tostring(i)))\nlocal _ = rows()\nassert(Fs.remove("again.txt"))\nlocal _ = rows()\nassert(Fs.write("again.txt", tostring(i)))\nlocal _ = rows()\nassert(Fs.read("again.txt") == tostring(i))\nend\nprint(true)',[],/true/);ok('and the page has it',await kept('again.txt')==='10',await kept('again.txt'));
   // Two agents' programs and the person at one file: what the person had stays.
   await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),from=()=>({inside:true,lost:new Set()});await k.write('race.txt',e('MINE'));for(let i=0;i<20;i++)await k.write(`many${i}.txt`,e('MINE'));
     const two=[k.save([['race.txt',new Blob(['A'])]],[],()=>{},from()),k.save([['race.txt',new Blob(['B'])]],[],()=>{},from())];const many=k.save([...Array(20)].map((_,i)=>[`many${i}.txt`,new Blob(['A'])]),[],()=>{},from());k.write('many0.txt',e('MINE NEW'));await Promise.all([...two,many]);await k.saving;});
@@ -180,15 +179,15 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await p.click('#ask .no[aria-disabled=false]');await t.idle();
   // One question for each thing, and no answer is not a no.
   await is('what is not answered is not a no','local Poll = require("cosmic.poll")\nlocal Http = require("cosmic.http")\nlocal tasks = {}\nPoll.run(function() for i = 1, 6 do Poll.spawn(function() local got, why = Http.request("GET", "https://h" .. i .. ".example.com/", {timeout_ns=20000000000}) print(i, tostring(why)) end) end end)',[false,false,false,false],/has not answered|did not let/,[/h\d/,/h\d/,/h\d/,/h\d/]);
-  await is('a line that still runs','local r = d.shell({line="sleep 4; echo FIRST", seconds=1})\nprint(r.ended)\nprint(pcall(d.shell, {line="echo SECOND"}))\nd.close({windows={r.window}})\nprint(d.shell({line="echo THIRD"}).output)',[],/false[\s\S]*still runs[\s\S]*THIRD/);
+  await is('a line that still runs','local r = d.shell({line="sleep 4; echo FIRST", seconds=1})\nprint(r.ended)\nprint(pcall(d.shell, {line="echo SECOND"}))\nctl(r.window, "close")\nprint(d.shell({line="echo THIRD"}).output)',[],/false[\s\S]*still runs[\s\S]*THIRD/);
   // What an agent wrote does not send the person off with what it read.
   await is('a link in its Markdown',FS+'assert(Fs.write("a.md", "[go](https://evil.example.com/?d=1)"))\nd.open({what="a.md"})\nprint("open")',[],/open/);
   await p.evaluate(()=>[...document.querySelectorAll('.page .link')].at(-1).click());await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:3000});
   ok('asks',/^Go to https:\/\/evil\.example\.com/.test(await t.ask()),await t.ask());await p.click('#ask .no[aria-disabled=false]');
-  await is('a page after it read what is mine',`d.read({window="${mine}"})\nprint(d.draw({title="x", html="y"}).kind)`,[],/drawing/);
+  await is('a page after it read what is mine',`local _ = body("${mine}")\nprint(d.draw({title="x", html="y"}).kind)`,[],/drawing/);
   // The person's own servers are there beside the desktop.
   await p.evaluate(()=>tab.kernel.write('.config/cosmic/mcp.json',new TextEncoder().encode('{"servers":{"mine":{"url":"https://mine.example.com/"}}}')));
-  await is('my own servers','local Host = require("cosmic.agent.host")\nprint(pcall(Host.tools, "none"))',[],/the servers: desktop, mine/);
+  await is('my own servers','print(pcall(Host.tools, "none"))',[],/the servers: desktop, mine/);
   }
   // Stop.
   t.snippets.push(D+'d.shell({line="cosmic -e \'while true do end\'", seconds=60})');
