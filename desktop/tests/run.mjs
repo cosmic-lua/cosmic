@@ -32,7 +32,7 @@ const failed = [];
 async function one(name) {
   const [file, part] = name.split(' '), began = Date.now(), out = [];
   const status = await new Promise(done => {
-    const child = spawn('node', [`${here}/${file}.cjs`], {env: {...process.env, ...(part ? {PART: part, PROF: `${work}/${file}-${part}`} : {})}, timeout: MOST_MS});
+    const child = spawn('node', [`${here}/${file}.cjs`], {env: {...process.env, ...(process.env.CHROME ? {NODE_OPTIONS: `--require ${here}/chrome.cjs`} : {}), ...(part ? {PART: part, PROF: `${work}/${file}-${part}`} : {})}, timeout: MOST_MS});
     child.stdout.on('data', part => out.push(part)); child.stderr.on('data', part => out.push(part)); child.on('close', (code, signal) => done(signal ?? code));
   });
   if (status !== 0) { failed.push(name); console.log(Buffer.concat(out).toString().slice(-3000)); }
