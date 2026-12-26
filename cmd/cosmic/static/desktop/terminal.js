@@ -440,15 +440,20 @@ export class Terminal {
       take();
       this.breaks++; this.later = [];
       if (this.talk?.works() && this.idle && !input.value && !this.holds) return this.talk.stop();
-      this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
-      this.asking = null; this.quiet = false; this.field();
-      this.idle = false; this.shell.interrupt();
+      this.breaks_off();
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
     else if (event.key === 'ArrowUp') { take(); if (this.at > 0) this.show(--this.at); }
     else if (event.key === 'ArrowDown') { take(); if (this.at < this.past.length) this.show(++this.at); }
     else if (event.key === 'Tab' && this.idle && input.value) { take(); this.complete(); }
+  }
+  /** Gives up what is typed, what is asked and the line that runs. */
+  breaks_off() {
+    const {input} = this;
+    this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
+    this.asking = null; this.quiet = false; this.field();
+    this.idle = false; this.shell.interrupt();
   }
   show(at) { this.to = null; this.input.value = this.past[at] ?? ''; this.input.setSelectionRange(this.input.value.length, this.input.value.length); }
   /** Finishes the word before the end of the line: a command, or a file. */

@@ -47,10 +47,12 @@
 ---     {"type":"session","id":7}            the session (rpc adds
 ---                                          "unfinished", true or false,
 ---                                          and "model", which answers)
----     {"type":"message","message":{...}}   a message joined the
+---     {"type":"message","message":{...},"at":"...","model":"..."}
+---                                          a message joined the
 ---                                          conversation, as the API
 ---                                          takes it: a prompt, a reply,
----                                          or tool results
+---                                          or tool results; when it came,
+---                                          and the model of a reply
 ---     {"type":"delta","text":"...","index":0}   a piece of the model's
 ---                                          words as they arrive, before
 ---                                          the message that holds them;
@@ -153,6 +155,7 @@ local Show = require("cosmic.agent.show")
 local Stream = require("cosmic.stream")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local Time = require("cosmic.time")
 local TerminalText = require("internal.build.terminal_text")
 local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
@@ -370,8 +373,6 @@ local record Openings
   mut refusals: integer
   --- How many messages the person had written then.
   mut said: integer
-  --- The file of `--transcript`, which each start of the session goes on with.
-  mut transcript?: Fs.File
 end
 
 --- What a held session that was granted a path goes on with, started again.
@@ -430,62 +431,6 @@ local record Run
   mut notes?: function(): {Auto.Note}
   --- Where the session runs unheld: the session, once it is there.
   mut judged?: Agent.Session
-  --- Writes a message of the session to the file of `--transcript`.
-  mut transcript?: function(message: Json.Value)
-end
-
---- The variable that names the descriptor by which a held session writes its transcript, and that descriptor in it.
-local TRANSCRIPT <const> = "COSMIC_AGENT_TRANSCRIPT_FD"
-local TRANSCRIPT_FD <const> = 203
-
---- The file of `--transcript`, or false where none is asked for. A held session is given it open, by its starter:
---- the file may lie where neither the session nor its tools reach. [`transcribes`] empties it.
-local function transcript_file(r: Run, got: Flags.Parsed): (Fs.File | false) | (nil, Failure)
-  local path = got.values["--transcript"]
-  if path == nil then return false end
-  if r.io.env("COSMIC_AGENT_HELD") == "1" and r.io.env(TRANSCRIPT) ~= nil then
-    return Fs.from_fd(TRANSCRIPT_FD)
-  end
-  -- No link that a command may have left there is followed. It is open to be read too: a session that nests is handed no
-  -- file that is open for writing alone, or for appending.
-  local fd, why, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
-  if fd == nil then
-    local link, _ = Fs.lstat(path)
-    if link ~= nil and link.kind == "link" then
-      return nil, Failure.new("it is a link; name the file itself", path)
-    end
-    return nil, Failure.of_errno(errno, why, path)
-  end
-  return Fs.from_fd(fd)
-end
-
---- Begins the transcript of `s` in `file`, with what was said before, and tells the run to go on with it. The file was left as it
---- was until here, where the session is sure to start and to be this run's alone.
-local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File)
-  -- A held session that is started again finds the file with all that was said.
-  local there = r.again_id ~= nil and r.io.env("COSMIC_AGENT_HELD") == "1"
-  local lost = false
-  local function loses(why: string)
-    lost = true
-    r.complain(name .. ": --transcript: " .. why .. "; the session goes on without it")
-  end
-  local at, _ = sys.fstat(file.fd)
-  if not there and at ~= nil and at.kind == "file" then
-    -- It holds what the tools read, as the sessions do, so it is for its owner alone.
-    local kept, mode_why = sys.fchmod(file.fd, 0x180)
-    local emptied, why = sys.ftruncate(file.fd, 0)
-    if not kept then loses(mode_why) elseif not emptied then loses(why) end
-  end
-  local write = Show.transcript(function(text: string)
-    if lost or there then return end
-    local ok, why = file:write(text)
-    if not ok then loses(tostring(why)) end
-  end, { most_lines = 40 })
-  for _, message in ipairs(s.messages) do
-    write(message)
-  end
-  there = false
-  r.transcript = write
 end
 
 --- Whether the run is a chat that asks about each host its commands are refused ([`Ask`]): one on a terminal, whose
@@ -521,11 +466,18 @@ local function cwd(r: Run): string
   return here or r.io.env("PWD") or "."
 end
 
---- The sessions database, or nil and why.
-local function store(r: Run): (Sqlite.Handle) | (nil, Failure)
+--- Where the sessions database lies, or nil and why.
+local function store_path(r: Run): (string) | (nil, Failure)
   local dir, why = Fs.data_dir("cosmic", { environment = r.environment })
   if dir == nil then return nil, Failure.within(why, "no data directory") end
-  return Sessions.open(dir .. "/agent/sessions.db")
+  return dir .. "/agent/sessions.db"
+end
+
+--- The sessions database, or nil and why.
+local function store(r: Run): (Sqlite.Handle) | (nil, Failure)
+  local path, why = store_path(r)
+  if path == nil then return nil, why end
+  return Sessions.open(path)
 end
 
 --- What `--modules` lets snippets load code from ([`Worker.Options`] `modules`): nil where it is not given, {} for
@@ -728,12 +680,12 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): (Sandbox.Poli
   return tools_policy(here, config)
 end
 
---- Why a file that `got` or the environment names, for the agent itself to read or write, is refused, or "": a command may
+--- Why a file that `got` or the environment names, for the agent itself to read, is not read, or "": a command may
 --- have left the link that leads to it. The certificates are not among them ([`session_policy`]).
 local function planted_file(r: Run, got: Flags.Parsed, here: string): string
   local named: {{string}} = { { "--run-text", got.values["--run-text"] or "" },
     if got.values["--mcp"] ~= nil then { "--mcp", got.values["--mcp"] or "" } else { "the MCP config", mcp_config(r) } end,
-    { "GITHUB_APP_KEY_FILE", r.io.env("GITHUB_APP_KEY_FILE") or "" }, { "--transcript", got.values["--transcript"] or "" },
+    { "GITHUB_APP_KEY_FILE", r.io.env("GITHUB_APP_KEY_FILE") or "" },
     -- Read where no key is given ([`Auth.from`]).
     { "ANTHROPIC_IDENTITY_TOKEN_FILE", if (r.io.env("ANTHROPIC_API_KEY") or "") == "" and
         (r.io.env("ANTHROPIC_AUTH_TOKEN") or "") == "" then r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or "" else "" end } }
@@ -1427,19 +1379,11 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
     r.complain(name .. ": " .. stop.why)
     code = stop.code
   else
-    local file, file_why = transcript_file(r, got)
-    if file == nil then
-      r.complain(name .. ": --transcript: " .. tostring(file_why))
-      code = bare.undone
-    else
-      if file ~= false then transcribes(r, name, opened.session, file) end
-      local judging = judges_for_page(r, opened.session, opened.on)
-      code = go(opened.session)
-      if judging ~= nil then
-        judging:cancel()
-        local _, _ = judging:join()
-      end
-      if file ~= false then local _, _ = file:close() end
+    local judging = judges_for_page(r, opened.session, opened.on)
+    code = go(opened.session)
+    if judging ~= nil then
+      judging:cancel()
+      local _, _ = judging:join()
     end
     opened.session:close()
     local lock = opened.lock
@@ -1476,11 +1420,7 @@ local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), 
   local held_signals = r.io.hold()
   local held: mut {string} = steers or {}
   local was_on, was_steering, was_stopping = s.on, s.steering, s.stopping
-  local write = r.transcript
-  s.on = if write == nil then on else function(event: Agent.Event)
-    if event.kind == "message" then write(event.message) end
-    on(event)
-  end end
+  s.on = on
   s.steering = function(): {string}
     if poll ~= nil then poll() end
     local out: mut {string} = {}
@@ -1941,8 +1881,14 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         c = command(line)
       end
       if c ~= nil and c["type"] == "history" then
-        for _, message in ipairs(s.messages) do
-          emit(r, { type = "message", past = true, message = message })
+        local db, id = s.db, s.id
+        local kept, why: ({Sessions.Kept})?, Failure? = nil, nil
+        if db ~= nil and id ~= nil then kept, why = Sessions.since(db, id, 0) end
+        if why ~= nil then emit(r, { type = "error", error = tostring(why) }) end
+        for _, one in ipairs(kept or {}) do
+          local past = Show.message(one.message, one.at, one.model)
+          past["past"] = true
+          emit(r, past)
         end
         emit(r, { type = "history", messages = #s.messages })
       elseif c ~= nil and c["type"] == "abort" then
@@ -2037,7 +1983,10 @@ local function printed(r: Run, text: string): integer
   return bare.written(r.complain, r.io.out(text .. "\n"))
 end
 
---- `cosmic agent show`: a kept session as Markdown, the newest in this directory or the one `--session` names.
+--- How often `show --follow` looks for more.
+local FOLLOWS <const> = Clock.ms(200)
+
+--- `cosmic agent show`: a kept session as Markdown or as lines of JSON, the newest in this directory or the one `--session` names.
 local function show(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("show: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "show" }))
@@ -2067,13 +2016,65 @@ local function show(r: Run, got: Flags.Parsed): integer
     end
     id = latest
   end
-  local history, read_why = Sessions.read(db, id)
-  local _, _ = db:close()
-  if history == nil then
-    r.complain("show: " .. tostring(read_why))
+  -- What is said where the session is not there, or not there any more.
+  local function lost(began: (integer | false)?, began_why: Failure?): integer
+    local _, _ = db:close()
+    r.complain("show: " .. (if began == nil then tostring(began_why) else "no session " .. tostring(id) end))
     return bare.undone
   end
-  return printed(r, (Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
+  local began, began_why = Sessions.began(db, id)
+  if began == nil or began == false then return lost(began, began_why) end
+  local delivered = true
+  local function put(text: string)
+    if not delivered then return end
+    local out, out_why = r.io.out(text)
+    delivered = bare.delivered(r.complain, out, out_why)
+  end
+  local zone, _ = Time.local_zone()
+  local records = Show.records()
+  local write = Show.transcript(put, { most_lines = if got.set["--full"] == true then nil else 40 end, zone = zone })
+  local json, follows = got.set["--json"] == true, got.set["--follow"] == true
+  -- Which file the database is: one deleted meanwhile is still open here, and gets no more.
+  local function file(): string
+    local path, _ = store_path(r)
+    if path == nil then return "" end
+    local at, _ = Fs.stat(path)
+    return if at == nil then "" else tostring(at.dev) .. ":" .. tostring(at.ino) end
+  end
+  local opened = file()
+  local after = 0
+  while delivered do
+    local kept, why_not = Sessions.since(db, id, after)
+    -- The id of a session that was deleted may be another's by now.
+    local still, still_why = Sessions.began(db, id)
+    if kept == nil or still ~= began then
+      return lost(if kept == nil then nil else still end, why_not or still_why)
+    end
+    for _, one in ipairs(kept) do
+      after = one.seq
+      if json then
+        put(assert(Json.encode(Show.message(one.message, one.at, one.model))) .. "\n")
+      else
+        for _, happened in ipairs(records.read(one.message, one.at, one.model)) do
+          write(happened)
+        end
+      end
+    end
+    if not follows then
+      if not json then
+        for _, waiting in ipairs(records.waiting()) do
+          write(waiting)
+        end
+      end
+      break
+    end
+    -- True where the reader of a pipe has gone: nothing else is waited for.
+    local gone, _ = Poll.wait(Fs.stdout.fd, 0, FOLLOWS)
+    if gone == true then break end
+    if file() ~= opened then return lost(false, nil) end
+  end
+  local _, _ = db:close()
+  return if delivered then bare.ok else bare.undone end
 end
 
 local function prompt(r: Run, got: Flags.Parsed): integer
@@ -2325,7 +2326,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     reads[#reads + 1] = context.path
   end
   -- The secrets go by a descriptor (Auth.hand), not by the environment.
-  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true, [TRANSCRIPT] = true }
+  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true }
   for _, name in ipairs(Auth.SECRETS) do
     kept[name] = true
   end
@@ -2336,7 +2337,6 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   table.sort(env)
   local set_env: mut {string: string} = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "",
     [CHOSEN] = r.io.env(CHOSEN) or "", [GOES_ON] = goes_on(r) }
-  if got.values["--transcript"] ~= nil then set_env[TRANSCRIPT] = tostring(TRANSCRIPT_FD) end
   -- The session makes the tools' policy again, and the person's git config is not there.
   if config.person ~= nil then
     for name, value in pairs(Policy.commits_as(config.person)) do
@@ -2547,21 +2547,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
   end
-  local handed_on: mut {integer: integer} = {}
-  for number, fd in pairs(handed.fds) do
-    handed_on[number] = fd
-  end
-  local kept = if from ~= nil then from.openings.transcript else nil end
-  local file, file_why: (Fs.File | false)?, Failure? = kept, nil
-  if file == nil then file, file_why = transcript_file(r, got) end
-  if file == nil then
-    handed.release()
-    r.complain(name .. ": --transcript: " .. tostring(file_why))
-    return bare.undone
-  end
-  -- It stays open until this run ends, for a session that is started again.
-  if file ~= false then handed_on[TRANSCRIPT_FD] = file.fd end
-  local start: Child.Options = { policy = held_to, cwd = here, fds = handed_on, timeout_ns = Child.FOREVER }
+  local start: Child.Options = { policy = held_to, cwd = here, fds = handed.fds, timeout_ns = Child.FOREVER }
   local ended: Child.Result? = nil
   local trouble: Failure? = nil
   local command = { program, table.unpack(words) }
@@ -2586,9 +2572,12 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local judged = openings.judged or Auto.new(talk_now, pipes.note, asker)
     judged:moves(talk_now, pipes.note)
     openings.judged = judged
-    if file ~= false then openings.transcript = file end
+    local fds: mut {integer: integer} = {}
+    for number, fd in pairs(handed.fds) do
+      fds[number] = fd
+    end
     for number, fd in pairs(pipes.fds) do
-      handed_on[number] = fd
+      fds[number] = fd
     end
     local granted: mut {string} = {}
     Poll.run(function()
@@ -2623,7 +2612,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
           end
         end
       end) else nil end
-      ended, trouble = HeldRun.run(command, { ...start,
+      ended, trouble = HeldRun.run(command, { ...start, fds = fds,
         ask_connect = function(host: string, port: integer): Child.Approval?
           if pipes.said().auto then return judged:decide(host, port) end
           return if asker ~= nil then asker:decide(host, port) else nil end

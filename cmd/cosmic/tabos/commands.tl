@@ -35,6 +35,14 @@ local record Desk
   signed_in: function(pasted: string): (string) | (nil, Failure)
 end
 
+--- What runs in a window.
+local record Running
+  --- The window's name, in quotes.
+  window: string
+  --- What runs there, in words.
+  runs: string
+end
+
 --- What the page gives.
 local record Asked
   --- The words after `cosmic`.
@@ -47,6 +55,8 @@ local record Asked
   locked: boolean
   --- The version of the page that runs, "" where it was not published as one.
   page: string
+  --- What runs in the windows, but for this command.
+  runs: {Running}
 end
 
 --- What the page does then.
@@ -73,6 +83,7 @@ end
 local record Commands
   type Desk = Desk
   type Asked = Asked
+  type Running = Running
   type Answer = Answer
 end
 
@@ -82,12 +93,13 @@ local KEY <const> = "cosmic key anthropic|openai|openrouter|github [--clear | --
 local STATUS <const> = [[cosmic status
 
 Says which version of the desktop runs and whether there is a newer one, whether a passkey locks
-this tab, and how its tailnet, its WireGuard tunnel and its store stand.
+this tab, how its tailnet, its WireGuard tunnel and its store stand, and what runs in its windows.
 ]]
 local UPDATE <const> = [[cosmic update
 
 Loads the newest version of the desktop, where this is not it. Your windows and files come back, and
-a locked tab asks for its passkey. What runs in a terminal ends, and what you typed into a site is lost.
+a locked tab asks for its passkey. What runs in them ends, once you say so, and what you typed into a
+site is lost.
 ]]
 
 --- The string `name` of `one`, "" for none.
@@ -313,6 +325,15 @@ local function tailnet(desk: Desk): string
     (if (approve or "") ~= "" then "; it must be approved again at " .. approve! else "" end)
 end
 
+--- A line for each thing that runs, after `before`.
+local function running(asked: Asked, before: string): string
+  local out: mut {string} = {}
+  for i, one in ipairs(asked.runs) do
+    out[i] = before .. one.window .. ": " .. one.runs:gsub("%s+", " ") .. "\n"
+  end
+  return table.concat(out)
+end
+
 --- How the stored desktop stands, in words. `cosmic store` says more.
 local function stored(desk: Desk): string
   local trouble = desk.trouble()
@@ -343,7 +364,8 @@ local function status(desk: Desk, asked: Asked): Answer
   for i, row in ipairs(rows) do
     out[i] = ("%-10s %s\n"):format(row[1]!, row[2]!)
   end
-  return { text = table.concat(out) }
+  local runs = if #asked.runs > 0 then "runs" .. running(asked, "           "):sub(5) else "runs       nothing\n" end
+  return { text = table.concat(out) .. runs }
 end
 
 local function update(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
@@ -353,7 +375,8 @@ local function update(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   local there, why = newest(desk)
   if there == nil then return nil, why end
   if there == asked.page then return { text = "This is the newest version.\n" } end
-  return { text = "There is a newer version.\n", update = true }
+  if #asked.runs == 0 then return { text = "There is a newer version.\n", update = true } end
+  return { text = "There is a newer version. The update ends what runs:\n\n" .. running(asked, "  ") .. "\n", update = true, question = "End it, and update? Type yes: " }
 end
 
 --- Does what `asked` says.
