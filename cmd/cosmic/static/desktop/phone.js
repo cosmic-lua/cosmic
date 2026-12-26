@@ -81,7 +81,7 @@ function switches(desk, {all, front, opens}) {
   const draw = () => rows.replaceChildren(...all().map(w => {
     const {classList} = w.node, says = [classList.contains('agents') && 'Agent', classList.contains('apps') && 'App', {asks: 'asks you', working: 'at work'}[w.state]].filter(Boolean).join(', ');
     const to = make('button', {className: 'to', onclick: () => goes(w)}, make('span', {}, w.label ? `${w.heading()} (${w.label})` : w.heading()), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
-    // One that is not saved says so in its bar, and stays.
+    // One whose change would be lost says so in its bar, and stays.
     if (!w.main) row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { if (all().includes(w)) w.shut(); if (all().includes(w)) goes(w); else draw(); }}));
     return row;
   }), make('p', {className: 'new'}, ...Object.entries(opens).map(([name, open]) => make('button', {textContent: name, onclick: () => { list.hidePopover(); open(); }}))));

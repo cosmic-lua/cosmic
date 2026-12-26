@@ -59,7 +59,7 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   // Whoever wrote it, it runs, and an agent opens its own.
   await put('apps/theirs.tl',counter.replace('"Bad"','"Theirs"'),'agent');await open('theirs');
   ok('one that an agent\'s program wrote runs, with no question',Number(await shows(app('Theirs'),'.ui-text',x=>Number(x)>0))>0&&!await t.ask(),await app('Theirs').innerText());
-  await p.evaluate(()=>tab.open('terminal'));const mine=await t.run('local d = require("mcp.desktop")\nassert(require("cosmic.fs").write("apps/own.tl", [==['+counter.replace('"Bad"','"Own"')+']==]))\nlocal w = d.open({what="own"})\nprint(w.kind, w.file, #w.problems, d.read({window=w.window}).text)\nassert(require("cosmic.fs").write("apps/wrong.tl", "local x: integer = nil"))\nprint(d.open({what="apps/wrong.tl"}).problems[2])');
+  await p.evaluate(()=>tab.open('terminal'));const mine=await t.run('local d = require("mcp.desktop")\nassert(require("cosmic.fs").write("apps/own.tl", [==['+counter.replace('"Bad"','"Own"')+']==]))\nlocal w = d.open({what="own"})\nprint(w.kind, w.file, #w.problems, require("cosmic.fs").read("/dev/windows/" .. w.window .. "/body"))\nassert(require("cosmic.fs").write("apps/wrong.tl", "local x: integer = nil"))\nprint(d.open({what="apps/wrong.tl"}).problems[2])');
   ok('an agent opens its own, and reads what is wrong',/app\s+apps\/own.tl\s+0\s+\d+/.test(mine.said)&&/want|integer/.test(mine.said.split('\n').slice(1).join())&&!mine.asked.length,mine);
 
   // One that is busy for a while loses nothing of what is done meanwhile, and hears nothing of its own writes.
@@ -92,7 +92,7 @@ local said = start()
 Ui.run({ title = "Keys", key = function(key: string) keys = keys .. key .. "," end, draw = function(): Ui.Node
   return Ui.column({ Ui.text(keys), Ui.text(said, "soft"), Ui.field("Name", typed, { change = function(text: string) typed = text end }),
     Ui.button("Start", function() said = start() .. " / " .. start() end),
-    Ui.button("Look", function() said = "size " .. tostring(Ui.desk("look")!["width"]) end) })
+    Ui.button("Look", function() said = "size " .. (if Ui.desk("log") ~= nil then "1" else "none" end) end) })
 end })
 `);await open('keys');const keys=app('Keys'),soft=want=>shows(keys,'.ui-text[data-tone=soft]',want),heard=want=>shows(keys,'.ui-text:not([data-tone])',want);
   ok('an app starts no agent by itself',/where the person presses/.test(await soft(x=>x)),await keys.innerText().catch(()=>null));

@@ -273,7 +273,7 @@ local record Ui
     draw: function(): Node
     --- what can be set of it, asked for with each view
     settings?: function(): {Ui.Setting}
-    --- whether something in it is not saved: a window that is closed then asks first
+    --- whether something in it is not saved: the window then closes at the second press alone
     unsaved?: function(): boolean
     --- called with the path of a file of the desktop that something else changed, made or removed, before `draw`
     changed?: function(path: string)
@@ -335,7 +335,7 @@ Ui.IN_WINDOW = "COSMIC_WINDOW"
 --- Where the desktop answers a program ([`Ui.desk`]).
 local DESKTOP <const> = "/run/desktop.sock"
 
---- How long it may take, in nanoseconds: a call may wait 100 seconds for each question to the person, or for what happens.
+--- How long it may take, in nanoseconds: a call may wait 100 seconds for each question to the person.
 local ANSWER_NS <const> = 600 * 1000000000
 
 --- The longest line that an app hears, which holds the text of one field.
@@ -578,7 +578,7 @@ function Ui.open(what: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { what = what, find = if opts ~= nil then opts.find else nil end }
 end
 
---- Brings the window to the front whose id is `window`, as `look` of the desktop's server says them.
+--- Brings the window to the front whose id is `window`, as `/dev/windows` lists them.
 function Ui.show(window: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { window = window, find = if opts ~= nil then opts.find else nil end }
 end
@@ -740,7 +740,7 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
 end
 
 --- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
---- `Ui.desk("look")` has the windows, and `Ui.desk("close", { windows = Json.array({ 3 }) })` closes one. `cosmic docs desktop-apps` lists
+--- `Ui.desk("shell", { line = "ls" })` runs a line in a terminal. The windows are files, in `/dev/windows`. `cosmic docs desktop-apps` lists
 --- them. "agent" and "tell" cost money: each press of a button, of Enter in a field, or of Ctrl-S in an editor, pays for one of them at most, in the 5 seconds
 --- after it. Nil and a [`Failure`] where the
 --- desktop refused it, or there is none.
