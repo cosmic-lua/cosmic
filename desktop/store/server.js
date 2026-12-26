@@ -48,6 +48,7 @@ const MADE_MOST = 100, UNUSED_MS = 7 * DAY_MS, PAGE = 100;
 const SAID_DAY = 10, SAID_MOST = 200;
 /** How often one network asks for an invite in a day, how many wait at most, how long one waits, and how large it is. */
 const ASKED_DAY = 3, ASKED_MOST = 50, ASKED_MS = 30 * DAY_MS, ASKED_SIZE = 16 << 10;
+const NOBODY = 'the store has no owner now who could read it: try again another day';
 const ORIGINS = /^(https:\/\/(use\.cosmic\.as|cosmic-desktop\.cosmic-as\.workers\.dev)|http:\/\/localhost:\d+)$/;
 
 const encoder = new TextEncoder();
@@ -165,7 +166,7 @@ async function ask(request, env) {
   }
   if (feedback) {
     if (typeof said?.key !== 'string' || !/^[0-9a-f]{2368}$/.test(said.key)) return refuse(400, 'say the key');
-    await list(env).hear(said.key);
+    await list(env).hear(key, said.key);
     return say(201, {});
   }
   if (name) {
@@ -345,7 +346,11 @@ export class Invites extends DurableObject {
     this.sql.exec('INSERT INTO made VALUES (?, ?, ?, 0)', key, hash, kind);
     return {bytes: may.bytes};
   }
-  back(key) { this.sql.exec('UPDATE made SET gone = 1 WHERE key = ?', key); }
+  back(key) {
+    const [made] = this.rows('UPDATE made SET gone = 1 WHERE key = ? AND NOT gone RETURNING invite, kind', key);
+    // What was sealed to the owner's desk opens nowhere now, and nothing more is to be sealed to it.
+    if (made?.kind === 'desk' && made.invite === this.env.OWNER) this.sql.exec('DELETE FROM owner; DELETE FROM ask WHERE number IN (SELECT number FROM feedback); DELETE FROM feedback');
+  }
 
   /** Makes the invite `name`: whether it `replaced` one, whose code serves no more, or null where that has boxes. */
   add(name, hash, ms = UNUSED_MS) {
@@ -373,7 +378,7 @@ export class Invites extends DurableObject {
       EXISTS (SELECT 1 FROM made WHERE invite = hash AND kind = 'desk') AS made FROM invite WHERE ${where} ORDER BY name LIMIT ${PAGE}`, value).map(row => ({...row, made: row.made === 1}));
   }
   /** Has feedback be sealed with `key` from now on. What waits is for the one before, and stays. */
-  hear(key) { this.ctx.storage.transactionSync(() => { this.sql.exec('DELETE FROM owner'); this.sql.exec('INSERT INTO owner VALUES (?)', key); }); }
+  hear(by, key) { if (this.rows('SELECT 1 FROM made WHERE key = ? AND NOT gone', by).length) this.ctx.storage.transactionSync(() => { this.sql.exec('DELETE FROM owner'); this.sql.exec('INSERT INTO owner VALUES (?)', key); }); }
   /** The key, and for the `owner` what waits, oldest first. */
   waiting(owner) {
     this.forget(Date.now());
@@ -384,6 +389,7 @@ export class Invites extends DurableObject {
   say(hash, body) {
     const now = Date.now();
     this.sql.exec('DELETE FROM sent WHERE at < ?', now - DAY_MS);
+    if (!this.waiting(false).key) return NOBODY;
     if (this.rows('SELECT 1 FROM sent WHERE invite = ?', hash).length >= SAID_DAY) return `that is all for today: ${SAID_DAY} in a day`;
     if (this.rows('SELECT count(*) AS count FROM feedback WHERE number NOT IN (SELECT number FROM ask)')[0].count >= SAID_MOST) return 'too much waits for the owner already: try again in some days';
     const [from] = this.rows('SELECT name FROM invite WHERE hash = ?', hash);
@@ -395,6 +401,7 @@ export class Invites extends DurableObject {
     const now = Date.now();
     this.forget(now);
     if (this.rows('SELECT 1 FROM ask WHERE key = ?', key).length) return;
+    if (!this.waiting(false).key) return NOBODY;
     if (this.rows("SELECT 1 FROM ask WHERE network = ? AND network <> ''", network).length >= ASKED_DAY) return 'your network asked often enough today: try again tomorrow';
     if (this.rows('SELECT count(*) AS count FROM feedback WHERE number IN (SELECT number FROM ask)')[0].count >= ASKED_MOST) return 'too many wait for an answer already: try again in some days';
     this.ctx.storage.transactionSync(() => {

@@ -159,12 +159,14 @@ local record Ui
     options?: {string}
     --- whether a box has its tick, or a button stands out
     on?: boolean
-    --- whether a button cannot be pressed
+    --- whether a button cannot be pressed, or an editor leaves a long line whole
     off?: boolean
     --- how full a meter is, or where a slider stands, from 0 to 1
     part?: number
     --- how high it is
     height?: integer
+    --- where a caret is at first
+    at?: integer
     --- what draws a surface
     draw?: function(pen: Pen, seconds: number)
     --- whether it is drawn all the time
@@ -237,6 +239,22 @@ local record Ui
     change: function(value: string)
   end
 
+  --- What [`Ui.editor`] does.
+  record EditorOptions
+    --- called with the whole text soon after it changed, and before a button is pressed or it is saved
+    change?: function(text: string)
+    --- called as Ctrl-S or Command-S is pressed
+    save?: function()
+    --- called as Ctrl-Enter or Command-Enter is pressed
+    run?: function()
+    --- whether each line has its number
+    numbers?: boolean
+    --- whether a long line goes on below, as it does unless this is false
+    wrap?: boolean
+    --- how many bytes of the text stand before the caret at first
+    caret?: integer
+  end
+
   --- What [`Ui.run`] takes.
   record App
     --- the window's title
@@ -245,6 +263,8 @@ local record Ui
     draw: function(): Node
     --- what can be set of it, asked for with each view
     settings?: function(): {Ui.Setting}
+    --- whether something in it is not saved: a window that is closed then asks first
+    unsaved?: function(): boolean
     --- called with the path of a file of the desktop that something else changed, made or removed, before `draw`
     changed?: function(path: string)
     --- called each `every` seconds, before `draw`, while the desktop is seen
@@ -263,8 +283,9 @@ local record Ui
   ---
   --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
   --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, `"key": "a"`, or
-  --- `"setting": "size", "value": "14"` for one of its settings, or `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
-  --- "press", "change" or "enter", and `count` numbers what they did. On a surface it is "pointer", with a value such as
+  --- `"setting": "size", "value": "14"` for one of its settings, or `"node": 7, "event": "press", "value": "", "count": 12` for what
+  --- the person did to the part 7 of that view. `event` is "press", "change", "enter", and "typed", "save" or "run" of an editor, and
+  --- `count` numbers what they did. On a surface it is "pointer", with a value such as
   --- "10.5 20 1 0": [`Ui.Pointer`]'s x, y, whether it is down, and wheel. `{}` has it draw.
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
@@ -411,6 +432,43 @@ function Ui.picture(picture: Svg.Node, about: string): Ui.Node
   return { kind = "picture", text = about, value = Svg.render(picture) }
 end
 
+--- A text to be edited, in the colors of a file called `name` where cosmic reads its language. It fills what the window has left. The
+--- caret, the selection and Undo are the browser's own, and `text` takes the place of what is there only where it is another than the
+--- app last heard. An app has one.
+function Ui.editor(name: string, text: string, opts: Ui.EditorOptions): Ui.Node
+  local change, save, run = opts.change, opts.save, opts.run
+  return {
+    kind = "editor",
+    text = name,
+    value = text,
+    on = opts.numbers,
+    off = opts.wrap == false,
+    at = opts.caret,
+    does = function(event: string, value: string)
+      if event == "typed" and change ~= nil then change(value) end
+      if event == "save" and save ~= nil then save() end
+      if event == "run" and run ~= nil then run() end
+    end,
+  }
+end
+
+--- The picture in the file `path` of the desktop, a PNG, JPEG, GIF, WebP or SVG, no larger than the window, for which `about` stands
+--- where it is not seen.
+function Ui.image(path: string, about: string): Ui.Node
+  return { kind = "image", text = about, value = path }
+end
+
+--- `text` in the colors of a file called `name`, where cosmic reads its language ([`cosmic.highlight`]).
+function Ui.code(text: string, name: string): Ui.Node
+  return { kind = "code", text = name, value = text }
+end
+
+--- `text`, Markdown, as a page. `go` is called with where a link leads that was pressed: without it, or where it does nothing, nothing
+--- opens. What it opens is by [`Ui.open`].
+function Ui.markdown(text: string, go?: function(to: string)): Ui.Node
+  return { kind = "markdown", value = text, does = if go ~= nil then function(_: string, to: string) go(to) end else nil end }
+end
+
 --- A knob to drag, from 0 to 1, which stands at `value`. `change` is called with where it stands then.
 function Ui.slider(label: string, value: number, change: function(value: number)): Ui.Node
   return {
@@ -460,6 +518,7 @@ local record Drawn
   off?: boolean
   part?: number
   height?: integer
+  at?: integer
   kids?: {Drawn}
   id?: integer
 end
@@ -479,6 +538,7 @@ local record View
   every?: integer
   keys?: boolean
   settings?: {Settings.Setting}
+  unsaved?: boolean
   open?: {Opened}
   root: Drawn
 end
@@ -537,7 +597,7 @@ local function mapped<A is Some, B is Some>(list: {A}, f: function(A): B): {B}
 end
 
 --- `node` as a view has it. What it does goes to `acts`, and its place there stands for it. A surface goes to `surfaces`.
-local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfaces: mut {string: Ui.Node}): Drawn
+local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfaces: mut {string: Ui.Node}, told?: string): Drawn
   local options, does, kids = node.options, node.does, node.kids
   if does ~= nil then acts[#acts + 1] = does end
   local id = if does ~= nil then #acts else nil end
@@ -551,14 +611,16 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfac
     key = words(node.key),
     text = words(node.text),
     tone = node.tone,
-    value = words(node.value),
+    -- A long text that has just come from there does not go back.
+    value = if node.kind == "editor" and node.value == told then nil else words(node.value) end,
     hint = words(node.hint),
     options = if options ~= nil then mapped(options, String.as_utf8) else nil end,
     on = node.on,
     off = node.off,
     part = node.part,
     height = node.height,
-    kids = if kids ~= nil then mapped(kids, function(kid: Ui.Node): Drawn return drawn(kid, acts, surfaces) end) else nil end,
+    at = node.at,
+    kids = if kids ~= nil then mapped(kids, function(kid: Ui.Node): Drawn return drawn(kid, acts, surfaces, told) end) else nil end,
     id = id,
   }
 end
@@ -621,7 +683,8 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   end
   local acts: mut {function(string, string)} = {}
   local surfaces: mut {string: Ui.Node} = {}
-  local root = drawn(app.draw(), acts, surfaces)
+  local unsaved = app.unsaved
+  local root = drawn(app.draw(), acts, surfaces, if heard.event == "typed" then heard.value else nil end)
   window.surfaces = surfaces
   window.view = window.view + 1
   window.acts[window.view] = acts
@@ -634,6 +697,7 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     settings = if settings ~= nil then mapped(settings(), function(one: Ui.Setting): Settings.Setting
       return { name = String.as_utf8(one.name), value = String.as_utf8(one.value), choices = one.choices, least = one.least, most = one.most }
     end) else nil end,
+    unsaved = if unsaved ~= nil then unsaved() else nil end,
     open = if #opened > 0 then opened else nil end,
     root = root,
   }
@@ -643,7 +707,7 @@ end
 
 --- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
 --- `Ui.desk("look")` has the windows, and `Ui.desk("close", { windows = Json.array({ 3 }) })` closes one. `cosmic docs desktop-apps` lists
---- them. "agent" and "tell" cost money: each press of a button, or of Enter in a field, pays for one of them at most, in the 5 seconds
+--- them. "agent" and "tell" cost money: each press of a button, of Enter in a field, or of Ctrl-S in an editor, pays for one of them at most, in the 5 seconds
 --- after it. Nil and a [`Failure`] where the
 --- desktop refused it, or there is none.
 function Ui.desk(what: string, args?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)

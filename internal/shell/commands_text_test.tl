@@ -379,6 +379,15 @@ a
 a
 a +x b
 1:0:foo bar foo-x foo_y
+$ printf 'aa\nbb\0cc\n' > lines; grep -c '\`b' lines; grep -c "a\'" lines; grep -c '^zz$' lines; grep -L zz lines; grep -vc zz lines; grep -zc '^cc' lines; grep -c 'a.b' lines
+1
+1
+0
+lines
+2
+1
+0
+[1]
 $ mkdir -p r/e; echo foo > r/a.c; echo foo > r/b.h; echo foo > r/e/c.c; printf 'foo\0' > r/bin; grep -r --include='*.c' foo r | sort; grep -rh --exclude='*.c' --exclude-dir=e -I foo r; ln -s .. r/e/up; grep -Rl foo r | sort
 r/a.c:foo
 r/e/c.c:foo

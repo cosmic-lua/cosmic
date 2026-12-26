@@ -40,9 +40,10 @@ local record Show
     zone?: Time.Zone
   end
 
-  --- What a record of a session is: the user's words, the agent's, what it thought, a call of a tool with its result, or the note that
-  --- something else was sent, such as an image.
-  enum RecordKind "user" "agent" "thought" "call" "other" end
+  --- What a record of a session is: the user's words, the agent's, what it thought, a call of a tool with its result, the mark that
+  --- the agent began anew, with nothing of what came before ([`Agent.Session.clear`]), or the note that something else was sent, such as
+  --- an image.
+  enum RecordKind "user" "agent" "thought" "call" "clear" "other" end
 
   --- One thing that happened in a session ([`Show.records`]).
   record Record
@@ -317,10 +318,15 @@ end
 --- A message of a session as the object that `cosmic agent show --json` and `ask --json` print of it: `type`, the message as the API
 --- takes it, and, where they are known, `at`, when it came, as RFC 3339 writes it in UTC, and the `model` that wrote it. [`Show.records`]
 --- reads such objects.
+---
+--- The mark that the agent began anew ([`Agent.Session.clear`]) is `{type = "clear", at}`.
 function Show.message(message: Json.Value, at?: integer, model?: string): mut {string: Json.Value}
-  local out: mut {string: Json.Value} = { type = "message", message = message }
+  local object = Json.object_of(message)
+  local first = Json.object_of((Json.array_of(object and object["content"]) or {})[1])
+  local clear = first ~= nil and first["type"] == "clear"
+  local out: mut {string: Json.Value} = if clear then { type = "clear" } else { type = "message", message = message } end
   if at ~= nil then out["at"] = Time.format_rfc3339(at, nil, { digits = 3 }) end
-  if model ~= nil then out["model"] = String.as_utf8(model) end
+  if model ~= nil and not clear then out["model"] = String.as_utf8(model) end
   return out
 end
 
@@ -512,6 +518,14 @@ function Show.records(): Show.Records
           table.insert(calls, { part = p, at = at, model = model })
         elseif p.kind == "tool_result" then
           table.insert(out, called(answered(p.call), p, at))
+        elseif p.kind == "clear" then
+          -- A call from before it gets no result any more.
+          while true do
+            local one = table.remove(calls, 1)
+            if one == nil then break end
+            table.insert(out, called(one, nil, one.at))
+          end
+          table.insert(out, { kind = "clear", text = "", at = at })
         else
           table.insert(out, { kind = "other", text = safe(p.kind), at = at })
         end
@@ -576,6 +590,9 @@ function Show.transcript(out: function(text: string), options?: Show.TranscriptO
       end
       if one.waits == true then table.insert(parts, "*No result yet.*") end
       fold(one.title or "", parts)
+    elseif one.kind == "clear" then
+      put("---")
+      put("*The agent begins anew here.*")
     else
       put(quoted("(" .. one.text .. ")"))
     end

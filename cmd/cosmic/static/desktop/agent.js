@@ -14,8 +14,6 @@ const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MO
 export const HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
-/** The file that the window `w` shows, if it is one's. */
-export const shows_file = w => w.file ?? /^(?:edit|text|picture) (.*)$/s.exec(w.key)?.[1];
 export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 /** The words of others as a question holds them: whoever wrote them cannot end the quotes. */
 export const quoted = (words, most) => { words = plainly(words).replace(/["\u201c-\u201f]/g, "'"); return `“${words.length > most ? words.slice(0, most) + '…' : words}”`; };
@@ -207,7 +205,7 @@ export class Agent {
     return w;
   }
   row(w) {
-    const {node} = w, file = shows_file(w), runs = this.desk.runs(w).join(', ');
+    const {node} = w, file = w.path ?? w.file, runs = this.desk.runs(w).join(', ');
     return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(), ...(w.label ? {label: w.label} : {}), ...(runs ? {runs} : {}),
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w === this.talk?.w ? {here: true} : {}), ...(file ? {file} : {}), problems: [...w.problems ?? []]};
   }
@@ -217,7 +215,7 @@ export class Agent {
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, label: 1, stops: 1, settings: 1, close: 1, remove: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, keep: 1, label: 1, stops: 1, settings: 1, close: 1, remove: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
     if (!does) throw new Error('no such request');
     return timed('call', what, async () => this[what](args));
   }
@@ -241,6 +239,7 @@ export class Agent {
   async write({window, text, more = false}) {
     const w = this.window(window);
     if (!w.writes) return this.draw({window, title: w.name ?? w.heading(), html: text});
+    await w.check();
     w.writes(text, more, this.typed || this.from ? null : this);
     if (!more) this.desk.did(this, `wrote in “${w.heading()}”`, w);
   }
@@ -250,8 +249,16 @@ export class Agent {
   async save({window}) {
     const w = this.window(window);
     if (!w.saves) throw new Error('only an editor is saved');
-    if (!await w.saves()) throw new Error(w.heading());
+    await w.check(); await w.saves();
     this.desk.did(this, `saved “${w.heading()}”`, w);
+  }
+  /** Writes the file `path`, and answers once it is kept: for a window that edits it, as its text is. */
+  async keep({path, text}) {
+    const its = this.page?.keeps && this.page.path === path;
+    path = path.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
+    if (its || (this.page?.keeps && this.page.path === path)) await this.page.keeps(text);
+    else if (await this.desk.drawn(path, text)) this.changed([path]);
+    return {path};
   }
   /** Puts `label` behind the title of a window, or takes away the one there, where it is empty. */
   label({window, label}) {
@@ -273,6 +280,8 @@ export class Agent {
     if (!this.own && !this.asked) { this.asked = !!this.page; this.desk.did(this, 'read the list of machines'); }
     return this.desk.machines();
   }
+  /** What was logged. That this was read is not, as an app looks at each line. */
+  log() { return {lines: this.desk.log()}; }
   /** Puts `w` at `place`, where it says one: what it is not told stays. */
   put(w, {x, y, width, height}) {
     this.free(w);
@@ -327,7 +336,7 @@ export class Agent {
       if (w.rest && !had.has(w)) w.opener = this;
       desk.did(this, `opened ${got.to}`, w); placed(w);
       // What is wrong with an app shows once it runs.
-      const problems = w.app && await w.check();
+      const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems, ms: w.ms} : {})};
     }
     if (got) what = got.to;
@@ -377,11 +386,11 @@ export class Agent {
     this.desk.did(this, `tried “${w.name}”`, w);
     return w.tries(js);
   }
-  /** A picture of a drawing: a page of an agent's draws it of itself, so it shows nothing that the page has not. */
+  /** A picture of a window, or of the whole desktop, with what the person drew there. It shows what they see, so an app gets none. */
   async picture({window}) {
-    if (this.page) throw new Error('an app takes no picture of a drawing');
-    const w = this.drawing(window), got = await w.pictured();
-    this.desk.did(this, `looked at “${w.name}”`, w);
+    if (this.page) throw new Error('an app takes no picture');
+    const w = window === undefined ? undefined : this.window(window), got = await this.desk.picture(w).catch(error => { throw new Error(`this browser drew no picture (${error.message}): go by read() and look()`); });
+    this.desk.did(this, w ? `looked at “${w.name ?? w.heading()}”` : 'looked at the desktop', w);
     return got;
   }
   async draw({title, html, window, ...place}) {
