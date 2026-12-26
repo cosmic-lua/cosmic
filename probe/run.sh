@@ -21,12 +21,13 @@ xcodebuild test -quiet -project probe/Probe.xcodeproj -scheme App -destination "
 xcrun xcresulttool export attachments --path "$out/r.xcresult" --output-path "$out/shots" || true
 rm -rf "$out/r.xcresult"; set +x
 # What it found goes in the log, as small pictures.
-for f in was now; do echo "@@LOG $f"; cat "$out/$f.log" | head -c 400000; done
+for f in was now; do echo "@@LOG $f"; grep -v scroll= "$out/$f.log"; echo @@SCROLL; grep -v 'bar=662' "$out/$f.log" | grep scroll= | head -60; done
 python3 - "$out/shots" <<'P'
 import json,sys,subprocess,base64,os
 d=sys.argv[1]
 for t in json.load(open(d+'/manifest.json')):
   for a in t['attachments']:
+    if not a['suggestedHumanReadableName'].startswith('809'): continue
     f=d+'/'+a['exportedFileName'];o='/tmp/x.jpg'
     subprocess.run(['sips','-Z','900','-s','format','jpeg','-s','formatOptions','45',f,'--out',o],stdout=subprocess.DEVNULL)
     print('@@SHOT',a['suggestedHumanReadableName'],base64.b64encode(open(o,'rb').read()).decode())

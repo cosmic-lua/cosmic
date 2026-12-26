@@ -26,14 +26,16 @@ final class UI: XCTestCase {
     safari.open(URL(string: "http://localhost:\(port)/")!)
     sleep(25)
     shot("1-start")
-    mark("swipe down"); swipe(0.3, 0.7); sleep(2); shot("2-up")
-    mark("swipe up to the end"); swipe(0.7, 0.2); sleep(1); swipe(0.7, 0.2); sleep(3); shot("3-end")
+    for name in ["Close", "Dismiss", "Not Now"] where safari.buttons[name].exists { safari.buttons[name].tap() }
+    mark("swipes"); swipe(0.3, 0.7); sleep(2); swipe(0.7, 0.2); sleep(2); swipe(0.7, 0.2); sleep(3)
+    for name in ["Close", "Dismiss"] where safari.buttons[name].exists { safari.buttons[name].tap() }
     mark("swipe up at the end"); swipe(0.7, 0.2); sleep(2)
-    mark("hold, no keyboard"); at(0.35, 0.4).press(forDuration: 1.3); sleep(1); shot("4-hold"); sleep(1)
-    mark("tap away"); at(0.9, 0.3).tap(); sleep(2); shot("5-tapped")
-    mark("tap the prompt"); at(0.6, 0.55).tap(); sleep(3); shot("6-keyboard")
-    mark("hold, keyboard"); at(0.35, 0.25).press(forDuration: 1.3); sleep(1); shot("7-hold"); sleep(2); shot("8-later")
-    mark("swipe with what is there"); swipe(0.45, 0.15); sleep(2); shot("9-last")
+    mark("hold, no field"); at(0.35, 0.4).press(forDuration: 1.3); sleep(1); shot("1-no-field")
+    mark("tap: keyboard"); at(0.9, 0.3).tap(); sleep(1); at(0.9, 0.3).tap(); sleep(3); shot("2-keyboard")
+    mark("hold, keyboard open"); at(0.35, 0.25).press(forDuration: 1.3); sleep(1); shot("3-open"); sleep(2); shot("4-open-later")
+    mark("tap: keyboard"); at(0.9, 0.3).tap(); sleep(1); at(0.9, 0.3).tap(); sleep(3); shot("5-keyboard")
+    mark("the check mark"); at(0.9, 0.61).tap(); sleep(3); shot("6-closed")
+    mark("hold, keyboard closed"); at(0.35, 0.4).press(forDuration: 1.3); sleep(1); shot("7-closed-hold"); sleep(2); shot("8-later")
   }
 
   func testWas() { all(8090) }
