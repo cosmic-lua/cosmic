@@ -156,6 +156,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
+[`desktop.yml`]: ../.github/workflows/desktop.yml
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`find.js`]: ../cmd/cosmic/static/desktop/find.js
@@ -167,7 +168,6 @@ token: those go by the browser. The config and the token lie with the node's key
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
-[`desktop.yml`]: ../.github/workflows/desktop.yml
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
