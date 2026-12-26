@@ -1,0 +1,247 @@
+--- How `cosmic deploy` asks Cloudflare, and reads what is there.
+
+local Hash = require("cosmic.hash")
+local Http = require("cosmic.http")
+local Shape = require("cosmic.shape")
+local type Cloudflare = require("cosmic.cloudflare")
+local deploy_plan = require("cmd.cosmic.deploy_plan")
+
+local record api
+  --- A request to Cloudflare.
+  record Request
+    method: string
+    --- Under the account, as `/workers/scripts/NAME`.
+    path: string
+    content_type?: string
+    body?: string
+    --- The token of an upload of files; the account's own when nil.
+    token?: string
+  end
+  --- Sends a request: the response, or nil and why none came.
+  type Send = function(api.Request): Http.Reply?, string
+  --- What Cloudflare said to a request.
+  record Said
+    --- The body, where it took the request.
+    body?: string
+    --- Why it did not.
+    why: string
+    --- Whether that is because there is no such thing.
+    absent: boolean
+  end
+  --- A part of an upload: a file, or with no `file` a field.
+  record Part
+    name: string
+    type: string
+    body: string
+    file: boolean
+  end
+  --- Whether, and by whom, an address is open.
+  record Address
+    subdomain?: string
+    enabled?: boolean
+  end
+end
+
+--- What Cloudflare calls a Worker, or a subdomain, that is not there.
+local ABSENT <const> = 10007
+--- How many databases or namespaces a page of a list has.
+local PAGE <const> = 100
+
+local record Trouble
+  code?: integer
+  message?: string
+end
+local record Refusal
+  errors?: {Trouble}
+end
+local REFUSAL <const> = Shape.record_of("Refusal")
+local record Settings
+  bindings?: {deploy_plan.Bound}
+end
+local record There
+  result: Settings
+end
+local THERE <const> = Shape.record_of("There")
+local record Script
+  id: string
+  tags?: {string}
+  has_assets?: boolean
+end
+local record Scripts
+  result: {Script}
+end
+local SCRIPTS <const> = Shape.record_of("Scripts")
+local record Addressed
+  result: api.Address
+end
+local ADDRESSED <const> = Shape.record_of("Addressed")
+--- A database, which has `uuid` and `name`, or a namespace, which has `id` and `title`.
+local record Store
+  uuid?: string
+  name?: string
+  id?: string
+  title?: string
+end
+local record Stores
+  result: {Store}
+end
+local STORES <const> = Shape.record_of("Stores")
+local record Made
+  result: Store
+end
+local MADE <const> = Shape.record_of("Made")
+
+--- Where Cloudflare has the stores of a kind.
+local AT <const>: {deploy_plan.Kind:string} = { d1 = "/d1/database", kv = "/storage/kv/namespaces" }
+
+--- Sends the request `asked` to Cloudflare.
+function api.ask(send: api.Send, asked: api.Request): api.Said
+  local reply, why = send(asked)
+  if reply == nil then return { why = why, absent = false } end
+  if reply.status >= 200 and reply.status <= 299 then
+    return { body = reply.body, why = "", absent = false }
+  end
+  local said: mut {string} = {}
+  local absent = false
+  local refusal = REFUSAL:decode_into(reply.body)
+  for _, trouble in ipairs((refusal and refusal.errors) or {}) do
+    if trouble.code == ABSENT then absent = true end
+    said[#said + 1] = (trouble.message or "") .. " (" .. tostring(trouble.code) .. ")"
+  end
+  local right = if asked.path:find("^/d1/") ~= nil then "D1" elseif asked.path:find("^/storage/kv/") ~= nil then "Workers KV Storage" else
+    "Workers Scripts" end
+  return { absent = absent, why = "Cloudflare refused " .. asked.method .. " " .. asked.path .. ": HTTP " .. tostring(reply.status) ..
+      (if #said > 0 then ": " .. table.concat(said, "; ") else "" end) ..
+      (if reply.status == 401 or reply.status == 403 then
+        "; CLOUDFLARE_API_TOKEN must be a token that may edit " .. right .. " in the account CLOUDFLARE_ACCOUNT_ID" else "" end) }
+end
+
+--- `parts` as a body of multipart/form-data, and its Content-Type.
+function api.form(parts: {api.Part}): string, string
+  local bodies: mut {string} = {}
+  for i, part in ipairs(parts) do
+    bodies[i] = part.body
+  end
+  -- No part holds the hash of them all.
+  local boundary = "cosmic-" .. Hash.hex_sha256(table.concat(bodies))
+  local out: mut {string} = {}
+  for _, part in ipairs(parts) do
+    out[#out + 1] = "--" .. boundary .. '\r\nContent-Disposition: form-data; name="' .. part.name .. '"' ..
+      (if part.file then '; filename="' .. part.name .. '"' else "" end) .. "\r\nContent-Type: " .. part.type .. "\r\n\r\n"
+    out[#out + 1] = part.body
+    out[#out + 1] = "\r\n"
+  end
+  out[#out + 1] = "--" .. boundary .. "--\r\n"
+  return table.concat(out), "multipart/form-data; boundary=" .. boundary
+end
+
+--- What Cloudflare says of the address at `path`, or nil and why it does not say. It is empty where there is none.
+function api.address(send: api.Send, path: string): api.Address?, string
+  local said = api.ask(send, { method = "GET", path = path })
+  local body = said.body
+  if body == nil then
+    if said.absent then return {}, "" end
+    return nil, said.why
+  end
+  local read, unread = ADDRESSED:decode_into(body)
+  if read == nil then return nil, "Cloudflare's answer about the address: " .. tostring(unread) end
+  return read.result, ""
+end
+
+--- The stores of a kind that the account has, their names by id, or nil and why not.
+local function stores(send: api.Send, kind: deploy_plan.Kind): {string:string}?, string
+  local out: mut {string:string} = {}
+  local page = 1
+  while true do
+    local said = api.ask(send, { method = "GET", path = AT[kind]! .. "?per_page=" .. tostring(PAGE) .. "&page=" .. tostring(page) })
+    local body = said.body
+    if body == nil then return nil, said.why end
+    local read, unread = STORES:decode_into(body)
+    if read == nil then return nil, "Cloudflare's list of " .. kind .. ": " .. tostring(unread) end
+    local before = #read.result
+    for _, store in ipairs(read.result) do
+      local id, name = store.uuid or store.id, store.name or store.title
+      if id == nil or name == nil then
+        return nil, "Cloudflare's list of " .. kind .. " has one with no name"
+      end
+      out[id] = name
+    end
+    if before < PAGE then return out, "" end
+    page = page + 1
+  end
+end
+
+--- What the account has that `app` is about: the bindings of each Worker of it, and the stores of a kind that it or one of them
+--- uses. The stores are not asked for else, as the token may have no right to them. With `kind`, it is all Workers and the
+--- stores of that kind.
+function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind): deploy_plan.Actual?, string
+  local said = api.ask(send, { method = "GET", path = "/workers/scripts" })
+  local body = said.body
+  if body == nil then return nil, said.why end
+  local read, unread = SCRIPTS:decode_into(body)
+  if read == nil then return nil, "Cloudflare's list of Workers: " .. tostring(unread) end
+  local workers: mut {string: deploy_plan.There} = {}
+  local needed, wanted: mut {deploy_plan.Kind:boolean}, mut {string:boolean} = {}, {}
+  if kind ~= nil then needed[kind] = true end
+  for _, worker in ipairs(app.workers) do
+    wanted[worker.name] = true
+    for _, one in ipairs(deploy_plan.KINDS) do
+      if next(deploy_plan.stores_of(worker, one)) ~= nil then needed[one] = true end
+    end
+  end
+  for _, script in ipairs(read.result) do
+    local marks = deploy_plan.marks(script.tags or {})
+    local bindings: {deploy_plan.Bound} = {}
+    if kind ~= nil or wanted[script.id] == true or marks.app == app.name then
+      local told = api.ask(send, { method = "GET", path = "/workers/scripts/" .. script.id .. "/settings" })
+      local text = told.body
+      if text == nil then return nil, told.why end
+      local settings, unsaid = THERE:decode_into(text)
+      if settings == nil then
+        return nil, "Cloudflare's answer about " .. script.id .. ": " .. tostring(unsaid)
+      end
+      bindings = settings.result.bindings or {}
+    end
+    for _, bound in ipairs(bindings) do
+      if bound.type == "d1" then
+        needed["d1"] = true
+      elseif bound.type == "kv_namespace" then
+        needed["kv"] = true
+      end
+    end
+    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings }
+  end
+  local held: mut {deploy_plan.Kind:{string:string}} = {}
+  for _, one in ipairs(deploy_plan.KINDS) do
+    held[one] = {}
+    if needed[one] == true then
+      local got, why = stores(send, one)
+      if got == nil then return nil, why end
+      held[one] = got
+    end
+  end
+  return { workers = workers, stores = held }, ""
+end
+
+--- Makes a store: its id, or nil and why not.
+function api.make(send: api.Send, kind: deploy_plan.Kind, name: string): string?, string
+  -- A name of a store has no character that JSON escapes ([`Cloudflare.check`]).
+  local said = api.ask(send, { method = "POST", path = AT[kind]!, content_type = "application/json",
+    body = '{"' .. (if kind == "d1" then "name" else "title" end) .. '":"' .. name .. '"}' })
+  local body = said.body
+  if body == nil then return nil, said.why end
+  local made, unread = MADE:decode_into(body)
+  local id = made and (made.result.uuid or made.result.id)
+  if id == nil then
+    return nil, "Cloudflare's answer about " .. kind .. "/" .. name .. ": " .. (if unread ~= nil then tostring(unread) else "it has no id" end)
+  end
+  return id, ""
+end
+
+--- Deletes the store `id` with all that it holds: "", or why not.
+function api.delete_store(send: api.Send, kind: deploy_plan.Kind, id: string): string
+  local said = api.ask(send, { method = "DELETE", path = AT[kind]! .. "/" .. id })
+  return if said.body == nil then said.why else "" end
+end
+
+return api
