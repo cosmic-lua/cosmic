@@ -15,6 +15,31 @@ const row=async id=>JSON.parse((await run(`cat /dev/windows/${id}/ctl | tr -d '\
 {const {title,file}=await row(one);assert.deepEqual([title,file],['one.txt','one.txt']);}
 // What is written is done once the write is.
 await run(`echo place 40 50 500 300 > /dev/windows/${one}/ctl`);const {x,y,width,height}=await row(one);assert.deepEqual([x,y,width,height],[40,50,500,300]);
+// Who moved a window is told, once it rests, and which one is in front.
+{const told=async(act,kinds=['front','placed','resized'])=>{const from=await p.evaluate(()=>tab.desk.events.count);await act();await p.waitForTimeout(500);return p.evaluate(([from,kinds])=>kinds.flatMap(kind=>tab.desk.events.all.get(kind)).filter(({n})=>n>from).sort((a,b)=>a.n-b.n).map(({n,...one})=>one),[from,kinds]);};
+const ctl=line=>()=>run(`echo ${line} > /dev/windows/${one}/ctl`);
+const at={x:60,y:50,width:500,height:300};
+assert.deepEqual(await told(ctl('place 60 50 500 300'),['placed']),[{what:'placed',window:one,...at,by:'program'}]);
+assert.deepEqual(await told(ctl('place 60 50 500 300'),['placed']),[],'the same place is no move');
+await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),main);
+assert.deepEqual(await told(()=>p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id);tab.desk.front(w);tab.desk.front(w);},one)),[{what:'front',window:one,title:'one.txt'}],'one is told once');
+const title=await p.locator('.window.front h2').boundingBox();
+assert.deepEqual(await told(async()=>{await p.mouse.move(title.x+5,title.y+5);await p.mouse.down();await p.mouse.move(title.x+25,title.y+35,{steps:4});await p.mouse.up();}),[{what:'placed',window:one,...at,x:80,y:80,by:'person'}]);
+const box=await p.locator('.window.front').boundingBox();
+const [sized,...more]=await told(async()=>{await p.mouse.move(box.x+box.width-4,box.y+box.height-4);await p.mouse.down();await p.mouse.move(box.x+box.width+36,box.y+box.height+16,{steps:4});await p.mouse.up();});
+assert.deepEqual([sized,more],[{what:'placed',window:one,x:80,y:80,width:540,height:320,by:'person'},[]],'a corner');
+assert.deepEqual(await told(()=>p.evaluate(async id=>{const hand=tab.kernel.hand();try{await hand.does('place',{window:id,x:80,y:80,width:600,height:360});}finally{hand.end();}},one)),[{what:'placed',window:one,x:80,y:80,width:600,height:360,by:'program'}],'a program after a corner');
+const size=p.viewportSize(),was=await p.evaluate(()=>tab.desk.size());
+await p.locator('.window.front h2').dblclick();await p.waitForTimeout(400);
+assert.deepEqual(await told(()=>p.setViewportSize({width:size.width-100,height:size.height})),[{what:'placed',window:one,x:0,y:0,width:was.width-100,height:was.height,by:'layout'},{what:'resized',width:was.width-100,height:was.height}]);
+assert.deepEqual((await told(async()=>{for(const less of [80,60,40,20,0])await p.setViewportSize({width:size.width-less,height:size.height});})).map(({what})=>what).sort(),['placed','resized'],'many steps are one move');
+await p.locator('.window.front h2').dblclick();await p.waitForTimeout(400);
+// A phone shows one window alone, which nobody places.
+assert.deepEqual((await told(()=>p.setViewportSize({width:390,height:780}))).map(({what})=>what),['resized']);
+assert.deepEqual((await told(()=>p.setViewportSize(size))).map(({what})=>what),['resized']);
+// A program reads them as lines.
+await run('cat /dev/events > seen.txt &');await run(`echo place 40 50 500 300 > /dev/windows/${one}/ctl`);await p.waitForTimeout(500);
+assert.match(await run('grep placed seen.txt'),/"what":"placed"/);await run('kill %1');}
 // In percent of the desktop, by the shell's own window too, and by the scripts of the guide.
 const room=await p.evaluate(()=>tab.desk.size()),half=Math.round(room.width/2);
 await run(`echo place 50% 0 50% 100% > /dev/windows/${one}/ctl`);{const {x,y,width,height}=await row(one);assert.deepEqual([x,y,width,height],[half,0,half,room.height]);}

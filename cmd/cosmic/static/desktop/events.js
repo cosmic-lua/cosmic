@@ -1,10 +1,14 @@
 // What happens on the desktop, for whoever waits for it: agents and programs, by the file /dev/events (windows.js).
 //
 //   opened, closed   a window: {window, title}
+//   front            another window is the one in use: {window, title}
+//   placed           a window that moved or has another size, once it rests: {window, x, y, width, height, by}, by the "person", a "program"
+//                    or the "layout", which is the desktop itself. None where one window has the whole screen, as on a phone
+//   resized          the desktop has another size, also as the keyboard of a phone comes and goes: {width, height}
 //   ended            a line of a terminal: {window, line, status}
 //   file             a file that changed or went: {path}
 //   agent            one that works, asks the person, is idle or over: {window, title, state, text?}
-export const KINDS = ['opened', 'closed', 'ended', 'file', 'agent'];
+export const KINDS = ['opened', 'closed', 'front', 'placed', 'resized', 'ended', 'file', 'agent'];
 /** How many of each kind are kept for who asks later: many files leave the others be. */
 const KEPT = 200;
 
