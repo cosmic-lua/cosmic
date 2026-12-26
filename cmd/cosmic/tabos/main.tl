@@ -105,6 +105,8 @@ local class Desk
   mut site?: Net.Acceptor
   --- The connections the terminal's programs dialed, by number.
   conns: mut {integer: Net.Conn}
+  --- What waits for a call from the tailnet for a program, by its port.
+  listeners: mut {integer: Net.Acceptor}
   mut dialed: integer
   --- The desktop's server of each agent that runs, by the page's number for it.
   agents: mut {integer: McpServer.Instance}
@@ -833,6 +835,11 @@ local class Desk
         return nil, why4
       end
     end
+    return self:holds(conn)
+  end
+
+  --- Keeps `conn` for a program: its number. What it sends arrives in events.
+  function holds(self, conn: Net.Conn): Ask
     self.dialed = self.dialed + 1
     local number = self.dialed
     self.conns[number] = conn
@@ -851,6 +858,35 @@ local class Desk
       end
     end)
     return { conn = number }
+  end
+
+  --- Listens on `port` of this machine of the tailnet for [`called`], or with `off`, no more.
+  function listen(self, port: integer, off: boolean): (Ask) | (nil, Failure)
+    local there = self.listeners[port]
+    if off then
+      self.listeners[port] = nil
+      if there ~= nil then local _, _ = there:close() end
+      return {}
+    end
+    if there ~= nil then
+      return nil, Failure.new(("a program listens on port %d already"):format(port))
+    end
+    local node, why = self:online()
+    if node == nil then return nil, why end
+    local listener, why2 = node:listen(port)
+    if listener == nil then return nil, why2 end
+    self.listeners[port] = listener
+    return {}
+  end
+
+  --- The connection of the first machine that calls `port`, which nobody listens on then.
+  function called(self, port: integer): (Ask) | (nil, Failure)
+    local listener = self.listeners[port]
+    if listener == nil then return nil, Failure.new(("nothing listens on port %d"):format(port)) end
+    local conn, why = listener:accept()
+    if self.listeners[port] == listener then local _, _ = self:listen(port, true) end
+    if conn == nil then return nil, why end
+    return self:holds(conn)
   end
 
   --- Writes `body` to a program's connection, or closes it where there is none.
@@ -1046,6 +1082,11 @@ local class Desk
         return nil, Failure.new("dial takes a host and a port")
       end
       return self:dial(host, port, ask["tls"] == true, ask["agent"] == true, ask["git"] == true)
+    elseif what == "listen" or what == "called" then
+      local port = ask["port"]
+      if not (port is integer) then return nil, Failure.new("a port is a number") end
+      if what == "called" then return self:called(port) end
+      return self:listen(port, ask["off"] == true)
     elseif what == "send" then
       local number, body = ask["conn"], ask["body"]
       if not (number is integer) then return nil, Failure.new("send takes a connection") end
@@ -1406,7 +1447,7 @@ return function(_argv: {string}): integer
       local say = tell
       if say ~= nil then say("tunnel", {}) end
     end)
-    local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, dialed = 0,
+    local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, listeners = {}, dialed = 0,
       agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {}, rules = {} }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})

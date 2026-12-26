@@ -28,13 +28,13 @@ export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]
 /** The hosts that the person lets agents and apps reach, until this tab goes to another network: each by its `name`. There is one
  *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. */
 export class Hosts {
-  constructor(secret) { Object.assign(this, {secret, all: null, over: new AbortController()}); }
+  constructor(secret) { Object.assign(this, {secret, all: null, over: new AbortController(), heard: new Map()}); }
   list() { return this.all ??= this.secret('hosts').then(({value}) => new Set(JSON.parse(value || '[]')), error => { this.all = null; throw error; }); }
   name(host, port, tls) { return `${tls ? '' : 'plain '}${place(host.toLowerCase().replace(/\.$/, ''), port)}`; }
   async has(...at) { return (await this.list()).has(this.name(...at)); }
   async add(name) { const all = await this.list(); all.add(name); await this.secret('hosts', JSON.stringify([...all])); }
   /** Asks for each anew: also for what is asked now, and by who was let through before. */
-  forget() { this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
+  forget() { this.heard.clear(); this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
 }
 
 /** What takes all clicks while it stands: the page's own modal dialog, and a sheet of a phone (phone.js). A question waits under it. */
@@ -169,6 +169,12 @@ export class Agent {
   /** Tells the person which files of theirs it changed. */
   changed(names) { this.desk.did(this, `changed ${names.slice(0, 3).map(plainly).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`); this.talk?.changed(names); }
   /** Asks for a page of this agent's, which may outlive it, as `Asker.ask` does. */
+  /** Has the person let whoever is behind this listen on `port` for the machines of the tailnet: once for each port, until the page is loaded again. */
+  async hears(port) {
+    const {heard} = this.desk.hosts;
+    if (!heard.has(port)) heard.set(port, this.leave(`Let ${this.from ?? 'the agent'} listen on port ${port}?`, 'Any machine that your tailnet lets reach this one can then call it there, and what it sends goes to the program. A yes is for this port, for all programs here, until the page is loaded again.').then(yes => { if (!yes) heard.delete(port); return yes; }, error => { heard.delete(port); throw error; }));
+    if (!await heard.get(port)) throw new Error(`the person did not let ${this.from ?? 'the agent'} listen on port ${port}`);
+  }
   async leave(text, why, about) {
     if (this.noes >= NOES_MOST) return false;
     const yes = await this.asker.ask(text, why, {about, by: this, signal: this.over.signal.aborted ? undefined : this.over.signal});

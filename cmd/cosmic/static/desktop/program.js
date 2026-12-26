@@ -72,6 +72,15 @@ function windows(ids) {
   for (const id of ids) host.offer_removal(WINDOWS + id, `window:${id}`);
 }
 
+/** Offers the tailnet as files (net.js): how it stands, and the `machines` that it has now, or null where the tab is on none. */
+function net(machines) {
+  if (!Host.PAUSES) return;
+  if (!host.nodes.has('/net/status')) host.offer('/net/status', 'net:status');
+  for (const path of [...host.nodes.keys()]) if (path.startsWith('/net/peers/') ? !machines?.includes(path.split('/')[3]) : !machines && path.startsWith('/net/listen')) host.nodes.delete(path);
+  for (const name of machines ?? []) if (!host.nodes.has(`/net/peers/${name}`)) { host.offer(`/net/peers/${name}/status`, `net:peers/${name}/status`); host.offer_numbers(`/net/peers/${name}/tcp`, `net:peers/${name}/tcp`); }
+  if (machines) host.offer_numbers('/net/listen', 'net:listen');
+}
+
 /** Removes the folders that are empty now that another program took `names` out of them, but for those in `stay`. */
 function empties(names, stay) {
   const above = path => path.slice(0, path.lastIndexOf('/')), has = new Map();
@@ -137,6 +146,7 @@ self.onmessage = async ({data}) => {
     return;
   }
   if (data.windows && host) return windows(data.windows);
+  if ('machines' in data && host) return net(data.machines);
   if (data.from) {
     const heard = others.get(data.from);
     if (data.bytes) return heard?.said(data.fd, data.bytes);
@@ -152,7 +162,7 @@ self.onmessage = async ({data}) => {
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal, policies = []} = data, schemes = {};
-  for (const name of ['unix', 'interrupt', 'complete', 'jobs', 'drawn', 'prompt', 'window']) schemes[name] = remote;
+  for (const name of ['unix', 'interrupt', 'complete', 'jobs', 'drawn', 'prompt', 'window', 'net']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
@@ -184,7 +194,7 @@ self.onmessage = async ({data}) => {
   }
   // A database may be a program, which starts only with a mode that lets it.
   for (const [name, blob, mode] of files) place(name, blob, mode);
-  windows(data.windows);
+  windows(data.windows); net(data.machines);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.

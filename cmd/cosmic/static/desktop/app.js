@@ -1169,7 +1169,7 @@ async function search(text) {
   if ((!PHONE.matches || !text) && w.node.classList.contains('front') && document.activeElement === document.body) field?.focus();
 }
 /** Has the window of machines show how the tailnet stands now. */
-function looks() { windows.get('machines')?.ticks?.(); }
+function looks() { kernel.meets().catch(error => note(error.message)); windows.get('machines')?.ticks?.(); }
 function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
   if (there) { front(there); there.ticks?.(); return there; }

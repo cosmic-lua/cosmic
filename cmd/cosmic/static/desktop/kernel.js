@@ -1,6 +1,7 @@
 // The page's part of a program's system calls: it starts programs, joins their streams to the tailnet, to the browser's
 // own fetch or to one another, and keeps their files.
 import {quoted} from './agent.js';
+import {netted} from './net.js';
 import {windowed} from './windows.js';
 import * as Measure from './measure.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -224,15 +225,15 @@ export class Kernel {
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
       if (serve?.(kind, rest, to, on)) return;
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
-      else if ((kind === 'window' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
+      else if ((kind === 'window' || kind === 'net' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
-        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else this.desktop(agent ?? program.hand, to, on);
+        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else if (kind === 'net') netted(rest, agent ?? program.hand, this, program, to, on); else this.desktop(agent ?? program.hand, to, on);
       }
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
-    Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready()]).then(async ([files, {env: held}]) => {
+    Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready(), this.meets()]).then(async ([files, {env: held}]) => {
       if (over) return;
       const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
       // The shell hands on what it was started with, so this comes last.
@@ -253,7 +254,7 @@ export class Kernel {
       }
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name];
-      await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, policies, windows: this.windows});
+      await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, policies, windows: this.windows, machines: this.machines});
       if (over) return this.command.stop(worker);
       live = true; took.started = performance.now() - began;
       for (const changes of missed) worker.postMessage({changes});
@@ -263,6 +264,12 @@ export class Kernel {
   }
 
   /** Tells the programs which windows there are, by their ids. */
+  /** Has each program know the machines of the tailnet by their names, or null where the tab is on none. */
+  async meets() {
+    const {joined, machines} = await this.cosmic('machines'), now = joined ? machines.filter(({address, name}) => address && /^[\w-][\w.-]*$/.test(name)).map(({name}) => name) : null;
+    if (JSON.stringify(now) === JSON.stringify(this.machines)) return;
+    this.machines = now; for (const program of this.live) program.give({machines: now});
+  }
   shows(windows) { this.windows = windows; for (const program of this.live) program.give({windows}); }
 
   /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */
@@ -328,14 +335,15 @@ export class Kernel {
   }
 
   /** A connection by the tab's node, to a machine of the tailnet, or through the WireGuard tunnel or the exit node, which speaks TLS there where `tls` is set. */
-  tcp(site, to, on, tls = false) {
+  /** The connection that the tab's own program makes for `site`, by its request `what`. */
+  tcp(site, to, on, tls = false, what = 'dial') {
     const early = [];
     let conn, closed = false, turn = Promise.resolve();
     const send = bytes => { for (let at = 0; at < bytes.length; at += SEND_MOST) piece(bytes.subarray(at, at + SEND_MOST)); };
     const piece = bytes => { turn = turn.then(() => this.cosmic('send', {conn, body: to64(bytes)})).catch(error => to({why: error.message})); };
     on(bytes => conn === undefined ? early.push(bytes) : send(bytes), () => { closed = true; if (conn !== undefined) { this.conns.delete(conn); turn.finally(() => this.cosmic('send', {conn}).catch(() => {})); } });
     this.dialing++;
-    Measure.timed('connect', 'node', () => this.cosmic('dial', {...site, tls})).then(got => {
+    Measure.timed('connect', 'node', () => this.cosmic(what, {...site, tls})).then(got => {
       conn = got.conn;
       const held = this.early.filter(one => one.conn === conn);
       if (!--this.dialing) this.early = [];

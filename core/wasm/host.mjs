@@ -1019,7 +1019,9 @@ export class Host {
       rest.push(...target.split('/').reverse());
       if (target.startsWith('/')) parts.length = 0; else parts.pop();
     }
-    return '/' + parts.join('/');
+    const whole = '/' + parts.join('/'), numbers = this.nodes.get('/' + parts.slice(0, -1).join('/'))?.numbers, last = parts.at(-1);
+    if (numbers && /^[1-9]\d{0,4}$/.test(last) && Number(last) < 65536 && !this.nodes.has(whole)) { this.offer(whole, `${numbers}/${last}`, true); this.nodes.get(whole).unlisted = true; }
+    return whole;
   }
   target(node) {
     const bytes = new Uint8Array(node.bytes.size);
@@ -1208,6 +1210,9 @@ export class Host {
     this.parents(path);
     this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url}));
   }
+  /** Puts a directory at `path` that has a file for each number from 1 to 65535, as `offer` puts one, of the stream `url/NUMBER`. It does not list
+   *  them, as each opening of one may do something. */
+  offer_numbers(path, url) { this.parents(path + '/'); this.nodes.get(path).numbers = url; }
   /** Lets a program remove the directory `path` of offered files, once it is empty: the page is asked by the stream `url?x`, and
    *  answers when what it stands for is gone. */
   offer_removal(path, url) { this.nodes.get(path).url = url; }
@@ -1258,7 +1263,7 @@ export class Host {
   }
   children(path) {
     const under = path === '/' ? '/' : path + '/';
-    return [...this.nodes].filter(([at]) => at !== '/' && at.startsWith(under) && !at.includes('/', under.length))
+    return [...this.nodes].filter(([at, node]) => !node.unlisted && at !== '/' && at.startsWith(under) && !at.includes('/', under.length))
       .map(([at, node]) => [at.slice(under.length), node]);
   }
   make(path, kind) {

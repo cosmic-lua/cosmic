@@ -297,6 +297,8 @@ local function offered(): integer
   print((string.gsub("beneath C: @", "@", function(): string
     return assert(Fs.read("/offered/word"))
   end)))
+  -- A directory of ports has each, and lists none.
+  print(("port %s, %d listed, none past the last: %s"):format(assert(Fs.read("/offered/ports/65535")), #assert(Fs.list("/offered/ports")), tostring(Fs.stat("/offered/ports/65536") == nil)))
   -- One whose bytes are long in coming is a pipe, for which a task waits while another runs.
   print("lingers as a " .. assert(Fs.stat("/offered/news")).kind)
   Poll.run(function()
