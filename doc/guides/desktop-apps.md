@@ -68,6 +68,10 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
 - To fill in: [`Ui.field`], of one line or several, [`Ui.choice`], and
   [`Ui.slider`], a knob from 0 to 1.
 - To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
+- To edit a text: [`Ui.editor`], with colors, a caret and Undo. The app's
+  `unsaved` has the window ask before it closes.
+- To show files: [`Ui.image`], a picture, [`Ui.code`], a text in color, and
+  [`Ui.markdown`], a page whose links call your function.
 - To show: [`Ui.meter`], a bar, and [`Ui.picture`], an SVG made with
   [`cosmic.svg`], such as a chart.
 - To draw on: [`Ui.surface`], for what an SVG is too slow for, such as many
@@ -140,7 +144,8 @@ cosmic apps/notes.tl # exits 1
 - [`Ui.desk`] makes the calls that an agent has, all but `ask`, `script` and `picture`: `Ui.desk("look")` gives the
   windows, `Ui.desk("shell", { line = "ls" })` runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
-  works once after each press of a button, or of Enter in a field.
+  works once after each press of a button, of Enter in a field, or of Ctrl-S in
+  an editor.
 
 ## replace a window of the desktop's own
 
@@ -153,7 +158,8 @@ The window that `open files` shows is such an app as well. A file
 3. Remove the file, and the desktop's own is back. The address with `?plain`
    after it shows the desktop's own too, so a bad version locks nobody out.
 
-`files` is the first of these windows. The others are still part of the page.
+These windows are apps of this kind: `files`, `search`, `machines`, `log`, and
+`view` and `edit`, which get the path of a file as their argument.
 
 ## test one
 
@@ -211,12 +217,16 @@ or `desk arrange '{"tile": [1, 2]}'`.
 [`Ui.card`]: ../../cosmic/ui.tl
 [`Ui.check`]: ../../cosmic/ui.tl
 [`Ui.choice`]: ../../cosmic/ui.tl
+[`Ui.code`]: ../../cosmic/ui.tl
 [`Ui.column`]: ../../cosmic/ui.tl
 [`Ui.desk`]: ../../cosmic/ui.tl
 [`Ui.edit`]: ../../cosmic/ui.tl
+[`Ui.editor`]: ../../cosmic/ui.tl
 [`Ui.field`]: ../../cosmic/ui.tl
 [`Ui.hear`]: ../../cosmic/ui.tl
+[`Ui.image`]: ../../cosmic/ui.tl
 [`Ui.keyed`]: ../../cosmic/ui.tl
+[`Ui.markdown`]: ../../cosmic/ui.tl
 [`Ui.meter`]: ../../cosmic/ui.tl
 [`Ui.open`]: ../../cosmic/ui.tl
 [`Ui.Pen`]: ../../cosmic/ui.tl

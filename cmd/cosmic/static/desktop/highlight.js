@@ -72,7 +72,7 @@ export async function colored(node, text, read) {
   if (text.length > SHOWN_PLAIN_FROM) return;
   const spans = await read(text);
   const selected = getSelection();
-  if (spans && (selected.isCollapsed || !selected.containsNode(node, true))) write(node, lines(text, spans).flatMap((line, i) => i ? [['\n', ''], ...line] : line));
+  if (spans && node.textContent === text && (selected.isCollapsed || !selected.containsNode(node, true))) write(node, lines(text, spans).flatMap((line, i) => i ? [['\n', ''], ...line] : line));
 }
 
 /** Keeps the colored text of `field`, a textarea or an input, in `back`. `read(text)` asks cosmic for the spans, null where

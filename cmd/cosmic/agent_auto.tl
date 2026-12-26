@@ -110,7 +110,9 @@ local class Judged
   --- nil where the wait was cancelled.
   confirm?: function(does: string, given: string, why: string): boolean?
   --- What [`Judged:refusal`] let by in the session, also in an earlier run of it.
-  done: mut {Sessions.Allowed}
+  mut done: mut {Sessions.Allowed}
+  --- How many messages of the session were of talks that the person had cleared then ([`Judge.over`]).
+  mut over: integer
   --- Keeps one more of it for a later run.
   keep: function(does: string, given: string): (true) | (nil, Failure)
   --- Held while one act is judged by [`Judged:refusal`], so that the next is judged with it.
@@ -225,6 +227,11 @@ local class Judged
     local taken, _ = self.one:acquire()
     if taken == nil then return "stopped" end
     local _ <close> = Defer.new(function() self.one:release() end)
+    local talk, _ = self.talk()
+    local over = if talk ~= nil then Judge.over(talk.messages) else self.over end
+    -- The session forgot what it let by as it was cleared.
+    if over ~= self.over then self.done = {} end
+    self.over = over
     if #self.done >= MOST_DONE then
       unread = "it allowed too much in this session to weigh one act more"
     end
@@ -415,10 +422,12 @@ local NOTES_FD <const> = 202
 --- sure. `own` is for a judge of what the session itself does ([`Judged:refusal`]), and `asks_elsewhere` for one that
 --- [`Auto.serve`] answers with.
 function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker, own?: Auto.Own, asks_elsewhere?: boolean): Judged
+  local now: Talk? = nil
+  if own ~= nil then now = (talk()) end
   return { talk = talk, note = note, person = person, asks_elsewhere = asks_elsewhere == true, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0,
     confirm = if own ~= nil then own.confirm else nil end,
     unsure_said = if own ~= nil then "not sure, so the agent is to ask you: " else "not sure, and nobody to ask: " end,
-    done = if own ~= nil then own.done else {} end, one = Poll.lock("auto mode judges in a task"),
+    done = if own ~= nil then own.done else {} end, over = if now ~= nil then Judge.over(now.messages) else 0 end, one = Poll.lock("auto mode judges in a task"),
     keep = if own ~= nil then own.keep else function(_: string, _: string): (true) | (nil, Failure) return true end end }
 end
 
