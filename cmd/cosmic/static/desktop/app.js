@@ -2,7 +2,8 @@
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
 import {invitations, waiting as invited} from './invite.js';
 import {$, el} from './dom.js';
-import {Kernel, from64, to64} from './kernel.js';
+import {from64, to64} from './bytes.js';
+import {Kernel} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
@@ -1499,11 +1500,7 @@ async function land() {
   uses(pool, store);
   if (!store) return desktop(true);
   if (store.broken) throw new Error(store.broken);
-  // One from before a store had a key.
-  if (!store.lock && !store.key) {
-    await lingered;
-    return splash('A new version', 'The files in this tab are from an older version of the desktop, which this one does not open. Start over erases them, and gives you a new desktop.', '', null, true);
-  }
+  if (!store.lock && !store.key) throw new Error('This desktop has no key, so nothing opens its files.');
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
     let wrong = '';

@@ -158,8 +158,6 @@ local record Codes
     "unreachable"
     -- a value that may be nil because an assignment dropped what a test had shown
     "narrowing_dropped"
-    -- a function declared to narrow an argument whose body does not show it
-    "narrows_unproved"
     -- a local assigned twice by one statement
     "assign_repeated"
     -- a generic `for` with a fourth expression after `in`, which Lua takes as the value to close
@@ -184,6 +182,18 @@ local record Codes
     "paren_is"
     -- a global with no declaration, or a require of a module that returns nothing the checker has a type for
     "unchecked_binding"
+    -- a method called with `.` and its receiver named twice, `r.m(r)`
+    "method_dot"
+    -- a local, loop variable or match binding that nothing reads or assigns
+    "unused_variable"
+    -- a parameter that nothing reads or assigns
+    "unused_argument"
+    -- a function that nothing calls or reads, a recursive call apart
+    "unused_function"
+    -- a type (a record, interface, class, enum or alias, or a module that is one) that nothing names or reads
+    "unused_type"
+    -- a name that is assigned and never read
+    "unread"
   end
 
   --- The call whose argument an error is about: set on an error filed for a value given to a parameter (a refusal by
@@ -255,9 +265,14 @@ local record Codes
   --- from there.
   catalog: {Row}
 
+  --- The codes whose errors leave every type of the module known: of a name that nothing uses, and of the spelling of a call.
+  spelling: {Code}
+
   --- The row of `code`.
   row: function(code: Code): Row?
 end
+
+local UNUSED_FIX <const> = "name it `_` or `_<name>` to say it is meant to be unused, or remove it"
 
 --- The row of `code`, one of the codes [`lang.declarations`] also has, as that catalog words it.
 local function shared(code: Codes.Code): Codes.Row
@@ -575,7 +590,7 @@ Codes.catalog = {
   },
   {
     code = "cast_refused", rule = "no casts",
-    why = "a type changes only by a check the checker can see: `is`, a guard, a narrowing declaration or a validator",
+    why = "a type changes only by a check the checker can see: `is`, a guard or a validator",
     fix = "validate the value, test it with `is`, or delete the cast",
   },
   {
@@ -715,14 +730,6 @@ Codes.catalog = {
     fix = "test it again after the assignment, or keep the value in a new local that is not assigned and test that",
   },
   {
-    code = "narrows_unproved", rule = "narrowing declarations",
-    why = "a callee's declaration `v is T` or `asserts v is T` tells every caller what to assume of its argument, so " ..
-      "a function in Teal that makes it returns a test of the parameter that decides `T`, and one that asserts it " ..
-      "returns only where the parameter is a `T`",
-    fix = "return a test that decides <type> (`return v is T`, `return v.kind == \"...\"`), or declare the function " ..
-      "`boolean`",
-  },
-  {
     code = "assign_repeated", rule = "narrowing only what nothing else can change",
     why = "`x, x = a, b` leaves the order of the two assignments open in Lua, so the value of `x` after it, and the fact " ..
       "a test held of it, would depend on an order the program does not fix",
@@ -778,7 +785,7 @@ Codes.catalog = {
   },
   {
     code = "sql_schema", rule = "SQL on a handle of a schema is read",
-    why = "a `local schema` and `Sqlite.schema` run their DDL as the program makes the schema, and raise where SQLite " ..
+    why = "a `local schema` runs its DDL as the program makes the schema, and raises where SQLite " ..
       "refuses it, so DDL that SQLite refuses is found where it is written",
     fix = "write DDL that SQLite runs, and that creates the tables alone",
   },
@@ -804,7 +811,7 @@ Codes.catalog = {
     fix = "read a column the SQL gives with the read of its declared type: <what>, after `row:null(<n>)` where it may be NULL",
   },
   {
-    code = "paren_is", rule = "narrowing declarations",
+    code = "paren_is", rule = "narrowing only what nothing else can change",
     why = "`is` narrows the place it is written on, and a parenthesized name is a value, so `(x) is T` tests and narrows " ..
       "nothing: the branch that relies on it sees `x` as wide as before",
     fix = "write the test without the parentheses: `<place> is <type>`",
@@ -814,6 +821,41 @@ Codes.catalog = {
       "rule can judge: it is typed `invalid`, which relates to every type, so it is reported where it stands",
     fix = "read the value from a module that declares it (`cosmic docs <name>` finds one), or have the " ..
       "required module return a record it declares" },
+  {
+    code = "method_dot", rule = "a method is called on its receiver",
+    why = "a function that takes its own type as its first parameter is a method, and `r.m(r)` names the receiver twice; " ..
+      "`r:m()` passes it once, and cannot pass another by mistake",
+    fix = "write <receiver>:<method>(<arguments>)",
+  },
+  {
+    code = "unused_variable", rule = "names are used",
+    why = "a local, loop variable or match binding that nothing reads or assigns is dead code, or a name the program " ..
+      "meant to use and spelled otherwise",
+    fix = UNUSED_FIX,
+  },
+  {
+    code = "unused_argument", rule = "names are used",
+    why = "a parameter that nothing reads or assigns is a value the function ignores, or a name the body spelled " ..
+      "otherwise",
+    fix = UNUSED_FIX,
+  },
+  {
+    code = "unused_function", rule = "names are used",
+    why = "a local function that nothing calls or reads (a recursive call of its own body is not a use) is dead code",
+    fix = "remove it, or return it from the module if other files call it",
+  },
+  {
+    code = "unused_type", rule = "names are used",
+    why = "a type that no annotation names and no code reads is dead code, or a module required for the type it " ..
+      "returns and never used",
+    fix = "remove it, or use it in the signature or annotation it was meant for",
+  },
+  {
+    code = "unread", rule = "names are used",
+    why = "a name that is assigned and never read holds a value nothing looks at, so the assignments are dead, or the " ..
+      "read is missing",
+    fix = "read <name> where its value is wanted, or remove it and the assignments to it",
+  },
 }
 
 local codes: mut {Codes.Code} = {}
@@ -821,6 +863,8 @@ for i, r in ipairs(Codes.catalog) do
   codes[i] = r.code
 end
 Codes.codes = codes
+
+Codes.spelling = { "method_dot", "unused_variable", "unused_argument", "unused_function", "unused_type", "unread" }
 
 function Codes.row(code: Codes.Code): Codes.Row?
   for _, r in ipairs(Codes.catalog) do

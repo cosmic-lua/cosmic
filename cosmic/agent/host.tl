@@ -449,7 +449,7 @@ local TOOLING <const>: {string: boolean} = {
 }
 
 --- The modules a snippet may require, from this binary's docs: a line each, `cosmic.<name>: ` and the start of what
---- it is for (its first clause, at most about 60 bytes), but the agent's own and tooling's. Some hold more under them (cosmic.web.route), which
+--- it is for (its first clause, at most about 60 bytes), but the agent's own and tooling's. Some hold more under them (cosmic.web.csrf), which
 --- [`Host.docs`] of the module names. A plain string, to print: where the docs cannot be read, it says why. `index`
 --- stands in for the docs' index ([`Doc.index`]), for a test.
 function Host.modules(index?: {Doc.Summary}): string

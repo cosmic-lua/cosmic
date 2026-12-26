@@ -3,6 +3,8 @@
 // is, and `built.N` holds the blocks of file N. While they change `built` is empty, so a write that was cut off leaves nothing, and the
 // next build makes it again. The seal does not hide how long each file is and which blocks changed. Nor does it notice where all of an
 // older state is put back, as with the store itself (`PrivateFiles` in host.mjs).
+import {to64} from './bytes.js';
+
 const BLOCK = 1 << 20, SEAL = 16, IV = 12, AT_ONCE = 8;
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 /** `room` is what a write leaves free of what the browser gives this page: the person's own files go first. */
@@ -98,7 +100,7 @@ async function write(files) {
     await using(`built.${file}`, async handle => {
       const count = Math.ceil(blob.size / BLOCK);
       await each(count, async i => {
-        const bytes = new Uint8Array(await blob.slice(i * BLOCK, (i + 1) * BLOCK).arrayBuffer()), digest = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))));
+        const bytes = new Uint8Array(await blob.slice(i * BLOCK, (i + 1) * BLOCK).arrayBuffer()), digest = to64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
         if (old?.blocks[i]?.digest === digest) { blocks[i] = old.blocks[i]; return; }
         const iv = fresh(), sealed = new Uint8Array(await seal(iv, bytes));
         await empties();

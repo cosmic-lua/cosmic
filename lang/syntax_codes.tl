@@ -124,8 +124,6 @@ local record SyntaxCodes
     "not_a_value"
     -- a variable, parameter or function used as a type
     "not_a_type"
-    -- a narrowing return that names no parameter
-    "unknown_parameter"
     -- `_ENV` declared or assigned
     "env_reserved"
     -- a type declared with the name of a primitive type
@@ -510,9 +508,10 @@ SyntaxCodes.parser = {
     fix = "write `<scope> <kind> <name> ... end`",
   },
   {
-    code = "narrowing_return", rule = GRAMMAR,
-    why = "a function that narrows its argument returns the narrowing and nothing else, so a caller reads one test",
-    fix = "write the narrowing alone, `v is T` or `asserts v is T`, and return the other values by another function",
+    code = "narrowing_return", rule = LEFT_OUT,
+    why = "a test narrows a value where the program writes it (`v is T`, `v.kind == \"a\"`), so a function declares no " ..
+      "test that its caller must take on trust",
+    fix = "return `boolean`, and write the test where the function is called: `if v is T then`",
   },
   {
     code = "too_deep", rule = GRAMMAR,
@@ -584,11 +583,6 @@ SyntaxCodes.scopes = {
     code = "not_a_type", rule = NAMESPACE,
     why = "a parameter, a loop variable, a function or a local that holds no module names no type",
     fix = "declare the type instead of the variable: `local type <name> = <module>.<type>`",
-  },
-  {
-    code = "unknown_parameter", rule = NAMESPACE,
-    why = "a narrowing return tells callers what to assume of one of the function's parameters, so it names one",
-    fix = "write the name of a parameter before `is`: `v is T` or `asserts v is T` for a parameter `v`",
   },
   {
     code = "env_reserved", rule = NAMESPACE,

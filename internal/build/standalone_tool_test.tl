@@ -317,3 +317,23 @@ local function test_a_chunk_that_requires_a_tree_module_has_arg(tmp: string)
     assert(result.stdout == "u\t1\t-e\tword\n", tostring(result.stdout))
   end
 end
+
+--- A module of the tree that a chunk requires is not refused for a name that nothing uses, which a check of
+--- its tree tells, and is still held to the error-slot rules beside one.
+local function test_a_required_module_with_an_unused_name_loads_and_a_breach_beside_one_is_told(tmp: string)
+  local function ran(words: {string}): Child.Result
+    local started = Test.cosmic(words, {
+      cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30),
+    })
+    return assert(Child.run(started.argv, started.options))
+  end
+  assert(Fs.write(tmp .. "/idle.tl", "local record idle\n  get: function(spare: integer): integer\nend\n" ..
+      "function idle.get(spare: integer): integer\n  local last = 1\n  last = 2\n  return 3\nend\nreturn idle\n"))
+  local once = ran({ "-e", "local M = require(\"idle\") print(M.get(1))" })
+  assert(once.ok and once.stdout == "3\n", tostring(once.stderr))
+  assert(Fs.write(tmp .. "/sure.tl", "local Failure = require(\"cosmic.failure\")\nlocal record sure\n" ..
+      "  go: function(p: string, spare: integer): (string) | (nil, Failure)\nend\n" ..
+      "function sure.go(p: string, spare: integer): (string) | (nil, Failure)\n  return p\nend\nreturn sure\n"))
+  local held = ran({ "-e", "local M = require(\"sure\") print(M.go(\"x\", 1))" })
+  assert(not held.ok and tostring(held.stderr):find("(failure_never)", 1, true) ~= nil, tostring(held.stderr))
+end

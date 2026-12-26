@@ -1,7 +1,8 @@
 // A terminal window: what was printed, then the line being typed. Programs print to it and read the line.
-import {from64} from './kernel.js';
+import {from64} from './bytes.js';
 import {raster} from './drop.js';
-import {Colors, el} from './highlight.js';
+import {classed as el} from './dom.js';
+import {Colors} from './highlight.js';
 import {Talk} from './prompt.js';
 import {ends} from './sight.js';
 const PRINTED_MOST = 400_000, PART = 3000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, REPLY_MS = 500, encoder = new TextEncoder();

@@ -316,6 +316,208 @@ one two
 ]==], Transcript.FILES)
 end
 
+--- What git writes of a file that moves, is copied, or changes its mode, as GNU patch does it; and names that it refuses.
+local function test_a_git_patch_moves_copies_and_sets_modes()
+  Transcript.holds([==[
+$ printf 'diff --git a/a b/o/h\nrename from a\nrename to o/h\n--- a/a\n+++ b/o/h\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\ndiff --git a/n b/m\nsimilarity index 100%%\ncopy from n\ncopy to m\ndiff --git a/c b/c\nold mode 100644\nnew mode 104755\ndiff --git a/e b/e\nnew file mode 100755\n' > p; patch -p1 < p; ls; head -1 o/h; cmp n m; ls -l c e | cut -c1-10; patch -R -p1 < p; ls; head -1 a; ls -l c | cut -c1-10
+patching file o/h (renamed from a)
+patching file m (copied from n)
+patching file c
+patching file e
+c
+d
+e
+m
+n
+o
+p
+s
+X
+-rwxr-xr-x
+-rwxr-xr-x
+patching file a (renamed from o/h)
+patching file m
+patching file c
+patching file e
+a
+c
+d
+n
+o
+p
+s
+one two
+-rw-r--r--
+$ printf 'diff --git a/a b/c\nrename from a\nrename to c\n' > p; patch -p1 < p; echo $?; ls
+patch: c: the patch makes this file, and it is there already
+1
+a
+c
+d
+n
+p
+s
+$ printf 'diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+a\n' > p; patch -p1 < p; echo $?; printf -- '--- /dev/null\n+++ b/.GIT/hooks/x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; printf -- '--- /dev/null\n+++ b//../x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; ls -A
+patch: l: the patch makes a link or a submodule, and only files are patched
+1
+patch: the patch names `.GIT/hooks/x`, which is git's own; name the file to patch it all the same
+2
+patch: the patch names `../x`, which is outside of this directory
+2
+a
+c
+d
+n
+p
+s
+]==], Transcript.FILES)
+end
+
+--- A patch works its files out before it writes any: files change places, a copy is of the file as it was, and a refusal, a
+--- file that is not a copy any more, or one that is none leaves what is there.
+local function test_a_patch_loses_no_file()
+  Transcript.holds([==[
+$ printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/a\nrename from n\nrename to a\n' > p; patch -p1 < p; head -1 a n; patch -p1 < p; head -1 a; printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/u\nrename from n\nrename to u\n' | patch -p1; head -1 n u; ls a
+patching file n (renamed from a)
+patching file a (renamed from n)
+==> a <==
+b 2
+
+==> n <==
+one two
+patching file n (renamed from a)
+patching file a (renamed from n)
+one two
+patching file n (renamed from a)
+patching file u (renamed from n)
+==> n <==
+one two
+
+==> u <==
+b 2
+ls: a: No such file or directory
+[1]
+$ printf -- 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\ndiff --git a/a b/z\ncopy from a\ncopy to z\n' > p; patch -p1 < p; head -1 a z; patch -R -p1 < p; ls; head -1 a; patch -R -p1 < p; echo $?; ls; head -1 a
+patching file a
+patching file z (copied from a)
+==> a <==
+X
+
+==> z <==
+one two
+patching file a
+patching file z
+a
+c
+d
+n
+p
+s
+one two
+patching file a
+patch: a: hunk 1 does not match the text near line 1
+patch: a is as it was
+patch: no file `z` to patch
+1
+a
+c
+d
+n
+p
+s
+one two
+$ cp n m; echo more >> m; printf 'diff --git a/n b/m\ncopy from n\ncopy to m\n' | patch -R -p1; echo $?; tail -1 m; printf 'diff --git a/n b/a\nrename from n\nrename to a\ndiff --git a/a b/z\nrename from a\nrename to z\n--- a/a\n+++ b/z\n@@ -1 +1 @@\n-no\n+yes\n' | patch -p1; echo $?; head -1 a n
+patching file m
+patch: m is no longer a copy of n, and is kept
+1
+more
+patching file a (renamed from n)
+patching file z (renamed from a)
+patch: a: hunk 1 does not match the text near line 1
+patch: a is as it was
+patch: the patch writes over `a` and did not move it; no file is changed
+1
+==> a <==
+one two
+
+==> n <==
+b 2
+$ printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/a/x\nrename from n\nrename to a/x\n' | patch -p1; head -1 n a/x; cd d; : > e; printf 'diff --git a/e b/f\nrename from e\nrename to f\ndiff --git a/f b/h\nrename from f\nrename to h\n' | patch -E -p1; wc -c f h; ls
+patching file n (renamed from a)
+patching file a/x (renamed from n)
+==> n <==
+one two
+
+==> a/x <==
+b 2
+patching file f (renamed from e)
+patching file h (renamed from f)
+0 f
+3 h
+3 total
+f
+g.txt
+h
+$ printf 'diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ /dev/null\n@@ -1,5 +0,0 @@\n-one two\n-three four five\n-\n-One\n-ten\t11\ndiff --git a/a/x b/a/x\nnew file mode 100644\n--- /dev/null\n+++ b/a/x\n@@ -0,0 +1 @@\n+1\ndiff --git a/a/y b/a/y\nnew file mode 100644\n--- /dev/null\n+++ b/a/y\n@@ -0,0 +1 @@\n+2\n' > p; patch -p1 < p; ls -A a; printf 'diff --git a/c b/c\ncopy from c\ncopy to c\n' | patch -R -p1; echo $?; ls -A
+patching file a
+patching file a/x
+patching file a/y
+x
+y
+patch: the patch moves or copies `c` to itself
+2
+a
+c
+d
+n
+p
+s
+$ mkfifo d/x; printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/a/x\nrename from n\nrename to a/x\ndiff --git a/c b/q/r/c\nrename from c\nrename to q/r/c\ndiff --git a/s b/d/x/y\nrename from s\nrename to d/x/y\n' > p; patch -s -p1 < p; echo $?; head -1 a n c; ls -A . d; printf -- '--- a/n\n+++ /dev/null\n@@ -1 +0,0 @@\n-b 2\n' | patch n; echo $?; head -1 n
+patch: d/x: File exists
+patch: no file is changed
+1
+==> a <==
+one two
+
+==> n <==
+b 2
+
+==> c <==
+x:y:z
+.:
+a
+c
+d
+n
+p
+s
+
+d:
+f
+g.txt
+x
+patching file n
+patch: n has more in it than the patch deletes, and is kept
+1
+a 10
+$ printf -- '--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\n--- a/../x\n+++ b/../x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; head -1 a; printf 'diff --git a/a b/d/../../q\nrename from a\nrename to d/../../q\n' | patch -p1; ln -s d l; printf 'diff --git a/a b/l/q\ncopy from a\ncopy to l/q\n' | patch -p1; printf 'diff --git a/d b/e\nrename from d\nrename to e\n' | patch -p1; echo $?; printf 'diff --git a/a b/a\ndeleted file mode 100644\n' | patch -p1; echo $?; ls d; head -1 a
+patching file a
+patch: the patch names `../x`, which is outside of this directory
+2
+one two
+patch: the patch names `d/../../q`, which is outside of this directory
+patch: the patch names `l/q`, and `l` is a link; name the file to patch it all the same
+patch: d: it is a dir, and only files are patched
+1
+patching file a
+patch: a has more in it than the patch deletes, and is kept
+1
+f
+g.txt
+one two
+]==], Transcript.FILES)
+end
+
 local function test_refusals_and_line_ends()
   Transcript.holds([==[
 $ gzip -f -S '' a; echo $?; head -1 a; ln -s l l; readlink -f l; echo $?; timeout infinity echo b

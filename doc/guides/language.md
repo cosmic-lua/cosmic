@@ -140,23 +140,8 @@ print(size({ note = "abc" }))
 3
 ```
 
-A function that tells its callers what an argument is declares it, as `v is string`, and its body returns a test of that
-argument and nothing else. A body that does not show it is refused with `narrows_unproved` (`cosmic docs narrows_unproved`).
-
-```teal
-local function is_text(v: string | integer): v is string
-  return v is string
-end
-
-local value: string | integer = "abc"
-if is_text(value) then
-  print(#value)
-end
-```
-
-```output
-3
-```
+A function cannot declare that it tests its argument (`v is T` as a return type, `narrowing_return`): write the test where
+its answer is used.
 
 ## a string is a type of its own
 
@@ -989,34 +974,6 @@ print(by_length[3], by_length[4])
 
 ```output
 fig	pear
-```
-
-## several bounds
-
-A type parameter may have several bounds, written `T is A & B`. A type argument meets each of them, and the body
-takes what each gives: the fields of each interface, `<` from `Ordered`, a map key from `Key`. The bounds are a set,
-so `A & B` and `B & A` are one type. Where a type parameter is passed on to one bounded by more, the fix names the
-bounds to write.
-
-```teal
-local function unique_sorted<T is Ordered & Key>(xs: {T}): {T}
-  local seen: mut {T: boolean} = {}
-  local out: mut {T} = {}
-  for _, x in ipairs(xs) do
-    if seen[x] ~= true then
-      seen[x] = true
-      out[#out + 1] = x
-    end
-  end
-  table.sort(out)
-  return out
-end
-
-print(table.concat(unique_sorted({ "pear", "fig", "pear" }), " "))
-```
-
-```output
-fig pear
 ```
 
 ## a generic type is related by how it uses each parameter

@@ -265,7 +265,7 @@ failure says that the call is absent.
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes
 a change of several names one step, so a closed tab or a loss of power leaves
-the old state or the new. With a key, each block is sealed with
+the old state or the new. Each block is sealed with
 XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
 hide or notice: how many files there are and how long, an older copy of a
 file or of a part put back, and a file cut short. Other code of the same origin is trusted.
@@ -1535,8 +1535,7 @@ it:
   [`lang/flow.tl`] decides reachability: which statements end their
   block, and so which narrowings survive an `if`.
   [`lang/check_codes.tl`] lists every code an error can carry.
-  [`lang/truthy.tl`] and [`lang/warnings.tl`] are the rules for
-  conditions and for the things worth a hint.
+  [`lang/truthy.tl`] holds the rules for conditions.
 - [`lang/codegen.tl`] writes the Lua, one file at a time, from the
   tree and what the checker concluded. [`lang/fact_wraps.tl`] adds the
   checks of a checked run (below).
@@ -1632,8 +1631,7 @@ first value is never nil or false, where every other list's is `nil` or
 `false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
-guard: `is` of a class or a tagged union, a narrowing declaration, or
-a validator ([`cosmic.shape`]). `any` is legal only where untrusted
+guard: `is` of a class or a tagged union, or a validator ([`cosmic.shape`]). `any` is legal only where untrusted
 data enters.
 
 two uses of a generic declaration are related by how its body uses
@@ -1677,8 +1675,7 @@ the rules the checker holds, each with its own codes, are these.
   declared one (exactly, and `mut`, for a `mut` one). each field it
   lacks is fixed and optional or nilable. it is also below a map
   `{string: V}` that is not `mut`.
-- a type parameter is bounded by one of these, or by several
-  (`T is A & B`), and its argument meets each of them:
+- a type parameter has at most one bound, which its argument meets:
   - an interface.
   - `Ordered`: a number type, a string type, or a class that declares
     `__lt` and `__le`. `<` compares its values.
@@ -2322,7 +2319,6 @@ with the status `proposed`.
 [`lang/scopes.tl`]: ../lang/scopes.tl
 [`lang/truthy.tl`]: ../lang/truthy.tl
 [`lang/types.tl`]: ../lang/types.tl
-[`lang/warnings.tl`]: ../lang/warnings.tl
 [`lang/prelude.d.tl`]: ../lang/prelude.d.tl
 [`lang/stdlib.d.tl`]: ../lang/stdlib.d.tl
 [`Proc.exit`]: ../cosmic/proc.tl
