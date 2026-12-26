@@ -2403,7 +2403,7 @@ local function test_a_train_runs_each_part_in_a_job()
   local named <const>: {string: Value} = {
     ["runner.os"] = "Linux", ["github.event.schedule"] = "",
     -- Which runs the changed tests in a pull request alone.
-    ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.paths"] = "changed-paths",
+    ["steps.merge-base.outputs.sha"] = "base", ["steps.changed.outputs.paths"] = "changed-paths",
     ["steps.boot.outcome"] = "success", ["steps.assemble.outcome"] = "success",
   }
   local want <const>: {string: string} = {
@@ -2442,11 +2442,8 @@ end
 local function test_cis_tests_run_in_the_suites_alone()
   local jobs = ci_workflow().jobs
   local steps = job_of(jobs, "platform").steps
-  local base = step_named(steps, "find the base the markers are held to")
-  assert(base["if"] == BASE_RUNS, "the markers' base is found on other runs than those that read it: " .. tostring(base["if"]))
-  assert(step_named(steps, "name the base the ceilings are held to")["if"] ==
-      "matrix.leg == 'linux-x86_64' && steps.ceilings-base.outputs.sha != ''",
-    "a leg but linux-x86_64 holds the ceilings to a base")
+  local base = step_named(steps, "find the base on main")
+  assert(base["if"] == BASE_RUNS, "the base is found on other runs than those that read it: " .. tostring(base["if"]))
   local leg_changed = step_with_id(steps, "changed")
   assert(leg_changed["run"] == "cosmic-ci changed-paths" and
       (leg_changed["if"] or ""):find("macos", 1, true) == nil,
@@ -2837,7 +2834,7 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
   local choose, choose_at = step_with_id(plan.steps, "choose")
   local base, base_at = step_with_id(plan.steps, "base")
   assert(choose.run == "cosmic-ci jobs" and choose["if"] == nil and choose["continue-on-error"] == nil and
-      base.run == "cosmic-ci ceilings-base" and base["if"] == ON_TRAIN and base_at < choose_at and
+      base.run == "cosmic-ci merge-base" and base["if"] == ON_TRAIN and base_at < choose_at and
       map_of(choose.env)["BASE"] == "${{ steps.base.outputs.sha }}" and map_of(choose.env)["MACOS"] == "${{ inputs.macos }}",
     "a run chooses its jobs otherwise")
   local manual: mut {string: {string: string}} = {}
@@ -3016,7 +3013,7 @@ end
 --- A pull request runs, in four jobs at once, linux-x86_64's native suite, the format check and root tests, and
 --- assemble and the regressions, as the train does, so a failure there shows before the change joins one. The format check covers the paths the
 --- pull request changed since its merge base with main (`cosmic check --changed`, every check spanning files over the
---- whole tree), the markers held to that base. The suite stands on main's verdicts. No saved cache, and no other job.
+--- whole tree). The suite stands on main's verdicts. No saved cache, and no other job.
 local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local ci = ci_workflow()
   assert(ci["on"]["pull_request"] ~= nil, "a pull request runs nothing")
@@ -3030,7 +3027,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   for name, leg in pairs(platform_legs("pr")) do
     local named <const>: {string: Value} = {
       ["runner.os"] = if leg["image"] == "" then "macOS" else "Linux" end, ["github.event.schedule"] = "",
-      ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.paths"] = "changed-paths",
+      ["steps.merge-base.outputs.sha"] = "base", ["steps.changed.outputs.paths"] = "changed-paths",
       ["steps.boot.outcome"] = "success", ["steps.assemble.outcome"] = "success",
     }
     local ran: mut {string} = {}
@@ -3050,31 +3047,30 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
       "github.event_name == 'pull_request' && matrix.part == 'product'", "GitHub is not reached through the driver once")
   local changed = step_named(steps, "name the paths the commit changed")
   assert(changed["if"] == "matrix.leg == 'linux-x86_64' && " .. PATHS_PART .. " && (github.event_name == 'pull_request' || " ..
-      ON_TRAIN .. ") && steps.ceilings-base.outputs.sha != ''" and map_of(changed.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}" and
+      ON_TRAIN .. ") && steps.merge-base.outputs.sha != ''" and map_of(changed.env)["BASE"] == "${{ steps.merge-base.outputs.sha }}" and
       (changed.run or ""):find("cosmic-ci changed-paths", 1, true) ~= nil, "the paths changed are named otherwise")
   for _, name in ipairs({ "check the tree's format", "run the changed tests with type checks",
       "run the changed tests unsandboxed", "run the checked core's tests the change reaches" }) do
     assert(map_of(step_named(steps, name).env)["COSMIC_CI_FORMAT_CHANGED"] == "${{ steps.changed.outputs.paths }}",
       name .. " is not given the paths changed")
   end
-  local base = step_named(steps, "find the base the markers are held to")
+  local base = step_named(steps, "find the base on main")
   assert(base["if"] == BASE_RUNS,
-    "the markers are held to no base on a pull request")
-  -- The step fails the job where it finds no base, as the check would minutes later: a failure it tolerated would only
-  -- be met there. A pull request for main reads its base from the checkout, so the step is told the branch.
+    "no base is found on a pull request")
+  -- The step fails the job where it finds no base. A pull request for main reads its base from the checkout, so the step is told the branch.
   assert(base["continue-on-error"] == nil, "a run that finds no base goes on to the format check")
   assert(map_of(base.env)["PR_BASE_REF"] == "${{ github.base_ref }}", "the base step is not told the branch a pull request is for")
   -- Both fetch from origin with the checkout's credentials, which git finds only at the checkout's own path
   -- (actions/checkout's `includeIf.gitdir`), so they run before the tree moves.
   local _, moved = step_running(steps, "/place-tree.sh")
-  local _, based = step_running(steps, "cosmic-ci ceilings-base")
+  local _, based = step_running(steps, "cosmic-ci merge-base")
   local _, listed = step_running(steps, "cosmic-ci changed-paths")
   local parsers, held = step_running(steps, "wuffs-parsers.sh \"$BASE\"")
   assert(based < moved and listed < moved and held < moved, "a step fetches from origin after the tree moved, without the checkout's credentials")
   -- Go, which compiles the Wuffs parsers, is on the host: the leg's container has none.
   assert(parsers["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && " ..
-      "steps.ceilings-base.outputs.sha != ''" and parsers.shell == "sh" and parsers["continue-on-error"] == nil and
-      map_of(parsers.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}", "the Wuffs parsers are held to their compiler otherwise")
+      "steps.merge-base.outputs.sha != ''" and parsers.shell == "sh" and parsers["continue-on-error"] == nil and
+      map_of(parsers.env)["BASE"] == "${{ steps.merge-base.outputs.sha }}", "the Wuffs parsers are held to their compiler otherwise")
   -- A draft's check is a ready one's, so marking it ready runs nothing again.
   local types = table.concat(filters_of(ci["on"])["pull_request"]!.types or {}, " ")
   assert(types == "opened synchronize reopened", "a pull request's check runs on other events: " ..

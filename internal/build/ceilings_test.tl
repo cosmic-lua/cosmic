@@ -119,8 +119,8 @@ local function test_a_marker_above_a_line_holds_that_line_and_moved_code_keeps_i
   assert((#left.unmarked == 0 and #left.stale == 1) or #left.lines > 0, "a marker holds the line it is on or above")
 end
 
---- A marker holds the findings of its line whatever the code: that a code no marker held at the merge base is refused is the
---- ratchet's ([`internal.build.ceilings_base`]), against the base, and not the judge's, which knows no base.
+--- A marker holds the findings of its line whatever the code: which files may hold one is another check's
+--- ([`internal.build.marked_files`]).
 local function test_a_marker_for_a_code_no_other_marker_holds_holds_its_finding_here()
   local source = "local b = t[k] " .. KEY .. " arity\n"
   local judged = Ceilings.marked("checked", "a.tl", source, { finding("arity", 1) }, { "arity" }, "bodies")

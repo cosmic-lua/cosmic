@@ -501,6 +501,10 @@ local record Types
   --- parameter is read by its bound, and so is not one here.
   keys_a_map: function(t: Type): boolean
 
+  --- Whether `t` is `{any: any}`, the type of a table nothing is known of. It is read alone, never `mut`, and each
+  --- table is one.
+  any_table: function(t: Type): boolean
+
   --- Whether `t` is a class that declares the method `name`, as a class declares a metamethod (`__lt`, `__le`).
   declares_method: function(t: Type, name: string): boolean
 
@@ -796,7 +800,7 @@ local record Names
   --- The root of the display, and the names of the declarations in it, which a type parameter
   --- does not take. Found when the first type parameter is named.
   root: Type
-  mut taken: {string: boolean}?
+  mut taken?: {string: boolean}
   --- The names a generic function was declared with, by the id of its type, which it is shown with where they take
   --- no name already in use.
   fns?: {integer: {string}}
@@ -879,6 +883,10 @@ function Types.keys_a_map(t: Type): boolean
       kind == "integer_enum"
   end
   return false
+end
+
+function Types.any_table(t: Type): boolean
+  return t.tag == "map" and t.key.tag == "any" and t.value.tag == "any" and not t.mut
 end
 
 function Types.inferred_record(decl: Decl): boolean
@@ -1006,12 +1014,14 @@ local function rank(t: Type): integer
   return 50
 end
 
-local show: function(t: Type, names: Names, parenthesized: boolean): string
+--- What writes a type, which the writers of its parts call before it is written.
+local record Show
+end
 
 --- `t` written before a comma: a function type is parenthesized, or the types after it would be
 --- taken for its returns. `last` says that nothing follows it in the list.
-local function show_element(t: Type, names: Names, last: boolean): string -- checked: not_assigned
-  return show(t, names, not last and (t.tag == "fn"))
+local function show_element(t: Type, names: Names, last: boolean): string
+  return Show.show(t, names, not last and (t.tag == "fn"))
 end
 
 --- The types written in order, as `show` writes them in a list of type arguments.
@@ -1033,7 +1043,7 @@ end
 local function show_members(u: Union, names: Names): string
   local items: mut {Ranked} = {}
   for i, m in ipairs(u.members) do
-    items[i] = { rank = rank(m), text = show(m, names, true) }
+    items[i] = { rank = rank(m), text = Show.show(m, names, true) }
   end
   table.sort(items, function(a: Ranked, b: Ranked): boolean
     if a.rank ~= b.rank then
@@ -1066,9 +1076,9 @@ end
 --- of the list as its own returns.
 local function show_item(t: Type, names: Names): string
   if (t.tag == "fn") then
-    return "(" .. show(t, names, false) .. ")"
+    return "(" .. Show.show(t, names, false) .. ")"
   end
-  return show(t, names, false)
+  return Show.show(t, names, false)
 end
 
 local function show_alt(alt: Alt, names: Names): string
@@ -1172,7 +1182,7 @@ local function show_fn(f: Fn, names: Names): string
     local declared: mut {string} = {}
     for i, tp in ipairs(f.tparams) do
       local bound = tp.bound
-      declared[i] = assert(own[i]) .. (if bound ~= nil then " is " .. show(bound, names, false) else "" end)
+      declared[i] = assert(own[i]) .. (if bound ~= nil then " is " .. Show.show(bound, names, false) else "" end)
     end
     header = header .. "<" .. table.concat(declared, ", ") .. ">"
   end
@@ -1193,7 +1203,7 @@ local function show_fn(f: Fn, names: Names): string
     end
   end
   if rest ~= nil then
-    params[#params + 1] = "...: " .. show(rest, names, false)
+    params[#params + 1] = "...: " .. Show.show(rest, names, false)
   end
   local text = header .. "(" .. table.concat(params, ", ") .. ")" .. show_rets(f, names)
   if generic then
@@ -1204,7 +1214,7 @@ end
 
 --- `t` in the grammar's spelling. `parenthesized` is true where a union or a function type would
 --- take the text beside it for its own: as a member of a union and under `?`.
-show = function(t: Type, names: Names, parenthesized: boolean): string
+function Show.show(t: Type, names: Names, parenthesized: boolean): string
   names.budget = names.budget - 1
   if names.budget < 0 then
     return "..."
@@ -1227,7 +1237,7 @@ show = function(t: Type, names: Names, parenthesized: boolean): string
     elseif body ~= nil and (Types.inferred_record(t.decl) or Types.shape_record(t.decl)) then
       local fields: mut {string} = {}
       for _, f in ipairs(body.fields) do
-        local shown_type = show(f.type, names, false)
+        local shown_type = Show.show(f.type, names, false)
         if f.omittable == true and shown_type:sub(-1) == "?" then
           -- What may be left out may be nil, which its `?` after the name says.
           shown_type = shown_type:sub(1, -2)
@@ -1245,16 +1255,16 @@ show = function(t: Type, names: Names, parenthesized: boolean): string
     end
     return text
   elseif (t.tag == "array") then
-    return (if t.mut then "mut " else "" end) .. "{" .. show(t.element, names, false) .. "}"
+    return (if t.mut then "mut " else "" end) .. "{" .. Show.show(t.element, names, false) .. "}"
   elseif (t.tag == "map") then
     -- A function type as a key is parenthesized: its returns would take the `:` for their own.
     local key = t.key
-    return (if t.mut then "mut " else "" end) .. "{" .. show(key, names, (key.tag == "fn")) .. ": " .. show(t.value, names, false) .. "}"
+    return (if t.mut then "mut " else "" end) .. "{" .. Show.show(key, names, (key.tag == "fn")) .. ": " .. Show.show(t.value, names, false) .. "}"
   elseif (t.tag == "union") then
     local u: Union = t
     if u.nilable then
       if #u.members == 1 then
-        return show(u.members[1], names, true) .. "?"
+        return Show.show(u.members[1], names, true) .. "?"
       end
       return "(" .. show_members(u, names) .. ")?"
     end
@@ -1334,11 +1344,11 @@ function Types.display(t: Type, binders?: {{string}}, fns?: {integer: {string}},
   if t.tag == "union" and t.nilable and #t.members == 1 then
     root = t.members[1]
   end
-  local names: Names = { binders = {}, budget = DISPLAY_BUDGET, root = root, fns = fns, params = params, qualify = qualify } -- checked: literal_missing
+  local names: Names = { binders = {}, budget = DISPLAY_BUDGET, root = root, fns = fns, params = params, qualify = qualify }
   for _, b in ipairs(binders or {}) do
     names.binders[#names.binders + 1] = b
   end
-  return show(t, names, false)
+  return Show.show(t, names, false)
 end
 
 -- The store -------------------------------------------------------------------
@@ -1976,12 +1986,12 @@ local function normal_body(store: Store, decl: Decl, body: Body): Body
     made.schema = body.schema
   end
   -- The only binder a variable of the body may name is the declaration's own.
-  local checked: {string: boolean} = {}
+  local checked: mut {string: boolean} = {}
   for _, root in ipairs(roots) do
     if root.open > 1 then
       error("types: " .. Types.display(root) .. " in " .. decl.name .. " names a variable of no binder", 3)
     end
-    local why = unbound(root, 0, #made.tparams, checked) -- checked: view_as_mut
+    local why = unbound(root, 0, #made.tparams, checked)
     if why ~= "" then
       error("types: " .. why .. " in " .. decl.name, 3)
     end
@@ -2242,8 +2252,9 @@ local function expect(r: Reader, word: string)
   end
 end
 
-local read_type: function(r: Reader): Type
-local read_declaration: function(store: Store, text: string, module: string?, name: string?): Decl
+--- The readers that others call before they are written.
+local record Read
+end
 
 --- One more level of nesting, which fails where there are too many.
 local function descend(r: Reader)
@@ -2255,7 +2266,7 @@ local function descend(r: Reader)
 end
 
 --- The declaration at a path: the store's, or the loader's.
-local function resolve(r: Reader, module: string, name: string): Decl -- checked: not_assigned
+local function resolve(r: Reader, module: string, name: string): Decl
   local store = r.store
   local found = store:find(module, name)
   if found ~= nil then
@@ -2268,7 +2279,7 @@ local function resolve(r: Reader, module: string, name: string): Decl -- checked
   local fields = if module == Types.SHAPES then shape_of_name(name) else nil end
   if fields ~= nil then
     -- A shape's declaration is read from its name, in any store.
-    return read_declaration(store, "(decl record " .. quote(module) .. " " .. quote(name) .. " (tparams) (supers) (fields" ..
+    return Read.read_declaration(store, "(decl record " .. quote(module) .. " " .. quote(name) .. " (tparams) (supers) (fields" ..
         fields .. ") (elements) (methods) (values))", module, name)
   end
   local literal = if module == Types.LITERALS then literal_of_name(name) else nil end
@@ -2281,21 +2292,21 @@ local function resolve(r: Reader, module: string, name: string): Decl -- checked
   if loader ~= nil then
     local text = loader(module, name)
     if text ~= nil then
-      return read_declaration(store, text, module, name)
+      return Read.read_declaration(store, text, module, name)
     end
   end
   return fail(r, "there is no declaration " .. module .. " " .. name)
 end
 
 --- A parameter or field type, which `(opt T)` marks omittable.
-local function read_slot(r: Reader): Type, boolean -- checked: not_assigned
+local function read_slot(r: Reader): Type, boolean
   if head(r) == "opt" then
     expect(r, "opt")
-    local t = read_type(r)
+    local t = Read.read_type(r)
     close(r)
     return t, true
   end
-  return read_type(r), false
+  return Read.read_type(r), false
 end
 
 --- The names ` (params ...)` holds, where the reader is at one; nil where it is not.
@@ -2308,10 +2319,10 @@ local function read_params(r: Reader): {string}?
   return names
 end
 
-local function read_types(r: Reader): {Type}
+local function read_types(r: Reader): mut {Type}
   local out: mut {Type} = {}
   while peek(r) ~= ")" do
-    out[#out + 1] = read_type(r)
+    out[#out + 1] = Read.read_type(r)
   end
   return out
 end
@@ -2324,10 +2335,10 @@ local function read_alt(r: Reader): Alt
     local word = head(r)
     if word == "..." then
       expect(r, "...")
-      tail = read_type(r)
+      tail = Read.read_type(r)
       close(r)
     else
-      items[#items + 1] = read_type(r)
+      items[#items + 1] = Read.read_type(r)
     end
   end
   close(r)
@@ -2343,7 +2354,7 @@ local function read_fn(r: Reader): Type
       atom(r)
       tparams[#tparams + 1] = {}
     else
-      tparams[#tparams + 1] = { bound = read_type(r) }
+      tparams[#tparams + 1] = { bound = Read.read_type(r) }
     end
   end
   close(r)
@@ -2353,7 +2364,7 @@ local function read_fn(r: Reader): Type
   while peek(r) ~= ")" do
     if head(r) == "rest" then
       expect(r, "rest")
-      rest = read_type(r)
+      rest = Read.read_type(r)
       close(r)
     else
       local t, omittable = read_slot(r)
@@ -2370,7 +2381,7 @@ local function read_fn(r: Reader): Type
   return r.store:fn({ tparams = tparams, params = params, rest = rest, rets = rets })
 end
 
-read_type = function(r: Reader): Type
+function Read.read_type(r: Reader): Type
   descend(r)
   local store = r.store
   local result: Type = store.invalid
@@ -2386,10 +2397,10 @@ read_type = function(r: Reader): Type
     open(r)
     local word = atom(r)
     if word == "array" or word == "marray" then
-      result = store:array(read_type(r), word == "marray")
+      result = store:array(Read.read_type(r), word == "marray")
     elseif word == "map" or word == "mmap" then
-      local key = read_type(r)
-      result = store:map(key, read_type(r), word == "mmap")
+      local key = Read.read_type(r)
+      result = store:map(key, Read.read_type(r), word == "mmap")
     elseif word == "union" then
       result = store:union(read_types(r))
     elseif word == "ref" or word == "val" then
@@ -2436,7 +2447,7 @@ local function read_body(r: Reader, decl: Decl): Body
     expect(r, "tparam")
     local param: DeclParam = { name = string_of(r) }
     if peek(r) ~= ")" then
-      param.bound = read_type(r)
+      param.bound = Read.read_type(r)
     end
     close(r)
     body.tparams[#body.tparams + 1] = param
@@ -2445,7 +2456,7 @@ local function read_body(r: Reader, decl: Decl): Body
   -- Known before anything else in the body, which may use the declaration.
   store:declare(decl.kind, decl.module, decl.names, #body.tparams)
   expect(r, "supers")
-  body.supers = read_types(r) -- checked: view_as_mut
+  body.supers = read_types(r)
   close(r)
   expect(r, "fields")
   while peek(r) ~= ")" do
@@ -2470,7 +2481,7 @@ local function read_body(r: Reader, decl: Decl): Body
     atom(r)
   end
   if peek(r) ~= ")" then
-    body.array = read_type(r)
+    body.array = Read.read_type(r)
     body.array_mut = array_mut
   elseif array_mut then
     fail(r, "`mut` with no array part")
@@ -2480,7 +2491,7 @@ local function read_body(r: Reader, decl: Decl): Body
   while peek(r) ~= ")" do
     expect(r, "method")
     local method_name = string_of(r)
-    local method_type = read_type(r)
+    local method_type = Read.read_type(r)
     table.insert(body.methods, { name = method_name, type = method_type, params = read_params(r) })
     close(r)
   end
@@ -2507,7 +2518,7 @@ local function read_body(r: Reader, decl: Decl): Body
   skip(r)
   if r.text:match("^%(alias%f[^%w_]", r.at) ~= nil then
     expect(r, "alias")
-    body.alias = read_type(r)
+    body.alias = Read.read_type(r)
     close(r)
   end
   if peek(r) == "(" then
@@ -2520,7 +2531,7 @@ end
 
 --- Reads the declaration `text` spells, which has the path `module` and `name` where they are
 --- given, and defines it, or checks that the store defines it so.
-read_declaration = function(store: Store, text: string, module: string?, name: string?): Decl
+function Read.read_declaration(store: Store, text: string, module: string?, name: string?): Decl
   local r: Reader = { text = text, at = 1, store = store }
   check_utf8(r)
   descend(r)
@@ -2794,9 +2805,9 @@ local class Made is Types.Store
     }
     if #tparams > 0 then
       -- Its own variables, which may be anywhere in it, name a parameter it has.
-      local seen: {string: boolean} = {}
+      local seen: mut {string: boolean} = {}
       for _, part in ipairs(Types.parts(f)) do
-        local why = unbound(part, 0, #tparams, seen) -- checked: view_as_mut
+        local why = unbound(part, 0, #tparams, seen)
         if why ~= "" then
           error("types: " .. why, 2)
         end
@@ -2869,7 +2880,7 @@ local class Made is Types.Store
     local read: mut {Type} = {}
     local why = attempt(self, function()
       check_utf8(r)
-      read[1] = read_type(r)
+      read[1] = Read.read_type(r)
       skip(r)
       if r.at <= #text then
         fail(r, "text follows the type")
@@ -2884,7 +2895,7 @@ local class Made is Types.Store
   function decode_declaration(self, text: string): Decl?, string
     local read: mut {Decl} = {}
     local why = attempt(self, function()
-      read[1] = read_declaration(self, text, nil, nil)
+      read[1] = Read.read_declaration(self, text, nil, nil)
     end)
     if why == "" then
       return read[1], ""

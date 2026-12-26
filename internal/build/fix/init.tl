@@ -31,8 +31,8 @@
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
 --- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
---- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named, and the docs searches -- and holds their
---- markers to the merge base.
+--- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named, and the docs searches -- and tells the
+--- markers of a file that may hold none ([`internal.build.marked_files`]).
 ---
 --- `--changed` names the paths that changed since the whole tree passed
 --- (`cosmic check --changed $(git diff --name-only main)`): it checks only those, yet reports as a run over the whole
@@ -92,9 +92,9 @@ local template = require("cosmic.template")
 local tree = require("internal.build.tree")
 local tree_checks = require("internal.build.tree_checks")
 local Ceilings = require("internal.build.ceilings")
-local CeilingsBase = require("internal.build.ceilings_base")
 local Verdict = require("internal.build.fix.verdict")
 local Proc = require("cosmic.proc")
+local MarkedFiles = require("internal.build.marked_files")
 local Markers = require("internal.build.markers")
 local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
@@ -175,7 +175,7 @@ local record fix
     --- memo, by `read_salt`, nil where it keeps none.
     facts: {string: links.Facts}
     read_salt?: string
-    ready: {string: {near.Candidate}}
+    ready: mut {string: {near.Candidate}}
     --- How many files it parsed: none of a tree whose files the read memo and the layout memo hold.
     parsed: integer
   end
@@ -1470,14 +1470,14 @@ local record Fix
   -- What the run has found so far ([`start_tally`] onward).
   mut files?: {string}
   mut counted?: integer
-  mut changed?: {string}
+  mut changed?: mut {string}
   --- The changed files whose only change was a link written.
   mut link_only?: {string:boolean}
   --- Of a run that writes nothing: how many rewrites of errors `cosmic fix` would make in the files named.
   mut mendable?: integer
   --- The files checked alone that the checker refuses, as the run named them ([`check_alone`]).
   mut apart_refused?: {string: boolean}
-  mut failures?: {string}
+  mut failures?: mut {string}
   --- The Teal files that are not laid out, which a check fails on ([`lay_out_teal`]).
   mut unlaid?: {string}
   --- For each of those files, what its layout changes, as a unified diff ([`fix.layout_diff`]).
@@ -1490,7 +1490,7 @@ local record Fix
   -- the links read the others back from the memo, by `read_salt` ([`recall_reads`]).
   mut facts?: {string: links.Facts}
   mut read_salt?: string
-  mut ready?: {string: {near.Candidate}}
+  mut ready?: mut {string: {near.Candidate}}
 
   --- What main's checks passed, and whether it was looked for ([`landed_of`]).
   mut landed?: Landed
@@ -1505,7 +1505,7 @@ local record Fix
   mut fresh?: boolean
 
   -- The tree checks ([`run_tree_checks`]).
-  mut findings?: {string}
+  mut findings?: mut {string}
   --- Why their build of the whole tree failed, where it did.
   mut tree_unbuilt?: tree_checks.Unbuilt
   -- Whether a narrowed run's build failed: `unbuilt` is set too where it passed and left out a file apart that the run
@@ -1654,12 +1654,12 @@ local function check_templates(ctx: Fix)
     local source, read_trouble = Fs.read(file)
     if source == nil then
       local said = tostring(read_trouble)
-      failures[#failures + 1] = said -- checked: view_written
+      failures[#failures + 1] = said
     else
       local made, why = template.compile(source, file)
       if made == nil then
         local said = tostring(why)
-        failures[#failures + 1] = said -- checked: view_written
+        failures[#failures + 1] = said
       end
     end
   end
@@ -1678,8 +1678,8 @@ end
 local function lay_out_c(ctx: Fix)
   local picked = assert(ctx.picked)
   local root = assert(ctx.root)
-  local changed: mut {string} = assert(ctx.changed) -- checked: view_as_mut
-  local failures: mut {string} = assert(ctx.failures) -- checked: view_as_mut
+  local changed: mut {string} = assert(ctx.changed)
+  local failures: mut {string} = assert(ctx.failures)
   -- The C is compiled from the root, so a path named from elsewhere is
   -- taken relative to it.
   local c_files: mut {string} = {}
@@ -2268,20 +2268,6 @@ local function make_rewrites(ctx: Fix)
   find_unbuilt(ctx)
 end
 
---- Where the build refused a run over some paths of cosmic's own tree, tells each finding it refused on a line that lost a
---- marker HEAD holds ([`CeilingsBase.lost_markers`]), with the marker to put back.
-local function tell_lost_markers(ctx: Fix)
-  local unbuilt = ctx.unbuilt
-  if unbuilt == nil or assert(ctx.picked).whole or not assert(ctx.standing).own then return end
-  local refusal: mut {string} = {}
-  for line in (unbuilt .. "\n"):gmatch("([^\n]*)\n") do
-    refusal[#refusal + 1] = line
-  end
-  for _, line in ipairs(CeilingsBase.lost_markers(assert(ctx.root), refusal)) do
-    voice.say(line)
-  end
-end
-
 --- The text of `file`, the tree at `root`'s, written with `edit` made to it; the file is listed in `changed` where its
 --- text changed. A file that cannot be read or written is a failure.
 local function edit_marked(root: string, file: string, edit: function(text: string): string, changed: mut {string},
@@ -2339,31 +2325,18 @@ function fix.named_checks(root: string, standing: tree.Standing, named: {string:
   return lines
 end
 
---- A run of some paths in cosmic's own tree holds the markers of the Teal files it names to the merge base with main, as a
---- run over the whole tree holds every file's ([`internal.build.ceilings_base`]): a marker only falls. The check reads only the text
---- of those files and of the same files at the base, so it costs a narrowed run little, and a marker that rose fails here
---- and not minutes later in CI's check of the tree. The other tree checks still need the whole tree.
-local function hold_named_markers(root: string, files: {string}, findings: mut {string})
-  local env = Env.all()
-  -- CI holds the markers in its check of the tree, which names the base; a narrowed run there has none to name.
-  if env["GITHUB_ACTIONS"] == "true" and (env["COSMIC_CEILINGS_BASE"] or "") == "" then return end
-  local counts: mut {string: {string: integer}} = {}
+--- Adds to `findings` what is wrong with the markers of `files` in cosmic's own tree, by which files may hold one
+--- ([`internal.build.marked_files`]).
+local function tell_marked(root: string, files: {string}, findings: mut {string})
   for _, file in ipairs(files) do
-    -- The base's files are named from the root, as the whole tree's are.
     local named = under(root, file)
-    local path = if named ~= nil then (named:gsub("/+", "/")) else nil end
     local source, _ = Fs.read(file)
-    if path ~= nil and path ~= "" and source ~= nil and Markers.mentions(source) then
-      local held = Markers.counts(source, path)
-      if next(held) ~= nil then counts[path] = held end
+    if named ~= nil and source ~= nil then
+      for _, line in ipairs(MarkedFiles.refused((named:gsub("/+", "/")), source)) do
+        findings[#findings + 1] = "markers: " .. line
+      end
     end
   end
-  if next(counts) == nil then return end
-  local held = CeilingsBase.check(root, env, CeilingsBase.live(root), counts)
-  for _, line in ipairs(held.lines) do
-    findings[#findings + 1] = "ceilings: " .. line
-  end
-  if held.note ~= "" then voice.say("ceilings: " .. held.note) end
 end
 
 --- Each of `files` by its path under `root`, the real path with no `..` left, which is the name the whole tree's checks
@@ -2426,8 +2399,8 @@ local function run_tree_checks(ctx: Fix)
         findings[#findings + 1] = line
       end
     end
-    -- Counted once the stale ones are gone.
-    hold_named_markers(root, picked.files, findings)
+    -- Read once the stale ones are gone.
+    tell_marked(root, picked.files, findings)
   end
   ctx.failures = failures
   if #edited > 0 then
@@ -2615,12 +2588,12 @@ local function check_links(ctx: Fix)
   ctx.link_only = link_only
   for _, file in ipairs(linked_out.rewritten) do
     -- What the notes kept of its parse is of the text before.
-    ready[file] = nil -- checked: view_written
+    ready[file] = nil
     if listed[file] ~= true then
       -- Linking was the file's only change.
       link_only[file] = true
       listed[file] = true
-      changed[#changed + 1] = file -- checked: view_written
+      changed[#changed + 1] = file
     end
   end
   ctx.linked_out = linked_out
@@ -2647,7 +2620,7 @@ local function say_notes(ctx: Fix)
 
   for _, line in ipairs(fix.notes(root, picked.noted or files, Store.databases(), ready)) do
     if fix.note_fails(root, line, own) then
-      findings[#findings + 1] = "near: " .. line -- checked: view_written
+      findings[#findings + 1] = "near: " .. line
     else
       voice.say("note  " .. line)
     end
@@ -2912,7 +2885,7 @@ local function whole_key(ctx: Fix): string?
   if standing == nil or not standing.own then return nil end
   local tool, _ = Proc.executable()
   if tool == nil then return nil end
-  local git = ignored.answer(root) .. "\n" .. CeilingsBase.inputs(root, environment, CeilingsBase.live(root))
+  local git = ignored.answer(root)
   local key, _ = Verdict.key({ root = root, argv = ctx.argv, environment = environment, tool = tool, git = git })
   return key
 end
@@ -3034,7 +3007,6 @@ local function fix_verb(asked: fix.Asked, checking: boolean): integer
   check_alone(ctx)
   find_unbuilt(ctx)
   make_rewrites(ctx)
-  tell_lost_markers(ctx)
   run_tree_checks(ctx)
   phase:next("fix: links")
   stage("resolving the links")

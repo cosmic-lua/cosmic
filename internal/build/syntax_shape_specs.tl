@@ -135,7 +135,9 @@ end
 local record Unions
 end
 
-local gen_spec: function(g: Gen, t: Type, path: string): Written?, string
+--- What makes the check of a type, which the check of a record calls and which calls that.
+local record Specs
+end
 
 --- A node's text with `optional` set: the first `optional = false` in it is its own.
 local function optional_node(node: string): string
@@ -149,7 +151,7 @@ local MOST_FIELDS <const> = 90
 --- name, or passes over a value that does not fit), over the checks
 --- of its fields, and the node that describes its fields. Where the record has a field of a type the generator cannot
 --- spell, nil and why.
-local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: string): Written?, string -- checked: not_assigned
+local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: string): Written?, string
   local body = decl.body
   if body == nil then return nil, path .. ": a declaration the checker did not resolve" end
   if body.array ~= nil then return nil, path .. ": a record that is also an array has no shape" end
@@ -186,7 +188,7 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
   local nodes: mut {string} = {}
   for _, field in ipairs(fields) do
     local k = fresh(g)
-    local written, why = gen_spec(g, field.type, path .. "." .. field.name)
+    local written, why = Specs.gen_spec(g, field.type, path .. "." .. field.name)
     if written == nil then
       g.holding[decl] = nil
       g.mode = outer
@@ -224,7 +226,7 @@ end
 --- The Teal expression, over the `shape` alias, that is the spec of `t`, and the node that describes it, or nil and why
 --- `t` has none. `path` names where `t` is, for the message. The local that holds the record's [`Shape.Mode`] is
 --- `g.mode`.
-gen_spec = function(g: Gen, t: Type, path: string): Written?, string
+function Specs.gen_spec(g: Gen, t: Type, path: string): Written?, string
   local S = g.shape
   if t.atom == true then
     if LEAVES[t.tag] == true then
@@ -233,7 +235,7 @@ gen_spec = function(g: Gen, t: Type, path: string): Written?, string
     if t.tag == "invalid" then return nil, path .. ": a type the checker did not resolve" end
     return nil, ("%s: a %s type has no shape"):format(path, t.tag)
   elseif t.tag == "array" then
-    local inner, why = gen_spec(g, t.element, path .. "[]")
+    local inner, why = Specs.gen_spec(g, t.element, path .. "[]")
     if inner == nil then return nil, why end
     return { spec = S .. ".build.list(" .. g.mode .. ", " .. inner.spec .. ")",
       node = ('{ kind = "list", optional = false, of = %s }'):format(inner.node) }, ""
@@ -242,7 +244,7 @@ gen_spec = function(g: Gen, t: Type, path: string): Written?, string
     if not ((key.atom == true) and key.tag == "string") then
       return nil, path .. ": a map keyed by anything but a string has no shape"
     end
-    local inner, why = gen_spec(g, t.value, path .. "{}")
+    local inner, why = Specs.gen_spec(g, t.value, path .. "{}")
     if inner == nil then return nil, why end
     return { spec = S .. ".build.map(" .. g.mode .. ", " .. inner.spec .. ")",
       node = ('{ kind = "map", optional = false, of = %s }'):format(inner.node) }, ""
@@ -255,7 +257,7 @@ gen_spec = function(g: Gen, t: Type, path: string): Written?, string
       end
       return written, ""
     end
-    local inner, why = gen_spec(g, assert(t.members[1]), path)
+    local inner, why = Specs.gen_spec(g, assert(t.members[1]), path)
     if inner == nil then return nil, why end
     return { spec = S .. ".build.optional(" .. g.mode .. ", " .. inner.spec .. ")", node = optional_node(inner.node) }, ""
   elseif t.tag == "named" then
@@ -341,7 +343,7 @@ function Unions.gen(g: Gen, t: Types.Union, path: string): Written?, string
   local names: mut {string} = {}
   for i, r in ipairs(records) do
     local k = fresh(g)
-    local written, why = gen_spec(g, r, path)
+    local written, why = Specs.gen_spec(g, r, path)
     if written == nil then return nil, why end
     checks[#checks + 1] = ("local sh_c%d = %s "):format(k, written.spec)
     -- The last arm needs no test: `arm` names one of them.

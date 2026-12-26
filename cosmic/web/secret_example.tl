@@ -4,7 +4,8 @@
 
 local Secret = require("cosmic.web.secret")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A fresh key to put in an environment variable, and the check a key must
 --- pass.
@@ -34,4 +35,4 @@ function Example.keys_from_env()
   assert(tostring(why):find("not set", 1, true))
 end
 
-return Example -- checked: export_not_declared
+return Example

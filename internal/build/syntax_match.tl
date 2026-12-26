@@ -57,7 +57,7 @@ local record Match
 
   --- Every node under `root` that `pattern` matches, in source order (an outer node before one it holds that starts at
   --- the same token).
-  find_all: function(pattern: Pattern, chunk: Ast.Chunk, root: Ast.Node): {Hit}
+  find_all: function(pattern: Pattern, chunk: Ast.Chunk, root: Ast.Node): mut {Hit}
 
   --- The text of the tokens of `capture` in `source`, as written.
   text: function(chunk: Ast.Chunk, source: string, capture: Capture): string
@@ -84,8 +84,8 @@ local function predicates_of(source: string): {string: string}
 end
 
 --- The fields of a node by name, for a walk over [`Ast.fields`] that reads each.
-local function fields_of(node: any): {string: any}
-  if node is {string: any} then -- checked: is_on_record
+local function fields_of(node: any): {any: any}
+  if node is {any: any} then
     return node
   end
   return {}
@@ -99,24 +99,27 @@ local function as_node(value: any): Ast.Node?
   return nil
 end
 
+local function text_of(value: any): string?
+  return if value is string then value else nil end
+end
+
 --- The name a node stands for in a pattern when it is a capture, else nil: a name, a one-word type or a binding spelled
 --- `_NAME`.
 local function capture_of(node: Ast.Node): string?
   local f = fields_of(node)
   local kind = f["kind"]
-  local text: any = nil -- checked: any_use
+  local text: string? = nil
   if kind == "Name" then
-    text = f["text"]
+    text = text_of(f["text"])
   elseif kind == "Binding" then
-    text = f["name"]
+    text = text_of(f["name"])
   elseif kind == "TypeName" then
-    local path = f["path"]
-    local args = f["args"]
-    if path is {string} and #path == 1 and args is {any} and #args == 0 then -- checked: is_on_record*2
-      text = path[1] -- checked: any_use
+    local path, args = f["path"], f["args"]
+    if path is {any} and #path == 1 and args is {any} and #args == 0 then
+      text = text_of(path[1])
     end
   end
-  if text is string and (text:match(CAPTURE) ~= nil or text:match(REST) ~= nil) then
+  if text ~= nil and (text:match(CAPTURE) ~= nil or text:match(REST) ~= nil) then
     return text
   end
   return nil
@@ -134,7 +137,7 @@ local function rest_of(node: Ast.Node): string?
     local call = fields_of(f["call"])
     local args = call["args"]
     local callee = as_node(call["callee"])
-    if call["kind"] == "Call" and args is {any} and #args == 0 and callee ~= nil then -- checked: is_on_record
+    if call["kind"] == "Call" and args is {any} and #args == 0 and callee ~= nil then
       return rest_of(callee)
     end
     return nil
@@ -191,7 +194,9 @@ local function bind(st: State, name: string, target: Ast.Node?, token: integer):
   return true
 end
 
-local match_node: function(st: State, p: Ast.Node, n: Ast.Node): boolean
+--- What matches a node, which [`match_list`] calls and which calls that.
+local record Nodes
+end
 
 --- The token of the name in a field or a method call: the second token after the object.
 local function name_token(node: Ast.Node): integer
@@ -199,14 +204,14 @@ local function name_token(node: Ast.Node): integer
   return if object ~= nil then Node.base(object).last + 2 else 0 end
 end
 
-local function match_list(st: State, pl: {any}, nl: {any}, depth: integer): boolean -- checked: not_assigned
+local function match_list(st: State, pl: {any}, nl: {any}, depth: integer): boolean
   if depth == 2 then
     if #pl ~= #nl then
       return false
     end
     for i = 1, #pl do
       local a, b = pl[i], nl[i]
-      if not (a is {any} and b is {any} and match_list(st, a, b, 1)) then -- checked: is_on_record*2
+      if not (a is {any} and b is {any} and match_list(st, a, b, 1)) then
         return false
       end
     end
@@ -233,7 +238,7 @@ local function match_list(st: State, pl: {any}, nl: {any}, depth: integer): bool
       if pl[i] ~= nl[i] then
         return false
       end
-    elseif b == nil or not match_node(st, a, b) then
+    elseif b == nil or not Nodes.match_node(st, a, b) then
       return false
     end
   end
@@ -264,9 +269,9 @@ end
 local function match_field(st: State, kind: string, field: string, depth: integer, pv: any, nv: any,
                            nnode: Ast.Node): boolean
   if depth == 0 then
-    if pv is {string: any} then -- checked: is_on_record
+    if pv is {any: any} then
       local a, b = as_node(pv), as_node(nv)
-      return a ~= nil and b ~= nil and match_node(st, a, b)
+      return a ~= nil and b ~= nil and Nodes.match_node(st, a, b)
     end
     if pv is string and pv:match(CAPTURE) ~= nil and field == "name" and (kind == "Field" or kind == "MethodCall") then
       return nv is string and bind(st, pv, nil, name_token(nnode))
@@ -276,10 +281,10 @@ local function match_field(st: State, kind: string, field: string, depth: intege
     end
     return pv == nv
   end
-  return pv is {any} and nv is {any} and match_list(st, pv, nv, depth) -- checked: is_on_record*2
+  return pv is {any} and nv is {any} and match_list(st, pv, nv, depth)
 end
 
-match_node = function(st: State, p: Ast.Node, n: Ast.Node): boolean
+function Nodes.match_node(st: State, p: Ast.Node, n: Ast.Node): boolean
   local capture = capture_of(p)
   if capture ~= nil then
     return bind(st, capture, n, 0)
@@ -342,13 +347,13 @@ end
 
 function Match.matches(pattern: Match.Pattern, chunk: Ast.Chunk, node: Ast.Node): {string: Match.Capture}?
   local st: State = { pattern = pattern, chunk = chunk, caps = {} }
-  if match_node(st, pattern.root, node) then
+  if Nodes.match_node(st, pattern.root, node) then
     return st.caps
   end
   return nil
 end
 
-function Match.find_all(pattern: Match.Pattern, chunk: Ast.Chunk, root: Ast.Node): {Match.Hit}
+function Match.find_all(pattern: Match.Pattern, chunk: Ast.Chunk, root: Ast.Node): mut {Match.Hit}
   local hits: mut {Match.Hit} = {}
   Node.walk(root, function(node: Ast.Node)
     local caps = Match.matches(pattern, chunk, node)

@@ -566,7 +566,12 @@ local function test_a_function_gives_as_many_values_as_are_wanted()
   assert(below(w, tail(s.integer), tail(s.number)))
   refused(w, tail(s.number), tail(s.integer), "number_for_integer", "alternative 1 > tail")
   refused(w, tail(s.integer), func(w, {}, { s.string, s.integer }), "return_length", "alternative 1")
-  refused(w, func(w, {}, { s.string, s.integer }), tail(s.integer), "return_length", "alternative 1")
+  -- a tail is any number of values, none among them
+  assert(below(w, func(w, {}, { s.string, s.integer }), tail(s.integer)))
+  assert(below(w, func(w, {}, { s.string, s.integer, s.integer }), tail(s.number)))
+  assert(below(w, func(w, {}, { s.string }), tail(s.integer)))
+  refused(w, func(w, {}, { s.string, s.string }), tail(s.integer), "mismatch", "alternative 1 > item 2")
+  refused(w, nothing(w, {}), tail(s.integer), "return_length", "alternative 1")
 end
 
 local function test_a_function_that_never_returns_is_below_every_function_of_its_parameters()
@@ -1221,13 +1226,13 @@ local function test_the_list_a_refusal_carries_is_a_copy()
   assert(below(w, named(w, "Duplex"), named(w, "Stream.Reader")))
 end
 
-local function test_return_lists_that_differ_in_whether_they_end_in_a_tail_are_unrelated_both_ways()
+local function test_a_return_list_with_a_tail_is_not_below_one_without_and_the_other_way_it_is()
   local w = world()
   local s = w.store
   local tailed = s:fn({ rets = { { items = { s.string }, tail = s.integer } } })
   local plain = s:fn({ rets = { { items = { s.string } } } })
   refused(w, tailed, plain, "return_length", "alternative 1")
-  refused(w, plain, tailed, "return_length", "alternative 1")
+  assert(below(w, plain, tailed))
 end
 
 local function test_a_refusal_names_the_position_of_the_alternative_that_failed()

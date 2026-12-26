@@ -8,6 +8,9 @@ local tree_scans = require("internal.build.tree_checks.scans")
 --- The declarations the program itself carries, which the Teal under `ci/testdata` is compiled against.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
+--- Written apart, so that this file holds no marker of its own.
+local KEY <const> = "--" .. " checked:"
+
 --- The lines found under `root`, one to a line, with `memo` where given, the standard library declaring `declared`.
 local function found(root: string, memo?: Sqlite.Handle, declared?: string): string
   return table.concat(tree_scans.run(root, memo, declared or "declared"), "\n")
@@ -34,13 +37,14 @@ local function test_a_kept_file_says_what_it_said_until_its_text_changes(root: s
   put("sends.tl", "return raw.sendfds\n")
   put("caches.tl", "return Fs.cache_dir(\"no-such-cache\")\n")
   put("tags.tl", "--- Adds one.\n--- @param n the number\nreturn function(n: integer): integer return n + 1 end\n")
+  put("marked.tl", "local t: integer = 3.5 " .. KEY .. " not_assignable\nreturn t\n")
   put("early_test.tl", "local function test_bare()\n  assert(true)\n  return\nend\n")
   put("looks_test.tl", "local ok = Proc.find(\"jq\")\nreturn ok\n")
   put("one_fixture.tl", helper)
   local memo = assert(Sqlite.memory())
   local alone = found(root)
   for _, word in ipairs({ "package: packages.tl:1:", "loaders: loads.tl:1:", "sent descriptors: sends.tl:1:",
-      "cache names: caches.tl:1:", "doc tags: tags.tl:2:",
+      "cache names: caches.tl:1:", "doc tags: tags.tl:2:", "markers: marked.tl:1: a marker holds not_assignable",
       "early returns: early_test.tl:3:", "programs: looks_test.tl:1:" }) do
     assert(alone:find(word, 1, true) ~= nil, word .. " is not in\n" .. alone)
   end

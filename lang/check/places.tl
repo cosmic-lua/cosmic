@@ -85,11 +85,11 @@ local merge = Places.merge
 
 --- The state where all of `list` meet; the first where there is one.
 function Places.merge_all(ctx: Ctx, list: {Flow.State}): Flow.State
-  local at = list[1]
-  for i = 2, #list do
-    at = merge(ctx, at, list[i]) -- checked: index_may_be_nil, nil_not_allowed
+  local at = list[1]!
+  for i, state in ipairs(list) do
+    if i > 1 then at = merge(ctx, at, state) end
   end
-  return at -- checked: nil_not_allowed
+  return at
 end
 
 --- The type of `place` in `f`: what it was narrowed to, else what it was declared with.

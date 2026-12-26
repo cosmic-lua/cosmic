@@ -316,7 +316,6 @@ end
 --- a variable's address, or nil.
 local function referenced(node: Node): string?
   local bare = tree.bare(node)
-  if bare == nil then return nil end -- checked: compare_disjoint
   if bare.kind == "UnaryOperator" and bare.text:match("'&'") ~= nil and #bare.children == 1 then
     bare = tree.bare(bare.children[1])
   end
@@ -444,10 +443,10 @@ local function buffer_of(call: Node): string?
   for _, argument in ipairs(arguments(call)) do
     local bare = tree.bare(argument)
     local inner = bare
-    if bare ~= nil and bare.kind == "UnaryOperator" and #bare.children == 1 then -- checked: compare_disjoint
+    if bare.kind == "UnaryOperator" and #bare.children == 1 then
       inner = tree.bare(bare.children[1])
     end
-    if inner ~= nil and inner.kind == "DeclRefExpr" and is_buffer(inner) then -- checked: compare_disjoint
+    if inner.kind == "DeclRefExpr" and is_buffer(inner) then
       local r = tree.referent(inner)
       return if r ~= nil then r.id else nil end
     end
@@ -585,7 +584,6 @@ end
 --- The value of an integer constant expression, or nil: `-1`, `-(1)-1`.
 local function constant(node: Node): integer?
   local bare = tree.bare(node)
-  if bare == nil then return nil end -- checked: compare_disjoint
   if bare.kind == "IntegerLiteral" then
     return math.tointeger(tonumber(bare.text:match("(%d+)$")))
   end
@@ -800,7 +798,6 @@ end
 --- The locals a condition says are absent on each side.
 local function tested(cond: Node, state: State): Absent
   local bare = tree.bare(cond)
-  if bare == nil then return {} end -- checked: compare_disjoint
   local operand = bare.children[1]
   if bare.kind == "UnaryOperator" and bare.text:match("'!'") ~= nil and operand ~= nil then
     return { yes = referenced(operand) }
@@ -838,12 +835,11 @@ local function tested(cond: Node, state: State): Absent
   end
   local function nothing(n: Node): boolean
     local b = tree.bare(n)
-    if b == nil then return false end -- checked: compare_disjoint
     if b.kind == "CStyleCastExpr" and b.text:find("<NullToPointer>", 1, true) ~= nil then
       return true
     end
     if b.kind == "CStyleCastExpr" and #b.children == 1 then b = tree.bare(b.children[1]) end
-    return b ~= nil and b.kind == "IntegerLiteral" and b.text:match(" 0$") ~= nil -- checked: compare_disjoint
+    return b.kind == "IntegerLiteral" and b.text:match(" 0$") ~= nil
   end
   local id: string? = nil
   if nothing(right) then
@@ -944,7 +940,7 @@ local function statement(ctx: Context, node: Node, state: State): boolean
   end
   expression(ctx, node, state)
   local bare = tree.bare(node)
-  return bare ~= nil and bare.kind == "CallExpr" and ends(bare) -- checked: compare_disjoint
+  return bare.kind == "CallExpr" and ends(bare)
 end
 
 -- over a whole file ----------------------------------------------------
@@ -976,13 +972,15 @@ local function collect(node: Node, nodes: mut {Node}, returns: mut {Node})
   end
 end
 
---- The functions of each translation unit read, by its declarations,
+--- The functions of each translation unit read, by the first of its declarations,
 --- while they are held: `check` and `unit` read each one's functions,
 --- and the second reuses what the first indexed.
-local read: mut {{Node}: {Function}} = setmetatable({}, { __mode = "k" }) -- declared: key_type
+local read: mut {Node: {Function}} = setmetatable({}, { __mode = "k" })
 
 local function functions(decls: {Node}): {Function}
-  local known = read[decls]
+  local first = decls[1]
+  if first == nil then return {} end
+  local known = read[first]
   if known ~= nil then return known end
   -- The first header declaration of each function, by name. A `_wuffs.h` is no header in this: it is the C that the
   -- Wuffs compiler made for the one file that includes it ([`internal.build.wuffs_parsers`]).
@@ -1022,7 +1020,7 @@ local function functions(decls: {Node}): {Function}
       end
     end
   end
-  read[decls] = out
+  read[first] = out
   return out
 end
 
@@ -1086,7 +1084,6 @@ end
 --- returns only truths, or a local only ever given one.
 local function truth(node: Node, known: Truths): boolean
   local bare = tree.bare(node)
-  if bare == nil then return false end -- checked: compare_disjoint
   local v = constant(bare)
   if v ~= nil then return v == 0 or v == 1 end
   if bare.kind == "BinaryOperator" and truths[bare.text:match("'([^']*)'$") or ""] == true then
@@ -1298,7 +1295,7 @@ local function returned_shape(ctx: Context, fn: Function, declared: {string: rul
     local only = n.children[1]
     if #n.children == 1 and only ~= nil then
       local value = tree.bare(only)
-      local helper = if value ~= nil and value.kind == "CallExpr" then tree.callee(value) else nil end -- checked: compare_disjoint
+      local helper = if value.kind == "CallExpr" then tree.callee(value) else nil end
       local shape = if helper ~= nil then ctx.shapes[helper] else nil end
       local through = if helper ~= nil and ctx.shapes[helper] ~= nil and not helper:match("^cosmic_") then
         " (through " .. helper .. ")" else "" end
@@ -1421,7 +1418,7 @@ local function descriptor_arguments(ctx: Context, fn: Function, byname: {string:
         local target = bare_child(n, 1)
         local r = if target ~= nil then tree.referent(target) else nil end
         local taker = bare_taker(n.children[2])
-        if r ~= nil and r.name ~= nil and descriptor_name(r.name) and taker ~= nil then -- checked: compare_disjoint
+        if r ~= nil and descriptor_name(r.name) and taker ~= nil then
           flag(n, r.name, taker)
         end
       end
@@ -1429,7 +1426,7 @@ local function descriptor_arguments(ctx: Context, fn: Function, byname: {string:
   end
   local call = fn.name:match("^cosmic_sys_(.+)$")
   local d = if call ~= nil then declared[call] else nil end
-  if call == nil or d == nil or d.descriptors == nil or #d.descriptors == 0 then return end -- checked: compare_disjoint
+  if call == nil or d == nil or #d.descriptors == 0 then return end
   local out: mut {integer: boolean} = {}
   checked_positions(fn, {}, byname, out, {})
   for _, at in ipairs(d.descriptors) do

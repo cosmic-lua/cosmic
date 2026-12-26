@@ -1699,7 +1699,7 @@ function Flags.dispatch(argv: {string}, from: integer,
     end
   end
   local name = argv[from]
-  if name == "--help" or name == "-h" or (name == "help" and commands.help == nil) then -- checked: map_field
+  if name == "--help" or name == "-h" or (name == "help" and commands["help"] == nil) then
     local asked = if name == "help" then argv[from + 1] else nil end
     if asked == "--help" or asked == "-h" then
       asked = nil

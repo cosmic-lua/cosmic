@@ -59,7 +59,7 @@ local function test_each_input_changes_the_key(tmp: string)
   differs("the tool")
   run.argv = { "check" }
   differs("the command line")
-  run.environment["COSMIC_CEILINGS_BASE"] = "abc"
+  run.environment["COSMIC_BUILD_DIR"] = "abc"
   differs("a variable")
   run.git = "base 4567"
   differs("what git answers")

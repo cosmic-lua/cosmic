@@ -126,7 +126,7 @@ local function holder(steps: Json.Steps, builds: {string}, i: integer): any
     return { [step] = holder(steps, builds, i + 1), other = 0 } -- checked: literal_shape
   end
   local marked: {any} = Json.array()
-  local list: mut {any: any} = if builds[i] == "h" then {} else marked as {any: any} end -- declared: key_type*2 -- checked: cast_refused
+  local list: mut {any: any} = if builds[i] == "h" then {} else marked as {any: any} end -- declared: key_type -- checked: cast_refused
   if step < 0 then
     list[1] = holder(steps, builds, i + 1)
     for k = 2, -step do
@@ -248,8 +248,8 @@ end
 local function reference_children(node: Json.Match): {Json.Match}
   local out: mut {Json.Match} = {}
   local v = node.value
-  if not (v is {any: any}) then return out end -- declared: key_type
-  local t = v as {any: any} -- declared: key_type -- checked: cast_refused
+  if not (v is {any: any}) then return out end
+  local t = v as {any: any} -- checked: cast_refused
   local layout = Json.layout(t)
   local function child(step: string | integer, value: any)
     local steps: mut {string | integer} = table.move(node.steps, 1, #node.steps, 1, {})

@@ -87,7 +87,7 @@ local CASES <const>: {Case} = {
     code = "interface_disagrees",
     source = "local interface I\n  n: integer\nend\nlocal record R is I\n  n: string\nend\n",
     msg = "`R.n` is `string`, but `I` declares it as `integer`",
-    fix = "change `R.n` to `integer`: a type that lists an interface declares each of its fields with exactly the interface's type",
+    fix = "change `R.n` to `integer`: a type that lists an interface declares a fixed field with the interface's type or one below it",
   },
   {
     code = "super_not_interface",
@@ -467,16 +467,28 @@ end
 end
 
 local function test_a_missing_field_a_fixed_field_declared_mut_and_a_required_one_declared_omittable_disagree()
-  local base = "local interface I\n  mut a: integer\n  b?: integer\n  c: integer\nend\n"
+  local base = "local interface I\n  mut a: integer\n  mut b?: integer\n  c: integer\nend\n"
   -- A field the record leaves out it has from the interface.
-  assert(#errors_of(base .. "local record R is I\n  mut a: integer\n  b?: integer\nend\n") == 0)
-  local fixed = only(base .. "local record R is I\n  a: integer\n  b?: integer\n  c: integer\nend\n")
+  assert(#errors_of(base .. "local record R is I\n  mut a: integer\n  mut b?: integer\nend\n") == 0)
+  local fixed = only(base .. "local record R is I\n  a: integer\n  mut b?: integer\n  c: integer\nend\n")
   assert(has(fixed.msg, "`R.a` is fixed, but `I` declares it `mut`") and has(fixed.fix, "declare `mut a` in `R`"), fixed.msg)
-  local mutable = only(base .. "local record R is I\n  mut a: integer\n  b?: integer\n  mut c: integer\nend\n")
+  local mutable = only(base .. "local record R is I\n  mut a: integer\n  mut b?: integer\n  mut c: integer\nend\n")
   assert(has(mutable.msg, "`R.c` is mut, but `I` declares it fixed") and has(mutable.fix, "remove `mut` from `R.c`"), mutable.msg)
-  local required = only(base .. "local record R is I\n  mut a: integer\n  b: integer?\n  c: integer\nend\n")
+  local required = only(base .. "local record R is I\n  mut a: integer\n  mut b: integer?\n  c: integer\nend\n")
   assert(has(required.msg, "`R.b` is required, but `I` declares it omittable"), required.msg)
   assert(has(required.fix, "write `b?:` in `R`"), required.fix)
+end
+
+local function test_a_fixed_field_may_have_a_type_below_the_interfaces_and_a_mut_one_may_not()
+  local base = "local interface I\n  n: number\n  s?: string\n  make: function(I): number?\n  mut w: number\nend\n"
+  assert(#errors_of(base .. "local record R is I\n  n: integer\n  s: string\n  make: function(R): integer\n  mut w: number\nend\n") == 0)
+  local written = only(base .. "local record R is I\n  mut w: integer\nend\n")
+  assert(has(written.msg, "`R.w` is `integer`, but `I` declares it as `number`") and has(written.fix, "a `mut` field with exactly"), written.fix)
+  -- a field that may be left out is no field that is always there
+  local left = only("local interface I\n  n: integer?\nend\nlocal record R is I\n  n?: integer\nend\n")
+  assert(left.code == "interface_disagrees", left.msg)
+  local wider = only(base .. "local record R is I\n  make: function(R): string\nend\n")
+  assert(has(wider.fix, "a fixed field with the interface's type or one below it"), wider.fix)
 end
 
 local function test_the_fields_of_the_interfaces_an_interface_extends_and_their_arguments_are_agreed_with()
@@ -847,11 +859,11 @@ end
 local function test_a_provider_declares_a_module_not_yet_lowered_and_a_check_waits_for_its_body()
   local program = fresh()
   local b = "local record B\n  interface I\n    n: function(I): integer\n  end\nend\nreturn B\n"
-  program.provider = function(self: Declarations.Program, module: string): boolean -- checked: field_fixed
+  program.provider = function(module: string): boolean
     if module ~= "b" then
       return false
     end
-    Programs.declare(self, "b", b)
+    Programs.declare(program, "b", b)
     return true
   end
   local a = "local type B = require(\"b\")\nlocal class C is B.I\nend\n"
@@ -865,11 +877,11 @@ end
 
 local function test_an_alias_of_a_module_that_is_declared_and_not_lowered_is_unavailable()
   local program = fresh()
-  program.provider = function(self: Declarations.Program, module: string): boolean -- checked: field_fixed
+  program.provider = function(module: string): boolean
     if module ~= "b" then
       return false
     end
-    Programs.declare(self, "b", "local type K = {integer}\nlocal record R\nend\nreturn R\n")
+    Programs.declare(program, "b", "local type K = {integer}\nlocal record R\nend\nreturn R\n")
     return true
   end
   local result = Programs.lower(program, "a", "local type B = require(\"b\")\nlocal r: B\n")

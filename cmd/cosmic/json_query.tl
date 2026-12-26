@@ -80,19 +80,19 @@ function json_query.flatten(value: any, opts?: json_query.FlattenOptions): {Json
     if opts_root ~= nil then root = opts_root end
   end
   local leaves: mut {Json.Match} = {}
-  local open: {any:boolean} = {} -- declared: key_type
+  -- The containers being walked, by address.
+  local open: mut {string:boolean} = {}
   local steps: mut {integer | string} = table.move(root, 1, #root, 1, {})
   local function leaf(v: any)
     table.insert(leaves, { steps = table.move(steps, 1, #steps, 1, {}), value = v })
   end
   -- Walks `v`, returning why it cannot be read, if it cannot.
   local function walk(v: any, depth: integer): string?
-    if not (v is {any:any}) then -- declared: key_type
+    if not (v is {any:any}) then
       leaf(v)
       return nil
     end
-    local t: {any:any} = v -- declared: key_type
-    local members = Json.members(t)
+    local members = Json.members(v)
     local shape, keys, extent = members.layout, members.keys, members.extent
     if shape == "mixed" then
       return "the value at " .. at_pointer(steps) .. " is a table with mixed keys"
@@ -100,10 +100,11 @@ function json_query.flatten(value: any, opts?: json_query.FlattenOptions): {Json
     if depth >= limit then
       return "the value at " .. at_pointer(steps) .. " nests deeper than max_depth " .. tostring(limit)
     end
-    if open[v] then
+    local address = string.format("%p", v)
+    if open[address] == true then
       return "the value at " .. at_pointer(steps) .. " contains itself"
     end
-    open[v] = true
+    open[address] = true
     local before = #leaves
     local function child(step: string | integer, member: any): string?
       if member == nil then return nil end
@@ -115,16 +116,16 @@ function json_query.flatten(value: any, opts?: json_query.FlattenOptions): {Json
     local failed: string? = nil
     if shape == "array" then
       for i = 1, extent do
-        failed = child(i, t[i])
+        failed = child(i, v[i])
         if failed ~= nil then break end
       end
     else
       for _, key in ipairs(keys) do
-        failed = child(key, t[key])
+        failed = child(key, v[key])
         if failed ~= nil then break end
       end
     end
-    open[v] = nil
+    open[address] = nil
     if failed ~= nil then return failed end
     if #leaves == before then leaf(v) end
     return nil
@@ -206,7 +207,7 @@ local function absorb(node: Node, v: any, depth: integer, limit: integer)
     node.scalars["number"] = true
     return
   end
-  if not (v is {any:any}) then -- declared: key_type
+  if not (v is {any:any}) then
     node.scalars[type(v)] = true
     return
   end
@@ -214,7 +215,7 @@ local function absorb(node: Node, v: any, depth: integer, limit: integer)
   if k == "mixed" then
     node.scalars["table"] = true
   elseif k == "array" then
-    local n = rawlen(v) -- checked: any_use
+    local n = rawlen(v)
     if node.arrays == 0 or n < node.shortest then node.shortest = n end
     if node.arrays == 0 or n > node.longest then node.longest = n end
     node.arrays = node.arrays + 1
@@ -226,7 +227,7 @@ local function absorb(node: Node, v: any, depth: integer, limit: integer)
       local elements = node.elements or new_node()
       node.elements = elements
       for i = 1, n do
-        absorb(elements, v[i], depth + 1, limit) -- checked: any_use
+        absorb(elements, v[i], depth + 1, limit)
       end
     end
   else
@@ -238,20 +239,19 @@ local function absorb(node: Node, v: any, depth: integer, limit: integer)
     -- The keys `encode` writes, read raw, not those a `__pairs` walks.
     for _, name in ipairs(Json.members(v).keys) do
       if name is string then
-        local member: any = v[name] -- checked: any_use
         local field = node.fields[name]
         if field == nil then
           field = new_node()
           node.fields[name] = field
         end
         node.seen[name] = (node.seen[name] or 0) + 1
-        absorb(field, member, depth + 1, limit)
+        absorb(field, v[name], depth + 1, limit)
       end
     end
   end
 end
 
-local function sorted_keys<T>(t: {string:T}): {string}
+local function sorted_keys<T>(t: {string:T}): mut {string}
   local keys: mut {string} = {}
   for key in pairs(t) do
     keys[#keys + 1] = key
@@ -261,7 +261,7 @@ local function sorted_keys<T>(t: {string:T}): {string}
 end
 
 local function render(node: Node): string
-  local parts: mut {string} = sorted_keys(node.scalars) -- checked: view_as_mut
+  local parts: mut {string} = sorted_keys(node.scalars)
   if node.objects > 0 then
     if node.cut then
       parts[#parts + 1] = "{...}"
@@ -313,8 +313,9 @@ end
 ---     -- {ids: [2 x number], ok: boolean}
 function json_query.describe(value: any, opts?: json_query.DescribeOptions): string
   local limit = 6
-  if opts ~= nil and opts.max_depth ~= nil then -- checked: compare_disjoint
-    limit = checked_depth(opts.max_depth, 0, nil, 2)
+  local asked = if opts ~= nil then opts.max_depth else nil end
+  if asked ~= nil then
+    limit = checked_depth(asked, 0, nil, 2)
   end
   local node = new_node()
   absorb(node, value, 0, limit)

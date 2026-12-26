@@ -5880,9 +5880,8 @@ local class Repository is Git.Repo
       if ltrouble.errno ~= sys.ENOENT and ltrouble.errno ~= sys.ENOTDIR then
         return nil, ltrouble
       end
-      loose = {}
     end
-    for _, path in ipairs(loose) do
+    for _, path in ipairs(loose or {}) do
       if path:sub(-5) ~= ".lock" and valid_ref(prefix .. path) then names[prefix .. path] = true end
     end
     local packed, ptrouble = self:packed_refs()

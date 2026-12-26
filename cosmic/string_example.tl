@@ -4,7 +4,8 @@
 
 local String = require("cosmic.string")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Fields of a record, empty ones kept; the separator is plain text.
 function Example.split()
@@ -68,4 +69,4 @@ function Example.counted()
   assert(message == "1 entry, 3 entries, 2 files")
 end
 
-return Example -- checked: export_not_declared
+return Example

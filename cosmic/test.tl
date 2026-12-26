@@ -339,10 +339,10 @@ local LIMIT_FIELDS <const>: {string:boolean} = {
 --- `value` as a list of strings, or nil and why, naming `field`.
 local function strings_of(field: string, value: any): {string}?, string
   local out: mut {string} = {}
-  if value is {any:any} then -- declared: key_type
+  if value is {any:any} then
     local count = 0
     local held: mut {integer:string} = {}
-    for i, item in pairs(value) do -- checked: any_use
+    for i, item in pairs(value) do
       if not (i is integer and item is string) then
         return nil, field .. " takes a list of strings"
       end
@@ -365,12 +365,12 @@ end
 --- `value` as a [`Policy`]'s grants, or nil and why.
 local function grants_of(value: any): {Test.Grant}?, string
   local out: mut {Test.Grant} = {}
-  if not value is {any} then return nil, "grants takes a list of grants" end -- checked: is_on_record
+  if not value is {any} then return nil, "grants takes a list of grants" end
   for i, given in ipairs(value) do
     local at = "grants[" .. tostring(i) .. "]"
-    if not given is {any:any} then return nil, at .. " takes a table" end -- declared: key_type
+    if not given is {any:any} then return nil, at .. " takes a table" end
     local grant: Test.Grant = {}
-    for key, field in pairs(given) do -- checked: any_use
+    for key, field in pairs(given) do
       if not (key == "path" or key == "letters" or key == "from" or key == "calls" or key == "connect") then
         return nil, at .. " has no field " .. tostring(key) .. "; it has calls, connect, from, letters, path"
       end
@@ -395,8 +395,8 @@ end
 --- `value` as a [`Policy`]'s limits, or nil and why.
 local function limits_of(value: any): Test.Limits?, string
   local out: Test.Limits = {}
-  if value is {any:any} then -- declared: key_type
-    for key, field in pairs(value) do -- checked: any_use
+  if value is {any:any} then
+    for key, field in pairs(value) do
       if not (key is string and LIMIT_FIELDS[key] == true and field is integer) then
         return nil, "limits takes open_files, file_bytes, cpu_seconds and processes, " ..
           "each an integer"
@@ -419,11 +419,11 @@ end
 --- What was handed to `policy` as a [`Policy`], or nil and why, naming
 --- the field.
 local function policy_of(given: any): Test.Policy?, string
-  if not given is {any:any} then -- declared: key_type
+  if not given is {any:any} then
     return nil, "takes a table, got " .. type(given)
   end
   local out: Test.Policy = {}
-  for key, value in pairs(given) do -- checked: any_use
+  for key, value in pairs(given) do
     local takes = if key is string then TestPolicy.kind_of(key) else nil end
     if not (key is string) or takes == nil then
       return nil, TestPolicy.no_field(tostring(key))

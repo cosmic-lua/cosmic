@@ -369,7 +369,7 @@ local function checkout_id(records: Sqlite.Handle, root: string, now_ns: integer
   local rows, _ = records:rows("SELECT value FROM meta WHERE key = 'checkout'")
   if rows ~= nil and rows[1] ~= nil then return rows[1]:text(1) end
   local made = hex_sha256(root .. "\0" .. tostring(now_ns) .. "\0" ..
-      tostring(Clock.monotonic_ns()) .. "\0" .. tostring({})) -- checked: literal_needs_type
+      tostring(Clock.monotonic_ns()) .. "\0" .. tostring(function() end))
   local _, _ = records:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('checkout', ?1)",
     { text(made) })
   return made
@@ -1713,7 +1713,7 @@ local function sandbox_here(): test_sandbox_probe.Answer
   for name, value in pairs(start.env) do
     env[name] = value
   end
-  env.TMPDIR = test_sandbox.scratch -- checked: map_field
+  env["TMPDIR"] = test_sandbox.scratch
   local answer = test_sandbox_probe.available(start.argv, env, start.fds, directory)
   local _, _ = Fs.remove_tree(directory)
   return answer

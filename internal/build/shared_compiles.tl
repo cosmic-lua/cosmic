@@ -108,9 +108,9 @@ local record shared_compiles
     --- Keys the build took a compile from, which stay the longer for it.
     used: mut {string}
     --- Parses made here, none when nil.
-    parses?: {Parsed}
+    parses?: mut {Parsed}
     --- Parses the build took, which stay the longer for it; none when nil.
-    parses_used?: {ParseKey}
+    parses_used?: mut {ParseKey}
   end
 end
 
@@ -865,13 +865,13 @@ function shared_compiles.for_build(environment?: {string:string}): importer.Shar
         if look_trouble ~= "" then drop(look_trouble) end
         return nil
       end
-      table.insert(assert(owed.parses_used), key) -- checked: overload_none -- untyped: call
+      table.insert(assert(owed.parses_used), key)
       return found
     end,
     offer = function(analyzer: string, source_hash: string, mapped: boolean,
                      made: importer.Shared.Parse)
       if open.cache == nil then return end
-      table.insert(assert(owed.parses), { -- checked: overload_none -- untyped: call
+      table.insert(assert(owed.parses), {
         key = { analyzer = analyzer, source_hash = source_hash, mapped = mapped },
         made = made,
       })

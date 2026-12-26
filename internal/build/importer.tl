@@ -71,7 +71,7 @@ local record importer
   end
 
   record Result
-    modules: {Module}
+    modules: mut {Module}
     --- The identity of the code that compiled, which every key in `modules` carries ([`internal.build.code_identity`]).
     tool: string
     --- The tree's identities, as a self-build recorded them ([`importer.compile_tree`]).
@@ -1676,7 +1676,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
     if m.kind == "main" then
       result.main = m.path
     end
-    result.modules[#result.modules + 1] = m -- checked: view_written
+    result.modules[#result.modules + 1] = m
   end
   return true, ""
 end
@@ -1995,8 +1995,8 @@ local function prepare_compile(handle: work.Handle, tool: string?,
                                unjudged: boolean?, shared: importer.Shared?,
                                checks: importer.Checked?, target: string?,
                                outcome: importer.Outcome?, needs: importer.Wanted?): importer.Result?, string
-  local broken: {derivation.Broken} = {}
-  local parses, derive_trouble = importer.derive(handle, shared, broken, outcome) -- checked: not_assignable
+  local broken: mut {derivation.Broken} = {}
+  local parses, derive_trouble = importer.derive(handle, shared, broken, outcome)
   if parses == nil then return nil, derive_trouble end
   local own: identities.Identities? = nil
   if tool == nil then

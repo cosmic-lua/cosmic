@@ -94,7 +94,7 @@ local record dataset
 
   --- The rows a reader made, and the order of their keys when the format
   --- has one (a CSV's header): `load` puts the columns in it.
-  record Rows is {dataset.Row}
+  record Rows is mut {dataset.Row}
     --- The column names, in the order the format gives them. Set by a
     --- format of flat records, whose table gets no `_json` column.
     mut columns?: {string}
@@ -182,7 +182,7 @@ local function rows_of(value: any): dataset.Rows?, string
         local _, trouble = Json.to_array(value)
         return nil, tostring(trouble)
       end
-      rows[index] = row -- checked: view_written
+      rows[#rows + 1] = row
     end
     return rows, ""
   end
@@ -190,7 +190,7 @@ local function rows_of(value: any): dataset.Rows?, string
   if row == nil then
     return nil, why
   end
-  rows[1] = row -- checked: view_written
+  rows[#rows + 1] = row
   return rows, ""
 end
 
@@ -261,12 +261,12 @@ local function delimited(name: string, delimiter: string): function(text: string
     end
     local rows: dataset.Rows = {}
     rows.columns = made.columns
-    for index, record in ipairs(made.rows) do
-      local row: dataset.Row = {}
+    for _, record in ipairs(made.rows) do
+      local row: mut {string: Json.Value} = {}
       for key, cell in pairs(record) do
-        row[key] = if opts.raw == true then cell else cell_of(cell) end -- checked: view_written
+        row[key] = if opts.raw == true then cell else cell_of(cell) end
       end
-      rows[index] = row -- checked: view_written
+      rows[#rows + 1] = row
     end
     return rows, ""
   end

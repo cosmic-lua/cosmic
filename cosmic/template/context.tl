@@ -45,16 +45,18 @@ local function difference(a: markup.Place, b: markup.Place): string
   return if raw ~= "" then " (" .. raw .. ")" else " (a tag, attribute or comment is left open in one way and not another)" end
 end
 
-local walk: function(w: Walk, body: {types.Node}, from: markup.Place, marks: Marks): (markup.Place) | (nil, Failure)
+--- A body's walk, each node of which may hold a body.
+local record Body
+end
 
 --- The place after the `range` `node`, which begins at `from`.
-local function range_after(w: Walk, node: types.Node, from: markup.Place, marks: Marks): (markup.Place) | (nil, Failure) -- checked: not_assigned
+local function range_after(w: Walk, node: types.Node, from: markup.Place, marks: Marks): (markup.Place) | (nil, Failure)
   local first = node.branches[1]
   if first == nil then
     return nil, Failure.at("this {{range}} has no body", node.line, node.col, w.name)
   end
   local body = first.body
-  local walked, why = walk(w, body, from, marks)
+  local walked, why = Body.walk(w, body, from, marks)
   if walked == nil then
     return nil, why
   end
@@ -70,7 +72,7 @@ local function range_after(w: Walk, node: types.Node, from: markup.Place, marks:
   -- longer fresh, and text it ended after a URL slot is still watched.
   -- The second walk, from the two joined, finds what a third would.
   markup.join(loop, from)
-  local again, again_why = walk(w, body, loop, marks)
+  local again, again_why = Body.walk(w, body, loop, marks)
   if again == nil then
     return nil, again_why
   end
@@ -81,7 +83,7 @@ local function range_after(w: Walk, node: types.Node, from: markup.Place, marks:
   local other = node.branches[2]
   if other ~= nil then
     -- The else arm runs once, in place of the first time round.
-    local alternative, other_why = walk(w, other.body, from, marks)
+    local alternative, other_why = Body.walk(w, other.body, from, marks)
     if alternative == nil then
       return nil, other_why
     end
@@ -99,7 +101,7 @@ local function arms_after(w: Walk, node: types.Node, from: markup.Place, marks: 
   local ends: mut {markup.Place} = {}
   local closed = false
   for _, arm in ipairs(node.branches) do
-    local after, why = walk(w, arm.body, from, marks)
+    local after, why = Body.walk(w, arm.body, from, marks)
     if after == nil then
       return nil, why
     end
@@ -159,7 +161,7 @@ local function block(w: Walk, node: types.Node, from: markup.Place, marks: Marks
   return markup.copy(outcome.after)
 end
 
-walk = function(w: Walk, body: {types.Node}, from: markup.Place, marks: Marks): (markup.Place) | (nil, Failure)
+function Body.walk(w: Walk, body: {types.Node}, from: markup.Place, marks: Marks): (markup.Place) | (nil, Failure)
   local name = w.name
   local at = markup.copy(from)
   for _, node in ipairs(body) do
@@ -213,7 +215,7 @@ function Context.annotate(template: types.Template, name: string, attributes: di
   end
   local w: Walk = { name = name, seen = {} }
   local function whole(body: {types.Node}, end_line: integer, end_col: integer, what: string): Failure?
-    local after, why = walk(w, body, markup.start(attributes), {})
+    local after, why = Body.walk(w, body, markup.start(attributes), {})
     if after == nil then
       return why
     end

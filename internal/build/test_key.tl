@@ -294,11 +294,9 @@ function test_key.record_verdict(handle: Sqlite.Handle, key: string, passed: boo
   return answered, ""
 end
 
---- The environment every worker this process starts has
---- ([`test_key.worker_environment`]), which is what a test's read of a
---- variable gives and so what its key holds (all but COSMIC_TEST_LAUNCHER,
---- which a test may read but which only names the program a key already holds): defined beside it.
-local worker_view: function(): {string:string}
+--- What a run that has none of them loops over.
+local NO_NAMES <const>: {string} = {}
+local NO_ROWS <const>: {{string}} = {}
 
 --- What a lookup made inside [`Store.alone`], which hands nothing back,
 --- found: the value, or why there is none.
@@ -322,7 +320,7 @@ local function binary_tables(): string?, string
   end)
   local rows = looked.value
   if rows == nil then return nil, looked.trouble end
-  return rows[1]:text(1), "" -- checked: nil_not_allowed
+  return rows[1]!:text(1), ""
 end
 
 --- The modules of the harness beside what every worker loads
@@ -451,11 +449,11 @@ local function closure_of(roots: {string}, own: {string},
     stack[#stack + 1] = name
   end
   while #stack > 0 do
-    local name = table.remove(stack)
-    if seen[name] ~= true then -- checked: nil_not_allowed
-      seen[name] = true -- checked: nil_not_allowed
-      names[#names + 1] = name -- checked: nil_not_allowed
-      for _, required in ipairs(requires_of(name)) do -- checked: nil_not_allowed
+    local name = table.remove(stack)!
+    if seen[name] ~= true then
+      seen[name] = true
+      names[#names + 1] = name
+      for _, required in ipairs(requires_of(name)) do
         stack[#stack + 1] = required
       end
     end
@@ -846,12 +844,12 @@ end
 --- declares a host cache, and the host's cores cache in place of the
 --- sandbox's own
 --- ([`test_sandbox.unenforced_view`]), as it is given.
-local function view_of(rec: Recording, m: Module): {string:string} -- checked: not_assigned
+local function view_of(rec: Recording, m: Module): {string:string}
   local view = rec.views[m.path]
   if view == nil then
-    local effective = rec.effective[m.path]
-    view = if rec.sandbox then test_sandbox.environment(worker_view(), effective) else -- checked: nil_not_allowed
-      test_sandbox.unenforced_view(worker_view(), effective) end -- checked: nil_not_allowed
+    local effective = rec.effective[m.path]!
+    view = if rec.sandbox then test_sandbox.environment(test_key.worker_view(), effective) else
+      test_sandbox.unenforced_view(test_key.worker_view(), effective) end
     rec.views[m.path] = view
   end
   return view
@@ -868,10 +866,10 @@ end
 --- ([`test_inputs.resolved`]): "" where they can. Every test of such a
 --- module fails before its worker starts, sandboxed or not.
 local function unresolved(rec: Recording, m: Module): string
-  local effective = if rec.effective ~= nil then rec.effective[m.path] else nil end -- checked: compare_disjoint
+  local effective = rec.effective[m.path]
   if effective ~= nil then return effective.unresolved or "" end
   local inputs = m.inputs
-  for _, declared in ipairs(if inputs ~= nil then inputs.host else {} end) do -- checked: literal_needs_type
+  for _, declared in ipairs(if inputs ~= nil then inputs.host else NO_NAMES end) do
     local path, trouble = test_inputs.resolved(declared, tree_roots(rec))
     if path == nil then return trouble end
   end
@@ -885,7 +883,7 @@ local function caches_of(rec: Recording, m: Module): {string}
   local found = rec.caches[m.path]
   if found == nil then
     local declared = m.inputs
-    found = if declared ~= nil then host_caches.all(declared.caches, rec.root, worker_view()) else {} end
+    found = if declared ~= nil then host_caches.all(declared.caches, rec.root, test_key.worker_view()) else {} end
     rec.caches[m.path] = found
   end
   return found
@@ -940,8 +938,8 @@ end
 local function can_forbid(rec: Recording, m: Module): boolean
   local found = rec.forbiddable[m.path]
   if found ~= nil then return found end
-  found = test_sandbox.forbiddable(test_sandbox.cache_writes(rec.effective[m.path], -- checked: index_may_be_nil
-    worker_view()), tool_of(rec))
+  found = test_sandbox.forbiddable(test_sandbox.cache_writes(rec.effective[m.path]!,
+    test_key.worker_view()), tool_of(rec))
   rec.forbiddable[m.path] = found
   return found
 end
@@ -963,7 +961,7 @@ end
 --- too: [`Store.meta`] checks the store's marker before it looks the row up.
 function test_key.seals(rec: Recording, m: Module): boolean
   local effective = rec.effective[m.path]
-  if rec.launcher == nil or rec.stores == nil or rec.stores[m.path] == nil or -- checked: compare_disjoint
+  if rec.launcher == nil or rec.stores[m.path] == nil or
       effective == nil or effective.store or effective.tool then
     return false
   end
@@ -990,9 +988,9 @@ local enum ToolUse
 end
 
 local function tool_use(rec: Recording, m: Module): ToolUse
-  local effective = rec.effective[m.path]
-  if effective.tool then return "declared" end -- checked: nil_not_allowed
-  if effective.lua == true or effective.nests == true then -- checked: nil_not_allowed*2
+  local effective = rec.effective[m.path]!
+  if effective.tool then return "declared" end
+  if effective.lua == true or effective.nests == true then
     return if seals(rec, m) then "sealed" else "allowed" end
   end
   return if can_forbid(rec, m) then "forbidden" else "allowed" end
@@ -1006,7 +1004,7 @@ end
 --- making no root of its own, since the kernel refuses every mount under
 --- a ruleset: its policy's start puts that one up.
 local function hold_of(rec: Recording, m: Module): worker.Hold
-  if not rec.sandbox or rec.effective[m.path].nests == true then return "none" end -- checked: nil_not_allowed
+  if not rec.sandbox or rec.effective[m.path]!.nests == true then return "none" end
   return if tool_use(rec, m) == "forbidden" then "forbid" else "mounts" end
 end
 
@@ -1185,7 +1183,7 @@ local function declared_of(rec: Recording, m: Module, id: string,
     -- bytes follow from; the graph's key is over the closure's sources, which a comment moves.
     module_key = if effective.pure == true then "pure" else assert(m.graph_key) end,
     compiler = (if reads_compiler(rec, m) then rec.compiler else nil end) or "",
-    host = rec.host, -- checked: nil_not_allowed
+    host = rec.host!,
     cpu = if effective.cpu_features == true then rec.cpu else nil end,
     system = rec.system,
     epoch = rec.epoch, timeout_ns = timeout_ns_of(rec, m),
@@ -1547,18 +1545,18 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   shared_sqlite.turn_off(out, "COSMIC_BUILD_CACHE")
   -- Nor does it take this run's choice not to stand on them: a test
   -- that runs `cosmic test` says for itself what that run does.
-  out.COSMIC_TEST_NO_SHARED = nil -- checked: map_field
+  out["COSMIC_TEST_NO_SHARED"] = nil
   out["COSMIC_TEST_ON_CHECKED"] = nil
-  out.COSMIC_TEST_BAIL = nil -- checked: map_field
+  out["COSMIC_TEST_BAIL"] = nil
   -- Nor whether this run compiles its tree with run-time checks, and its
   -- workers report them: a `cosmic test` a test starts compiles its tree
   -- as that run is told.
-  out.COSMIC_TEST_CHECK_TYPES = nil -- checked: map_field
-  out.COSMIC_TEST_TYPES = nil -- checked: map_field
+  out["COSMIC_TEST_CHECK_TYPES"] = nil
+  out["COSMIC_TEST_TYPES"] = nil
   -- Nor what a bench run asks its workers to time: a `cosmic test` a test starts times nothing.
   out["COSMIC_TEST_BENCH"] = nil
-  out.COSMIC_TEST_NOEXEC = nil -- checked: map_field
-  out.COSMIC_TEST_PARENT = nil -- checked: map_field
+  out["COSMIC_TEST_NOEXEC"] = nil
+  out["COSMIC_TEST_PARENT"] = nil
   -- Nor how this run's own starter keyed the program, which names a file by what `lstat` says of it on this
   -- host: a worker that may run the program is given this run's (launcher_env), held by no key.
   out["COSMIC_TEST_LAUNCHER"] = nil
@@ -1588,9 +1586,8 @@ function test_key.worker_view(): {string:string}
   if worker_view_memo[1] == nil then
     worker_view_memo[1] = test_key.worker_environment(Env.all())
   end
-  return worker_view_memo[1] -- checked: index_may_be_nil
+  return worker_view_memo[1]!
 end
-worker_view = test_key.worker_view
 
 --- A fresh scratch directory for one test, resolved (so nothing in
 --- its own path is a link, even where the system temp directory is
@@ -1779,9 +1776,9 @@ end
 --- ([`store_at`]), or nil where `m` declares `store` and is given the
 --- whole projection; nil and why where it could not be made.
 local function given_store(rec: Recording, m: Module): string?, string
-  local address = if rec.stores ~= nil then rec.stores[m.path] else nil end -- checked: compare_disjoint
+  local address = rec.stores[m.path]
   if address == nil then return nil, "" end
-  return store_at(rec, address, rec.closures[m.path]) -- checked: index_may_be_nil
+  return store_at(rec, address, rec.closures[m.path]!)
 end
 
 --- The tables of a sealed database as the core reads them
@@ -2089,7 +2086,7 @@ local function sealing_for(rec: Recording): Sealing?, string
     local _, _ = Fs.remove_tree(directory)
     return refuse(why)
   end
-  local opened, open_trouble = sys.chmod(directory, tonumber("755", 8)) -- checked: nil_not_allowed
+  local opened, open_trouble = sys.chmod(directory, tonumber("755", 8)!)
   if not opened then return fail(directory .. ": " .. tostring(open_trouble)) end
   local path = directory .. "/program.db"
   local written, write_trouble = Fs.write(path, database)
@@ -2240,7 +2237,7 @@ local function open_filling(path: string, attached: {{string}}): Sqlite.Handle?,
     if not ok then return fail(tostring(why)) end
   end
   for _, pair in ipairs(attached) do
-    local ok, why = db:run("ATTACH DATABASE ?1 AS " .. pair[1], -- checked: nil_not_allowed
+    local ok, why = db:run("ATTACH DATABASE ?1 AS " .. pair[1]!,
       { { text = pair[2] } })
     if not ok then return fail(tostring(why)) end
   end
@@ -2437,7 +2434,7 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
     local _, _ = Fs.remove(aside)
     return false, fill_trouble
   end
-  local readable, chmod_trouble = sys.chmod(aside, tonumber("644", 8)) -- checked: nil_not_allowed
+  local readable, chmod_trouble = sys.chmod(aside, tonumber("644", 8)!)
   if not readable then
     local _, _ = Fs.remove(aside)
     return false, aside .. ": " .. tostring(chmod_trouble)
@@ -2467,7 +2464,7 @@ local function sealed_for(rec: Recording, m: Module): string?, string
   local with_compiler = reads_compiler(rec, m)
   -- A worker whose key holds the compiler's identity reads it, so its
   -- database holds it: another file than a closure's that does not.
-  local name = rec.stores[m.path] .. (if with_compiler then "-compiler" else "" end) -- checked: nil_not_allowed
+  local name = rec.stores[m.path]! .. (if with_compiler then "-compiler" else "" end)
   local kept = rec.sealed[name]
   if kept ~= nil then return kept, "" end
   local started = Clock.monotonic_ns()
@@ -2563,9 +2560,9 @@ end
 --- [`worker.invocation`], which gives a policy's `set_env` the whole of the
 --- worker's. Nil and why where its directory cannot be made.
 local function policy_of(rec: Recording, job: Job): Sandbox.Policy?, string
-  local effective = rec.effective[job.m.path]
-  local policy = test_policy.worker(assert(job.plan), effective) -- checked: nil_not_allowed
-  if effective.noexec_ready == true then -- checked: nil_not_allowed
+  local effective = rec.effective[job.m.path]!
+  local policy = test_policy.worker(assert(job.plan), effective)
+  if effective.noexec_ready == true then
     local made, made_trouble = Fs.mkdirs(assert(job.scratch) .. "/noexec")
     if not made then return nil, "its private noexec scratch: " .. tostring(made_trouble) end
   end
@@ -2651,7 +2648,7 @@ function test_key.ask_host(rec: Recording, modules: {Module},
           path = if sandboxed_workers then test_sandbox.path else nil end,
           -- What a worker is given, not all the runner holds: an `env:`
           -- of a variable no worker gets would stand on the runner's.
-          getenv = function(name: string): string? return worker_view()[name] end,
+          getenv = function(name: string): string? return test_key.worker_view()[name] end,
         })
       end
       local probed = assert(host)
@@ -2679,7 +2676,7 @@ function test_key.ask_host(rec: Recording, modules: {Module},
               " promises " .. answer.name .. ", so its absence is a failure)"
             kind = "refused"
           end
-          if unmet == nil or UNMET_RANK[kind] > UNMET_RANK[unmet.kind] then -- checked: nil_not_allowed
+          if unmet == nil or UNMET_RANK[kind]! > UNMET_RANK[unmet.kind]! then
             unmet = { kind = kind, why = said }
           end
         end
@@ -3259,11 +3256,11 @@ function test_key.persist_digests(records: Sqlite.Handle, rec: Recording,
       local cleared, clear_trouble = records:exec("DELETE FROM digests")
       if not cleared then kept, keep_trouble = false, tostring(clear_trouble) end
     end
-    for _, row in ipairs(if kept then declared_key.kept(digests) else {} end) do -- checked: literal_needs_type
+    for _, row in ipairs(if kept then declared_key.kept(digests) else NO_ROWS end) do
       if kept then
         local inserted, insert_trouble = records:run(
           "INSERT OR REPLACE INTO digests (path, signature, sha256) VALUES (?1, ?2, ?3)",
-          { text(row[1]), text(row[2]), text(row[3]) })
+          { text(row[1]!), text(row[2]!), text(row[3]!) })
         kept, keep_trouble = inserted == true, if inserted then "" else tostring(insert_trouble) end
       end
     end
@@ -3333,7 +3330,7 @@ local function place_sandboxed(s: Starting): Prepared?
   if kept ~= nil then
     plan = test_sandbox.rebind(kept.plan, kept.scratch, scratch, effective)
   else
-    plan = test_sandbox.plan(rec.root, scratch, effective, worker_view(), store, rec.projection)
+    plan = test_sandbox.plan(rec.root, scratch, effective, test_key.worker_view(), store, rec.projection)
     if plan.trouble == "" then rec.plans[job.m.path] = { plan = plan, scratch = scratch } end
   end
   if plan.over > 0 then
@@ -3413,7 +3410,7 @@ local function place_unsandboxed(s: Starting): Prepared?
   if not homed then
     return cannot(home_trouble, false, nil)
   end
-  s.env = test_sandbox.unenforced_environment(worker_view(), s.effective, scratch, rec.root)
+  s.env = test_sandbox.unenforced_environment(test_key.worker_view(), s.effective, scratch, rec.root)
   return nil
 end
 
@@ -3502,7 +3499,7 @@ local function start_sealed(s: Starting, sealed: string): Prepared?
     end
     s.started = { argv = { executable }, env = {}, fds = {} }
   else
-    s.started = { argv = { s.start.argv[1], "--database", sealed }, env = {}, fds = {} } -- checked: index_may_be_nil
+    s.started = { argv = { s.start.argv[1]!, "--database", sealed }, env = {}, fds = {} }
   end
   return nil
 end
@@ -3570,13 +3567,13 @@ function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
   if declares_trouble ~= "" then
     return cannot(declares_trouble, true, nil)
   end
-  local effective = rec.effective[job.m.path]
-  if effective.noexec == true and effective.noexec_ready ~= true then -- checked: nil_not_allowed*2
-    return cannot("", false, effective.noexec_trouble) -- checked: nil_not_allowed
+  local effective = rec.effective[job.m.path]!
+  if effective.noexec == true and effective.noexec_ready ~= true then
+    return cannot("", false, effective.noexec_trouble)
   end
   local s: Starting = {
-    rec = rec, job = job, start = start, scratch = scratch, effective = effective, -- checked: nil_not_allowed
-    env = worker_view(), root = rec.root, inside = scratch, hold = "none", started = start,
+    rec = rec, job = job, start = start, scratch = scratch, effective = effective,
+    env = test_key.worker_view(), root = rec.root, inside = scratch, hold = "none", started = start,
   }
   local failed = if rec.sandbox then place_sandboxed(s) else place_unsandboxed(s) end
   if failed ~= nil then return failed end
@@ -3604,7 +3601,7 @@ function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
     report = if relay ~= nil then relay.writer else nil end,
     start = s.started, env = s.env, root = s.root, cwd = s.cwd, module_path = job.m.path,
     name = job.name, scratch = s.inside, own_scratch = job.own_scratch, needs = test_inputs.canonical(job.m.inputs),
-    hold = s.hold, store = s.attached, closure = rec.closures[job.m.path], tree = rec.tree_names, -- checked: index_may_be_nil
+    hold = s.hold, store = s.attached, closure = rec.closures[job.m.path]!, tree = rec.tree_names,
     policy = s.policy, hold_text = s.hold_text, checks = rec.checks, profile = rec.profile, bench = rec.bench,
     program = if plan ~= nil then plan.program else nil end,
   })

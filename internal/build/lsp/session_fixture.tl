@@ -245,7 +245,7 @@ local class Batches is Stream.Reader
   end
 
   --- Passes over `n` bytes, read and dropped.
-  function skip(self, n: integer): (true) | (nil, Failure) -- declared: interface_disagrees
+  function skip(self, n: integer): (true) | (nil, Failure)
     local left = n
     while left > 0 do
       local piece, trouble = self:read(left)

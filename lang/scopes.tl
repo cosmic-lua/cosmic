@@ -121,11 +121,11 @@ local record Scopes
     --- inside it.
     fn: integer
     --- The ids of the names in it that read the local.
-    uses: {integer}
+    uses: mut {integer}
     --- Whether an assignment to the local may run after the function is made:
     --- one that follows it in the source, one in the same statement, or one in a
     --- loop that holds both and is inside the local's scope.
-    after: boolean
+    mut after: boolean
   end
 
   --- A binding, and what the program does with it.
@@ -155,32 +155,32 @@ local record Scopes
     --- The id of the innermost loop of its function that it is declared inside, 0 for none.
     loop: integer
     --- For `local m = require("module")`, the module; "" for any other binding.
-    module: string
+    mut module: string
     --- For `local x = a.b`, the text `a.b`: what `local type x = a.b` would name.
-    alias?: string
+    mut alias?: string
     --- For `local x = x`, the id of the [`Var`] whose value it copies. Nil
     --- where the right side is a global.
-    copies?: integer
+    mut copies?: integer
     --- A loop's control variable, a `<const>` and a `<close>` are read-only.
-    readonly: boolean
+    mut readonly: boolean
     --- The ids of the names that read it, that assign it, and of the type
     --- names whose head it is, in source order.
-    reads: {integer}
-    writes: {integer}
-    type_uses: {integer}
+    reads: mut {integer}
+    writes: mut {integer}
+    type_uses: mut {integer}
     --- Whether anything assigns it after its declaration: `#writes > 0`.
-    assigned: boolean
+    mut assigned: boolean
     --- Whether a function other than the one that declares it assigns it, wherever in its scope that function is
     --- made. Known when the build ends, before the checker's first test: the checker never narrows such a local,
     --- because a function suspended between a test and a use may run an assignment.
     mut closure_assigned: boolean
     --- The functions that read it from outside, in source order.
-    captures: {Capture}
+    captures: mut {Capture}
     --- Whether it is a type declared in the body of another type, named through it (`Outer.Inner`).
-    nested: boolean
+    mut nested: boolean
     --- For `local function f`, the id of the [`Ast.Fn`](lang.ast) it binds: the reads inside it are the function's own
     --- (a recursive call), which [`lang.check.unused`] does not count as use.
-    fn?: integer
+    mut fn?: integer
   end
 
   --- What [`Scopes.build`] returns.
@@ -248,7 +248,7 @@ Scopes.bounds = { Ordered = true, Numeric = true, Key = true, Some = true }
 local record Frame
   id: integer
   --- The innermost loop of this function the walk is in, 0 for none.
-  loop: integer
+  mut loop: integer
 end
 
 -- A name that no binding or declared global holds, whose error is made at the end so
@@ -279,7 +279,7 @@ local record Pending
   node: Ast.TypeName
   name: string
   --- The innermost scope that has not ended where it may be declared.
-  depth: integer
+  mut depth: integer
   --- The nested types of its name settled so far, by the scopes that ended around it, and those of them it reaches.
   settled: mut {Nested: boolean}
   reached: mut {Nested}
@@ -290,7 +290,7 @@ local record State
   mut filename: string
   mut declared: {string: Scopes.Global}
   --- For each name, its bindings in scope, the innermost last.
-  mut visible: mut {string: {Scopes.Var}}
+  mut visible: mut {string: mut {Scopes.Var}}
   --- The names declared in the open scopes, innermost last; `marks` holds how
   --- many there were when each scope opened and `ends` the token it ends at.
   mut names: mut {string}
@@ -303,8 +303,8 @@ local record State
   mut vars: mut {integer: Scopes.Var}
   mut list: mut {Scopes.Var}
   mut resolved: mut {integer: integer}
-  mut globals: {string: {integer}}
-  mut global_writes: {string: {integer}}
+  mut globals: mut {string: mut {integer}}
+  mut global_writes: mut {string: mut {integer}}
   mut errors: mut {Scopes.Error}
   mut unlisted: mut {integer: boolean}
   mut unlisted_members: mut {string: boolean}
@@ -316,8 +316,8 @@ local record State
   --- Where the assignment being walked ends.
   mut assign_end: integer
   --- When each variable was assigned: the token its statement ends at, and the loop.
-  mut write_end: mut {Scopes.Var: {integer}}
-  mut write_loop: mut {Scopes.Var: {integer}}
+  mut write_end: mut {Scopes.Var: mut {integer}}
+  mut write_loop: mut {Scopes.Var: mut {integer}}
   --- The variables with a capture, to settle at the end.
   mut captured: mut {Scopes.Var}
   --- Where each function ends, and the loop of the function around it that it is made inside.
@@ -349,12 +349,12 @@ local GUESSES <const> = 50
 
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 
-local S: State = { -- checked: literal_missing
+local S: State = {
   tokens = NO_TOKENS, filename = "", declared = {}, visible = {}, names = {}, marks = {}, ends = {}, frames = {},
   loop_parent = {}, loop_level = {}, vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {},
   errors = {}, unlisted = {}, unlisted_members = {}, returning = false, unknown = {}, guessed = 0, assign_end = 0, write_end = {}, write_loop = {}, captured = {},
   made = {}, entry_of = {}, spine = {}, top = 0, defer = false, pending = {}, own = nil, floor = math.maxinteger,
-  enclosing = {}, nested_types = {},
+  enclosing = {}, nested_types = {}, global_names = nil, enclosing_var = nil,
 }
 
 local base_of <const> = Ast.base
@@ -400,17 +400,20 @@ local function open(last: integer)
   S.ends[#S.ends + 1] = last
 end
 
-local resolve_pending: function(depth: integer)
+--- The steps of the walk that others call before they are written, since the constructs nest in each other.
+local record Walk
+end
 
-local function close() -- checked: not_assigned
+local function close()
   local mark = S.marks[#S.marks]
   if #S.pending > 0 then
-    resolve_pending(#S.marks)
+    Walk.resolve_pending(#S.marks)
   end
   local names, visible = S.names, S.visible
-  for i = #names, mark + 1, -1 do -- checked: nil_not_allowed
-    local stack = visible[names[i]] -- checked: index_may_be_nil
-    stack[#stack] = nil -- checked: nil_not_allowed*3, view_written
+  for i = #names, (mark or 0) + 1, -1 do
+    local name = names[i]
+    local stack = if name ~= nil then visible[name] else nil end
+    if stack ~= nil then stack[#stack] = nil end
     names[#names] = nil
   end
   S.marks[#S.marks] = nil
@@ -418,7 +421,7 @@ local function close() -- checked: not_assigned
 end
 
 local function frame(): Frame
-  return S.frames[#S.frames] -- checked: index_may_be_nil
+  return S.frames[#S.frames]!
 end
 
 local function push_frame(id: integer, last: integer)
@@ -438,11 +441,11 @@ local function enter_loop(id: integer)
   local f = frame()
   S.loop_parent[id] = f.loop
   S.loop_level[id] = (S.loop_level[f.loop] or 0) + 1
-  f.loop = id -- checked: field_fixed
+  f.loop = id
 end
 
 local function leave_loop(id: integer)
-  frame().loop = S.loop_parent[id] -- checked: field_fixed, index_may_be_nil
+  frame().loop = S.loop_parent[id] or 0
 end
 
 local function lookup(name: string): Scopes.Var?
@@ -505,13 +508,13 @@ local function nearest(name: string, types: boolean): string, Scopes.Place?
   local seen: mut {string: boolean} = {}
   for i = #S.names, 1, -1 do
     local other = S.names[i]
-    if seen[other] ~= true then -- checked: nil_not_allowed
-      seen[other] = true -- checked: nil_not_allowed
-      local v = lookup(other) -- checked: nil_not_allowed
+    if other ~= nil and seen[other] ~= true then
+      seen[other] = true
+      local v = lookup(other)
       if v ~= nil and (fits(v.space, types) or (types and v.kind == "local")) then
-        local d = near(name, other, limit) -- checked: nil_not_allowed
+        local d = near(name, other, limit)
         if d < best_distance then
-          best, best_distance, best_at = other, d, place_of(v.declared) -- checked: nil_not_allowed
+          best, best_distance, best_at = other, d, place_of(v.declared)
         end
       end
     end
@@ -554,6 +557,11 @@ local KIND_WORDS <const>: {Scopes.Kind: string} = {
   class = "class", enum = "enum", integer_enum = "integer enum", alias = "type", import = "imported module",
 }
 
+-- The word for a binding of `kind`, for a message.
+local function word_of(kind: Scopes.Kind): string
+  return KIND_WORDS[kind]!
+end
+
 -- The kinds of binding that declare a type.
 local TYPE_KINDS <const>: {Scopes.Kind: boolean} = {
   typeparam = true, record = true, interface = true, class = true, enum = true, integer_enum = true, alias = true,
@@ -568,22 +576,22 @@ end
 
 -- The error for a declaration of `name` that hides `prior`, or a declared global where there is none.
 local function shadowed(token: integer, name: string, kind: Scopes.Kind, prior: Scopes.Var?)
-  local word = KIND_WORDS[kind]
+  local word = word_of(kind)
   if prior == nil then
     local declared = S.declared[name]
     local what = if declared ~= nil and declared.space == "type" then "type" else "global" end
-    report("shadows", token, word .. " " .. quoted(name) .. " shadows the " .. what .. " " .. quoted(name), -- checked: nil_not_allowed
+    report("shadows", token, word .. " " .. quoted(name) .. " shadows the " .. what .. " " .. quoted(name),
       "rename it: it would hide the declared " .. what .. " " .. quoted(name) .. " for the rest of its scope. " ..
         "To keep the " .. what .. " under its name in a local, write `local " .. name .. " = " .. name .. "`")
     return
   end
-  local msg = word .. " " .. quoted(name) .. " shadows the " .. KIND_WORDS[prior.kind] .. " " .. quoted(name) .. -- checked: nil_not_allowed*2
+  local msg = word .. " " .. quoted(name) .. " shadows the " .. word_of(prior.kind) .. " " .. quoted(name) ..
     " declared at " .. shown(prior.declared)
   local assignable = kind == "local" and not prior.readonly and prior.depth == #S.frames and
     (prior.kind == "local" or prior.kind == "param")
   local fix: string
   if kind == "typeparam" then
-    fix = "rename the type parameter: it hides the " .. KIND_WORDS[prior.kind] .. " " .. quoted(name) .. -- checked: nil_not_allowed
+    fix = "rename the type parameter: it hides the " .. word_of(prior.kind) .. " " .. quoted(name) ..
       " in scope here"
   elseif assignable then
     fix = "to change the existing " .. quoted(name) .. " write `" .. name .. " = ...` without `local`; " ..
@@ -612,27 +620,27 @@ local function declare(binding: Ast.Binding, kind: Scopes.Kind, from: integer, c
   local prior = lookup(name)
   if prior ~= nil and prior == S.own then
     -- The parameters of `local function f` are declared before `f`: they shadow what `f` hid.
-    local stack = S.visible[name]
-    prior = stack[#stack - 1] -- checked: nil_not_allowed*2
+    local stack = S.visible[name] or {}
+    prior = stack[#stack - 1]
   end
   local primitive = not is_global and TYPE_KINDS[kind] == true and Scopes.primitives[name] == true
   if primitive and Scopes.bounds[name] ~= true then
-    report("primitive_type_name", token, quoted(name) .. " is a primitive type, so " .. with_article(KIND_WORDS[kind]) .. -- checked: index_may_be_nil
+    report("primitive_type_name", token, quoted(name) .. " is a primitive type, so " .. with_article(word_of(kind)) ..
         " of that name could never be named",
-      "rename the " .. KIND_WORDS[kind] .. ", for example to `" .. name:sub(1, 1):upper() .. name:sub(2) .. -- checked: nil_not_allowed
+      "rename the " .. word_of(kind) .. ", for example to `" .. name:sub(1, 1):upper() .. name:sub(2) ..
         "`: in a type, `" .. name .. "` always means the primitive")
   elseif name == "_ENV" then
     report("env_reserved", token, "`_ENV` is reserved and cannot be declared",
-      "choose another name for the " .. KIND_WORDS[kind]) -- checked: nil_not_allowed
+      "choose another name for the " .. word_of(kind))
   elseif check and not is_global and copy == nil and name:sub(1, 1) ~= "_" and name ~= "self" and
       (prior ~= nil or hides_global(name, kind)) then
     shadowed(token, name, kind, prior)
   end
   local attr = binding.attr
-  local space = SPACES[kind]
+  local space = SPACES[kind]!
   local top = #S.frames == 1 and #S.marks == 1
   local v: Scopes.Var = {
-    id = binding.id, name = name, kind = kind, space = space, attr = attr, exported = is_global, top = top, -- checked: nil_not_allowed
+    id = binding.id, name = name, kind = kind, space = space, attr = attr, exported = is_global, top = top,
     declared = token, from = from, to = math.max(from, assert(S.ends[#S.ends])), owner = f.id, depth = #S.frames,
     loop = f.loop,
     module = "", readonly = attr ~= nil, reads = {}, writes = {}, type_uses = {},
@@ -641,7 +649,7 @@ local function declare(binding: Ast.Binding, kind: Scopes.Kind, from: integer, c
   if copy ~= nil then
     local copied = copy.binding
     if copied ~= nil then
-      v.copies = copied -- checked: field_fixed
+      v.copies = copied
     end
   end
   -- A binding with no name is one the parser refused and reported.
@@ -650,25 +658,19 @@ local function declare(binding: Ast.Binding, kind: Scopes.Kind, from: integer, c
   end
   S.vars[v.id] = v
   S.list[#S.list + 1] = v
-  local stack = S.visible[name]
-  if stack == nil then
-    stack = {}
-    S.visible[name] = stack
-  end
-  stack[#stack + 1] = v -- checked: view_written
+  local stack: mut {Scopes.Var} = S.visible[name] or {}
+  S.visible[name] = stack
+  stack[#stack + 1] = v
   S.names[#S.names + 1] = name
   return v
 end
 
 -- Uses ------------------------------------------------------------------------
 
-local function add_global(table_of: mut {string: {integer}}, name: string, id: integer)
-  local held = table_of[name]
-  if held == nil then
-    held = {}
-    table_of[name] = held
-  end
-  held[#held + 1] = id -- checked: view_written
+local function add_global(table_of: mut {string: mut {integer}}, name: string, id: integer)
+  local held: mut {integer} = table_of[name] or {}
+  table_of[name] = held
+  held[#held + 1] = id
 end
 
 -- A read of the value `name`, or an assignment to it (`write`).
@@ -692,9 +694,9 @@ local function use_name(n: Ast.Name, write: boolean)
       report("const_assigned", token, "the global " .. quoted(name) .. " is declared `<const>` and cannot be assigned",
         "keep the new value in a local of your own: `local " .. name .. "_new = ...`")
     end
-    add_global(S.globals, name, id) -- checked: view_as_mut
+    add_global(S.globals, name, id)
     if write then
-      add_global(S.global_writes, name, id) -- checked: view_as_mut
+      add_global(S.global_writes, name, id)
     end
     if name == "_ENV" and write then
       report("env_reserved", token, "`_ENV` is reserved and cannot be assigned", "assign a local of another name")
@@ -704,7 +706,7 @@ local function use_name(n: Ast.Name, write: boolean)
   n.binding = v.id
   S.resolved[id] = v.id
   if v.space == "type" then
-    report("not_a_value", token, quoted(name) .. " is " .. with_article(KIND_WORDS[v.kind]) .. ", a type, and has no value", -- checked: index_may_be_nil
+    report("not_a_value", token, quoted(name) .. " is " .. with_article(word_of(v.kind)) .. ", a type, and has no value",
       "write " .. quoted(name) .. " where a type goes (`x: " .. name .. "`) and a variable or a literal where a value goes",
       place_of(v.declared))
   end
@@ -712,8 +714,8 @@ local function use_name(n: Ast.Name, write: boolean)
   local depth = #S.frames
   if write then
     local writes = v.writes
-    writes[#writes + 1] = id -- checked: view_written
-    v.assigned = true -- checked: field_fixed
+    writes[#writes + 1] = id
+    v.assigned = true
     if v.readonly then
       local why: string
       local fix: string
@@ -734,13 +736,11 @@ local function use_name(n: Ast.Name, write: boolean)
       -- local is marked so that the checker never narrows it.
       v.closure_assigned = true
     else
-      local ends, loops = S.write_end[v], S.write_loop[v]
-      if ends == nil or loops == nil then
-        ends, loops = {}, {}
-        S.write_end[v], S.write_loop[v] = ends, loops
-      end
-      ends[#ends + 1] = S.assign_end -- checked: view_written
-      loops[#loops + 1] = f.loop -- checked: view_written
+      local ends: mut {integer} = S.write_end[v] or {}
+      local loops: mut {integer} = S.write_loop[v] or {}
+      S.write_end[v], S.write_loop[v] = ends, loops
+      ends[#ends + 1] = S.assign_end
+      loops[#loops + 1] = f.loop
     end
     if name == "_ENV" then
       report("env_reserved", token, "`_ENV` is reserved and cannot be assigned", "assign a local of another name")
@@ -748,19 +748,20 @@ local function use_name(n: Ast.Name, write: boolean)
     return
   end
   local reads = v.reads
-  reads[#reads + 1] = id -- checked: view_written
+  reads[#reads + 1] = id
   if v.depth < depth and not v.exported then
     local inside = S.frames[v.depth + 1]
     local captures = v.captures
     local last = captures[#captures]
-    if last == nil or last.fn ~= inside.id then -- checked: nil_not_allowed
-      last = { fn = inside.id, uses = {}, after = false } -- checked: nil_not_allowed
-      captures[#captures + 1] = last -- checked: view_written
+    local fn = if inside ~= nil then inside.id else 0 end
+    if last == nil or last.fn ~= fn then
+      last = { fn = fn, uses = {}, after = false }
+      captures[#captures + 1] = last
       if #captures == 1 then
         S.captured[#S.captured + 1] = v
       end
     end
-    last.uses[#last.uses + 1] = id -- checked: view_written
+    last.uses[#last.uses + 1] = id
   end
 end
 
@@ -768,7 +769,7 @@ end
 local function type_use(t: Ast.TypeName, v: Scopes.Var)
   S.resolved[t.id] = v.id
   local uses = v.type_uses
-  uses[#uses + 1] = t.id -- checked: view_written
+  uses[#uses + 1] = t.id
   if v.space == "value" and (v.kind ~= "local" or v.module == "") then
     local head = v.name
     local alias = v.alias
@@ -777,7 +778,7 @@ local function type_use(t: Ast.TypeName, v: Scopes.Var)
     if alias ~= nil then
       fix = "declare the type instead of the variable: `local type " .. head .. " = " .. alias .. "`"
     end
-    report("not_a_type", t.first, quoted(head) .. " is " .. with_article(KIND_WORDS[v.kind]) .. ", a value, and names no type", -- checked: index_may_be_nil
+    report("not_a_type", t.first, quoted(head) .. " is " .. with_article(word_of(v.kind)) .. ", a value, and names no type",
       fix, place_of(v.declared))
   end
 end
@@ -811,17 +812,20 @@ end
 
 -- Looks for the pending type names that the scope at `depth`, which ends, declares; what it does not
 -- declare waits for the scope around it, and at the chunk's end is unknown.
-resolve_pending = function(depth: integer)
+function Walk.resolve_pending(depth: integer)
   local pending = S.pending
   local n = #pending
   local first = n + 1
-  while first > 1 and pending[first - 1].depth >= depth do -- checked: nil_not_allowed
+  while first > 1 do
+    local before = pending[first - 1]
+    if before == nil or before.depth < depth then break end
     first = first - 1
   end
   -- The names of the ending scope are taken off the end, and those it passes on to the scope around it go back, in order.
   local taken: mut {Pending} = {}
   for i = first, n do
-    taken[#taken + 1] = pending[i] -- checked: index_may_be_nil
+    local each = pending[i]
+    if each ~= nil then taken[#taken + 1] = each end
   end
   for _ = first, n do
     pending[#pending] = nil
@@ -833,7 +837,7 @@ resolve_pending = function(depth: integer)
     else
       settle_nested(p.name, p.settled, p.reached)
       if depth > 1 then
-        p.depth = depth - 1 -- checked: field_fixed
+        p.depth = depth - 1
         pending[#pending + 1] = p
       else
         unknown_type(p.node, p.name, p.reached)
@@ -863,7 +867,7 @@ local function use_type(t: Ast.TypeName)
   end
   local declared = S.declared[head]
   if declared ~= nil and (declared.space ~= "value" or #path > 1) then
-    add_global(S.globals, head, t.id) -- checked: view_as_mut
+    add_global(S.globals, head, t.id)
   elseif S.defer then
     table.insert(S.pending, { node = t, name = head, depth = math.min(#S.marks, S.floor), settled = {}, reached = {} })
   else
@@ -873,15 +877,9 @@ end
 
 -- Walking ---------------------------------------------------------------------
 
-local ty: function(t: Ast.Type)
-local exp: function(e: Ast.Exp)
-local stats: function(list: {Ast.Stat})
-local stat: function(s: Ast.Stat)
-local typedecl: function(d: Ast.Node, nested: boolean)
-
-local function walk_types(list: {Ast.Type}) -- checked: not_assigned
-  for i = 1, #list do
-    ty(list[i]) -- checked: index_may_be_nil
+local function walk_types(list: {Ast.Type})
+  for _, t in ipairs(list) do
+    Walk.ty(t)
   end
 end
 
@@ -895,44 +893,43 @@ local function walk_rets(r: Ast.Rets?)
 end
 
 local function walk_typeparams(list: {Ast.TypeParam})
-  for i = 1, #list do
-    local p = list[i]
-    declare(p.name, "typeparam", p.name.first, true, nil, false) -- checked: nil_not_allowed*2
+  for _, p in ipairs(list) do
+    declare(p.name, "typeparam", p.name.first, true, nil, false)
   end
   for _, p in ipairs(list) do
     local bound = p.bound
     if bound ~= nil then
-      ty(bound)
+      Walk.ty(bound)
     end
   end
 end
 
-ty = function(t: Ast.Type)
+function Walk.ty(t: Ast.Type)
   if (t.kind == "TypeName") then
     use_type(t)
     walk_types(t.args)
   elseif (t.kind == "TypeArray") then
-    ty(t.element)
+    Walk.ty(t.element)
   elseif (t.kind == "TypeMap") then
-    ty(t.key)
-    ty(t.value)
+    Walk.ty(t.key)
+    Walk.ty(t.value)
   elseif (t.kind == "TypeRecord") then
     for _, field in ipairs(t.fields) do
-      ty(field.type)
+      Walk.ty(field.type)
     end
   elseif (t.kind == "TypeUnion") then
     walk_types(t.members)
   elseif (t.kind == "TypeOptional") then
-    ty(t.inner)
+    Walk.ty(t.inner)
   elseif (t.kind == "TypeMut") then
-    ty(t.inner)
+    Walk.ty(t.inner)
   elseif (t.kind == "TypeFunction") then
     local deferring = S.defer
     S.defer = true
     open(t.last)
     walk_typeparams(t.typeparams)
     for _, p in ipairs(t.params) do
-      ty(p.type)
+      Walk.ty(p.type)
     end
     walk_rets(t.rets)
     close()
@@ -943,7 +940,7 @@ end
 -- Walks a function: its parameters, return list and body. `typeparams` are declared by the
 -- construct that holds it, in a scope around `id`'s. `implicit` is the function statement
 -- whose refused colon form gives it a `self`.
-local function walk_function(id: integer, last: integer, params: {Ast.Param}, rets: Ast.Rets?, -- checked: not_assigned
+local function walk_function(id: integer, last: integer, params: {Ast.Param}, rets: Ast.Rets?,
                              body: Ast.Block, implicit: Ast.Function?)
   push_frame(id, last)
   open(last)
@@ -955,14 +952,14 @@ local function walk_function(id: integer, last: integer, params: {Ast.Param}, re
   for _, p in ipairs(params) do
     local t = p.type
     if t ~= nil then
-      ty(t)
+      Walk.ty(t)
     end
   end
   walk_rets(rets)
   S.floor = floor
   if implicit ~= nil then
     local path = implicit.path
-    local at = path[#path].first - 1 -- checked: nil_not_allowed
+    local at = assert(path[#path]).first - 1
     local self_binding: Ast.Binding = { kind = "Binding", id = implicit.id, first = at, last = at, name = "self" }
     declare(self_binding, "param", at, false, nil, false)
   end
@@ -976,7 +973,7 @@ local function walk_function(id: integer, last: integer, params: {Ast.Param}, re
   S.defer = false
   local returning = S.returning
   S.returning = false
-  stats(body.stats)
+  Walk.stats(body.stats)
   if S.returning and rets == nil then S.unlisted[id] = true end
   S.returning = returning
   S.defer = deferring
@@ -986,7 +983,7 @@ end
 
 local function walk_block(b: Ast.Block)
   open(b.close)
-  stats(b.stats)
+  Walk.stats(b.stats)
   close()
 end
 
@@ -1002,23 +999,22 @@ local function walk_fn(fn: Ast.Fn, typeparams: {Ast.TypeParam}, implicit: Ast.Fu
   close()
 end
 
-local function walk_items(items: {Ast.Item}) -- checked: not_assigned
-  for i = 1, #items do
-    local item = items[i]
-    if (item.kind == "Positional") or (item.kind == "Spread") then -- checked: nil_not_allowed
-      exp(item.value)
+local function walk_items(items: {Ast.Item})
+  for _, item in ipairs(items) do
+    if (item.kind == "Positional") or (item.kind == "Spread") then
+      Walk.exp(item.value)
     elseif (item.kind == "Named") then
-      exp(item.value)
+      Walk.exp(item.value)
     elseif (item.kind == "Keyed") then
-      exp(item.key)
-      exp(item.value)
+      Walk.exp(item.key)
+      Walk.exp(item.value)
     end
   end
 end
 
 local function walk_exps(list: {Ast.Exp})
-  for i = 1, #list do
-    exp(list[i]) -- checked: index_may_be_nil
+  for _, e in ipairs(list) do
+    Walk.exp(e)
   end
 end
 
@@ -1027,44 +1023,44 @@ local function leaf(e: Ast.Exp)
   if (e.kind == "Name") then
     use_name(e, false)
   elseif (e.kind == "Paren") then
-    exp(e.inner)
+    Walk.exp(e.inner)
   elseif (e.kind == "FunctionLit") then
     walk_fn(e.fn, {}, nil)
   elseif (e.kind == "Table") then
     walk_items(e.items)
   elseif (e.kind == "Unary") then
-    exp(e.operand)
+    Walk.exp(e.operand)
   elseif (e.kind == "IfExp") then
     for _, arm in ipairs(e.arms) do
-      exp(arm.cond)
-      exp(arm.value)
+      Walk.exp(arm.cond)
+      Walk.exp(arm.value)
     end
-    exp(e.else_value)
+    Walk.exp(e.else_value)
   end
 end
 
 -- The rest of an expression whose left side has been walked.
 local function finish(e: Ast.Exp)
   if (e.kind == "Binary") then
-    exp(e.right)
+    Walk.exp(e.right)
   elseif (e.kind == "Call") then
     walk_exps(e.args)
   elseif (e.kind == "MethodCall") then
     walk_exps(e.args)
   elseif (e.kind == "Index") then
-    exp(e.key)
+    Walk.exp(e.key)
   elseif (e.kind == "IsTest") or (e.kind == "Cast") then
-    ty(e.type)
+    Walk.ty(e.type)
   end
 end
 
-exp = function(e: Ast.Exp)
+function Walk.exp(e: Ast.Exp)
   local spine = S.spine
   local floor = S.top
   local top = floor
   local cur = e
   while true do
-    local nxt: Ast.Exp = nil -- checked: nil_not_allowed
+    local nxt: Ast.Exp? = nil
     if (cur.kind == "Binary") then
       nxt = cur.left
     elseif (cur.kind == "Call") then
@@ -1080,7 +1076,7 @@ exp = function(e: Ast.Exp)
     elseif (cur.kind == "Cast") then
       nxt = cur.value
     end
-    if nxt == nil then -- checked: compare_disjoint
+    if nxt == nil then
       break
     end
     top = top + 1
@@ -1093,7 +1089,7 @@ exp = function(e: Ast.Exp)
     local node = spine[i]
     spine[#spine] = nil
     S.top = i - 1
-    finish(node) -- checked: nil_not_allowed
+    if node ~= nil then finish(node) end
   end
   S.top = floor
 end
@@ -1116,7 +1112,7 @@ end
 -- The text `a.b.c` of a name or a chain of fields on one, nil for any other expression.
 local function dotted(e: Ast.Exp?): string?, Ast.Name?
   local parts: mut {string} = {}
-  local head: Ast.Name = nil -- checked: nil_not_allowed
+  local head: Ast.Name? = nil
   local cur = e
   while cur ~= nil and (cur.kind == "Field") do
     parts[#parts + 1] = cur.name
@@ -1143,20 +1139,19 @@ local function stat_local(s: Ast.Local)
   walk_exps(values)
   local bindings = s.bindings
   local is_global = s.scope == "global"
-  for i = 1, #bindings do
-    local b = bindings[i]
+  for i, b in ipairs(bindings) do
     local value = values[i]
     local copy: Ast.Name? = nil
-    if value ~= nil and (value.kind == "Name") and value.text == b.name then -- checked: nil_not_allowed
+    if value ~= nil and (value.kind == "Name") and value.text == b.name then
       copy = value
     end
-    local v = declare(b, "local", s.last + 1, true, copy, is_global) -- checked: nil_not_allowed
-    if b ~= nil and value ~= nil and ((value.kind == "FunctionLit" and S.unlisted[value.fn.id] == true) or
+    local v = declare(b, "local", s.last + 1, true, copy, is_global)
+    if value ~= nil and ((value.kind == "FunctionLit" and S.unlisted[value.fn.id] == true) or
         (value.kind == "Name" and value.binding ~= nil and S.unlisted[value.binding!] == true)) then
       S.unlisted[b.id] = true
     end
     if #bindings == 1 and #values == 1 then
-      v.module = required(value) -- checked: field_fixed
+      v.module = required(value)
       -- Offered as the fix only where the chain starts at a module or a type.
       local text, head = dotted(value)
       local bound: Scopes.Var? = nil
@@ -1167,7 +1162,7 @@ local function stat_local(s: Ast.Local)
         end
       end
       if bound ~= nil and (bound.module ~= "" or bound.space ~= "value") then
-        v.alias = text -- checked: field_fixed
+        v.alias = text
       end
     end
   end
@@ -1176,14 +1171,13 @@ end
 local function stat_assign(s: Ast.Assign)
   walk_exps(s.values)
   local targets = s.targets
-  for i = 1, #targets do
-    local target = targets[i]
-    if (target.kind == "Name") then -- checked: nil_not_allowed
+  for _, target in ipairs(targets) do
+    if (target.kind == "Name") then
       -- Set here: a target before this one may hold a function with assignments of its own.
       S.assign_end = s.last
       use_name(target, true)
     else
-      exp(target)
+      Walk.exp(target)
     end
   end
 end
@@ -1193,8 +1187,8 @@ local KINDS <const>: {string: Scopes.Kind} = {
   Import = "import",
 }
 
-typedecl = function(d: Ast.Node, nested: boolean) -- checked: not_assigned
-  local name: Ast.Binding = nil -- checked: nil_not_allowed
+function Walk.typedecl(d: Ast.Node, nested: boolean)
+  local name: Ast.Binding
   local scope: Ast.Scope? = nil
   local typeparams: {Ast.TypeParam} = {}
   local supers: {Ast.TypeName} = {}
@@ -1219,15 +1213,15 @@ typedecl = function(d: Ast.Node, nested: boolean) -- checked: not_assigned
   local schema_value = if (d.kind == "Class") then d.schema_value else nil end
   if schema_value ~= nil then
     -- The DDL of `local schema Name = <exp>` reads the locals it joins, before its own name is declared.
-    exp(schema_value)
+    Walk.exp(schema_value)
   end
   -- An alias does not see its own name, so that `type Node = Node` inside a record names the `Node`
   -- around it; the name is declared once its type is walked.
   local v: Scopes.Var? = nil
   if d.kind ~= "Alias" then
     local key = if (d.kind == "Enum") and d.numeric == true then "IntegerEnum" else d.kind end
-    v = declare(name, KINDS[key], name.first, not nested, nil, scope == "global") -- checked: index_may_be_nil
-    v.nested = nested -- checked: field_fixed
+    v = declare(name, KINDS[key]!, name.first, not nested, nil, scope == "global")
+    v.nested = nested
   end
   local outermost = S.enclosing_var
   if nested and outermost ~= nil then
@@ -1237,7 +1231,7 @@ typedecl = function(d: Ast.Node, nested: boolean) -- checked: not_assigned
     S.nested_types[name.name] = list
   end
   if (d.kind == "Import") and v ~= nil then
-    v.module = d.module -- checked: field_fixed
+    v.module = d.module
   end
   if d.kind == "Enum" or d.kind == "Import" then
     return
@@ -1254,15 +1248,14 @@ typedecl = function(d: Ast.Node, nested: boolean) -- checked: not_assigned
   walk_typeparams(typeparams)
   walk_types(supers)
   if array ~= nil then
-    ty(array)
+    Walk.ty(array)
   end
   if aliased ~= nil then
-    ty(aliased)
+    Walk.ty(aliased)
   end
-  for i = 1, #members do
-    local m = members[i]
-    if (m.kind == "FieldDecl") then -- checked: nil_not_allowed
-      ty(m.type)
+  for _, m in ipairs(members) do
+    if (m.kind == "FieldDecl") then
+      Walk.ty(m.type)
     elseif (m.kind == "Method") then
       -- A method's type parameters are visible in its signature and body, as a function's are.
       open(m.last)
@@ -1274,7 +1267,7 @@ typedecl = function(d: Ast.Node, nested: boolean) -- checked: not_assigned
       if S.unlisted[m.id] == true then S.unlisted_members[m.name.name] = true end
       close()
     elseif KINDS[m.kind] ~= nil then
-      typedecl(m, true)
+      Walk.typedecl(m, true)
     end
   end
   S.enclosing[#S.enclosing] = nil
@@ -1282,8 +1275,8 @@ typedecl = function(d: Ast.Node, nested: boolean) -- checked: not_assigned
   close()
   S.defer = deferring
   if d.kind == "Alias" then
-    local alias = declare(name, KINDS[d.kind], name.first, not nested, nil, scope == "global") -- checked: index_may_be_nil
-    alias.nested = nested -- checked: field_fixed
+    local alias = declare(name, "alias", name.first, not nested, nil, scope == "global")
+    alias.nested = nested
   end
 end
 
@@ -1291,9 +1284,10 @@ local function stat_function(s: Ast.Function)
   local path = s.path
   local first = path[1]
   local colon = false
-  if #path == 2 then
-    use_name(first, false) -- checked: nil_not_allowed
-    colon = S.tokens.text[path[2].first - 1] == ":" -- checked: nil_not_allowed
+  local second = path[2]
+  if #path == 2 and first ~= nil and second ~= nil then
+    use_name(first, false)
+    colon = S.tokens.text[second.first - 1] == ":"
   end
   walk_fn(s.fn, s.typeparams, if colon then s else nil end)
   local named = path[#path]
@@ -1302,7 +1296,7 @@ end
 
 local function stat_if(s: Ast.If)
   for _, arm in ipairs(s.arms) do
-    exp(arm.cond)
+    Walk.exp(arm.cond)
     walk_block(arm.body)
   end
   local other = s.else_body
@@ -1312,17 +1306,17 @@ local function stat_if(s: Ast.If)
 end
 
 local function stat_for_num(s: Ast.ForNum)
-  exp(s.from)
-  exp(s.to)
+  Walk.exp(s.from)
+  Walk.exp(s.to)
   local step = s.step
   if step ~= nil then
-    exp(step)
+    Walk.exp(step)
   end
   enter_loop(s.id)
   open(s.body.close)
   local v = declare(s.var, "loop", s.body.first, true, nil, false)
-  v.readonly = true -- checked: field_fixed
-  stats(s.body.stats)
+  v.readonly = true
+  Walk.stats(s.body.stats)
   close()
   leave_loop(s.id)
 end
@@ -1333,23 +1327,23 @@ local function stat_for_in(s: Ast.ForIn)
   open(s.body.close)
   for i, binding in ipairs(s.vars) do
     local v = declare(binding, "loop", s.body.first, true, nil, false)
-    v.readonly = i == 1 -- checked: field_fixed
+    v.readonly = i == 1
   end
-  stats(s.body.stats)
+  Walk.stats(s.body.stats)
   close()
   leave_loop(s.id)
 end
 
-stat = function(s: Ast.Stat)
+function Walk.stat(s: Ast.Stat)
   if (s.kind == "Local") then
     stat_local(s)
   elseif (s.kind == "Assign") then
     stat_assign(s)
   elseif (s.kind == "CallStat") then
-    exp(s.call)
+    Walk.exp(s.call)
   elseif (s.kind == "LocalFunction") then
     local own = declare(s.name, "function", s.name.first, true, nil, false)
-    own.fn = s.fn.id -- checked: field_fixed
+    own.fn = s.fn.id
     S.own = own
     walk_fn(s.fn, s.typeparams, nil)
     S.own = nil
@@ -1369,14 +1363,14 @@ stat = function(s: Ast.Stat)
     stat_if(s)
   elseif (s.kind == "While") then
     enter_loop(s.id)
-    exp(s.cond)
+    Walk.exp(s.cond)
     walk_block(s.body)
     leave_loop(s.id)
   elseif (s.kind == "Repeat") then
     enter_loop(s.id)
     open(s.last)
-    stats(s.body.stats)
-    exp(s.cond)
+    Walk.stats(s.body.stats)
+    Walk.exp(s.cond)
     close()
     leave_loop(s.id)
   elseif (s.kind == "ForNum") then
@@ -1384,13 +1378,13 @@ stat = function(s: Ast.Stat)
   elseif (s.kind == "ForIn") then
     stat_for_in(s)
   elseif KINDS[s.kind] ~= nil then
-    typedecl(s, false)
+    Walk.typedecl(s, false)
   end
 end
 
-stats = function(list: {Ast.Stat})
-  for i = 1, #list do
-    stat(list[i]) -- checked: index_may_be_nil
+function Walk.stats(list: {Ast.Stat})
+  for _, s in ipairs(list) do
+    Walk.stat(s)
   end
 end
 
@@ -1410,21 +1404,21 @@ local function settle(v: Scopes.Var)
   local level, parent = S.loop_level, S.loop_parent
   local floor = level[v.loop] or 0
   local holding: mut {integer: boolean} = {}
-  for i = 1, #loops do
-    local loop = loops[i]
-    while loop ~= 0 and level[loop] > floor and holding[loop] ~= true do -- checked: nil_not_allowed
+  for _, inside in ipairs(loops) do
+    local loop = inside
+    while loop ~= 0 and (level[loop] or 0) > floor and holding[loop] ~= true do
       holding[loop] = true
       loop = assert(parent[loop])
     end
   end
   for _, c in ipairs(v.captures) do
-    if newest >= S.made[c.fn] then -- checked: nil_not_allowed
-      c.after = true -- checked: field_fixed
+    if newest >= (S.made[c.fn] or 0) then
+      c.after = true
     else
-      local loop = S.entry_of[c.fn]
-      while loop ~= 0 and level[loop] > floor and not c.after do -- checked: nil_not_allowed*2
-        c.after = holding[loop] == true -- checked: field_fixed, nil_not_allowed
-        loop = assert(parent[loop]) -- checked: nil_not_allowed
+      local loop = S.entry_of[c.fn] or 0
+      while loop ~= 0 and (level[loop] or 0) > floor and not c.after do
+        c.after = holding[loop] == true
+        loop = assert(parent[loop])
       end
     end
   end
@@ -1445,7 +1439,7 @@ local function unknown_errors()
     return
   end
   -- The bindings by token, of the names that are unknown somewhere, to find the one declared after a use.
-  local by_name: mut {string: {Scopes.Var}} = {}
+  local by_name: mut {string: mut {Scopes.Var}} = {}
   for _, u in ipairs(S.unknown) do
     if u.what ~= "type" then
       by_name[u.name] = {}
@@ -1454,11 +1448,11 @@ local function unknown_errors()
   for _, v in ipairs(S.list) do
     local held = by_name[v.name]
     if held ~= nil then
-      held[#held + 1] = v -- checked: view_written
+      held[#held + 1] = v
     end
   end
   for _, held in pairs(by_name) do
-    table.sort(held, function(a: Scopes.Var, b: Scopes.Var): boolean -- checked: overload_none -- untyped: call
+    table.sort(held, function(a: Scopes.Var, b: Scopes.Var): boolean
       return a.declared < b.declared
     end)
   end
@@ -1471,7 +1465,7 @@ local function unknown_errors()
       local low, high = 1, #held + 1
       while low < high do
         local middle = (low + high) // 2
-        if held[middle].declared > u.token then -- checked: nil_not_allowed
+        if assert(held[middle]).declared > u.token then
           high = middle
         else
           low = middle + 1
@@ -1479,7 +1473,7 @@ local function unknown_errors()
       end
       for i = low, math.min(#held, low + 49) do
         local v = held[i]
-        if v.to >= u.token and v.space ~= "type" then -- checked: nil_not_allowed*2
+        if v ~= nil and v.to >= u.token and v.space ~= "type" then
           later = v
           break
         end
@@ -1517,10 +1511,10 @@ local function unknown_errors()
         " = require(\"...\")`; a program may use `any`, `boolean`, `integer`, `never`, `number` " ..
         "and `string` with no declaration"
     elseif later ~= nil then
-      msg = quoted(name) .. " is used before the " .. KIND_WORDS[later.kind] .. " " .. quoted(name) .. -- checked: nil_not_allowed
+      msg = quoted(name) .. " is used before the " .. word_of(later.kind) .. " " .. quoted(name) ..
         " that is declared at " .. shown(later.declared)
       fix = "Lua sees only what is declared above a use: move the declaration of " .. quoted(name) ..
-        " (line " .. S.tokens.y[later.declared] .. ") above this line, or declare `local " .. name .. -- checked: nil_not_allowed
+        " (line " .. tostring(Lexer.y(S.tokens, later.declared)) .. ") above this line, or declare `local " .. name ..
         ": <its type>` here and assign it where it is declared now"
       other = place_of(later.declared)
     elseif u.what == "assigned" then
@@ -1548,7 +1542,7 @@ function Scopes.build(chunk: Ast.Chunk, name: string, declared: {string: Scopes.
   end
   push_frame(chunk.id, chunk.last)
   open(chunk.last)
-  stats(chunk.body.stats)
+  Walk.stats(chunk.body.stats)
   close()
   pop_frame()
   for _, v in ipairs(S.captured) do
@@ -1564,7 +1558,7 @@ function Scopes.build(chunk: Ast.Chunk, name: string, declared: {string: Scopes.
     if a.offset ~= b.offset then
       return a.offset < b.offset
     end
-    return order[a] < order[b] -- checked: nil_not_allowed
+    return (order[a] or 0) < (order[b] or 0)
   end)
   local answer: Scopes.Scoped = {
     vars = S.vars, list = S.list, resolved = S.resolved, globals = S.globals, global_writes = S.global_writes,
