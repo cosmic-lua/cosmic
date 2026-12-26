@@ -839,6 +839,7 @@ local class Desk
   end
 
   --- Keeps `conn` for a program, by `number`. What it sends arrives in events.
+  --- Whoever calls this answers with the number before it waits for anything: the page drops what comes before that.
   function holds(self, number: integer, conn: Net.Conn)
     self.conns[number] = conn
     Poll.spawn(function()
