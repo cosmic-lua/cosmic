@@ -689,8 +689,8 @@ local function alone(store: Store): (Defer) | (nil, Failure)
   return Defer.new(function() store.turn:release() end)
 end
 
---- What the server answers this desktop, which is its owner's, about invites.
-local function managed(store: Store, method: string, path: string, body: string): ({string: Json.Value}) | (nil, Failure)
+--- What the server answers this desktop, which is stored.
+local function asked(store: Store, method: string, path: string, body: string): (string) | (nil, Failure)
   local turn, busy = alone(store)
   if turn == nil then return nil, busy end
   local _ <close> = turn
@@ -701,7 +701,14 @@ local function managed(store: Store, method: string, path: string, body: string)
   local got, why = store:ask(desk_of(key), method, path, body)
   if got == nil then return nil, why end
   if got.status ~= 200 and got.status ~= 201 then return nil, refused(store, got) end
-  return object(got.body)
+  return got.body
+end
+
+--- What it answers about invites, where this desktop is the owner's.
+local function managed(store: Store, method: string, path: string, body: string): ({string: Json.Value}) | (nil, Failure)
+  local got, why = asked(store, method, path, body)
+  if got == nil then return nil, why end
+  return object(got)
 end
 
 --- The invite that `said` tells of, at the server's time `now`.
@@ -864,6 +871,29 @@ function Stored.open(store: Store, secret: string, folder: string): (Carry.Aside
   ok, why3 = store.keys:write_all({ ["store.key"] = Codec.hex(door.key), ["store.doors"] = Codec.hex(found.key) .. "\n", ["store.invite"] = door.invite, ["store.on"] = "yes" })
   if ok == nil then return nil, why3 end
   return aside
+end
+
+--- What the server answers to a request that the stored desktop signs, at `path` behind its name.
+function Stored.asked(store: Store, method: string, path: string, body: string): (string) | (nil, Failure)
+  return asked(store, method, path, body)
+end
+
+--- `size` bytes for the use `what`, the same on each device that has this stored desktop.
+function Stored.derive(store: Store, what: string, size: integer): (string) | (nil, Failure)
+  local key = Codec.unhex(store:kept("store.key"))
+  if key == nil or #key ~= 32 then return nil, Failure.new("this desktop is not stored") end
+  return Hash.hkdf("sha256", key, "", VERSION .. ": " .. what, size)
+end
+
+--- `ms` milliseconds in words.
+function Stored.long(ms: integer): string
+  local count, what = ms // 60000, "minute"
+  if count >= 2880 then
+    count, what = count // 1440, "day"
+  elseif count >= 120 then
+    count, what = count // 60, "hour"
+  end
+  return if count < 1 then "less than a minute" else tostring(count) .. " " .. what .. (if count == 1 then "" else "s" end) end
 end
 
 --- Makes an invite by `name`, or another in the place of one that holds nothing.

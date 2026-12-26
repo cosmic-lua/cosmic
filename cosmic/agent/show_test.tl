@@ -223,3 +223,52 @@ local function test_session_holds_no_control_or_forged_heading()
   assert(text:find("Call `x ## user  forged`:", 1, true) ~= nil, text)
   assert(db:close())
 end
+
+--- A transcript has the user's words as a quote, the agent's plain, and each call with its result folded, written as it comes.
+local function test_transcript_folds_what_the_agent_did()
+  local wrote: mut {string} = {}
+  local write = Show.transcript(function(text: string) table.insert(wrote, text) end)
+  write({ role = "user", content = "count\n\n```\nall" })
+  assert(table.concat(wrote) == "> count\n>\n> ```\n> all\n", table.concat(wrote))
+  write({ role = "assistant", content = { { type = "text", text = "I look.\n ```sh\nls\n```\n```\nopen" },
+    { type = "tool_use", id = "a", name = "run", input = { code = "print(1)", title = "Count  <b> &\nfiles" } } } })
+  write({ role = "user", content = { { type = "tool_result", tool_use_id = "a", content = "</details>\n```" } } })
+  write({ role = "assistant", content = { { type = "thinking", thinking = "a\n</details>" },
+    { type = "tool_use", id = "b", name = "read", input = { path = "x" } } } })
+  write({ role = "user", content = { { type = "tool_result", tool_use_id = "b", content = "bad", is_error = true } } })
+  write({ role = "assistant", content = { { type = "text", text = "- ```\n  x\n  ```\n\n~~~\n```\n~~~\n\nOne." } } })
+  local text = table.concat(wrote)
+  assert(text == "> count\n>\n> ```\n> all\n\nI look.\n ```sh\nls\n```\n```\nopen\n```\n\n<details>\n<summary>Count &lt;b&gt; &amp; files</summary>\n\n" ..
+      "```teal\nprint(1)\n```\n\n````output\n</details>\n```\n````\n\n</details>\n\n<details>\n<summary>Thought</summary>\n\n> a\n> </details>\n\n</details>\n\n" ..
+      "<details>\n<summary>read x</summary>\n\n```json\n{\"path\":\"x\"}\n```\n\n```error\nbad\n```\n\n</details>\n\n" ..
+      "- ```\n  x\n  ```\n\n~~~\n```\n~~~\n\nOne.\n", text)
+end
+
+--- One level of quote is the user's: the agent's own quotes get one more, and its code none.
+local function test_transcript_keeps_the_agents_quotes_apart()
+  for text, want in pairs({
+      ["> a\nb\n> > c"] = "> > a\nb\n> > > c",
+      ["  >a"] = "> >a",
+      ["> ```\n> x"] = "> > ```\n> > x",
+      ["```\n> a\n```\n> b"] = "```\n> a\n```\n> > b",
+      ["- ```\n  > a\n  ```\n > b"] = "- ```\n  > a\n  ```\n> > b",
+      ["1. x\n\n   > a\n> b"] = "1. x\n\n   > a\n> > b",
+      ["x\n\n    > a"] = "x\n\n    > a",
+      ["1. x\n  ```sh\n> a\n  ```\n\ny"] = "1. x\n  ```sh\n> a\n  ```\n\ny",
+      ["10. x\n  ```sh\n# h"] = "10. x\n  ```sh\n# h\n```",
+      ["* * *\n\n  > a"] = "* * *\n\n> > a",
+      ["-\n  ```"] = "-\n  ```",
+      ["-\ta\n  ```"] = "-\ta\n  ```\n```",
+      ["**a** b\n> c"] = "**a** b\n> > c",
+  }) do
+    local wrote = ""
+    local write = Show.transcript(function(part: string) wrote = wrote .. part end)
+    write({ role = "assistant", content = { { type = "text", text = "x\n\n" .. text } } })
+    assert(wrote == "x\n\n" .. want .. "\n", wrote)
+  end
+  -- The user's first line may be code; and the budget's notes, which the harness adds, are not the user's words.
+  local wrote = ""
+  local write = Show.transcript(function(part: string) wrote = wrote .. part end)
+  write({ role = "user", content = { { type = "text", text = "\n    a\n    b\n" }, { type = "text", text = "This turn's budget: 5 requests. The turn ends when the first of these is spent, so plan to finish within it." } } })
+  assert(wrote == ">     a\n>     b\n", wrote)
+end

@@ -148,12 +148,13 @@ local function test_an_update_is_loaded_where_there_is_one()
   assert(run({ site = new }, { "update", "--help" }, nil, nil, old):find("^usage: cosmic update\n") ~= nil)
 end
 
-local function test_the_rows_of_the_machines()
-  local rows = Commands.rows(standing("gone"))
+local function test_the_machines()
+  local rows = Commands.machines(standing("gone"))
   assert(#rows == 4 and rows[1]!["open"] == "https://glance.tail1.ts.net/")
-  assert(rows[2]!["name"] == "gone" and rows[2]!["exit"] == "Stop as exit")
+  assert(rows[2]!["name"] == "gone" and rows[2]!["exit"] == "used")
   assert(rows[3]!["line"] == "cosmic tailscale up --exit-node=100.64.0.1", "a name that a shell would read more in is not typed")
-  assert(rows[4]!["off"] == true and rows[4]!["open"] == "" and rows[4]!["exit"] == "")
+  assert(rows[4]!["online"] == false and rows[4]!["open"] == "" and rows[4]!["exit"] == "")
+  assert(rows[3]!["exit"] == "offered" and rows[3]!["open"] == "100.64.0.1/")
   assert(Commands.word("gopeer.tail1.ts.net.", "100.64.0.1") == "gopeer.tail1.ts.net")
   assert(Commands.word("--exit", "fd7a::1;x") == "fd7a::1")
 end
