@@ -98,6 +98,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
   its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
+- `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand; `cosmic update`
+  loads the newer one. A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
+  person's to run ([`cmd/cosmic/tabos/commands.tl`]).
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
@@ -129,6 +132,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
+[`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl

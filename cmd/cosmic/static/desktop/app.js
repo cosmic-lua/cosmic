@@ -35,8 +35,10 @@ function spoken(at) {
 if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history.state, '', `/your/${NAME}${location.search}${location.hash}`);
 /** The first store, and any later one: see `stores`. */
 const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
+/** The version of this page, which names its folder where the page is published, or "". */
+const VERSION = /\/([0-9a-f]{10})\/app\.js$/.exec(import.meta.url)?.[1] ?? '';
 /** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
-const governed = () => !navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url) ? null
+const governed = () => !navigator.serviceWorker || !VERSION ? null
   : Promise.race([navigator.serviceWorker.ready, new Promise(done => setTimeout(done, 4000))]);
 /** Whether the browser itself connects the page in `frame` to nothing, whatever its scripts do. No content policy covers all: a link may
  *  connect ahead, and so does Chromium where a page is about to go. Since 152 it has rules for that, which `held` in sw.js gives. */
@@ -96,7 +98,7 @@ let looking = null;
 const on = {
   ready() { started(); },
   login({url}) {
-    link = url; who('waits for your approval');
+    link = url;
     if (waiting) return waiting.login(url);
     const {terminal} = shellWindow();
     terminal.say('\nThis machine must be approved again:\n'); terminal.link(url);
@@ -104,14 +106,13 @@ const on = {
   async up() {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
-    who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
     reopen();
   },
   /** The WireGuard tunnel is up. Where the tab is on a tailnet too, the windows wait for that. */
   async tunnel() { if (await free()) reopen(); },
   down({why}) {
-    joining = up = false; link = null; who(''); refresh('machines');
+    joining = up = false; link = null; refresh('machines');
     cosmic('hello').then(({tunnel}) => { if (tunnel.up) reopen(); }).catch(() => {});
     if (waiting) { waiting.fail(new Error(why || 'given up')); waiting = null; } else if (why) note(why);
   },
@@ -137,16 +138,15 @@ const on = {
     }, 150);
   },
   log({text}) { note(text); },
-  broken({why}) { note(why); halt(); failed?.(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); who('stopped'); },
+  broken({why}) { note(why); halt(); failed?.(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); },
 };
-function who(text, is = false) { $('who').textContent = text; $('who').classList.toggle('up', is); }
 
 // --- the tailnet ------------------------------------------------------------------------------
 let joining = false, up = false, waiting = null, link = null, given = 0;
 /** Gives up a join, also one that no node knows of yet, while the control server's key is asked for. */
 function giveUp() {
   given++;
-  if (waiting && !joining) { waiting.fail(new Error('given up')); waiting = null; who(''); }
+  if (waiting && !joining) { waiting.fail(new Error('given up')); waiting = null; }
 }
 async function join(control, key, name, auth_key, mine = given) {
   if (!key && control === TAILSCALE) key = TAILSCALE_KEY;
@@ -186,8 +186,7 @@ const tab = {
     const done = new Promise((done, fail) => { waiting = own = {done, fail, login}; });
     done.catch(() => {});
     if (joining) { if (link) login(link); } else {
-      who('joining as ' + name);
-      try { await join(server, key ?? (server === was.control ? was.control_key : undefined), name, auth, mine); } catch (error) { if (waiting === own) { waiting = null; who(''); } throw error; }
+      try { await join(server, key ?? (server === was.control ? was.control_key : undefined), name, auth, mine); } catch (error) { if (waiting === own) waiting = null; throw error; }
     }
     return done;
   },
@@ -200,7 +199,7 @@ const tab = {
   },
   /** A command of the terminal that the tab's own program reads: what it says, and may ask first. */
   async command(more) {
-    const got = await cosmic('command', {...more, origin: location.origin, stamp: stamp()});
+    const got = await cosmic('command', {...more, origin: location.origin, page: VERSION, stamp: stamp()});
     if (got.other) await leaveSites();
     return got;
   },
@@ -237,6 +236,13 @@ const tab = {
   /** Locks this tab with a passkey that was given. */
   sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret)),
   again: () => { leaving = true; location.reload(); },
+  /** Loads the page anew, which brings the newest version. What is typed and the windows come back. */
+  async update() {
+    const w = talks().find(w => !w.terminal && w.chat.text.value.trim());
+    if (w) throw new Error(`${named(w)} has a message that is not sent: send it or clear it first`);
+    await change(async () => { await typed_kept(); leaving = true; });
+    location.reload();
+  },
   async unlock() {
     if (!tab.locked()) throw new Error('this tab has no lock');
     keep.key = await Lock.open();
@@ -416,15 +422,13 @@ async function change(work) {
   // One whose window was closed may still write what it was to keep.
   try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest && !one.shell).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); ready_soon(); }
 }
-/** Says in the bar whether there is a lock. */
-const shows_lock = () => { $('mode').textContent = tab.locked() ? 'locked by passkey' : ''; };
 let turning = Promise.resolve();
 /** Has `lock` hold the store's key from now on, or null, for the key as it is. One change at a time. */
 const relock = lock => turning = turning.catch(() => {}).then(async () => {
   if (!lock === !keep.lock) throw new Error('another terminal changed the lock');
   const {left} = await cosmic('relock', {pool: keep.pool, ...(lock ? {name: 'lock', text: JSON.stringify(lock), other: 'key'} : {name: 'key', text: to64(keep.key), other: 'lock'})});
   // What was asked for holds as soon as its file is written.
-  keep.lock = lock; shows_lock();
+  keep.lock = lock;
   if (!lock && left) throw new Error(`the lock could not be erased (${left}): the next load of the page may still ask for your passkey`);
   if (left) throw new Error(`this tab is locked now, but the open key could not be erased (${left}): load the page again, which tries it once more`);
 });
@@ -449,11 +453,9 @@ async function erase() {
 }
 /** Goes on as the tab was left: on its tailnet, where it was on one. */
 async function resume() {
-  shows_lock();
   const was = await cosmic('hello');
-  if (!was.control || !was.name || was.down) return who('');
-  who('joining as ' + was.name);
-  join(was.control, was.control_key, was.name).catch(error => { who(''); note(error.message); });
+  if (!was.control || !was.name || was.down) return;
+  join(was.control, was.control_key, was.name).catch(error => note(error.message));
 }
 /** What stands before the desktop: a lock, or a stop. */
 function splash(title, text, act, does, more = false) {
@@ -503,7 +505,6 @@ async function followed() {
   put_aside(news.said);
   if (!news.newer) return;
   if (news.changed) return elsewhere(news, false);
-  who('opening what another device saved');
   // A slow network keeps nobody out: after a while what is here goes on, and the person is asked.
   let late; const settling = cosmic('store', {what: 'settle', theirs: true, stamp: stamp()}); settling.catch(() => {});
   const end = new Promise(done => { late = setTimeout(done, 10_000, true); });
@@ -512,12 +513,10 @@ async function followed() {
     if (got !== true) put_aside(got.said);
     else if ((await cosmic('store', {what: 'stay'})).stopped) setTimeout(() => elsewhere(news), 0);
     else put_aside((await settling).said);
-  } finally { clearTimeout(late); who(''); }
+  } finally { clearTimeout(late); }
 }
 async function desktop(make) {
-  // A fast start says nothing.
-  const slow = setTimeout(() => who('loading'), 3000);
-  try { await start(make); } finally { clearTimeout(slow); if ($('who').textContent === 'loading') who(''); }
+  await start(make);
   if (carried()) await arrive();
   await followed().catch(error => note(error.message));
   $('gate').hidden = true; covered('gate', false);
@@ -621,16 +620,16 @@ async function install() {
   await asked.prompt();
   return (await asked.userChoice).outcome === 'accepted' ? 'It has a window of its own now, with the same files, and starts with no network.' : 'It stays in this tab.';
 }
-/** Keeps this version for a start with no network: see sw.js. Only a published page has versions, in folders. */
+/** Keeps this version for a start with no network: see sw.js. Only a published page has versions. */
 async function kept() {
-  if (!navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url)) return;
+  if (!navigator.serviceWorker || !VERSION) return;
   const registered = await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), {updateViaCache: 'none'});
   // Asked for on each start, so that one that is to end does so then.
   await registered.update().catch(() => {});
   // One that is new takes over first: the one before may not know how this version is kept.
   const next = registered.installing ?? registered.waiting;
   if (next) await new Promise(done => { const look = () => { if (/^(activated|redundant)$/.test(next.state)) done(); }; next.addEventListener('statechange', look); look(); });
-  (await navigator.serviceWorker.ready).active.postMessage({keep: /([0-9a-f]{10})\/app\.js$/.exec(import.meta.url)[1]});
+  (await navigator.serviceWorker.ready).active.postMessage({keep: VERSION});
 }
 
 // --- what a reload brings back -----------------------------------------------------------------
@@ -1676,10 +1675,10 @@ async function land() {
       one.onmessage = ({data}) => ends(data.error ?? data.value.left); one.onerror = event => ends(event.message || 'the worker did not start');
       one.postMessage({do: 'relock', pool: keep.pool, other: 'key'});
     }).catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
-    await lingered; who('locked');
+    await lingered;
     return splash('This tab is locked', wrong, 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
-      try { keep.key = await Lock.open(); await desktop(); } catch (error) {
+      try { keep.key = await Lock.open(); $('note').textContent = 'Opening…'; await desktop(); } catch (error) {
         if (worker) return note(error.message);
         $('note').textContent = error.name === 'NotAllowedError' ? 'The passkey was not given.' : error.message || 'This passkey does not open the store.';
       } finally { $('act').disabled = false; }
@@ -1711,4 +1710,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {edit, leave_open: tab.leave_open, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {edit, locked: tab.locked, leave_open: tab.leave_open, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};

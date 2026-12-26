@@ -41,9 +41,6 @@ button:hover { background: var(--pick); color: var(--ink); }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
 
-#state { position: absolute; right: 16px; bottom: 12px; display: flex; gap: 14px; font-size: 14px; color: var(--faint); font-variant-numeric: tabular-nums; pointer-events: none; }
-#who.up::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 0; border-radius: 50%; background: var(--blue); }
-
 #desk { position: fixed; inset: var(--roof) 0 0; }
 /* The installed app without a title bar: the sky fills the window, and the desk with its windows starts below the
    browser's own buttons. Everywhere else the roof has no height. */
@@ -227,7 +224,6 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
   /* While the keyboard is open, the text has the room. */
   .typing .window > header { display: none; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
   #keys { position: absolute; z-index: 2147482000; left: 0; right: 0; bottom: 0; }
-  #desk:has(> .window) #state { display: none; }
   /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades. */
   .window:has(> .body > .term), .painted #desk .window.window:has(> .body > .term), .painted #desk:has(> .window ~ .window) .window.window:has(> .body > .term) { background: rgb(10 10 10 / .84); }
   .term { overscroll-behavior: contain; -webkit-mask-image: linear-gradient(#0000, #000 16px); mask-image: linear-gradient(#0000, #000 16px); }
