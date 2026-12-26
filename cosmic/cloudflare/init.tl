@@ -20,6 +20,10 @@
 --- is made again too. It prints the address of each Worker, `https://<name>.<account's subdomain>.workers.dev`, which anybody can
 --- reach: what is private needs a sign-in of the program's own.
 ---
+--- `cosmic build cmd/deploy` makes one file of it that carries each program its Workers run, built for wasm, and deploys them
+--- from a machine with no `cosmic`. For that the source writes out each `program`, as a `require` does its module: one that is
+--- put together as it runs is not found. Files are read from the disk as it deploys.
+---
 --- It reads the account from CLOUDFLARE_ACCOUNT_ID and from CLOUDFLARE_API_TOKEN a token that may edit Workers Scripts, and D1 and
 --- Workers KV Storage where the app has any. The value of a secret comes from the variable of that name here, where the Worker has
 --- none yet. `--secret NAME` puts the value that it has now in place of the old one. Cloudflare shows nobody the value of a

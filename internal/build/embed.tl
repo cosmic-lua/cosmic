@@ -83,6 +83,9 @@ local record embed
   --- What [`embed.tree`] and the `build` verb ask of the running tool.
   mut portable: Portable
 
+  --- Gives a core, or nil and why there is none.
+  type CoreFor = function(): raw_store.Core?, string
+
   --- A core as the zstd frame a release stores it as ([`artifact.zstd_level`]).
   zstd_frame: function(core: string): string?, string
   --- The `length` bytes a zstd frame decodes to.
@@ -603,6 +606,82 @@ local function begun(binary: Sqlite.Handle, building: string, keeping: string): 
   return out, ""
 end
 
+--- The strings that `sources`, rows of a module's path, file and text, give the field `field` of a table ([`PagesNamed.of`]),
+--- or nil and why a module that a name is reached through could not be read. `out` has the project's database as `project`.
+local function named_in(out: Sqlite.Handle, sources: Sqlite.Rows, field: string): {string:boolean}?, Failure?
+  local named: mut {string: boolean} = {}
+  for _, row in ipairs(sources) do
+    local source = row:text(3)
+    if source:find(field, 1, true) ~= nil then
+      -- The first trouble of reading a module a name is reached through.
+      local unread: Failure? = nil
+      local names = PagesNamed.of(source, row:text(2), function(module: string): PagesNamed.Source?
+        local held, held_trouble = out:rows(
+          "SELECT file, CAST(inflate(source) AS TEXT) FROM project.modules WHERE path = ?1 AND length(source) > 0",
+          { text(module) })
+        if held == nil then
+          unread = unread or held_trouble
+          return nil
+        end
+        local row_of = held[1]
+        return if row_of ~= nil then { file = row_of:text(1), text = row_of:text(2) } else nil end
+      end, field)
+      if unread ~= nil then return nil, unread end
+      for _, name in ipairs(names) do
+        named[name] = true
+      end
+    end
+  end
+  return named, nil
+end
+
+--- Puts into `out`, whose modules are a program's, what [`Cloudflare.main`] uploads where the program carries it: each program
+--- that a [`Cloudflare.Worker`] names, built for wasm on the core that `wasm` gives, and the scripts that go up beside it, which
+--- `binary` has. The rest of a program that carries no [`cosmic.cloudflare.deploy`] stays as it is. "", or why not.
+local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project: string, roots: string?, stamp: string?,
+                             wasm: embed.CoreFor): string
+  local deploys, trouble = out:rows("SELECT 1 FROM main.modules WHERE path = 'cosmic.cloudflare.deploy'")
+  if deploys == nil then return tostring(trouble) end
+  if #deploys == 0 then return "" end
+  local sources, unread = out:rows(
+    "SELECT m.path, p.file, CAST(inflate(p.source) AS TEXT) FROM main.modules m JOIN project.modules p " ..
+      "ON p.path = m.path WHERE length(p.source) > 0 ORDER BY m.path")
+  if sources == nil then return tostring(unread) end
+  local named, unnamed = named_in(out, sources, "program")
+  if named == nil then return tostring(unnamed) end
+  local programs: mut {string} = {}
+  for path in pairs(named) do
+    local name = ("/" .. path):match("/cmd/([^/]+)/?$")
+    if name ~= nil then programs[#programs + 1] = name end
+  end
+  if #programs == 0 then return "" end
+  table.sort(programs)
+  local core, coreless = wasm()
+  if core == nil then return coreless end
+  for _, name in ipairs(programs) do
+    local main = "cmd." .. name .. ".main"
+    local there, unasked = out:rows("SELECT 1 FROM project.modules WHERE path = ?1", { text(main) })
+    if there == nil then return tostring(unasked) end
+    if #there == 0 then
+      return "cmd/" .. name .. ", which it puts at Cloudflare, has no main.tl that compiles"
+    end
+    local database, unmade = embed.database(project, main, roots, stamp)
+    if database == nil then return "cmd/" .. name .. ": " .. unmade end
+    local module, unwritten = artifact.host_program(core, database)
+    if module == nil then return "cmd/" .. name .. ": " .. unwritten end
+    local frame, unpacked = Compress.encode("zstd", module)
+    if frame == nil then return "cmd/" .. name .. ": " .. tostring(unpacked) end
+    -- As [`cosmic.cloudflare.deploy`] reads them.
+    local held, unheld = out:run("INSERT OR REPLACE INTO payload (program, path, data, sha256, type) " ..
+        "VALUES ('worker', ?1, ?2, ?3, 'application/zstd')", { text(name), { blob = frame }, text(Hash.hex_sha256(frame)) })
+    if not held then return tostring(unheld) end
+  end
+  local _, uncopied = copy_rows(binary, out, "payload", { "program", "path", "data", "sha256", "type" },
+    "SELECT program, path, data, sha256, type FROM payload WHERE program = 'cosmic' AND " ..
+      "(path GLOB 'worker/*' OR path = 'desktop/host.mjs') ORDER BY path")
+  return uncopied
+end
+
 --- The database one executable carries, as bytes: the project's own
 --- projection at `project` joined with what the running binary holds
 --- that a program needs at run time -- the `cosmic.*` modules it requires,
@@ -616,8 +695,9 @@ end
 --- none trusts ("minimal" or "mozilla", [`Http.default_roots`]); every
 --- root the binary carries goes along either way. `stamp`, when given, is
 --- recorded as the `commit_stamp` row [`Store.stamp`] reads
---- ([`internal.build.commit_stamp`]).
-function embed.database(project: string, main: string, roots?: string, stamp?: string): string?, string
+--- ([`internal.build.commit_stamp`]). `wasm`, when given, has the program carry
+--- the Workers it deploys ([`carry_workers`]).
+function embed.database(project: string, main: string, roots?: string, stamp?: string, wasm?: embed.CoreFor): string?, string
   local databases = Store.databases()
   local binary = databases[#databases]
   if binary == nil then
@@ -628,7 +708,8 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
     return nil, "the running binary names no runtime basis"
   end
   local basis: string = runtime_basis
-  local building = project .. ".embed"
+  -- A program that another carries is built while that one is.
+  local building = project .. (if wasm ~= nil then ".embed" else ".embed.inner" end)
   -- The rows of this tool first, so a project's row never stands in for a `cosmic.*` module.
   local out, begin_trouble = begun(binary, building, project .. ".common")
   if out == nil then
@@ -687,33 +768,13 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       if sources == nil then
         return nil, sources_trouble
       end
-      local named: mut {string: boolean} = {}
       for _, row in ipairs(sources) do
         local path = row:text(1)
         read_list[#read_list + 1] = path
-        local source = row:text(3)
-        if source:find("pages", 1, true) ~= nil then
-          -- The first trouble of reading a module a name is reached through.
-          local unread: Failure? = nil
-          local names = PagesNamed.of(source, row:text(2), function(module: string): PagesNamed.Source?
-            local held, held_trouble = out:rows(
-              "SELECT file, CAST(inflate(source) AS TEXT) FROM project.modules WHERE path = ?1 AND length(source) > 0",
-              { text(module) })
-            if held == nil then
-              unread = unread or held_trouble
-              return nil
-            end
-            local row_of = held[1]
-            return if row_of ~= nil then { file = row_of:text(1), text = row_of:text(2) } else nil end
-          end)
-          local unread_trouble = unread
-          if unread_trouble ~= nil then
-            return nil, unread_trouble
-          end
-          for _, name in ipairs(names) do
-            named[name] = true
-          end
-        end
+      end
+      local named, unnamed = named_in(out, sources, "pages")
+      if named == nil then
+        return nil, unnamed or Failure.new("a module that names pages cannot be read")
       end
       pages_roots = {}
       for name in pairs(named) do
@@ -789,6 +850,10 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       if not ok then
         return nil, Failure.new(tostring(failure))
       end
+    end
+    if wasm ~= nil then
+      local why = carry_workers(out, binary, project, roots, stamp, wasm)
+      if why ~= "" then return nil, Failure.new(why) end
     end
     -- The browser-side files [`cosmic.web`] serves under /_web/, only for a program whose closure requires
     -- [`cosmic.web.htmx`], as [`Store.seal`] carries them: the edges, the project's and the standard library's,
@@ -1172,12 +1237,26 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     withdraw_all("the build of " .. name .. " failed", kept)
     return nil, answer(trouble)
   end
+  --- The core of the Workers that a program carries, asked for once.
+  local for_workers: raw_store.Core? = nil
+  local function wasm_core(): raw_store.Core?, string
+    if for_workers ~= nil then return for_workers, "" end
+    local found, why = embed.arch_core(artifact.wasm_system)
+    if found == nil and report ~= nil then
+      -- A tool that carries the host's core alone boots every core, as for `--arch`.
+      local trusted, _ = embed.portable.prefix()
+      report.host_only = trusted ~= nil and artifact.host_only(trusted)
+    end
+    if found == nil then return nil, why end
+    for_workers = found
+    return found, ""
+  end
   for _, main in ipairs(mains) do
     local name = name_of(main)
     if name == nil then
       return failed(main, main .. " is not a cmd/<name>/main.tl")
     end
-    local database, database_trouble = embed.database(source, main, roots, stamp)
+    local database, database_trouble = embed.database(source, main, roots, stamp, wasm_core)
     if database == nil then
       return failed(name, name .. ": " .. database_trouble)
     end

@@ -750,7 +750,10 @@ input to the build, never to the runtime. one database holds:
   those under `static/` that it holds none of at the same path. the
   columns:
   - `program` is "" in a program's database. (a projection names the
-    program a row is for.)
+    program a row is for.) a program that deploys Workers
+    ([`cosmic.cloudflare`]) has rows of `worker` too, the wasm module of each
+    program that its source names, by name, as zstd, and those of `cosmic`
+    for the scripts beside them.
   - `path` is relative to that `static/`.
   - `data` is the file. `sha256` is its digest in lowercase hex, and
     `type` its Content-Type.

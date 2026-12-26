@@ -13,6 +13,7 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Compress = require("cosmic.compress")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -60,6 +61,9 @@ local TIMEOUT_NS <const> = Clock.seconds(300)
 local COMPATIBLE <const> = "2026-12-01"
 --- The scripts that go up beside a program: each is a file of core/wasm.
 local SCRIPTS <const>: {string} = { "worker.mjs", "worker_files.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }
+
+--- More than any program that a Worker takes.
+local MOST_BYTES <const> = 1 << 28
 
 --- What the line asks for.
 local record Asked
@@ -365,7 +369,7 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
   return done()
 end
 
---- The script `name` that the `cosmic` that runs this one carries.
+--- The script `name` that this program carries: `cosmic`, or one that `cosmic build` made of a deploy.
 local function script(name: string): string?, string
   local databases = Store.databases()
   -- The desktop's page has the host too, and one copy does for both.
@@ -374,16 +378,28 @@ local function script(name: string): string?, string
   local rows = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = path } })
   local row = rows and rows[1]
   if row == nil then
-    return nil, "only `cosmic` carries what a Worker needs: run this from its source, as `cosmic cmd/deploy/main.tl`"
+    return nil, "this program carries no Worker: `cosmic build` puts one in for each `program = \"cmd/NAME\"` that the source writes out"
   end
   return row:bytes(1), ""
 end
 
---- Builds the program `name` at `path` with the `cosmic` that runs this one, whose own complaints go to standard error.
+--- The program `name` at `path` for wasm. One that `cosmic build` made carries it. Run from its source it is built by the
+--- `cosmic` that runs this one, whose own complaints go to standard error.
 local function build(path: string, name: string): string?, string
-  -- A program that `cosmic build` made has no `cosmic` to start, and would start itself here.
-  local carried, why_not = script(SCRIPTS[1]!)
-  if carried == nil then return nil, why_not end
+  local databases = Store.databases()
+  local own = Array.at(databases, #databases)
+  -- `cosmic` itself has no such row.
+  local main = own:rows("SELECT 1 FROM meta WHERE key = 'main' AND value <> ''")
+  if main ~= nil and #main > 0 then
+    local rows = own:rows("SELECT data FROM payload WHERE program = 'worker' AND path = ?1", { { text = name } })
+    local row = rows and rows[1]
+    if row == nil then
+      return nil, "this program does not carry " .. path .. ": write it out in the source as `program = \"cmd/" .. name .. "\"`"
+    end
+    local module, broken = Compress.decode("zstd", row:bytes(1), { max_bytes = MOST_BYTES })
+    if module == nil then return nil, path .. ": " .. tostring(broken) end
+    return module, ""
+  end
   local dir, unmade = Fs.mkdtemp("cosmic-deploy-")
   if dir == nil then return nil, tostring(unmade) end
   local function made(): string?, string

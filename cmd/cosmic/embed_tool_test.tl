@@ -30,6 +30,7 @@ local Test = require("cosmic.test")
 local source_run = require("internal.cosmic.source_run")
 local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
+local Compress = require("cosmic.compress")
 local support = require("internal.build.test_support_fixture")
 local LibraryNames = require("internal.cosmic.library_names")
 local verbs_fixture = require("cmd.cosmic.verbs_fixture")
@@ -2615,4 +2616,53 @@ local function test_arch_writes_a_wasm_program(tmp: string)
       name .. " holds no database")
     assert(program == assert(Fs.read(out .. "/" .. name)), name .. " differs from the built one")
   end
+end
+
+--- Writes a program `cmd/deploy` whose one Worker runs what `program`, an expression, names.
+local function write_deploy(root: string, program: string)
+  assert(Fs.mkdirs(root .. "/cmd/deploy"))
+  assert(Fs.write(root .. "/cmd/deploy/main.tl", 'local Cloudflare = require("cosmic.cloudflare")\n\n' ..
+      'local app: Cloudflare.App = { name = "notes", workers = { { name = "api", program = ' .. program .. " } } }\n" ..
+      "return function(argv: {string}): integer return Cloudflare.main(app, argv) end\n"))
+end
+
+--- A program that deploys Workers carries what they run, as `--arch wasi-wasm32` writes it, and the scripts beside them.
+local function test_a_deploy_carries_the_programs_of_its_workers(tmp: string)
+  write_two_programs(tmp)
+  local bin = support.build_dir(tmp) .. "/bin"
+  --- The rows of its own that the built `cmd/deploy` has.
+  local function carried(): {string:string}
+    local built = build_on(carrying_tool(), tmp, { "build", "--host", "cmd/deploy" })
+    assert(built.code == 0, tostring(built.code) .. built.stderr)
+    local path = tmp .. "/deploy.db"
+    assert(Fs.write(path, assert(artifact.split(assert(Fs.read(bin .. "/deploy")))).database))
+    local out: mut {string:string} = {}
+    for _, row in ipairs(rows_of(path, "SELECT program || '/' || path, data FROM payload")) do
+      out[row:text(1)] = row:bytes(2)
+    end
+    return out
+  end
+  assert(build_on(carrying_tool(), tmp, { "build", "--arch", "wasi-wasm32", "cmd/one" }).code == 0)
+  local module = assert(Fs.read(bin .. "/one"))
+  write_deploy(tmp, '"cmd/one"')
+  local found = carried()
+  assert(assert(Compress.decode("zstd", assert(found["worker/one"]))) == module, "another module")
+  assert(found["worker/two"] == nil, "a program that no Worker runs")
+  assert(found["cosmic/worker/worker.mjs"] ~= nil and found["cosmic/desktop/host.mjs"] ~= nil, "no scripts")
+  -- One put together as it runs is not found, and the program says so when it deploys.
+  write_deploy(tmp, '"cmd/" .. "one"')
+  assert(next(carried()) == nil)
+end
+
+local function test_a_deploy_of_what_is_not_there_is_not_built(tmp: string)
+  write_two_programs(tmp)
+  write_deploy(tmp, '"cmd/gone"')
+  local built = build_on(carrying_tool(), tmp, { "build", "--host", "cmd/deploy" })
+  assert(built.code == 5 and built.stderr:find("deploy: cmd/gone, which it puts at Cloudflare, has no main.tl that compiles", 1, true) ~= nil,
+    built.stderr)
+  -- The core for wasm is one that a tool with the host's core alone has to boot.
+  write_deploy(tmp, '"cmd/one"')
+  local boot: mut {string:string} = { answer = "the boot failed" }
+  local failed = build_on(host_only_tool(boot), tmp, { "build", "--host", "cmd/deploy" })
+  assert(failed.code == 3 and boot["asked"] == "build --host cmd/deploy\n", tostring(failed.code) .. failed.stderr)
 end

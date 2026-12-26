@@ -1,6 +1,6 @@
---- The modules a program names as its pages: the strings its sources give the `pages` of a [`Flags.Documented`]. Such a
---- name reaches its module by no `require`, so [`internal.build.embed`]'s `database` carries and documents it beside the
---- closure of main.
+--- What a program names by a string alone: the modules that its sources give the `pages` of a [`Flags.Documented`], and the
+--- programs that they give the `program` of a [`Cloudflare.Worker`]. Such a name reaches what it names by no `require`, so
+--- [`internal.build.embed`]'s `database` carries it beside the closure of main.
 ---
 --- The value is followed through what the sources write: a local, a field of a table, a module a `require` of a literal
 --- name reaches, either side of an `or`, the last of an `and`, an arm of an `if`, and any chain of these
@@ -32,8 +32,8 @@ local record Bound
   fields: mut {string: mut {Ast.Exp}}
   --- The records it declares, each of which may be the table a field is assigned to.
   records: mut {string: boolean}
-  --- The values it gives a `pages` in a table literal: a [`Flags.Documented`]'s fields are fixed, so no assignment
-  --- gives one.
+  --- The values it gives the field asked for in a table literal: the fields of the records that have one are fixed, so no
+  --- assignment gives one.
   starts: mut {Ast.Exp}
   --- What its last statement returns as a module, where it returns a value.
   mut returned?: Ast.Exp
@@ -70,8 +70,8 @@ local function put(lists: mut {string: mut {Ast.Exp}}, name: string, value: Ast.
   lists[name] = list
 end
 
---- What the text `source` of `file` binds; nothing where it does not parse.
-local function bound_in(source: string, file: string): Bound
+--- What the text `source` of `file` binds, `field` the one asked for; nothing where it does not parse.
+local function bound_in(source: string, file: string, field: string): Bound
   local out: Bound = { locals = {}, fields = {}, records = {}, starts = {} }
   local chunk, _ = SyntaxNode.parse(source, file, "tl")
   if chunk == nil then return out end
@@ -87,10 +87,10 @@ local function bound_in(source: string, file: string): Bound
       out.records[node.name.name] = true
     elseif node.kind == "Named" then
       put(out.fields, node.name, node.value)
-      if node.name == "pages" then out.starts[#out.starts + 1] = node.value end
+      if node.name == field then out.starts[#out.starts + 1] = node.value end
     elseif node.kind == "Keyed" and node.key.kind == "String" then
       put(out.fields, node.key.value, node.value)
-      if node.key.value == "pages" then out.starts[#out.starts + 1] = node.value end
+      if node.key.value == field then out.starts[#out.starts + 1] = node.value end
     elseif node.kind == "Assign" then
       for index, target in ipairs(node.targets) do
         local value = node.values[index]
@@ -107,16 +107,17 @@ local function bound_in(source: string, file: string): Bound
   return out
 end
 
---- The strings the module file `file`, of text `source`, names as `pages`, each once, sorted. `read` gives the
---- sources of the modules it reaches a name through.
-function PagesNamed.of(source: string, file: string, read: PagesNamed.Read): {string}
+--- The strings the module file `file`, of text `source`, gives the field `key`, `pages` when nil, each once, sorted.
+--- `read` gives the sources of the modules it reaches a name through.
+function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?: string): {string}
+  local asked = key or "pages"
   local modules: mut {string: Bound} = {}
   --- What the module `name` binds: nothing where the project has no such module.
   local function module_named(name: string): Bound
     local known = modules[name]
     if known ~= nil then return known end
     local found = read(name)
-    local made = if found ~= nil then bound_in(found.text, found.file) else bound_in("", name) end
+    local made = if found ~= nil then bound_in(found.text, found.file, asked) else bound_in("", name, asked) end
     modules[name] = made
     return made
   end
@@ -225,7 +226,7 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read): {st
       end
     end
   end
-  local start = bound_in(source, file)
+  local start = bound_in(source, file, asked)
   local answer: Reached = { at = start, strings = {}, tables = {}, passes = {}, readers = {} }
   for _, value in ipairs(start.starts) do
     pass(reach(value, start), answer)
