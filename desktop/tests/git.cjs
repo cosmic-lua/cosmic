@@ -11,6 +11,10 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  for(const host of ['api.github.com','raw.githubusercontent.com'])await t.ctx.route(`https://${host}/**`,forward);
  const has=async(line,...parts)=>{const said=await t.run(line);for(const part of parts)assert(said.includes(part),`${line}: no ${part}`);return said;};
  await t.idle();
+ // A clone goes to two hosts, and the first of them is asked for as any program's is.
+ await t.type('git clone https://github.com/owner/repo');await t.p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]');assert.match(await t.p.innerText('#ask .text'),/a program, “cosmic git clone.*connect to api\.github\.com\?/);
+ assert.equal(asked.length,0);await t.p.click('#ask .no');await t.idle();assert.match(await t.text(),/did not let a program/);
+ await t.lets('api.github.com','raw.githubusercontent.com');
  await has('git clone https://github.com/owner/repo','into repo, with its newest commit only');
  assert(asked.every(line=>line.endsWith(' ')),'no token yet');
  await has('cd repo; git status; ls -a','on branch main, level with origin/main','nothing changed','run.sh');

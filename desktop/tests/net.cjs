@@ -5,15 +5,16 @@ const L=require('./lib.cjs'),fs=require('fs'),net=require('net'),assert=require(
  let heard='';const far=net.createServer(conn=>{conn.on('error',()=>{});conn.write('hello from afar\n');conn.on('data',data=>{heard+=data;if(/bye/.test(data))conn.end('so long\n');});}).listen(9911,'127.0.0.1');
  // On no tailnet there is that to read, and nothing else.
  assert.match(await t.run('cat /net/status; ls /net'),/"joined":false[^]*\nstatus/);
- await t.type(`cosmic tailscale up --login-server http://127.0.0.1:8080 --control-key ${L.key()} --auth-key ${process.env.AUTH}`);await t.idle(20000);const [,address]=(await t.who()).split(/\s+/);
+ await t.lets('plain 127.0.0.1:8080');await t.type(`cosmic tailscale up --login-server http://127.0.0.1:8080 --control-key ${L.key()} --auth-key ${process.env.AUTH}`);await t.idle(20000);const [,address]=(await t.who()).split(/\s+/);
  assert((await t.run('cat /net/status')).includes(`"address":"${address}"`));assert.match(await t.run('ls /net/peers'),/gopeer/);
  assert.match(await t.run(`grep -l '"online":true' /net/peers/*/status`),/\/net\/peers\/gopeer\/status/);
+ await p.evaluate(async()=>{for(const port of [9911,9])await tab.desk.hosts.add(`plain ${tab.kernel.peers.get('gopeer')}:${port}`);});
  // A connection is made by its opening: what is said is read to the end, and what is written arrives.
  assert.match(await t.run('echo bye > /net/peers/gopeer/tcp/9911; ls /net/peers/gopeer/tcp'),/\$ *$/);for(let i=0;i<50&&heard!=='bye\n';i++)await p.waitForTimeout(100);assert.equal(heard,'bye\n');
  assert.match(await t.run('{ read line; echo "it says $line"; echo bye >&3; cat; } 3<> /net/peers/gopeer/tcp/9911 <&3'),/it says hello from afar\n+so long/);
  assert.match(await t.run('cat /net/peers/gopeer/tcp/9; cat /net/peers/gopeer/tcp/70000; cat /net/peers/none/status'),/tcp\/9: .*(refused|reset)[^]*70000: No such file[^]*none\/status: No such file/i);
  // An agent asks.
- const asks=line=>p.evaluate(line=>{const agent=tab.kernel.hand();self.done=agent.act('shell',{line}).then(got=>JSON.stringify(got),error=>error.message).finally(()=>agent.end());},line);
+ await t.run('cosmic hosts forget'); const asks=line=>p.evaluate(line=>{const agent=tab.kernel.hand();self.done=agent.act('shell',{line}).then(got=>JSON.stringify(got),error=>error.message).finally(()=>agent.end());},line);
  await asks('cat /net/peers/gopeer/status; echo mine > /net/peers/gopeer/tcp/9911');await p.waitForSelector('#ask .no');assert.match(await p.locator('#ask').innerText(),/connect to gopeer:9911, which is 100\./);await p.click('#ask .no');assert.match(await p.evaluate(()=>done),/did not let/);assert(!heard.includes('mine'));
  await p.evaluate(()=>{for(const w of tab.desk.windows())if(w.agent)w.node.querySelector('.close').click();});
  // Listens once the person lets it, and the first that calls is read and answered.
