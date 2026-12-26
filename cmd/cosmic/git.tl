@@ -571,7 +571,7 @@ local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): b
     return nil
   end
   local opts = push_options(remote)
-  local there, twhy = repo:remote_refs(remote.url, opts)
+  local there, twhy = Git.remote_refs(remote.url, opts)
   if there == nil then
     local _ = undone(run, twhy)
     return nil
