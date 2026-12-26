@@ -462,8 +462,8 @@ local carry_uses <const>: {string} = {
   "DELETE FROM out.uses WHERE from_module NOT IN " .. reused_modules,
 }
 
---- The modules and the declarations whose docs may not be the base's, in `temp.docs_moved`: those that do not stand. No
---- table of the base but `docs` says which file a declaration was.
+--- The modules and the declarations whose docs may not be the base's, in `temp.docs_moved`: those that do not stand.
+--- `prev.decls` does not say which file a declaration was, and its docs do.
 local make_docs_moved <const>: {string} = {
   "DROP TABLE IF EXISTS temp.docs_moved",
   "CREATE TEMP TABLE docs_moved (path TEXT PRIMARY KEY) WITHOUT ROWID",
