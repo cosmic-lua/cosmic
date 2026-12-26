@@ -6,7 +6,7 @@ const until=async(what,ms=30000)=>{for(const end=Date.now()+ms;Date.now()<end;aw
 const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';for(const s of [kid.stdout,kid.stderr])s.on('data',b=>{kid.said+=b});kids.push(kid);return kid};
 (async()=>{const base=process.env.URL??'http://localhost:8090/',origin=new URL(base).origin,token='relay-token-0123456789abcdef0123456789';
  fs.rmSync(d,{recursive:true,force:true});fs.mkdirSync(d,{recursive:true});fs.writeFileSync(d+'/token',token+'\n',{mode:0o600});
- const far=start('run',__dirname+'/wireguard.tl',d);await until(()=>fs.existsSync(d+'/full.conf')&&fs.existsSync(d+'/home.conf'),60000);
+ const far=start(__dirname+'/wireguard.tl',d);await until(()=>fs.existsSync(d+'/full.conf')&&fs.existsSync(d+'/home.conf'),60000);
  const relay=(...more)=>start('wireguard','relay','--token-file',d+'/token','--listen','127.0.0.1:1099','--origin',...more);
  let r=relay(origin,'127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);console.log(r.said);
  const URL_=`--relay=ws://127.0.0.1:1099/`,t=await L.open(d+'/browser'),{p}=t;await p.goto(base+'your/wireguard-client');await t.idle();assert.match(await t.text(),/no program to install/);

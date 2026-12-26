@@ -7,7 +7,7 @@
 --- after it: its files may hold changes that no commit does. Any other
 --- build has no name, and prints `cosmic <hex>` alone. A release that
 --- `cosmic pack` changed keeps the name, so only the
---- digest says which bytes a file holds. `cosmic version` is the same.
+--- digest says which bytes a file holds.
 --- @public
 
 local Flags = require("cosmic.flags")
