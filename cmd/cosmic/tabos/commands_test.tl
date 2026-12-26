@@ -1,5 +1,6 @@
 --- Holds [`cmd.cosmic.tabos.commands`]: what the terminal's own commands ask of the page, keep and say.
 
+local Clock = require("cosmic.clock")
 local Commands = require("cmd.cosmic.tabos.commands")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -29,6 +30,7 @@ local function run(kept: mut {string: string}, words: {string}, typed?: string, 
     joining = function(): string? return kept["joining"] end,
     tunnel = function(): string? return kept["tunnel"] end,
     trouble = function(): string return kept["trouble"] or "" end,
+    id = function(): (string) | (nil, Failure) return "k7f2" end,
     build = function(): string? return "20261225-abc" end,
     page = function(): (HttpClient.Reply) | (nil, Failure)
       if kept["site"] == nil then return nil, Failure.new("x did not answer") end
@@ -98,6 +100,7 @@ end
 local function test_the_status_says_how_the_tab_stands()
   local old <const>, new <const> = "0123456789", "abcdef0123"
   assert(run({}, { "status" }) == [[
+desktop    k7f2
 version    20261225-abc
 updates    a cosmic on a computer serves this page: a newer cosmic there brings a newer desktop
 lock       off: `cosmic lock` has your passkey open this tab
@@ -107,6 +110,7 @@ store      off: this desktop is on this device alone
 runs       nothing
 ]])
   assert(run({ site = new, locked = "yes", tunnel = "up", ["store.on"] = "yes" }, { "status" }, nil, standing("nas"), old) == [[
+desktop    k7f2
 version    20261225-abc, page 0123456789
 updates    there is a newer version: `cosmic update` loads it
 lock       on: your passkey opens this tab
@@ -128,6 +132,8 @@ runs       nothing
   says({ ["tab.control"] = "https://x" }, "tailnet    off: `cosmic tailscale up` brings this machine back\n")
   says({ ["store.key"] = "00" }, "store      a part of this desktop is stored")
   says({ ["store.on"] = "yes", ["store.due"] = "yes" }, "store      on, but your passkey does not open it yet")
+  says({ ["store.on"] = "yes", ["store.last"] = '{"number":3,"at":' .. tostring(Clock.now_ns() // 1000000 - 180000) .. "}" }, "store      on, last change saved 3 minutes ago: `cosmic store` says more\n")
+  says({ ["store.on"] = "yes", ["store.last"] = '{"number":0,"at":0}' }, "store      on: your other devices")
   says({ ["store.on"] = "yes", trouble = "status 500" }, "store      on, but not up to date: status 500\n")
 end
 

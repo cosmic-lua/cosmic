@@ -327,12 +327,17 @@ local class Desk
     end
   end
 
-  --- What the page asks of the store by itself. `stands`: whether the desktop is `stored`, and is `on`: its passkey opens it. `feedback`: what one is told of feedback, and of an invite that was asked for. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
+  --- What the page asks of the store by itself. `id`: the short name of the desktop, stored or not. `stands`: whether the desktop is `stored`, and is `on`: its passkey opens it. `feedback`: what one is told of feedback, and of an invite that was asked for. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
   --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
   --- whether there was one. `door`: the passkey of `secret` opens it too, and `due` comes before
   --- that passkey locks this tab. What the person is to be told is `said`, which a `settle` before a `reload` leaves for the `look` after it.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
+    if what == "id" then
+      local id, why = require("cmd.cosmic.tabos.carry").id(self.keys)
+      if id == nil then return nil, why end
+      return { on = self:kept("store.on") ~= "", id = id }
+    end
     if what == "feedback" then
       -- Every start asks this. A desktop that never asked for an invite loads nothing for it: a part of cosmic that cannot load ends the node.
       if self:kept("store.on") == "" and self:kept("store.ask") == "" then return { on = false } end
@@ -366,6 +371,8 @@ local class Desk
         return nil, Failure.new("a door takes a passkey's secret")
       end
       local ok, why = Store.door(self:store(), secret)
+      if ok == nil then return nil, why end
+      ok, why = Store.called(self:store(), Json.string_of(ask["title"]) or "")
       if ok == nil then return nil, why end
       return { on = true }
     end
@@ -458,7 +465,7 @@ local class Desk
         end
       end
       local got, why = StoreCommand.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), held = Json.string_of(ask["held"]), secret = secret,
-        locked = ask["locked"] == true, stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
+        locked = ask["locked"] == true, title = Json.string_of(ask["title"]) or "", stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
       if got == nil then return nil, why end
       return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, words = got.words == true, held = got.held or "", passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
     end
@@ -491,6 +498,9 @@ local class Desk
       end,
       trouble = function(): string
         return if self.split then "another device saved since" else self.unsaved end
+      end,
+      id = function(): (string) | (nil, Failure)
+        return require("cmd.cosmic.tabos.carry").id(self.keys)
       end,
       build = function(): string? return require("cmd.cosmic.version").build_name() end,
       page = function(): (HttpClient.Reply) | (nil, Failure)
@@ -1027,7 +1037,9 @@ local class Desk
     end)
     local key, why = Carry.key()
     if key == nil then return nil, why end
-    local sealed, why2 = Carry.sealed(DATA, work, key)
+    local id, why4 = Carry.id(self.keys)
+    if id == nil then return nil, why4 end
+    local sealed, why2 = Carry.sealed(DATA, work, key, id)
     if sealed == nil then return nil, why2 end
     local ok, why3 = Carry.program(work .. "/launcher", work .. "/cosmic.db", sealed, work .. "/cosmic")
     if ok == nil then
@@ -1050,7 +1062,7 @@ local class Desk
   end
 
   --- Opens with `key` the desktop in the file `state.sealed` of the directory `work`, which `name` names, where nothing is kept
-  --- yet. With no name it only tries the key.
+  --- yet. With no name it only tries the key, and says that desktop's id.
   function unpack(self, work: string, key: string, name?: string): (Ask) | (nil, Failure)
     local Carry = require("cmd.cosmic.tabos.carry")
     local path = work .. "/state.sealed"
@@ -1060,14 +1072,13 @@ local class Desk
     local empty, why2 = self:empty()
     if empty == nil then return nil, why2 end
     if not empty then return nil, Failure.new("this browser has a desktop here already") end
-    local ok, why3: true?, Failure? = nil, nil
     if name == nil then
-      ok, why3 = Carry.opens(sealed, key)
-    else
-      ok, why3 = Carry.open(sealed, key, name, DATA, work)
+      local id, why4 = Carry.opens(sealed, key)
+      if id == nil then return nil, why4 end
+      return { id = id }
     end
+    local ok, why3 = Carry.open(sealed, key, name, DATA, work)
     if ok == nil then return nil, why3 end
-    if name == nil then return {} end
     self.story = Story.open(self.keys, self.files)
     self:event("files", {})
     return {}

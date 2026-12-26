@@ -30,6 +30,11 @@ local function test_every_address_leads_somewhere()
   end
   local wrong: mut {string} = {}
   local function leads(from: string, target: string)
+    local example = target:match("^try/(.*)$")
+    if example ~= nil then
+      if book.programs[example] == nil then wrong[#wrong + 1] = from .. " -> " .. target end
+      return
+    end
     local page, id = target:match("^([^#]*)#?(.*)$")
     local there = ids[page or ""]
     if there == nil or (id ~= "" and there[id or ""] == nil) then
@@ -79,16 +84,27 @@ local function test_a_module_a_code_a_guide_and_a_verb_have_a_page()
   assert(book.names["nil_not_allowed"] == "errors/nil_not_allowed" and book.names["cosmic test"] == "help/test")
 end
 
+--- The program of an example has an address, and a link beside it that opens it, but for one that no browser runs.
+local function test_an_example_can_be_tried()
+  local book = book_of()
+  local program = assert(Pages.found(book, "try/cosmic.csv.decode.txt"))
+  assert(program.data:find('^local Csv = require%("cosmic.csv"%)\n\nlocal records') ~= nil, program.data)
+  local text = book.pages["docs/cosmic.csv"]!.markdown
+  assert(text:find("[Try it](/try/cosmic.csv.decode)", 1, true) ~= nil)
+  assert(book.programs["cosmic.signal.watch"] == nil and Pages.found(book, "try/cosmic.signal.watch.txt") == nil)
+  assert(book.pages["docs/cosmic.signal"]!.markdown:find("](/try/cosmic.signal.watch)", 1, true) == nil)
+end
+
 --- A name with no page is answered with the list of its kind, and any other path is not of the pages.
 local function test_a_name_with_no_page()
   local book = book_of()
   local list = assert(Pages.found(book, "docs/Csv.decode"))
   assert(list.lost == true and list.data == assert(Pages.found(book, "docs")).data)
   assert(assert(Pages.found(book, "docs/cosmic.csv")).lost == nil)
-  for _, path in ipairs({ "docs", "docs.md", "docs/x", "help/x", "names.json" }) do
+  for _, path in ipairs({ "docs", "docs.md", "docs/x", "help/x", "names.json", "try/x.txt" }) do
     assert(Pages.holds(path), path)
   end
-  for _, path in ipairs({ "", "docsx", "doc/x", "app.js", "guide.md", "your/docs" }) do
+  for _, path in ipairs({ "", "docsx", "doc/x", "app.js", "guide.md", "your/docs", "try/x" }) do
     assert(not Pages.holds(path), path)
     assert(Pages.found(book, path) == nil, path)
   end

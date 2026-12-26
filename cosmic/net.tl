@@ -2464,8 +2464,10 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     addresses = addresses,
     stop = function(_self: Net.Server) stop(s) end,
   }
+  -- Nothing notifies it: `stop` cancels the wait. It has no end, so that a server nobody asks sets no timer.
+  local never = Poll.notifier()
   local waiter = Poll.spawn(function()
-    while not s.stopping do local _, _ = Clock.sleep(Poll.MOST_NS) end
+    while not s.stopping do local _, _ = never:wait() end
   end)
   s.waiter = waiter
   local on_stop = spec.on_stop

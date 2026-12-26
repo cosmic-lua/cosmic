@@ -128,7 +128,7 @@ export class Asker {
   }
 }
 
-// Where the browser does not hold the connections of a page: `holds` in app.js.
+// Where the browser does not hold the connections of a page: `holds` in sites.js.
 const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
   'Before you open a site or reach a host at a port, auto mode weighs it by what the person asked for, or they are asked: either may say no. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +

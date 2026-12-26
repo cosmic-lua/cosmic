@@ -1,7 +1,7 @@
 // The talk of a window as files, /dev/windows/ID/session and in, with a model that is played (agent.cjs). Needs `node desktop/serve.mjs`.
 const {start}=require('./agent.cjs'),assert=require('assert');
 (async()=>{
-  const t=await start(require('./lib.cjs').dir+'/session'),{p,ctx,play,said}=t,line=async words=>{await p.locator('.live input').first().focus();const was=(await t.text()).length;await t.type(words);await t.idle(20000);return (await t.text()).slice(was+words.length);};
+  const t=await start(require('./lib.cjs').dir+'/session'),{p,ctx,play,said}=t,line=async words=>{await p.locator('.live textarea').first().focus();const was=(await t.text()).length;await t.type(words);await t.idle(20000);return (await t.text()).slice(was+words.length);};
   const chat=()=>p.evaluate(()=>tab.desk.windows().find(w=>w.chat&&!w.terminal)?.id),mine=()=>p.locator('.told .page > blockquote:has(> :not(blockquote))').allInnerTexts(),rest=async n=>{await p.waitForFunction(n=>{const w=tab.desk.windows().find(w=>w.chat&&!w.terminal);return w.chat.session.lines.length>=n&&!w.chat.busy;},n,{timeout:20000});};
   const rows=text=>text.split('\n').filter(one=>one.startsWith('{')).map(one=>JSON.parse(one));
   await t.type('open chat');await p.waitForSelector('.say textarea');await p.waitForTimeout(1500);const id=await chat(),main=await p.evaluate(()=>tab.desk.windows().find(w=>w.terminal).id);

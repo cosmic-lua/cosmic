@@ -133,7 +133,7 @@
     catch (error) { say({script: id, error: `this browser drew no picture of the page (${error?.message || error}): go by its text`}); }
   }
 
-  // A page of a file or of an agent's, without its scripts, where the browser does not hold its connections (`walled` in app.js): no policy of a browser stops a script from making a connection whose host
+  // A page of a file or of an agent's, without its scripts, where the browser does not hold its connections (`walled` in sites.js): no policy of a browser stops a script from making a connection whose host
   // name tells what it read. It is made of what is known to load nothing, and stands in a frame of its own that may run none.
   const KNOWN = new Set(('html head body title style div span p br hr wbr h1 h2 h3 h4 h5 h6 header footer main nav section article aside address blockquote pre code kbd samp var b strong i em u s small sub sup mark abbr cite q dfn time data del ins bdi bdo ruby rt rp '
     + 'ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th figure figcaption img details summary button input label select option optgroup textarea progress meter fieldset legend output a').split(' '));
