@@ -2,6 +2,7 @@
 // own fetch or to one another, and keeps their files.
 import {quoted} from './agent.js';
 import {windowed} from './windows.js';
+import * as Measure from './measure.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 export const from64 = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), c => c.charCodeAt(0));
 export function to64(bytes) {
@@ -167,10 +168,12 @@ export class Kernel {
    *  `typed`: the shell of a terminal starts it, for the person.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
    *  `paints(id)` hears that it has painted a canvas of its window for the first time.
-   *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, paints, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false}) {
+   *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures.
+   *  `called`: what it is named where the desktop measures itself. */
+  start(words, {out, paints, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false, called = words[0] ?? 'repl'}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
-    let finish, live = false, over = false;
+    let finish, live = false, over = false, printed = 0;
+    const began = performance.now(), took = {};
     const missed = [], runs = new Map(), git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
@@ -184,6 +187,7 @@ export class Kernel {
         worker.terminate(); this.command.stop(worker);
         for (const close of closers.values()) close();
         for (const run of runs.values()) run.end();
+        Measure.event('program', called, performance.now() - began, {...took, status, printed, ok: status === 0 || status === 130, by: agent || guarded ? 'agent' : typed ? 'person' : 'page'});
         finish(status);
       },
     };
@@ -199,11 +203,12 @@ export class Kernel {
     worker.onerror = event => { say(`the program did not start: ${event.message ?? 'no worker'}\n`); program.took = 0; program.kill(134); };
     worker.onmessage = ({data}) => {
       if (over) return;
-      if (data.out) return void out(data.out, data.fd);
+      if (data.out) { took.first ??= performance.now() - began; printed += data.out.length; return void out(data.out, data.fd); }
+      if (data.measured) return Measure.from(called, data.measured);
       if (data.painted) return void paints?.(data.painted);
       if (data.put) return void this.save(data.put, data.gone, say, program);
       // A program whose file was refused did not do what it says it did.
-      if ('exit' in data) return void this.saving.then(() => { program.took = data.read; program.kill(data.exit || (program.lost.size ? 5 : 0)); });
+      if ('exit' in data) return void this.saving.then(() => { program.took = data.read; took.memory = data.memory; program.kill(data.exit || (program.lost.size ? 5 : 0)); });
       if (data.start) {
         const from = data.start, tell = message => { if (!over) worker.postMessage({from, ...message}); }, run = new Run((fd, bytes) => tell({fd, bytes}));
         runs.set(from, run);
@@ -250,7 +255,7 @@ export class Kernel {
       if (inside) for (const name of Object.keys(MODELS)) delete env[name];
       await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, policies, windows: this.windows});
       if (over) return this.command.stop(worker);
-      live = true;
+      live = true; took.started = performance.now() - began;
       for (const changes of missed) worker.postMessage({changes});
       for (const one of waiting) worker.postMessage(...one);
     }).catch(error => { say(`cosmic did not start: ${error.message}\n`); program.kill(134); });
@@ -330,7 +335,7 @@ export class Kernel {
     const piece = bytes => { turn = turn.then(() => this.cosmic('send', {conn, body: to64(bytes)})).catch(error => to({why: error.message})); };
     on(bytes => conn === undefined ? early.push(bytes) : send(bytes), () => { closed = true; if (conn !== undefined) { this.conns.delete(conn); turn.finally(() => this.cosmic('send', {conn}).catch(() => {})); } });
     this.dialing++;
-    this.cosmic('dial', {...site, tls}).then(got => {
+    Measure.timed('connect', 'node', () => this.cosmic('dial', {...site, tls})).then(got => {
       conn = got.conn;
       const held = this.early.filter(one => one.conn === conn);
       if (!--this.dialing) this.early = [];
@@ -371,6 +376,7 @@ export class Kernel {
     to({opened: true});
   }
   async fetched({host, port, agent, keyed, git}, {method, path, headers}, body, to, signal) {
+    const began = performance.now(), took = {sent: body?.length, got: 0, ok: false};
     try {
       // A path that does not begin as one would go on with the host's name.
       if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
@@ -380,14 +386,15 @@ export class Kernel {
       for (const [name, value] of sent) kept.append(name, value);
       const answer = await fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal,
         credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret || agent ? 'error' : 'follow'});
+      took.first = performance.now() - began; took.status = answer.status;
       let text = `HTTP/1.1 ${answer.status} ${answer.statusText || 'OK'}\r\nconnection: close\r\n`;
       for (const [name, value] of answer.headers) if (!/^(content-length|content-encoding|transfer-encoding|connection)$/.test(name)) text += `${name}: ${value}\r\n`;
       to({bytes: encoder.encode(text + '\r\n')});
-      if (answer.body) for (let reader = answer.body.getReader(), part; !(part = await reader.read()).done;) to({bytes: part.value});
-      to({end: true});
+      if (answer.body) for (let reader = answer.body.getReader(), part; !(part = await reader.read()).done;) { took.got += part.value.length; to({bytes: part.value}); }
+      took.ok = answer.ok; to({end: true});
     } catch (error) {
       if (!signal.aborted) to({why: error instanceof TypeError ? `${host}: the browser did not reach it, or the site does not let other pages read it (CORS)${agent ? ', or it leads elsewhere' : ''}` : error.message});
-    }
+    } finally { Measure.event('request', models(host) ? host : 'a site', performance.now() - began, {...took, app: agent?.page?.file, ok: took.ok || signal.aborted, stopped: signal.aborted}); }
   }
 }
 
