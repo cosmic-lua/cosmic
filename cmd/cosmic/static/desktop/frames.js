@@ -3,7 +3,7 @@ import {$} from './dom.js';
 import {PHONE} from './phone.js';
 import {said} from './sight.js';
 
-/** A window or the desktop that has the same size for this long is no longer being dragged. */
+/** A window or the desktop that has the same size for this long rests. */
 const RESTS_MS = 200;
 
 /** The windows of a desktop, which tells `events` of them. `opens(w)` hears of each new one and `closes(w)` of one that goes, and `loses(w)` says
@@ -16,27 +16,29 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   /** The window in use. */
   const in_front = () => [...windows.values()].find(w => w.node.classList.contains('front'));
   let height = 1, placed = 0, shutting = false, told;
-  /** Tells that `w` stands elsewhere or has another size, where it does: `by` the "person", a "program" or the "layout". */
+  /** Tells that `w` stands elsewhere or has another size, where it does once it rests: `by` the "person", a "program" or the "layout". What the layout
+   *  makes of a move of the others' is still theirs. */
   function placed_by(w, by) {
-    if (PHONE.matches || !w.node.isConnected) return;
-    const {offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height} = w.node, now = {x, y, width, height}, was = w.stood;
-    w.stood = now;
-    if (was && Object.keys(now).some(side => now[side] !== was[side])) events.tell('placed', {window: w.id, ...now, by});
+    if (by !== 'layout' || !w.by) w.by = by;
+    clearTimeout(w.rests); w.rests = setTimeout(() => {
+      const now = box(w), was = w.stood, by = w.by; w.by = null;
+      if (PHONE.matches || !w.node.isConnected) return;
+      w.stood = now;
+      if (was && Object.keys(now).some(side => now[side] !== was[side])) events.tell('placed', {window: w.id, ...now, by});
+    }, RESTS_MS);
   }
-  // The browser alone knows that a corner of a window was dragged. What moved a window by a line of code has told so itself by then.
-  const dragged = new Set();
-  let room, rests;
+  const box = ({node}) => ({x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight});
+  // The browser alone knows that a corner of a window is dragged: the press was on the window itself, and on nothing in it.
+  let pressed, room, rests;
+  addEventListener('pointerdown', event => { pressed = event.target; }, true);
   const sizes = new ResizeObserver(all => {
-    const desk = all.some(({target}) => target === $('desk'));
-    // Those that fill the desktop have its new size.
-    if (desk) for (const w of windows.values()) placed_by(w, 'layout');
-    for (const {target} of all) dragged.add(target);
+    const seen = new Set(all.map(({target}) => target)), desk = seen.has($('desk'));
+    for (const w of windows.values()) if (seen.has(w.node)) placed_by(w, !desk && pressed === w.node ? 'person' : 'layout');
+    if (!desk) return;
     clearTimeout(rests); rests = setTimeout(() => {
       const {clientWidth: width, clientHeight: height} = $('desk'), was = room;
       room = {width, height};
       if (was && (was.width !== width || was.height !== height)) events.tell('resized', room);
-      for (const w of windows.values()) if (dragged.has(w.node)) placed_by(w, 'person');
-      dragged.clear();
     }, RESTS_MS);
   });
   sizes.observe($('desk'));
@@ -55,7 +57,8 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     const was = w.node.classList.contains('front') && stack()[0] === w;
     w.node.style.zIndex = ++height;
     for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
-    if (told !== w.id) { told = w.id; events.tell('front', {window: w.id, title: w.name ?? w.heading()}); }
+    // One that comes up and goes behind another at once was not in use.
+    queueMicrotask(() => { const w = in_front(); if (!w || told === w.id) return; told = w.id; events.tell('front', {window: w.id, title: w.name ?? w.heading()}); });
     w.node.dispatchEvent(new Event('turn', {bubbles: true})); if (!was) turned();
     // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
     if (!PHONE.matches || w.node.contains(document.activeElement)) return;
@@ -114,7 +117,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
         head.onpointercancel = () => { head.onpointermove = null; placed_by(w, 'person'); dropped(w); };
         head.onpointerup = e => { head.onpointermove = null; if (e.clientX - x !== at.left || e.clientY - y !== at.top) { placed_by(w, 'person'); dropped(w, e); } };
       };
-      opens(w); windows.set(key, w); $('desk').append(node); events.tell('opened', {window: w.id, title}); placed_by(w); sizes.observe(node);
+      opens(w); windows.set(key, w); $('desk').append(node); events.tell('opened', {window: w.id, title}); if (!PHONE.matches) w.stood = box(w); sizes.observe(node);
     }
     w.title(title); if (still) w.node.style.zIndex = ++height; else front(w);
     return w;

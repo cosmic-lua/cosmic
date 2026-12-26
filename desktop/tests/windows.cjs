@@ -32,7 +32,8 @@ assert.deepEqual([sized,more],[{what:'placed',window:one,x:80,y:80,width:540,hei
 const size=p.viewportSize(),was=await p.evaluate(()=>tab.desk.size());
 await p.locator('.window.front h2').dblclick();await p.waitForTimeout(400);
 assert.deepEqual(await told(()=>p.setViewportSize({width:size.width-100,height:size.height})),[{what:'placed',window:one,x:0,y:0,width:was.width-100,height:was.height,by:'layout'},{what:'resized',width:was.width-100,height:was.height}]);
-await p.setViewportSize(size);await p.locator('.window.front h2').dblclick();await p.waitForTimeout(400);
+assert.deepEqual((await told(async()=>{for(const less of [80,60,40,20,0])await p.setViewportSize({width:size.width-less,height:size.height});})).map(({what})=>what).sort(),['placed','resized'],'many steps are one move');
+await p.locator('.window.front h2').dblclick();await p.waitForTimeout(400);
 // A phone shows one window alone, which nobody places.
 assert.deepEqual((await told(()=>p.setViewportSize({width:390,height:780}))).map(({what})=>what),['resized']);
 assert.deepEqual((await told(()=>p.setViewportSize(size))).map(({what})=>what),['resized']);

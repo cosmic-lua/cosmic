@@ -4,7 +4,7 @@
 //   front            another window is the one in use: {window, title}
 //   placed           a window that moved or has another size, once it rests: {window, x, y, width, height, by}, by the "person", a "program"
 //                    or the "layout", which is the desktop itself. None where one window has the whole screen, as on a phone
-//   resized          the desktop has another size: {width, height}
+//   resized          the desktop has another size, also as the keyboard of a phone comes and goes: {width, height}
 //   ended            a line of a terminal: {window, line, status}
 //   file             a file that changed or went: {path}
 //   agent            one that works, asks the person, is idle or over: {window, title, state, text?}
