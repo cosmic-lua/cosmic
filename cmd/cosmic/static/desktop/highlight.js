@@ -68,7 +68,8 @@ export function write(node, line) {
 /** Shows `text`, a file that nobody types in, in `node`, in the colors that `read` asks cosmic for. It is there at once, plain,
  *  and stays so where it is long, or where a part of it was selected meanwhile. */
 export async function colored(node, text, read) {
-  node.textContent = text;
+  const was = node.textContent;
+  if (was && text.startsWith(was)) node.append(text.slice(was.length)); else node.textContent = text;
   if (text.length > SHOWN_PLAIN_FROM) return;
   const spans = await read(text);
   const selected = getSelection();
@@ -136,7 +137,7 @@ export class Colors {
       if (line.length === was.length && line.every(([part, kind], n) => part === was[n][0] && kind === was[n][1])) return;
       shown[i] = line; write(nodes[i], line.length ? line : [['\n', '']]);
     });
-    this.field.classList.add('colored'); this.follow();
+    this.field.classList.add('colored'); this.follow(); this.colored?.();
   }
   /** The colors of `line`, all of the field's text, or null where it has none. */
   parts(line) { const {shown} = this; return !this.off && shown.length === 1 && words(shown[0]) === line ? shown[0] : null; }
@@ -154,7 +155,7 @@ export class Colors {
   plain() { this.field.classList.remove('colored'); this.back.replaceChildren(); this.nodes = []; this.shown = []; }
 }
 
-/** A textarea that holds `value`, with its colors behind it: `{node, text}`. */
+/** A textarea that holds `value`, with its colors behind it: `{node, text, colors}`. */
 export function editor(value, read) {
   const node = el('div', 'editor'), back = el('div', 'colors'), text = Object.assign(el('textarea', ''), {value, spellcheck: false});
   node.append(back, text);
@@ -178,5 +179,5 @@ export function editor(value, read) {
       colors.found(false);
     }};
   };
-  return {node, text, reveal, finds, draw: () => colors.draw()};
+  return {node, text, colors, reveal, finds, draw: () => colors.draw()};
 }
