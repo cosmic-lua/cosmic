@@ -19,9 +19,9 @@
 --- runs or says them. `open` in a terminal tells the command, for the person to enter. In a `command`, write `$1` without quotes: it is
 --- one word, with the quotes that it needs, and a rule does not fit where that word would begin with `-`, as an option does.
 ---
---- [`Open.run`] also takes sizes, which say what `−` and `+` beside selected text go through: `−` selects the next smaller piece of the text around it,
---- and `+` the next larger. The desktop has Word, Name, Text, Command, Sentence, Line, Block and All by itself. A size of yours with one of these
---- names takes its place, and one whose `match` is empty takes it away:
+--- [`Open.run`] also takes sizes, which say what a press on selected text goes through: each one selects the next larger piece around it, and after the largest the
+--- word again. The desktop has Word, Name, Text, Command, Sentence, Line and Block by itself. A size of yours with one of these names takes its place,
+--- and one whose `match` is empty takes it away. A size of yours is looked for within 8 KB of the press:
 ---
 ---     Open.run({}, {
 ---       { name = "Function", match = [[(?ms)^local function .*?^end$]] },

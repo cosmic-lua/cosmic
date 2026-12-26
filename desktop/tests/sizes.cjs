@@ -31,6 +31,10 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  const box=await p.locator('.editor textarea').boundingBox(),line=await p.evaluate(()=>{const s=getComputedStyle(document.querySelector('.editor textarea')),pen=document.createElement('canvas').getContext('2d');pen.font=s.font;return{high:parseFloat(s.lineHeight),wide:pen.measureText('m').width,top:parseFloat(s.paddingTop),left:parseFloat(s.paddingLeft)};});
  at=[box.x+line.left+line.wide*19.5,box.y+line.top+line.high*3.5];await p.mouse.dblclick(...at);await until(chosen,'heron');await press(at,'"the heron"');await press(at,'  local s = "the heron"');await press([at[0]-line.wide*12,at[1]],'local');
  await press([at[0],at[1]+line.high*2],'');
+ // What is typed before an answer stays, and a double click is the browser's.
+ await press(at);await p.waitForTimeout(550);await p.mouse.dblclick(...at);await until(chosen,'heron');
+ await p.evaluate(()=>addEventListener('click',()=>setTimeout(()=>document.execCommand('insertText',false,'X')),{once:true}));
+ await press(at);await p.waitForTimeout(700);assert.equal(await chosen(),'');await p.keyboard.type('Y');assert.match(await p.evaluate(()=>document.querySelector('.editor textarea').value),/"the \w*XY\w*"/);
  // A terminal: the line that was entered, and a name that it printed.
  await t.type("echo 'see a.tl:4:3 now'");await t.idle();at=await place('.window.first .term > :not(.live)','a.tl:4:3',5);await p.waitForTimeout(550);await p.mouse.dblclick(...at);await until(chosen,/^\w/);await press(at,'a.tl:4:3');await press(at,"echo 'see a.tl:4:3 now'");
  await t.ctx.close();
@@ -43,6 +47,13 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  at=await spot('still');await tap(at,'still');await tap(at,'"very still"');await tap(at,'It is "very still" here, e.g.');await tap(at,/^The heron waits.*list\.$/);await tap(at,'still');
  await tap(at,'"very still"');await tap(await spot('heron'),'heron');await tap(await spot('Next'),'Next');
  await q.waitForTimeout(400);await tap(at,'still');await q.touchscreen.tap(...at);await q.touchscreen.tap(...at);await until(picked,'It is "very still" here, e.g.');
- await q.touchscreen.tap(...await spot('list'));await until(()=>q.evaluate(()=>document.querySelector('.window.front pre.text, .window.front .editor textarea')?1:0),1);
+ // The keyboard goes, as iOS shows no selection beside a field that has the focus.
+ await q.evaluate(()=>{const field=document.createElement('input');document.querySelector('.window.front').append(field);field.focus();});await tap(await spot('heron'),'heron');assert.equal(await q.evaluate(()=>document.activeElement.matches('input')),false);
+ await q.evaluate(()=>document.querySelector('.window.front > input').remove());await q.waitForTimeout(400);await q.touchscreen.tap(...await spot('list'));await until(()=>q.evaluate(()=>document.querySelector('.window.front pre.text, .window.front .editor textarea')?1:0),1);
+ // A field: the word by a long press, here set, and more by a tap in it.
+ await q.evaluate(()=>tab.kernel.write('c.tl',new TextEncoder().encode('local s = "the heron"\n')));await q.evaluate(()=>tab.edit('c.tl'));await q.waitForSelector('.window.front .editor textarea');await q.waitForTimeout(500);
+ const typed=()=>q.evaluate(()=>{const field=document.querySelector('.window.front .editor textarea');return field.value.slice(field.selectionStart,field.selectionEnd);});
+ const mid=await q.evaluate(()=>{const field=document.querySelector('.window.front .editor textarea'),s=getComputedStyle(field),pen=document.createElement('canvas').getContext('2d'),b=field.getBoundingClientRect();pen.font=s.font;field.focus();field.setSelectionRange(15,20);return[b.x+parseFloat(s.paddingLeft)+17.5*pen.measureText('m').width,b.y+parseFloat(s.paddingTop)+parseFloat(s.lineHeight)/2];});
+ await q.touchscreen.tap(...mid);await until(typed,'"the heron"');
  console.log('ok');await f.ctx.close();
 })().catch(e=>{console.log('FAIL',e);process.exit(1);});

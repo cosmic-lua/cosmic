@@ -26,18 +26,22 @@ local OWN <const>: {Open.Size} = {
   { name = "Block", match = [[[^\n]*\S[^\n]*(?:\n[^\n]*\S[^\n]*)*]] },
 }
 
---- The sizes `yours`, and those of the desktop that none of them has the name of.
-local function all_of(yours: {Open.Size}, prose: boolean): {Open.Size}
+--- How many bytes on each side of the place a size of the person's is looked for in: a pattern can take a time that grows with the square of them.
+local YOURS_MOST <const> = 8000
+
+--- The sizes `yours`, and after them those of the desktop that none of them has the name of. The second value is how many are the person's.
+local function all_of(yours: {Open.Size}, prose: boolean): {Open.Size}, integer
   local named: mut {string: boolean} = {}
   local out: mut {Open.Size} = {}
   for _, size in ipairs(yours) do
     named[size.name] = true
     if size.match ~= "" and (prose or size.prose ~= true) then out[#out + 1] = size end
   end
+  local count <const> = #out
   for _, size in ipairs(OWN) do
     if named[size.name] ~= true and (prose or size.prose ~= true) then out[#out + 1] = size end
   end
-  return out
+  return out, count
 end
 
 --- `piece` without white space at its ends, but for that at the start of a line, or nil where there is nothing else in it.
@@ -73,6 +77,20 @@ local function piece_at(text: string, size: Open.Size, at: integer): Pieces.Piec
   return ends
 end
 
+--- What [`piece_at`] gives in the whole lines of `text` near the place.
+local function near(text: string, size: Open.Size, at: integer): Pieces.Piece?
+  local from, to = math.max(1, at - YOURS_MOST), math.min(#text, at + YOURS_MOST)
+  if from > 1 then
+    local line = text:find("\n", from - 1, true)
+    if line ~= nil and line < at then from = line + 1 end
+  end
+  while to > at and to < #text and text:sub(to, to) ~= "\n" do to = to - 1 end
+  if to == at then to = math.min(#text, at + YOURS_MOST) end
+  local piece = piece_at(text:sub(from, to), size, at - from + 1)
+  if piece == nil then return nil end
+  return { name = piece.name, start = piece.start + from - 1, stop = piece.stop + from - 1 }
+end
+
 --- The whole lines that the bytes `start` to `stop` are in.
 local function lines(text: string, start: integer, stop: integer): Pieces.Piece
   local first = start
@@ -85,9 +103,12 @@ end
 --- the smallest one there. Where `stop` is before `start`, nothing is selected. `yours` are the person's sizes, and `prose` says whether the text is prose.
 function Pieces.next(yours: {Open.Size}, text: string, start: integer, stop: integer, at: integer, prose: boolean): Pieces.Piece?
   local none <const> = stop < start
-  -- Spaces have no piece: the place is then the first word that is selected.
+  -- What is selected, but for white space at its ends, which no step adds or takes by itself.
+  local chosen: Pieces.Piece = { name = "", start = start, stop = stop }
+  if not none then chosen = trimmed(text, chosen) or chosen end
+  -- Spaces have no piece: the place is then the first word that is selected. But a press on the right half of a letter is before the byte after it.
   local place = at
-  if not none and (place > stop or text:find("^%s", place) ~= nil) then
+  if not none and not (at > start and text:find("^%S", at - 1) ~= nil) and (place > stop or text:find("^%s", place) ~= nil) then
     local first = text:find("%S", if place > stop then start else place end) or start
     place = if first <= stop then first else (text:find("%S", start) or start) end
   end
@@ -95,19 +116,22 @@ function Pieces.next(yours: {Open.Size}, text: string, start: integer, stop: int
     return than == nil or piece.stop - piece.start < than.stop - than.start
   end
   local least, more: Pieces.Piece?, Pieces.Piece? = nil, nil
-  for _, size in ipairs(all_of(yours, prose)) do
-    local piece = piece_at(text, size, place)
+  local sizes, count = all_of(yours, prose)
+  for index, size in ipairs(sizes) do
+    local piece = if index <= count then near(text, size, place) else piece_at(text, size, place) end
     if piece ~= nil then
       if shorter(piece, least) then least = piece end
-      if not none and piece.start <= start and piece.stop >= stop and piece.stop - piece.start > stop - start and shorter(piece, more) then
+      if not none and piece.start <= chosen.start and piece.stop >= chosen.stop and piece.stop - piece.start > chosen.stop - chosen.start and shorter(piece, more) then
         more = piece
       end
     end
   end
   -- What a person selected by hand, of several lines, grows to whole ones first.
   if not none and text:sub(start, stop):find("\n", 1, true) ~= nil then
-    local all = lines(text, start, stop)
-    if all.stop - all.start > stop - start and shorter(all, more) then more = all end
+    local all = trimmed(text, lines(text, start, stop))
+    if all ~= nil and all.stop - all.start > chosen.stop - chosen.start and shorter(all, more) then
+      more = all
+    end
   end
   return more or least
 end

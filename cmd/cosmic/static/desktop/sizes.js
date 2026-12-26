@@ -24,11 +24,14 @@ function laid(root) {
   return {text, parts};
 }
 
-/** The text around the point `x`, `y`: {root, text, at, start, stop, picks(start, stop)}, or null where none is there. `start` to `stop` is what is selected in it, `at` the place of the point. */
+/** The place `at` in `text`, or the one before it where a character of two units stands there. */
+const whole = (text, at) => /[\uDC00-\uDFFF]/.test(text[at] ?? '') ? at - 1 : at;
+
+/** The text around the point `x`, `y`: {root, text, at, start, stop, picks(start, stop), still()}, or null where none is there. `start` to `stop` is what is selected in it, `at` the place of the point, and `still` says whether the text and the selection are as they were. */
 function text_at(target, x, y) {
   if (target.matches?.('textarea')) {
     const {value: text, selectionStart: start, selectionEnd: stop} = target;
-    return {root: target, text, at: start, start, stop, picks: (start, stop) => target.setSelectionRange(start, stop)};
+    return {root: target, text, at: start, start, stop, picks: (start, stop) => target.setSelectionRange(start, stop), still: () => target.value === text && target.selectionStart === start && target.selectionEnd === stop};
   }
   const root = place_of(target), caret = root && document.caretPositionFromPoint?.(x, y), old = root && !caret ? document.caretRangeFromPoint?.(x, y) : null;
   const node = caret?.offsetNode ?? old?.startContainer, offset = caret?.offset ?? old?.startOffset;
@@ -38,8 +41,9 @@ function text_at(target, x, y) {
   if (![...near.getClientRects()].some(one => x > one.left - BESIDE && x < one.right + BESIDE && y > one.top - BESIDE && y < one.bottom + BESIDE)) return null;
   const {text, parts} = laid(root), of = one => parts.find(({node}) => node === one)?.at, at = of(node), chosen = getSelection(), range = chosen.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0) : null;
   if (at === undefined) return null;
-  const inside = range ? parts.filter(({node}) => range.intersectsNode(node)) : [], first = inside[0], last = inside.at(-1);
+  const {anchorNode, anchorOffset, focusNode, focusOffset} = chosen, inside = range ? parts.filter(({node}) => range.intersectsNode(node)) : [], first = inside[0], last = inside.at(-1);
   return {
+    still: () => chosen.anchorNode === anchorNode && chosen.anchorOffset === anchorOffset && chosen.focusNode === focusNode && chosen.focusOffset === focusOffset,
     root, text, at: at + offset, start: first ? first.at + (first.node === range.startContainer ? range.startOffset : 0) : 0, stop: last ? last.at + (last.node === range.endContainer ? range.endOffset : last.node.length) : 0,
     picks: (start, stop) => {
       const from = parts.findLast(({at}) => at <= start), to = parts.findLast(({at}) => at < stop);
@@ -57,47 +61,53 @@ export function sizing(desk, sizes) {
     const {root, text} = there, mine = ++turn, again = was && last?.root === root && last.start === was.start && last.stop === was.stop ? last : null;
     // A selection of the person's own grows wherever the press is in it.
     const same = was && (!again || Math.hypot(x - again.x, y - again.y) < near), at = same && again ? again.at : there.at, start = same ? was.start : at, stop = same ? was.stop : at;
-    const from = Math.max(0, start - NEAR), to = Math.min(text.length, stop + NEAR), place = Math.min(stop, Math.max(start, at));
+    const from = whole(text, Math.max(0, start - NEAR)), to = whole(text, Math.min(text.length, stop + NEAR)), place = Math.min(stop, Math.max(start, at));
     const {piece} = await sizes({before: text.slice(from, start), left: text.slice(start, place), right: text.slice(place, stop), after: text.slice(stop, to), prose: root.matches('.page, .theirs, .mine')});
-    if (mine !== turn || !piece) return;
+    if (mine !== turn || !piece || !there.still()) return;
     last = {root, at: place, start: from + piece[0], stop: from + piece[1], ...(same && again ? {x: again.x, y: again.y} : {x, y})};
     there.picks(last.start, last.stop);
   };
   const inside = ({at, start, stop}) => stop > start && at >= start && at <= stop;
-  let down = null, rolled = -Infinity;
+  let down = null, rolled = -Infinity, taps = Promise.resolve();
+  for (const what of ['keydown', 'input']) desk.addEventListener(what, () => { turn++; }, true);
   desk.addEventListener('scroll', event => { rolled = event.timeStamp; }, {capture: true, passive: true});
   const starts = (event, {clientX: x, clientY: y}, field) => {
     // A press on a field moves its caret, so what was selected there is read first.
     down = event.target.closest?.(TAKES) ? null : {x, y, time: event.timeStamp, target: event.target, was: field && event.target.selectionEnd > event.target.selectionStart ? {start: event.target.selectionStart, stop: event.target.selectionEnd} : null};
   };
   // The finger: iOS makes no click of the second of two quick taps, and would drop the selection, so the tap is taken as the finger goes up.
-  desk.addEventListener('touchstart', event => { down = null; if (event.touches.length === 1 && event.timeStamp - rolled > ROLLS_MS && !event.target.matches?.('textarea')) starts(event, event.touches[0]); }, {passive: true});
+  desk.addEventListener('touchstart', event => { if (event.target.matches?.('.editor textarea')) return; down = null; if (event.touches.length === 1 && event.timeStamp - rolled > ROLLS_MS) starts(event, event.touches[0]); }, {passive: true});
   desk.addEventListener('touchend', event => {
+    if (event.target.matches?.('.editor textarea')) return;
     const it = down, [{clientX: x, clientY: y}] = event.changedTouches; down = null;
     if (!it || !event.cancelable || event.timeStamp - it.time > TAP_MS || Math.hypot(x - it.x, y - it.y) > STILL) return;
     const there = text_at(it.target, x, y), on = there && inside(there);
     // A tap in a terminal opens the keyboard, or offers what a name is for.
     if (!there || (!on && it.target.closest('.term'))) return;
-    event.preventDefault(); press(there, on ? there : null, {x, y}, SAME.touch).catch(() => {});
+    event.preventDefault();
+    // iOS shows no selection beside a field that has the focus.
+    if (document.activeElement?.matches('input, textarea')) document.activeElement.blur();
+    // One of two quick taps waits for the other, as it begins from what that one selected.
+    taps = taps.then(() => { const now = text_at(it.target, x, y); return now && press(now, inside(now) ? now : null, {x, y}, SAME.touch); }).catch(() => {});
   });
   // The mouse, and any press in a field.
   desk.addEventListener('pointerdown', event => {
     const field = event.target.matches?.('.editor textarea');
     if (event.pointerType !== 'mouse' && !field) return;
-    down = null;
+    down = null; if (event.pointerType === 'mouse') turn++;
     if (event.button || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
     starts(event, event, field);
-    if (down && !field) { const there = text_at(event.target, event.clientX, event.clientY); down.was = there && inside(there) ? {start: there.start, stop: there.stop} : null; }
+    if (down && !field && !getSelection().isCollapsed) { const there = text_at(event.target, event.clientX, event.clientY); down.was = there && inside(there) ? {start: there.start, stop: there.stop} : null; }
   }, true);
   desk.addEventListener('click', event => {
     const it = down, {clientX: x, clientY: y} = event; down = null;
     // A double click and a triple one are the browser's.
     if (!it?.was || event.detail > 1 || Math.hypot(x - it.x, y - it.y) > STILL) return;
-    const {target} = event, field = target.matches('textarea'), goes = () => {
-      const there = text_at(target, x, y);
-      if (there && there.at >= it.was.start && there.at <= it.was.stop && (!field || there.start === there.stop)) press(there, it.was, {x, y}, event.pointerType === 'mouse' ? SAME.mouse : SAME.touch).catch(() => {});
-    };
-    // Chromium puts the caret of a field into what was selected only after the click.
-    if (field) setTimeout(goes); else goes();
+    const {target} = event;
+    // Chromium puts the caret into what was selected only after the click, and leaves a field as it is after a tap there: its place is then the first letter selected.
+    setTimeout(() => {
+      const there = text_at(target, x, y), left = there?.start === it.was.start && there.stop === it.was.stop;
+      if (there && there.at >= it.was.start && there.at <= it.was.stop && (left || there.start >= there.stop)) press(there, it.was, {x, y}, event.pointerType === 'mouse' ? SAME.mouse : SAME.touch).catch(() => {});
+    });
   });
 }

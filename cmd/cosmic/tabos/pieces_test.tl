@@ -1,4 +1,4 @@
---- Holds [`cmd.cosmic.tabos.pieces`]: what `−` and `+` make of a selection.
+--- Holds [`cmd.cosmic.tabos.pieces`]: what a press on a selection selects.
 
 local Open = require("cosmic.open")
 local Pieces = require("cmd.cosmic.tabos.pieces")
@@ -59,6 +59,25 @@ local function test_prose_has_sentences()
   local text = "It is so. Run [[it]] now, e.g. here. Then go."
   same(steps(text, 2, nil, true), "Sentence=Run it now, e.g.|Line=It is so. Run it now, e.g. here. Then go.")
   same(steps(text, 1), "Line=It is so. Run it now, e.g. here. Then go.")
+end
+
+local function test_a_place_after_the_last_letter_is_that_of_the_word_before()
+  same(steps("the [[heron]] waits", 2, nil, false, 10), "Line=the heron waits|Word=heron")
+  same(steps("one [[two]]\nthree four", 3, nil, false, 8), "Line=one two|Block=one two/three four|Word=two")
+  same(steps("one two [[three]]", 2, nil, false, 14), "Line=one two three|Word=three")
+end
+
+local function test_no_step_adds_white_space_alone()
+  same(steps("a b\r\n[[c d\r\ne f]]\r\n", 2), "Block=a b\r/c d\r/e f|Word=c")
+  same(steps("a \n[[b\nc]]  \n\nd", 2), "Block=a /b/c|Word=b")
+end
+
+local function test_a_size_of_the_persons_is_looked_for_near_the_press()
+  local yours: {Open.Size} = { { name = "All", match = "(?s).+" }, { name = "Line", match = "" }, { name = "Block", match = "" } }
+  local far <const> = ("é b\n"):rep(4000)
+  local got = Pieces.next(yours, far .. "here\n" .. far, #far + 1, #far + 4, #far + 1, false)!
+  assert(got.name == "All" and got.start > 1 and got.start > #far - 8001 and got.stop <= #far + 8001, tostring(got.start))
+  assert(far:sub(got.start, got.start + 1) == "é")
 end
 
 local function test_the_persons_sizes_come_first()
