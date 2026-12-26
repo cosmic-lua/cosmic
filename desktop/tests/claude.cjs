@@ -57,7 +57,7 @@ async function answers(r){
  await p.goto(AT);await p.waitForFunction(()=>document.querySelector('.term'),null,{timeout:90000});await p.evaluate(()=>self.tab?.leave_open?.());
  const idle=()=>p.waitForFunction(()=>[...document.querySelectorAll('.term')].length&&tab.kernel.live&&tab.front().idle,null,{timeout:90000}),wait=ms=>p.waitForTimeout(ms);
  const enter=async l=>{await p.locator('.term').first().locator('.live .entry').fill(l);await p.keyboard.press('Enter');},type=async l=>{await enter(l);await wait(300);await idle();};
- await idle();await wait(3000);await enter('cosmic key openrouter');await p.waitForSelector('.live input[type=password]');await type('sk-or-v1-0123456789abcdef');await wait(1000);
+ await idle();await wait(3000);await enter('cosmic agent key openrouter');await p.waitForSelector('.live input[type=password]');await type('sk-or-v1-0123456789abcdef');await wait(1000);
  const files=()=>p.evaluate(async()=>Object.fromEntries(await Promise.all((await tab.cosmic('files')).files.map(async f=>[f.path,f.size>20000?`(${f.size} bytes)`:new TextDecoder().decode(await tab.kernel.bytes(f.path))]))));
  const wins=()=>p.evaluate(()=>tab.desk.windows().map(w=>({title:w.name??w.heading?.(),key:w.key,app:!!w.app,problems:w.problems??[],box:[w.node.offsetLeft,w.node.offsetTop,w.node.offsetWidth,w.node.offsetHeight]})));
  const asked=[],question=()=>p.evaluate(()=>document.getElementById('ask')?.hidden??true?null:document.querySelector('#ask .text').textContent);

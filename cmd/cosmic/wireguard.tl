@@ -20,6 +20,7 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Net = require("cosmic.net")
 local Proxy = require("cosmic.net.proxy")
+local PageOnly = require("cmd.cosmic.page_only")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local TerminalText = require("internal.build.terminal_text")
 local Wireguard = require("cosmic.wireguard")
@@ -128,6 +129,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("wireguard", err)
   local parsed = read.line
   local word = read.path[1]!
+  local elsewhere = PageOnly.refused("wireguard", word, complain)
+  if elsewhere ~= nil then return elsewhere end
   local function refuse(why: string): integer
     return Flags.refuser(Verb, "cosmic wireguard", complain)(why, word)
   end
@@ -188,7 +191,7 @@ verb.spec = {
   tests = { "cmd.cosmic.wireguard_test", "cmd.cosmic.wireguard_relay_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`wireguard` serves its proxy or relay until stopped: it exits 0 on a stop, 2 when it refuses the command line, 5 when it refuses the config or the token, a file could not be read or its group or others may read it, the tunnel or the port did not come up, or the relay got no certificate or directory to keep it in.",
+  exits = "`wireguard` serves its proxy or relay until stopped: it exits 0 on a stop, 2 when it refuses the command line, 5 when it refuses the config or the token, a file could not be read or its group or others may read it, the tunnel or the port did not come up, or the relay got no certificate or directory to keep it in. Its up, down and status run only in a terminal of the desktop, and exit 5 elsewhere.",
   passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/wireguard_test.tl)",
 }
 

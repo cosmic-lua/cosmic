@@ -62,6 +62,10 @@ local FETCH <const> = "`cosmic fetch <url>` prints what a URL holds"
 local PROJECT <const> = "`cosmic docs project` builds a project, step by step"
 local RELEASE <const> = "`cosmic release get -o <file>` downloads the latest release"
 local VERSION <const> = "`cosmic --version` names this build"
+--- The hint for a word that is a command of the desktop.
+local function desktop(word: string): string
+  return "`cosmic desktop " .. word .. "` does this in the desktop"
+end
 
 verb_list.hints = {
   fmt = FIX, format = FIX,
@@ -72,9 +76,12 @@ verb_list.hints = {
   uuid = "`cosmic -e 'print(Rand.uuid())'` prints one",
   curl = FETCH, get = FETCH,
   init = PROJECT, new = PROJECT,
-  update = RELEASE, upgrade = RELEASE,
+  update = RELEASE .. "; in the desktop, `cosmic desktop update` loads the newest version", upgrade = RELEASE,
   licenses = "`cosmic bom licenses` prints the notices of this binary's components",
   clean = "`cosmic cache clean` removes the build directory and the shared caches",
+  status = desktop("status"), lock = desktop("lock"), unlock = desktop("unlock"), erase = desktop("erase"), download = desktop("download"),
+  hosts = desktop("hosts"), store = desktop("store"), feedback = desktop("feedback"), desktops = desktop("list"),
+  key = "`cosmic agent key` keeps the key of a provider of models, or signs in to GitHub",
   ["-v"] = VERSION, ["-V"] = VERSION,
 }
 

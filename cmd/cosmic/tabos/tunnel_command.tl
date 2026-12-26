@@ -1,15 +1,14 @@
---- `cosmic wireguard up|down|status` of the tab's terminal: what the words ask of the tunnel, and what is said of it.
+--- `cosmic wireguard up|down|status` of the tab's terminal: what the line asks of the tunnel, and what is said of it.
 
 local Failure = require("cosmic.failure")
-local Flags = require("cosmic.flags")
 local String = require("cosmic.string")
-local type Talk = require("cmd.cosmic.tabos.talk")
+local Talk = require("cmd.cosmic.tabos.talk")
 local type Tunnels = require("cmd.cosmic.tabos.tunnel")
+local type verb_spec = require("cmd.cosmic.verb_spec")
 
 --- What the page gives.
 local record Asked
-  --- The words after `wireguard`.
-  words: {string}
+  read: verb_spec.Read
   --- The site of the page, which the relay has to name.
   origin: string
   talk: Talk.Conversation
@@ -19,8 +18,6 @@ local record Asked
   file: function(name: string): (string) | (nil, Failure)
 end
 
-local UP <const> = "cosmic wireguard up [FILE] [--relay=wss://…]"
-
 --- Whether `url` is one that a page may open: `wss`, or `ws` to this machine.
 local function is_relay(url: string): boolean
   if url:find("[%s?#]") ~= nil then return false end
@@ -29,32 +26,30 @@ local function is_relay(url: string): boolean
   return host == "127.0.0.1" or host == "localhost"
 end
 
---- How the tunnel stands, in words.
-local function said(tunnel: Tunnels.Tunnel): string
+--- The tunnel and its peers, or that it is not up.
+local function said(tunnel: Tunnels.Tunnel): (string) | (nil, Failure)
   local s = tunnel:status()
   if not s.kept then
-    return "This tab has no tunnel: `cosmic wireguard up FILE --relay=wss://…` makes one.\n"
+    return Talk.declined("no tunnel: `cosmic wireguard up <file> --relay wss://...` makes one")
   end
-  if not s.wanted then return "The tunnel is down.\n" end
+  if not s.wanted then return Talk.declined("the tunnel is down") end
   if not s.up then
-    return "The tunnel is not up" .. (if s.why ~= "" then ": " .. s.why else " yet." end) .. "\n"
+    return Talk.declined("the tunnel is not up" .. (if s.why ~= "" then ": " .. s.why else " yet" end))
   end
-  local out: mut {string} = { "The tunnel is up.\nThis tab is " .. table.concat(s.addresses, ", ") .. ", by " .. s.relay .. "\n" }
+  local out: mut {string} = { table.concat(s.addresses, ", ") .. "  " .. s.relay .. "\n" }
   for _, peer in ipairs(s.peers) do
-    out[#out + 1] = ("%s  %s  %s  %d bytes in, %d out\n  takes %s\n"):format(peer.key, peer.endpoint,
-      if peer.seen_seconds ~= nil then ("last handshake %d s ago"):format(peer.seen_seconds) else "no handshake yet" end,
+    out[#out + 1] = ("%s  %s  %s  %d bytes in, %d out  %s\n"):format(peer.key, peer.endpoint,
+      if peer.seen_seconds ~= nil then ("last handshake %d s ago"):format(peer.seen_seconds) else "no handshake" end,
       peer.received_bytes, peer.sent_bytes, table.concat(peer.allowed, ", "))
   end
   return table.concat(out)
 end
 
 local function up(tunnel: Tunnels.Tunnel, asked: Asked): (string) | (nil, Failure)
-  local got, bad_words = Flags.parse(asked.words, 2, { ["--relay"] = true })
-  if got == nil then return nil, bad_words end
-  if #got.words > 1 then return nil, Failure.new(UP) end
-  local name, relay = got.words[1], got.values["--relay"]
+  local line = asked.read.line
+  local name, relay = line.words[1], line.values["--relay"]
   if relay ~= nil and not is_relay(relay) then
-    return nil, Failure.new("--relay takes an address such as wss://relay.example.com/")
+    return Talk.refused("--relay takes an address such as wss://relay.example.com/")
   end
   local config: string? = nil
   if name ~= nil then
@@ -74,7 +69,7 @@ local function up(tunnel: Tunnels.Tunnel, asked: Asked): (string) | (nil, Failur
     local early, over = asked.talk:offer("")
     if early == nil then return nil, over end
     if relay ~= nil then
-      token, over = asked.talk:ask("The relay's token: ", { hidden = true })
+      token, over = asked.talk:ask("Relay token: ", { hidden = true })
       if token == nil then return nil, over end
       ready, bad = tunnel:ready({ config = config, relay = relay, token = token })
       if ready == nil then return nil, bad end
@@ -84,24 +79,20 @@ local function up(tunnel: Tunnels.Tunnel, asked: Asked): (string) | (nil, Failur
   local risen, why = tunnel:up({ config = config, relay = relay, token = token })
   if risen == nil then
     -- A browser tells a page nothing of why a WebSocket was refused.
-    return nil, Failure.new(why.message .. "\nThe relay's own lines say why. It has to run with --origin=" .. asked.origin ..
-        ", the token you gave, and the config's Endpoint.")
+    return nil, Failure.new(why.message .. "; the relay's own output says why: it needs --origin " .. asked.origin ..
+        ", this token and the config's Endpoint")
   end
-  local text = said(tunnel)
   if tunnel:carries_all() then
-    text = text .. "Its AllowedIPs take most addresses, so every site is now reached through it, and nothing goes another way while it is down. " ..
-      "What goes to the companies of agents' models, what an agent's programs fetch, and `git` with a GitHub token still go by this browser. " ..
-      "`cosmic wireguard down` ends that.\n"
+    asked.talk:warn("wireguard", "every site goes through the tunnel, until `cosmic wireguard down`")
   end
   if name ~= nil then
-    text = text .. "The config is kept with this tab's keys, where no program reads it. " .. name ..
-      " still holds your private key, and every program and agent here can read that: rm " .. name .. "\n"
+    asked.talk:warn("wireguard", name .. " still holds the private key, and every program here can read it: remove it")
   end
   if risen.other then
     local ok, lost = asked.leaves()
     if ok == nil then return nil, lost end
   end
-  return text
+  return said(tunnel)
 end
 
 local record TunnelCommand
@@ -121,22 +112,19 @@ function TunnelCommand.path(name: string, cwd: string): string
   return ("/" .. table.concat(parts, "/")):match("^/home/tab/(.+)$") or ""
 end
 
---- Does what `asked` says with `tunnel`: what the terminal shows at the end.
+--- Does what `asked` says with `tunnel`: its output.
 function TunnelCommand.run(tunnel: Tunnels.Tunnel, asked: Asked): (string) | (nil, Failure)
-  local verb, word = asked.words[1], asked.words[2]
-  if verb == "up" then return up(tunnel, asked) end
-  if verb == "down" and (word == nil or word == "--forget") and #asked.words <= 2 then
-    local ok, why = tunnel:down(word ~= nil)
-    if ok == nil then return nil, why end
-    if word == nil then
-      return "The tunnel is down. `cosmic wireguard up` brings it back.\n"
-    end
+  local command = asked.read.path[1]
+  if command == "up" then return up(tunnel, asked) end
+  if command == "status" then return said(tunnel) end
+  local forgets = asked.read.line.set["--forget"] == true
+  local ok, why = tunnel:down(forgets)
+  if ok == nil then return nil, why end
+  if forgets then
     ok, why = asked.leaves()
     if ok == nil then return nil, why end
-    return "The tunnel is down, and its config and token are erased here.\n"
   end
-  if verb == "status" and word == nil then return said(tunnel) end
-  return nil, Failure.new(UP .. ", down [--forget] or status")
+  return ""
 end
 
 return TunnelCommand

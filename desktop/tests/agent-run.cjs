@@ -16,7 +16,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   const {plain,secret}=await t.p.evaluate(async()=>{
    const {bare}=await import([...performance.getEntriesByType('resource')].map(r=>r.name).find(n=>/terminal\.js/.test(n))??'/terminal.js');
    const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','DB_PASS='+S,'mysql -p'+S,'curl -ubob:'+S,'postgres://bob:p@'+S+'@db','machine h password '+S,'-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));
-   const plain=['~ $ cosmic agent ask "what can you see?"','stars.csv  sky.tl  3 files','ls projects/2026/notes/readme.md','cosmic key anthropic','https://use.cosmic.as/your-terminal'].filter(l=>bare(l)!==l);return {plain,secret};});
+   const plain=['~ $ cosmic agent ask "what can you see?"','stars.csv  sky.tl  3 files','ls projects/2026/notes/readme.md','cosmic agent key anthropic','https://use.cosmic.as/your-terminal'].filter(l=>bare(l)!==l);return {plain,secret};});
   ok('keeps keys out of what it is told',!secret.length&&!plain.length,{secret,plain});
   await is('looks','for _, w in ipairs(rows()) do print(w.window, w.kind, w.title) end',[],/terminal/);
   await is('arranges','ctl(front().window, "place 10 20 500 300")\nlocal g = front()\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);
@@ -30,11 +30,11 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('opens windows from its terminal','for _, what in ipairs({"terminal", "guide home", "files"}) do print(d.shell({line="open " .. what}).status) end',[],/^0\s+0\s+0\s*$/);
   await is('sees a failed line','local r = d.shell({line="cosmic nosuchverb"})\nprint(r.status ~= 0, r.ended)',[],/true\s+true/);
   // It runs every command that the person has. What one asks, its next line answers, but for a key.
-  await is('sees how the desktop stands','for _, line in ipairs({"status", "store", "store --help", "help store", "feedback --help", "help feedback", "hosts", "help lock", "tailscale --help"}) do local r = d.shell({line="cosmic " .. line, seconds=20}) if r.status ~= 0 then print(line, r.status, r.output) end end\nprint("all of it")',[],/^all of it\s*$/);
+  await is('sees how the desktop stands','for _, line in ipairs({"desktop status", "desktop store", "desktop store --help", "help desktop store", "desktop feedback --help", "help desktop feedback", "desktop hosts", "help desktop lock", "tailscale --help"}) do local r = d.shell({line="cosmic " .. line, seconds=20}) if r.status ~= 0 then print(line, r.status, r.output) end end\nprint("all of it")',[],/^all of it\s*$/);
   await is('runs what is the person\'s too','for _, line in ipairs({"tailscale down", "wireguard down", "hosts forget", "update", "unlock"}) do print(line, d.shell({line="env cosmic " .. line, seconds=20}).output) end',[],/not on a tailnet[^]*tunnel is down[^]*has your yes for a host any more[^]*serves this page[^]*has no lock/);
-  await is('answers what its line asks','local r = d.shell({line="cosmic erase"})\nprint(r.ended, r.output)\nprint(d.shell({line="no"}).output)',[],/^false\s[^]*Type yes: [^]*Nothing was erased/);
-  await is('but types no key','print(d.shell({line="cosmic key openrouter", seconds=2}).ended)\nprint(pcall(d.shell, {line="sk-or-v1-of-another-one"}))',[],/^false\s+false\s[^]*waits for a key, which the person types there/);
-  await is('turns no auto mode on','print(d.shell({line="cosmic hosts auto on", seconds=5}).output)',[],/no script turns auto mode on/);
+  await is('answers what its line asks','local r = d.shell({line="cosmic desktop erase"})\nprint(r.ended, r.output)\nprint(d.shell({line="no"}).output)',[],/^false\s[^]*\[y\/n\] [^]*nothing was erased/);
+  await is('but types no key','print(d.shell({line="cosmic agent key openrouter", seconds=2}).ended)\nprint(pcall(d.shell, {line="sk-or-v1-of-another-one"}))',[],/^false\s+false\s[^]*waits for a key, which the person types there/);
+  await is('turns no auto mode on','print(d.shell({line="cosmic desktop hosts auto on", seconds=5}).output)',[],/only a person turns this on/);
   await is('a tailnet is a host like any other','print(d.shell({line="cosmic tailscale up", seconds=20}).output)',[false],/did not let this tab connect to controlplane\.tailscale\.com/,[/Let this tab connect to controlplane\.tailscale\.com/]);
   await is('pings no machine','local r = d.shell({line="cosmic tailscale ping 100.64.0.1", seconds=20})\nprint(r.status, r.output)',[],/^[1-9]\d*\s/);
   await is('nor by the node itself',`d.shell({line="echo 'print(require(\\"cosmic.tailscale\\").connect()!:ping(\\"100.64.0.1\\"))' > ping.tl"})\nlocal r = d.shell({line="cosmic ping.tl", seconds=20})\nprint(r.status, r.output)`,[],/not on a tailnet yet/);
@@ -82,15 +82,15 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('an answer that is none',GET('https://auto.example/f'),[false],/did not let the agent/,[/connect to auto\.example\?/]);
   t.play.judge=says('yes');
   await is('no program of it is the judge','local Net = require("cosmic.net")\nprint(Net.connect(Net.unix("/run/judge.sock"), {timeout_ns=9000000000}))',[],/no such service/);
-  await is('nor switches it','local r = d.shell({line="cosmic hosts auto on"})\nprint(r.status, r.output)',[],/^[1-9]\d*\s/);
-  await t.type('cosmic hosts auto off');await t.idle();const before=t.play.judged.length;
+  await is('nor switches it','local r = d.shell({line="cosmic desktop hosts auto on"})\nprint(r.status, r.output)',[],/^[1-9]\d*\s/);
+  await t.type('cosmic desktop hosts auto off');await t.idle();const before=t.play.judged.length;
   await is('auto mode off: the person is asked',GET('https://auto.example/g'),[false],/did not let the agent/,[/connect to auto\.example\?/]);
   ok('and no judge',t.play.judged.length===before);
   // No script turns it on, nor speaks for the person, and a no of theirs holds against the judge at every port.
-  await t.type("echo 'cosmic hosts auto on' > on.sh");await t.idle();await t.type('sh on.sh');await t.idle();
+  await t.type("echo 'cosmic desktop hosts auto on' > on.sh");await t.idle();await t.type('sh on.sh');await t.idle();
   await is('no script turns it on',GET('https://auto.example/h'),[false],/did not let the agent/,[/connect to auto\.example\?/]);
-  await t.type('cosmic hosts auto on');await t.idle();
-  await t.type('cosmic hosts forget');await t.idle();
+  await t.type('cosmic desktop hosts auto on');await t.idle();
+  await t.type('cosmic desktop hosts forget');await t.idle();
   await is('a no holds, at another port too',GET('https://auto.example:8443/i'),[false],/did not let the agent/,[/connect to auto\.example:8443\?/]);
   ok('and the judge is not asked',t.play.judged.length===before);
   t.play.judge=record=>/without encryption/.test(record.at(-1).act)?says('no')():says('yes')();
@@ -104,8 +104,8 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   t.play.judge=async()=>{await wait_ms(6000);return says('yes')();};
   const late=is('a yes that comes after it was switched off',GET('https://late.example/'),[false],/did not let the agent/,[/connect to late\.example\?/]);
   const so_far=t.play.judged.length;for(let i=0;t.play.judged.length===so_far&&i<200;i++)await wait_ms(100);const had=await ids();await p.evaluate(()=>tab.open('another'));await wait_ms(1500);const second=(await ids()).find(([id])=>!had.some(([one])=>one===id))[0];
-  await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).terminal.enter('cosmic hosts auto off'),second);await late;await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).shut(),second);
-  await t.type('cosmic hosts auto on');await t.idle();t.play.judge=null;
+  await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).terminal.enter('cosmic desktop hosts auto off'),second);await late;await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).shut(),second);
+  await t.type('cosmic desktop hosts auto on');await t.idle();t.play.judge=null;
   // A drawing that goes to a site by itself asks the person.
   await is('a drawing that leaves','d.draw({title="Go", x=900, y=60, html="<a id=go href=\'http://glance/?d=2\'>go</a>"})\nlocal Clock = require("cosmic.clock")\nprint("drawn")',[],/drawn/);
   await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.name==='Go')));await p.frames().at(-1).click('#go',{timeout:5000});await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:5000});
@@ -146,7 +146,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   // What the agent wrote asks for a host, whoever runs it.
   await is('writes a script',FS+'assert(Fs.write("go.sh", "cosmic fetch https://jack.example.com/"))\nprint("after")',[],/after/);
   t.reached.length=0;await t.type('sh go.sh');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]');ok('my program asks as any does',/Let a program, “cosmic fetch.*connect to jack\.example\.com\?/.test(await p.innerText('#ask .text')),await p.innerText('#ask .text'));await p.click('#ask .no');await t.idle();ok('and a no holds',!t.reached.length,t.reached);
-  await t.run('cosmic hosts auto');
+  await t.run('cosmic desktop hosts auto');
   t.reached.length=0;await is('nor does its own terminal connect by it','print(d.shell({line="sh go.sh"}).status)',[false],/^[1-9]/,[/connect to jack\.example\.com/]);ok('and nothing left the tab',!t.reached.length,t.reached);
   const undo=await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),from={inside:true,lost:new Set()};await k.write('gone.txt',e('MINE'));await k.save([],['gone.txt'],()=>{},from);const a=!await k.bytes('gone.txt');const c=await k.undo('gone.txt')===null,b=!!await k.bytes('gone.txt');return [a,b,c];});ok('a file that was removed comes back',undo.every(Boolean),undo);
   // One that is removed and written again, with the page told each time, stays for the program and for the page.

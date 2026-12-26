@@ -57,13 +57,15 @@ export function commands({cosmic, tab, reach, leaves, answers, given}) {
       return await until(one.signal, () => one[what](args)) ?? {};
     });
   }
-  /** Does the command `words`, whose place is `does`: what it says at its end. `signal` gives it up, and `more` goes with it. */
+  /** Does the command `words`, whose place is `does`: its output. It fails as the command does, with the exit `status` and the complaint that a terminal shows, `said`. `signal` gives it up, and `more` goes with it. */
   async function command(words, does, {signal = new AbortController().signal, ...more} = {}) {
     let ends;
     const talk = ++count, one = {...PAGE, ...does, signal, over: new Promise(done => { ends = done; })};
     all.set(talk, one);
     try {
-      return (await until(signal, () => cosmic('command', {...more, ...given(), words, talk}), () => { if (words[0] === 'wireguard') cosmic('wireguard cancel').catch(() => {}); })).text;
+      const {text, err, why, status} = await until(signal, () => cosmic('command', {...more, ...given(), words, talk}), () => { if (words[0] === 'wireguard') cosmic('wireguard cancel').catch(() => {}); });
+      if (status) throw Object.assign(new Error(why), {status, said: err});
+      return text;
     } catch (error) {
       if (!one.last) throw error;
       await one.last; return '';

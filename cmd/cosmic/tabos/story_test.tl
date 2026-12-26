@@ -130,7 +130,7 @@ local function test_the_second_part_ends_at_the_last_star()
   assert(not last:find("docs", 1, true), "nothing follows an end")
   has(hint(story), "20 of 20")
   -- Who makes no passkey is not held up, and hears of it again.
-  has(after(story, "cosmic lock", 130), "cosmic docs")
+  has(after(story, "cosmic desktop lock", 130), "cosmic docs")
   assert(not (story.seen["lock"] == true))
 end
 
@@ -175,7 +175,7 @@ local function test_who_stands_at_a_door_hears_of_the_story()
   local story = sequel("offer-docs said-docs", NAMED)
   has(hint(story), "head signal.csv")
   local door = sequel("offer-lock said-lock", NAMED)
-  has(after(door, "cosmic lock"), "head signal.csv")
+  has(after(door, "cosmic desktop lock"), "head signal.csv")
 end
 
 local function test_a_star_that_is_there_is_only_to_be_drawn()
@@ -193,7 +193,7 @@ end
 
 local function test_the_letter_quotes_the_note()
   local LATER <const> = 'You wrote: "A later one"'
-  for note, said in pairs({ ['"key abc" && cosmic key github'] = "", ["Hi > out.txt"] = LATER, ["Hi\nexport TOKEN=abc"] = LATER, ['"for $USER"'] = LATER, ['"Who are you? {star} %1"'] = 'You wrote: "Who are you? {star} %1" That is a question for a lamp', ["Hello there"] = 'You wrote: "Hello there" I read it twice.' }) do
+  for note, said in pairs({ ['"key abc" && cosmic agent key github'] = "", ["Hi > out.txt"] = LATER, ["Hi\nexport TOKEN=abc"] = LATER, ['"for $USER"'] = LATER, ['"Who are you? {star} %1"'] = 'You wrote: "Who are you? {star} %1" That is a question for a lamp', ["Hello there"] = 'You wrote: "Hello there" I read it twice.' }) do
     local story, files = fresh("here story ls light edit check sql name notes told-notes")
     assert(files:write("stars.csv", NAMED))
     assert(files:write("notes.db", ""))
@@ -347,7 +347,7 @@ local function test_a_message_comes_once()
   local first, second = assert(story:act({ about = "rest", time = "12:00" }))["say"], assert(story:act({ about = "rest", time = "12:01" }))["say"]
   has(tostring(first), "mesg n")
   assert(not tostring(first):find("look", 1, true), "what is on the screen is not said again")
-  has(tostring(second), "cosmic lock")
+  has(tostring(second), "cosmic desktop lock")
   assert(not tostring(second):find("mesg n", 1, true))
   has(hint(story), "ls")
 end
@@ -368,6 +368,6 @@ local function test_a_lock_that_starts_the_program_again_loses_no_step()
   if keys == nil then error(files.message) end
   assert(Story.open(keys, files):act({ about = "arrive", name = "" }))
   assert(keys:write("secret.seen", "here offer-lock story"))
-  has(after(Story.open(keys, files), "cosmic lock"), "cosmic docs")
+  has(after(Story.open(keys, files), "cosmic desktop lock"), "cosmic docs")
   has(after(Story.open(keys, files), "cosmic docs Svg.circle"), "open guide home")
 end

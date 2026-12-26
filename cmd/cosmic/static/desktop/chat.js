@@ -177,7 +177,7 @@ export class Chat {
     const signed = await this.page.models(), {length} = signed;
     if (mine !== this.epoch) { if (!page && !answers) this.keeps(text); return; }
     // The question stays, with what stands in its fields.
-    if (!length && answers) return void this.note('There is no key for a model any more: cosmic key openrouter');
+    if (!length && answers) return void this.note('There is no key for a model any more: cosmic agent key openrouter');
     if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
     if (this.page.elsewhere()) return this.say(text, page, alone, answers);
     if (!page && !answers && text.trim() === '/clear') return this.clears();

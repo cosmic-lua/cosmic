@@ -42,6 +42,17 @@
 --- - `--socket <path>`, after the command, names the daemon's socket, for
 ---   every command that asks the daemon.
 ---
+--- `cosmic tailscale <up|down|logout|serve>` runs only in a terminal of the desktop ([`cmd.cosmic.help.desktop`]), which is a node of
+--- its own:
+---
+--- - `up` joins a tailnet, with a page to sign in at, or with `--auth-key`. `--login-server` names another control server than
+---   Tailscale's, and `--control-key` its key, where the page cannot read it there. With `--exit-node`, sites are reached through
+---   that node, which sees each one; an agent's programs, and `git` with a GitHub token, still use the browser's own
+---   connection. `--exit-node=` ends that.
+--- - `down` leaves the tailnet, and `up` brings the same machine back. `logout` erases the machine's key here; the machine
+---   stays in the tailnet's own list.
+--- - `serve on` lets the tailnet read the files of the desktop over http, `serve off` ends that, and `serve` prints which it is.
+---
 --- `cosmic tailscale proxy [options]`: joins a tailnet as a node of its
 --- own, in this process, and serves a proxy into it on the loopback. A
 --- machine with no Tailscale installed (no root, no TUN device, no
@@ -220,7 +231,7 @@ local lines: Flags.Option = { about = "a JSON object for each, one a line" }
 
 local command: Flags.Command = {
   about = "this machine's Tailscale, or a tailnet proxy",
-  usage = "<browse|cert|connect|file|forward|ping|proxy|run|status|whois> ...",
+  usage = "<browse|cert|connect|down|file|forward|logout|ping|proxy|run|serve|status|up|whois> ...",
   examples = {
     { line = "status", about = "this node and its peers" },
     { line = "whois 100.101.102.103", about = "who an address is" },
@@ -312,6 +323,20 @@ local command: Flags.Command = {
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
       },
     },
+    up = {
+      about = "in the desktop: join a tailnet",
+      usage = "[options]",
+      spec = {
+        ["--hostname"] = { value = "name", about = "the machine's name on the tailnet (default the last one given, or cosmic)" },
+        ["--login-server"] = { value = "url", about = "the control server (default Tailscale's)" },
+        ["--control-key"] = { value = "key", about = "the control server's own key, where the page cannot read it" },
+        ["--auth-key"] = { value = "key", about = "join with this key, and no sign-in" },
+        ["--exit-node"] = { value = "name", about = "a node of the tailnet to reach sites through (empty for none)" },
+      },
+    },
+    down = { about = "in the desktop: leave the tailnet, and keep the machine's key", usage = "" },
+    logout = { about = "in the desktop: leave the tailnet, and erase the machine's key", usage = "" },
+    serve = { about = "in the desktop: print or set whether the tailnet may read its files", usage = "[on|off]" },
     connect = {
       about = "join standard input and output to a port of the tailnet",
       spec = {

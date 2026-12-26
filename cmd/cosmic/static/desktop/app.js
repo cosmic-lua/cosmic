@@ -243,7 +243,7 @@ const tab = {
     }
     await change(async () => {
       await typed_kept();
-      if (tab.runs(but).length) throw new Error('something began to run just now: `cosmic status` lists it');
+      if (tab.runs(but).length) throw new Error('something began to run just now: `cosmic desktop status` lists it');
       leaving = true;
     });
     location.reload();
@@ -282,7 +282,7 @@ const tab = {
   hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
   /** Sends the words of `quote` to the chat with `remark`; without one, they wait there for what the person writes next. `terminal` ran the line, which the person `typed`, or a script did. */
   async comment(quote, remark, terminal, typed = true) {
-    if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic key openrouter');
+    if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic agent key openrouter');
     const at = document.activeElement, w = talk_on() ?? chat();
     // A long word is no word, and slow to look for keys in.
     quote.words = bare(quote.words.replace(/\S{200,}/g, '…'));
@@ -303,7 +303,7 @@ const tab = {
     const all = talks().filter(w => w.chat.notes.length && (id === undefined || w.id === id));
     if (all.length !== 1) throw new Error(all.length ? `notes wait in more windows than one: send ${all.map(w => w.id).join(', or send ')}` : `no notes wait${id === undefined ? '' : ` in window ${id}`}`);
     const [w] = all, {length} = w.chat.notes;
-    if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic key openrouter');
+    if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic agent key openrouter');
     desk.asked(); desk.sayable(w.chat.draft(), w); w.chat.say('').catch(error => note(error.message));
     return length;
   },
@@ -1300,7 +1300,7 @@ async function opens(hand, what, typing) {
   const [, does, name] = (hand.page?.chat ? /^(undo|key|judged):(.+)$/s.exec(what) : null) ?? [];
   if (does === 'undo') return hand.page.chat.undo(name);
   if (does === 'judged') return hand.page.chat.reports(Number(name));
-  if (does === 'key' && /^\w+$/.test(name)) return void type(`cosmic key ${name}`);
+  if (does === 'key' && /^\w+$/.test(name)) return void type(`cosmic agent key ${name}`);
   const got = await tab.meant(what);
   if (typing) return edit(got?.kind === 'file' ? got.to : what.replace(/^(\/home\/tab\/|(\.?\/)+)/, ''), undefined, true, got);
   if (Object.hasOwn(apps, what)) return void open(what);
@@ -1438,7 +1438,7 @@ async function bring(id, all) {
       uses(pool);
       await start('to come');
       // Nothing is here yet that it could cut off, and the person has said all of it.
-      await command(['store', 'open', '--here'], {say() {}, idle() {}, replace() {}, reload() {}, ask: () => ({typed: 'yes'}), passkey: () => ({secret: to64(passkey.secret), title: passkey.title}), seal: () => tab.sealed_by(passkey)});
+      await command(['desktop', 'store', 'open', '--here'], {say() {}, idle() {}, replace() {}, reload() {}, ask: () => ({typed: 'yes'}), passkey: () => ({secret: to64(passkey.secret), title: passkey.title}), seal: () => tab.sealed_by(passkey)});
       const came = (await cosmic('store', {what: 'id'})).id, there = all.find(one => one.id === came);
       if (there) { halt(); await remove(pool); leave(); picked = {name: there.name}; address(came); return begin(); }
       await cosmic('called', {pool, name: came});

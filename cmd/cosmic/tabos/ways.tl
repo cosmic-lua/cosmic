@@ -24,11 +24,8 @@ local record Company
   paths: {string}
   --- Whether it goes to what lies under them too.
   under: boolean
-  --- How its keys begin, and how many characters may follow.
+  --- How its keys begin.
   begins: string
-  most: integer
-  --- Where a person makes one.
-  keys: string
   --- What a browser must send beside the key.
   headers: {string: string}
 end
@@ -69,14 +66,14 @@ end
 
 Ways.COMPANIES = {
   { id = "anthropic", name = "Anthropic", env = "ANTHROPIC_API_KEY", stands = "sk-ant-kept-by-this-tab",
-    begins = "sk-ant-", most = 500, keys = "https://platform.claude.com/settings/keys",
+    begins = "sk-ant-",
     origin = "https://api.anthropic.com", paths = { "/v1/messages", "/v1/models" }, under = false,
     headers = { ["anthropic-dangerous-direct-browser-access"] = "true" } },
   { id = "openai", name = "OpenAI", env = "OPENAI_API_KEY", stands = "sk-kept-by-this-tab",
-    begins = "sk-", most = 500, keys = "https://platform.openai.com/api-keys",
+    begins = "sk-",
     origin = "https://api.openai.com", paths = { "/v1/responses", "/v1/chat/completions", "/v1/models" }, under = false, headers = {} },
   { id = "openrouter", name = "OpenRouter", env = "OPENROUTER_API_KEY", stands = "sk-or-v1-kept-by-this-tab",
-    begins = "sk-or-", most = 200, keys = "https://openrouter.ai/keys",
+    begins = "sk-or-",
     origin = "https://openrouter.ai", paths = { "/api/v1/chat/completions", "/api/v1/responses", "/api/v1/messages", "/api/v1/models", "/api/v1/generation" },
     under = true, headers = {} },
 }
@@ -182,12 +179,12 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
       local bare = name == "x-api-key" and value == one.stands
       if not bare and not (name == "authorization" and value == "Bearer " .. one.stands) then
         if asked.keyed and asked.origin == one.origin and (name == "x-api-key" or name == "authorization") then
-          return nil, Failure.new("an agent goes to " .. one.name .. " with the key that this tab keeps alone: set it with `cosmic key " .. one.id .. "`")
+          return nil, Failure.new("an agent reaches " .. one.name .. " only with the key that the desktop keeps: set it with `cosmic agent key " .. one.id .. "`")
         end
         continue
       end
       if asked.inside then
-        return nil, Failure.new("what an agent starts asks no model with the key that this tab keeps: the " .. one.name .. " key is for `cosmic agent` alone")
+        return nil, Failure.new("a program that an agent starts cannot use the " .. one.name .. " key: it is for `cosmic agent` alone")
       end
       if asked.origin ~= one.origin or coded or not takes(one, asked.path) then
         return nil, Failure.new("the " .. one.name .. " key goes to the models of " .. one.origin:gsub("^https://", "") .. " alone")
@@ -200,7 +197,7 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
     end
     if name == "authorization" and value == "Bearer " .. Ways.GITHUB then
       if not asked.git or asked.origin ~= GIT_HOST_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path, asked.query or "") then
-        return nil, Failure.new("the GitHub token goes to the repositories of api.github.com alone, for `git`")
+        return nil, Failure.new("the GitHub token goes to api.github.com's repositories alone, for `git`")
       end
       put = "Bearer " .. key("github")
       secret = true

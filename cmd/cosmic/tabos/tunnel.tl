@@ -171,11 +171,11 @@ local class Tunnel
     local Wires = require("cosmic.wireguard")
     local text, relay, token = offer.config or self:kept("config"), offer.relay or self:kept("relay"), offer.token or self:kept("token")
     if text == "" then
-      return nil, Failure.new("this tab has no tunnel yet: `cosmic wireguard up FILE --relay=wss://…`")
+      return nil, Failure.new("no tunnel: `cosmic wireguard up <file> --relay wss://...` makes one")
     end
     if #text > CONFIG_MOST then return nil, Failure.new("a config of more than 64 KB") end
     if relay == "" or token == "" then
-      return nil, Failure.new("a browser sends no UDP, so a tunnel here needs a relay: --relay=wss://…")
+      return nil, Failure.new("a browser sends no UDP, so the tunnel needs a relay: --relay wss://...")
     end
     local config, bad = Wires.decode(text)
     if config == nil then return nil, bad end

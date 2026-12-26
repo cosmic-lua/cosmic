@@ -1,4 +1,4 @@
-// Takes the desktop elsewhere: `cosmic download` saves a cosmic with all of it inside, sealed (cmd/cosmic/tabos/carry.tl), and the
+// Takes the desktop elsewhere: `cosmic desktop download` saves a cosmic with all of it inside, sealed (cmd/cosmic/tabos/carry.tl), and the
 // page of `cosmic desktop`, served from such a file, opens it in a browser that has no desktop of its own there.
 import {el} from './dom.js';
 import {beside} from './parts.js';

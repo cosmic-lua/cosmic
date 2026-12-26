@@ -187,14 +187,16 @@ local STEPS <const>: {Step} = {
   { name = "card", brings = "^postcard", words = "Make a postcard of it.", line = "cosmic postcard.tl", by = { "^cosmic %S*postcard%.tl" }, when = function(now: Now): boolean
     return now.joined ~= "" and now.has["sky.svg"] == true
   end,
-    after = "It has a back: `open postcard.html`\n\n{last} The sky is yours, and so is every program that drew it.\n\nThe machine goes on. `cosmic lock` keeps all of this behind a passkey. `open guide` shows more. `open chat` brings an AI agent, with a key of yours. `open guide home` puts cosmic on your computer." },
-  { name = "lock", door = true, words = "All of this is yours to keep. A passkey can lock it, so that only you open it again.", line = "cosmic lock",
-    by = { "^cosmic lock%s*$" }, when = function(now: Now): boolean return not now.locked end },
+    after = "It has a back: `open postcard.html`\n\n{last} The sky is yours, and so is every program that drew it.\n\nThe machine goes on. `cosmic desktop lock` keeps all of this behind a passkey. `open guide` shows more. `open chat` brings an AI agent, with a key of yours. `open guide home` puts cosmic on your computer." },
+  { name = "lock", door = true, words = "All of this is yours to keep. A passkey can lock it, so that only you open it again.", line = "cosmic desktop lock",
+    by = { "^cosmic desktop lock%s*$" }, when = function(now: Now): boolean
+      return not now.locked
+    end },
   { name = "docs", door = true, words = "What else could you draw? How to do it is written down, as all is that cosmic can do.", line = "cosmic docs Svg", by = { "^cosmic docs" } },
   { name = "guide", door = true, words = "All of this is one file, and it runs on your computer, too.", line = "open guide home", by = { "^open guide" } },
   { name = "git", door = true, words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
     by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
-  { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic key openrouter", by = { "^cosmic key %l", "^cosmic agent key %l" },
+  { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic agent key openrouter", by = { "^cosmic agent key %l" },
     when = function(now: Now): boolean return not now.model end, did = function(now: Now): boolean
       return now.model
     end,
@@ -234,9 +236,9 @@ end)()
 
 --- What is said once after a line that is no step: its name, its pattern, and the words.
 local ASIDES <const>: {{string}} = {
-  { "committed", "^git commit", "Only this tab has that. To send it: `cosmic key github`, then `git pr`" },
+  { "committed", "^git commit", "Only this tab has that. To send it: `cosmic agent key github`, then `git pr`" },
   { "tunneled", "^cosmic wireguard up", "You are inside. `cosmic wireguard status`" },
-  { "sends", "^cosmic key github$", "Your git can send now: `git push`, or `git pr`" },
+  { "sends", "^cosmic agent key github$", "Your git can send now: `git push`, or `git pr`" },
   { "finished", "^cosmic %S*lost%.tl", "You finished what they began." },
   { "thirteen", "^cat %S*%.night%-13$", "That one was not in the notes." },
 }
@@ -324,9 +326,9 @@ local SCENES <const>: {string: Scene} = {
   ["wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
     motd = "A private network, and no program to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
   ["prompt"] = { title = "cosmic as your prompt", first = "agent",
-    motd = "One prompt, for commands and for plain words.\n\nType a command, \27]8;;type:\als\27]8;;\a say. For words, it needs a key first: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
+    motd = "One prompt, for commands and for plain words.\n\nType a command, \27]8;;type:\als\27]8;;\a say. For words, it needs a key first: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
   ["agent"] = { title = "cosmic as your agent", first = "agent",
-    motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
+    motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
 }
 
 --- What /your/database says where no star is without a name.
@@ -353,18 +355,18 @@ cosmic FILE.tl                  run a program
 cosmic help                     all that cosmic does
 cosmic repl                     try Teal, a line at a time
 cosmic docs "what you want"     find how
-git clone URL                   someone's code, to change       (cosmic key github)
-open chat                       someone who writes programs   (cosmic key openrouter)
+git clone URL                   someone's code, to change       (cosmic agent key github)
+open chat                       someone who writes programs   (cosmic agent key openrouter)
 open agent                      one more of them, with a chat of its own
 LINE | comment WORDS            asks them about what a line prints
 tell WINDOW WORDS               says it to the agent there
 send                            sends the notes that you kept by Comment
 cosmic tailscale up             your other machines
 cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
-cosmic lock                     a lock that only your passkey opens
-cosmic download                 all of this, in one file
-cosmic store                    this desktop, for your other devices
-cosmic status                   how this tab stands           (cosmic update)
+cosmic desktop lock                     a lock that only your passkey opens
+cosmic desktop download                 all of this, in one file
+cosmic desktop store                    this desktop, for your other devices
+cosmic desktop status                   how this tab stands           (cosmic desktop update)
 
 open files                      more windows                  (open machines, open log)
 open search                     words in all windows and files (Cmd-F)
@@ -569,7 +571,7 @@ local class Story
         end
       end
       -- Who goes on without a passkey, or cannot make one, is not held up: `hint` speaks of it again.
-      if status ~= 0 and typed_part:find("^cosmic lock") ~= nil and self.offered == LOCK then
+      if status ~= 0 and typed_part:find("^cosmic desktop lock") ~= nil and self.offered == LOCK then
         follows = true
       end
       if status == REFUSED and typed_part:find(DRAW) ~= nil and now.changed and not (self.seen["refused"] == true) then

@@ -124,6 +124,7 @@ local Attachment = require("cosmic.agent.attachment")
 local Image = require("cosmic.image")
 local Ip = require("internal.cosmic.ip")
 local Judge = require("cosmic.agent.judge")
+local KeyWords = require("cmd.cosmic.agent_key_words")
 local Keys = require("cosmic.agent.keys")
 local OpenAI = require("cosmic.agent.openai")
 local Oauth = require("cosmic.oauth")
@@ -1657,7 +1658,7 @@ local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
   if rest == nil then return false end
   local word = if rest == "/auto" then "" else String.trim(rest) end
   if (r.io.env(JUDGE_AT) or "") ~= "" then
-    r.io.err("cosmic: agent: auto mode is the desktop's here: `cosmic hosts auto on` and `cosmic hosts auto off` in a terminal switch it")
+    r.io.err("cosmic: agent: auto mode is the desktop's here: `cosmic desktop hosts auto on` and `cosmic desktop hosts auto off` in a terminal switch it")
     return true
   end
   if not answers(r, got) then
@@ -2936,12 +2937,12 @@ local function key(r: Run, got: Flags.Parsed): integer
     local lines: mut {string} = {}
     for _, name in ipairs(Keys.PROVIDERS) do
       local variable = assert(Keys.VARIABLES[name])
-      lines[#lines + 1] = name .. ": " .. (if (r.io.env(variable) or "") ~= "" then "set by " .. variable
-        elseif kept[name] ~= nil then "kept in " .. path else "none" end) .. "\n"
+      lines[#lines + 1] = KeyWords.row(name, if (r.io.env(variable) or "") ~= "" then "set by " .. variable
+        elseif kept[name] ~= nil then "kept in " .. path else "" end)
     end
-    lines[#lines + 1] = "github: " .. (if (r.io.env("GITHUB_TOKEN") or "") ~= "" then "set by GITHUB_TOKEN"
+    lines[#lines + 1] = KeyWords.row(Keys.GITHUB, if (r.io.env("GITHUB_TOKEN") or "") ~= "" then "set by GITHUB_TOKEN"
       elseif (r.io.env("GITHUB_APP_CLIENT_ID") or "") ~= "" then "set by GITHUB_APP_CLIENT_ID"
-      elseif kept[Keys.GITHUB] ~= nil then "signed in, kept in " .. path else "none" end) .. "\n"
+      elseif kept[Keys.GITHUB] ~= nil then "signed in, kept in " .. path else "" end)
     return bare.written(r.complain, r.io.out(table.concat(lines)))
   end
   local variable = Keys.VARIABLES[provider]
@@ -2953,7 +2954,7 @@ local function key(r: Run, got: Flags.Parsed): integer
     return bare.refused
   end
   if variable == nil or #got.words > 1 then
-    r.complain("key: want one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github; the key itself is asked for, so that no history holds it")
+    r.complain(KeyWords.WANTS)
     return bare.refused
   end
   local given: string? = nil
@@ -2968,24 +2969,23 @@ local function key(r: Run, got: Flags.Parsed): integer
           return bare.undone
         end
         pkce = made
-        r.io.err("To sign in, open this page and paste the code it gives. Or paste an API key.\n\n  " ..
-            OpenRouterSignIn.url(made.challenge, "cosmic agent") .. "\n\nWhat you paste is not shown. Then Enter:")
+        r.io.err(KeyWords.question(provider, OpenRouterSignIn.url(made.challenge, "cosmic agent")))
       else
-        r.io.err("Paste the API key of " .. provider .. ", which is not shown, then Enter:")
+        r.io.err(KeyWords.question(provider))
       end
       given = unseen(Fs.stdin.fd)
     else
       given = r.io.read_line("")
     end
     if given == nil then
-      r.complain("key: no key was given")
+      r.complain(KeyWords.NONE_GIVEN)
       return bare.undone
     end
     local trimmed = String.trim(given)
     if pkce ~= nil and trimmed ~= "" then
       local traded, why = OpenRouterSignIn.key(trimmed, pkce.verifier, { timeout_ns = Clock.seconds(30) })
       if traded == nil then
-        r.complain("key: " .. tostring(why) .. "; nothing is kept")
+        r.complain(KeyWords.refused(tostring(why)))
         return bare.undone
       end
       trimmed = traded
@@ -2993,7 +2993,7 @@ local function key(r: Run, got: Flags.Parsed): integer
     given = trimmed
     local fault = Keys.fault(provider, trimmed)
     if fault ~= nil then
-      r.complain("key: " .. fault .. "; nothing is kept")
+      r.complain(KeyWords.refused(fault))
       return bare.refused
     end
   end
@@ -3002,8 +3002,7 @@ local function key(r: Run, got: Flags.Parsed): integer
     r.complain("key: " .. tostring(why))
     return bare.undone
   end
-  local said = if given == nil then "Forgotten.\n" else "Kept in " .. path .. ". " ..
-      "It goes to " .. provider .. " alone. The agent's sandboxed tools cannot read it.\n" end
+  local said = if given == nil then KeyWords.FORGOTTEN else KeyWords.kept(provider, path) end
   return bare.written(r.complain, r.io.out(said))
 end
 

@@ -27,6 +27,7 @@ local Markdown = require("cosmic.markdown")
 local type Measure = require("cmd.cosmic.tabos.measure")
 local Stream = require("cosmic.stream")
 local type Commands = require("cmd.cosmic.tabos.commands")
+local type verb_spec = require("cmd.cosmic.verb_spec")
 local type Stored = require("cmd.cosmic.tabos.store")
 local Story = require("cmd.cosmic.tabos.story")
 local type Key = require("cosmic.key")
@@ -446,7 +447,7 @@ local class Desk
   end
 
   --- Does the words of a command of the terminal that is the tab's own work, which the page knows by the number `talk`, typed in the folder `cwd`.
-  function command(self, ask: Ask): (Ask) | (nil, Failure)
+  function command(self, ask: Ask): Ask
     local number = Json.integer_of(ask["talk"]) or 0
     -- Opened when one is asked for, as the desktop's server is.
     local talk = require("cmd.cosmic.tabos.talk").new(function(what: string, with: Ask): (Ask) | (nil, Failure)
@@ -454,41 +455,41 @@ local class Desk
     end)
     local typed: mut {string} = {}
     for _, word in ipairs(Json.array_of(ask["words"]) or {}) do
-      typed[#typed + 1] = Json.string_of(word) or ""
+      local text = Json.string_of(word) or ""
+      typed[#typed + 1] = text
     end
-    local verb, rest = typed[1] or "", table.move(typed, 2, #typed, 1, {})
     local page = Json.string_of(ask["page"]) or ""
-    local text, why: string?, Failure? = nil, nil
-    if verb == "wireguard" then
-      local TunnelCommand = require("cmd.cosmic.tabos.tunnel_command")
-      local cwd = Json.string_of(ask["cwd"]) or ""
-      text, why = TunnelCommand.run(self.tunnel, { words = rest, origin = Json.string_of(ask["origin"]) or "", talk = talk,
-        leaves = function(): (true) | (nil, Failure)
-          self.sites:clear()
-          return talk:does("leave")
-        end,
-        file = function(name: string): (string) | (nil, Failure)
-          local real, unread = self.files:real(TunnelCommand.path(name, cwd))
-          if real == nil then return nil, unread end
-          local body, _ = self.files:read(real)
-          if body == nil then return nil, Failure.new("no such file: " .. name) end
-          return body
-        end })
-    elseif verb == "store" then
-      text, why = require("cmd.cosmic.tabos.store_command").run(self:store(), { words = rest, talk = talk, stamp = Json.string_of(ask["stamp"]) or "", written = Json.string_of(ask["written"]) }, self.unsaved, self.split)
-    elseif verb == "feedback" then
-      text, why = require("cmd.cosmic.tabos.feedback").run(self:store(), { words = rest, talk = talk, written = Json.string_of(ask["written"]),
-        about = "cosmic " .. (require("cmd.cosmic.version").build_name() or "of no release") .. (if page ~= "" then ", page " .. page else "" end) .. ", " .. (Json.string_of(ask["browser"]) or "") })
-    elseif require("cmd.cosmic.tabos.keeping").has(verb) then
-      text, why = require("cmd.cosmic.tabos.keeping").run({ words = typed, by_hand = ask["by_hand"] == true, talk = talk })
-    else
-      text, why = require("cmd.cosmic.tabos.commands").run(self:state((Json.string_of(ask["origin"]) or "") .. "/"), { words = typed, page = page, talk = talk })
-    end
-    if text == nil then return nil, why end
-    return { text = text }
+    local said = require("cmd.cosmic.tabos.verbs").run(typed, function(read: verb_spec.Read): (string) | (nil, Failure)
+      local verb, command = typed[1], read.path[1]
+      if verb == "wireguard" then
+        local TunnelCommand = require("cmd.cosmic.tabos.tunnel_command")
+        local cwd = Json.string_of(ask["cwd"]) or ""
+        return TunnelCommand.run(self.tunnel, { read = read, origin = Json.string_of(ask["origin"]) or "", talk = talk,
+          leaves = function(): (true) | (nil, Failure)
+            self.sites:clear()
+            return talk:does("leave")
+          end,
+          file = function(name: string): (string) | (nil, Failure)
+            local real, unread = self.files:real(TunnelCommand.path(name, cwd))
+            if real == nil then return nil, unread end
+            local body, _ = self.files:read(real)
+            if body == nil then return nil, Failure.new("no such file: " .. name) end
+            return body
+          end })
+      elseif verb == "desktop" and command == "store" and read.path[2] ~= "key" then
+        return require("cmd.cosmic.tabos.store_command").run(self:store(), { read = read, talk = talk, stamp = Json.string_of(ask["stamp"]) or "", written = Json.string_of(ask["written"]) }, self.unsaved, self.split)
+      elseif verb == "desktop" and command == "feedback" then
+        return require("cmd.cosmic.tabos.feedback").run(self:store(), { line = read.line, talk = talk, written = Json.string_of(ask["written"]),
+          about = "cosmic " .. (require("cmd.cosmic.version").build_name() or "of no release") .. (if page ~= "" then ", page " .. page else "" end) .. ", " .. (Json.string_of(ask["browser"]) or "") })
+      elseif verb ~= "desktop" or command == "store" or command == "status" or command == "update" then
+        return require("cmd.cosmic.tabos.commands").run(self:state((Json.string_of(ask["origin"]) or "") .. "/"), { read = read, page = page, talk = talk })
+      end
+      return require("cmd.cosmic.tabos.keeping").run({ read = read, by_hand = ask["by_hand"] == true, talk = talk })
+    end)
+    return { text = said.out, err = said.err, why = said.why, status = said.status }
   end
 
-  --- What `cosmic status` and its like have of this tab, whose page is at `site`.
+  --- What `cosmic desktop status` and its like have of this tab, whose page is at `site`.
   function state(self, site: string): Commands.Desk
     return { read = function(name: string): string
       return self:kept(name)
@@ -522,7 +523,7 @@ local class Desk
         local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
         local pkce = self.pkce
         if pkce == nil and pasted:sub(1, 3) ~= "sk-" then
-          return nil, Failure.new("another terminal signed in meanwhile: ask for a new code with `cosmic key openrouter`")
+          return nil, Failure.new("another terminal signed in meanwhile: ask for a new code with `cosmic agent key openrouter`")
         end
         local got, why = OpenRouterSignIn.key(pasted, if pkce ~= nil then pkce.verifier else "" end, { timeout_ns = Clock.seconds(30),
           request = function(method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)

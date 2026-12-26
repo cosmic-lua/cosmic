@@ -66,7 +66,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
     tools.append(no, yes, ...without); w.body.append(tools); no.focus();
   }
-  /** `cosmic store ask` in a window: words for the owner of the store, who alone can read them. */
+  /** `cosmic desktop store ask` in a window: words for the owner of the store, who alone can read them. */
   async function ask_here() {
     const w = show('ask', 'Ask for an invite', 520, 460), over = new AbortController(), {signal} = over, say = (...parts) => w.body.replaceChildren(...parts.map(one => typeof one === 'string' ? el('p', one, {className: 'empty'}) : one));
     const words = el('textarea', null, {className: 'words', rows: 5, maxLength: 4000}), wrong = el('p', '', {className: 'empty'}), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
@@ -86,7 +86,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
         }
         return {typed};
       };
-      try { return say(await tab.command(['store', 'ask'], {say() {}, ask}, {signal})); } catch (error) {
+      try { return say(await tab.command(['desktop', 'store', 'ask'], {say() {}, ask}, {signal})); } catch (error) {
         if (typed === null) return say(`You cannot ask now: ${error.message}`);
         wrong.textContent = `That did not work: ${error.message}`; typed = await written();
       }
@@ -124,7 +124,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
       wait(true); said.textContent = 'One moment.';
       let text;
       try {
-        text = await tab.command(['feedback'], {say() {}}, {written: held});
+        text = await tab.command(['desktop', 'feedback'], {say() {}}, {written: held});
         words.remove(); send.remove(); for (const one of more) one.remove();
       } catch (error) { text = `That did not work: ${error.message}`; }
       wait(false); said.textContent = text;
@@ -141,7 +141,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     // A press that was on its way when it came up sends nothing.
     setTimeout(() => { if (!sends) send.disabled = false; }, 1000);
   }
-  /** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
+  /** Offers to store the desktop, with the invite that a link brought: `cosmic desktop store on` with its code. */
   async function keep_here() {
     asking = true;
     const w = show('invitation', 'Keep your desktop?', 520, 340), say = (...words) => w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))), over = new AbortController(), {signal} = over;
@@ -157,17 +157,17 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     yes.onclick = async () => {
       say('One moment…'); passed = false;
       try {
-        const text = await tab.command(['store', 'on'], place, {signal, written: link.code});
+        const text = await tab.command(['desktop', 'store', 'on'], place, {signal, written: link.code});
         if (gone) return note(text);
         say(text); ends();
       } catch (error) {
-        if (gone) return passed ? note(`Your desktop may not open elsewhere yet: ${error.message}. \`cosmic store\` says how it stands.`) : undefined;
+        if (gone) return passed ? note(`Your desktop may not open elsewhere yet: ${error.message}. \`cosmic desktop store\` says how it stands.`) : undefined;
         yes.textContent = 'Try again'; say(`That did not work: ${error.message}`); w.body.append(tools);
       }
     };
     say('You are invited to keep this desktop: its files, keys and windows are saved as you work, and your passkey opens it on your other devices.',
       'It is sealed on this device, so nobody else can read it, not even the server. A lost passkey means lost files.',
-      'If you have a stored desktop on another device already, `cosmic store open` in the terminal says how to open it here.');
+      'If you have a stored desktop on another device already, `cosmic desktop store open` in the terminal says how to open it here.');
     // Not at once, as an answer that was on its way is none.
     tools.append(no, yes); w.body.append(tools); no.focus(); setTimeout(() => { yes.disabled = false; }, 1000);
   }
