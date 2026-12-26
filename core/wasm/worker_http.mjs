@@ -1,0 +1,178 @@
+// HTTP between a program and Cloudflare's runtime (worker.mjs), in the words of HTTP/1.1, with one exchange a connection: a
+// request that came for the program's own server (`ask`), and one that the program makes of another (`fetched`).
+
+const encoder = new TextEncoder(), decoder = new TextDecoder();
+/** The headers of one connection, which the next one has of its own. */
+const HOP = /^(connection|keep-alive|proxy-connection|transfer-encoding|content-length|upgrade|te|trailer|expect)$/i;
+/** How much waits to be read, by the program or by who asked, before more is taken; and the most bytes of a head. */
+const WAITING_MOST = 1 << 20, HEAD_MOST = 1 << 18;
+
+/** The bytes of one connection as they come, read as a head and a body. `taken` is called as they are read. */
+export class Incoming {
+  constructor() { Object.assign(this, {chunks: [], unread: 0, ended: false, wake: null, taken: null}); }
+  // The host may use the memory of what it gives again.
+  push(bytes) { this.chunks.push(bytes.slice()); this.unread += bytes.length; this.wake?.(); }
+  end() { this.ended = true; this.wake?.(); }
+  back(bytes) { if (bytes.length > 0) { this.chunks.unshift(bytes); this.unread += bytes.length; } }
+  /** The next bytes, `most` of them at most, or null at the end. */
+  async some(most = Infinity) {
+    while (this.chunks.length === 0) {
+      if (this.ended) return null;
+      await new Promise(done => { this.wake = done; });
+      this.wake = null;
+    }
+    const bytes = this.chunks.shift();
+    this.unread -= bytes.length;
+    if (bytes.length > most) this.back(bytes.subarray(most));
+    this.taken?.();
+    return bytes.subarray(0, most);
+  }
+  /** The bytes before the first `mark`, as text, which it takes too. */
+  async until(mark) {
+    let all = new Uint8Array();
+    for (;;) {
+      const bytes = await this.some();
+      if (!bytes) throw new Error('the connection ended before a whole message');
+      const from = Math.max(0, all.length - mark.length + 1), more = new Uint8Array(all.length + bytes.length);
+      more.set(all);
+      more.set(bytes, all.length);
+      all = more;
+      for (let at = from; at + mark.length <= all.length; at++) {
+        if (![...mark].every((letter, i) => all[at + i] === letter.charCodeAt(0))) continue;
+        this.back(all.subarray(at + mark.length));
+        return decoder.decode(all.subarray(0, at));
+      }
+      if (all.length > HEAD_MOST) throw new Error('a head of more than 256 KB');
+    }
+  }
+  /** The first line of a message, its headers, and how its body is told: its `length`, or null for one in chunks or to the end. */
+  async head() {
+    const [first, ...lines] = (await this.until('\r\n\r\n')).split('\r\n'), headers = new Headers();
+    let length = null, chunked = false;
+    for (const line of lines) {
+      const at = line.indexOf(':'), name = line.slice(0, at), value = line.slice(at + 1).trim();
+      if (/^content-length$/i.test(name)) length = Number(value);
+      if (/^transfer-encoding$/i.test(name)) chunked = /chunked/i.test(value);
+      if (!HOP.test(name)) headers.append(name, value);
+    }
+    return {first, headers, chunked, length: chunked ? null : length};
+  }
+  /** The body, piece by piece. */
+  async *body({chunked, length}) {
+    for (;;) {
+      let left = length ?? Infinity;
+      if (chunked) {
+        const size = await this.until('\r\n');
+        if (!/^[\da-f]{1,12}\s*(;|$)/i.test(size)) throw new Error('a chunk with no size');
+        left = parseInt(size, 16);
+      }
+      if (chunked && left === 0) return;
+      while (left > 0) {
+        const bytes = await this.some(left);
+        if (!bytes && left === Infinity) return;
+        if (!bytes) throw new Error('the connection ended before its message');
+        left -= bytes.length;
+        yield bytes;
+      }
+      if (!chunked) return;
+      await this.until('\r\n');
+    }
+  }
+}
+
+/** The headers as lines of a head. */
+const lines = headers => [...headers].filter(([name]) => !HOP.test(name)).map(([name, value]) => `${name}: ${value}\r\n`).join('');
+
+/** What `pieces` gives, as a stream that asks for each piece as it is read. */
+const streamed = (pieces, closed) => new ReadableStream({
+  async pull(to) {
+    try {
+      const {value, done} = await pieces.next();
+      if (!done) return to.enqueue(value);
+      to.close();
+    } catch (error) { to.error(error); }
+    closed();
+  },
+  cancel: closed,
+});
+
+/** Asks the server that listens at `port` of `host` for `request`, and resolves to its Response. `kept()` runs before any byte
+ *  of the answer goes on. */
+export async function ask(host, port, request, kept) {
+  const url = new URL(request.url), length = request.headers.get('content-length'), chunked = request.body !== null && length === null;
+  const came = new Incoming(), conn = host.connect(port, came);
+  came.taken = conn.taken;
+  const sized = request.body === null ? '' : chunked ? 'transfer-encoding: chunked\r\n' : `content-length: ${length}\r\n`;
+  conn.write(encoder.encode(`${request.method} ${url.pathname}${url.search} HTTP/1.1\r\nhost: ${url.host}\r\nconnection: close\r\n${sized}` +
+    lines([...request.headers].filter(([name]) => name !== 'host')) + '\r\n'));
+  let over = false;
+  const close = () => { over = true; conn.close(); };
+  const send = async () => {
+    for await (const bytes of request.body) {
+      // A server that has answered may leave the rest of what it was sent.
+      while (!over && !came.ended && conn.unsent() > WAITING_MOST) await new Promise(done => setTimeout(done, 5));
+      if (over || came.ended) return;
+      if (bytes.length === 0) continue;
+      if (chunked) conn.write(encoder.encode(bytes.length.toString(16) + '\r\n'));
+      conn.write(bytes.slice());
+      if (chunked) conn.write(encoder.encode('\r\n'));
+    }
+    if (chunked) conn.write(encoder.encode('0\r\n\r\n'));
+  };
+  if (request.body) send().catch(close);
+  try {
+    const head = await came.head(), status = Number(head.first.split(' ')[1]);
+    kept();
+    // What the program compressed goes on as it is.
+    const how = {status, headers: head.headers, encodeBody: head.headers.has('content-encoding') ? 'manual' : 'automatic'};
+    if (request.method === 'HEAD' || [204, 205, 304].includes(status)) {
+      close();
+      return new Response(null, how);
+    }
+    const pieces = (async function* () { for await (const bytes of came.body(head)) { kept(); yield bytes; } })();
+    const body = streamed(pieces, close);
+    // Of a body with a known length, whoever asked is told it.
+    return new Response(head.length === null ? body : body.pipeThrough(new FixedLengthStream(head.length)), how);
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+/** Gives a program what `body` has, as fast as it reads that: `at` has a `stopped`, and `taken`, which the host calls. */
+export async function pour(body, stream, at) {
+  for await (const bytes of body) {
+    if (at.stopped) return;
+    stream.push(bytes);
+    while (stream.unread > WAITING_MOST && !at.stopped) await new Promise(done => { at.taken = done; });
+  }
+}
+
+/** The scheme `tls:` of host.mjs: the program writes a request in the clear to the host and port that `url` names, and the runtime
+ *  makes it with `fetch`. It follows no redirect, which the program's own client does. */
+export function fetched(url, stream) {
+  const came = new Incoming(), gone = new AbortController(), handler = {
+    stopped: false, taken: null,
+    write: bytes => came.push(bytes),
+    unsent: () => came.unread,
+    close: () => { handler.stopped = true; gone.abort(); came.end(); handler.taken?.(); },
+  };
+  came.taken = () => stream.host.shared.changed();
+  (async () => {
+    const head = await came.head(), [method, path] = head.first.split(' ');
+    if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
+    const {headers} = head;
+    headers.delete('host');
+    const body = !head.chunked && !head.length ? undefined : streamed(came.body(head), () => {});
+    const answer = await fetch(`https://${url.slice(4)}${path}`, {method, headers, signal: gone.signal, redirect: 'manual',
+      body: head.length ? body.pipeThrough(new FixedLengthStream(head.length)) : body});
+    // The runtime has undone what compressed the body, so neither that nor its length holds.
+    const told = [...answer.headers].filter(([name]) => name !== 'content-encoding');
+    stream.push(encoder.encode(`HTTP/1.1 ${answer.status} ${answer.statusText}\r\nconnection: close\r\n${lines(told)}\r\n`));
+    if (answer.body) await pour(answer.body, stream, handler);
+    stream.end();
+  })().catch(error => { if (!handler.stopped) stream.fail(error.message); });
+  stream.opened();
+  return handler;
+}
+fetched.direct = true;

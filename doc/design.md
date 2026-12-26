@@ -269,6 +269,19 @@ hide or notice: how many files there are and how long, an older copy of a
 file or of a part put back, and a file cut short. Other code of the same origin is trusted.
 [`core/wasm/host_check.mjs`] stops it at random points and checks what is left.
 
+The same host runs a web server as a Worker at Cloudflare
+([`core/wasm/worker.mjs`]). One Durable Object holds the program and gives it
+each request at the port it listens at. The program's files under `/data` are
+rows of the object's own SQLite. What the program writes waits in memory until
+the program waits or something it says goes out, and then goes in place in one
+transaction. So an answer never tells of what is not kept, a stop at any moment
+leaves the files as they were at one, and a sync costs nothing. An object that nobody asks is
+dropped from memory, with no signal, and costs nothing until the next request
+starts it: so the host sets no timer for a wait that has no end. No clock moves
+there while the thread is held, so a sleep under a call of C is over at once.
+None of this needs JSPI. [`core/wasm/worker_check.mjs`] runs it in Cloudflare's
+own runtime, and stops that while it answers.
+
 zig's bundled musl is the libc on Linux, and its libSystem stubs are
 the link target on macOS. the zig pin is therefore the libc pin. a
 file names the zig version and the sha256 of each host's tarball.
@@ -2330,6 +2343,8 @@ with the status `proposed`.
 [`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
+[`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
+[`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl

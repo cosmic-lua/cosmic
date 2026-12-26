@@ -1205,7 +1205,8 @@ export class Host {
       // Nothing tells of a socket that has sent its bytes, so that is asked for.
       if (list.some(([fd, events]) => (events & POLL_OUT) && this.descriptors.get(fd)?.open)) left = Math.min(left, 10);
       await new Promise(resolve => {
-        const timer = setTimeout(resolve, left);
+        // One that never ends has none: a timer keeps the program of a Worker in memory, and paid for (worker.mjs).
+        const timer = left === 0x7fffffff ? undefined : setTimeout(resolve, left);
         this.wake = () => { clearTimeout(timer); resolve(); };
       });
       this.wake = null;
@@ -1611,7 +1612,12 @@ export class Host {
           if (ready) events.push({said, tag, errno: !open ? E.BADF : open.failed || 0, bytes: open?.unread ?? 1, closed: open?.ended && !open.unread});
         }
         if (events.length === 0 && first) {
-          while (now(first.clock) < first.until);
+          // In a Worker no clock moves while the thread is held: the sleep is over then, as it would never be.
+          for (let last = 0n, still = 0; last < first.until && still < 1e6;) {
+            const at = now(first.clock);
+            still = at === last ? still + 1 : 0;
+            last = at;
+          }
           events.push({said: first.said, tag: 0, errno: 0, bytes: 0, closed: false});
         }
         events.forEach(({said, tag, errno, bytes, closed}, i) => {
