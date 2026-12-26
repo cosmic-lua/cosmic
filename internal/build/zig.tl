@@ -480,7 +480,7 @@ end
 --- but the first to finish discard theirs.
 -- A `lib-<key>` no record set names any more (each record edit leaves the one before, 234 MB for zig 0.17) is removed
 -- once no run has used it for thirty days ([`retire`]).
--- TODO: drop patch/zig-lib/ and this function's call once bin/zig.pin
+-- TODO: drop patch/zig-lib/01 to 06 once bin/zig.pin
 -- names a zig whose library carries its fixes (cosmic-lua/zig's branches
 -- cache-same-contents-hit and build-root-path, not yet sent upstream).
 local function patched_lib(root: string, install: string): string?, string
