@@ -502,6 +502,14 @@ function standalone.set_arg(argv: {string}, file: string): {integer: string}
   return arguments
 end
 
+--- Has the program that is to run measure itself where `COSMIC_MEASURE` names a file for that ([`cosmic.measure`]). One that cannot
+--- be written stops no program.
+function standalone.measure()
+  if sys.getenv("COSMIC_MEASURE") == nil then return end
+  local begun, why = require("cosmic.measure").begin()
+  if begun == nil then log:complain("COSMIC_MEASURE: " .. tostring(why)) end
+end
+
 --- Runs `argv[2]` standalone: `argv` is the whole command line, `--standalone`
 --- at slot 1, so the file sees what follows its own path, and its path at
 --- `argv[0]`. `by_environment` says that COSMIC_STANDALONE=1 made this run
@@ -549,6 +557,7 @@ function standalone.run(argv: {string}, by_environment?: boolean, name?: string)
     end
     return if outcome.refused then exit_status.uncompiled else 5 end
   end
+  standalone.measure()
   local arguments = standalone.set_arg(argv, file)
   -- The words are the `...` of the file's top level, as they are of a chunk of `cosmic -e`.
   local main = standalone.entry(standalone.call(chunk, table.unpack(argv, 3)))
