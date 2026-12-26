@@ -1007,7 +1007,7 @@ async function back() {
   if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
   top ??= windows.get('terminal 1');
   pen.fresh();
-  await layouts(true);
+  await layouts(true); setTimeout(lifted, START_MS);
   if ((await tab.files()).some(file => file.path === LOOK)) await dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message));
   front(top); ((!top.terminal && top.chat?.text) || (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
 }
@@ -1209,16 +1209,17 @@ function lays() {
     const {places} = await cosmic('layout', {width, height, spots: all.map(({id, at}) => ({id, ...at}))}).catch(error => { note(error.message); return {places: []}; });
     if (mine !== laying) return;
     if (pressed) { waits = true; return; }
-    for (const {id, x, y, width: wide, height: tall} of places) {
+    for (const {id, x, y, width: wide, height: tall, moved} of places) {
       const w = all.find(w => w.id === id);
       Object.assign(w.node.style, {left: x + 'px', top: y + 'px', width: wide + 'px', height: tall + 'px'});
       // It stays of the column that it was put in, also while there is room for fewer.
-      w.at = {across: w.at?.across ?? (x + wide / 2) / width, down: (y + tall / 2) / height};
+      w.at = {across: moved || !w.at ? (x + wide / 2) / width : w.at.across, down: (y + tall / 2) / height};
     }
   });
 }
-let pressed = false, waits = false;
-const lifted = () => { pressed = false; if (waits) { waits = false; lays(); } };
+/** At the start the windows that were there come one after another, each with its column, so the first layout waits for them. */
+let pressed = true, waits = false;
+const START_MS = 2000, lifted = () => { pressed = false; if (waits) { waits = false; lays(); } };
 addEventListener('pointerdown', () => { pressed = true; }, true); addEventListener('pointerup', lifted, true); addEventListener('pointercancel', lifted, true);
 // A mouse that is let go over a page in a frame tells only that page.
 addEventListener('pointermove', event => { if (pressed && !event.buttons) lifted(); }, true);
@@ -1230,7 +1231,7 @@ const used = new Set(), expected = new Map();
 const ahead = new Map(), AHEAD_MS = 2000;
 function el(name, text, more = {}) { const node = document.createElement(name); if (text != null) node.textContent = text; return Object.assign(node, more); }
 function front(w) {
-  const was = w.node.classList.contains('front');
+  const was = w.node.classList.contains('front') && stack()[0] === w;
   w.node.style.zIndex = ++height;
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
   w.node.dispatchEvent(new Event('turn', {bubbles: true})); if (!was) lays();
@@ -1285,7 +1286,7 @@ function show(key, title, wide, tall, right = false, id = expected.get(key)) {
       const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop, at = {left: node.offsetLeft, top: node.offsetTop};
       head.setPointerCapture(event.pointerId);
       head.onpointermove = e => { node.style.left = e.clientX - x + 'px'; node.style.top = Math.max(0, e.clientY - y) + 'px'; };
-      head.onpointercancel = () => { head.onpointermove = null; };
+      head.onpointercancel = () => { head.onpointermove = null; lays(); };
       head.onpointerup = e => {
         const moved = e.clientX - x !== at.left || e.clientY - y !== at.top; head.onpointermove = null;
         if (moved && layout === 'columns') { const desk = $('desk').getBoundingClientRect(); stands_at(w, e.clientX - desk.left, e.clientY - desk.top); }

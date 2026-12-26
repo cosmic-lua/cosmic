@@ -1139,7 +1139,7 @@ local class Desk
       end
       local places: mut {Json.Value} = {}
       for _, at in ipairs(Layout.columns(width, height, spots)) do
-        places[#places + 1] = { id = at.id, x = at.x, y = at.y, width = at.width, height = at.height }
+        places[#places + 1] = { id = at.id, x = at.x, y = at.y, width = at.width, height = at.height, moved = at.moved }
       end
       return { places = Json.array(places) }
     elseif what == "row" then

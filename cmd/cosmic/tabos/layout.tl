@@ -21,6 +21,8 @@ local record Layout
     y: integer
     width: integer
     height: integer
+    --- whether the layout took it from its column, to fill one that was empty
+    moved: boolean
   end
 end
 
@@ -62,6 +64,7 @@ function Layout.columns(width: integer, height: integer, spots: {Layout.Spot}): 
       return a > b
     end)
   end
+  local moved: mut {integer: boolean} = {}
   while #columns[fewest()]! == 0 do
     local most = 1
     for i, column in ipairs(columns) do
@@ -70,7 +73,9 @@ function Layout.columns(width: integer, height: integer, spots: {Layout.Spot}): 
     -- The one in front stays where the person has just put it.
     local from = columns[most]!
     local last = if from[#from] == 1 then #from - 1 else #from end
-    table.insert(columns[fewest()]!, table.remove(from, last)!)
+    local one = table.remove(from, last)!
+    moved[one] = true
+    table.insert(columns[fewest()]!, one)
   end
   local wide = (width - GAP) // count - GAP
   for c, column in ipairs(columns) do
@@ -90,7 +95,7 @@ function Layout.columns(width: integer, height: integer, spots: {Layout.Spot}): 
     end
     for _, one in ipairs(column) do
       local high = if one <= last_open then tall else LINE end
-      table.insert(places, { id = spots[one]!.id, x = GAP + (c - 1) * (wide + GAP), y = y, width = wide, height = high })
+      table.insert(places, { id = spots[one]!.id, x = GAP + (c - 1) * (wide + GAP), y = y, width = wide, height = high, moved = moved[one] == true })
       y = y + high + step
     end
   end
