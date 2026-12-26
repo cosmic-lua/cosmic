@@ -182,6 +182,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`apps/view.tl`]: apps/view.tl
+[`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
 [`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl
@@ -209,7 +210,6 @@ token: those go by the browser. The config and the token lie with the node's key
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
-[`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js

@@ -31,10 +31,11 @@ function take(handle, size, at) {
   return bytes;
 }
 
-/** Gives `work` each number below `count`, some at once. */
+/** Gives `work` each number below `count`, some at once. Where one fails no other starts, and those at work end first. */
 async function each(count, work) {
-  let next = 0;
-  await Promise.all(Array.from({length: AT_ONCE}, async () => { while (next < count) await work(next++); }));
+  let next = 0, failed = null;
+  await Promise.all(Array.from({length: AT_ONCE}, async () => { while (next < count && !failed) try { await work(next++); } catch (error) { failed ??= error; } }));
+  if (failed) throw failed;
 }
 
 /** The files `built.N`, each by its name, but for those in `but`. */
@@ -47,7 +48,9 @@ async function held(but = new Set()) {
 async function drop(but) {
   kept = null;
   await using('built', handle => handle.truncate(0));
-  for (const [name] of await held(but)) await directory.removeEntry(name);
+  let wrong = null;
+  for (const [name] of await held(but)) await directory.removeEntry(name).catch(error => { wrong ??= error; });
+  if (wrong) throw wrong;
 }
 
 /** What the last write left, each a path, a Blob or null for a directory, a mode, when it changed and its number; or nothing. What
@@ -60,9 +63,8 @@ async function read() {
     return JSON.parse(decoder.decode(await unseal(all.subarray(0, IV), all.subarray(IV))));
   });
   if (!said) { await drop(); return []; }
-  const files = [];
-  for (const {path, size, mode, at, ino, file, blocks} of said.files) {
-    if (path === published && said.by !== import.meta.url) continue;
+  const files = [], ours = said.files.filter(({path}) => path !== published || said.by === import.meta.url);
+  for (const {path, size, mode, at, ino, file, blocks} of ours) {
     const parts = [];
     if (blocks) await using(`built.${file}`, handle => each(blocks.length, async i => {
       const bytes = take(handle, Math.min(BLOCK, size - i * BLOCK) + SEAL, i * (BLOCK + SEAL));
@@ -72,19 +74,21 @@ async function read() {
     files.push([path, blocks ? new Blob(parts) : null, mode, at, ino]);
   }
   // Only what opened whole stands for the next write.
-  kept = said.files;
+  kept = ours;
   return files;
 }
 
 /** Writes `files` in place of what there is, of which the blocks that are the same stay. */
 async function write(files) {
-  const was = new Map((kept ?? []).map(one => [one.path, one])), taken = new Set([...was.values()].map(one => one.file)), now = [];
+  const stays = new Set(files.filter(([, blob]) => blob).map(([path]) => path)), was = new Map((kept ?? []).filter(one => one.blocks && stays.has(one.path)).map(one => [one.path, one]));
+  const taken = new Set([...was.values()].map(one => one.file)), names = new Set([...taken].map(file => `built.${file}`)), now = [];
   const all = files.reduce((sum, [, blob]) => sum + (blob?.size ?? 0), 0), {quota, usage} = await navigator.storage.estimate();
   let here = 0;
   for (const [, file] of await held()) here += (await file.getFile()).size;
   // An empty state is none.
   if (!files.length || quota - usage + here < all + ROOM) return drop();
-  // Until the first block changes, what there is stands.
+  // What no file of these goes on from makes room first. But for that, what there is stands until the first block changes.
+  if ((await held(names)).length) await drop(names);
   let emptied;
   const empties = () => emptied ??= using('built', handle => handle.truncate(0));
   kept = null;
@@ -92,12 +96,12 @@ async function write(files) {
     if (!blob) { now.push({path, mode, at, ino}); continue; }
     const old = was.get(path), blocks = [];
     let file = old?.file ?? 0;
-    if (!old?.blocks) { while (taken.has(file)) file++; taken.add(file); }
+    if (!old) { while (taken.has(file)) file++; taken.add(file); }
     await using(`built.${file}`, async handle => {
       const count = Math.ceil(blob.size / BLOCK);
       await each(count, async i => {
         const bytes = new Uint8Array(await blob.slice(i * BLOCK, (i + 1) * BLOCK).arrayBuffer()), digest = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))));
-        if (old?.blocks?.[i]?.digest === digest) { blocks[i] = old.blocks[i]; return; }
+        if (old?.blocks[i]?.digest === digest) { blocks[i] = old.blocks[i]; return; }
         const iv = fresh(), sealed = new Uint8Array(await seal(iv, bytes));
         await empties();
         put(handle, sealed, i * (BLOCK + SEAL));
@@ -108,15 +112,16 @@ async function write(files) {
     });
     now.push({path, size: blob.size, mode, at, ino, file, blocks});
   }
-  await drop(new Set(now.filter(one => one.blocks).map(one => `built.${one.file}`)));
   await using('built', async handle => {
     const iv = fresh();
+    handle.truncate(0);
     put(handle, new Uint8Array(await new Blob([iv, await seal(iv, encoder.encode(JSON.stringify({by: import.meta.url, files: now})))]).arrayBuffer()), 0);
   });
   kept = now;
 }
-/** Does `work`; where that fails, what is on the disk goes, as nothing reads it and it takes the room of the person's files. */
-const whole = work => work.catch(async error => { await drop().catch(() => {}); throw error; });
+/** Does `work`; where that fails, what is on the disk goes, as nothing reads it and it takes the room of the person's files. But a file
+ *  that the worker of the page before still holds is no damage. */
+const whole = work => work.catch(async error => { if (error?.name !== 'NoModificationAllowedError') await drop().catch(() => {}); throw error; });
 
 let last = Promise.resolve();
 self.onmessage = ({data}) => {
