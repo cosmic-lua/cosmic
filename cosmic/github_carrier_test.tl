@@ -2,12 +2,14 @@
 --- push makes there, and what each refuses. No network.
 
 local Clock = require("cosmic.clock")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local GitFixture = require("internal.build.git_fixture")
 local Github = require("cosmic.github")
 local GithubCarrier = require("cosmic.github_carrier")
 local GithubHostFixture = require("internal.build.github_host_fixture")
+local type Http = require("cosmic.http")
 local Test = require("cosmic.test")
 
 Test.policy{ grants = { { path = "testdata/git", letters = "r" } } }
@@ -63,6 +65,60 @@ local function test_clone_brings_the_history_and_the_files(tmp: string)
   end
 end
 
+--- What the host of public files does not give comes from the API.
+local function test_files_come_by_the_api_where_their_host_refuses(tmp: string)
+  local host = hosted(tmp, false)
+  local request = assert(host:options().request)
+  local repo = assert(Git.clone(URL, tmp .. "/clone", { timeout_ns = TIMEOUT, carrier = GithubCarrier.new("", assert(Github.repository(URL)), {
+    timeout_ns = TIMEOUT, request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+      if url:find("raw.githubusercontent.com", 1, true) ~= nil then
+        return { status = 200, headers = {}, body = "other" }
+      end
+      return request(method, url, opts)
+    end }) }))
+  local status = assert(repo:status())
+  assert(#status.staged + #status.unstaged + #status.untracked == 0)
+end
+
+--- What fails for a moment is asked for again there, and not from the API, which answers few without a token.
+local function test_what_fails_once_is_asked_for_again(tmp: string)
+  for _, private in ipairs({ false, true }) do
+    local host = hosted(tmp .. "/" .. tostring(private), private)
+    host.asked = {}
+    local request = assert(host:options().request)
+    local first: mut {string: boolean} = {}
+    local token = if private then "secret" else "" end
+    assert(Git.clone(URL, tmp .. "/" .. tostring(private) .. "/clone", { timeout_ns = TIMEOUT, carrier = GithubCarrier.new(token, assert(Github.repository(URL)), {
+      timeout_ns = TIMEOUT, request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+        if (url:find("raw.githubusercontent.com", 1, true) ~= nil or url:find("/graphql", 1, true) ~= nil) and first[url] == nil then
+          first[url] = true
+          return nil, Failure.new("the connection broke")
+        end
+        return request(method, url, opts)
+      end }) }))
+    assert(next(first) ~= nil)
+    for _, line in ipairs(host.asked) do
+      assert(line:find("git/blobs", 1, true) == nil, line)
+    end
+  end
+end
+
+--- The texts of a private repository come together, and a file that is no text by itself.
+local function test_private_texts_come_in_one_request(tmp: string)
+  local host = hosted(tmp, true)
+  commit(host:repo(), "binary", "a\0b", "binary")
+  host.asked = {}
+  local repo = clone(host, "secret", tmp .. "/clone", 1)
+  local status = assert(repo:status())
+  assert(#status.staged + #status.unstaged + #status.untracked == 0)
+  local texts, files = 0, 0
+  for _, line in ipairs(host.asked) do
+    if line:find("/graphql", 1, true) ~= nil then texts = texts + 1 end
+    if line:find("git/blobs", 1, true) ~= nil then files = files + 1 end
+  end
+  assert(texts == 1 and files == 1, table.concat(host.asked, "\n"))
+end
+
 --- With a depth the history is cut, and a later fetch with a greater one brings the rest.
 local function test_a_depth_cuts_the_history_and_a_greater_one_mends_it(tmp: string)
   local host = hosted(tmp, false)
@@ -88,7 +144,7 @@ local function test_commits_and_trees_are_made_again(tmp: string)
   assert(assert(Fs.read(tmp .. "/clone/deep/er/x.txt")) == "x\n")
 end
 
---- A file's bytes are held to its name: the file host's wrong ones are asked for again from the API, whose wrong ones
+--- A file's bytes are held to its name: the file host is asked again for wrong ones, and those of the API
 --- are the failure, and nothing is left of the clone.
 local function test_a_wrong_file_is_refused(tmp: string)
   local host = hosted(tmp, false)
