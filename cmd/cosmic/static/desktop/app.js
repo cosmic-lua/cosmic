@@ -293,7 +293,7 @@ const tab = {
   talking: (home = SESSIONS) => talks().some(w => w.sessions === home && (w.chat.busy || w.due)) || in_terminal(home),
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
   /** What acts at the desktop for a program, an app, or a page that leads elsewhere, as an agent may: whoever takes it ends it. */
-  hand() { const agent = tab.agent(null, null); agent.quiet = agent.line = true; working(); return agent; },
+  hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
   /** Sends the words of `quote` to the chat with `remark`; without one, they wait there for what the person writes next. `terminal` ran the line, which the person `typed`, or a script did. */
   async comment(quote, remark, terminal, typed = true) {
     if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic key openrouter');
@@ -729,6 +729,8 @@ const closed = new Map();
 let closed_read = Promise.resolve();
 /** Whether the text of `w` that is not saved is not kept with the window either: it is of no file, or has more letters than this. */
 const DRAFT_MOST = 1 << 20, too_long = w => w.unkept?.()?.length > (w.path === undefined ? 0 : DRAFT_MOST);
+/** Whether `w` loses a change as it closes. */
+const loses = w => !!w.unsaved && (w.unkept?.() === undefined || too_long(w));
 const files_of = async id => (await cosmic('files')).files.map(({path}) => path).filter(path => path.startsWith(home_of(id)));
 const row_of = ({text, past, entered, draft, body, ...row}) => row;
 /** What the file of the closed window `id` says. Any program may have written it, so it opens no site and no app, and takes no other window's id. */
@@ -759,7 +761,8 @@ function puts_by(w) {
   if (w.lost) return;
   // Of a talk whose program did not start yet, only its files say whether there is one.
   const talked = w.chat?.id > 0 || (w.chat?.id === 0 && !w.terminal && (w.chat.busy || w.chat.sent.length > 0)), unsure = !!w.chat && w.chat.id === null, one = record(w), {id} = w;
-  if (w.agent || !(talked || unsure || one.draft !== undefined || w.terminal?.past.length)) return;
+  // One that an agent opened is kept for the words of the person's in it alone.
+  if ((w.agent && one.draft === undefined) || !(talked || unsure || one.draft !== undefined || w.terminal?.past.length)) return;
   const title = w.name ?? w.heading(), said = w.says(), whole = {...one, kind: w.kind(), title, closed: new Date().toISOString()};
   const keep = async () => {
     await kernel.saving;
@@ -1015,7 +1018,7 @@ const desk = {
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
-  settings, view: visit, meant: tab.meant, closed, contents, reopened, removes,
+  settings, view: visit, meant: tab.meant, closed, contents, reopened, removes, loses,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -1126,7 +1129,7 @@ function show(key, title, wide, tall, right = false, id = expected.get(key)) {
       if (event.target.closest('button, select')) return;
       if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true});
     };
-    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure && (w.unkept?.() === undefined || too_long(w))) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
+    head.lastElementChild.onclick = event => { if (!w.sure && loses(w)) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     node.querySelector('.seek').onclick = () => seeks.open(w);
     node.querySelector('.tag').onclick = () => types_tags(w);
     // Once the first prompt is there, and whoever opens it has said what it is.
@@ -1490,7 +1493,7 @@ async function rule() {
   let said = '', wrong = '';
   try {
     if (await kernel.bytes(RULES)) {
-      const hand = Object.assign(tab.hand(), {from: RULES, line: false}), text = [new TextDecoder(), new TextDecoder()];
+      const hand = Object.assign(tab.hand(), {from: RULES}), text = [new TextDecoder(), new TextDecoder()];
       const program = kernel.start([RULES], {agent: hand, inside: true, env: {HOME: '/home/tab'}, out: (bytes, fd) => { const more = text[fd - 1].decode(bytes, {stream: true}); if (fd === 1) said = (said + more).slice(0, 1 << 20); else wrong = (wrong + more).slice(-2000); }});
       const late = setTimeout(() => { wrong = 'it took too long'; program.kill(); }, RULES_MOST_MS);
       try { if (await program.done) wrong ||= 'it failed'; else wrong = ''; } finally { clearTimeout(late); hand.end(); }
@@ -1716,7 +1719,7 @@ function teal(w) {
       if (window !== undefined) front(at);
       if (at && find !== undefined) seeks.open(at, [...String(find)].slice(0, FIND_MOST).join(''));
     },
-    hand: own => Object.assign(tab.hand(), {page: w, line: false, own: own === true, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null})});
+    hand: own => Object.assign(tab.hand(), {page: w, own: own === true, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null})});
   return w;
 }
 /** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, or a site, which `hand` asks for. */

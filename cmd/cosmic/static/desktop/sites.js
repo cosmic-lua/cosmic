@@ -127,7 +127,7 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
     };
     /** Who asks the person where a page leads to another site. */
     let helper = null, noes = 0;
-    const hand = () => helper ??= Object.assign(tab.hand(), {page: w, line: false, from: `the page ${named(w)}`, noes}), rests = () => { helper?.end(); noes = helper?.noes ?? noes; helper = null; };
+    const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`, noes}), rests = () => { helper?.end(); noes = helper?.noes ?? noes; helper = null; };
     w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
     const go = (...how) => settled = goes(...how);
     async function goes(next, init = {}, going = true) {

@@ -36,9 +36,10 @@ assert.deepEqual(await p.evaluate(async()=>{const k=tab.kernel,real=k.cosmic,sai
  try{for(const named of [false,true])await k.connect('tls','nas:443',{guarded:true,agent:{reach:async()=>{}}},({why})=>{if(why)said.push(why);},()=>{},{held:true,named}).catch(error=>said.push(error.message));}finally{k.cosmic=real;}return said.map(one=>/name it in the grant/.test(one)?'refused':one);}),['refused','dialed']);
 const churn=await p.evaluate(async()=>{let over=false;const e=new TextEncoder(),busy=(async()=>{for(let i=0;!over;i++){await tab.kernel.write('tmp'+i%5,e.encode('x'+i));await tab.kernel.remove('tmp'+i%5);}})(),bad=[];
  for(let i=0;i<10;i++){let said='';const status=await tab.kernel.start(['--version'],{out:b=>said+=new TextDecoder().decode(b)}).done;if(status)bad.push(said);}over=true;await busy;return bad;});assert.deepEqual(churn,[]);
-// An editor that is not saved goes by a line of the person's that says so. Whoever else does it asks first.
-await runs('edit n.txt');await p.locator('.window textarea').last().fill('unsaved');const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.unsaved).id),unsaved=()=>p.evaluate(()=>tab.desk.windows().filter(w=>w.unsaved).length);await p.evaluate(()=>tab.front().input.focus());
-await runs(`echo close > /dev/windows/${id}/ctl`);assert.equal(await unsaved(),1);
-{const said=await p.evaluate(async window=>{const hand=Object.assign(tab.kernel.hand(),{from:'an app',line:false}),asked=[];hand.asker={ask:async text=>{asked.push(text);return false;}};try{await hand.does('remove',{window});}catch(error){asked.push(error.message);}finally{hand.end();}return asked;},id);assert.match(said[0],/remove .* for good/);assert.match(said[1],/said no/);}
-assert.equal(await unsaved(),1);await runs(`rm -r /dev/windows/${id}`);assert.equal(await unsaved(),0);
+// A window with a text that is not saved closes for whoever asks, with no question, and the text stays with it until it is removed.
+await runs('edit n.txt');await p.locator('.window textarea').last().fill('unsaved');const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.unsaved).id),there=()=>p.evaluate(id=>[tab.desk.windows().some(w=>w.id===id),tab.desk.closed.has(id)],id);
+const does=what=>p.evaluate(async([what,window])=>{const hand=Object.assign(tab.kernel.hand(),{from:'an app'}),asked=[];hand.asker={ask:async text=>{asked.push(text);return false;}};try{await hand.does(what,{window});}finally{hand.end();}return asked;},[what,id]);
+assert.deepEqual(await does('close'),[]);assert.deepEqual(await there(),[false,true]);
+await p.evaluate(()=>tab.front().input.focus());await runs(`open ${id}`);await p.waitForFunction(()=>[...document.querySelectorAll('.window textarea')].some(text=>text.value==='unsaved'));
+assert.deepEqual(await does('remove'),[]);assert.deepEqual(await there(),[false,false]);
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});

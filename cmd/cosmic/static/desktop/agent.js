@@ -518,23 +518,19 @@ export class Agent {
     this.put(w, place);
     this.desk.did(this, `placed “${w.heading()}”`, w);
   }
-  /** Whether `w` holds words of the person's that are nowhere else. */
-  holds(w) { return !!(w.unsaved || w.chat?.unsent().trim()); }
+  /** Closes a window, whoever asks. What was not saved stays with it (`puts_by` in app.js); where it cannot, the window stays. */
   close({window, sure = false}) {
     const w = this.window(window), title = w.name ?? w.heading();
     if (w.main) throw new Error('the first terminal stays: it cannot close');
-    if (!sure && this.holds(w)) throw new Error(`window ${window}, ${plainly(title)}, holds a text of the person's that is not saved: ask them to save it or send it. \`rm -r /dev/windows/${window}\` closes it without that text, where they agree`);
+    if (!sure && this.desk.loses(w)) throw new Error(`window ${window}, ${plainly(title)}, holds a change that is not saved and cannot be kept with it: save it first, or drop it by \`rm -r /dev/windows/${window}\``);
     this.free(w);
     w.sure = true; w.shut();
     this.desk.did(this, `closed “${title}”`);
   }
-  /** Removes a window, open or closed, with what it held: a chat with its session, an editor with a text that is not saved. A line of the
-   *  person's does so (`line`). Whoever else does asks first, but for a window of its own with no such text. */
+  /** Removes a window, open or closed, with what it held: a chat with its session, an editor with a text that is not saved. */
   async remove({window}) {
     const {desk} = this, shut = desk.closed.get(window), w = shut ? null : this.window(window), title = shut?.title ?? w.name ?? w.heading();
-    // It leaves no old copy, as a file does that an agent changes.
-    if (!this.line && (w?.agent !== this || this.holds(w)) && !await this.asker.ask(`Let ${this.from ?? 'the agent'} remove “${plainly(title)}” for good?`, 'What the window holds goes with it.', {by: this})) throw new Error('the person said no');
-    if (w?.node.isConnected) await this.close({window, sure: true});
+    if (w) await this.close({window, sure: true});
     await desk.removes(window);
     desk.did(this, `removed “${title}”`);
   }

@@ -63,7 +63,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
 - A window keeps what is its own in `.local/share/windows/ID`: the sessions of its agent, and, once it is closed, what it showed. So a closed
   chat or terminal, or a text that was not saved, is still in `/dev/windows`, with `"open":false` in its `ctl`, until `rm -r /dev/windows/ID`
-  removes it with that folder; an agent asks first. `open ID` opens it again. A window that only shows a file leaves nothing.
+  removes it with that folder. An agent and an app close and remove windows as the person does, with no question. `open ID` opens it again. A window that only shows a file leaves nothing.
 - A page that an agent draws shows what is in it. Its scripts read nothing else: no file, no site, no command, and none of the calls above.
   A link asks the person each time, unless its host has a yes. A site of the tailnet or the tunnel then opens in its window, and any other
   in a tab of the browser. What goes

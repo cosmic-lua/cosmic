@@ -105,7 +105,8 @@ print(w.file, table.concat(w.problems, "; "))`;
   {const all=(await term()).split('agent sessions').at(-1);ok('chat and terminal lose nothing of each other',/between/.test(all)&&/claude-sonnet[^\n]*watch/.test(all),all.slice(-900));}
   // What is unsent stays, whatever the agent does; what works ends with its window.
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});
-  ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.does('close',{window:id}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));
+  await p.evaluate(async id=>{const hand=tab.kernel.hand();try{await hand.does('close',{window:id});}finally{hand.end();}},own);const shut=await p.evaluate(id=>!tab.desk.windows().some(w=>w.id===id)&&tab.desk.closed.has(id),own);await p.evaluate(id=>tab.desk.reopened(id).then(()=>{}),own);
+  ok('a chat closes with no question, and its unsent words come back',await p.waitForFunction(id=>tab.desk.windows().find(w=>w.id===id)?.chat?.text.value==='not sent',own,{timeout:15000}).then(()=>shut,()=>false),shut);await wait(1500);
   await p.evaluate(()=>{tab.desk.windows().find(w=>w.key==='chat').chat.text.value='';});
   await say('wait on','local events <close> = Fs.open_read("/dev/events")!\nwhile true do local _ = events:read(1000000)! end');await p.waitForFunction(()=>tab.desk.events.waiting.size===1,null,{timeout:20000}).catch(()=>{});const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
   ok('nobody waits after Stop',waited===1&&await waits()===0,[waited,await waits()]);

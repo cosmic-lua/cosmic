@@ -109,8 +109,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await p.evaluate(()=>tab.open('log'));const log=(await ids()).find(([,k])=>k==='log')[0];
   await is('closes a log of mine',`ctl("${log}", "close")\nprint("closed")`,[],/closed/);
   await p.evaluate(()=>tab.edit('sky.tl'));await p.locator('.window textarea').last().press('x');const edits=(await ids()).find(([,k])=>k==='editor')[0];
-  await is('closes nothing that is not saved',`ctl("${edits}", "close")`,[],/not saved/);
-  await p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id);w.sure=true;w.shut();},edits);
+  await is('closes one that is not saved, and its text stays',`ctl("${edits}", "close")\nprint((body("${edits}")))`,[],/x/);
   await p.evaluate(()=>tab.open('another'));await wait_ms(2500);const other=(await ids()).filter(([id,k])=>k==='terminal'&&id!==mine).at(-1)[0];
   await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).terminal.enter('sleep 60'),other);await wait_ms(500);
   await is('closes a terminal of mine where a line runs',`ctl("${other}", "close")\nprint("closed")`,[],/closed/);
