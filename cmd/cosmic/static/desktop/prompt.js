@@ -1,10 +1,10 @@
 // A talk with the agent at the prompt of a terminal: plain words go to it, and commands to the shell (internal/shell/whose.tl
 // says which is which). What it says stands below the line that asked, as a part of the terminal, and not as a program's output.
 import {Chat, blocks_of, words_of} from './chat.js';
+import {classed as el} from './dom.js';
 import {said} from './sight.js';
 import {bare} from './terminal.js';
 
-const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** What a talk weighs in the text that a terminal keeps, in characters. */
 const COST = 4000, OUTPUT_MOST = 4000, TITLE_MOST = 80;
 

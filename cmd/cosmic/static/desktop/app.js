@@ -2,7 +2,8 @@
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
 import {invitations, waiting as invited} from './invite.js';
 import {$, el} from './dom.js';
-import {Kernel, from64, to64} from './kernel.js';
+import {from64, to64} from './bytes.js';
+import {Kernel} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
