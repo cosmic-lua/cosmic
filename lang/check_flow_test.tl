@@ -119,23 +119,13 @@ local function test_is_and_type_and_a_tag_narrow_a_union()
   assert(codes_of(head .. "local function f(v: A | B): integer\n  if v is A then\n    return v.n\n  elseif v is B then\n    return #v.s\n  end\nend\n") == "")
 end
 
-local function test_assert_and_a_narrowing_declaration_narrow_what_follows_the_call()
+local function test_assert_narrows_what_follows_the_call()
   -- `assert` is a generic call, typed from its declaration; the narrowing is of the global.
   stands("local s = find()\nassert(s ~= nil)\nprint(#s)\n", "2")
   stands("local s = find()\nassert(s)\nprint(#s)\n", "2")
   stands("local s = find()\nassert(s ~= nil, \"no\")\nprint(#s)\n", "2")
   -- Only the global `assert` is one: a function of the program that is called so narrows nothing.
   assert(codes_of("local function check(v: boolean) end\nlocal s = find()\ncheck(s ~= nil)\nprint(#s)\n") == "nil_not_allowed")
-  local is_text = "local function is_text(v: any): v is string\n  return type(v) == \"string\"\nend\n"
-  stands(is_text .. "local function f(v: any): integer\n  if is_text(v) then\n    return #v\n  end\n  return 0\nend\nprint(f(\"abc\"), f(1))\n", "3\t0")
-  local assertion = "local function check(v: any): asserts v is string\n  if type(v) ~= \"string\" then\n    error(\"not a string\")\n  end\nend\n"
-  stands(assertion .. "local function f(v: any): integer\n  check(v)\n  return #v\nend\nprint(f(\"abc\"))\n", "3")
-  -- A body that does not prove what the declaration says is refused where it returns.
-  refused("local function wrong(v: any): v is string\n  return true\nend\n", "narrows_unproved")
-  refused("local function wrong(v: any): v is string\n  return type(v) == \"number\"\nend\n", "narrows_unproved")
-  refused("local function wrong(v: any): asserts v is string\nend\n", "narrows_unproved")
-  refused("local function wrong(v: any): asserts v is string\n  if type(v) == \"number\" then\n    error(\"no\")\n  end\nend\n", "narrows_unproved")
-  assert(codes_of("local function right(v: any): v is string\n  if type(v) == \"string\" then\n    return true\n  end\n  return false\nend\n") == "")
 end
 
 -- what drops a fact --------------------------------------------------------------------------------------------
@@ -361,15 +351,6 @@ local function test_is_table_tests_for_a_table_of_any_shape_and_not_for_the_libr
   stands("local function f(v: any): integer\n  if v is table then\n    return 1\n  end\n  return 0\nend\nprint(f({ 1 }), f(\"x\"))\n", "1\t0")
 end
 
-local function test_a_narrowing_declaration_is_proved_of_the_argument_and_not_of_a_parameter_the_body_assigns()
-  assert(codes_of("local function is_s(v: string?): v is string\n  v = \"x\"\n  return v ~= nil\nend\n"):find("narrows_unproved", 1, true) == 1)
-  assert(codes_of("local function holds(v: string?): asserts v is string\n  v = \"x\"\n  if v == nil then\n    error(\"no\")\n  end\nend\n"):find("narrows_unproved", 1, true) == 1)
-  assert(codes_of("local function is_s(v: string?): v is string\n  if v == nil then\n    v = \"x\"\n  end\n  return v ~= nil\nend\n"):find("narrows_unproved", 1, true) == 1)
-  -- A copy that the body assigns leaves the parameter as it came.
-  stands("local function is_s(v: string?): v is string\n  local w = v\n  w = \"x\"\n  print(w)\n  return v ~= nil\nend\n" ..
-      "local function none(): string?\n  return nil\nend\nlocal n: string? = none()\nif is_s(n) then\n  print(#n)\nend\nprint(\"done\")\n", "x,done")
-end
-
 local function test_a_test_inside_a_function_narrows_only_a_captured_local_that_is_fixed_from_then_on()
   local body = "local x: string? = find()\nlocal g = function(): integer\n  if x ~= nil then\n    return #x\n  end\n  return 0\nend\n"
   refused(body .. "x = nil\nprint(g())\n", "nil_not_allowed")
@@ -400,13 +381,11 @@ local function test_a_function_may_assign_a_local_around_it_and_the_checker_neve
   refused("local x: string? = find()\nlocal function a()\n  local function b()\n    x = nil\n  end\n  b()\nend\n" .. test, "nil_not_allowed")
   refused("local x: string? = find()\nlocal function clear()\n  x = nil\nend\nlocal g = function(): integer\n  if x ~= nil then\n    return #x\n  end\n" ..
       "  return 0\nend\n", "nil_not_allowed")
-  -- Nor does what it was given when declared, or what a later assignment gives it, or the function that asserts it.
+  -- Nor does what it was given when declared, or what a later assignment gives it.
   refused("local x: string? = \"ab\"\nlocal function clear()\n  x = nil\nend\nprint(#x)\n", "nil_not_allowed")
   refused("local x: string? = nil\nlocal function clear()\n  x = nil\nend\nx = \"abc\"\nprint(#x)\n", "nil_not_allowed")
   refused("local function f(x: string?): integer\n  local function clear()\n    x = nil\n  end\n  if x ~= nil then\n    return #x\n  end\n  return 0\nend\n",
     "nil_not_allowed")
-  refused("local function holds(v: string?): asserts v is string\n  if v == nil then\n    error(\"no\")\n  end\nend\n" ..
-      "local x: string? = find()\nlocal function clear()\n  x = nil\nend\nholds(x)\nprint(#x)\n", "nil_not_allowed")
   -- No regression: a local no function assigns narrows as before, beside one that is assigned.
   stands("local x: string? = nil\nlocal z: string? = find()\nlocal function clear()\n  x = nil\nend\nif z ~= nil then\n  print(#z)\nend\n", "2")
   stands("local x: string? = find()\nlocal g = function(): integer\n  if x ~= nil then\n    return #x\n  end\n  return 0\nend\nprint(g())\n", "2")

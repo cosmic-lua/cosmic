@@ -71,7 +71,7 @@ local function misplaced(chunk: Ast.Chunk): {SourceParse.Problem}
       local line = comment.text:gsub("\r$", "")
       if line:lower():find("^%-%-+%s*@computes?%f[^%w_]") ~= nil then
         out[#out + 1] = {
-          kind = "error", stage = "build", code = "more_than_computes",
+          stage = "build", code = "more_than_computes",
           msg = if line == tag_line then tag .. " stands outside the comment that opens the module, where it holds the " ..
               "module to nothing" else "this line is not " .. tag .. ", so it holds the module to nothing" end,
           fix = if line == tag_line then "move the line to the comment at the top of the file" else

@@ -615,7 +615,8 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
     local held = Generics.value(aside, i)
     -- A hint the parameter's bounds refuse says nothing: `table.concat(sorted(xs))` expects `{string | number}`, and
     -- the arguments still fix `T is Ordered`.
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       if held ~= nil and not s.hooks.below(held, bound) then
         held = nil
       end

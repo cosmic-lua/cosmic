@@ -1,11 +1,11 @@
 // Speech for the agent on a phone: a button in the bar of every window. What is heard stands on a sheet, where the person reads and
 // corrects it, and it goes nowhere until they send it. A sheet that is closed in another way than by Cancel keeps it for the next time.
+import {made as make} from './dom.js';
 import {Ear} from './hear.js';
 import {sheet} from './phone.js';
 
 /** `hear` is that of hear.js, and `say(words)` gives them to the agent. */
 export function speaks(desk, {hear, say}) {
-  const make = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
   const text = make('textarea', {rows: 1, ariaLabel: 'What you said'}), why = make('p', {className: 'bad', role: 'status'}), who = make('p', {className: 'who'});
   const ear = new Ear(text, hear, said => { why.textContent = said; });
   if (!ear.node) return;

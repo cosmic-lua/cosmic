@@ -53,10 +53,8 @@
 --- **Functions.** A function type holds no parameter names: they are in the syntax tree, and
 --- a signature is the same type whatever its parameters were called. A field or method keeps the
 --- names it was declared with beside its type ([`Field.params`]), for a message to show. Its returns are a set
---- of alternatives, kept without repeats and in digest order. A narrowing declaration is an
---- alternative with `narrows`, and the only one, since the grammar makes it the whole return
---- list. Display names a parameter `p<position>` where a spelling needs a name (an
---- omittable parameter and the one a narrowing declaration names) and it was given none.
+--- of alternatives, kept without repeats and in digest order. Display names an omittable parameter
+--- `p<position>` where it was given no name.
 ---
 --- **Text.** [`Types.encode`] writes a type as canonical text, an S-expression that names
 --- a declaration by its path, and [`Store.decode`] reads it into any store, in normal form
@@ -188,11 +186,10 @@ local record Types
     index: integer
   end
 
-  --- A type parameter of a function type or a declaration, and its bounds: nil for none, else each an interface used
-  --- with no arguments or a built-in bound, every one of which a type argument meets (`T is A & B`). A store holds
-  --- them sorted by how they display, each once ([`Types.bounds`]).
+  --- A type parameter of a function type or a declaration, and its bound, which a type argument meets: nil for none,
+  --- else an interface used with no arguments or a built-in bound.
   record TParam
-    bounds?: {Type}
+    bound?: Type
   end
 
   --- A parameter. `type` is as the checker reads it inside: where `omittable` (`name?: T`) it is
@@ -202,22 +199,10 @@ local record Types
     omittable?: boolean
   end
 
-  --- A narrowing declaration `v is T` or `asserts v is T`, which is a function's whole return
-  --- list.
-  record Narrows
-    --- The position of the parameter, from 1.
-    param: integer
-    to: Type
-    asserts: boolean
-  end
-
-  --- One value list a function may return: `items`, then any number of `tail`. A narrowing
-  --- declaration has `narrows` and no `tail`; it is the function's only alternative, and its `items`
-  --- are the one `boolean` of an `is` and none for an `asserts`, which the store fills in.
+  --- One value list a function may return: `items`, then any number of `tail`.
   record Alt
     items: {Type}
     tail?: Type
-    narrows?: Narrows
   end
 
   --- The parts [`Store.fn`] builds a function type from.
@@ -266,8 +251,8 @@ local record Types
   --- A type parameter of a declaration.
   record DeclParam
     name: string
-    --- As [`TParam.bounds`].
-    mut bounds?: {Type}
+    --- As [`TParam.bound`].
+    mut bound?: Type
   end
 
   --- What a declaration holds besides its path: the type parameters, the types it lists after
@@ -458,7 +443,7 @@ local record Types
 
   --- The types `t` is made of, in the order its text writes them: the arguments of a named type,
   --- the element, key and value of a collection, the members of a union, and for a function the
-  --- bounds, parameters, rest, and each alternative's items, tail and narrowing type. A variable
+  --- bounds, parameters, rest, and each alternative's items and tail. A variable
   --- and an atom have none. The list may be the type's own: it is not changed.
   parts: function(t: Type): {Type}
 
@@ -513,7 +498,7 @@ local record Types
 
   --- Whether a map may be keyed by `t`: `integer`, `string`, `boolean`, an enum, or a record, class, interface or
   --- userdata, each equal to a key only by one rule (the value, or the identity of the table or userdata). A type
-  --- parameter is read by its bounds, and so is not one here.
+  --- parameter is read by its bound, and so is not one here.
   keys_a_map: function(t: Type): boolean
 
   --- Whether `t` is a class that declares the method `name`, as a class declares a metamethod (`__lt`, `__le`).
@@ -551,11 +536,9 @@ local record Types
   --- What meets the built-in bound `tag`, for a message: "a number type, a string type, or a class that declares `__lt` and `__le`" for `Ordered`.
   bound_meets: function(tag: string): string
 
-  --- The bounds `list` as a store holds them: nil for none, else sorted by how they display (then by digest), each once.
-  bounds: function(list: {Type}?): {Type}?
-
-  --- The bounds `list` as written after `is`, `A & B`, with `show` writing each.
-  bounds_text: function(list: {Type}, show: function(Type): string): string
+  --- The fix of a type parameter shown as `name` that is to meet the bound shown as `wanted`. One that has the
+  --- bound shown as `own` has no place for a second.
+  bound_fix: function(name: string, wanted: string, own: string?): string
 
   --- The names to keep for a generic function type, which `held` already has from another declaration, when a
   --- declaration gives it `names`: `held` where the two agree, none (`{}`, so display writes letters) where two
@@ -655,10 +638,6 @@ end
 
 --- The text of an alternative, its parts written by `sub`.
 local function render_alt(alt: Alt, sub: function(Type): string): string
-  local narrows = alt.narrows
-  if narrows ~= nil then
-    return "((" .. (if narrows.asserts then "asserts " else "is " end) .. tostring(narrows.param) .. " " .. sub(narrows.to) .. "))"
-  end
   local parts: mut {string} = {}
   for _, item in ipairs(alt.items) do
     parts[#parts + 1] = sub(item)
@@ -705,18 +684,8 @@ local function render(t: Type, sub: function(Type): string): string
   local f: Fn = t
   local parts: mut {string} = { "(fn (tp" }
   for _, tp in ipairs(f.tparams) do
-    local bounds = tp.bounds
-    if bounds == nil then
-      parts[#parts + 1] = " _"
-    elseif #bounds == 1 then
-      parts[#parts + 1] = " " .. sub(assert(bounds[1]))
-    else
-      local each: mut {string} = {}
-      for i, b in ipairs(bounds) do
-        each[i] = sub(b)
-      end
-      parts[#parts + 1] = " (and " .. table.concat(each, " ") .. ")"
-    end
+    local bound = tp.bound
+    parts[#parts + 1] = if bound ~= nil then " " .. sub(bound) else " _" end
   end
   parts[#parts + 1] = ") ("
   local params: mut {string} = {}
@@ -753,10 +722,6 @@ local function add_signature(parts: mut {Type}, f: Fn)
     if tail ~= nil then
       parts[#parts + 1] = tail
     end
-    local narrows = alt.narrows
-    if narrows ~= nil then
-      parts[#parts + 1] = narrows.to
-    end
   end
 end
 
@@ -778,7 +743,8 @@ function Types.parts(t: Type): {Type}
     return t.members
   elseif (t.tag == "fn") then
     for _, tp in ipairs(t.tparams) do
-      for _, bound in ipairs(tp.bounds or {}) do
+      local bound = tp.bound
+      if bound ~= nil then
         parts[#parts + 1] = bound
       end
     end
@@ -915,28 +881,6 @@ function Types.keys_a_map(t: Type): boolean
   return false
 end
 
-function Types.bounds(list: {Type}?): {Type}?
-  if list == nil or #list == 0 then
-    return nil
-  end
-  local out: mut {Type} = {}
-  local seen: mut {integer: boolean} = {}
-  for _, b in ipairs(list) do
-    if seen[b.id] ~= true then
-      seen[b.id] = true
-      out[#out + 1] = b
-    end
-  end
-  table.sort(out, function(x: Type, y: Type): boolean
-    local a, b = Types.display(x), Types.display(y)
-    if a ~= b then
-      return a < b
-    end
-    return Types.digest(x) < Types.digest(y)
-  end)
-  return out
-end
-
 function Types.inferred_record(decl: Decl): boolean
   return decl.inferred == true
 end
@@ -1016,12 +960,10 @@ function Types.declares_method(t: Type, name: string): boolean
   return false
 end
 
-function Types.bounds_text(list: {Type}, show: function(Type): string): string
-  local each: mut {string} = {}
-  for i, b in ipairs(list) do
-    each[i] = show(b)
-  end
-  return table.concat(each, " & ")
+function Types.bound_fix(name: string, wanted: string, own: string?): string
+  return if own ~= nil then "a type parameter has one bound: bound `" .. name .. "` by `" .. wanted .. "` in place of `" .. own ..
+      "` (`<" .. name .. " is " .. wanted .. ">`), or, where both are interfaces, by one that has the fields of both" else
+    "bound `" .. name .. "` by `" .. wanted .. "` where it is declared (`<" .. name .. " is " .. wanted .. ">`)" end
 end
 
 function Types.bound_meets(tag: string): string
@@ -1129,14 +1071,7 @@ local function show_item(t: Type, names: Names): string
   return show(t, names, false)
 end
 
---- `given` names the parameters of the function the alternative is of, as [`Names.params`] does.
-local function show_alt(alt: Alt, names: Names, given?: {string}): string
-  local narrows = alt.narrows
-  if narrows ~= nil then
-    local declared = if given ~= nil then given[narrows.param] or "" else "" end
-    local param = if declared ~= "" then declared else "p" .. tostring(narrows.param) end
-    return (if narrows.asserts then "asserts " else "" end) .. param .. " is " .. show(narrows.to, names, false)
-  end
+local function show_alt(alt: Alt, names: Names): string
   local parts: mut {string} = {}
   for _, item in ipairs(alt.items) do
     parts[#parts + 1] = show_item(item, names)
@@ -1167,7 +1102,7 @@ end
 local function show_rets(f: Fn, names: Names): string
   local alts: mut {SortedAlt} = {}
   for _, alt in ipairs(f.rets) do
-    local text = show_alt(alt, names, if f == names.root then names.params else nil end)
+    local text = show_alt(alt, names)
     alts[#alts + 1] = { text = text, order = alt_order(alt, text) }
   end
   if #alts == 0 then
@@ -1236,22 +1171,12 @@ local function show_fn(f: Fn, names: Names): string
     names.binders[#names.binders + 1] = own
     local declared: mut {string} = {}
     for i, tp in ipairs(f.tparams) do
-      local bounds = tp.bounds
-      declared[i] = assert(own[i]) .. (if bounds ~= nil then " is " .. Types.bounds_text(bounds, function(b: Type): string
-        return show(b, names, false)
-      end) else "" end)
+      local bound = tp.bound
+      declared[i] = assert(own[i]) .. (if bound ~= nil then " is " .. show(bound, names, false) else "" end)
     end
     header = header .. "<" .. table.concat(declared, ", ") .. ">"
   end
-  -- A parameter the type must name is written `p<position>`: an optional one, and one a
-  -- narrowing return names.
-  local named: mut {integer: boolean} = {}
-  for _, alt in ipairs(f.rets) do
-    local narrows = alt.narrows
-    if narrows ~= nil then
-      named[narrows.param] = true
-    end
-  end
+  -- An optional parameter, which the type must name, is written `p<position>`.
   local params: mut {string} = {}
   local rest = f.rest
   local given_names = if f == names.root then names.params else nil end
@@ -1261,7 +1186,7 @@ local function show_fn(f: Fn, names: Names): string
     local name = if given ~= "" then given else "p" .. tostring(i) end
     if p.omittable == true then
       params[#params + 1] = name .. "?: " .. show_without_nil(p.type, names, last)
-    elseif named[i] == true or given ~= "" then
+    elseif given ~= "" then
       params[#params + 1] = name .. ": " .. show_element(p.type, names, last)
     else
       params[#params + 1] = show_element(p.type, names, last)
@@ -1634,18 +1559,6 @@ end
 
 --- The alternative as the store keeps it, or nil where it has a `never` in it and is no list.
 local function normal_alt(store: Store, alt: Alt): Alt?
-  local narrows = alt.narrows
-  if narrows ~= nil then
-    owned(store, narrows.to)
-    if narrows.param < 1 then
-      error("types: a narrowing declaration names a parameter from 1", 3)
-    end
-    local items: mut {Type} = {}
-    if not narrows.asserts then
-      items[1] = store.boolean
-    end
-    return { items = items, narrows = { param = narrows.param, to = narrows.to, asserts = narrows.asserts } }
-  end
   local items: mut {Type} = {}
   for i, item in ipairs(alt.items) do
     owned(store, item)
@@ -1980,18 +1893,16 @@ local function normal_body(store: Store, decl: Decl, body: Body): Body
   local made: Body = { tparams = {}, supers = {}, fields = {}, methods = {}, values = {} }
   local roots: mut {Type} = {}
   for _, tp in ipairs(body.tparams) do
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       bound_ok(store, bound)
-    end
-    local bounds = Types.bounds(tp.bounds)
-    for _, bound in ipairs(bounds or {}) do
       roots[#roots + 1] = bound
     end
     if not is_binding_name(tp.name) then
       error("types: a type parameter's name is a name the lexer reads and does not reserve, not " ..
           string.format("%q", tp.name), 3)
     end
-    made.tparams[#made.tparams + 1] = { name = tp.name, bounds = bounds }
+    made.tparams[#made.tparams + 1] = { name = tp.name, bound = bound }
   end
   for _, super in ipairs(body.supers) do
     owned(store, super)
@@ -2130,7 +2041,8 @@ local function declaration_text(decl: Decl, body: Body): string
   parts[#parts + 1] = " (tparams"
   for _, tp in ipairs(body.tparams) do
     parts[#parts + 1] = " (tparam " .. quote(tp.name)
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       parts[#parts + 1] = " " .. written(bound)
     end
     parts[#parts + 1] = ")"
@@ -2408,24 +2320,18 @@ local function read_alt(r: Reader): Alt
   open(r)
   local items: mut {Type} = {}
   local tail: Type?
-  local narrows: Types.Narrows?
   while peek(r) ~= ")" do
     local word = head(r)
     if word == "..." then
       expect(r, "...")
       tail = read_type(r)
       close(r)
-    elseif word == "is" or word == "asserts" then
-      expect(r, word)
-      local param = integer(r)
-      narrows = { param = param, to = read_type(r), asserts = word == "asserts" }
-      close(r)
     else
       items[#items + 1] = read_type(r)
     end
   end
   close(r)
-  return { items = items, tail = tail, narrows = narrows }
+  return { items = items, tail = tail }
 end
 
 local function read_fn(r: Reader): Type
@@ -2436,16 +2342,8 @@ local function read_fn(r: Reader): Type
     if r.text:match("^_%f[^%w_%.]", r.at) ~= nil then
       atom(r)
       tparams[#tparams + 1] = {}
-    elseif head(r) == "and" then
-      expect(r, "and")
-      local bounds: mut {Type} = {}
-      while peek(r) ~= ")" do
-        bounds[#bounds + 1] = read_type(r)
-      end
-      close(r)
-      tparams[#tparams + 1] = { bounds = bounds }
     else
-      tparams[#tparams + 1] = { bounds = { read_type(r) } }
+      tparams[#tparams + 1] = { bound = read_type(r) }
     end
   end
   close(r)
@@ -2537,11 +2435,9 @@ local function read_body(r: Reader, decl: Decl): Body
   while peek(r) ~= ")" do
     expect(r, "tparam")
     local param: DeclParam = { name = string_of(r) }
-    local bounds: mut {Type} = {}
-    while peek(r) ~= ")" do
-      bounds[#bounds + 1] = read_type(r)
+    if peek(r) ~= ")" then
+      param.bound = read_type(r)
     end
-    param.bounds = Types.bounds(bounds)
     close(r)
     body.tparams[#body.tparams + 1] = param
   end
@@ -2856,11 +2752,11 @@ local class Made is Types.Store
   function fn(self, spec: FnSpec): Type
     local tparams: mut {TParam} = {}
     for i, tp in ipairs(spec.tparams or {}) do
-      for _, bound in ipairs(tp.bounds or {}) do
+      local bound = tp.bound
+      if bound ~= nil then
         bound_ok(self, bound)
       end
-      local bounds = Types.bounds(tp.bounds)
-      tparams[i] = { bounds = bounds }
+      tparams[i] = { bound = bound }
     end
     local params: mut {Param} = {}
     for i, p in ipairs(spec.params or {}) do
@@ -2875,13 +2771,6 @@ local class Made is Types.Store
     local keyed: mut {Keyed} = {}
     local given: {Alt} = spec.rets or { { items = {} } }
     for _, alt in ipairs(given) do
-      local narrows = alt.narrows
-      if narrows ~= nil and #given > 1 then
-        error("types: a narrowing declaration is the whole return list", 2)
-      end
-      if narrows ~= nil and narrows.param > #params then
-        error("types: a narrowing declaration names parameter " .. tostring(narrows.param) .. " of " .. tostring(#params), 2)
-      end
       local normal = normal_alt(self, alt)
       if normal ~= nil then
         keyed[#keyed + 1] = { text = render_alt(normal, digest_text), alt = normal }

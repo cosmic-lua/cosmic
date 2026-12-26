@@ -35,8 +35,8 @@
 ---
 --- The file may require `cosmic.*` modules only -- the binary's own,
 --- typed from its own sources -- and a `require` of anything else is
---- refused by the checker. The checker is as strict as a tree build's:
---- a warning is refused along with an error, but for a name the file
+--- refused by the checker. The checker is as strict as a tree build's,
+--- but for a name the file
 --- never uses, which a run lets pass and `cosmic check --standalone <file.tl>`
 --- refuses ([`standalone.refusal`]), which never calls the file: a gate on one script that reads neither the tree around
 --- it nor its siblings.

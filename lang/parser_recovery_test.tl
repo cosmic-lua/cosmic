@@ -283,15 +283,16 @@ local function test_a_type_declaration_in_an_interface_is_refused()
   clean("local record R\n  record Inner\n  end\n  enum Kind \"a\" end\n  type Alias = {string}\nend")
 end
 
-local function test_a_narrowing_return_is_the_whole_return_list()
-  clean("local f: function(v: any): v is T")
-  clean("local f: function(v: any): asserts v is T")
+local function test_a_function_that_declares_a_test_of_its_parameter_is_refused()
   for _, source in ipairs({
+      "local f: function(v: any): v is T", "local f: function(v: any): asserts v is T",
       "local f: function(v: any): v is T, integer", "local f: function(v: any): integer, v is T",
       "local f: function(v: any): (v is T) | (false, E)", "local f: function(v: any): v is T...",
   }) do
     the_error(source, "narrowing_return")
   end
+  has(the_error("local function f(v: any): asserts v is T end", "narrowing_return").fix, "declare no return value", "asserts")
+  clean("local record R\n  is: function(asserts: any): asserts\n  asserts: is\nend")
 end
 
 local function test_a_method_is_a_member_name_like_a_field()

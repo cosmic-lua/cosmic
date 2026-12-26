@@ -6,7 +6,7 @@
 --- [`Scopes.build`] sets `binding` on each [`Name`](lang.ast) it resolves, and
 --- returns a [`Scoped`]: a [`Var`] for each binding, by the id of the
 --- [`Binding`](lang.ast) node; `resolved`, which maps the id of each [`Name`](lang.ast),
---- [`TypeName`](lang.ast) and [`Narrows`](lang.ast) to the id of its [`Var`]; the
+--- [`TypeName`](lang.ast) to the id of its [`Var`]; the
 --- globals the program uses; and the [`Error`]s, each with a code, a place and
 --- a fix written against the program's own names.
 ---
@@ -42,7 +42,7 @@
 --- checker never narrows a local any function assigns, wherever the function is
 --- made, so the write cannot invalidate a test. A declaration whose name is already visible, in an
 --- enclosing scope, the same scope or the declared globals, is the error
---- `shadows`, as the fork's `redeclaration` warning is, with the same
+--- `shadows`, with these
 --- exceptions: a name that begins with `_`, `self`, a nested type declaration
 --- and `local x = x`, which copies the outer value ([`Var.copies`]).
 ---
@@ -179,7 +179,7 @@ local record Scopes
     --- Whether it is a type declared in the body of another type, named through it (`Outer.Inner`).
     nested: boolean
     --- For `local function f`, the id of the [`Ast.Fn`](lang.ast) it binds: the reads inside it are the function's own
-    --- (a recursive call), which [`lang.warnings`] does not count as use.
+    --- (a recursive call), which [`lang.check.unused`] does not count as use.
     fn?: integer
   end
 
@@ -189,7 +189,7 @@ local record Scopes
     vars: {integer: Var}
     --- Every binding, in the order the walk declared them.
     list: {Var}
-    --- The id of each name, type name and narrowing return that resolved to a
+    --- The id of each name and type name that resolved to a
     --- binding, to the id of the [`Var`].
     resolved: {integer: integer}
     --- For each global the program uses, the ids of the names and type names
@@ -313,8 +313,6 @@ local record State
   mut unknown: mut {Unknown}
   --- How many nearest-name searches have been made; they stop at `GUESSES`, where a run with no globals begins.
   mut guessed: integer
-  --- The names of the parameters a narrowing return may name, with the id of the binding, 0 for a function type's.
-  mut params: {string: integer}?
   --- Where the assignment being walked ends.
   mut assign_end: integer
   --- When each variable was assigned: the token its statement ends at, and the loop.
@@ -366,7 +364,7 @@ local function reset(tokens: Lexer.Tokens, name: string, declared: {string: Scop
   S.visible, S.names, S.marks, S.ends, S.frames = {}, {}, {}, {}, {}
   S.loop_parent, S.loop_level = {}, {}
   S.vars, S.list, S.resolved, S.globals, S.global_writes = {}, {}, {}, {}, {}
-  S.errors, S.unknown, S.guessed, S.params, S.assign_end = {}, {}, 0, nil, 0
+  S.errors, S.unknown, S.guessed, S.assign_end = {}, {}, 0, 0
   S.unlisted, S.unlisted_members, S.returning = {}, {}, false
   S.write_end, S.write_loop, S.captured, S.made, S.entry_of = {}, {}, {}, {}, {}
   S.spine, S.top, S.global_names, S.defer, S.pending, S.own = {}, 0, nil, false, {}, nil
@@ -887,40 +885,13 @@ local function walk_types(list: {Ast.Type}) -- checked: not_assigned
   end
 end
 
-local function narrows(n: Ast.Narrows)
-  local params = S.params
-  local bound = if params ~= nil then params[n.param] else nil end
-  if bound == nil then
-    report("unknown_parameter", n.first, "the narrowing return names " .. quoted(n.param) ..
-        ", which is no parameter of this function",
-      "write the name of a parameter before `is`: `" .. (if n.asserts then "asserts " else "" end) .. "v is T` for a parameter `v`")
-    return
-  end
-  if bound > 0 then
-    S.resolved[n.id] = bound
-  end
-  ty(n.type)
-end
-
-local function walk_rets(r: Ast.Rets?, params: {string: integer})
+local function walk_rets(r: Ast.Rets?)
   if r == nil then
     return
   end
-  local saved = S.params
-  S.params = params
-  local lists = r.lists
-  for i = 1, #lists do
-    local list = lists[i]
-    for j = 1, #list do -- checked: nil_not_allowed
-      local item = list[j] -- checked: nil_not_allowed
-      if (item.kind == "Narrows") then -- checked: nil_not_allowed
-        narrows(item)
-      else
-        ty(item)
-      end
-    end
+  for _, list in ipairs(r.lists) do
+    walk_types(list)
   end
-  S.params = saved
 end
 
 local function walk_typeparams(list: {Ast.TypeParam})
@@ -929,8 +900,9 @@ local function walk_typeparams(list: {Ast.TypeParam})
     declare(p.name, "typeparam", p.name.first, true, nil, false) -- checked: nil_not_allowed*2
   end
   for _, p in ipairs(list) do
-    for _, constraint in ipairs(p.constraints) do
-      ty(constraint)
+    local bound = p.bound
+    if bound ~= nil then
+      ty(bound)
     end
   end
 end
@@ -959,15 +931,10 @@ ty = function(t: Ast.Type)
     S.defer = true
     open(t.last)
     walk_typeparams(t.typeparams)
-    local named: mut {string: integer} = {}
     for _, p in ipairs(t.params) do
       ty(p.type)
-      local name = p.name
-      if name ~= nil then
-        named[name] = 0
-      end
     end
-    walk_rets(t.rets, named)
+    walk_rets(t.rets)
     close()
     S.defer = deferring
   end
@@ -985,18 +952,13 @@ local function walk_function(id: integer, last: integer, params: {Ast.Param}, re
   -- The names of the signature are looked for outside the function, not among its parameters and locals.
   local floor = S.floor
   S.floor = #S.marks - 1
-  local named: mut {string: integer} = {}
   for _, p in ipairs(params) do
     local t = p.type
     if t ~= nil then
       ty(t)
     end
-    local binding = p.name
-    if binding ~= nil then
-      named[binding.name] = binding.id
-    end
   end
-  walk_rets(rets, named)
+  walk_rets(rets)
   S.floor = floor
   if implicit ~= nil then
     local path = implicit.path

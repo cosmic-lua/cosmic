@@ -41,7 +41,7 @@ local record session_fixture
   record Diagnostic
     --- Its `start` and its `end`, a name no record field can have.
     range: {string: Place}
-    --- 1 for an error, 2 for a warning.
+    --- 1, for an error.
     severity: integer
     message: string
     code: string?

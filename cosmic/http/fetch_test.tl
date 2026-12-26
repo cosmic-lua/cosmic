@@ -1,4 +1,4 @@
---- What [`cosmic.http.fetch`] does with its connections, and with what a
+--- What [`./cosmic/http/fetch.tl`] does with its connections, and with what a
 --- request may show whom: every connection a request opens and does not
 --- keep is closed at once, whatever ends the request; the kept ones are
 --- so many, and of their run; and a chain of redirects shows a credential

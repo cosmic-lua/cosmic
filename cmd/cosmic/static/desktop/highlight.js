@@ -1,10 +1,9 @@
 // The colors of what is typed. The browser's own field takes the keys and shows the caret, and behind it lies the same
 // text in color. A key is shown at once, in the color of what it was typed in; then cosmic (cosmic/highlight.tl) reads the
 // text, and only the lines that it colors otherwise are written again.
+import {classed as el} from './dom.js';
 import {finder} from './find.js';
 const PLAIN_FROM = 400_000, SHOWN_PLAIN_FROM = 100_000, encoder = new TextEncoder();
-/** A new node of the class `className`. */
-export const el = (name, className) => Object.assign(document.createElement(name), {className});
 
 /** The lines of `text`, each as [[part, kind], …], from cosmic's `spans`: [offset, length, kind, …], in bytes, from 1. */
 function lines(text, spans) {

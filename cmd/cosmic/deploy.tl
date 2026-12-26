@@ -275,7 +275,8 @@ local function upload(io: verb.Io, asked: Asked, secrets: {Bound}, program: stri
   end
   local metadata, unwritten = Json.encode_any({
     main_module = SCRIPTS[1], compatibility_date = COMPATIBLE, bindings = bindings, keep_bindings = { "secret_text", "plain_text", "d1", "kv_namespace" },
-    observability = { enabled = true },
+    -- What the program says, and not each request: its log would have the address of whoever asks.
+    observability = { enabled = true, logs = { enabled = true, invocation_logs = false } },
     migrations = if first then { new_tag = "v1", new_sqlite_classes = { CLASS } } else nil end,
   })
   if metadata == nil then return nil, tostring(unwritten) end

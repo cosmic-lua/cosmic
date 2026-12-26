@@ -12,7 +12,6 @@ Test.policy{
     { path = "lang/syntax_codes.tl", letters = "r" },
     { path = "lang/declarations.tl", letters = "r" },
     { path = "lang/check_codes.tl", letters = "r" },
-    { path = "lang/warnings.tl", letters = "r" },
     { path = "internal/build/build_codes.tl", letters = "r" },
   },
 }
@@ -110,7 +109,6 @@ local function test_the_codes_each_module_lists_are_the_codes_of_its_enum_so_tha
   local Scopes = require("lang.scopes")
   local Declarations = require("lang.declarations")
   local Codes = require("lang.check_codes")
-  local Warnings = require("lang.warnings")
   local Codegen = require("lang.codegen")
   local BuildCodes = require("internal.build.build_codes")
   local modules: {Listed} = {
@@ -119,7 +117,6 @@ local function test_the_codes_each_module_lists_are_the_codes_of_its_enum_so_tha
     { path = "lang/syntax_codes.tl", named = "ScopesCode", listed = joined(strings(Scopes.codes)) },
     { path = "lang/declarations.tl", named = "Code", listed = joined(strings(Declarations.codes)) },
     { path = "lang/check_codes.tl", named = "Code", listed = joined(strings(Codes.codes)) },
-    { path = "lang/warnings.tl", named = "Code", listed = joined(strings(Warnings.codes)) },
     { path = "lang/syntax_codes.tl", named = "GeneratorCode", listed = joined(strings(Codegen.codes)) },
     { path = "internal/build/build_codes.tl", named = "Code", listed = joined(strings(BuildCodes.codes)) },
   }
@@ -149,8 +146,7 @@ local function test_a_code_two_stages_emit_has_one_row_under_the_stage_that_find
   assert(row_of("array_of_optional").stage == "declarations")
   assert(row_of("not_assignable").stage == "checker" and row_of("not_assignable").module == "lang.check")
   assert(row_of("unknown_variable").stage == "scopes")
-  assert(row_of("unused_variable").stage == "warning" and row_of("unused_variable").kind == "unused")
-  assert(row_of("method_dot").kind == "hint")
+  assert(row_of("unused_variable").stage == "checker")
   assert(row_of("reserved_word").stage == "parser")
   assert(row_of("failure_ignored").stage == "checker" and row_of("call_ignored").stage == "build")
   assert(row_of("failure_dropped").stage == "build" and row_of("failure_dropped").module == "internal.build.build_codes")
@@ -168,7 +164,7 @@ local function test_check_names_a_code_with_no_row_a_row_for_no_code_two_rows_an
       "arity has a row in lang/check_codes.tl and nothing emits it")
   assert(joined(ErrorCatalog.check(emitted, { good, other, good })) == "not_assignable has 2 rows")
   local bare: ErrorCatalog.Row = {
-    code = "arity", stage = "checker", kind = "error", rule = "", why = "", fix = "", module = "lang.check", file = "f.tl",
+    code = "arity", stage = "checker", rule = "", why = "", fix = "", module = "lang.check", file = "f.tl",
   }
   assert(joined(ErrorCatalog.check(emitted, { good, bare })) ==
       "arity has an empty rule in f.tl arity has an empty why in f.tl arity has an empty fix in f.tl")
@@ -225,8 +221,6 @@ local function test_a_row_per_code_is_written_to_the_catalog_with_its_rule_why_a
   local text = one:text(4)
   assert(text:find("^type error of lang.check\nrule: nil is its own type\nwhy: ") ~= nil, text)
   assert(text:find("\nfix: test it %(", 1) ~= nil, text)
-  local warning = first(rows_of(db, "SELECT text FROM catalog WHERE symbol = 'unread'"))
-  assert(warning:text(1):find("^warning %(unread%) of lang.warnings\nrule: names are used\n") ~= nil)
   local early = first(rows_of(db, "SELECT text FROM catalog WHERE symbol = 'shadows'"))
   assert(early:text(1):find("^scope error of lang.scopes\n") ~= nil)
   local _, _ = db:close()

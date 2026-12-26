@@ -739,36 +739,6 @@ local function test_a_function_over_a_narrower_type_is_not_a_callback_for_a_wide
   refused(w, func(w, { mouse }, {}), func(w, { key }, {}), "nominal", "parameter 1")
 end
 
-local function test_an_is_declaration_is_invariant_in_its_type_and_an_asserts_declaration_covariant()
-  local w = world()
-  local s = w.store
-  local event, key = named(w, "Event"), named(w, "KeyEvent")
-  local function narrowing(to: Types.Type, param: integer, asserted: boolean): Types.Type
-    return s:fn({
-      params = { { type = event }, { type = event } },
-      rets = { { items = {}, narrows = { param = param, to = to, asserts = asserted } } },
-    })
-  end
-  local plain = func(w, { event, event }, { s.boolean })
-  -- `p is T` has a false edge, where the caller removes T from the value: a function that tests for
-  -- KeyEvent removes too little where one that tests for Event is wanted, and the reverse removes too much.
-  local r = refused(w, narrowing(key, 1, false), narrowing(event, 1, false), "invariant_narrows",
-    "alternative 1 > narrows")
-  assert(r.sub == key and r.super == event)
-  r = refused(w, narrowing(event, 1, false), narrowing(key, 1, false), "invariant_narrows", "alternative 1 > narrows")
-  assert(r.sub == event and r.super == key)
-  assert(below(w, narrowing(key, 1, false), narrowing(key, 1, false)))
-  -- `asserts p is T` has only the edge that returns, so a narrower T is more than is wanted
-  assert(below(w, narrowing(key, 1, true), narrowing(event, 1, true)))
-  r = refused(w, narrowing(event, 1, true), narrowing(key, 1, true), "nominal", "alternative 1 > narrows")
-  assert(r.sub == event and r.super == key)
-  refused(w, plain, narrowing(key, 1, false), "narrows_missing", "alternative 1")
-  refused(w, plain, narrowing(key, 1, true), "narrows_missing", "alternative 1")
-  assert(below(w, narrowing(key, 1, false), plain))
-  refused(w, narrowing(key, 2, false), narrowing(key, 1, false), "narrows_other", "alternative 1")
-  refused(w, narrowing(key, 1, true), narrowing(key, 1, false), "narrows_other", "alternative 1")
-end
-
 local function test_a_generic_function_wanted_is_met_only_by_itself()
   local w = world()
   local s = w.store
@@ -828,7 +798,7 @@ local function test_a_generic_function_is_below_a_function_type_only_if_its_inst
   local s = w.store
   local v = s:var(0, 0)
   local source = named(w, "Source", { s.integer })
-  local bounded = s:fn({ tparams = { { bounds = { named(w, "Event") } } }, params = { { type = v } }, rets = { { items = { v } } } })
+  local bounded = s:fn({ tparams = { { bound = named(w, "Event") } }, params = { { type = v } }, rets = { { items = { v } } } })
   local key = named(w, "KeyEvent")
   assert(below(w, bounded, func(w, { key }, { key })))
   refused(w, bounded, func(w, { source }, { source }), "generic_function")
@@ -902,7 +872,7 @@ local function test_a_type_variable_is_below_itself_and_its_bound()
   local s = w.store
   local reader = named(w, "Stream.Reader")
   local v = s:var(0, 0)
-  w.judge:enter({ { bounds = { reader } } })
+  w.judge:enter({ { bound = reader } })
   assert(below(w, v, v))
   assert(below(w, v, reader))
   assert(below(w, v, s:optional(reader)))
@@ -934,7 +904,7 @@ local function test_a_type_variable_is_bounded_by_the_binder_it_names()
   local s = w.store
   local reader = named(w, "Stream.Reader")
   local outer, inner = s:var(1, 0), s:var(0, 0)
-  w.judge:enter({ { bounds = { reader } } })
+  w.judge:enter({ { bound = reader } })
   w.judge:enter({ {} })
   assert(below(w, outer, reader))
   refused(w, inner, reader, "variable")
@@ -949,7 +919,7 @@ local function test_a_pair_that_mentions_a_variable_is_settled_for_the_binders_i
   local reader = named(w, "Stream.Reader")
   local v = s:var(0, 0)
   refused(w, v, reader, "variable")
-  w.judge:enter({ { bounds = { reader } } })
+  w.judge:enter({ { bound = reader } })
   assert(below(w, v, reader))
   w.judge:leave()
   w.judge:enter({ {} })
@@ -963,7 +933,7 @@ local function test_the_binder_of_a_declaration_is_its_type_parameters_and_their
   local s = w.store
   local ordered = named(w, "Ordered")
   local bounded = s:declare("record", "m", { "Bounded" }, 1)
-  s:define(bounded, { tparams = { { name = "T", bounds = { ordered } } }, supers = {}, fields = {}, methods = {}, values = {} })
+  s:define(bounded, { tparams = { { name = "T", bound = ordered } }, supers = {}, fields = {}, methods = {}, values = {} })
   w.judge:enter(Relation.binder(bounded))
   assert(below(w, s:var(0, 0), ordered))
   w.judge:leave()
@@ -1210,7 +1180,7 @@ local function test_a_bound_of_another_store_is_refused_where_a_binder_is_entere
   local other = Types.new()
   local foreign = other:named(other:declare("interface", "m", { "Foreign" }, 0))
   local ok, why = pcall(function()
-    w.judge:enter({ { bounds = { foreign } } })
+    w.judge:enter({ { bound = foreign } })
   end)
   assert(not ok and tostring(why):find("another store", 1, true) ~= nil, tostring(why))
   -- and nothing was entered
@@ -1218,7 +1188,7 @@ local function test_a_bound_of_another_store_is_refused_where_a_binder_is_entere
     w.judge:leave()
   end)
   local holder = w.store:declare("record", "m", { "Holder" }, 1)
-  w.store:define(holder, { tparams = { { name = "T", bounds = { named(w, "Event") } } }, supers = {}, fields = {},
+  w.store:define(holder, { tparams = { { name = "T", bound = named(w, "Event") } }, supers = {}, fields = {},
     methods = {}, values = {} })
   assert(#Relation.binder(holder) == 1)
   holder.owner = holder.owner + 1000
@@ -1307,7 +1277,7 @@ local function test_a_bound_that_is_not_an_interface_with_no_arguments_is_refuse
     s:array(v) }
   for _, bound in ipairs(bad) do
     local ok, why = pcall(function()
-      w.judge:enter({ { bounds = { bound } }, {} })
+      w.judge:enter({ { bound = bound }, {} })
     end)
     assert(not ok and tostring(why):find("relation: a bound is an interface", 1, true) ~= nil,
       shown(bound) .. ": " .. tostring(why))
@@ -1316,7 +1286,7 @@ local function test_a_bound_that_is_not_an_interface_with_no_arguments_is_refuse
   Test.raises(function()
     w.judge:leave()
   end)
-  w.judge:enter({ { bounds = { named(w, "Event") } } })
+  w.judge:enter({ { bound = named(w, "Event") } })
   assert(below(w, s:var(0, 0), named(w, "Event")))
   w.judge:leave()
 end
@@ -1359,22 +1329,6 @@ local function test_a_loader_that_relates_types_while_a_decode_is_open_is_refuse
 end
 
 -- survivors of a mutation run -------------------------------------------------------------------------
-
-local function test_invalid_as_the_type_of_an_is_declaration_is_equal_to_every_type_on_either_side()
-  local w = world()
-  local s = w.store
-  local event, key = named(w, "Event"), named(w, "KeyEvent")
-  local function narrowing(to: Types.Type, asserted: boolean): Types.Type
-    return s:fn({
-      params = { { type = event } },
-      rets = { { items = {}, narrows = { param = 1, to = to, asserts = asserted } } },
-    })
-  end
-  for _, asserted in ipairs({ false, true }) do
-    assert(below(w, narrowing(s.invalid, asserted), narrowing(key, asserted)))
-    assert(below(w, narrowing(key, asserted), narrowing(s.invalid, asserted)))
-  end
-end
 
 local function test_a_listing_with_two_arguments_is_read_with_each_in_its_place()
   local w = world()
