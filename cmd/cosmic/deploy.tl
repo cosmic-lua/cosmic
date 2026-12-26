@@ -276,9 +276,10 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
   local there, taken = standing(io, asked.name)
   if there == nil then return undone(taken) end
   local account, homeless = addressed(io, "/workers/subdomain")
-  local subdomain = if account ~= nil then account.subdomain or "" else "" end
+  if account == nil then return undone("the account's workers.dev subdomain: " .. homeless) end
+  local subdomain = account.subdomain or ""
   if subdomain == "" then
-    return undone("the account has no workers.dev subdomain: " .. homeless)
+    return undone("the account has no workers.dev subdomain: choose one under Workers at Cloudflare")
   end
   local made = io.build(read.argv, asked.path, asked.program)
   local program = made.bytes
