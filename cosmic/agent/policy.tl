@@ -105,7 +105,9 @@
 --- .git too: they run git, commit, clone and make repositories. So a
 --- command may leave a hook, or a setting such as core.fsmonitor, that
 --- your next git command there runs outside the sandbox, with your
---- rights. Look at .git/hooks and .git/config after a run you do not
+--- rights. So does what builds or starts a project: in a checkout of
+--- cosmic, the next bin/cosmic runs what the commands wrote to it.
+--- Look at .git/hooks and .git/config after a run you do not
 --- trust, or run with --sandbox read. In a git worktree, whose .git is a
 --- file ("gitdir: path"), or a submodule, the git directories it names are
 --- granted as the working directory is, where they are named as git names
@@ -235,6 +237,7 @@ local darwin <const> = Sandbox.on_macos
 --- What of a cosmic cache directory bin/cosmic copies where COSMIC_CACHE_SEED names one: the pinned releases
 --- (bin/cosmic-bootstrap) and the pinned zigs (internal/build/zig_fetch.tl).
 local SEEDS <const>: {string} = { "bootstrap", "zig" }
+
 --- Whether a file is at `path`; false where nothing is, or it cannot be looked at.
 local function is_file(path: string): boolean
   local status, _ = Fs.status(path)
