@@ -34,11 +34,13 @@ Anyone can use up the requests that the free plan has for a day, 100,000 for the
 the 100,000 rows that all programs of the account may write in a day: a piece of 1 MB is about 20, and a small one or a new number 2 to 5.
 The desktop goes on without it.
 
-The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass. The site waits where the store does not answer. The first time, and to give it another
-`OWNER`, a person puts it there, with an API token of Cloudflare's as [web-deploy.md] says:
+The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass, and fails after that where the store does not
+refuse who does not sign. The first time, and to give it another `OWNER`, a person puts both there, the page as main's last run of the
+workflow laid it out (kept for a day; the workflow can be started by hand), with an API token of Cloudflare's as [web-deploy.md] says:
 
-    sh desktop/store/lay.sh /tmp/store && cd /tmp/store
-    OWNER=... cosmic cmd/deploy/main.tl --secret OWNER
+    mkdir /tmp/both && sh desktop/store/lay.sh /tmp/both/project
+    gh run download RUN -n cloudflare-site -D /tmp/both/site
+    cd /tmp/both/project && OWNER=... cosmic cmd/deploy/main.tl --secret OWNER
 
 On a machine of one's own, `cosmic build cmd/boxes` there makes a program that listens at PORT of the loopback and keeps its files where it is
 started. [`boxes_test.tl`] tests it, and [`../tests/store.cjs`] with two browsers, in

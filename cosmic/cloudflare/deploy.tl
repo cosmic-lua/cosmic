@@ -198,8 +198,7 @@ end
 local function set_address(io: deploy.Io, name: string, open: boolean): string
   local said = remote.ask(io.send, { method = "POST", path = "/workers/scripts/" .. name .. "/subdomain", content_type = "application/json",
     body = '{"enabled":' .. tostring(open) .. ',"previews_enabled":false}' })
-  return if said.body == nil then "the address of " .. name .. " is not " .. (if open then "open" else "closed" end) .. ": " .. said.why else
-    "" end
+  return if said.body == nil then "its address is not as the app says: " .. said.why else "" end
 end
 
 --- Deletes `what`, as `d1/notes`, unless something uses it: "", or why not.
@@ -356,7 +355,7 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
     -- What is to be closed is closed before something new is there to see.
     if step.address and not step.open and not step.first then
       local why = set_address(io, name, false)
-      if why ~= "" then return undone(why) end
+      if why ~= "" then return undone(name .. ": " .. why) end
     end
     if step.upload then
       local why = put(io, app, step, contents[name]!, ids, if there ~= nil then there.marks.others else {} end)

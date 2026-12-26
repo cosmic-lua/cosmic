@@ -81,6 +81,7 @@ local class Account
   mut newest: mut {string:string}
   mut files: mut {string:boolean}
   mut open: mut {string:boolean}
+  mut previews: mut {string:boolean}
   --- The hash on what runs.
   mut content: mut {string:string}
   --- The stores: the ids by `d1/name`.
@@ -171,8 +172,10 @@ local class Account
     elseif path:find("/subdomain$") ~= nil then
       if request.method == "POST" then
         self.open[name] = assert(request.body):find('"enabled":true', 1, true) ~= nil
+        self.previews[name] = assert(request.body):find('"previews_enabled":true', 1, true) ~= nil
       end
-      return took('{"result":{"enabled":' .. tostring(self.open[name] == true) .. "}}")
+      return took('{"result":{"enabled":' .. tostring(self.open[name] == true) ..
+          ',"previews_enabled":' .. tostring(self.previews[name] == true) .. "}}")
     elseif request.method == "PUT" then
       self:put(name, metadata_of(request))
     end
@@ -191,7 +194,7 @@ end
 
 --- An account with nothing in it, but that it answers as `answers` say, by method and path.
 local function account(answers?: {string: Http.Reply}): Account
-  local new: Account = { tags = {}, bindings = {}, newest = {}, files = {}, open = {}, content = {}, stores = {}, lacks = {}, answers = answers or {}, requests = {} }
+  local new: Account = { tags = {}, bindings = {}, newest = {}, files = {}, open = {}, previews = {}, content = {}, stores = {}, lacks = {}, answers = answers or {}, requests = {} }
   return new
 end
 
@@ -329,13 +332,15 @@ end
 local function test_the_address_is_as_the_file_says()
   local at = account({ ["POST /workers/scripts/api/subdomain"] = refusal(500, "") })
   local ran = run(at, {}, notes(), { KEY = "k" })
-  assert(ran.code == 5 and ran.err:find("the address of api is not open", 1, true) ~= nil and ran.out == "", ran.err)
+  assert(ran.code == 5 and ran.err:find("its address is not as the app says", 1, true) ~= nil and ran.out == "", ran.err)
   -- A second run goes on from there, with no other upload and no secret.
   at.answers = {}
   local from = #at.requests
   ran = run(at, {}, notes())
   assert(ran.code == 0 and ran.err == "~ worker/api: its address on workers.dev, open\n" and ran.out == "https://api.mine.workers.dev\n", ran.err)
   assert(at.open["api"] == true)
+  at.previews["api"] = true
+  assert(run(at, {}, notes()).err == "~ worker/api: no address for each version\n" and at.open["api"] == true and at.previews["api"] == false)
   local closed = notes():gsub('"copies"', '"workers_dev":false,"copies"')
   ran = run(at, {}, closed)
   assert(ran.code == 0 and ran.err == "~ worker/api: its address on workers.dev, closed\n" and ran.out == "", ran.err)
@@ -580,5 +585,5 @@ local function test_a_failure_says_what_failed()
   assert(ran.code == 5 and ran.err:find("too large", 1, true) ~= nil and ran.out == "", ran.err)
   local shut = account({ ["POST /workers/scripts/hello/subdomain"] = refusal(500, "") })
   ran = run(shut, {}, HELLO)
-  assert(ran.code == 5 and ran.err:find("is in place, but the address of hello is not open", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("is in place, but its address is not as the app says", 1, true) ~= nil, ran.err)
 end
