@@ -237,7 +237,7 @@ local fork: Flags.Option = { about = "copy the newest session here, or --session
 local session: Flags.Option = { value = "id", about = "go on with the session of this id" }
 local sandbox: Flags.Option = { value = "mode", about = "what the tools may change",
   choices = { "write", "read", "off" }, default = "write" }
-local network: Flags.Option = { about = "let snippets (cosmic.fetch, cosmic.http) and their programs reach the network" }
+local network: Flags.Option = { about = "let snippets (cosmic.http) and their programs reach the network" }
 local connect: Flags.Option = { value = "host:port", about = "let the tools reach this target too: an address " ..
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local auto: Flags.Option = { about = "auto mode: a small model judges each other host the tools want, against what you asked " ..

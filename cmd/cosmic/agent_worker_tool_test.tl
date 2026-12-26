@@ -23,7 +23,7 @@ local type _ = require("cmd.cosmic.verb_list")
 --- What the MCP server script requires, as its standalone run loads it.
 local type _ = require("cosmic.mcp.server")
 --- What a snippet that fetches requires.
-local type _ = require("cosmic.fetch")
+local type _ = require("cosmic.http")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" }, { path = "/usr/bin/sleep", letters = "r" }, { path = "/usr/bin/setsid", letters = "r" } },
   -- CI's suites give a test 10 s. On a loaded macOS runner a worker test started with the suite ran past that
@@ -1016,17 +1016,18 @@ print(tostring(missing))
   worker_close(w)
 end
 
---- A snippet's request that gets no response fails, naming the URL, as one of no http or https URL does. The port is one nothing listens at, so the request fails whether or not the host has a network: a macOS
---- runner's tests may reach the internet, where a Linux one's have no network at all.
+--- A snippet's request that gets no response fails, naming the host, as one of no http or https URL does.
+--- The port is one nothing listens at, so the request fails whether or not the host has a network: a macOS runner's tests
+--- may reach the internet, where a Linux one's have no network at all.
 local function test_a_failed_fetch_raises_in_the_snippet()
   local w = set_of_worker()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
   local context: Tools.Context = { cwd = dir, worker = w }
-  local ran = tools_run("run", { code = "local Fetch = require(\"cosmic.fetch\")\nlocal _, none = Fetch.request(\"http://127.0.0.1:1/\", { timeout_ns = 5000000000 })\n" ..
+  local ran = tools_run("run", { code = "local Http = require(\"cosmic.http\")\nlocal _, none = Http.fetch(\"http://127.0.0.1:1/\", { timeout_ns = 5000000000 })\n" ..
       "print(tostring(none))\n" ..
-      "local _, why = Fetch.request(\"file:///etc/passwd\")\nprint(tostring(why))\n" }, context)
-  assert(not ran.is_error and ran.text:find("^fetch: http://127.0.0.1:1/: ") ~= nil, ran.text)
-  assert(ran.text:find("give an http or https URL", 1, true) ~= nil, ran.text)
+      "local _, why = Http.fetch(\"file:///etc/passwd\")\nprint(tostring(why))\n" }, context)
+  assert(not ran.is_error and ran.text:find("^http: cannot connect: 127.0.0.1:1: ") ~= nil, ran.text)
+  assert(ran.text:find("neither http nor https", 1, true) ~= nil, ran.text)
   worker_close(w)
 end
 

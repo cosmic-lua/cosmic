@@ -1,7 +1,6 @@
 --- Constructors for the [`Web.Response`] a handler returns, and the helpers
 --- that read and add its headers. A constructor builds the table the
 --- server expects and touches no connection.
---- @public
 
 local Fields = require("cosmic.http.fields")
 local Html = require("cosmic.html")
@@ -62,8 +61,7 @@ local function put(res: Types.Response, name: string, value: string | {string})
   end
 end
 
---- The first value of header `name` of `res`, matched in any case; nil
---- when it has none.
+--- See [`Web.header`].
 function Response.header(res: Types.Response, name: string): string?
   local headers = res.headers
   if headers == nil then return nil end
@@ -75,9 +73,7 @@ function Response.header(res: Types.Response, name: string): string?
   return value[1]
 end
 
---- Sets header `name` to `value`, replacing the header in every case of
---- its name. Raises for Set-Cookie, whose every line this would drop:
---- append one with [`Web.add_header`].
+--- See [`Web.set_header`].
 function Response.set_header(res: Types.Response, name: string, value: string)
   if name:lower() == "set-cookie" then
     error("web: set_header on Set-Cookie would replace every cookie; use add_header", 2)
@@ -85,12 +81,7 @@ function Response.set_header(res: Types.Response, name: string, value: string)
   put(res, name, value)
 end
 
---- A copy of `res` with headers of its own, which a middleware may add to
---- without touching the original: a handler may return a response it shares
---- (a module-level `Web.text("not found")`), and a `Set-Cookie` or a CSP
---- added to that one would go to every later request. The body is shared (a
---- Reader is not copied), and the copy holds every field of a reply, as the
---- server refuses one it does not know.
+--- See [`Web.copy`].
 function Response.copy(res: Types.Response): Types.Response
   local headers: mut {string: string | {string}} = {}
   for name, value in pairs(res.headers or {}) do
@@ -108,15 +99,7 @@ function Response.copy(res: Types.Response): Types.Response
     until_gone = res.until_gone, upgrade = res.upgrade }
 end
 
---- Appends `value` to header `name`, which keeps the lines it has: a
---- string value becomes a list. `Vary` is merged instead of repeated: a
---- token already listed (in any case) is not added again, and `*` absorbs
---- every other. This is how a `Set-Cookie` line or a `Vary` token is added.
---- It changes `res` in place, headers and all: a response shared between
---- requests (a module-level `Web.text("not found")`) gets the line for every
---- later request too, so a middleware that adds to a response it did not
---- make copies it first with [`Response.copy`], as [`cosmic.web.session`]'s
---- does.
+--- See [`Web.add_header`].
 function Response.add_header(res: Types.Response, name: string, value: string)
   local headers: mut {string: string | {string}} = res.headers or {} -- checked: view_as_mut
   res.headers = headers
@@ -173,23 +156,13 @@ local function finish(res: Types.Response, opts: Types.ResponseOptions?): Types.
   return res
 end
 
---- `body` as an HTML page or fragment, `text/html; charset=utf-8`. Only
---- [`Html.SafeHtml`] is taken: a string is a type error, and
---- [`Html.trust`] is the greppable way to vouch for one. The status is
---- 200 unless `opts` says another.
+--- See [`Web.html`].
 function Response.html(body: Html.SafeHtml, opts?: Types.ResponseOptions): Types.Response
   return finish({ status = 200, headers = { ["Content-Type"] = "text/html; charset=utf-8" },
     body = Html.raw(body) }, opts)
 end
 
---- `value` encoded by [`Json.encode`], `application/json` with
---- `X-Content-Type-Options: nosniff`. A value that cannot be encoded (a
---- cycle, a function) is the program's fault: this raises, and the
---- exception layer responds 500. `value` is a [`Json.Value`], so a literal
---- like `{ id = 1, tags = { "a" } }` is checked as it is written; for a
---- record of your own, write the body with [`Json.encode_any`] and
---- [`Response.text`]'s headers by hand, or build the map. The status is
---- 200 unless `opts` says another.
+--- See [`Web.json`].
 function Response.json(value: Json.Value, opts?: Types.ResponseOptions): Types.Response
   local text, why = Json.encode(value)
   if text == nil then error("web: json: " .. unprefixed(tostring(why)), 2) end
@@ -197,16 +170,13 @@ function Response.json(value: Json.Value, opts?: Types.ResponseOptions): Types.R
     ["X-Content-Type-Options"] = "nosniff" }, body = text }, opts)
 end
 
---- `body` as `text/plain; charset=utf-8`, with `X-Content-Type-Options:
---- nosniff`. The status is 200 unless `opts` says another.
+--- See [`Web.text`].
 function Response.text(body: string, opts?: Types.ResponseOptions): Types.Response
   return finish({ status = 200, headers = { ["Content-Type"] = "text/plain; charset=utf-8",
     ["X-Content-Type-Options"] = "nosniff" }, body = body }, opts)
 end
 
---- Whether `target` is a path on this origin: it starts with exactly one
---- "/" (`//host` and `/\host` are read by a browser as another origin)
---- and holds no control byte.
+--- See [`Web.local_path`].
 function Response.local_path(target: string): boolean
   if target:sub(1, 1) ~= "/" then return false end
   local second = target:sub(2, 2)
@@ -234,14 +204,7 @@ local function redirect_to(name: string, location: string, opts?: Types.Response
   return finish({ status = status, headers = { Location = location } }, opts)
 end
 
---- A redirect to the local path `location` ([`Web.local_path`]), 303 See
---- Other by default, which a browser follows with a GET after a POST;
---- `opts.status` may be 301, 302, 303, 307 or 308. Any other target
---- raises, an absolute URL too: so a client-sent `next` (`next=//evil.com`,
---- `next=https://evil.com`) cannot make an open redirect through this
---- function. A target to another origin goes through
---- [`Web.redirect_external`]; a target a client sent goes through
---- [`Web.safe_next`] first. The status is 303 unless `opts` says another.
+--- See [`Web.redirect`].
 function Response.redirect(location: string, opts?: Types.ResponseOptions): Types.Response
   if type(location) ~= "string" then error("web: redirect takes a string location", 2) end
   if not Response.local_path(location) then
@@ -251,11 +214,7 @@ function Response.redirect(location: string, opts?: Types.ResponseOptions): Type
   return redirect_to("redirect", location, opts)
 end
 
---- A redirect to an absolute http or https URL, to any host: for a target
---- the program chose, such as an identity provider. Never pass it a
---- target a client sent: that is an open redirect. Any other target
---- raises. Status as in [`Web.redirect`]. `location` is where to, an
---- absolute http(s) URL. The status is 303 unless `opts` says another.
+--- See [`Web.redirect_external`].
 function Response.redirect_external(location: string, opts?: Types.ResponseOptions): Types.Response
   if type(location) ~= "string" then error("web: redirect_external takes a string location", 2) end
   local absolute, why = absolute_url(location)
@@ -266,35 +225,25 @@ function Response.redirect_external(location: string, opts?: Types.ResponseOptio
   return redirect_to("redirect_external", location, opts)
 end
 
---- `input` where it is a local path, else `default`: for a redirect target
---- a client sent, such as a login's `next`. `default` is where to go
---- otherwise, a local path.
+--- See [`Web.safe_next`].
 function Response.safe_next(input: string?, default: string): string
   if input ~= nil and Response.local_path(input) then return input end
   return default
 end
 
---- An empty reply, 204 No Content by default. `status = 200` gives an
---- empty 200 with `Content-Length: 0`.
+--- See [`Web.empty`].
 function Response.empty(status?: integer, opts?: Types.ResponseOptions): Types.Response
   if status ~= nil then check_status(status, 3) end
   return finish({ status = status or 204, headers = {} }, opts)
 end
 
---- A reply whose body is a Reader the server reads as it writes: chunked
---- unless `opts.length` says its size, and closed by the server when sent
---- or abandoned. `X-Content-Type-Options: nosniff` is set, as for the
---- other constructors. The status is 200 unless `opts` says another.
+--- See [`Web.stream`].
 function Response.stream(body: Stream.Reader, content_type: string, opts?: Types.ResponseOptions): Types.Response
   return finish({ status = 200, headers = { ["Content-Type"] = content_type,
     ["X-Content-Type-Options"] = "nosniff" }, body = body }, opts)
 end
 
---- An RFC 9457 `application/problem+json` reply:
---- `{type:"about:blank", title:<reason>, status, detail, ...extra}`. A
---- member of `extra` named `status` is ignored; the others, `type` and
---- `title` included, replace the defaults. `detail` is what the client
---- may be told.
+--- See [`Web.problem`].
 function Response.problem(status: integer, detail?: string, extra?: {string: Json.Value}): Types.Response
   check_status(status, 3)
   local reason = Server.reason(status)
@@ -312,11 +261,7 @@ function Response.problem(status: integer, detail?: string, extra?: {string: Jso
     ["X-Content-Type-Options"] = "nosniff" }, body = text }
 end
 
---- Ends the request with `status`: raises, and the exception layer responds
---- with the app's error page for it, negotiated by Accept, with `detail`
---- (and `extra` in a problem body), and `headers` set on it. It is declared
---- to return a response so `return Web.abort(404)` type-checks. `detail` is
---- what the client may be told.
+--- See [`Web.abort`].
 function Response.abort(status: integer, detail?: string, extra?: {string: Json.Value},
                         headers?: {string: string}): Types.Response
   if not (math.type(status) == "integer" and status >= 400 and status <= 599) then

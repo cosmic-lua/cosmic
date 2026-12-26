@@ -1,6 +1,6 @@
 --- Internal: one HTTP/1.1 exchange over a [`Net.Conn`]: a request
 --- written, its response's head read, and the body read as the caller
---- asks. [`cosmic.http.fetch`] opens the connections, follows the
+--- asks. [`./cosmic/http/fetch.tl`] opens the connections, follows the
 --- redirects and keeps the connections an exchange leaves whole.
 ---
 --- The response is read by [`cosmic.http.wire`], the one HTTP/1.1

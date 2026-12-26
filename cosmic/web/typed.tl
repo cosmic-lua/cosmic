@@ -2,7 +2,6 @@
 --- [`cosmic.shape`] specs, so its handler is given checked records and
 --- input that fails them is refused before it runs. The route is erased to
 --- the plain [`Web.Route`]: its handler closes over the binding.
---- @public
 
 local Json = require("cosmic.json")
 local Response = require("cosmic.web.response")
@@ -34,29 +33,17 @@ end
 --- The methods whose request may carry a body.
 local BODY_METHODS <const>: {string:boolean} = { POST = true, PUT = true, PATCH = true, DELETE = true }
 
---- A body slot for a JSON body: the Content-Type must be `application/json`
---- (or `application/*+json`), and a failure gets a problem body by
---- default. `t` is the body's record and spec.
+--- See [`Web.json_body`].
 function Typed.json_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "json", typed = t }
 end
 
---- A body slot for an urlencoded form: bound by the rules of
---- cosmic.web.input. `t` is the body's record and spec.
+--- See [`Web.form_body`].
 function Typed.form_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "form", typed = t }
 end
 
---- A body slot for a `multipart/form-data` body: the text parts are bound
---- to the record as a form's fields are, and the Content-Type must be
---- multipart (a urlencoded body is a 415). The files are the handler's to
---- take from [`Input.multipart`]; they are removed when it returns. Raise
---- `input_options.max_bytes` (16 MiB by default here) and the file caps for
---- a route that takes large uploads, and give the route a `body_limit`
---- ([`Web.RouteOptions`]) as high: the server refuses a body over it, or
---- over [`Web.serve`]'s `limits.body_bytes` (1 MiB) for a route without
---- one, with 413 before the route runs, whatever `max_bytes` is. `t` is the
---- body's record and spec, of the text fields.
+--- See [`Web.multipart_body`].
 -- TODO: bind a file part into the record, as `Input.upload` in input.md
 -- section 4 has it, once cosmic.shape can carry a marker kind a
 -- `record_of` field may name; until then a handler reads the files from
@@ -65,8 +52,7 @@ function Typed.multipart_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "multipart", typed = t }
 end
 
---- The three slots of a typed route, in the order the handler receives
---- them; [`Web.NONE`] and [`Web.no_body`] fill one the route does not read.
+--- See [`Web.input`].
 function Typed.input<P is Some, Q is Some, B is Some>(path: Shape.Typed<P>, query: Shape.Typed<Q>, body: Types.Body<B>): Types.Input<P,Q,B>
   return { path = path, query = query, body = body }
 end
@@ -127,30 +113,7 @@ local function answer(req: Types.Request, inv: Types.Invalid, json_first: boolea
   return Response.abort(inv.status, inv.message)
 end
 
---- A handler whose input is bound to the specs of `input` before `fn`
---- runs, in order: the path, the query, the body. A route takes it where it
---- takes a plain [`Web.Handler`] ([`Web.get`], [`Web.post`], [`Web.route`],
---- ...). `fn` is given the request and the three records, each an empty
---- [`Web.None`], which has no field to read, where the slot is absent:
----
----     Web.post("/items", Web.typed(Web.input(Web.NONE, Web.NONE, Web.json_body(NEW)),
----       function(req: Web.Request, _: Web.None, _: Web.None, b: NewItem): Web.Response
----         return Web.json({ id = db:insert(b.title, b.qty) }, { status = 201 })
----       end))
----
---- Teal does not infer the handler's parameters from `input`: a parameter
---- left unannotated is `any`, and one annotated is checked against the
---- slot (`p: NewItem` for an `ItemPath` slot is a type error). The first
---- slot that fails ends the request, with every error of that source
---- collected in an [`Input.Invalid`], which the route's `opts.on_invalid`
---- responds to if given; without it the response is a problem body for a
---- client that prefers JSON and the app's error page otherwise.
----
---- The route that takes it raises, naming the pattern, when a path
---- parameter and a field of the path spec do not match one to one, when a
---- spec is one its source cannot carry ([`Input.check_spec`]), and when a
---- body is declared for a method that takes none, as GET. [`Web.typed`]
---- itself raises when the body is not json, form, multipart or none.
+--- See [`Web.typed`].
 function Typed.typed<P is Some, Q is Some, B is Some>(input: Types.Input<P,Q,B>,
                                                       fn: function(Types.Request, P, Q, B): Types.Response): Types.TypedHandler
   -- The readers of input, and the upload parsers they carry, load where an app makes a typed route.
