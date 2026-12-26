@@ -1,6 +1,6 @@
 // Runs the tests of the desktop in Chromium: `node desktop/tests/run.mjs [NAME...]`, after programs.sh. It serves the page
 // at 8090 and the stand-in for GitHub at 8091, for its own time, and needs Playwright; CHROME names another browser than Playwright's own. With no name it runs each file here
-// but those whose first line says otherwise: `// run.mjs: by hand` (exit and way need a tailnet, wco a real window, first times the start, claude a model), `no test`,
+// but those whose first line says otherwise: `// run.mjs: by hand` (exit, net and way need a tailnet, wco a real window, first times the start, claude a model), `no test`,
 // `with NAME`, which runs where the environment has that name (WRANGLER, Cloudflare's), or `parts N`, which run beside each other with PART=1 and on.
 import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
