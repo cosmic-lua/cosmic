@@ -64,7 +64,7 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   // The last line does both in one program: a file becomes a folder, and a folder a file.
   const SWAP=`cosmic -e 'local Fs = require("cosmic.fs") Fs.remove("swap")! Fs.mkdirs("swap")! Fs.remove_tree("turn")! Fs.write("turn", "z")!'`;
   await p.evaluate(()=>tab.open('files'));await until(()=>window(/^C$/).count(),x=>x===1);for(const line of ['mkdir -p deep/er/est && echo a > deep/er/est/a.txt && echo b > deep/b.txt','rm -rf deep/er','mkdir -p left && echo c > left/c.txt','rm left/c.txt','rm -rf deep','mkdir -p many && for i in $(seq 300); do echo $i > many/$i.txt; done','cd many','rm *.txt','pwd','cd ..','echo x > swap && mkdir -p turn && echo y > turn/y.txt',SWAP]){await type(line);await t.idle();await wait(400);}
-  await put('after.txt','x');await wait(1500);const stays=await p.evaluate(async()=>{await tab.kernel.saving;return [...tab.kernel.files.keys()].filter(x=>/^((deep|left|many|swap|turn)\/|swap$|turn$)/.test(x)).sort();});ok('a folder that was removed stays away',stays.join()==='left/,many/,swap/,turn',stays);const listed=await window(/^C$/).locator('.body').innerText();ok('and the window has the file that took the name of a folder',/(^|\n)turn\s/.test(listed)&&!/swap/.test(listed),listed);
+  await put('after.txt','x');await wait(1500);const stays=await p.evaluate(async()=>{await tab.kernel.saving;return [...tab.kernel.files.keys()].filter(x=>/^((deep|left|many|swap|turn)\/|swap$|turn$)/.test(x)).sort();});ok('a folder that was removed stays away',stays.join()==='left/,many/,swap/,turn',stays);const listed=(await window(/^C$/).locator('tr').allTextContents()).join('\n');ok('and the window has the file that took the name of a folder',/(^|\n)turn\d/.test(listed)&&!/swap/.test(listed),listed);
   // One that nobody has opened runs already, knows the files as they are now.
   if(!phone){
     await window(/^C$/).locator('.close').click();await type('rm apps/files.tl');
@@ -76,5 +76,23 @@ const fs=require('fs'),{start}=require('./agent.cjs');
     await w.locator('.close').click();await there();await wait(500);await put('apps/files.tl',was.replace('title = "Files"','title = "D"'));await wait(3500);ok('the person\'s own is not run before they open it',await ready()===0,await ready());
     await type('open files');ok('and is the one that opens',await until(()=>window(/^D$/).count(),x=>x===1)===1);
   }
+  // The machines, which what the tab knows stands in for here. The desktop's own window runs its commands, and nobody else's does.
+  const m=window(/^Machines$/),ran=want=>until(()=>p.evaluate(()=>self.went.join('|')),x=>want.test(x)),told=async want=>{await p.evaluate(()=>tab.open('log'));return until(()=>window(/^Log$/).textContent(),x=>want.test(x));};
+  const shown=want=>until(()=>m.locator('.app').textContent().catch(()=>''),x=>want.test(x)),again=async()=>{if(phone)await p.evaluate(()=>tab.open('machines'));};
+  await p.evaluate(()=>{self.went=[];const line=tab.front().constructor.prototype,{enter}=line;line.enter=function(line){if(/^cosmic tail/.test(line))self.went.push(line);else return enter.call(this,line);};});
+  await p.evaluate(()=>tab.open('machines'));await m.getByRole('button',{name:'Join a tailnet'}).click();ok('a press joins',await ran(/up$/)==='cosmic tailscale up',await ran(/up$/));
+  await p.evaluate(()=>{const one=(name,more)=>({name,address:'100.64.0.7',os:'linux',user:'me',online:true,open:name+'/',exit:'',line:'',...more});
+   tab.desk.machines=async()=>({joined:true,exit:'',machines:[one('nas'),one('away',{online:false,open:''}),one('out',{exit:'offered',line:'cosmic tailscale up --exit-node=out'}),{name:'odd',about:'a site of the tailnet',online:true,exit:'',line:'',open:''}]});tab.open('machines');});
+  const seeing=await shown(/nas/);await shot('machines');ok('the machines show, at once',/nas100\.64\.0\.7  linux  meOpenaway.*Use as exit.*odda site of the tailnet/.test(seeing),seeing);
+  await m.getByRole('button',{name:'Use as exit'}).click();ok('a press takes the exit node',/exit-node=out$/.test(await ran(/exit/)),await ran(/exit/));
+  await again();await m.getByRole('button',{name:'Open'}).first().click();ok('its site opens, and nobody is asked',/nas/.test(await until(()=>p.locator('.window.front .tools input').inputValue().catch(()=>''),x=>/nas/.test(x)))&&await p.locator('#ask').isHidden());
+  // Off the tailnet the exit node stays until a press ends it, which shows before the next look of the window's own.
+  const off=exit=>p.evaluate(exit=>{tab.desk.machines=async()=>({joined:false,exit,machines:[]});},exit);
+  await off('out');await p.evaluate(()=>tab.open('machines'));await shown(/^outthe exit node/);await off('');const pressed=Date.now();await m.getByRole('button',{name:'Stop as exit'}).click();
+  const ended=await shown(/Join a tailnet/);ok('a press ends the exit node, and joins nothing',/Join/.test(ended)&&Date.now()-pressed<3000&&await p.evaluate(()=>self.went.length)===2,[ended,Date.now()-pressed]);
+  await p.evaluate(()=>{tab.desk.machines=async()=>({joined:true,exit:'',machines:[{name:'out',online:true,open:'',exit:'offered',line:'cosmic tailscale up --exit-node=out'}]});});
+  await put('apps/machines.tl',fs.readFileSync(require('path').join(__dirname,'../apps/machines.tl'),'utf8').replace('title = "Machines"','title = "M2"'));
+  const mine=window(/^M2$/);await until(()=>mine.count(),x=>x===1);if(phone)await p.evaluate(()=>tab.open('machines'));await mine.getByRole('button',{name:'Use as exit'}).click();
+  ok("the person's own runs no command, and says so",/type cosmic tailscale up --exit-node=out in a terminal/.test(await told(/in a terminal/))&&await p.evaluate(()=>self.went.length)===2,await p.evaluate(()=>self.went));
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

@@ -154,7 +154,7 @@ local record Sessions
     --- Its pieces, in order.
     parts: {Sessions.Part}
     --- What its request cost, for a message a request's reply made.
-    usage?: Sessions.Usage
+    mut usage?: Sessions.Usage
   end
 
   --- A session read for showing: its messages, as typed pieces, with what each reply cost.
@@ -685,6 +685,31 @@ local function part_of(b: Json.Value): Sessions.Part?
   return { kind = kind, text = "" }
 end
 
+--- `messages`, as the API takes them and [`Sessions.load`] gives them, each broken into parts, with no usage.
+---
+---     print(Sessions.messages({ { role = "user", content = "hi" } })[1]!.parts[1]!.text) -- hi
+function Sessions.messages(messages: {Json.Value}): mut {Sessions.Message}
+  local out: mut {Sessions.Message} = {}
+  for seq, m in ipairs(messages) do
+    local object = Json.object_of(m) or {}
+    local role = object["role"]
+    local content = object["content"]
+    local parts: mut {Sessions.Part} = {}
+    if content is string then
+      table.insert(parts, { kind = "text", text = content })
+    else
+      for _, b in ipairs(Json.array_of(content) or {}) do
+        local part = part_of(b)
+        if part ~= nil then table.insert(parts, part) end
+      end
+    end
+    local who = "?"
+    if role == "user" then who = "user" elseif role == "assistant" then who = "assistant" end
+    table.insert(out, { seq = seq, role = who, parts = parts })
+  end
+  return out
+end
+
 --- Session `id` as typed records for showing: its messages in order, each broken into parts (text, thinking,
 --- tool calls and their results), and what each reply cost; or nil and why, where there is no such session.
 ---
@@ -728,24 +753,9 @@ function Sessions.read(db: Sqlite.Handle, id: integer): (Sessions.History) | (ni
       if a ~= nil and b ~= nil then before.cost = a + b elseif b ~= nil then before.cost = b end
     end
   end
-  local messages: mut {Sessions.Message} = {}
-  for seq, m in ipairs(loaded.messages) do
-    local object = Json.object_of(m) or {}
-    local role = object["role"]
-    local content = object["content"]
-    local parts: mut {Sessions.Part} = {}
-    if content is string then
-      table.insert(parts, { kind = "text", text = content })
-    else
-      for _, b in ipairs(Json.array_of(content) or {}) do
-        local part = part_of(b)
-        if part ~= nil then table.insert(parts, part) end
-      end
-    end
-    local who = "?"
-    if role == "user" then who = "user" elseif role == "assistant" then who = "assistant" end
-    table.insert(messages, { seq = seq, role = who, parts = parts,
-      usage = if role == "assistant" then by_seq[seq] else nil end })
+  local messages = Sessions.messages(loaded.messages)
+  for _, m in ipairs(messages) do
+    if m.role == "assistant" then m.usage = by_seq[m.seq] end
   end
   return { id = id, cwd = row:text(1), started = row:text(2), model = row:text(3), cost = row:number(4),
     messages = messages }

@@ -11,7 +11,8 @@
   #stop { opacity: 1 !important; pointer-events: auto !important; }
   /* On a phone the window in front is the one that is seen, and no other. */
   @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) { .window:not(.front), .window:not(.front) > header, .window:not(.front) > header::before { visibility: hidden !important; } .window:not(.front) { clip-path: inset(100%) !important; }
-    body:has(.window):not(.typing, .gazing) #all { display: block !important; visibility: visible !important; opacity: 1 !important; position: fixed !important; inset: auto auto env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px) !important; width: 62px !important; height: 52px !important; margin: 0 !important; transform: none !important; translate: none !important; scale: none !important; pointer-events: auto !important; z-index: 2147482000 !important; contain: layout paint !important; clip-path: none !important; filter: none !important; mask: none !important; } }
+    body:has(.window):not(.typing, .gazing) #all { display: block !important; visibility: visible !important; opacity: 1 !important; position: fixed !important; inset: auto auto env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px) !important; width: 62px !important; height: 52px !important; margin: 0 !important; transform: none !important; translate: none !important; scale: none !important; rotate: none !important; zoom: 1 !important; offset: none !important; min-width: 0 !important; min-height: 0 !important; box-sizing: border-box !important; padding: 0 !important; border: 0 !important; pointer-events: auto !important; z-index: 2147482000 !important; contain: layout paint !important; clip-path: none !important; filter: none !important; mask: none !important; }
+    body:has(.window):not(.typing, .gazing) #speak { display: block !important; visibility: visible !important; opacity: 1 !important; position: fixed !important; inset: auto calc(8px + env(safe-area-inset-right, 0px)) calc(5px + env(safe-area-inset-bottom, 0px)) auto !important; width: 62px !important; height: 42px !important; margin: 0 !important; transform: none !important; translate: none !important; scale: none !important; rotate: none !important; zoom: 1 !important; offset: none !important; min-width: 0 !important; min-height: 0 !important; box-sizing: border-box !important; padding: 0 !important; border: 0 !important; background: #009fff !important; color: #0a0a0a !important; pointer-events: auto !important; z-index: 2147482000 !important; contain: layout paint !important; clip-path: none !important; filter: none !important; mask: none !important; } }
 }
 /* The colors are those of the theme Pierre Dark for protanopia and deuteranopia (npm @pierre/theme, Apache-2.0): blue and
    orange carry what red and green often do. The letters are IBM Plex (fonts/LICENSE.txt). */
@@ -126,11 +127,7 @@ iframe { grid-area: 1 / 1; width: 100%; height: 100%; border: 0; background: #ff
 /* One that is not painted yet takes no press, as the person does not see what they would press. */
 .unseen { opacity: 0; pointer-events: none; }
 
-.list { width: 100%; border-collapse: collapse; font-size: 15px; } .list td { padding: 9px 15px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
-.list td:first-child { color: var(--ink); overflow-wrap: anywhere; } .list td:last-child { padding-right: 7px; text-align: right; white-space: nowrap; }
-.list small { display: block; margin-top: 1px; font-size: 14px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.list .off td { color: var(--faint); } .list button { color: var(--link); }
-.empty { max-width: 34em; margin: 0; padding: 20px 22px 4px; } .empty + button { align-self: flex-start; margin: 14px 22px; }
+.empty { max-width: 34em; margin: 0; padding: 20px 22px 4px; }
 .answers { display: flex; gap: 10px; margin: 18px 22px; }
 
 .guide { padding: 6px 24px 26px; }
@@ -221,6 +218,10 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
 .sheet > div { max-height: 80%; overflow-y: auto; padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--edge); border-radius: 14px 14px 0 0; background: var(--bar); }
 #windows p { display: flex; margin: 0; border-bottom: 1px solid var(--line); } #windows p > button { min-height: 52px; } #windows .to { display: flex; align-items: center; flex: 1; min-width: 0; text-align: left; font-weight: 600; color: var(--ink); white-space: nowrap; } #windows .to span { overflow: hidden; text-overflow: ellipsis; }
 #windows .to small { flex: none; margin-left: 10px; font-size: 13px; font-weight: 400; color: var(--link); } #windows .now { border-radius: 8px; background: var(--pick); } #windows .off { width: 52px; font-size: 22px; color: var(--soft); }
+#speak { display: none; position: fixed; z-index: 2147482000; right: calc(8px + env(safe-area-inset-right, 0px)); bottom: calc(5px + env(safe-area-inset-bottom, 0px)); width: 62px; height: calc(var(--thumb) - 10px); padding: 0; border-radius: 21px; background: var(--blue); color: #0a0a0a; } :is(#speak, #said .ear) svg { width: 18px; height: 21px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+#said { inset: var(--seen-top, 0px) 0 auto; height: var(--seen, 100%); } #said > div { padding: 14px 14px calc(12px + env(safe-area-inset-bottom, 0px)); }
+#said textarea { display: block; width: 100%; min-height: 62px; max-height: 40vh; padding: 4px; border: 0; outline: 0; resize: none; font: 20px/1.4 var(--sans); color: var(--ink); background: none; } #said .bad { margin: 0 4px 10px; font-size: 14px; color: var(--bad); } #said .bad:empty { display: none; }
+#said .do { display: flex; gap: 8px; margin: 0; } #said .do button { min-width: 62px; min-height: 48px; border-radius: 10px; } #said .do button:not(.main) { border: 1px solid var(--edge); } #said .do .main { flex: 1; } #said .ear.on { background: var(--bad); color: #0a0a0a; font: 600 14px var(--mono); } #said .who { margin: 10px 4px 0; font-size: 13px; color: var(--soft); }
 #windows .new { gap: 8px; padding-top: 10px; border: 0; } #windows .new button { flex: 1; min-height: 46px; padding: 0; border: 1px solid var(--edge); border-radius: 8px; font-size: 14px; color: var(--link); }
 @media (hover: none) { button:not(.main):hover { background: none; } }
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
@@ -230,9 +231,9 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
      The others lie behind it as large as it is, so nothing in them is laid out anew; `@layer` above hides them. */
   #desk { left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); }
   .window, .window.wide { inset: 0 !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; }
-  .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 6px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
+  .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 76px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
   .window .close { min-width: 44px; font-size: 22px; } .window .seek { padding: 13px; } .window .fresh { padding: 12px 10px; }
-  body:has(.window):not(.typing, .gazing) #all { display: block; }
+  body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
   body:not(.typing) #words { display: flex; }
   /* While the keyboard is open, the text has the room. */
   .typing .window > header { display: none; } .typing #desk:has(.window.front :is(.term, .editor)) .window { bottom: 41px !important; }
