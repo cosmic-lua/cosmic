@@ -6,7 +6,7 @@
 // it is kept, so that none is ever half old.
 const KEEP = 'desk-', VERSION = /^\/([0-9a-f]{10})\//, WAIT = 4000;
 // Not /your: the host sends that on to /your/, and a browser takes no answer of a service worker that was sent on.
-const scenes = /^\/(index(\.html)?|your[-\/].*)?$/;
+const scenes = /^\/(index(\.html)?|invite|your[-\/].*)?$/;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));

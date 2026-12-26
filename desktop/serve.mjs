@@ -10,7 +10,7 @@ http.createServer((q, r) => {
   if (read?.[2]) return r.writeHead(301, {Location: '/' + read[1]}).end();
   if (!name.endsWith('/index.html') && !lies(name + '.html') && roots.some(root => path.join(root, name).startsWith(root) && fs.statSync(path.join(root, name), {throwIfNoEntry: false})?.isDirectory())) return r.writeHead(301, {Location: name + '/'}).end();
   // As lay.sh has it: the page of `cosmic.template` is a file of the name that the page of `cosmic.template.html` is at.
-  const found = read ? lies(name.endsWith('.md') ? name : name + '.html') : lies(name) ?? lies(name + '.html'), lost = lies(path.dirname(name) + '/404.html') ?? lies('404.html'), file = found ?? lost ?? (/^\/your([-/]|$)/.test(name) ? lies('index.html') : null);
+  const found = read ? lies(name.endsWith('.md') ? name : name + '.html') : lies(name) ?? lies(name + '.html'), lost = lies(path.dirname(name) + '/404.html') ?? lies('404.html'), file = found ?? lost ?? (/^\/(your([-/]|$)|invite$)/.test(name) ? lies('index.html') : null);
   if (!file) return r.writeHead(404).end();
   // As the service worker does (`held` in sw.js), which works on a laid out site alone.
   if (q.url.endsWith('/frame.html?held')) return r.writeHead(200, {'Content-Type': 'text/html', ...(process.env.UNHELD ? {} : {'Connection-Allowlist': '(response-origin)'})}).end(fs.readFileSync(file, 'utf8').replace('<meta charset="utf-8">', process.env.UNHELD ? '$&' : '$&<meta name="held">'));
