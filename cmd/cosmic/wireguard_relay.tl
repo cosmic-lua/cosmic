@@ -191,7 +191,7 @@ function WireguardRelay.run(parsed: Flags.Parsed, read: function(path: string): 
   local file = parsed.values["--token-file"]
   if file == nil then
     return refuse("relay needs --token-file, so that no stranger can send packets with it: " ..
-        "make one with (umask 077; cosmic rand token > relay.token)")
+        "make one with (umask 077; cosmic -e 'print(Codec.base64url(Rand.entropy(32)!))' > relay.token)")
   end
   if file == "" then return refuse("--token-file: " .. bare.empty_file) end
   local text, why = read(file)
@@ -201,7 +201,7 @@ function WireguardRelay.run(parsed: Flags.Parsed, read: function(path: string): 
   end
   local token = text:match("^[^\r\n]*")!
   if not Relay.is_token(token) then
-    complain(("--token-file: %s: its first line is the token, at least %d letters, digits, - or _, as `cosmic rand token` prints"):format(
+    complain(("--token-file: %s: its first line is the token, at least %d letters, digits, - or _, as base64url writes"):format(
       file, Relay.TOKEN_LEAST))
     return bare.undone
   end
