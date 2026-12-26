@@ -209,6 +209,8 @@ The agent sees this desktop: it reads, opens, draws in and arranges windows. It 
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
 ```
 
+The bar of `open chat` lists the models, and `cosmic agent model` does too: the one that you choose answers from then on.
+
 `open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. To speak of something that you
 see, select it and press Comment, or put `comment` behind a line:
 
