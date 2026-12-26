@@ -5,7 +5,7 @@
 //   /net/peers/NAME/tcp/PORT     open: connects to that port of it; then read what it says, and write to it
 //   /net/listen/PORT             open: listens on that port for the next machine of the tailnet that calls; then read and write as above
 //
-// The names of ports are not listed, as each opening of one is a connection. An agent connects where the person let it, as by any
+// The names of ports are not listed, as each opening of one is a connection. A program connects where the person let it, as by any
 // other way (`connect` in kernel.js), and whoever listens asks once for each port. `cosmic tailscale` joins and leaves.
 const encoder = new TextEncoder();
 

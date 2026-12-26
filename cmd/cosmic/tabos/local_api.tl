@@ -91,8 +91,7 @@ function LocalApi.of(node: Tailnet.Node): TabNode
 end
 
 --- The response to `request`, both as HTTP/1.1 writes them. With no `node`, `why` says why the tab has none.
---- An `agent`'s program reads what the node knows, and reaches no machine.
-function LocalApi.answer(request: string, node: TabNode?, why: string, agent: boolean): string
+function LocalApi.answer(request: string, node: TabNode?, why: string): string
   local read = Message.request_reader():feed(request)
   local asked = read.request
   if asked == nil then
@@ -119,9 +118,6 @@ function LocalApi.answer(request: string, node: TabNode?, why: string, agent: bo
     if who == false then return said(404, "no node has this address") end
     return said(200, Tailscale.whois_encode(who), "application/json")
   elseif what == "POST /localapi/v0/ping" then
-    if agent then
-      return said(403, "a ping reaches a machine, and an agent's program reaches one by a connection that you allow")
-    end
     if node == nil then return said(500, why) end
     local kind = KINDS[given("type") or "disco"]
     if kind == nil then return said(501, "the tab's node sends disco and TSMP pings alone") end

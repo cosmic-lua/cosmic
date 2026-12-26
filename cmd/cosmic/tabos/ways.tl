@@ -47,6 +47,8 @@ local record Request
   --- Whether it is an agent, which reaches the models with no question: the keys that go there are the tab's alone then, as
   --- another's would tell its account what the agent read.
   keyed: boolean
+  --- Whether a program of an agent's sends it, which spends no key of a model.
+  inside: boolean
 end
 
 --- A request as the browser is to send it.
@@ -183,6 +185,9 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
           return nil, Failure.new("an agent goes to " .. one.name .. " with the key that this tab keeps alone: set it with `cosmic key " .. one.id .. "`")
         end
         continue
+      end
+      if asked.inside then
+        return nil, Failure.new("what an agent starts asks no model with the key that this tab keeps: the " .. one.name .. " key is for `cosmic agent` alone")
       end
       if asked.origin ~= one.origin or coded or not takes(one, asked.path) then
         return nil, Failure.new("the " .. one.name .. " key goes to the models of " .. one.origin:gsub("^https://", "") .. " alone")

@@ -104,7 +104,7 @@ local record Machine
 end
 
 local record Machines
-  --- whether this tab is on a tailnet; `cosmic tailscale up` joins one, which is the person's to type
+  --- whether this tab is on a tailnet; `cosmic tailscale up` joins one, for which the person is asked
   joined: boolean
   --- the exit node that still carries every site, where this tab is on no tailnet
   exit: string

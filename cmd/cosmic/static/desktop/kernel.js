@@ -275,12 +275,11 @@ export class Kernel {
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if ((kind === 'window' || kind === 'net' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
-        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
-        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else if (kind === 'net') netted(rest, agent ?? program.hand, this, program, to, on); else this.desktop(agent ?? program.hand, to, on);
+        if (kind === 'window') windowed(rest, this.hand_of(program), this.cosmic, to, on, say, agent); else if (kind === 'net') netted(rest, this.hand_of(program), this, program, to, on); else this.desktop(this.hand_of(program), to, on);
       }
       // The agent itself, which holds the talk with the person: nothing that it started answers for it.
       else if (kind === 'unix' && rest === JUDGE && agent?.by_person && !inside) agent.judge(to, on);
-      else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
+      else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready(), this.meets()]).then(async ([files, {env: held}]) => {
@@ -345,11 +344,19 @@ export class Kernel {
     to({opened: true});
   }
 
-  /** Opens a program's connection. One that is `held` to it, by a policy of its own, is led to no other host, and to a machine
-   *  of the tailnet only where it is `named`. A WebSocket is always the browser's. An agent has the models alone, and what it started has nothing, until the person says
-   *  yes to a host: a machine of the tailnet would take it for the person, and any other could be told what it read. */
+  /** What asks the person for `program`: its agent, or a hand of its own, where the person or a program of theirs started it. */
+  hand_of(program) {
+    if (program.agent || program.hand) return program.agent ?? program.hand;
+    const hand = program.hand = this.hand(); hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
+    program.done.then(() => hand.end());
+    return hand;
+  }
+  /** Opens a program's connection. This is the one place where the network is guarded, and it is the same for every program, whoever started it: the
+   *  person says yes to a host before anything goes there, as it could be told what the program read, and a machine of the tailnet takes it for the
+   *  person. `cosmic agent` alone reaches the companies of its models unasked. One that is `held` to it, by a policy of its own, is led to no other
+   *  host, and to a machine of the tailnet only where it is `named`. A WebSocket is always the browser's. */
   async connect(kind, rest, program, to, on, {held = false, named = true, to: to_host} = {}) {
-    const early = [], {agent, inside} = program, gone = new AbortController();
+    const early = [], {inside} = program, gone = new AbortController();
     let write = bytes => early.push(bytes), close = () => { close = null; gone.abort(); };
     on(bytes => write(bytes), () => close?.());
     const socket = kind === 'ws' || kind === 'wss' ? new URL(`${kind}:${rest}`) : null, tls = kind === 'tls' || kind === 'wss';
@@ -357,10 +364,10 @@ export class Kernel {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
     if (kind === 'ws' && !/^(127\.0\.0\.1|localhost)$/.test(host)) throw new Error(`${host}: the browser opens a WebSocket that is not encrypted to this computer alone: use wss`);
     // Asked before the name is looked up, which may tell the name to others.
-    if (program.guarded && !(kind === 'tls' && !inside && port === 443 && models(host))) {
-      if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
+    if (!(program.guarded && kind === 'tls' && !inside && port === 443 && models(host))) {
+      const by = this.hand_of(program);
       // A name may pass to another machine, so a yes is for the address that it has now.
-      await agent.reach(to_host ?? host, port, tls, {signal: gone.signal, ...(to_host ? {text: `Let ${agent.from ?? 'the agent'} connect to ${host}:${port}, which is ${to_host}?`} : {})});
+      await by.reach(to_host ?? host, port, tls, {signal: gone.signal, ...(to_host ? {text: `Let ${by.from ?? 'the agent'} connect to ${host}:${port}, which is ${to_host}?`} : {})});
     }
     const way = await this.route(to_host ?? host, program.guarded, program.git);
     if (close === null) return;
@@ -376,19 +383,19 @@ export class Kernel {
         made.write(bytes);
         if (made.unsent() > REQUEST_MOST) { made.close(); stream.fail(`more than ${REQUEST_MOST >> 20} MB wait to be sent`); }
       }, made.close);
-    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, git: program.git}, to, then); else this.tcp({host: to_host ?? host, port, agent: program.guarded, git: program.git}, to, then, tls);
+    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, inside, git: program.git, leads: held ? null : signal => this.hand_of(program).reach(host, port, tls, {signal, leads: true})}, to, then); else this.tcp({host: to_host ?? host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
   /** One request to the tab's node, as tailscaled takes it at its socket, and the answer. */
-  tailscaled(agent, to, on) {
+  tailscaled(to, on) {
     const text = new TextDecoder();
     let request = '';
     on(bytes => {
       if (request === null) return;
       request += text.decode(bytes, {stream: true});
       if (!request.includes('\r\n\r\n')) return;
-      this.cosmic('localapi', {request, agent}).then(({reply}) => { to({bytes: encoder.encode(reply)}); to({end: true}); }, error => to({why: error.message}));
+      this.cosmic('localapi', {request}).then(({reply}) => { to({bytes: encoder.encode(reply)}); to({end: true}); }, error => to({why: error.message}));
       request = null;
     }, () => {});
     to({opened: true});
@@ -443,7 +450,7 @@ export class Kernel {
     on(bytes => { try { take(bytes); } catch (error) { sent = true; to({why: error.message}); } }, () => stop.abort());
     to({opened: true});
   }
-  async fetched({host, port, agent, keyed, git}, {method, path, headers}, body, to, signal) {
+  async fetched({host, port, agent, keyed, inside, git, leads}, {method, path, headers}, body, to, signal) {
     const began = performance.now(), took = {sent: body?.length, got: 0, ok: false};
     try {
       // A path that does not begin as one would go on with the host's name.
@@ -452,10 +459,15 @@ export class Kernel {
       const own = headers.filter(([name]) => !OWN_HEADERS.test(name));
       // The tab's own program puts a key in, where the program holds the word for one and may send it there. A request with none of the
       // headers that it looks at goes as it is: a clone sends thousands.
-      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, method, query: git && url.pathname === '/graphql' && !url.search ? decoder.decode(body) : undefined, git, keyed, headers: own});
+      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, method, query: git && url.pathname === '/graphql' && !url.search ? decoder.decode(body) : undefined, git, keyed, inside, headers: own});
       for (const [name, value] of sent) kept.append(name, value);
-      const answer = await fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal,
-        credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret || agent ? 'error' : 'follow'});
+      const asks = redirect => fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect});
+      let answer = await asks('manual');
+      // The site leads elsewhere, and the browser does not say where: that is new access too. What changed something there is not sent twice.
+      if (answer.type === 'opaqueredirect') {
+        if (secret || !leads || !/^(GET|HEAD)$/.test(method)) throw new Error(`${host} leads this request elsewhere, and the browser does not say where: name the address that it leads to`);
+        await leads(signal); answer = await asks('follow');
+      }
       took.first = performance.now() - began; took.status = answer.status;
       let text = `HTTP/1.1 ${answer.status} ${answer.statusText || 'OK'}\r\nconnection: close\r\n`;
       for (const [name, value] of answer.headers) if (!/^(content-length|content-encoding|transfer-encoding|connection)$/.test(name)) text += `${name}: ${value}\r\n`;
@@ -463,7 +475,7 @@ export class Kernel {
       if (answer.body) for (let reader = answer.body.getReader(), part; !(part = await reader.read()).done;) { took.got += part.value.length; to({bytes: part.value}); }
       took.ok = answer.ok; to({end: true});
     } catch (error) {
-      if (!signal.aborted) to({why: error instanceof TypeError ? `${host}: the browser did not reach it, or the site does not let other pages read it (CORS)${agent ? ', or it leads elsewhere' : ''}` : error.message});
+      if (!signal.aborted) to({why: error instanceof TypeError ? `${host}: the browser did not reach it, or the site does not let other pages read it (CORS)` : error.message});
     } finally { Measure.event('request', models(host) ? host : 'a site', performance.now() - began, {...took, app: agent?.page?.file, ok: took.ok || signal.aborted, stopped: signal.aborted}); }
   }
 }
