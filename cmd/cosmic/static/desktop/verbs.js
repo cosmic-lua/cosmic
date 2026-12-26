@@ -159,7 +159,7 @@ export class Verbs {
       if (!got.passkey && !got.question && !got.seal) { io.out(text); if (got.reload) tab.again(); return; }
       if (text) terminal.print(text);
       given.held = got.held;
-      if (got.passkey) { passkey = await this.held(tab.passkey(got.passkey), tab.unask); given.secret = to64(passkey.secret); }
+      if (got.passkey) { passkey = await this.held(tab.passkey(got.passkey), tab.unask); given.secret = to64(passkey.secret); given.title = passkey.title; }
       if (got.seal) await tab.sealed_by(passkey);
       // Words are typed in sight, and several lines of them are one answer.
       if (got.question && got.words) given.typed = (await this.held(terminal.ask(got.question, false, true))).trim();

@@ -18,6 +18,8 @@ local record Asked
   held?: string
   --- What the passkey gave.
   secret?: string
+  --- What that passkey is called where its keeper lists it, "" where that is not known.
+  title: string
   --- Whether a passkey seals what this browser keeps.
   locked: boolean
   --- The person's time of day, as the end of a folder's name.
@@ -54,7 +56,7 @@ local ADDRESS <const> = "https://use.cosmic.as"
 local USAGE <const> = [=[usage: cosmic store [ask | on | save | open | off | invites | invite NAME [--drop]]
 
 Keeps your desktop at cosmic's own server, sealed on this device: the server cannot open it. Your passkey opens it on your
-other devices. On its own, it says how the store stands.
+other devices. On its own, it says how the store stands, and which passkey opens it.
 
   ask   asks the owner for an invite, with some words that only the owner can read. This desktop tells you once you are invited.
   on    begins. It takes an invite code, as there is little room yet. A link that you were sent does the same.
@@ -159,17 +161,26 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if not on and store:kept("store.key") ~= "" then
       return { text = "The store has a part of this desktop, which no other device can open: `cosmic store on` goes on, and `cosmic store off` deletes it.\n" }
     end
+    local id, unnamed = Carry.id(store.keys)
+    if id == nil then return nil, unnamed end
     if not on then
-      return { text = "This desktop is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` brings one here.\n" }
+      return { text = "This desktop, " .. id .. ", is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` brings one here.\n" }
     end
     local last = store:known("store.last")
     -- The state is told without it, too.
     local mark, _ = Carry.mark(store.keys, store.files)
     local same = mark ~= nil and mark == last.mark
-    return { at = last.at, text = "Stored, sealed by your passkey. " .. (if last.at <= 0 then "It is still to be saved from here" else "The last save here was at {at}" end) ..
+    local title, due = store:kept("store.title"), store:kept("store.due") ~= ""
+    return { at = last.at, text = "Stored as desktop " .. id .. ", sealed by your passkey" .. (if title ~= "" then " \"" .. title .. "\"" else "" end) .. ". " .. (if last.at <= 0 then "It is still to be saved from here" else "The last save here was at {at}" end) ..
         (if last.at > 0 and same then ", and nothing changed here since" elseif last.at > 0 and mark ~= nil then ". What changed here since is not saved yet" else "" end) .. ".\n" ..
         (if split then "Another device saved since, so nothing is saved until you choose which one goes on: load the page again.\n" elseif trouble ~= "" and not same then "The next one did not work yet: " .. trouble .. "\n" else "" end) ..
-        (if store:kept("store.due") ~= "" then "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n" else "" end) }
+        (if due then
+          "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n"
+          elseif title == "" then
+          "That passkey has no name of its own. " .. (if asked.locked then "`cosmic unlock`, then `cosmic lock`, makes" else "`cosmic lock` makes" end) .. " one that you can tell from others.\n"
+          else
+          ""
+          end) }
   elseif verb == "on" then
     if on and store:kept("store.due") == "" then
       return nil, Failure.new("this desktop is stored already")
@@ -179,6 +190,8 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
         return { text = "Your browser asks for your passkey, which is to open the stored desktop too.\n", passkey = "own" }
       end
       local ok, why = Stored.door(store, secret)
+      if ok == nil then return nil, why end
+      ok, why = Stored.called(store, asked.title)
       if ok == nil then return nil, why end
       return { text = "This passkey opens the stored desktop now.\n" }
     end
@@ -198,6 +211,8 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
           (if asked.locked then "" else ", and from now on it locks this one too: a lost passkey means lost files" end) .. ".\n", passkey = "own" }
     end
     local ok, why = Stored.begin(store, typed, secret)
+    if ok == nil then return nil, why end
+    ok, why = Stored.called(store, asked.title)
     if ok == nil then return nil, why end
     return { text = "Stored. On another device, open this address and type: cosmic store open\nWhile this desktop is open, it saves by itself about once a minute, where something changed. `cosmic store` says when it last did.\n" }
   elseif verb == "save" then
@@ -226,6 +241,8 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if not asked.locked then return { text = "", seal = true } end
     local kept, why = Stored.open(store, secret, "before-" .. asked.stamp)
     if kept == nil then return nil, why end
+    -- The page loads anew whatever comes of this: the other desktop is here.
+    local _, _ = Stored.called(store, asked.title)
     return { text = "Your desktop is here.\n", reload = true }
   end
   if not on and store:kept("store.key") == "" then

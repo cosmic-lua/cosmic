@@ -17,9 +17,9 @@ const PLAYED={content:`self.SpeechRecognition=class{constructor(){self.live=this
  // Who corrects them is not written over.
  await field.fill('Make the stars red');await p.evaluate(()=>live.says('Make the stars blue and more'));assert.equal(await field.inputValue(),'Make the stars red');assert.equal(await log(),'start,abort');assert.deepEqual(await mine(),[]);
  // They go to the agent of the terminal, also where the shell would run them; what is typed there stays.
- await p.evaluate(()=>{document.querySelector('.front .live input').value='draft'});await field.fill('ls the files');await send.tap();await shut();
- await p.waitForFunction(()=>/✦ ls the files/.test(document.querySelector('.term').innerText));assert.equal(await p.inputValue('.front .live input'),'draft');await p.waitForFunction(()=>/done/.test(document.querySelector('.term .theirs')?.innerText));
- await p.fill('.front .live input','');await p.evaluate(()=>document.activeElement.blur());
+ await p.evaluate(()=>{document.querySelector('.front .live .entry').value='draft'});await field.fill('ls the files');await send.tap();await shut();
+ await p.waitForFunction(()=>/✦ ls the files/.test(document.querySelector('.term').innerText));assert.equal(await p.inputValue('.front .live .entry'),'draft');await p.waitForFunction(()=>/done/.test(document.querySelector('.term .theirs')?.innerText));
+ await p.fill('.front .live .entry','');await p.evaluate(()=>document.activeElement.blur());
  // A chat in front gets them, though the browser never tells of the end.
  await t.type('open chat');await p.waitForSelector('.front .say textarea');await p.waitForTimeout(1000);await p.evaluate(()=>{self.deaf=true;document.activeElement.blur()});
  await p.locator('#speak').tap();await p.evaluate(()=>live.says('hello there'));await send.tap();await shut();await p.waitForFunction(()=>[...document.querySelectorAll('.front .mine')].some(node=>node.textContent==='hello there'));

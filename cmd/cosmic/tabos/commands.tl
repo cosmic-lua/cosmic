@@ -26,6 +26,8 @@ local record Desk
   tunnel: function(): string?
   --- Why the stored desktop is behind this one, "" where nothing is wrong.
   trouble: function(): string
+  --- The short name of this desktop ([`Carry.id`]).
+  id: function(): (string) | (nil, Failure)
   --- The release or the commit that this cosmic is of, where it knows.
   build: function(): string?
   --- The page as its site has it now.
@@ -359,7 +361,9 @@ local function status(desk: Desk, asked: Asked): Answer
     local there, why = newest(desk)
     news = if there == nil then "not known: " .. why.message elseif there == page then "none: this is the newest version" else "there is a newer version: `cosmic update` loads it" end
   end
+  local id, unnamed = desk.id()
   local rows: {{string}} = {
+    { "desktop", if id == nil then "not known: " .. unnamed.message else id end },
     { "version", (build or "of no release") .. (if page ~= "" then ", page " .. page else "" end) },
     { "updates", news },
     { "lock", if asked.locked then "on: your passkey opens this tab" else "off: `cosmic lock` has your passkey open this tab" end },
