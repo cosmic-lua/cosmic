@@ -17,9 +17,9 @@
 ---
 --- The open documents that require one whose text changed are checked again once its own check is
 --- published, where what it serves them changed, one at a time, while no other message waits
---- ([`internal.build.lsp.dependents`]). A root no build was started in has its documents checked against
---- nothing: none is published, and the person is shown, once, what to run there
---- ([`source.outside`]); a tool not checked against its tree, which stages nothing, says so once
+--- ([`internal.build.lsp.dependents`]). A root no build was started in has only its documents checked that
+--- require no module of it ([`check.alone`]): none is published of another, and the person is shown, once, what to
+--- run there ([`source.outside`]); a tool not checked against its tree, which stages nothing, says so once
 --- too ([`source.unchecked`]).
 ---
 --- A session whose process the tree's newer tool is to replace ([`session.Options`]'s `reenter`)
@@ -574,8 +574,12 @@ local function answers(s: Session, body: string, unanswered: function(): string)
     if not s.told_outside then
       local shown: string? = nil
       if source.outside(s.checker.source) then
-        shown = s.root .. " is not built yet, so its modules " ..
-          "are not found and nothing is checked: run `cosmic test` (or `cosmic build`) there"
+        local alone = true
+        for _, document in pairs(s.documents) do
+          if not check.alone(document) then alone = false end
+        end
+        shown = if alone then nil else s.root .. " is not built yet, so its modules " ..
+            "are not found and a file that requires one is not checked: run `cosmic test` (or `cosmic build`) there" end
       else
         -- Where a rebuild failed, that is why the tree is unchecked, and it was said ([`reentering`]).
         if not s.told_stale then shown = source.unchecked(s.checker.source) end

@@ -597,7 +597,17 @@ function blobs() {
     bytes.resize(size); bytes.write(Buffer.from('x'), 5);
     assert.equal(into.toString('latin1', 0, bytes.read(into, 0)), then, `read ${read}, cut to ${size}`);
   }
-  delete globalThis.FileReaderSync;
+  // Those that are read in order come more and more at once, each with its own bytes, and one that changed stays as it is.
+  const {Blob} = globalThis, row = [];
+  let readings = 0;
+  globalThis.Blob = class { constructor(parts) { this.whole = new Uint8Array(Buffer.concat(parts.map(one => one.whole))); } };
+  const {readAsArrayBuffer} = FileReaderSync.prototype;
+  FileReaderSync.prototype.readAsArrayBuffer = blob => { readings++; return readAsArrayBuffer(blob); };
+  const all = Array.from({length: 100}, (_, i) => new BlobBytes({size: `${i}`.length, whole: new Uint8Array(Buffer.from(`${i}`))}, row));
+  all[50].write(Buffer.from('x'), 0); readings = 0;
+  all.forEach((bytes, i) => assert.equal(into.toString('latin1', 0, bytes.read(into, 0)), i === 50 ? 'x0' : `${i}`));
+  assert.ok(readings < 12, `${readings} readings of 100 files`);
+  globalThis.Blob = Blob; delete globalThis.FileReaderSync;
 }
 
 await agrees('plain', {spare: 8});

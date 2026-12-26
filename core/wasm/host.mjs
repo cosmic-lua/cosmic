@@ -40,6 +40,8 @@ class Become extends Error {
   constructor(request) { super('exec'); this.request = request; }
 }
 const refuse = errno => { throw new Refusal(errno); };
+/** Notes that what `node` holds changed now. */
+const touched = node => { node.time = node.changed = Date.now(); };
 /** A place in a file or a size, which a call gives as 64 bits: before a file's start there may be what a store keeps of it. */
 const place = given => given >= 0n && given <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(given) : refuse(E.INVAL);
 
@@ -225,7 +227,7 @@ export class Policy {
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Map(), mounts: [], inodes: 1, pipe: null, ports: new Map(), lives: new Set()}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Map(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set()}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
   /** What `pid` names of `parent`'s children: one, a group for a number below -1, any for -1. */
   of(parent, pid) {
@@ -276,13 +278,32 @@ class MemoryBytes {
   }
   flush() {}
 }
+// How far on the next file that is read may lie, for those behind it to be read too, and the most files and bytes at once.
+const NEAR = 16, AHEAD_FILES = 256, AHEAD_BYTES = 4 << 20;
 /** Those of a Blob, which is read when something first asks for them: a program opens few of the files that it is given. This
- *  works in a worker alone. */
+ *  works in a worker alone. One that reads them in the order of `row`, a list of them all, as a search does, has the next ones read
+ *  with it, since each reading takes far longer than its bytes do. */
 export class BlobBytes extends MemoryBytes {
-  constructor(blob) { super(); this.blob = blob; this.size = blob.size; }
+  constructor(blob, row) {
+    super(); this.blob = blob; this.size = blob.size;
+    if (row) { this.row = row; this.place = row.push(this) - 1; }
+  }
   load() {
-    if (this.blob) this.bytes = new Uint8Array(new FileReaderSync().readAsArrayBuffer(this.blob));
-    this.blob = null;
+    if (!this.blob) return;
+    const {row, place} = this, some = [this];
+    if (row) {
+      row.ahead = place > row.last && place - row.last <= NEAR ? Math.min(2 * row.ahead, AHEAD_FILES) : 1;
+      let size = this.size;
+      for (row.last = place; some.length < row.ahead && row.last + 1 < row.length; row.last++) {
+        const next = row[row.last + 1];
+        if (!next?.blob) continue;
+        if ((size += next.size) > AHEAD_BYTES) break;
+        some.push(next);
+      }
+    }
+    const all = new Uint8Array(new FileReaderSync().readAsArrayBuffer(some.length > 1 ? new Blob(some.map(one => one.blob)) : this.blob));
+    let at = 0;
+    for (const one of some) { one.bytes = all.subarray(at, at += one.size); one.blob = null; if (row) row[one.place] = undefined; }
   }
   read(into, at) { this.load(); return super.read(into, at); }
   room(size) { this.load(); super.room(size); }
@@ -850,7 +871,7 @@ export class Host {
     this.obey(one => one.gives(path ?? open.path, 'w') || one.gives(path ?? open.path, 'c'));
   }
 
-  node(kind, bytes, store, mode = kind === 'dir' ? 0o755 : 0o644) { return {kind, mode, bytes, store, inode: this.shared.inodes++, time: Date.now(), accessed: BigInt(Date.now()) * 1000000n, users: 0}; }
+  node(kind, bytes, store, mode = kind === 'dir' ? 0o755 : 0o644) { return {kind, mode, bytes, store, inode: this.shared.inodes++, time: Date.now(), changed: Date.now(), accessed: BigInt(Date.now()) * 1000000n, users: 0}; }
   parents(path) {
     for (let at = path.indexOf('/', 1); at > 0; at = path.indexOf('/', at + 1)) {
       const parent = path.slice(0, at);
@@ -932,7 +953,7 @@ export class Host {
       if (open.kind === 'device') { if (open.number) this.out(open.number, bytes); return true; }
       if (open.kind === 'stream') { try { open.write(bytes); } catch (error) { if (error.errno === E.AGAIN) return false; if (error.errno !== E.PIPE) throw error; unread ??= setTimeout(() => this.stop(13), UNREAD_MS); } return true; }
       if (open.flags & 1) open.at = open.node.bytes.size;
-      open.at += open.node.bytes.write(bytes, open.at); open.node.time = Date.now();
+      open.at += open.node.bytes.write(bytes, open.at); touched(open.node);
       return true;
     };
     try {
@@ -1087,7 +1108,7 @@ export class Host {
         // One opened for this alone is closed here: a chmod(2) lets go of no lock, as a close does.
         if (words[2] === 'close') this.release(number(0), true);
         if (!node) return says('');
-        node.mode = number(1) & 0o7777;
+        node.mode = number(1) & 0o7777; node.changed = Date.now();
         if (node.bytes) node.store.chmod?.(node.bytes, node.mode);
         return says('');
       }
@@ -1368,7 +1389,7 @@ export class Host {
   }
   stat(at, kind, node) {
     this.bytes(at, 64).fill(0);
-    const view = this.view, kept = BigInt(Math.round(node?.time ?? 0));
+    const view = this.view, kept = BigInt(Math.round(node?.time ?? 0)), changed = BigInt(node?.changed ?? 0) * 1000000n;
     // A time that was set is told to the nanosecond, until another takes its place.
     const time = node?.exact !== undefined && node.exact / 1000000n === kept ? node.exact : kept * 1000000n;
     view.setBigUint64(at, 1n, true);
@@ -1378,7 +1399,7 @@ export class Host {
     view.setBigUint64(at + 24, 1n | BigInt((node?.mode ?? 0o600) + 1) << 32n, true);
     view.setBigUint64(at + 32, BigInt(kind === 'file' || kind === 'link' ? node.bytes.size : 0), true);
     view.setBigUint64(at + 40, node?.accessed ?? time, true);
-    for (const place of [48, 56]) view.setBigUint64(at + place, time, true);
+    view.setBigUint64(at + 48, time, true); view.setBigUint64(at + 56, changed, true);
   }
 
   calls() {
@@ -1398,7 +1419,8 @@ export class Host {
       // Reading a file moves no time of it: that of access is when it was made, or what a program set.
       if (flags & 3) node.accessed = flags & 2 ? now(0) : accessed;
       flags >>= 2;
-      if (flags & 2) node.time = Date.now(); else if (flags & 1) { node.time = Number(at / 1000000n); node.exact = at; }
+      node.changed = Date.now();
+      if (flags & 2) node.time = node.changed; else if (flags & 1) { node.time = Number(at / 1000000n); node.exact = at; }
     };
     const table = {
       args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env),
@@ -1431,10 +1453,10 @@ export class Host {
       fd_sync: fd => { (this.descriptors.get(fd) ?? refuse(E.BADF)).node?.bytes?.flush(); }, fd_datasync: fd => table.fd_sync(fd),
       fd_advise: () => {}, fd_allocate: (fd, at, length) => {
         const {node} = this.file(fd, ALLOCATES), size = place(at) + place(length);
-        if (size > node.bytes.size) node.bytes.resize(size);
+        if (size > node.bytes.size) { node.bytes.resize(size); touched(node); }
       },
       fd_filestat_get: (fd, at) => { const open = this.descriptors.get(fd) ?? refuse(E.BADF); this.stat(at, open.offered ? 'device' : open.kind, open.node ?? this.nodes.get(open.offered ? open.url : open.path)); },
-      fd_filestat_set_size: (fd, size) => { this.file(fd, SIZES, E.INVAL).node.bytes.resize(place(size)); },
+      fd_filestat_set_size: (fd, size) => { const {node} = this.file(fd, SIZES, E.INVAL); node.bytes.resize(place(size)); touched(node); },
       fd_filestat_set_times: (fd, access, modified, flags) => { const open = this.file(fd); this.attributes(undefined, open); time(open.node, access, modified, flags); },
       path_filestat_set_times: (fd, follow, at, length, access, modified, flags) => { const path = this.path(fd, at, length, follow & 1), node = this.found(path); this.attributes(path); time(node, access, modified, flags); },
       // wasi-libc asks from 3 on until one is not open: those a child is handed come before the root, and are none.
@@ -1471,12 +1493,12 @@ export class Host {
         if (open.flags & 1) open.at = node.bytes.size;
         const total = this.parts(list, count, (part, done) => node.bytes.write(part, open.at + done));
         open.at += total;
-        node.time = Date.now();
+        touched(node);
         u32(at, total);
       },
       fd_pwrite: (fd, list, count, to, at) => {
         const {node} = this.file(fd, WRITES);
-        node.time = Date.now();
+        touched(node);
         u32(at, this.parts(list, count, (part, done) => node.bytes.write(part, place(to) + done)));
       },
       fd_readdir: (fd, to, length, cookie, at) => {
@@ -1523,7 +1545,7 @@ export class Host {
         if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, by: this, flags}));
         if (node.url) return this.answered(path, `${node.url}?${rights & READS ? 'r' : ''}${rights & WRITES ? 'w' : ''}`, flags, at);
         if (node.kind === 'device') return u32(at, this.descriptor({kind: 'device', node, flags}));
-        if (how & 8) node.bytes.resize(0);
+        if (how & 8) { node.bytes.resize(0); touched(node); }
         u32(at, this.descriptor({kind: 'file', node, path, by: this, at: 0, flags, rights}));
       },
       path_filestat_get: (fd, follow, name, length, at) => { const node = this.found(this.path(fd, name, length, follow & 1)); this.stat(at, node.kind, node); },
@@ -1567,6 +1589,7 @@ export class Host {
           one.store.move(one.bytes, this.store(path).within, this.store(moved).within);
           this.nodes.delete(path);
           this.nodes.set(moved, one);
+          if (path === from) one.changed = Date.now();
         }
         // A directory that some program holds open goes with its name.
         for (const {host} of this.shared.table.values()) {
