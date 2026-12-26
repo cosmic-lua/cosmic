@@ -202,9 +202,9 @@ export class Chat {
     if (this.closed) throw new Error('that chat is closed');
     let mine = this.epoch; clearTimeout(this.dozing);
     const signed = await this.page.models(), {length} = signed;
-    if (mine !== this.epoch) { if (!page) this.text.value ||= text; return; }
-    if (!length) { this.text.value ||= text; return this.keyless(); }
-    if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page, alone); }
+    if (mine !== this.epoch) { if (!page) this.keeps(text); return; }
+    if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
+    if (this.page.elsewhere()) return this.say(text, page, alone);
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }

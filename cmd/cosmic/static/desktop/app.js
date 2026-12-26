@@ -1487,6 +1487,7 @@ function picker(w) {
     keeping = keeping.then(() => agent_model([value])).then(() => chosen(value)).catch(error => note(error.message));
   };
   return list;
+}
 const hear = async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text;
 /** Gives `words`, which the person said, to the agent of the window in front: that of a terminal which waits, or a chat's. Any other window has the first chat. */
 function says_to_agent(words) {
