@@ -308,6 +308,7 @@ local function fuzz_index_pack_keeps_what_it_names(tmp: string): Fuzz.Target
     requires = { "kept", "refused", "damaged and kept" },
     shares = { kept = 0.3 },
     check = function(input: string): boolean, string
+      local _unsynced <close> = Disk.unsynced()
       local fields = Fuzz.unpack(input)
       local pack, how, texts = fields[1]!, fields[2]!, Fuzz.unpack(fields[3]!)
       -- A long run would else end with as many trees to remove as inputs.

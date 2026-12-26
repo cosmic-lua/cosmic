@@ -412,7 +412,7 @@ local record Disk
   type Record = Record
 end
 
---- Makes each sync of a file a success that does nothing, until what it returns closes: keep it in a `<close>`
+--- Makes each [`sys.fsync`] a success that does nothing, until what it returns closes: keep it in a `<close>`
 --- variable. Each real sync waits on whatever else the host writes, and hundreds of them on a busy disk pass a test's
 --- deadline. A [`Disk.record`] begun after it still notes each sync. SQLite's syncs are its own: open a file whose test
 --- asks nothing of a loss of power with `synchronous = "off"`.
