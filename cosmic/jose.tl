@@ -71,12 +71,12 @@ local record Jose
     --- The header's `kid`, when it has one.
     kid?: string
     --- The payload's bytes.
-    payload: string
+    payload: Codec.Bytes
     --- The header and the payload as the token spells them, joined by a
     --- dot: the bytes the signature is over.
     signing_input: string
     --- The signature's bytes.
-    signature: string
+    signature: Codec.Bytes
   end
 
   --- What [`Jose.verify`] takes.

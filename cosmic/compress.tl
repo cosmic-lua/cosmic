@@ -12,6 +12,7 @@
 -- the public surface.
 local type raw_compress = require("internal.cosmic.compress")
 
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 
@@ -26,14 +27,14 @@ local class Coder is Stream.Transform
   --- it for a decoder (1 MiB when not given). Nil and a Failure for data
   --- a decoder refuses, or where the codec fails or runs out of memory.
   --- The stream is finished then: a later `update` or `finish` raises.
-  function update(self, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
+  function update(self, chunk: Codec.Bytes, max_bytes?: integer): (Codec.Bytes) | (nil, Failure)
     return self.raw:update(chunk, max_bytes)
   end
 
   --- No more input: what is left. Nil and a Failure when a decoder's
   --- data ended early, or as `update` says. It raises while `pending` is
   --- true.
-  function finish(self): (string) | (nil, Failure)
+  function finish(self): (Codec.Bytes) | (nil, Failure)
     return self.raw:finish()
   end
 
@@ -48,7 +49,7 @@ local class Coder is Stream.Transform
   end
 
   --- The input fed after the end of the compressed data, "" if none.
-  function rest(self): string
+  function rest(self): Codec.Bytes
     return self.raw:rest()
   end
 
@@ -289,7 +290,7 @@ end
 --- stub, takes.
 ---
 ---     local packed = assert(Compress.encode("gzip", page))
-function Compress.encode(format: Compress.Format, data: string, opts?: Compress.EncodeOptions): (string) | (nil, Failure)
+function Compress.encode(format: Compress.Format, data: Codec.Bytes, opts?: Compress.EncodeOptions): (Codec.Bytes) | (nil, Failure)
   check_encode(format, opts)
   local made, why = raw_encoder(format, opts, #data)
   if made == nil then return nil, why end
@@ -305,7 +306,7 @@ end
 --- after the end of the compressed data.
 ---
 ---     local text = assert(Compress.decode("gzip", body, { max_bytes = 1 << 20 }))
-function Compress.decode(format: Compress.Format, data: string, opts?: Compress.DecodeOptions): (string) | (nil, Failure)
+function Compress.decode(format: Compress.Format, data: Codec.Bytes, opts?: Compress.DecodeOptions): (Codec.Bytes) | (nil, Failure)
   if opts ~= nil and opts.max_bytes ~= nil and opts.max_bytes < 0 then
     error("compress: max_bytes must be at least 0", 2)
   end

@@ -90,7 +90,7 @@ local record Hash
   --- absent.
   record Blake2sOptions
     --- The key, 0 to 32 bytes: "" (the default) is the plain hash.
-    key?: string
+    key?: Codec.Bytes
     --- The digest's length in bytes, 1 to 32, 32 by default. It is a
     --- parameter of the hash, not a cut: a 16-byte digest is not the
     --- first 16 bytes of the 32-byte one.
@@ -112,18 +112,18 @@ end)()
 --- The raw digest of some bytes under an algorithm: 16 bytes for MD5,
 --- 20 for SHA-1, 32 for BLAKE2s, and 28 to 64 for the SHA-2 and SHA-3
 --- sizes.
-function Hash.digest(algorithm: Hash.Algorithm, data: string): string
+function Hash.digest(algorithm: Hash.Algorithm, data: Codec.Bytes): Codec.Bytes
   return raw.digest(algorithm, data)
 end
 
 --- The raw HMAC of some bytes under a key, over an algorithm. The code
 --- is as long as the algorithm's digest.
-function Hash.hmac(algorithm: Hash.Algorithm, key: string, data: string): string
+function Hash.hmac(algorithm: Hash.Algorithm, key: Codec.Bytes, data: Codec.Bytes): Codec.Bytes
   return raw.hmac(algorithm, key, data)
 end
 
 --- The 32 raw bytes of a SHA-256 digest.
-function Hash.sha256(data: string): string
+function Hash.sha256(data: Codec.Bytes): Codec.Bytes
   return raw.digest("sha256", data)
 end
 
@@ -132,7 +132,7 @@ end
 --- hold a block of a known SHA-1 near-collision attack (SHAttered and
 --- its kind), which a plain SHA-1 would name the same as other bytes. `more`: bytes hashed after `data`, as if joined
 --- to it: a header and its data are hashed with no copy of the two.
-function Hash.sha1dc(data: string, more?: string): (string) | (nil, Failure)
+function Hash.sha1dc(data: Codec.Bytes, more?: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
   local digest, collision = raw.sha1dc(data, more)
   if collision then
     return nil, Failure.new(("hash: the bytes hold a SHA-1 collision attack (sha1 %s)"):format(Codec.hex(digest)))
@@ -142,7 +142,7 @@ end
 
 --- The hexadecimal SHA-256 of some bytes, as `sha256sum` prints it,
 --- which is the form the build writes into keys.
-function Hash.hex_sha256(data: string): string
+function Hash.hex_sha256(data: Codec.Bytes): string
   return Digests.hex_sha256(data)
 end
 
@@ -161,7 +161,7 @@ local chunk_size = 1 << 20
 ---     assert(Fs.write(dir .. "/a.txt", "cosmic"))
 ---     assert(Hash.file("sha256", dir .. "/a.txt") == Hash.sha256("cosmic"))
 ---     assert(Fs.remove_tree(dir))
-function Hash.file(algorithm: Hash.Algorithm, path: string): (string) | (nil, Failure)
+function Hash.file(algorithm: Hash.Algorithm, path: string): (Codec.Bytes) | (nil, Failure)
   local made, trouble = raw.hasher(algorithm)
   if made == nil then return nil, trouble end
   -- Abandoned on every way out that does not finish it.
@@ -206,7 +206,7 @@ end
 --- a `<close>` abandoning an unfinished one. Returns the mac, or nil and
 --- a Failure when the digest cannot start. Raises on an unknown
 --- algorithm.
-function Hash.hmac_hasher(algorithm: Hash.Algorithm, key: string): (Hash.Hasher) | (nil, Failure)
+function Hash.hmac_hasher(algorithm: Hash.Algorithm, key: Codec.Bytes): (Hash.Hasher) | (nil, Failure)
   return raw.hmac_hasher(algorithm, key)
 end
 
@@ -219,7 +219,7 @@ end
 ---     -- zig's build cache keys its manifests by SipHash128-1-3.
 ---     local wide = Hash.siphash(string.rep("k", 16), "message",
 ---       { compression = 1, finalization = 3, size = 16 })
-function Hash.siphash(key: string, data: string, opts?: Hash.SipHashOptions): string
+function Hash.siphash(key: Codec.Bytes, data: Codec.Bytes, opts?: Hash.SipHashOptions): Codec.Bytes
   local o = opts or {}
   return raw.siphash(key, data, o.compression, o.finalization, o.size)
 end
@@ -233,7 +233,7 @@ end
 ---
 ---     local mac_key = Hash.digest("blake2s", "mac1----" .. peer_public)
 ---     local mac1 = Hash.blake2s(message, { key = mac_key, size = 16 })
-function Hash.blake2s(data: string, opts?: Hash.Blake2sOptions): string
+function Hash.blake2s(data: Codec.Bytes, opts?: Hash.Blake2sOptions): Codec.Bytes
   local o = opts or {}
   return raw.blake2s(data, o.key, o.size)
 end
@@ -260,8 +260,8 @@ end
 ---
 ---     local both = Hash.hkdf("blake2s", input, chaining_key, "", 64)
 ---     local next_chaining_key, key = both:sub(1, 32), both:sub(33, 64)
-function Hash.hkdf(algorithm: Hash.Algorithm, key: string, salt: string, info: string,
-                   length: integer): string
+function Hash.hkdf(algorithm: Hash.Algorithm, key: Codec.Bytes, salt: Codec.Bytes, info: Codec.Bytes,
+                   length: integer): Codec.Bytes
   local extracted = raw.hmac(algorithm, salt, key)
   local most = 255 * #extracted
   if length < 0 or length > most then
@@ -285,7 +285,7 @@ end
 --- side is secret.
 ---
 ---     local ok = Hash.equal(Hash.hmac("sha256", key, message), received)
-function Hash.equal(a: string, b: string): boolean
+function Hash.equal(a: Codec.Bytes, b: Codec.Bytes): boolean
   return raw.equal(a, b)
 end
 

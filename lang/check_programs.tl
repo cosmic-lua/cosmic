@@ -36,8 +36,8 @@ local record Programs
   --- The declarations the standard library is: the globals a program may use, as a declaration file.
   library: string
 
-  --- Checks `source` as the module `t`, after lowering the library and the `modules` it requires (by name, in the
-  --- order of their names). `declared` are modules written as declaration files (`.d.tl`), lowered first.
+  --- Checks `source` as the module `t`, after lowering the library and the `modules` it requires (by name, each after
+  --- those that it requires itself). `declared` are modules written as declaration files (`.d.tl`), lowered first.
   ---
   --- A process lowers the library once for all its calls: each call takes the modules of the call before out of the one
   --- program ([`Declarations.forget`]) and lowers its own. So a [`Run`] is good until the next call: its types name
@@ -343,6 +343,27 @@ local function sorted_names<V>(named: {string: V}): {string}
   return names
 end
 
+--- The names of `sources`, each after those that its source requires, and else in the order of their names.
+local function in_order(sources: {string: string}): {string}
+  local out: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  local function visit(name: string)
+    local source = sources[name]
+    if source == nil or seen[name] == true then return end
+    seen[name] = true
+    for line in source:gmatch("[^\n]+") do
+      -- One in a comment is no require.
+      local other = line:match("^local [^\"]*require%(\"([%w_.]+)\"%)")
+      if other ~= nil then visit(other) end
+    end
+    out[#out + 1] = name
+  end
+  for _, name in ipairs(sorted_names(sources)) do
+    visit(name)
+  end
+  return out
+end
+
 --- The parse of [`Programs.library`], made once: a runner lowers the library into a program of its own for each program a
 --- test checks, and reading its text again each time was most of what that cost. Nothing writes the syntax tree.
 local library_read: mut {Parser.Parsed} = {}
@@ -374,7 +395,7 @@ function Programs.runner(): function(source: string, module?: string, modules?: 
     end
     local sources = modules or {}
     local required: mut {string: Programs.Run} = {}
-    for _, name in ipairs(sorted_names(sources)) do
+    for _, name in ipairs(in_order(sources)) do
       required[name] = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
     end
     return lower(program, module or "t", source, "tl", globals, required)
@@ -425,7 +446,7 @@ function Programs.run(source: string, modules?: {string: string}, declared?: {st
   end
   local sources = modules or {}
   local required: mut {string: Programs.Run} = {}
-  for _, name in ipairs(sorted_names(sources)) do
+  for _, name in ipairs(in_order(sources)) do
     names[#names + 1] = name
     required[name] = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
   end
@@ -459,7 +480,7 @@ function Programs.session(prelude: string, stdlib: string): function(source: str
   local program, globals, _, _ = standard_program(prelude, stdlib)
   return function(source: string, module?: string, modules?: {string: string}): Programs.Run
     local sources = modules or {}
-    for _, name in ipairs(sorted_names(sources)) do
+    for _, name in ipairs(in_order(sources)) do
       local _ = lower(program, name, assert(sources[name]), dialect_of(assert(sources[name])), globals)
     end
     return lower(program, module or "t", source, "tl", globals)

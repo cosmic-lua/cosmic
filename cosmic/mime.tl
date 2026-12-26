@@ -1,8 +1,9 @@
 --- Content types by file name, and the gzip and zstd worth sending, for the
 --- files a web program serves. The build stores the result beside each
---- embedded asset, so this module requires only [`cosmic.compress`] and a
+--- embedded asset, so this module loads only [`cosmic.compress`] and a
 --- program that never loads [`cosmic.web`] carries the same types.
 
+local type Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local type Failure = require("cosmic.failure")
 
@@ -104,7 +105,7 @@ end
 --- behind an ID3 tag, which is MP3 where the tag is cut. So pass a sound whole.
 ---
 ---     assert(Mime.sniff("\137PNG\r\n\26\n...") == "image/png")
-function Mime.sniff(data: string): string?
+function Mime.sniff(data: Codec.Bytes): string?
   if data:sub(1, 8) == "\137PNG\r\n\26\n" then return "image/png" end
   if data:sub(1, 3) == "\255\216\255" then return "image/jpeg" end
   local head = data:sub(1, 6)
@@ -164,7 +165,7 @@ local ZSTD_LEVEL <const> = 19
 --- Whether a file called `path` with contents `data` is worth sending
 --- compressed: the type is text or another format not compressed already,
 --- and `data` is over 1 KiB.
-local function compressible(path: string, data: string): boolean
+local function compressible(path: string, data: Codec.Bytes): boolean
   local ext = extension(path)
   if ext == nil or #data <= MIN_BYTES then return false end
   local kind = TYPES[ext]
@@ -172,7 +173,7 @@ local function compressible(path: string, data: string): boolean
 end
 
 --- `packed` when it is at least 10% smaller than `data`, else false.
-local function worth(packed: string, data: string): string | false
+local function worth(packed: Codec.Bytes, data: Codec.Bytes): Codec.Bytes | false
   if #packed * 10 > #data * 9 then return false end
   return packed
 end
@@ -184,7 +185,7 @@ end
 --- `data` alone, so a reproducible build stays so. False where gzip is
 --- not worth it, and nil with the encoder's [`Failure`] where it failed,
 --- which a caller that keeps the result must not keep.
-function Mime.gzip(path: string, data: string): (string | false) | (nil, Failure)
+function Mime.gzip(path: string, data: Codec.Bytes): (Codec.Bytes | false) | (nil, Failure)
   if not compressible(path, data) then return false end
   local packed, trouble = Compress.encode("gzip", data, { level = 9 })
   if packed == nil then return nil, trouble end
@@ -198,7 +199,7 @@ end
 --- those of `data` alone and a reproducible build stays so. False where
 --- zstd is not worth it, and nil with the encoder's [`Failure`] where it
 --- failed.
-function Mime.zstd(path: string, data: string): (string | false) | (nil, Failure)
+function Mime.zstd(path: string, data: Codec.Bytes): (Codec.Bytes | false) | (nil, Failure)
   if not compressible(path, data) then return false end
   local encoder, trouble = Compress.encoder("zstd", { level = ZSTD_LEVEL })
   if encoder == nil then return nil, trouble end
