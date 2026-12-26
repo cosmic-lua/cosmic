@@ -10,6 +10,12 @@ const UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605
  /** Taps the word `word` where the terminal shows it last. */
  const tap=async word=>{const at=await p.evaluate(word=>{let found;for(const walk=document.createTreeWalker(document.querySelector('.front .term'),4);walk.nextNode();){const {currentNode:node}=walk,i=node.data.lastIndexOf(word);if(i>=0){const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+word.length);document.querySelector('.front .term').scrollTop+=range.getBoundingClientRect().y-300;const {x,y,width,height}=range.getBoundingClientRect();found=[x+width/2,y+height/2];}}return found;},word);assert(at,word);if(process.env.SHOTS)await p.screenshot({path:L.dir+'/tap-'+word+'.png'}),console.log(word,at);await p.touchscreen.tap(...at);};
  await rows('ls','hint');await away();await press('ls');assert.match(await t.text(),/stars\.csv/);assert.equal(await focus(),'BODY','no keyboard comes');
+ // What the hint sets apart comes first, also where it floats in or `hint` gives it, and until it is entered. What a program prints so does not.
+ await rows('cosmic sky.tl','ls','hint');await t.run("printf '    \\033]8;;type:\\007echo never\\033]8;;\\007\\n'");await away();assert(!(await row()).includes('echo never'),(await row()).join());assert.equal((await row())[0],'cosmic sky.tl');
+ await p.evaluate(()=>tab.front().say('\nWords.\n\n    \x1b]8;;type:\x07echo of a hint\x1b]8;;\x07\n','hint'));await p.waitForFunction(()=>document.querySelector('#words button').textContent==='echo of a hint');
+ await press('echo of a hint');assert.match(await t.text(),/\nof a hint\n/);await p.waitForTimeout(300);assert.equal(await p.evaluate(()=>tab.front().advised),'','entered, it goes');await t.run('hint');await away();const next=await row();assert(next.indexOf('echo of a hint')>0&&(await t.text()).includes(`\n    ${next[0]}\n`),next.join());
+ await p.waitForTimeout(1500);await p.reload();await t.idle();await away();await p.waitForFunction(line=>document.querySelector('#words button')?.textContent===line,next[0]);
+ await t.run('mesg n');await p.evaluate(()=>{const one=tab.front();one.advised='';one.entered=[];});
  await t.run('echo one two');await away();await rows('echo one two','ls','hint');
  // A file.
  await tap('stars.csv');await rows('open stars.csv','edit stars.csv','cat stars.csv','stars.csv …');assert.equal(await focus(),'BODY');assert.equal(await p.evaluate(()=>[...CSS.highlights.get('tapped')].join()),'stars.csv');
