@@ -81,6 +81,7 @@ verb_list.loads = {
   check = function(): verb_spec.Spec return require("cmd.cosmic.check").spec end,
   fix = function(): verb_spec.Spec return require("cmd.cosmic.fix").spec end,
   build = function(): verb_spec.Spec return require("cmd.cosmic.build").spec end,
+  deploy = function(): verb_spec.Spec return require("cmd.cosmic.deploy").spec end,
   lsp = function(): verb_spec.Spec return require("cmd.cosmic.lsp").spec end,
   sql = function(): verb_spec.Spec return require("cmd.cosmic.sql").spec end,
   json = function(): verb_spec.Spec return require("cmd.cosmic.json").spec end,
