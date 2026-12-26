@@ -19,6 +19,13 @@ assert.equal((await run('grep -l otter-42 /dev/windows/*/body')).match(/[a-z]\w{
 await run(`open ${two}`);await wait(1200);assert((await open()).some(one=>one[0]===two));assert.match(await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).body.innerText,two),/otter-42/);
 await run(`open ${text}`);await wait(1200);assert.equal(await id('edit a.txt'),text);assert.match(await p.locator('textarea[data-path="a.txt"]').inputValue(),/heron waits, sk-or/);assert.equal(await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('a.txt'))),'saved');
 assert.equal(await p.evaluate(()=>tab.desk.closed.size),0);
+// Closed and loaded again at once, no text is lost, also where it opens and closes in a row.
+const holds=()=>p.locator('textarea[data-path="a.txt"]');await holds().fill('an osprey');await closes('edit a.txt');await p.reload();await t.idle();await wait(1200);
+if(!await id('edit a.txt'))await run(`open ${text}`);await holds().waitFor();await wait(500);assert.equal(await holds().inputValue(),'an osprey');assert.equal(await id('edit a.txt'),text);
+for(let i=0;i<3;i++){await closes('edit a.txt');await p.evaluate(id=>tab.desk.reopened(id),text);}await closes('edit a.txt');await wait(700);assert.match(await run(`cat /dev/windows/${text}/body`),/an osprey/);await run(`open ${text}`);await holds().waitFor();await wait(500);
+// A file that another program wrote opens no site, and takes no other window's id.
+await p.evaluate(id=>tab.kernel.write('.local/share/windows/bcdf/closed.json',new TextEncoder().encode(JSON.stringify({id,kind:'terminal',key:'terminal 9',title:'x',closed:'',at:['1px','1px','1px','1px'],past:[],text:[],page:{url:'http://a.example/'}}))),two);await wait(2600);await p.reload();await t.idle();await wait(1200);
+await p.evaluate(()=>tab.desk.reopened('bcdf'));await wait(900);{const all=await open();assert(all.some(([id,key])=>id==='bcdf'&&/^terminal/.test(key))&&!all.some(([,key])=>/^site/.test(key)),JSON.stringify(all));}await p.evaluate(()=>tab.desk.windows().find(w=>w.id==='bcdf').shut());await wait(400);
 // Removed, it is gone for good, whether it was open or closed; the first terminal stays.
 await closes('edit a.txt');await wait(400);await run(`rm -r /dev/windows/${text}`);await wait(400);await run(`rm -r /dev/windows/${two}`);await wait(400);
 assert.equal(await p.evaluate(()=>tab.desk.closed.size),0);assert(!(await open()).some(one=>one[0]===two));const main=await id('terminal 1');assert.deepEqual((await run('echo at: $(ls /dev/windows)')).match(/at: (.*)/)[1].split(' ').sort(),(await open()).map(one=>one[0]).sort());

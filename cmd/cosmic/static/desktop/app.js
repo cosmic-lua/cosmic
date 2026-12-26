@@ -465,6 +465,7 @@ function splash(title, text, act, does, more = false) {
 }
 /** Keeps what is typed in the editors before another desktop comes, or fails where one has too much for that. */
 async function typed_kept() {
+  for (const {writing} of [...closed.values()]) await writing;
   for (const w of windows.values()) if (w.unsaved && w.body.querySelector('textarea').value.length > DRAFT_MOST) throw new Error(`${named(w)} has text that is not saved: save it first`);
   await keepShape();
 }
@@ -664,7 +665,7 @@ async function kept() {
 function shape() {
   // What an agent opened ends with it, or was its drawing: neither comes back as the person's.
   const all = stack().reverse().filter(w => !w.agent || w.app).map(record);
-  return JSON.stringify({name: NAME, all: [...later, ...skipped.filter(one => !all.some(({key, app, page}) => one.app ? app === one.app : one.page ? page?.url === one.page.url : key === one.key)), ...all]});
+  return JSON.stringify({name: NAME, all: [...later, ...skipped.filter(one => !all.some(({key, app, page}) => one.app ? app === one.app : one.page ? page?.url === one.page.url : key === one.key)), ...all, ...[...closed.values()].flatMap(({writing, whole}) => writing ? [whole] : [])]});
 }
 /** What brings `w` back, but for the text of an editor that was saved. */
 function record(w) {
@@ -674,7 +675,7 @@ function record(w) {
     if (w.chat && !w.terminal) one.name = w.name;
     if (w.label) one.label = w.label;
     // A part of one would be saved over the whole.
-    if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= DRAFT_MOST) one.draft = value; }
+    if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= DRAFT_MOST) one.draft = value; } else if (w.draft !== undefined) one.draft = w.draft;
     return one;
 }
 /** Where the window `id` keeps what is its own: the sessions of its agent, the question that one waits with, and, once it is closed, what it showed. */
@@ -686,6 +687,16 @@ let closed_read = Promise.resolve();
 /** A text that is not saved is kept up to this many letters. */
 const DRAFT_MOST = 1 << 20;
 const files_of = async id => (await cosmic('files')).files.map(({path}) => path).filter(path => path.startsWith(home_of(id)));
+const row_of = ({text, past, entered, draft, body, ...row}) => row;
+/** What the file of the closed window `id` says. Any program may have written it, so it opens no site and no app, and takes no other window's id. */
+function read_closed(id, bytes) {
+  const one = JSON.parse(decoder.decode(bytes)), words = all => Array.isArray(all) && all.every(part => typeof part === 'string');
+  const good = {chat: /^chat/, terminal: /^terminal /, editor: /^edit ./}[one?.kind]?.test(one.key) && words(one.at) && one.at.length === 4 && typeof one.title === 'string' && typeof one.closed === 'string' &&
+    (one.kind !== 'terminal' || (words(one.past) && Array.isArray(one.text) && one.text.every(words)));
+  if (!good) throw new Error('it is no closed window');
+  const {app, page, ...rest} = one;
+  return {...rest, id};
+}
 /** Finds the closed windows, but for those that are `open` again. */
 async function reads_closed(open) {
   for (const {path} of (await cosmic('files')).files) {
@@ -693,32 +704,43 @@ async function reads_closed(open) {
     if (!id) continue;
     used.add(id);
     try {
-      if (open.has(id)) { await kernel.remove(path); continue; }
-      const {text, past, entered, draft, body, ...row} = JSON.parse(decoder.decode(await kernel.bytes(path)));
-      closed.set(id, row);
+      if (open.has(id)) { if (!closed.has(id)) await kernel.remove(path); continue; }
+      const one = read_closed(id, await kernel.bytes(path));
+      if (one && !closed.has(id)) closed.set(id, row_of(one));
     } catch (error) { note(`${path}: ${error.message}`); }
   }
   shows();
 }
 /** Keeps what `w`, which closes, holds of its own: a talk, what was done in a terminal, or a text that is not saved. */
 function puts_by(w) {
+  if (w.lost) return;
   // Of a talk whose program did not start yet, only its files say whether there is one.
-  const talked = w.chat?.id > 0, unsure = !!w.chat && w.chat.id === null, one = record(w), {id} = w;
+  const talked = w.chat?.id > 0 || (w.chat?.id === 0 && !w.terminal && (w.chat.busy || w.chat.sent.length > 0)), unsure = !!w.chat && w.chat.id === null, one = record(w), {id} = w;
   if (w.agent || !(talked || unsure || one.draft !== undefined || w.terminal?.past.length)) return;
-  const {text, past, entered, draft, ...row} = one, title = w.name ?? w.heading(), said = w.says();
-  Object.assign(row, {kind: w.kind(), title, closed: new Date().toISOString()});
+  const title = w.name ?? w.heading(), said = w.says(), whole = {...one, kind: w.kind(), title, closed: new Date().toISOString()};
   const keep = async () => {
-    if (unsure && !(await files_of(id)).length) return void closed.delete(id);
+    await kernel.saving;
+    if (unsure && !(await files_of(id)).length) { closed.delete(id); return shows(); }
     const {text: words} = await said;
-    await kernel.write(shut_file(id), encoder.encode(JSON.stringify({...row, text, past, entered, draft, body: bare(words)})));
+    await kernel.write(shut_file(id), encoder.encode(JSON.stringify({...whole, body: bare(words)})));
+    Object.assign(row, {writing: undefined, whole: undefined});
     note(`“${title}” is kept: open ${id}`);
   };
-  closed.set(id, {...row});
-  // It is there again where it could not be kept.
-  closed.get(id).writing = keep().catch(error => { note(`“${title}” could not be kept: ${error.message}`); if (closed.delete(id)) return comes_back({...row, ...one}); });
+  // Until it is written, the desktop is kept as if the window were open. It is there again where that fails.
+  const row = Object.assign(row_of(whole), {whole});
+  closed.set(id, row);
+  row.writing = keep().catch(error => { note(`“${title}” could not be kept: ${error.message}`); if (closed.delete(id)) return comes_back(whole); });
+  // Once it is no longer among the open ones.
+  Promise.resolve().then(keepShape).catch(error => note(error.message));
 }
-/** What the closed window `id` held. */
-async function contents(id) { await closed.get(id)?.writing; return JSON.parse(decoder.decode(await kernel.bytes(shut_file(id)))); }
+/** What the closed window `id` held, or null where its file was removed meanwhile. */
+async function contents(id) {
+  await closed.get(id)?.writing;
+  const bytes = await kernel.bytes(shut_file(id));
+  if (bytes) return read_closed(id, bytes);
+  if (closed.delete(id)) shows();
+  return null;
+}
 /** Opens the window of `one`, which was closed, with its id. */
 async function comes_back(one) {
   const {id} = one, key = one.kind === 'chat' ? chat_key(free_chat()) : one.key;
@@ -731,13 +753,13 @@ async function reopened(id) {
   await closed_read;
   const row = closed.get(id);
   if (row) {
-    const one = await contents(id), other = one.kind === 'editor' && windows.get(one.key);
+    const one = await contents(id), other = one?.kind === 'editor' && windows.get(one.key);
     if (other) throw new Error(`window ${other.id} holds ${one.title} too: close it first`);
     // Another may have opened it meanwhile.
-    if (closed.get(id) === row) {
+    if (one && closed.get(id) === row) {
       closed.delete(id);
-      try { await comes_back(one); } catch (error) { closed.set(id, row); throw error; }
-      keepShape().then(() => leaving || kernel.remove(shut_file(id))).catch(error => note(error.message));
+      try { await comes_back(one); } catch (error) { const w = [...windows.values()].find(w => w.id === id); if (w) { w.lost = w.sure = true; w.shut(); } closed.set(id, row); shows(); throw error; }
+      keepShape().then(() => leaving || closed.has(id) || kernel.remove(shut_file(id))).catch(error => note(error.message));
     }
   }
   const w = [...windows.values()].find(w => w.id === id);
@@ -888,7 +910,7 @@ const desk = {
   async talk(agent, title, text, model) {
     if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model yet');
     desk.sayable(text);
-    const number = Math.max(2, free_chat()), w = chat(number, plainly(title ?? '').slice(0, 60).trim() || `Agent ${number}`, model ?? (agent.page ? undefined : agent.talk?.chat.model) ?? talk()?.model, agent);
+    const number = free_chat(2), w = chat(number, plainly(title ?? '').slice(0, 60).trim() || `Agent ${number}`, model ?? (agent.page ? undefined : agent.talk?.chat.model) ?? talk()?.model, agent);
     desk.say(agent, w, text);
     return w;
   },
@@ -937,7 +959,7 @@ const desk = {
 const talk = () => (windows.get('chat') ?? stack().find(w => w.chat && !w.terminal && !w.starter))?.chat, talked_in = w => !!w.chat && (!w.terminal || w.chat.began), talks = () => [...windows.values()].filter(talked_in).sort((a, b) => !!a.terminal - !!b.terminal);
 const chat_key = number => number === 1 ? 'chat' : 'chat ' + number;
 /** The lowest number that no open chat has. */
-function free_chat() { for (let number = 1; ; number++) if (!windows.has(chat_key(number))) return number; }
+function free_chat(number = 1) { for (; ; number++) if (!windows.has(chat_key(number))) return number; }
 /** Agents that work at a time, and the messages that they write to one another while the person says nothing. */
 const AGENTS_MOST = 6, UNASKED_MOST = 40;
 let unasked = 0;
@@ -1056,7 +1078,7 @@ document.addEventListener('fullscreenchange', () => { if (document.fullscreenEle
 addEventListener('beforeunload', event => {
   if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines, files, search: () => search(), log, guide, chat: last_chat, agent: async () => { if (talk()) another_chat(talk().model); else await last_chat(); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
+const apps = {machines, files, search: () => search(), log, guide, chat: last_chat, agent: () => { another_chat(talk()?.model); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
 function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
 
@@ -1170,6 +1192,8 @@ async function browseOut(to) { if (await known(new URL(to).hostname).catch(() =>
 async function edit(path, draft, typing = false, at = null) {
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
+  // Kept with the window until the editor holds it.
+  if (is_new) w.draft = draft;
   if (is_new && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
   if (w.unsaved) { w.goes(at); return w; }
   // Where the person has none, one of the desktop's own is there to begin with.
@@ -1197,6 +1221,7 @@ async function edit(path, draft, typing = false, at = null) {
   });
   text.oninput = () => { typed = true; save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
   if (draft !== undefined) w.unsaved = true;
+  w.draft = undefined;
   // What another window or a program writes shows here, unless it would drop a change.
   w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
   w.says = async () => ({text: text.value}); w.finds = finds; w.saves = saved;
@@ -1439,8 +1464,10 @@ function another_chat(model) { return chat(free_chat(), undefined, model, undefi
 /** The chat of the person's: the one that is open, or the one that was closed last, or a new one. */
 async function last_chat() {
   await closed_read;
-  const open = talk(), last = [...closed].filter(([, one]) => one.kind === 'chat').sort(([, a], [, b]) => a.closed < b.closed ? -1 : 1).at(-1);
-  if (open) { front([...windows.values()].find(w => w.chat === open)); open.text.focus(); } else if (last) await reopened(last[0]); else chat();
+  const open = talk();
+  if (open) { front([...windows.values()].find(w => w.chat === open)); open.text.focus(); return; }
+  for (const [id] of [...closed].filter(([, one]) => one.kind === 'chat').sort(([, a], [, b]) => a.closed > b.closed ? -1 : 1)) if (await reopened(id)) return;
+  chat();
 }
 /** The file of the app `name`. */
 const app_file = name => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `apps/${name}.tl` : null, is_app = path => /^apps\/[\p{L}\p{N}_\-]+\.tl$/u.test(path);

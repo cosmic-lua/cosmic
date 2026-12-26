@@ -227,7 +227,7 @@ export class Agent {
   /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
   async read({window}) {
     const shut = this.desk.closed.get(window);
-    if (shut) { if (!this.own) this.desk.did(this, `read “${shut.title}”`); return {title: shut.title, text: (await this.desk.contents(window)).body}; }
+    if (shut) { if (!this.own) this.desk.did(this, `read “${shut.title}”`); return {title: shut.title, text: (await this.desk.contents(window))?.body ?? ''}; }
     const w = this.window(window), name = w.name ?? w.heading();
     const got = await w.says();
     // A program of the desktop's own, as the search, reads for the person.
@@ -451,12 +451,12 @@ export class Agent {
   }
   /** Removes a window, open or closed, with what it held: a chat with its session. */
   async remove({window}) {
-    const {desk} = this, title = desk.closed.get(window)?.title;
-    if (title === undefined) await this.close({windows: [window]});
+    const {desk} = this, shut = desk.closed.get(window), w = shut ? null : this.window(window), title = shut?.title ?? w.name ?? w.heading();
     // It leaves no old copy, as a file does that an agent changes.
-    else if (!this.quiet && !await this.asker.ask(`Let ${this.from ?? 'the agent'} remove “${plainly(title)}” for good?`, 'You closed that window, and what it held is kept until it is removed.', {by: this})) throw new Error('the person said no');
+    if (!this.quiet && w?.agent !== this && !await this.asker.ask(`Let ${this.from ?? 'the agent'} remove “${plainly(title)}” for good?`, 'What the window holds goes with it.', {by: this})) throw new Error('the person said no');
+    if (w?.node.isConnected) await this.close({windows: [window]});
     await desk.removes(window);
-    if (title !== undefined) desk.did(this, `removed “${title}”`);
+    desk.did(this, `removed “${title}”`);
   }
   async shell({line, seconds = 30}) {
     if (/[\n\r]/.test(line)) throw new Error('one line at a time');
