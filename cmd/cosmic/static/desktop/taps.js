@@ -25,7 +25,7 @@ export function ran_in(node, offset) {
 /** The text around the place of `event`, in what a terminal printed or a window shows: {before, after, at, mark(left, right)}, or null where there
  *  is none. `at` is the directory where a terminal ran the line that printed it, and `mark` the range of what was met. */
 function spot_at({clientX: x, clientY: y, target}) {
-  if (target.matches?.('textarea')) {
+  if (target.matches?.('textarea:not(.entry)')) {
     const {value, selectionStart: here} = target;
     return {before: value.slice(value.lastIndexOf('\n', here - 1) + 1, here), after: value.slice(here).split('\n', 1)[0], mark: () => null};
   }
@@ -55,8 +55,8 @@ function word_at(event) {
 /** Has a click with Cmd, or with Ctrl where that is no Mac, do `go(node, spot)`: the name there is opened. */
 export function follow(desk, go) {
   desk.addEventListener('click', event => {
-    if (!(event.metaKey || event.ctrlKey) || event.target.closest('a, button, input')) return;
-    const spot = word_at(event) ?? (event.target.matches('textarea') ? spot_at(event) : null);
+    if (!(event.metaKey || event.ctrlKey) || event.target.closest('a, button, input, .entry')) return;
+    const spot = word_at(event) ?? (event.target.matches('textarea:not(.entry)') ? spot_at(event) : null);
     if (spot) go(event.target, {before: spot.before.slice(-LINE), after: spot.after.slice(0, LINE), at: spot.at});
   });
 }

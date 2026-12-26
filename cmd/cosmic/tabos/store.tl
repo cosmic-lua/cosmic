@@ -746,7 +746,8 @@ local function hung(store: Store, secret: string, key: string): (true) | (nil, F
   if ok == nil then return nil, why end
   ok, why = hang(store, secret, key, store:kept("store.invite"))
   if ok == nil then return nil, why end
-  return store.keys:write("store.due", "")
+  -- Until then the title is that of the passkey before, which opens it still.
+  return store.keys:write_all({ ["store.due"] = "", ["store.title"] = "" })
 end
 
 --- The key of the desktop, once its box is made with `invite`: nothing is in it yet.
@@ -791,6 +792,9 @@ function Stored.begin(store: Store, invite: string, secret: string): (true) | (n
   local _ <close> = turn
   local key, why = prepared(store, invite)
   if key == nil then return nil, why end
+  -- The first save has the id, so that each device has the same.
+  local id, why9 = Carry.id(store.keys)
+  if id == nil then return nil, why9 end
   local found, why3 = doors(store, secret)
   if found == nil then return nil, why3 end
   local door = found.door
@@ -826,6 +830,16 @@ function Stored.door(store: Store, secret: string): (true) | (nil, Failure)
   return hung(store, secret, key)
 end
 
+--- Why a passkey opens nothing: a keeper may hold several for this page.
+local NO_DOOR <const> = "no stored desktop opens with this passkey. On a device that has yours, `cosmic store` says what its passkey is called"
+
+--- Keeps the title of the passkey that was the last to get a door here, or to open one: what its keeper lists it as. One that the
+--- page did not make is none.
+function Stored.called(store: Store, title: string): (true) | (nil, Failure)
+  local ours = title:find("^cosmic %w+, %d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d, %a+$") ~= nil
+  return store.keys:write("store.title", if ours then title else "" end)
+end
+
 --- The newest save of the desktop that the passkey of `secret` opens.
 function Stored.find(store: Store, secret: string): (Save) | (nil, Failure)
   local turn, busy = alone(store)
@@ -837,10 +851,10 @@ function Stored.find(store: Store, secret: string): (Save) | (nil, Failure)
   local found, why = doors(store, secret)
   if found == nil then return nil, why end
   local door = found.door
-  if door == nil then return nil, Failure.new("no stored desktop opens with this passkey") end
+  if door == nil then return nil, Failure.new(NO_DOOR) end
   local there, why2 = newest(store, door.key)
   if there == nil then return nil, why2 end
-  if there == false then return nil, Failure.new("no stored desktop opens with this passkey") end
+  if there == false then return nil, Failure.new(NO_DOOR) end
   return there
 end
 
@@ -854,10 +868,10 @@ function Stored.open(store: Store, secret: string, folder: string): (Carry.Aside
   local found, why = doors(store, secret)
   if found == nil then return nil, why end
   local door = found.door
-  if door == nil then return nil, Failure.new("no stored desktop opens with this passkey") end
+  if door == nil then return nil, Failure.new(NO_DOOR) end
   local there, why2 = newest(store, door.key)
   if there == nil then return nil, why2 end
-  if there == false then return nil, Failure.new("no stored desktop opens with this passkey") end
+  if there == false then return nil, Failure.new(NO_DOOR) end
   -- One that this device began to store and did not finish goes.
   local began = Codec.unhex(store:kept("store.key"))
   if began ~= nil and #began == 32 and began ~= door.key then
@@ -868,7 +882,7 @@ function Stored.open(store: Store, secret: string, folder: string): (Carry.Aside
   if ok == nil then return nil, why3 end
   local aside, why4 = taken(store, door.key, there, { apart = true, theirs = true, folder = folder, stays = stays })
   if aside == nil then return nil, why4 end
-  ok, why3 = store.keys:write_all({ ["store.key"] = Codec.hex(door.key), ["store.doors"] = Codec.hex(found.key) .. "\n", ["store.invite"] = door.invite, ["store.on"] = "yes" })
+  ok, why3 = store.keys:write_all({ ["store.key"] = Codec.hex(door.key), ["store.doors"] = Codec.hex(found.key) .. "\n", ["store.invite"] = door.invite, ["store.title"] = "", ["store.on"] = "yes" })
   if ok == nil then return nil, why3 end
   return aside
 end
