@@ -2,6 +2,7 @@
 --- says its own. What only the page can do, to ask for a passkey or for words, it asks of the page, one thing at a time, and is
 --- then asked again with all that it was given.
 
+local Carry = require("cmd.cosmic.tabos.carry")
 local Failure = require("cosmic.failure")
 local Feedback = require("cmd.cosmic.tabos.feedback")
 local Flags = require("cosmic.flags")
@@ -160,12 +161,14 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if not on and store:kept("store.key") ~= "" then
       return { text = "The store has a part of this desktop, which no other device can open: `cosmic store on` goes on, and `cosmic store off` deletes it.\n" }
     end
+    local id, unnamed = Carry.id(store.keys)
+    if id == nil then return nil, unnamed end
     if not on then
-      return { text = "This desktop is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` brings one here.\n" }
+      return { text = "This desktop, " .. id .. ", is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` brings one here.\n" }
     end
     local at = store:known("store.last").at
     local title, due = store:kept("store.title"), store:kept("store.due") ~= ""
-    return { at = at, text = "Stored, sealed by your passkey" .. (if title ~= "" then " \"" .. title .. "\"" else "" end) .. ". The last save here was at {at}.\n" ..
+    return { at = at, text = "Stored as desktop " .. id .. ", sealed by your passkey" .. (if title ~= "" then " \"" .. title .. "\"" else "" end) .. ". The last save here was at {at}.\n" ..
         (if split then "Another device saved since, so nothing is saved until you choose which one goes on: load the page again.\n" elseif trouble ~= "" then "The next one did not work yet: " .. trouble .. "\n" else "" end) ..
         (if due then
           "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n"

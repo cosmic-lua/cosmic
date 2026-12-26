@@ -76,7 +76,7 @@ local function read_key(typed: string): (string) | (nil, Failure)
 end
 
 --- What of the keys comes along and changes as the desktop is only looked at: where its windows are, and what its story has told.
-local PASSING <const> = "name LIKE 'secret.story.%' OR name IN ('secret.desk', 'secret.seen', 'secret.painting', 'secret.trying', 'secret.prompt.keyed', 'secret.carried')"
+local PASSING <const> = "name LIKE 'secret.story.%' OR name IN ('secret.id', 'secret.desk', 'secret.seen', 'secret.painting', 'secret.trying', 'secret.prompt.keyed', 'secret.carried')"
 --- What of the secrets belongs to this machine: the sites that a page may read, the names of its tailnet, and which cosmic brought it.
 local MACHINE <const> = "name IN ('secret.hosts', 'secret.suffix', 'secret.carried')"
 
@@ -141,6 +141,33 @@ local function value_of(db: Sqlite.Handle, from: string, name: string): (string)
   if rows == nil then return nil, why end
   local row = rows[1]
   return if row ~= nil then row:blob(1) else "" end
+end
+
+--- What tells this desktop from the person's others: 4 letters, the same on each device that has it. It is no secret, and the server never hears it.
+function Carry.id(keys: Home.Keys): (string) | (nil, Failure)
+  local held, why = value_of(keys.db, "keep", "secret.id")
+  if held == nil then return nil, why end
+  if held ~= "" then return held end
+  local on, why4 = value_of(keys.db, "keep", "store.on")
+  if on == nil then return nil, why4 end
+  local stored, why2 = value_of(keys.db, "keep", "store.key")
+  if stored == nil then return nil, why2 end
+  -- One that was stored before it had an id gets the same one on every device.
+  local bytes: string
+  if on ~= "" and stored ~= "" then
+    bytes = Hash.hkdf("sha256", stored, "", "cosmic desktop id", 4)
+  else
+    local random, why3 = Rand.entropy(4)
+    if random == nil then return nil, why3 end
+    bytes = random
+  end
+  local id = bytes:gsub(".", function(one: string): string
+    local at = one:byte()! % #LETTERS + 1
+    return LETTERS:sub(at, at)
+  end)
+  local ok, why5 = keys:write("secret.id", id)
+  if ok == nil then return nil, why5 end
+  return id
 end
 
 --- What stands for all that `keys` and `files` have and that comes along, but for what changes as the desktop is only looked at: it is

@@ -4,6 +4,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Feedback = require("cmd.cosmic.tabos.feedback")
+local Carry = require("cmd.cosmic.tabos.carry")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Home = require("cmd.cosmic.tabos.home")
@@ -446,7 +447,7 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     local function run(on: Stored.Store, words: {string}, typed?: string, secret?: string, locked?: boolean): StoreCommand.Answer
       return assert(StoreCommand.run(on, { words = words, typed = typed, secret = secret, locked = locked == true, title = "", stamp = "2026-01-02-0304" }, "", false))
     end
-    assert(run(mac, {}).text:find("this device alone", 1, true) ~= nil)
+    assert(run(mac, {}).text:find("on this device alone", 1, true) ~= nil)
     assert(run(mac, { "on", "--help" }).text:find("^usage: cosmic store") ~= nil)
     local first = run(mac, { "on" })
     assert(first.question == "Invite code: " and first.hidden == true)
@@ -456,7 +457,7 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     assert(stands.text:find("{at}", 1, true) ~= nil and stands.at! > 0)
     assert(stands.text:find("no name of its own", 1, true) ~= nil)
     -- It names the passkey that has a door, not the one that locks this device; and only a title that the page made.
-    local title = "cosmic 2026-01-02 03:04:05, Mac"
+    local title = "cosmic k7f2, 2026-01-02 03:04:05, Mac"
     assert(Stored.called(mac, title))
     assert(run(mac, {}).text:find('by your passkey "' .. title .. '". The last', 1, true) ~= nil)
     assert(Stored.due(mac))
@@ -466,7 +467,7 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     it.only = nil
     local due = run(mac, {}).text
     assert(due:find('"' .. title .. '"', 1, true) ~= nil and due:find("does not open the stored one yet", 1, true) ~= nil)
-    assert(StoreCommand.run(mac, { words = { "on" }, secret = OTHER, locked = true, title = "cosmic 2026-01-02 03:04:06, Mac", stamp = "" }, "", false))
+    assert(StoreCommand.run(mac, { words = { "on" }, secret = OTHER, locked = true, title = "cosmic k7f2, 2026-01-02 03:04:06, Mac", stamp = "" }, "", false))
     assert(run(mac, {}).text:find("03:04:06, Mac", 1, true) ~= nil)
     for _, odd in ipairs({ "", "cosmic", title .. "\27[2J", "{at}", title .. "\n" }) do
       assert(Stored.called(mac, odd))
@@ -478,6 +479,14 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     assert(run(phone, { "open" }, "yes", ONE).seal == true and not phone:on())
     assert(StoreCommand.run(phone, { words = { "open" }, typed = "yes", secret = ONE, locked = true, title = title, stamp = "" }, "", false)!.reload == true)
     assert(phone:on() and phone:kept("store.title") == title)
+    -- A desktop has the same id on each device.
+    local id = assert(Carry.id(mac.keys))
+    assert(#id == 4 and assert(Carry.id(phone.keys)) == id and run(phone, {}).text:find("^Stored as desktop " .. id .. ",") ~= nil)
+    -- One that was stored before it had an id gets the same on both.
+    for _, one in ipairs({ mac, phone }) do
+      assert(one.keys:write("secret.id", ""))
+    end
+    assert(assert(Carry.id(mac.keys)) == assert(Carry.id(phone.keys)))
     assert(run(phone, { "off" }, "no").text:find("Nothing was deleted", 1, true) ~= nil and phone:on())
     assert(run(phone, { "off" }, "yes").text:find("^Deleted") ~= nil and not phone:on())
     local got, why = StoreCommand.run(phone, { words = { "away" }, locked = false, title = "", stamp = "" }, "", false)

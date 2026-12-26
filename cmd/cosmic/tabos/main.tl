@@ -326,12 +326,17 @@ local class Desk
     end
   end
 
-  --- What the page asks of the store by itself. `stands`: whether the desktop is stored and its passkey opens it. `feedback`: what one is told of feedback, and of an invite that was asked for. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
+  --- What the page asks of the store by itself. `id`: the short name of the desktop, stored or not. `stands`: whether the desktop is stored and its passkey opens it. `feedback`: what one is told of feedback, and of an invite that was asked for. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
   --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
   --- whether there was one. `door`: the passkey of `secret` opens it too, and `due` comes before
   --- that passkey locks this tab. What the person is to be told is `said`, which a `settle` before a `reload` leaves for the `look` after it.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
+    if what == "id" then
+      local id, why = require("cmd.cosmic.tabos.carry").id(self.keys)
+      if id == nil then return nil, why end
+      return { on = self:kept("store.on") ~= "", id = id }
+    end
     if what == "feedback" then
       -- Every start asks this. A desktop that never asked for an invite loads nothing for it: a part of cosmic that cannot load ends the node.
       if self:kept("store.on") == "" and self:kept("store.ask") == "" then return { on = false } end
@@ -492,6 +497,9 @@ local class Desk
       end,
       trouble = function(): string
         return if self.split then "another device saved since" else self.unsaved end
+      end,
+      id = function(): (string) | (nil, Failure)
+        return require("cmd.cosmic.tabos.carry").id(self.keys)
       end,
       build = function(): string? return require("cmd.cosmic.version").build_name() end,
       page = function(): (HttpClient.Reply) | (nil, Failure)

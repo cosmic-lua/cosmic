@@ -833,7 +833,7 @@ local NO_DOOR <const> = "no stored desktop opens with this passkey. On a device 
 --- Keeps the title of the passkey that was the last to get a door here, or to open one: what its keeper lists it as. One that the
 --- page did not make is none.
 function Stored.called(store: Store, title: string): (true) | (nil, Failure)
-  local ours = title:find("^cosmic %d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d, %a+$") ~= nil
+  local ours = title:find("^cosmic %w+, %d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d, %a+$") ~= nil
   return store.keys:write("store.title", if ours then title else "" end)
 end
 

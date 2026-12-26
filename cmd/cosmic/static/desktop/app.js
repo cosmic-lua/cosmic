@@ -216,7 +216,7 @@ const tab = {
   async lock() {
     if (tab.locked()) throw new Error('this tab is locked with a passkey already');
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
-    const {signal} = Lock.over, {id, secret, title, lock} = await Lock.make(signal, keep.key);
+    const {signal} = Lock.over, {id: desk} = await cosmic('store', {what: 'id'}), {id, secret, title, lock} = await Lock.make(signal, keep.key, desk);
     signal.throwIfAborted();
     // The new passkey opens the stored desktop too, where there is one.
     await cosmic('store', {what: 'due'});
@@ -240,7 +240,7 @@ const tab = {
   /** Asks for an invite to the store, in a window. */
   ask_for_invite: () => ask_here(),
   /** Locks this tab with a passkey that was given. */
-  sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret, keep.key)),
+  sealed_by: async passkey => relock(await Lock.seal(passkey, keep.key)),
   again: () => { leaving = true; location.reload(); },
   /** What runs in each window, but for the line in the terminal `but`. */
   runs: but => [...windows.values()].flatMap(w => doing(w, but).map(runs => ({window: named(w), runs}))),
@@ -1702,17 +1702,19 @@ async function land() {
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
     let wrong = '';
+    // Which of the person's desktops this is, and which passkey to look for: one that is older has no name of its own.
+    const {title = ''} = keep.lock, called = title && `Its passkey is "${title}".`, [, desk] = /^cosmic (\w+),/.exec(title) ?? [];
     if (store.key) await new Promise((done, fail) => {
       const one = new Worker(beside('worker.js'), {type: 'module'}), ends = error => { one.terminate(); if (error) fail(new Error(error)); else done(); };
       one.onmessage = ({data}) => ends(data.error ?? data.value.left); one.onerror = event => ends(event.message || 'the worker did not start');
       one.postMessage({do: 'relock', pool: keep.pool, other: 'key'});
     }).catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
     await lingered;
-    return splash('This tab is locked', wrong, 'Unlock with your passkey', async () => {
+    return splash(desk ? `Desktop ${desk} is locked` : 'This tab is locked', wrong || called, 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
       try { keep.key = await Lock.open(keep.lock); $('note').textContent = 'Opening…'; await desktop(); } catch (error) {
         if (worker) return note(error.message);
-        $('note').textContent = error.name === 'NotAllowedError' ? 'The passkey was not given.' : error.message || 'This passkey does not open the store.';
+        $('note').textContent = `${error.name === 'NotAllowedError' ? 'No passkey came. That was cancelled, or the password app did not open, or does not have it any more: it may be among the items deleted there.' : error.message || 'This passkey does not open the store.'} ${called}`;
       } finally { $('act').disabled = false; }
     }, true);
   }
