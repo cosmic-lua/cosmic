@@ -54,7 +54,8 @@ function Tap.offer(tapped: Tap.Word, paths: {string}, ruled?: Meant.Target): Tap
     return { word = "", lines = lines, left = spot.before:match("%S*$") or "", right = spot.after:match("^%S*") or "" }
   end
   if got.kind == "site" then
-    word = "'" .. got.to .. "'"
+    -- `open` goes by the rules too, once.
+    word = "'" .. (if got.ruled == true then (got.left .. got.right):gsub("'", "'\\''") else got.to end) .. "'"
     lines[#lines + 1] = "open " .. word
   elseif got.kind == "folder" then
     lines[#lines + 1] = "ls " .. word

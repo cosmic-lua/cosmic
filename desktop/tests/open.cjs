@@ -36,5 +36,7 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  // On a phone a word with a digit or a sign is offered what its rule gives, once there are rules.
  await p.setViewportSize({width:390,height:760});await rules(String.raw`{ match = [[#(\d+)]], command = "echo pull $1" },`);await until(()=>meant('#7'),'command echo pull 7');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await t.type("echo 'see #7'");await t.idle();
  await click('#7',false);await until(()=>p.locator('#words button').first().innerText(),'echo pull 7');
+ // They are known after a start too, before anything was opened.
+ await p.waitForTimeout(1500);await p.reload();await p.waitForSelector('.term');await p.waitForTimeout(6000);await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await t.type("echo 'and #8'");await p.waitForTimeout(500);await click('#8',false);await until(()=>p.locator('#words button').first().innerText(),'echo pull 8');
  console.log('open ok');await t.ctx.close();
 })().catch(e=>{console.log(e);process.exit(1);});

@@ -134,6 +134,7 @@ local function test_the_persons_rules()
     return if got == nil then "none" else got.word .. "|" .. got.lines[1]! end
   end
   assert(offered("error: x") == "|grep -rn x .")
+  assert(offered("see #12") == "'#12'|open '#12'", offered("see #12"))
   assert(offered("ask me") == "|✦ Why me")
   assert(offered("note:a") == "~/sub/a.md|open ~/sub/a.md", offered("note:a"))
 end
