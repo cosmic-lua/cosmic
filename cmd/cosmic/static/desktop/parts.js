@@ -1,6 +1,8 @@
 // The program of the page: cosmic, as its core and its database, which comes in parts. What a start reads comes
 // first and the rest behind it. A program that reads a part before it has come fetches it itself (host.mjs).
 const AT_ONCE = 3, PART_MOST_MS = 60_000, CORE_MOST_MS = 240_000, AGAIN_MS = 5000, AGAIN_MOST_MS = 60_000;
+/** The version of this page, which names its folder where the page is published, or "". */
+export const VERSION = /\/([0-9a-f]{10})\/\w+\.js$/.exec(import.meta.url)?.[1] ?? '';
 /** The address of a file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 export const beside = name => new URL(name, import.meta.url).href;
 const wait = ms => new Promise(done => setTimeout(done, ms));
