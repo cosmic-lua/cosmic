@@ -155,20 +155,12 @@ local function test_help_gives_the_exit_code_of_a_refused_chunk(tmp: string)
   end
 end
 
---- `cosmic run` refuses a verb's name as its file, asks for help as every verb does, and hands any other
---- word to the file run, whose messages name a Lua file or a missing one; `eval --help` is `help eval`.
-local function test_run_and_eval_are_read_as_their_pages_say(tmp: string)
-  for _, word in ipairs({ "test", "help" }) do
-    local r = verbs_fixture.run(tmp, { "run", word })
-    assert(r.code == 2 and r.stderr:find("run takes a file to run", 1, true) ~= nil, word .. ": " .. r.stderr)
-  end
-  local lua, plain = verbs_fixture.run(tmp, { "run", "x.lua" }), verbs_fixture.run(tmp, { "x.lua" })
-  assert(lua.code == plain.code and lua.stderr == plain.stderr, lua.stderr .. plain.stderr)
-  local asks: {{string}} = { { "run", "--help" }, { "eval", "-h" }, { "-e", "--help" } }
-  for _, words in ipairs(asks) do
-    local page = if words[1] == "run" then "run" else "eval" end
-    local r, shown = verbs_fixture.run(tmp, words), verbs_fixture.run(tmp, { "help", page })
-    assert(r.code == 0 and r.stdout == shown.stdout and r.stdout ~= "", table.concat(words, " ") .. ": " .. r.stderr)
+--- `cosmic -e --help` and `-e -h` are `cosmic help eval`.
+local function test_e_asked_for_help_prints_its_page(tmp: string)
+  local shown = verbs_fixture.run(tmp, { "help", "eval" })
+  for _, option in ipairs({ "--help", "-h" }) do
+    local r = verbs_fixture.run(tmp, { "-e", option })
+    assert(r.code == 0 and r.stdout == shown.stdout and r.stdout ~= "", option .. ": " .. r.stderr)
   end
 end
 
@@ -359,8 +351,8 @@ local function test_a_missing_input_file_exits_5_everywhere(tmp: string)
   local missing = tmp .. "/missing"
   for _, words in ipairs({
       { "pack", missing }, { "bom", "list", missing }, { "sql", "SELECT 1", missing .. ".db" }, { "sql", "SELECT 1", missing .. ".csv" },
-      { "archive", "list", missing .. ".tar" }, { "hash", missing }, { "json", "$", missing }, { "codec", "hex", missing },
-      { "qr", "read", missing }, { "compile", missing .. ".tl" }, { "profile", missing }, { "rand", "pick", missing },
+      { "archive", "list", missing .. ".tar" }, { "json", "$", missing }, { "codec", "hex", missing },
+      { "qr", "read", missing }, { "compile", missing .. ".tl" }, { "profile", missing },
       { "check", missing .. ".tl" }, { "fix", missing .. ".tl" }, { "check", "--standalone", missing .. ".tl" }, { "test", missing .. "_test.tl" },
       { missing .. ".tl" }, { "--standalone", missing .. ".tl" },
       { "acme", "issue", "--account", missing, "--key", missing, "--webroot", tmp, "example.com" },
@@ -543,7 +535,7 @@ end
 --- among them, and how the verb is typed; and it exits 2 with nothing on standard output.
 local function test_a_verb_refuses_a_mistyped_option_naming_the_one_meant_and_its_usage(tmp: string)
   verbs_fixture.write_tree(tmp)
-  for verb, mistyped in pairs({ fix = "--hlep", docs = "--jsno", test = "--jbos", hash = "--hlp" }) do
+  for verb, mistyped in pairs({ fix = "--hlep", docs = "--jsno", test = "--jbos", json = "--hlp" }) do
     local refused = verbs_fixture.run(tmp, { verb, mistyped })
     local first = "cosmic: " .. verb .. ": no such option: " .. mistyped .. "; did you mean "
     assert(refused.code == 2 and refused.stdout == "" and refused.stderr:find(first, 1, true) == 1 and
@@ -553,13 +545,11 @@ local function test_a_verb_refuses_a_mistyped_option_naming_the_one_meant_and_it
   assert(helped.stderr:find("did you mean --help?", 1, true) ~= nil, helped.stderr)
 end
 
---- A negative number or span of time is a word of a verb's line, with no `--` before it.
-local function test_a_verb_takes_a_negative_number_as_a_word(tmp: string)
+--- A negative span of time is a word of a verb's line, with no `--` before it.
+local function test_a_verb_takes_a_negative_span_as_a_word(tmp: string)
   verbs_fixture.write_tree(tmp)
   local earlier = verbs_fixture.run(tmp, { "time", "add", "2026-01-31", "-1d" })
   assert(earlier.code == 0 and earlier.stdout == "2026-01-30\n", earlier.stdout .. earlier.stderr)
-  local drawn = verbs_fixture.run(tmp, { "rand", "int", "--seed", "1", "-5", "-5" })
-  assert(drawn.code == 0 and drawn.stdout == "-5\n", drawn.stdout .. drawn.stderr)
 end
 
 --- A verb whose line is its own to read (`todos`, which rebuilds a stale tool before it reads its line, and `bom`)
@@ -592,16 +582,16 @@ end
 --- where it reads a projection or checks the tool is fresh.
 local function test_one_verbs_help_loads_no_other_verb(tmp: string)
   local own = checkouts_own_tool(tmp)
-  for slot, words in ipairs({ { "help", "hash" }, { "hash", "--help" } }) do
+  for slot, words in ipairs({ { "help", "json" }, { "json", "--help" } }) do
     local env = Test.environment()
     local dir = tmp .. "/prof-" .. tostring(slot)
     env["COSMIC_PROFILE"] = dir
     local started = Test.cosmic(words, { env = env, cwd = tmp, stdout = "capture", stderr = "capture",
       timeout_ns = Clock.seconds(30) })
     local r = assert(Child.run(started.argv, started.options))
-    assert(r.ok and (r.stdout or ""):find("cosmic hash", 1, true) ~= nil, tostring(r.stdout) .. tostring(r.stderr))
+    assert(r.ok and (r.stdout or ""):find("cosmic json", 1, true) ~= nil, tostring(r.stdout) .. tostring(r.stderr))
     local loaded = tool_fixture.loaded(dir)
-    assert(loaded["cmd.cosmic.hash"] == true, "the profile names no load of cmd.cosmic.hash")
+    assert(loaded["cmd.cosmic.json"] == true, "the profile names no load of cmd.cosmic.json")
     -- Nor is another verb's overview, or the view of every module's docs: the page is this verb's one row.
     local absent: mut {string} = { "internal.build.test", "internal.build.test_selection", "internal.build.fix", "internal.build.lsp", "cmd.cosmic.sql", "cmd.cosmic.archive",
       "cmd.cosmic.cli", "cmd.cosmic.help.sql", "cosmic.doc", "internal.build.docs" }
@@ -644,7 +634,7 @@ end
 local function test_a_run_held_to_no_checkout_loads_no_reboot(tmp: string)
   assert(Fs.write(tmp .. "/p.tl", "print(\"ran\")\n"))
   local own = checkouts_own_tool(tmp)
-  for slot, words in ipairs({ { "-e", "print(\"ran\")" }, { "run", "p.tl" } }) do
+  for slot, words in ipairs({ { "-e", "print(\"ran\")" }, { "p.tl" } }) do
     if slot == 1 or not own then
       local env = Test.environment()
       local dir = tmp .. "/prof-" .. tostring(slot)
@@ -662,7 +652,7 @@ end
 --- Help keeps within a narrow terminal: its prose, its lists and its options. Only a usage, a command and an example,
 --- which are typed as they stand, may be wider, and the list inside a list that `fix` has; a wide terminal changes nothing.
 local function test_help_keeps_within_a_narrow_terminal(tmp: string)
-  for _, words in ipairs({ { "help" }, { "help", "exit" }, { "help", "hash" }, { "help", "fix" }, { "help", "archive", "create" } }) do
+  for _, words in ipairs({ { "help" }, { "help", "exit" }, { "help", "json" }, { "help", "fix" }, { "help", "archive", "create" } }) do
     local wide = invoke.run(words, { cwd = tmp, env = {} })
     assert(wide.code == 0 and invoke.run(words, { cwd = tmp, env = { COLUMNS = "200" } }).stdout == wide.stdout)
     local ran = invoke.run(words, { cwd = tmp, env = { COLUMNS = "42" } })

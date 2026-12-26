@@ -1404,7 +1404,7 @@ end
 --- a lean tool whose settle the tree refuses; else the exit code, having said why: the caller goes on past it only to
 --- print help ([`cmd.cosmic.dispatch`]), which says what it lacks.
 function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
-  if meta_of(writer.lean_key, seen) == nil or argv[1] == "--version" or argv[1] == "version" then
+  if meta_of(writer.lean_key, seen) == nil or argv[1] == "--version" then
     return nil
   end
   local checked = if seen ~= nil then seen.environment[start_checking] else sys.getenv(start_checking) end

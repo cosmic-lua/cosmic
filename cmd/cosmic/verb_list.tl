@@ -1,5 +1,5 @@
 --- What runs each verb of `cosmic` that has a module of its own: how to load its `spec` (cmd/cosmic/verb_spec.tl), only when
---- asked, so a command line loads the one verb it runs. The verbs that name a file to run (`run`, `standalone`, `eval`,
+--- asked, so a command line loads the one verb it runs. The pages of a file run and of the options (`run`, `standalone`, `eval`,
 --- `version`) have none, and `help`'s is [`cmd.cosmic.help`]'s own, which reads this module. The help of each verb, and its
 --- place, is in [`cmd.cosmic.verb_help`]. This module also names the verbs that run at the root of their tree
 --- (`tree_paths`), so a verb not among them loads no [`cmd.cosmic.tree_root`].
@@ -44,6 +44,13 @@ verb_list.removed = {
     "--refresh cacert,tzdata chooses datasets, and --cacert, --onecrl and --tzdata read one from a file",
   db = "`cosmic cache` names the databases and their sizes, `cosmic sql --build` lists the tables of build.db, and " ..
     "`cosmic sql --build 'SELECT name, sum(pgsize) FROM dbstat GROUP BY name'` says what each costs in bytes",
+  run = "`cosmic <file.tl> [args]` runs a file, `cosmic -` runs standard input, and `cosmic --standalone <file.tl>` runs a file " ..
+    "with no tree",
+  eval = "`cosmic -e '<chunk>' [args]` runs a chunk",
+  version = "`cosmic --version` names this build",
+  hash = "`cosmic sh -c 'sha512sum <file>'` prints a digest and `sha512sum -c <sums>` checks a list, as sha256sum does; a program " ..
+    "calls Hash.hex_file, and Hash.hmac for a keyed digest",
+  rand = "`cosmic -e 'print(Rand.uuid())'` prints a UUID, and `cosmic -e 'print(Codec.base64url(Rand.entropy(32)!))'` a token; Rand has the rest",
   tailnet = "`cosmic tailscale proxy` and `cosmic tailscale browse` do the same, with the same options",
 }
 
@@ -62,7 +69,7 @@ verb_list.hints = {
   bench = "`cosmic test --bench` times a tree's benches",
   base64 = CODEC, hex = CODEC,
   tar = ARCHIVE, zip = ARCHIVE,
-  uuid = "`cosmic rand uuid` prints one",
+  uuid = "`cosmic -e 'print(Rand.uuid())'` prints one",
   curl = FETCH, get = FETCH,
   init = PROJECT, new = PROJECT,
   update = RELEASE, upgrade = RELEASE,
@@ -85,12 +92,10 @@ verb_list.loads = {
   lsp = function(): verb_spec.Spec return require("cmd.cosmic.lsp").spec end,
   sql = function(): verb_spec.Spec return require("cmd.cosmic.sql").spec end,
   json = function(): verb_spec.Spec return require("cmd.cosmic.json").spec end,
-  hash = function(): verb_spec.Spec return require("cmd.cosmic.hash").spec end,
   codec = function(): verb_spec.Spec return require("cmd.cosmic.codec").spec end,
   archive = function(): verb_spec.Spec return require("cmd.cosmic.archive").spec end,
   fetch = function(): verb_spec.Spec return require("cmd.cosmic.fetch").spec end,
   time = function(): verb_spec.Spec return require("cmd.cosmic.time").spec end,
-  rand = function(): verb_spec.Spec return require("cmd.cosmic.rand").spec end,
   qr = function(): verb_spec.Spec return require("cmd.cosmic.qr").spec end,
   image = function(): verb_spec.Spec return require("cmd.cosmic.image").spec end,
   profile = function(): verb_spec.Spec return require("cmd.cosmic.profile").spec end,

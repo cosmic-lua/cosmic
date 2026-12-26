@@ -30,8 +30,8 @@ end)
 --- checks its chunk with, and none of these.
 local verbs <const>: {string} = {
   "internal.build.test", "internal.build.test_selection", "cmd.cosmic.test", "internal.build.fix", "cmd.cosmic.fix", "internal.build.lsp", "internal.build.embed", "cmd.cosmic.build", "cmd.cosmic.lsp", "cmd.cosmic.sql",
-  "cmd.cosmic.cache", "cmd.cosmic.json", "cmd.cosmic.hash", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
-  "cmd.cosmic.rand", "cmd.cosmic.compile", "cmd.cosmic.docs", "cmd.cosmic.uses", "cmd.cosmic.todos", "cmd.cosmic.bom", "cmd.cosmic.refresh", "cmd.cosmic.release",
+  "cmd.cosmic.cache", "cmd.cosmic.json", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
+  "cmd.cosmic.compile", "cmd.cosmic.docs", "cmd.cosmic.uses", "cmd.cosmic.todos", "cmd.cosmic.bom", "cmd.cosmic.refresh", "cmd.cosmic.release",
   "cmd.cosmic.sandbox", "cmd.cosmic.version", "cmd.cosmic.help", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
 }
 
@@ -92,33 +92,6 @@ end
 local function test_e_hands_the_words_to_the_chunk_and_exits_with_what_it_returns(tmp: string)
   local r = evaluate(tmp, 'print(select("#", ...), ...) return 3', { "a", "b" })
   assert(r.code == 3 and r.stdout == "2\ta\tb\n", tostring(r.code) .. tostring(r.stdout) .. tostring(r.stderr))
-end
-
---- The child's result for `words`, run in `tmp`.
-local function ran(tmp: string, words: {string}): Child.Result
-  local started = Test.cosmic(words, { env = { COSMIC_STANDALONE = "1" }, cwd = tmp, stdout = "capture",
-    stderr = "capture", timeout_ns = Clock.seconds(30) })
-  return (assert(Child.run(started.argv, started.options)))
-end
-
---- `eval`, `version` and `run` are verbs as `cosmic help` lists them, each the same as its short form.
-local function test_eval_version_and_run_are_typed_by_their_names(tmp: string)
-  local e = ran(tmp, { "eval", 'print(...) return 3', "a" })
-  assert(e.code == 3 and e.stdout == "a\n", tostring(e.code) .. tostring(e.stdout) .. tostring(e.stderr))
-  local named, short = ran(tmp, { "version" }), ran(tmp, { "--version" })
-  assert(named.code == 0 and named.stdout == short.stdout and (named.stdout or ""):find("^cosmic %x+[^\n]*\n$") ~= nil,
-    tostring(named.stdout) .. tostring(named.stderr))
-  assert(Fs.write(tmp .. "/hi.tl", 'print("hi " .. tostring(arg[1]))\n'))
-  local runs: {{string}} = { { "run", "hi.tl", "x" }, { "run", "./hi.tl", "x" }, { "run", "--standalone", "hi.tl", "x" } }
-  for _, words in ipairs(runs) do
-    local r = ran(tmp, words)
-    assert(r.code == 0 and r.stdout == "hi x\n", table.concat(words, " ") .. ": " .. tostring(r.stderr))
-  end
-  local refused: {{string}} = { { "run" }, { "run", "--bogus" } }
-  for _, words in ipairs(refused) do
-    local r = ran(tmp, words)
-    assert(r.code == 2 and says(r, "run takes a file to run"), table.concat(words, " ") .. ": " .. tostring(r.stderr))
-  end
 end
 
 --- A chunk the checker refuses does not run at all: nothing it prints, and the checker's own message, with

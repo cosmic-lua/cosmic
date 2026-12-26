@@ -88,7 +88,7 @@ cosmic archive create sky.zip stars.csv sky.tl && cosmic archive list sky.zip
 Get the digest of a file:
 
 ```sh
-cosmic hash stars.csv
+sha256sum stars.csv
 ```
 
 See them all:
