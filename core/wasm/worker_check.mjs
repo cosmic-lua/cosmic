@@ -162,14 +162,15 @@ try {
   execFileSync(`${tree}/bin/cosmic`, ['build', '--arch', 'wasi-wasm32', '-o', `${folder}/out`, 'cmd/worker'], {cwd: `${folder}/program`, stdio: 'inherit'});
   await alone(readFileSync(`${folder}/out/worker`));
   mkdirSync(`${folder}/worker`);
-  for (const name of ['worker.mjs', 'worker_http.mjs', 'host.mjs']) copyFileSync(`${here}/${name}`, `${folder}/worker/${name}`);
+  for (const name of ['worker.mjs', 'worker_http.mjs', 'worker_stores.mjs', 'host.mjs']) copyFileSync(`${here}/${name}`, `${folder}/worker/${name}`);
   // Less room, so that blocks leave memory and come back.
   const files = readFileSync(`${here}/worker_files.mjs`, 'utf8'), small = files.replace('DIRTY_MOST = 128, HELD_MOST = 384', 'DIRTY_MOST = 4, HELD_MOST = 6');
   assert.notEqual(small, files);
   writeFileSync(`${folder}/worker/worker_files.mjs`, small);
   copyFileSync(`${folder}/out/worker`, `${folder}/worker/program.wasm`);
   const config = {name: 'check', main: 'worker.mjs', compatibility_date: '2026-12-01', vars: {GIVEN: 'given'},
-    durable_objects: {bindings: [{name: 'PROGRAM', class_name: 'Program'}]}, migrations: [{tag: '1', new_sqlite_classes: ['Program']}]};
+    durable_objects: {bindings: [{name: 'PROGRAM', class_name: 'Program'}]}, migrations: [{tag: '1', new_sqlite_classes: ['Program']}],
+    d1_databases: [{binding: 'DB', database_name: 'check', database_id: 'check'}], kv_namespaces: [{binding: 'CACHE', id: 'check'}]};
   const configure = vars => writeFileSync(`${folder}/worker/wrangler.json`, JSON.stringify({...config, vars: {...config.vars, ...vars}}));
   configure({});
   start();
@@ -201,6 +202,12 @@ try {
   assert.equal(await text('/tcp?' + echo.address().port), 'PING');
   echo.close();
   ok('a connection by TCP');
+
+  assert.equal(await text('/d1'), 'integer 7 number 0.5 text é null  blob ff00 | a a | integer n7 3 real i1 null 9223372036854775807 | changes 1 id 1 | refused | nothing of a batch that fails: 1 | stale 1');
+  assert.equal(await text('/kv'), 'false | é\0\xff kept | a/b? c0 | false');
+  // Whoever has the program ask for an address of theirs reaches no store.
+  assert.match(await text('/ask?https://stores.internal/kv/CACHE/values/c0'), /^403 /);
+  ok('D1 and KV');
 
   for (let seed = 1; seed <= 12; seed++) {
     const sum = await text('/change?' + seed);

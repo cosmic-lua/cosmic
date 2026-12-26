@@ -4,7 +4,7 @@ import {raster} from './drop.js';
 import {Colors, el} from './highlight.js';
 import {Talk} from './prompt.js';
 import {ends} from './sight.js';
-const PRINTED_MOST = 400_000, PART = 3000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
+const PRINTED_MOST = 400_000, PART = 3000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, REPLY_MS = 500, encoder = new TextEncoder();
 
 /** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
 const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
@@ -48,7 +48,7 @@ const words_of = node => node.classList.contains('talk') ? Talk.words(node) : no
 
 export class Terminal {
   constructor(body) {
-    Object.assign(this, {past: [], entered: [], advised: '', at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
+    Object.assign(this, {past: [], entered: [], advised: '', at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], asks: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
@@ -251,7 +251,7 @@ export class Terminal {
     this.warned = !!quote;
   }
   /** The shell waits for a line. */
-  ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); this.turns(); }
+  ready() { this.idle = this.began = true; if (!this.shell.agent) this.shell.program?.hand?.forgive(); this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); this.turns(); }
   /** Tells whoever asks that a line runs now, or that one has ended. */
   turns() { this.node.dispatchEvent(new Event('turn', {bubbles: true})); }
   /** Whether `words` stand in the line that the person had this terminal run, so that no script says them. */
@@ -300,7 +300,8 @@ export class Terminal {
     if (!this.began && !await wait(this.readies, true)) return {output, ended: false};
     if (signal?.aborted) return {output, ended: false};
     this.tap = text => { output = (output + text).slice(-1 << 16); };
-    const rest = wait(this.rests, true);
+    // A question is there to be answered by the next line.
+    const replies = !!this.asking && this.idle, rest = Promise.race([wait(this.rests, true), wait(this.asks, false), ...(replies ? [new Promise(done => setTimeout(done, REPLY_MS, false))] : [])]);
     this.enter(line);
     const ended = await rest;
     if (!ended) this.tap = null;
@@ -316,8 +317,10 @@ export class Terminal {
   ask(question, hidden = false, joins = false) {
     this.held = {};
     this.print(question);
-    return new Promise(done => { this.asking = {done, hidden, joins}; this.field(); this.input.focus(); this.next(); });
+    return new Promise(done => { this.asking = {done, hidden, joins}; this.field(); this.input.focus(); this.next(); if (!hidden && this.asking) for (const heard of this.asks.splice(0)) heard(); });
   }
+  /** Whether what is typed next is a key, or is hidden as one. */
+  secret_due() { return this.quiet || !!this.asking?.hidden; }
   /** From here a key is about to be asked for: what is typed is hidden, and waits for a question. */
   hush(quiet) { this.quiet = quiet; this.field(); this.next(); }
   /** Puts the field in the page that belongs there now. The focus goes over first, so that a phone keeps its keyboard. */

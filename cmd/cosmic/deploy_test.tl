@@ -11,6 +11,8 @@ local record Bound
   type: string
   name: string
   class_name?: string
+  database_id?: string
+  namespace_id?: string
   text?: string
 end
 local record Migrations
@@ -118,7 +120,7 @@ local function test_a_first_deploy_makes_the_class_and_opens_the_address()
   local _, near = upload(run({ "--near", "cmd/hello" }))
   assert(near.bindings[2]!.text == "near")
   local body = assert(request.body)
-  for _, name in ipairs({ "worker.mjs", "worker_files.mjs", "worker_http.mjs", "host.mjs" }) do
+  for _, name in ipairs({ "worker.mjs", "worker_files.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }) do
     assert(body:find('name="' .. name .. '"; filename="' .. name .. '"\r\nContent-Type: application/javascript+module\r\n\r\n// ' .. name .. "\r\n", 1, true) ~= nil, name)
   end
   assert(body:find('filename="program.wasm"\r\nContent-Type: application/wasm\r\n\r\n\0asm the program\r\n', 1, true) ~= nil)
@@ -166,6 +168,21 @@ local function test_a_variable_goes_up_as_a_secret()
   local came = run({ "--env", "KEY=hidden", "cmd/hello" })
   refused(came, 2, "the name of a variable")
   assert(came.ran.err:find("hidden", 1, true) == nil, came.ran.err)
+end
+
+local function test_a_store_is_bound_by_its_id()
+  local _, metadata = upload(run({ "--near", "--d1", "DB=0a-1b", "--kv=CACHE=2c", "cmd/hello" }))
+  assert(#metadata.bindings == 4)
+  local db, cache = metadata.bindings[3]!, metadata.bindings[4]!
+  assert(db.type == "d1" and db.name == "DB" and db.database_id == "0a-1b")
+  assert(cache.type == "kv_namespace" and cache.name == "CACHE" and cache.namespace_id == "2c")
+  for _, kept in ipairs({ "d1", "kv_namespace" }) do
+    assert((" " .. table.concat(metadata.keep_bindings, " ") .. " "):find(" " .. kept .. " ", 1, true) ~= nil, kept)
+  end
+  refused(run({ "--d1", "DB", "cmd/hello" }), 2, "NAME=<id>")
+  refused(run({ "--d1", "D B=1", "cmd/hello" }), 2, "the name of a variable")
+  refused(run({ "--d1", "X=1", "--kv", "X=2", "cmd/hello" }), 2, "twice")
+  refused(run({ "--env", "X", "--kv", "X=2", "cmd/hello" }, nil, { X = "x" }), 2, "twice")
 end
 
 local function test_a_line_it_cannot_do_is_refused()

@@ -54,6 +54,8 @@ const PLAYED={
     const url=new URL(to);
     return new Promise(end=>tab.kernel.fetched({host:url.hostname,port:443},{method:'GET',path:url.pathname,headers:[[name,value]]},null,got=>end(got.why??'sent'),new AbortController().signal));
   },[host,name,value]),/goes to the models of .* alone/);
+  // What an agent starts spends no key, also where the person lets it reach the company.
+  assert.match(await t.p.evaluate(()=>new Promise(end=>tab.kernel.fetched({host:'api.openai.com',port:443,inside:true},{method:'GET',path:'/v1/models',headers:[['authorization','Bearer sk-kept-by-this-tab']]},null,got=>end(got.why??'sent'),new AbortController().signal))),/asks no model/);
   assert.equal(seen.length,n);
   await t.run('cosmic key anthropic --clear');has(await t.run('cosmic agent ask hi'),'by openai');
   console.log('all passed');
