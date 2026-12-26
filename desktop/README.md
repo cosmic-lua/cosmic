@@ -23,17 +23,19 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
-- [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary: the page asks before it opens
-  a site or reaches a host, and the models are the only hosts it has unasked. Auto mode is on until `cosmic hosts auto off`: the
+- [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary, for every program and whoever started it: `connect` in `kernel.js`
+  has the person say yes to a host before the first connection there, and the page asks before an agent opens a site. `cosmic agent` alone has the hosts of its models
+  unasked, and with the keys that the tab keeps: what an agent starts spends none. A redirect that a program meets is asked about too, once for each host that leads elsewhere,
+  as the browser does not say where. No command is refused to an agent. Auto mode is on until `cosmic hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
   said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
-  a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic feedback` is, and nothing goes before the person sends it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
+  a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic feedback` is, and nothing goes before the person sends it. A yes of the person's is for every program: the secret `hosts` keeps
   it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
-  for themselves, and the chat has an Undo. What the person runs
-  in a terminal acts for the person, also where an agent wrote it, as in any other system.
+  for themselves, and the chat has an Undo. A tailnet, a
+  WireGuard relay and `cosmic tailscale serve on` ask the same way, as they bring a network in. A key is typed by the person alone.
   [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
   and the files' names, and the calls, which are written there once, as types with their descriptions.
 - All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in [`agent.js`]): an agent as
@@ -175,8 +177,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
 - `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand, and what runs in
   each window; `cosmic update` loads the newer one, and asks first where that ends something. `doing` in `app.js` says what runs, for all of these;
-  the shell of a terminal tells it of its jobs (`&`). A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
-  person's to run ([`cmd/cosmic/tabos/commands.tl`]).
+  the shell of a terminal tells it of its jobs (`&`). A version is the folder that the site's page names, and `programs.sh` writes the commit in the program.
+  [`cmd/cosmic/tabos/commands.tl`] reads both.
 - The desktop measures itself. [`measure.js`] notes what happens and how long it takes: starts, programs, requests, windows, slow frames and keys,
   what jumps, errors by their place in the code. Every ten seconds [`cmd/cosmic/tabos/measure.tl`] keeps that in `measure.db`, a SQLite database of its own
   beside the files, whose size has a limit. `desk measure` shows where the time went, and `desk measure sql='SELECT …'` asks for anything else; agents and

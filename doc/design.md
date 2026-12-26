@@ -285,6 +285,11 @@ With `COPIES` as `near` there is an object for each Cloudflare location that a
 request comes in at, made near it, and `/data` is in memory. A program in the
 Worker itself would start anew too often: a start takes more than the 10 ms of
 CPU that the free plan gives a request.
+A D1 database or a KV namespace that the Worker is given is answered at
+`https://stores.internal` ([`core/wasm/worker_stores.mjs`]) in the words of
+Cloudflare's own API, so [`cosmic.cloudflare.d1`] and [`cosmic.cloudflare.kv`]
+are the same in a Worker and on a server. Each start has a new key for it, so
+an address that a visitor has the program fetch reaches no store.
 None of this needs JSPI. [`core/wasm/worker_check.mjs`] runs it in Cloudflare's
 own runtime, and stops that while it answers.
 
@@ -2351,10 +2356,13 @@ with the status `proposed`.
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
 [`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
+[`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
+[`cosmic.cloudflare.d1`]: ../cosmic/cloudflare/d1.tl
+[`cosmic.cloudflare.kv`]: ../cosmic/cloudflare/kv.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl

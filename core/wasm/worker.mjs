@@ -7,7 +7,7 @@
 //   HOME; all else is in memory.
 // - It gets each request at the first port that it listens at. X-Forwarded-For and X-Forwarded-Proto say who asks and how, as from
 //   a proxy on the loopback, and nothing that the client sent in their place is left.
-// - Its environment is the Worker's variables and secrets.
+// - Its environment is the Worker's variables and secrets, and the address of each store it is given (worker_stores.mjs).
 // - It reaches others by `fetch` for https, and by a socket for `tcp:`.
 //
 // TODO: hand a WebSocket on: a request for one comes to the program as a plain GET. It waits on a program that needs one.
@@ -16,7 +16,8 @@ import {DurableObject} from 'cloudflare:workers';
 import program from './program.wasm';
 import {Host} from './host.mjs';
 import {DurableFiles} from './worker_files.mjs';
-import {ask, fetched, pour} from './worker_http.mjs';
+import {ask, fetching, pour} from './worker_http.mjs';
+import {HOST, stores} from './worker_stores.mjs';
 
 /** The scheme `tcp:` of host.mjs. The runtime refuses the addresses of Cloudflare's own, of private networks, and port 25. */
 function tcp(url, stream) {
@@ -54,12 +55,13 @@ export class Program extends DurableObject {
     super(ctx, env);
     this.files = env.COPIES === 'near' ? null : new DurableFiles(ctx.storage);
     const words = Object.entries(env).filter(([name, value]) => name !== 'COPIES' && typeof value === 'string');
+    const store = stores(env), fetched = fetching((url, how) => (new URL(url).hostname === HOST ? store.fetch(url, how) : fetch(url, how)));
     const kept = way => Object.assign((url, stream) => {
       const handler = way(url, stream), {write} = handler;
       // What the program tells others is not to be ahead of what it keeps.
       return Object.assign(handler, {write: bytes => { this.files?.commit(); write(bytes); }});
     }, {direct: true});
-    this.host = new Host({args: ['program'], env: {HOME: '/data', ...Object.fromEntries(words), PWD: '/data'}, schemes: {tcp: kept(tcp), tls: kept(fetched)}, out: log()});
+    this.host = new Host({args: ['program'], env: {HOME: '/data', ...Object.fromEntries(words), ...store.words, PWD: '/data'}, schemes: {tcp: kept(tcp), tls: kept(fetched)}, out: log()});
     this.host.parents('/data/');
     if (this.files) this.host.mount('/data', this.files);
     ctx.blockConcurrencyWhile(() => this.started());

@@ -23,7 +23,7 @@ export const named = w => quoted(w.name ?? w.heading(), 60);
 /** The host and the port of `url`, and whether TLS is used, as `Agent.reach` takes them. */
 export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]$/g, ''), Number(port) || (protocol === 'https:' ? 443 : 80), protocol === 'https:'];
 
-/** The hosts that the person lets agents and apps reach, until this tab goes to another network: each by its `name`. There is one
+/** The hosts that the person lets programs reach, until this tab goes to another network: each by its `name`. There is one
  *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. The secret `noes`
  *  has those that they said no to: auto mode answers for no port of such a host, until each no has become a yes. */
 export class Hosts {
@@ -40,6 +40,8 @@ export class Hosts {
   forget() { this.listened.clear(); this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
 }
 
+/** What the name of a host ends with in that list where the person lets programs follow it to wherever it leads. */
+const LEADS = ', and where it leads';
 /** What takes all clicks while it stands: the page's own modal dialog, and a sheet of a phone (phone.js). A question waits under it. */
 const OVER = 'dialog:modal, .sheet:popover-open';
 /** The bar where the page asks for an agent: one question at a time. */
@@ -61,7 +63,7 @@ export class Asker {
   /** Asks `text`, with `why` it is asked, about the window `about` where there is one: what the person said, or null where
    *  there is no answer. */
   ask(text, why, {signal, about, by, host} = {}) {
-    if (signal?.aborted || this.waiting.length >= WAITING_MOST) return Promise.resolve(null);
+    if (signal?.aborted || (this.waiting.length >= WAITING_MOST && !(host && this.waiting.some(one => one.host === host)))) return Promise.resolve(null);
     return new Promise(done => {
       const one = {text, why, about, by, host, done};
       signal?.addEventListener('abort', () => this.drop(one), {once: true});
@@ -132,7 +134,7 @@ export class Asker {
 const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
   'Before you open a site or reach a host at a port, auto mode weighs it by what the person asked for, or they are asked: either may say no. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
-  'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
+  'A public site answers only where it lets pages of a browser read it. You cannot push with git or see a key. In your terminal every command runs, `cosmic tailscale up`, `cosmic update` and `cosmic feedback` too: where the page asks something there, d.shell returns, and your next line is the answer, but for a key, which the person types. What you start there has no key for a model. ' +
   'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30, PARTS_MOST = 2000;
 
@@ -145,7 +147,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. `by_person`: they wrote what begins it, so that auto mode may go by that. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, by_person: false, judged: null, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), heard: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null, pressed: 0});
+    Object.assign(this, {id, desk, asker, terminal, talk, by_person: false, judged: null, said: new Map(), asking: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), heard: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null, pressed: 0});
   }
   /** Has the program of the agent say whether it may do something, by the stream of which `to` and `on` are its ends: a small model
    *  that reads what the person wrote and the code that runs (cmd/cosmic/agent_auto.tl). What the agent starts has no such stream. */
@@ -184,34 +186,44 @@ export class Agent {
   /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or app do so,
    *  auto mode lets it `does` that, this once, or the person says yes now to `text`. A no of theirs is for this agent alone, until
    *  they write again, but auto mode answers for that host no more. */
-  async reach(host, port, tls, {signal, text, about, does} = {}) {
+  async reach(host, port, tls, {signal, text, about, does, leads = false} = {}) {
     host = host.toLowerCase().replace(/\.$/, '');
-    if (models(host)) throw new Error('what an agent starts does not reach the models');
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const {hosts} = this.desk, site = place(host, port), key = hosts.name(host, port, tls), who = this.from ?? 'the agent', refused = `the person did not let ${who} connect to ${site}`;
-    if (await hosts.has(host, port, tls)) return;
-    const ends = AbortSignal.any([this.over.signal, hosts.over.signal, signal ?? this.turn.signal]);
+    const {hosts} = this.desk, site = place(host, port), key = hosts.name(host, port, tls) + (leads ? LEADS : ''), who = this.from ?? 'the agent', refused = `the person did not let ${who} ${leads ? 'follow' : 'connect to'} ${site}`;
+    if ((await hosts.list()).has(key)) return;
+    const mine = signal ?? this.turn.signal, ends = AbortSignal.any([this.over.signal, hosts.over.signal, mine]);
     let doubt = '';
-    if (!this.said.has(key) && !await hosts.refused(host)) {
-      const told = await this.weighed((does ?? `connect to ${host.includes(':') ? `[${host}]` : host}:${port}`) + (tls ? '' : ', maybe without encryption') + (await this.desk.own(host) ? ', a machine of the network of the person, which takes the agent for them' : ''), ends);
+    if (!this.said.has(key) && !this.asking.has(key) && !await hosts.refused(host)) {
+      const told = await this.weighed((does ?? `${leads ? 'follow a redirect of' : 'connect to'} ${host.includes(':') ? `[${host}]` : host}:${port}${leads ? ', which leads to a host that nobody is told' : ''}`) + (tls ? '' : ', maybe without encryption') + (await this.desk.own(host) ? ', a machine of the network of the person, which takes the agent for them' : ''), ends);
       if (ends.aborted) throw new Error('stopped');
       // The person may have said no to the host meanwhile.
       if (told?.answer === 'yes' && !await hosts.refused(host)) return;
-      if (told?.answer === 'no') throw new Error(`auto mode refused to let ${who} connect to ${site}: ${told.why} Do it another way within what the person asked for, or tell them what you need`);
+      if (told?.answer === 'no') throw new Error(`auto mode refused to let ${who} ${leads ? 'follow' : 'connect to'} ${site}: ${told.why} Do it another way within what the person asked for, or tell them what you need`);
       if (told) doubt = `Auto mode is not sure: ${quoted(told.why, 300)} `;
     }
-    if (!this.said.has(key)) {
+    if (this.said.has(key)) throw new Error(refused);
+    if (ends.aborted) throw new Error('stopped');
+    let one = this.asking.get(key);
+    if (!one) {
       if (this.noes >= NOES_MOST) throw new Error(`${refused}: they said no ${NOES_MOST} times, and are asked nothing more until the next run`);
-      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `${doubt}It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by all agents and apps here, until \`cosmic hosts forget\`.`,
-        {about, by: this, host: key, signal: ends}).then(async yes => {
-        if (yes !== false) this.said.delete(key); else { this.said.set(key, false); this.noes++; }
+      const {over} = hosts, gone = new AbortController();
+      this.asking.set(key, one = {wait: 0, gone});
+      one.yes = this.asker.ask(text ?? (leads ? `${site} leads ${who} to another address. Follow it?` : `Let ${who} connect to ${site}?`),
+        `${doubt}${leads ? 'The browser does not say where, and what is asked may hold what was read here.' : 'It can send there what it has read, and a machine of your tailnet takes it for you.'}${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by every program here, until \`cosmic hosts forget\`.`,
+        {about, by: this, host: key, signal: AbortSignal.any([this.over.signal, over.signal, gone.signal])}).then(async yes => {
+        if (yes === false) { this.said.set(key, false); this.noes++; }
         if (yes !== null && !over.signal.aborted) await hosts.heard(yes, host, key);
         return yes;
-      });
-      this.said.set(key, asked);
+      }).finally(() => this.asking.delete(key));
     }
-    const yes = await this.said.get(key);
-    if (yes === null) throw new Error('the person has not answered: say what you need, and ask again later');
+    // Several connections wait for one answer: the question goes once the last of them is gone.
+    one.wait++;
+    const left = () => { if (!--one.wait) one.gone.abort(); };
+    mine.addEventListener('abort', left, {once: true});
+    let yes;
+    try { yes = await one.yes; } finally { mine.removeEventListener('abort', left); }
+    if (mine.aborted) throw new Error('stopped');
+    if (yes === null) throw new Error(this.from ? `nobody answered whether ${who} may ${leads ? 'follow' : 'connect to'} ${site}: run it again to be asked` : 'the person has not answered: say what you need, and ask again later');
     if (!yes) throw new Error(refused);
   }
   /** Tells the person which files of theirs it changed. */
@@ -566,7 +578,8 @@ export class Agent {
     if (/[\n\r]/.test(line)) throw new Error('one line at a time');
     const w = this.desk.shell(this);
     this.desk.did(this, `ran ${line}`, w);
-    if (w.terminal.watching || (w.terminal.began && !w.terminal.idle)) throw new Error(`a line still runs in your terminal, window ${w.id}: read() shows what it prints, and close() of the window ends it`);
+    if (w.terminal.secret_due()) throw new Error(`your terminal, window ${w.id}, waits for a key, which the person types there`);
+    if (w.terminal.watching || (w.terminal.began && !w.terminal.idle && !w.terminal.asking)) throw new Error(`a line still runs in your terminal, window ${w.id}: read() shows what it prints, and close() of the window ends it`);
     const {output, ended, status} = await w.terminal.watched(line, whole(seconds, 1, 100) * 1000, this.over.signal);
     return {window: w.id, output: output.slice(-OUTPUT_MOST), ended, ...(ended ? {status} : {})};
   }

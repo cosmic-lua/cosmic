@@ -442,7 +442,7 @@ local class Desk
     if typed[1] == "wireguard" then
       local cwd = Json.string_of(ask["cwd"]) or ""
       local got, why = TunnelCommand.run(self.tunnel, { words = table.move(typed, 2, #typed, 1, {}), origin = Json.string_of(ask["origin"]) or "",
-        token = if again then said else nil end,
+        let = Json.string_of(ask["let"]), token = if again then said else nil end,
         file = function(name: string): (string) | (nil, Failure)
           local real, unread = self.files:real(TunnelCommand.path(name, cwd))
           if real == nil then return nil, unread end
@@ -452,7 +452,7 @@ local class Desk
         end })
       if got == nil then return nil, why end
       if got.other then self.sites:clear() end
-      return { text = got.text, seal = got.question ~= nil, question = got.question or "", other = got.other }
+      return { text = got.text, seal = got.question ~= nil, question = got.question or "", reach = got.reach or "", other = got.other }
     end
     if typed[1] == "store" then
       local StoreCommand = require("cmd.cosmic.tabos.store_command")
@@ -1257,7 +1257,7 @@ local class Desk
       if not (request is string) then return nil, Failure.new("localapi takes a request") end
       local node, why = self:online()
       return { reply = LocalApi.answer(request, if node ~= nil then LocalApi.of(node) else nil end,
-        if why ~= nil then why.message else "" end, ask["agent"] == true) }
+        if why ~= nil then why.message else "" end) }
     elseif what == "fetch" then
       local ways, why = self:ways()
       if ways == nil then return nil, why end
@@ -1336,7 +1336,7 @@ local class Desk
         local both = Json.array_of(pair) or {}
         headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
       end
-      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, query = Json.string_of(ask["query"]), git = ask["git"] == true, keyed = ask["keyed"] == true },
+      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, query = Json.string_of(ask["query"]), git = ask["git"] == true, keyed = ask["keyed"] == true, inside = ask["inside"] == true },
         function(name: string): string return self:kept("secret." .. name) end)
       if got == nil then return nil, why end
       local out: mut {Json.Value} = {}
