@@ -460,6 +460,10 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     assert(Stored.called(mac, title))
     assert(run(mac, {}).text:find('by your passkey "' .. title .. '". The last', 1, true) ~= nil)
     assert(Stored.due(mac))
+    -- The next one gets no door yet, so the one before it is still the one to use.
+    it.only = 0
+    assert(Stored.door(mac, OTHER) == nil)
+    it.only = nil
     local due = run(mac, {}).text
     assert(due:find('"' .. title .. '"', 1, true) ~= nil and due:find("does not open the stored one yet", 1, true) ~= nil)
     assert(StoreCommand.run(mac, { words = { "on" }, secret = OTHER, locked = true, title = "cosmic 2026-01-02 03:04:06, Mac", stamp = "" }, "", false))

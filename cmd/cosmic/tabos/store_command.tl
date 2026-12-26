@@ -170,7 +170,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
         (if due then
           "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n"
           elseif title == "" then
-          "That passkey has no name of its own. `cosmic unlock`, then `cosmic lock`, makes one that you can tell from others.\n"
+          "That passkey has no name of its own. " .. (if asked.locked then "`cosmic unlock`, then `cosmic lock`, makes" else "`cosmic lock` makes" end) .. " one that you can tell from others.\n"
           else
           ""
           end) }

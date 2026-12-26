@@ -742,11 +742,12 @@ end
 --- Has the passkey of `secret` open the stored desktop of `key`, which is this one.
 local function hung(store: Store, secret: string, key: string): (true) | (nil, Failure)
   -- Until that is done, `cosmic store` says that it is not.
-  local ok, why = store.keys:write_all({ ["store.due"] = "yes", ["store.title"] = "" })
+  local ok, why = store.keys:write("store.due", "yes")
   if ok == nil then return nil, why end
   ok, why = hang(store, secret, key, store:kept("store.invite"))
   if ok == nil then return nil, why end
-  return store.keys:write("store.due", "")
+  -- Until then the title is that of the passkey before, which opens it still.
+  return store.keys:write_all({ ["store.due"] = "", ["store.title"] = "" })
 end
 
 --- The key of the desktop, once its box is made with `invite`: nothing is in it yet.
