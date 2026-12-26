@@ -4,7 +4,8 @@
 
 local Coverage = require("cosmic.coverage")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- The lines hit between `start` and `stop`, by module path. A window
 --- already open, as under `cosmic test`, refuses a second `start`.
@@ -36,4 +37,4 @@ function Example.native_functions()
   print(#functions)
 end
 
-return Example -- checked: export_not_declared
+return Example

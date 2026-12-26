@@ -7,7 +7,8 @@ local Html = require("cosmic.html")
 local Sse = require("cosmic.web.sse")
 local Web = require("cosmic.web")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- An event of escaped markup, for htmx's `sse-swap="order-added"`.
 function Example.html()
@@ -78,4 +79,4 @@ function Example.queue()
   end)
 end
 
-return Example -- checked: export_not_declared
+return Example

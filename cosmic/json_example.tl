@@ -5,7 +5,8 @@ local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Read an object from outside: [`decode_object`] checks the outermost
 --- shape, and `is` narrows each field before it is trusted.
@@ -227,7 +228,8 @@ end
 --- string keys make an object, and a table that is neither is named for
 --- what is wrong with it.
 function Example.layout()
-  assert(Json.layout(Json.array()) == "array")
+  local none: {string} = Json.array()
+  assert(Json.layout(none) == "array")
   assert(Json.layout({ 1, 2, 3 }) == "array")
   assert(Json.layout({ name = "cosmic" }) == "object")
   assert(Json.layout({ [1] = "a", [3] = "c" }) == "hole")
@@ -284,4 +286,4 @@ function Example.diff()
   assert(#Json.diff(want, want) == 0)
 end
 
-return Example -- checked: export_not_declared
+return Example

@@ -4,7 +4,8 @@
 
 local Log = require("cosmic.log")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A command's findings, on stdout.
 function Example.say()
@@ -20,4 +21,4 @@ function Example.complain()
   assert(log.name == "notes")
 end
 
-return Example -- checked: export_not_declared
+return Example
