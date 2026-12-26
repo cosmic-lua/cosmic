@@ -145,7 +145,7 @@ self.onmessage = async ({data}) => {
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
   // A window draws here, with no way by the page.
-  if (env.COSMIC_WINDOW) surfaces = new Surfaces(line => host.stdin.push(encoder.encode(line + '\n')), text => send({out: encoder.encode(text + '\n'), fd: 2}));
+  if (env.COSMIC_WINDOW) surfaces = new Surfaces(line => host.stdin.push(encoder.encode(line + '\n')), text => send({out: encoder.encode(text + '\n'), fd: 2}), painted => send({painted}));
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
   // The names of what the page itself does for a shell, where it finds programs.
   const page = (env.COSMIC_SHELL_PAGE ?? '').split(' ').filter(name => name && name !== 'cosmic').map(name => '/bin/' + name);
