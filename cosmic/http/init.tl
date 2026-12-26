@@ -629,7 +629,8 @@ local record Http
     headers?: {string:string}
     --- The request body.
     body?: string
-    --- How long the whole request may take, in nanoseconds ([`Clock.seconds`]): 30 seconds by default.
+    --- How long the whole request may take, in nanoseconds ([`Clock.seconds`]): 30 seconds by default. As for any other
+    --- request, [`Http.FOREVER`] is no limit, and 0 raises.
     timeout_ns?: integer
     --- Whether a status of 400 or more fails: true by default.
     fail_status?: boolean
@@ -1695,13 +1696,17 @@ local FETCH_BYTES <const> = 384 << 10
 ---
 --- The failure of a status holds the method, URL, status and the start of the body; `fail_status = false` returns the
 --- reply instead, for a program that reads an error's body. A 3xx is returned, its `location` header with it: a program
---- that follows it makes a new call. [`Http.request`] is the same with every option of [`Http.Options`], and refuses a
+--- that follows it makes a new call. A URL that does not say `http://` or `https://` fails, so that nothing goes in the
+--- clear for want of a word. [`Http.request`] is the same with every option of [`Http.Options`], and refuses a
 --- body that is too long. It follows redirects unless told not to.
 function Http.fetch(url: string, opts?: Http.FetchOptions): (Http.Reply) | (nil, Failure)
   local o: Http.FetchOptions = opts or {}
   local full: Http.OpenOptions = { timeout_ns = o.timeout_ns or Clock.seconds(30), headers = o.headers,
     follow = false, fail_status = o.fail_status ~= false, public_only = o.public_only, script = o.script }
   stated(full)
+  if url:find("^%a[%w+.-]*://") == nil then
+    return nil, Failure.new("http: " .. require("cosmic.url").without_userinfo(url) .. " names no scheme: give an http or https URL")
+  end
   local response, why = opened(url, full, { method = o.method, body = o.body })
   if response == nil then
     if why.code ~= nil and why.kind == "library" then
@@ -1709,10 +1714,11 @@ function Http.fetch(url: string, opts?: Http.FetchOptions): (Http.Reply) | (nil,
     end
     return nil, why
   end
-  local body, cut = Stream.read_at_most(response, FETCH_BYTES)
-  local _, _ = response:close()
+  -- A task killed as it reads leaves no connection behind.
+  local held <close>: Response = response
+  local body, cut = Stream.read_at_most(held, FETCH_BYTES)
   if body == nil then return nil, cut end
-  return { status = response.status, headers = response.headers, body = body, cut = if cut then true else nil end }
+  return { status = held.status, headers = held.headers, body = body, cut = if cut then true else nil end }
 end
 
 --- An algorithm and the hex digest a download must have by it.

@@ -33,9 +33,9 @@ local function test_an_error_status_fails_unless_fail_status_is_false()
 end
 
 local function test_what_no_request_is_made_for()
-  for _, url in ipairs({ "file:///etc/passwd", "ftp://example.com/" }) do
+  for _, url in ipairs({ "file:///etc/passwd", "ftp://example.com/", "example.com", "example.com:80/x" }) do
     local _, why = Http.fetch(url, { script = { OK } })
-    assert(tostring(why):find("neither http nor https", 1, true) ~= nil, url .. ": " .. tostring(why))
+    assert((tostring(why):find("neither http nor https", 1, true) or tostring(why):find("names no scheme", 1, true)) ~= nil, url .. ": " .. tostring(why))
   end
 end
 
