@@ -780,7 +780,9 @@ end
 
 local function ln(command: Command): integer
   local options = command:options("sfnviTrt:", { symbolic = "s", force = "f", ["no-dereference"] = "n", verbose = "v", ["target-directory"] = "t", ["no-target-directory"] = "T", relative = "r" })
-  if Machine.in_wasm() then command:stop("this system has no links; `cp` makes a copy") end
+  if Machine.in_wasm() and not options:has("s") then
+    command:stop("this system has no hard links; `ln -s` makes a symbolic one")
+  end
   local words = options.words
   local froms, target, into: {string}, string, boolean
   if #words == 1 and options.values["t"] == nil then
