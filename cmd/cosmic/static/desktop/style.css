@@ -100,7 +100,15 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
 .window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window.front h2 { color: var(--ink); }
-.window .seek { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(.picture)) .seek { visibility: hidden; }
+.window :is(.seek, .pencil) { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body .picture)) .seek, .window:not(.front) .pencil { visibility: hidden; }
+/* The pen, and what it drew: marks.js. A question of the page lies under no mark. */
+#marks, .marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; font-family: var(--sans); stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 1px #000); } #marks { z-index: 2147481000; } body:is(.asking, .gazing) :is(#marks, .marks) { display: none; }
+.pen :is(#marks, .marks) [data-mark] > * { pointer-events: visiblePainted; } #draw { position: absolute; right: 12px; bottom: 10px; padding: 4px; color: var(--faint); }
+#pen { position: fixed; inset: 0; z-index: 2147482500; outline: none; user-select: none; -webkit-user-select: none; } body.asking #pen { display: none; } #pen > svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; } #pen[data-tool=Text] > svg { cursor: text; }
+#pen > p { position: absolute; left: 12px; right: 12px; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); margin: 0; text-align: center; color: var(--ember); pointer-events: none; }
+#pen > input { position: absolute; width: 150px; field-sizing: content; min-width: 150px; max-width: 60vw; padding: 1px 4px; font: var(--high, 18px)/1.4 var(--sans); color: var(--ember); background: rgb(0 0 0 / .75); border: 1px dashed var(--ember); border-radius: 4px; }
+#pen > .whole { position: absolute; left: 50%; top: calc(8px + var(--roof)); translate: -50%; min-height: 36px; padding: 4px 14px; background: var(--bar); border: 1px solid var(--edge); border-radius: 18px; font-size: 14px; font-variant-numeric: tabular-nums; } #pen > .whole[hidden] { display: none; }
+.pens { position: absolute; left: 50%; bottom: calc(6px + env(safe-area-inset-bottom, 0px)); translate: -50%; display: flex; align-items: center; gap: 2px; padding: 5px; background: var(--bar); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .7); font-size: 14px; } .pens i { width: 1px; height: 20px; background: var(--edge); } .pens button { min-height: 36px; padding: 5px 9px; } .pens [aria-pressed=true] { background: var(--pick); color: var(--ember); }
 /* What is looked for in a window, below its body, so that it covers no match. Its marks are the browser's own, and lie over the colors of the text. */
 .find { flex: none; display: flex; align-items: center; gap: 2px; padding: 5px 16px 5px 8px; background: var(--bar); border-top: 1px solid var(--line); font-size: 14px; }
 .find input { flex: 1; min-width: 0; padding: 4px 9px; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; } .find .count { padding: 0 6px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; } .find button { padding: 4px 9px; } .find button:disabled { color: var(--edge); background: none; cursor: default; }
@@ -222,6 +230,7 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
 #windows .new { gap: 8px; padding-top: 10px; border: 0; } #windows .new button { flex: 1; min-height: 46px; padding: 0; border: 1px solid var(--edge); border-radius: 8px; font-size: 14px; color: var(--link); }
 @media (hover: none) { button:not(.main):hover { background: none; } }
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
+  .pens .nears { display: none; }
   /* phone.js says how much of the page the keyboard leaves. */
   .typing #desk { top: calc(var(--seen-top) + var(--roof)); bottom: auto; height: calc(var(--seen) - var(--roof)); }
   /* One window has the whole screen. Its title bar is at the bottom, under the thumb, with a button at its left for all windows (phone.js).
@@ -229,7 +238,7 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
   #desk { left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); }
   .window, .window.wide { inset: 0 !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; }
   .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 76px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
-  .window .close { min-width: 44px; font-size: 22px; } .window .seek { padding: 13px; } .window .fresh { padding: 12px 10px; }
+  .window .close { min-width: 44px; font-size: 22px; } .window :is(.seek, .pencil) { padding: 13px 11px; } .window .fresh { padding: 12px 10px; }
   body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
   body:not(.typing) #words { display: flex; }
   /* While the keyboard is open, the text has the room. */
