@@ -74,6 +74,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Cmd-F, or Ctrl-F, finds words in the window in front ([`find.js`]). It marks them by the browser's highlight API, so nothing in the window
   changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. With Shift it is the window of search,
   [`apps/search.tl`], over all windows and files: an app that reads the windows from the desktop's own server. [`tests/find.cjs`] tests both.
+- A time in a Markdown file, as RFC 3339 writes it with its zone, shows how long ago it was ([`times.js`]). A hover or a press shows it
+  whole. [`tests/times.cjs`] tests this.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
@@ -121,8 +123,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   tailnet's node, the cookies of its sites and the leave to read a site do not. The page that such a file serves names it in
   `data-carries`, and asks for its key where the browser has no desktop at that address.
 - `out/builds.db`, where it is there, is laid out too, in parts (`builds.db.a` and on), which `builds` in `kernel.js` joins: what was compiled of cosmic's own tree, with which `cosmic test` in a clone
-  of cosmic takes about 40 s in the tab, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
+  of cosmic takes about 30 s the first time, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
   out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
+- A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
+  its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. It is in the page's memory, so a reload drops it.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
@@ -151,6 +155,7 @@ with `&control-key=mkey:…` where that server does not let a page read its key.
 What follows the `#` reaches no server, and the page takes it out of the address bar at once; the browser's history may
 still hold it, so make a key that serves once and ends soon. [`tests/exit.cjs`] tests the link and the exit node.
 `https://use.cosmic.as/#invite=CODE`, which `cosmic store invite NAME` makes, offers to store the desktop.
+`https://use.cosmic.as/invite` opens the window that asks for one.
 
 `cosmic wireguard up home.conf --relay=wss://relay.example.com/` brings up a tunnel to a plain WireGuard peer, with a
 tailnet or without one. A browser sends no UDP, so `cosmic wireguard relay` has to run on a machine that reaches the
@@ -223,8 +228,10 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
+[`tests/times.cjs`]: tests/times.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
+[`times.js`]: ../cmd/cosmic/static/desktop/times.js
 [`Ui.surface`]: ../cosmic/ui.tl
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js
 [`whose.tl`]: ../internal/shell/whose.tl

@@ -1163,7 +1163,7 @@ local class Desk
       if list == nil then return nil, why end
       local out: mut {Json.Value} = {}
       for _, f in ipairs(list) do
-        local one: mut {string: Json.Value} = { path = f.path, type = f.type, size = f.size, at = f.at, agent = f.agent }
+        local one: mut {string: Json.Value} = { path = f.path, type = f.type, size = f.size, at = f.at, ino = f.ino, agent = f.agent }
         local mode = f.mode
         if mode ~= nil then one["mode"] = mode end
         out[#out + 1] = one
@@ -1214,13 +1214,13 @@ local class Desk
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end
-      local body, kind, mode = self.files:read(path)
+      local body, kind, mode, at, ino = self.files:read(path)
       if body == nil then return nil, kind end
       -- The page takes it from there as a Blob (worker.js).
       local file = "/tmp/read." .. tostring(ask["id"])
       local wrote, why = Fs.write(file, body)
       if wrote == nil then return nil, why end
-      local got: mut {string: Json.Value} = { file = file, type = kind }
+      local got: mut {string: Json.Value} = { file = file, type = kind, at = at, ino = ino }
       if mode ~= nil then got["mode"] = mode end
       return got
     elseif what == "save" then
@@ -1232,13 +1232,14 @@ local class Desk
       end)
       for i, one in ipairs(Json.array_of(ask["put"]) or {}) do
         local change = Json.object_of(one) or {}
-        local path, file, mode = change["path"], change["file"], change["mode"]
+        local path, file, mode, at, ino = change["path"], change["file"], change["mode"], change["at"], change["ino"]
         if not (path is string) or not (file is string) then
           return nil, Failure.new("save takes files, each with its path")
         end
-        put[i] = { path = path, mode = if mode is integer then mode else nil end, body = function(): (string) | (nil, Failure)
-          return Fs.read(file)
-        end }
+        put[i] = { path = path, mode = if mode is integer then mode else nil end,
+          at = if at is integer then at else nil end, ino = if ino is integer then ino else nil end, body = function(): (string) | (nil, Failure)
+            return Fs.read(file)
+          end }
         came[#came + 1] = file
       end
       local gone: mut {string} = {}
