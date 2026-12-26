@@ -93,7 +93,7 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.publish_command },
   ["prerelease-next"] = { about = "start a full run of main or retry a failed one where due, and name a green one of main's history to publish",
     usage = "", handler = PrereleaseNext.command },
-  ["cloudflare-deploy"] = { about = "put the desktop at Cloudflare, for cloudflare.yml",
+  ["cloudflare-deploy"] = { about = "put the desktop at Cloudflare, for desktop.yml",
     usage = "", handler = Cloudflare.command },
   ["probe-branches"] = { about = "each day, delete the claude/probe-* branches last pushed over a day ago",
     usage = "", handler = ProbeBranches.command },

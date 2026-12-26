@@ -2,7 +2,7 @@
 --- are ready, several at once, on one tested commit.
 ---
 --- One is ready when it is no draft, its branch is in this repository and
---- its checks passed (macos.yml's too, where it has one), and who opened it may push here: to mark it ready is
+--- its checks passed (those of macos.yml and desktop.yml too, where it has them), and who opened it may push here: to mark it ready is
 --- to ask for it to land. A fork's never boards. Anyone may open one of a
 --- branch that is here already, so one that an App or a stranger opened
 --- waits for an approval of its very head by someone who may push. The trains'
@@ -17,7 +17,7 @@
 --- the checked suites. Its push runs ci.yml, and main
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
---- train.yml starts it again when any run of ci, macos.yml or find.yml ends, and on a
+--- train.yml starts it again when any run of ci, macos.yml, desktop.yml or find.yml ends, and on a
 --- schedule. Nothing is kept between runs but the branches, those comments (no
 --- commit status: a job that may set one could report the `ci` that main
 --- requires) and main's own commits, so a run that stops anywhere is taken up by the next:
@@ -820,10 +820,13 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   if stands.state == "held" and c.broken[stands.more] == true and c.push_token ~= "" then
     return "main fails the same tests", stands
   end
-  -- macos.yml runs for the paths it lists alone, so most heads have no such check. GitHub calls a run past its time
-  -- cancelled.
+  -- macos.yml and desktop.yml run for the paths they list alone, so most heads have no such check. GitHub calls a run past
+  -- its time cancelled.
   if verdict(c, pull.head.sha, "macos", true) == false then
     return "its macOS check has not passed", stands
+  end
+  if verdict(c, pull.head.sha, "desktop", true) == false then
+    return "the desktop's browser tests have not passed", stands
   end
   return nil, stands
 end

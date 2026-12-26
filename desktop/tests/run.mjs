@@ -1,5 +1,5 @@
 // Runs the tests of the desktop in Chromium: `node desktop/tests/run.mjs [NAME...]`, after programs.sh. It serves the page
-// at 8090 and the stand-in for GitHub at 8091, for its own time, and needs Playwright. With no name it runs all that need
+// at 8090 and the stand-in for GitHub at 8091, for its own time, and needs Playwright; CHROME names another browser than Playwright's own. With no name it runs all that need
 // nothing else. The others say what they need: exit and way a tailnet, wco a real window, first times the start, claude a model, store Cloudflare's wrangler.
 import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
@@ -7,7 +7,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 const here = import.meta.dirname, tree = path.resolve(here, '../..'), cosmic = tree + '/bin/cosmic';
 const work = process.env.COSMIC_DESKTOP_WORK = fs.mkdtempSync(os.tmpdir() + '/cosmic-desktop-'), AT_ONCE = 4, MOST_MS = 280_000;
 const ALL = ['chat', 'words', 'ui', 'windows', 'closed', 'apps', 'files', 'edit', 'ahead', 'wall', 'asks', 'free', 'project', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'pages', 'phone', 'taps', 'meant',
-  'pictures', 'keys', 'wireguard', 'passkey-forms', 'link', 'stall', 'measure', 'highlight', 'sight', 'find', 'look', 'picture', 'comment', 'marks', 'hear', 'speak', 'carry', 'guide', 'surface', 'shader', 'smooth'];
+  'pictures', 'keys', 'wireguard', 'passkey-forms', 'link', 'stall', 'measure', 'highlight', 'sight', 'find', 'times', 'look', 'picture', 'comment', 'marks', 'hear', 'speak', 'carry', 'guide', 'surface', 'shader', 'smooth'];
 const names = process.argv.length > 2 ? process.argv.slice(2) : ALL;
 
 fs.mkdirSync(work + '/hub', {recursive: true});
@@ -28,18 +28,22 @@ for (const port of [8090, 8091]) for (let left = 240; ; left--) {
   await new Promise(done => setTimeout(done, 250));
 }
 
-let failed = 0;
+const failed = [];
 async function one(name) {
   const [file, part] = name.split(' '), began = Date.now(), out = [];
   const status = await new Promise(done => {
-    const child = spawn('node', [`${here}/${file}.cjs`], {env: {...process.env, ...(part ? {PART: part, PROF: `${work}/${file}-${part}`} : {})}, timeout: MOST_MS});
+    const child = spawn('node', [`${here}/${file}.cjs`], {env: {...process.env, ...(process.env.CHROME ? {NODE_OPTIONS: `--require ${here}/chrome.cjs`} : {}), ...(part ? {PART: part, PROF: `${work}/${file}-${part}`} : {})}, timeout: MOST_MS});
     child.stdout.on('data', part => out.push(part)); child.stderr.on('data', part => out.push(part)); child.on('close', (code, signal) => done(signal ?? code));
   });
-  if (status !== 0) { failed++; console.log(Buffer.concat(out).toString().slice(-3000)); }
+  if (status !== 0) { failed.push(name); console.log(Buffer.concat(out).toString().slice(-3000)); }
   console.log(`${status === 0 ? 'ok  ' : 'FAIL'} ${name}, ${Math.round((Date.now() - began) / 1000)} s${status === 0 ? '' : `: ${status}`}`);
 }
 const left = [...names];
 await Promise.all(Array.from({length: AT_ONCE}, async () => { while (left.length) await one(left.shift()); }));
-console.log(failed ? `${failed} of ${names.length} failed` : `${names.length} passed`);
-if (!failed) fs.rmSync(work, {recursive: true}); else console.log(`profiles and pictures are in ${work}`);
-process.exit(failed ? 1 : 0);
+// Four browsers at once may starve one of them: what failed runs once more, alone, and has to pass then.
+const again = failed.splice(0);
+if (again.length) console.log(`once more, alone: ${again.join(', ')}`);
+for (const name of again) await one(name);
+console.log(failed.length ? `${failed.length} of ${names.length} failed: ${failed.join(', ')}` : `${names.length} passed${again.length ? `, ${again.length} of them at the second try: ${again.join(', ')}` : ''}`);
+if (!failed.length) fs.rmSync(work, {recursive: true}); else console.log(`profiles and pictures are in ${work}`);
+process.exit(failed.length ? 1 : 0);

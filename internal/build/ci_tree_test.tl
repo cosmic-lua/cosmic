@@ -22,6 +22,7 @@ Test.policy{
     { path = "eval/", letters = "r" },
     { path = "cmd/", letters = "r" },
     { path = "doc/", letters = "r" },
+    { path = "desktop/", letters = "r" },
     { path = "ci/run_names.json", letters = "r" },
     { path = ".github/workflows", letters = "r" },
     { path = "ci/darwin-tests.txt", letters = "r" },
@@ -197,22 +198,24 @@ local function test_the_platform_lists_name_test_modules_of_the_tree()
   end
 end
 
---- Each path macos.yml lists names a file, or a pattern (`dir/**`, or a `*` in the last part) that a file matches, so
+--- Each path macos.yml and desktop.yml list names a file, or a pattern (`dir/**`, or a `*` in the last part) that a file matches, so
 --- that a rename drops none out of the pull requests that run there.
-local function test_the_paths_that_run_macos_name_files()
-  local list = assert(assert(Fs.read(".github/workflows/macos.yml")):match("\n      paths: %[\n(.-)\n      %]"))
-  local count = 0
-  for directory, pattern in list:gmatch('"([^"]+)/([^"/]+)"') do
-    count = count + 1
-    local want = "^" .. pattern:gsub("%.", "%%."):gsub("%*+", ".*") .. "$"
-    local matches = false
-    for _, name in ipairs((assert(Fs.list(directory)))) do
-      matches = matches or name:find(want) ~= nil
+local function test_the_paths_that_run_a_check_name_files()
+  for _, workflow in ipairs({ "macos.yml", "desktop.yml" }) do
+    local list = assert(assert(Fs.read(".github/workflows/" .. workflow)):match("\n      paths: %[\n(.-)\n      %]"))
+    local count = 0
+    for directory, pattern in list:gmatch('"([^"]+)/([^"/]+)"') do
+      count = count + 1
+      local want = "^" .. pattern:gsub("%.", "%%."):gsub("%*+", ".*") .. "$"
+      local matches = false
+      for _, name in ipairs((assert(Fs.list(directory)))) do
+        matches = matches or name:find(want) ~= nil
+      end
+      assert(matches, workflow .. " lists " .. directory .. "/" .. pattern .. ", which matches no file")
     end
-    assert(matches, "macos.yml lists " .. directory .. "/" .. pattern .. ", which matches no file")
+    local _, lines = list:gsub("[^\n]+", "")
+    assert(count > 0 and count == lines, "read " .. tostring(count) .. " paths of " .. workflow .. "'s " .. tostring(lines))
   end
-  local _, lines = list:gsub("[^\n]+", "")
-  assert(count > 0 and count == lines, "read " .. tostring(count) .. " paths of macos.yml's " .. tostring(lines))
 end
 
 --- ci/strict-files.txt lists the files the running product compiles at run time with no marker to stand on. `cosmic check .`
