@@ -13,7 +13,7 @@ const ended=()=>new Promise(done=>{served.removeAllListeners('exit');served.on('
 let t=await fresh('from');await t.idle();
 await t.run('echo print\\(40 + 2\\) > sum.tl');await t.run('mkdir empty');
 await t.p.evaluate(async()=>{await tab.cosmic('secret',{name:'openrouter',value:'sk-or-v1-of-a-test'});await tab.kernel.write('theirs.tl',new TextEncoder().encode('print("agent")'),{inside:true});});
-let key=await download(t);await t.ctx.close();
+const [,id]=/desktop +(\w{4})\n/.exec(await t.run('cosmic status'));let key=await download(t);await t.ctx.close();
 assert(!fs.readFileSync(FILE).includes('sk-or-v1-of-a-test'));
 await serve();const URL=process.env.URL=`http://localhost:${PORT}/`;
 // The number leads to the name, where a browser has passkeys.
@@ -26,6 +26,8 @@ assert(!await p.evaluate(()=>tab.locked()));
 await p.evaluate(()=>{const post=Worker.prototype.postMessage;Worker.prototype.postMessage=function(message,...more){if(message.do==='unpack'&&message.name)self.stopped=true;else post.call(this,message,...more);};});
 await p.fill('#gate input',key);await p.click('#act');await p.waitForFunction(()=>self.stopped);await p.reload();await p.waitForFunction(()=>/passkey/.test(act.textContent)&&!act.disabled);await p.click('#act');await p.waitForSelector('#gate input');
 await p.fill('#gate input',key.toUpperCase());await p.click('#act');await t.idle();
+// Its passkey is called by the desktop that came, whose id came too.
+const [,came]=/desktop +(\w{4})\n/.exec(await t.run('cosmic status'));assert.equal(came,id);
 const same=async()=>{assert.match(await t.run('cosmic sum.tl; ls'),/42[^]*empty/);assert.equal(await secret(t,'openrouter'),'sk-or-v1-of-a-test');assert.match(await t.run('cat theirs.tl'),/agent/);};
 await same();
 // No program there finds the sealed part, though the page has it.
@@ -33,7 +35,7 @@ assert.equal((await fetch(URL+'state.sealed')).status,200);
 await t.p.evaluate(()=>tab.kernel.write('find.tl',new TextEncoder().encode(`local Store = require("cosmic.store") local n = 0 for _, db in ipairs(Store.databases()) do n = n + #(db:rows("SELECT 1 FROM payload WHERE path = 'desktop/state.sealed'") or {}) end print("sealed parts: " .. tostring(n))`)));
 assert.match(await t.run('cosmic find.tl'),/sealed parts: 0/);
 assert(await p.evaluate(()=>tab.locked()));assert.equal(await p.evaluate(async()=>(await tab.cosmic('hello')).up),false);
-await p.reload();await p.waitForFunction(()=>!gate.hidden&&!act.disabled);await p.click('#act');await t.idle();await same();assert(!(await t.text()).includes('carries another'));
+await p.reload();await p.waitForFunction(()=>!gate.hidden&&!act.disabled);assert((await p.textContent('#note')).includes(`Its passkey is "cosmic ${id}, `));await p.click('#act');await t.idle();await same();assert(!(await t.text()).includes('carries another'));
 // From there it goes on again. The browser that has a desktop keeps its own, and says so.
 await t.run('echo more > later.txt');key=await download(t);await ended();await serve();
 await p.reload();await p.waitForFunction(()=>!gate.hidden&&!act.disabled);await p.click('#act');await t.idle();await p.waitForFunction(()=>/carries another desktop/.test(document.querySelector('.term').innerText));await t.ctx.close();

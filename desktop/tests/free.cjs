@@ -37,9 +37,9 @@ assert.deepEqual(await p.evaluate(async()=>{const k=tab.kernel,real=k.cosmic,sai
 const churn=await p.evaluate(async()=>{let over=false;const e=new TextEncoder(),busy=(async()=>{for(let i=0;!over;i++){await tab.kernel.write('tmp'+i%5,e.encode('x'+i));await tab.kernel.remove('tmp'+i%5);}})(),bad=[];
  for(let i=0;i<10;i++){let said='';const status=await tab.kernel.start(['--version'],{out:b=>said+=new TextDecoder().decode(b)}).done;if(status)bad.push(said);}over=true;await busy;return bad;});assert.deepEqual(churn,[]);
 // A window with a text that is not saved closes for whoever asks, with no question, and the text stays with it until it is removed.
-await runs('edit n.txt');await p.locator('.window textarea').last().fill('unsaved');const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.unsaved).id),there=()=>p.evaluate(id=>[tab.desk.windows().some(w=>w.id===id),tab.desk.closed.has(id)],id);
+await runs('edit n.txt');await p.locator('.editor textarea').last().fill('unsaved');const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.unsaved).id),there=()=>p.evaluate(id=>[tab.desk.windows().some(w=>w.id===id),tab.desk.closed.has(id)],id);
 const does=what=>p.evaluate(async([what,window])=>{const hand=Object.assign(tab.kernel.hand(),{from:'an app'}),asked=[];hand.asker={ask:async text=>{asked.push(text);return false;}};try{await hand.does(what,{window});}finally{hand.end();}return asked;},[what,id]);
 assert.deepEqual(await does('close'),[]);assert.deepEqual(await there(),[false,true]);
-await p.evaluate(()=>tab.front().input.focus());await runs(`open ${id}`);await p.waitForFunction(()=>[...document.querySelectorAll('.window textarea')].some(text=>text.value==='unsaved'));
+await p.evaluate(()=>tab.front().input.focus());await runs(`open ${id}`);await p.waitForFunction(()=>[...document.querySelectorAll('.editor textarea')].some(text=>text.value==='unsaved'));
 assert.deepEqual(await does('remove'),[]);assert.deepEqual(await there(),[false,false]);
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});
