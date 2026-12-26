@@ -1,4 +1,4 @@
---- The pieces of a text that `−` and `+` beside a selection go through, from a word to all of it. What a piece is, is a pattern
+--- The pieces of a text that a press on what is selected goes through, from a word to a block. What a piece is, is a pattern
 --- with a name ([`Open.Size`]): those here, and those of the person's `open.tl`, which come before them.
 
 local Open = require("cosmic.open")
@@ -10,14 +10,6 @@ local record Pieces
     name: string
     start: integer
     stop: integer
-  end
-
-  --- What a selection is, and what the two buttons would make of it.
-  record Around
-    --- the name of its size, or how many lines it has
-    name: string
-    less?: Piece
-    more?: Piece
   end
 end
 
@@ -89,50 +81,35 @@ local function lines(text: string, start: integer, stop: integer): Pieces.Piece
   return { name = "Lines", start = first, stop = math.max(stop, last) }
 end
 
---- What is around the bytes `start` to `stop` of `text`, which are selected: the pieces at the place before byte `at`, where the selection began, that are
---- the next smaller and the next larger one. `yours` are the person's sizes, `prose` says whether the text is prose, and `cut` whether it is a part of a longer one.
-function Pieces.around(yours: {Open.Size}, text: string, start: integer, stop: integer, at: integer, prose: boolean, cut: boolean): Pieces.Around
+--- The next piece from the bytes `start` to `stop` of `text`, which are selected: the smallest one at the place before byte `at` that is larger, or where none is,
+--- the smallest one there. Where `stop` is before `start`, nothing is selected. `yours` are the person's sizes, and `prose` says whether the text is prose.
+function Pieces.next(yours: {Open.Size}, text: string, start: integer, stop: integer, at: integer, prose: boolean): Pieces.Piece?
+  local none <const> = stop < start
   -- Spaces have no piece: the place is then the first word that is selected.
   local place = at
-  if text:find("^%s", place) ~= nil or place > stop then
+  if not none and (place > stop or text:find("^%s", place) ~= nil) then
     local first = text:find("%S", if place > stop then start else place end) or start
     place = if first <= stop then first else (text:find("%S", start) or start) end
   end
-  local found: mut {Pieces.Piece} = {}
+  local function shorter(piece: Pieces.Piece, than?: Pieces.Piece): boolean
+    return than == nil or piece.stop - piece.start < than.stop - than.start
+  end
+  local least, more: Pieces.Piece?, Pieces.Piece? = nil, nil
   for _, size in ipairs(all_of(yours, prose)) do
     local piece = piece_at(text, size, place)
-    if piece ~= nil then found[#found + 1] = piece end
-  end
-  local whole = trimmed(text, { name = "All", start = 1, stop = #text })
-  if whole ~= nil and not cut then found[#found + 1] = whole end
-  local size <const> = stop - start
-  local name: string? = nil
-  local less, more: Pieces.Piece?, Pieces.Piece? = nil, nil
-  for _, piece in ipairs(found) do
-    if piece.start == start and piece.stop == stop then
-      name = name or piece.name
-    else
-      if piece.start <= start and piece.stop >= stop and (more == nil or piece.stop - piece.start < more.stop - more.start) then
+    if piece ~= nil then
+      if shorter(piece, least) then least = piece end
+      if not none and piece.start <= start and piece.stop >= stop and piece.stop - piece.start > stop - start and shorter(piece, more) then
         more = piece
       end
-      -- A piece that only begins in what is selected counts as far as it is in it.
-      local first, last = math.max(piece.start, start), math.min(piece.stop, stop)
-      if last >= first and last - first < size and (less == nil or last - first > less.stop - less.start) then
-        less = { name = piece.name, start = first, stop = last }
-      end
     end
   end
-  if name == nil then
-    -- What a person selected by hand grows to whole lines first.
+  -- What a person selected by hand, of several lines, grows to whole ones first.
+  if not none and text:sub(start, stop):find("\n", 1, true) ~= nil then
     local all = lines(text, start, stop)
-    if text:sub(start, stop):find("\n", 1, true) ~= nil and all.stop - all.start > size and (more == nil or all.stop - all.start < more.stop - more.start) then
-      more = all
-    end
-    local _, ends = text:sub(start, stop):gsub("\n", "")
-    local count = ends + 1
-    name = if count > 1 then tostring(count) .. " lines" else "Part" end
+    if all.stop - all.start > stop - start and shorter(all, more) then more = all end
   end
-  return { name = name, less = less, more = more }
+  return more or least
 end
 
 --- How long `text` is as JavaScript counts it: two for a character past U+FFFF, and one for any other.

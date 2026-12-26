@@ -22,6 +22,7 @@ import {layouts} from './layout.js';
 import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
 import {commenting, noted} from './comment.js';
+import {sizing} from './sizes.js';
 import {finding} from './find.js';
 import {FILE as MARKS, marking} from './marks.js';
 import {pictured} from './picture.js';
@@ -1130,9 +1131,9 @@ const {show: offered_at, remarks} = commenting({
     const named_so = await tab.meant(got.raw.trim(), folder_of(got));
     return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));
   },
-  sizes: async texts => { await ruled(); return cosmic('sizes', texts); },
   runs: got => { runs_line(got.raw, folder_of(got), got.w).catch(error => note(error.message)); },
 });
+sizing($('desk'), async texts => { await ruled(); return cosmic('sizes', texts); });
 const pen = marking({
   desk: $('desk'), windows: stack, title: w => bare(w.name ?? w.heading()), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
   read: async () => decoder.decode(await kernel.bytes(MARKS) ?? new Uint8Array()), cosmic: ask => cosmic('marks', {width: $('desk').clientWidth, height: $('desk').clientHeight, ...ask}),

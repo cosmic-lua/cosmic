@@ -295,8 +295,8 @@ local class Desk
     return told
   end
 
-  --- What `−` and `+` make of what is selected in the page: how much of the texts `before` and `after` it, and of the parts `left` and `right` of its own
-  --- on both sides of the place where it began. Each is a pair of lengths, as JavaScript counts them, from the start of all four.
+  --- The piece that a press on what is selected in the page selects next. The text is `before`, what is selected, in two parts, `left` and `right` of the
+  --- place of the press, and `after`. The piece is a pair of lengths from the start of all four, as JavaScript counts them.
   function sizes_of(self, ask: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
     local before, left, right, after = ask["before"], ask["left"], ask["right"], ask["after"]
     if not (before is string) or not (left is string) or not (right is string) or not (after is string) then
@@ -304,13 +304,9 @@ local class Desk
     end
     local Pieces = require("cmd.cosmic.tabos.pieces")
     local text = before .. left .. right .. after
-    local first = #before + 1
-    local got = Pieces.around(self.sizes, text, first, #before + #left + #right, first + #left, ask["prose"] == true, ask["cut"] == true)
-    local told: mut {string: Json.Value} = { name = got.name }
-    for key, piece in pairs({ less = got.less, more = got.more }) do
-      told[key] = Json.array({ Pieces.units(text:sub(1, piece.start - 1)), Pieces.units(text:sub(1, piece.stop)) })
-    end
-    return told
+    local got = Pieces.next(self.sizes, text, #before + 1, #before + #left + #right, #before + #left + 1, ask["prose"] == true)
+    if got == nil then return {} end
+    return { piece = Json.array({ Pieces.units(text:sub(1, got.start - 1)), Pieces.units(text:sub(1, got.stop)) }) }
   end
 
   --- Saves what changed, where the desktop is stored. Where another device saved since, the page asks the person which one goes on, and

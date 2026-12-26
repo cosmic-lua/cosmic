@@ -122,9 +122,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
   sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
   for it.
-- `−` and `+` stand first in that row ([`sizes.js`]), with the name of the size between them, and select the next smaller and the next larger piece of the text: [`cmd/cosmic/tabos/pieces.tl`]
-  says what the pieces are, and `open.tl` can name more, by a pattern each, take the place of these or take them away. The selection is the browser's own, and the buttons stay
-  where they are until the person selects something else. A page in a frame has none. [`tests/sizes.cjs`] tests this.
+- A press on what is selected selects the next larger piece of the text, and after the largest the word again; a press elsewhere inside it selects the word there ([`sizes.js`]).
+  [`cmd/cosmic/tabos/pieces.tl`] says what the pieces are, and `open.tl` can name more, by a pattern each, take the place of these or take them away. On a touch screen the first tap
+  selects the word, but not in a terminal, where it is for the keyboard, nor in a field. The selection is the browser's own. A page in a frame has none of this. [`tests/sizes.cjs`] tests it.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -242,9 +242,9 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/layout.tl`]: ../cmd/cosmic/tabos/layout.tl
 [`cmd/cosmic/tabos/line.tl`]: ../cmd/cosmic/tabos/line.tl
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
-[`cmd/cosmic/tabos/pieces.tl`]: ../cmd/cosmic/tabos/pieces.tl
 [`cmd/cosmic/tabos/meant.tl`]: ../cmd/cosmic/tabos/meant.tl
 [`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
+[`cmd/cosmic/tabos/pieces.tl`]: ../cmd/cosmic/tabos/pieces.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
@@ -276,8 +276,8 @@ token: those go by the browser. The config and the token lie with the node's key
 [`session.js`]: ../cmd/cosmic/static/desktop/session.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
-[`sizes.js`]: ../cmd/cosmic/static/desktop/sizes.js
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
+[`sizes.js`]: ../cmd/cosmic/static/desktop/sizes.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
 [`store.js`]: ../cmd/cosmic/static/desktop/store.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
@@ -300,8 +300,8 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
-[`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/sizes.cjs`]: tests/sizes.cjs
+[`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/speak.cjs`]: tests/speak.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs

@@ -57,9 +57,9 @@ local record Open
     comment?: string
   end
 
-  --- A piece of a text that `−` and `+` can select.
+  --- A piece of a text that a press on what is selected can select.
   record Size
-    --- what stands between the two buttons
+    --- what it is called, to replace it
     name: string
     --- the pattern of the piece, which may take several lines. Where it has a group, the first one is the piece. White space at the ends is left out, but for the start of a line.
     match: string

@@ -22,7 +22,7 @@ end
 function Example.check()
   local _, why = Open.check({ { match = [[#\d+]], site = "https://a.example/$1" } })
   assert(tostring(why) == [[open: rule 1, #\d+: match has no group 1]])
-  -- So does a size of what `−` and `+` select.
+  -- So does a size of what a press selects.
   _, why = Open.check({}, { { name = "Pair", match = "(a" } })
   assert(tostring(why):find("open: size 1, Pair: ", 1, true) == 1)
 end
