@@ -3,6 +3,7 @@
 --- then asked again with all that it was given.
 
 local Failure = require("cosmic.failure")
+local Feedback = require("cmd.cosmic.tabos.feedback")
 local Flags = require("cosmic.flags")
 local Stored = require("cmd.cosmic.tabos.store")
 
@@ -12,6 +13,8 @@ local record Asked
   words: {string}
   --- What was typed at the question, nil where none was asked yet.
   typed?: string
+  --- What the last answer had the page hold.
+  held?: string
   --- What the passkey gave.
   secret?: string
   --- Whether a passkey seals what this browser keeps.
@@ -28,6 +31,9 @@ local record Answer
   --- What it asks for, and whether what is typed is hidden.
   question?: string
   hidden?: boolean
+  --- Whether words are typed there, in sight and on several lines; and what comes with the next answer.
+  words?: boolean
+  held?: string
   --- Which passkey it asks for: `own`, which seals this browser's desktop and is made where there is none, or `any`.
   passkey?: string
   --- Whether the page is to seal what this browser keeps with the passkey that was given.
@@ -44,11 +50,12 @@ end
 --- Where the page is that a link opens.
 local ADDRESS <const> = "https://use.cosmic.as"
 
-local USAGE <const> = [=[usage: cosmic store [on | save | open | off | invites | invite NAME [--drop]]
+local USAGE <const> = [=[usage: cosmic store [ask | on | save | open | off | invites | invite NAME [--drop]]
 
 Keeps your desktop at cosmic's own server, sealed on this device: the server cannot open it. Your passkey opens it on your
 other devices. On its own, it says how the store stands.
 
+  ask   asks the owner for an invite, with some words that only the owner can read. This desktop tells you once you are invited.
   on    begins. It takes an invite code, as there is little room yet. A link that you were sent does the same.
   save  saves now. While the desktop is open, it saves by itself about once a minute, where something changed.
   open  on another device: brings your desktop there.
@@ -68,25 +75,14 @@ The passkey locks the desktop on this device too, as `cosmic lock` does. If you 
 or here: not you, either.
 ]=]
 
---- `ms` milliseconds in words.
-local function long(ms: integer): string
-  local count, what = ms // 60000, "minute"
-  if count >= 2880 then
-    count, what = count // 1440, "day"
-  elseif count >= 120 then
-    count, what = count // 60, "hour"
-  end
-  return if count < 1 then "less than a minute" else tostring(count) .. " " .. what .. (if count == 1 then "" else "s" end) end
-end
-
 --- What came of an invite.
 local function came_of(one: Stored.Invite): string
   local since, size = one.since, one.size
   if since ~= nil and size ~= nil then
-    return (if size < 100000 then "under 0.1 MB" else ("%.1f MB"):format(size / 1e6) end) .. ", saved " .. long(since) .. " ago"
+    return (if size < 100000 then "under 0.1 MB" else ("%.1f MB"):format(size / 1e6) end) .. ", saved " .. Stored.long(since) .. " ago"
   end
   if one.used then return "used, and nothing is stored" end
-  return if one.left < 0 then "not used in time" else "not used yet, ends in " .. long(one.left) end
+  return if one.left < 0 then "not used in time" else "not used yet, ends in " .. Stored.long(one.left) end
 end
 
 --- `cosmic store invite` and `cosmic store invites`.
@@ -120,7 +116,7 @@ local function invites(store: Stored.Store, asked: Asked): (Answer) | (nil, Fail
     end
     return { text = table.concat(out) .. ("%d in all, %.1f MB\n"):format(#all, size / 1e6) }
   end
-  if name == nil or #name > 40 or name:find("^[a-z0-9][a-z0-9-]*$") == nil then
+  if name == nil or not Stored.may_name(name) then
     return nil, Failure.new("cosmic store invite takes a name of a to z, 0 to 9 and -, 40 at most: cosmic store invite sam")
   end
   if not drop then
@@ -149,8 +145,13 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
   local verb, typed, secret = asked.words[1], asked.typed, asked.secret
   if Flags.asks_help(asked.words, 1, {}) then return { text = USAGE } end
   if verb == "invite" or verb == "invites" then return invites(store, asked) end
+  if verb == "ask" and #asked.words == 1 then
+    local got, why = Feedback.ask(store, typed, asked.held)
+    if got == nil then return nil, why end
+    return { text = got.text, question = got.question, words = true, held = got.held }
+  end
   if #asked.words > 1 or (verb ~= nil and verb ~= "on" and verb ~= "save" and verb ~= "open" and verb ~= "off") then
-    return nil, Failure.new("cosmic store takes on, save, open, off, invites or invite NAME")
+    return nil, Failure.new("cosmic store takes ask, on, save, open, off, invites or invite NAME")
   end
   local on = store:on()
   if verb == nil then
@@ -158,7 +159,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
       return { text = "The store has a part of this desktop, which no other device can open: `cosmic store on` goes on, and `cosmic store off` deletes it.\n" }
     end
     if not on then
-      return { text = "This desktop is on this device alone. `cosmic store on` keeps it for your other devices too, and `cosmic store open` brings one here.\n" }
+      return { text = "This desktop is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` brings one here.\n" }
     end
     local at = store:known("store.last").at
     return { at = at, text = "Stored, sealed by your passkey. The last save here was at {at}.\n" ..
@@ -176,7 +177,14 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
       if ok == nil then return nil, why end
       return { text = "This passkey opens the stored desktop now.\n" }
     end
-    if typed == nil then return { text = "", question = "Invite code: ", hidden = true } end
+    if typed == nil then
+      local granted, why = Feedback.granted(store)
+      if granted == nil then return nil, why end
+      if granted ~= "" then typed = granted end
+    end
+    if typed == nil then
+      return { text = "`cosmic store ask` asks for an invite, if you have none.\n", question = "Invite code: ", hidden = true }
+    end
     if typed == "" then return { text = "Nothing was stored.\n" } end
     if secret == nil then
       local ok, why = Stored.prepare(store, typed)

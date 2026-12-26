@@ -2488,7 +2488,8 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   end
   if open ~= nil then return person("so far it is open for less") end
   if judged == nil or wanted.left ~= nil then return person(wanted.left) end
-  local found = judged:judge("have the sandbox of the agent opened to " .. wanted.does)
+  local found = judged:judge("have the sandbox of the agent, which works in " .. Json.quote(TerminalText.escape(here, { strict_utf8 = true })) ..
+      ", opened to " .. wanted.does)
   if found == nil then return "stopped", false end
   if found.answer == "ask" then return person("auto mode is not sure: " .. found.why) end
   if found.answer == "no" then return no("auto mode refused: " .. found.why) end

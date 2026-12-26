@@ -270,12 +270,17 @@ local class Desk
     end
   end
 
-  --- What the page asks of the store by itself. `stands`: whether the desktop is stored and its passkey opens it. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
+  --- What the page asks of the store by itself. `stands`: whether the desktop is stored and its passkey opens it. `feedback`: what one is told of feedback, and of an invite that was asked for. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
   --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
   --- whether there was one. `door`: the passkey of `secret` opens it too, and `due` comes before
   --- that passkey locks this tab. What the person is to be told is `said`, which a `settle` before a `reload` leaves for the `look` after it.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
+    if what == "feedback" then
+      local said, why = require("cmd.cosmic.tabos.feedback").news(self:store())
+      if said == nil then return nil, why end
+      return { on = self:kept("store.on") ~= "", said = said }
+    end
     if self:kept("store.on") == "" then return { on = false } end
     if what == "stands" then return { on = self:kept("store.due") == "" } end
     if what == "save" then
@@ -391,10 +396,18 @@ local class Desk
           return nil, Failure.new("the passkey gave no secret that this page knows")
         end
       end
-      local got, why = StoreCommand.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), secret = secret,
+      local got, why = StoreCommand.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), held = Json.string_of(ask["held"]), secret = secret,
         locked = ask["locked"] == true, stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
       if got == nil then return nil, why end
-      return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
+      return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, words = got.words == true, held = got.held or "", passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
+    end
+    if typed[1] == "feedback" then
+      local Feedback = require("cmd.cosmic.tabos.feedback")
+      local page = Json.string_of(ask["page"]) or ""
+      local got, why = Feedback.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), held = Json.string_of(ask["held"]),
+        about = "cosmic " .. (require("cmd.cosmic.version").build_name() or "of no release") .. (if page ~= "" then ", page " .. page else "" end) .. ", " .. (Json.string_of(ask["browser"]) or "") })
+      if got == nil then return nil, why end
+      return { text = got.text, question = got.question or "", words = true, held = got.held or "" }
     end
     local got, why = Commands.run({ read = function(name: string): string
       return self:kept(name)
@@ -456,14 +469,14 @@ local class Desk
     return true
   end
 
-  --- The rows of the window of machines.
+  --- The machines of the tailnet, or the exit node that still carries every site where this tab is not on one.
   function machines(self): Ask
     local Commands = require("cmd.cosmic.tabos.commands")
     local me, _ = self:status()
     if me ~= nil then
-      return { on = true, rows = Json.array(Commands.rows(me)), exit = "" }
+      return { joined = true, exit = "", machines = Json.array(Commands.machines(me)) }
     end
-    return { on = false, rows = Json.array({}), exit = self:way_out() }
+    return { joined = false, exit = self:way_out(), machines = Json.array({}) }
   end
 
   --- The variables that a program is started with: the words that stand for the keys kept here.
