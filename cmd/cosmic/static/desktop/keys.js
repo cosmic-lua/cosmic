@@ -1,5 +1,5 @@
 // The keys that programs ask for: /dev/keys takes a name on each line, as alt+h, and they are the program's until it closes the file. A press is then
-// told as the event `key` (events.js), and nothing else on the desktop hears it. What the person types without Alt, Ctrl or Cmd is never told.
+// told as the event `key` (events.js), and nothing else on the desktop hears it. No key is told of a field for a secret, nor one that types by itself.
 
 const HOLDS = ['ctrl', 'alt', 'shift', 'meta'], NAMES = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Space: 'space', Tab: 'tab', Backspace: 'backspace',
   Minus: 'minus', Equal: 'equal', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Backquote: '`', Backslash: '\\', Comma: ',', Period: '.', Slash: '/'};
@@ -18,12 +18,14 @@ export function pressed({key, code, ctrlKey, altKey, shiftKey, metaKey}) {
   return name && [...HOLDS.filter((_, i) => [ctrlKey, altKey, shiftKey, metaKey][i]), name].join('+');
 }
 
-/** The keys that are asked for. `tell(name)` hears of a press, but not while `busy()`, when the page itself asks something. */
+/** The keys that are asked for. `tell(name)` hears of a press, but not while `busy()`, when the page itself asks something. Whoever listens
+ *  on the window for keys comes after it. */
 export function keys({tell, busy}) {
   const asked = new Set();
   addEventListener('keydown', event => {
-    // AltGr types letters, and looks like Ctrl and Alt.
-    if (!event.isTrusted || !asked.size || event.isComposing || event.getModifierState('AltGraph') || busy()) return;
+    if (!event.isTrusted || !asked.size || event.isComposing || event.target.type === 'password' || busy()) return;
+    // AltGr types letters, and is Ctrl and Alt on Windows.
+    if (event.ctrlKey && event.altKey && event.getModifierState('AltGraph')) return;
     const name = pressed(event);
     if (![...asked].some(names => names.has(name))) return;
     event.preventDefault(); event.stopImmediatePropagation(); tell(name);

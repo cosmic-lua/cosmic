@@ -207,23 +207,26 @@ for windows and no table of keys: what you want to happen is Teal.
   `what` is `opened`, `closed`, `front`, `placed`, `resized`, `key`, `ended`, `file`
   or `agent`.
 - `/dev/keys` takes the keys that the program asks for, a name on each line:
-  `alt+h`, `ctrl+shift+left`, `f5`. `alt` is Option, and `meta` is Cmd. They are the
-  program's until it closes the file, and each press is an event `key`. A key that
-  types a letter needs `ctrl`, `alt` or `meta`. Some keys the browser keeps, such as
-  Cmd-T, and a site or a drawn page that you typed in last has them all.
+  `ctrl+alt+left`, `alt+h`, `f5`. `alt` is Option, and `meta` is Cmd. They are the
+  program's until it closes the file, and each press is an event `key`. A letter
+  needs `ctrl`, `alt` or `meta`. Option with a letter types a sign on a Mac, such
+  as `@` on a German keyboard, and no longer does once a program has that key; the
+  letter is then named by its place on a US keyboard. Some keys the browser keeps,
+  such as Cmd-T, and a site or a drawn page that you typed in last has them all.
 - `/dev/windows/ID/ctl` tells where a window is, and takes `place` and `front`.
 
-This one shares the desktop between the windows, side by side. Option-H and
-Option-L go to the window at the left and at the right:
+This one shares the desktop between the windows, side by side. The arrows left
+and right, with Ctrl and Option, go to the window at that side:
 
 ```teal file=desktop.tl
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 
---- The open windows, from the left.
-local function windows(): {string}
+--- The open windows, from the left, and the number of the one in use.
+local function windows(): ({string}, integer)
   local at: mut {string: number} = {}
   local ids: mut {string} = {}
+  local front = ""
   for _, id in ipairs(Fs.list("/dev/windows")!) do
     -- One that closes meanwhile has no file any more.
     local text = Fs.read("/dev/windows/" .. id .. "/ctl")
@@ -232,6 +235,7 @@ local function windows(): {string}
       if row["open"] == true then
         at[id] = tonumber(row["x"]) or 0
         table.insert(ids, id)
+        if row["front"] == true then front = id end
       end
     end
   end
@@ -239,7 +243,10 @@ local function windows(): {string}
     if at[a] == at[b] then return a < b end
     return (at[a] or 0) < (at[b] or 0)
   end)
-  return ids
+  for i, id in ipairs(ids) do
+    if id == front then return ids, i end
+  end
+  return ids, 1
 end
 
 local function tell(id: string, line: string)
@@ -247,7 +254,7 @@ local function tell(id: string, line: string)
 end
 
 local function tile()
-  local ids = windows()
+  local ids, _ = windows()
   local wide = 100 / #ids
   for i, id in ipairs(ids) do
     tell(id, string.format("place %.2f%% 0 %.2f%% 100%%", (i - 1) * wide, wide))
@@ -255,9 +262,8 @@ local function tile()
 end
 
 local keys <close> = Fs.open_write("/dev/keys")!
-assert(keys:write("alt+h\nalt+l\n"))
+assert(keys:write("ctrl+alt+left\nctrl+alt+right\n"))
 local events <close> = Fs.open_read("/dev/events")!
-local front = ""
 tile()
 while true do
   local lines = events:read(100000)!
@@ -265,14 +271,10 @@ while true do
   for line in lines:gmatch("[^\n]+") do
     local event = Json.decode_object(line)!
     local what = event["what"]
-    if what == "front" then
-      front = tostring(event["window"])
-    elseif what == "key" then
-      local ids = windows()
-      for i, id in ipairs(ids) do
-        local next_one = ids[i + (if event["key"] == "alt+h" then -1 else 1 end)]
-        if id == front and next_one ~= nil then tell(next_one, "front") end
-      end
+    if what == "key" then
+      local ids, at = windows()
+      local beside = ids[if event["key"] == "ctrl+alt+left" then at - 1 else at + 1 end]
+      if beside ~= nil then tell(beside, "front") end
     elseif what == "opened" or what == "closed" or what == "resized" then
       tile()
     end
@@ -293,6 +295,7 @@ cosmic desktop.tl # exits 1
 or the `layout` of the desktop itself. Leave out the setting `layout columns`
 where a program does this. An address that ends in `?plain` opens the desktop
 without your `desktop.tl`, your style and your apps, to mend one that is in the way.
+Where the desktop did not come up twice, the next start leaves `desktop.tl` out by itself.
 
 ## for an agent, and for scripts
 

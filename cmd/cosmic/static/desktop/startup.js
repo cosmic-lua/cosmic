@@ -6,14 +6,19 @@ export const STARTUP = 'desktop.tl';
 /** Of a line that is longer, the log has no more than this. */
 const LINE_MOST = 2000;
 
-/** Runs the file by `kernel`, with the rights that `hand()` gives, and tells `note` what it prints. `off()` says whether it is left out now. */
-export function startup({kernel, hand, note, off}) {
+/** Runs the file by `kernel`, with the rights that `hand()` gives, and tells `note` what it prints. `off()` says why it is left out now, if it is, and
+ *  `begins()` is called before it runs. */
+export function startup({kernel, hand, note, off, begins}) {
   let program = null, turn = 0;
   function stops() { turn++; program?.kill(); program = null; }
   async function starts() {
     stops();
     const mine = turn;
-    if (off() || !await kernel.bytes(STARTUP) || mine !== turn) return;
+    if (!await kernel.bytes(STARTUP) || mine !== turn) return;
+    const why = off();
+    if (why) return note(`${STARTUP} does not run: ${why}`);
+    await begins();
+    if (mine !== turn || off()) return;
     const by = Object.assign(hand(), {from: STARTUP}), left = ['', ''], text = [new TextDecoder(), new TextDecoder()];
     const says = line => note(`${STARTUP}: ${line.slice(0, LINE_MOST)}`);
     const one = program = kernel.start([STARTUP], {agent: by, inside: true, env: {HOME: '/home/tab'}, out: (bytes, fd) => {

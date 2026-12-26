@@ -16,8 +16,8 @@ await p.evaluate(()=>tab.desk.windows().find(w=>w.path==='b.txt').shut());await 
 assert.deepEqual(await log('placed “'),[],'its moves do not fill the log');
 // Its keys go to it alone, also from a field, and all else that is typed goes where it did.
 const [left,right]=await p.evaluate(()=>tab.desk.windows().sort((a,b)=>a.node.offsetLeft-b.node.offsetLeft).map(w=>w.key));
-const main=p.locator('.live .entry').first();await main.click();await p.waitForTimeout(500);
-const [from,there,back]=await front()===left?[left,right,['Alt+l','Alt+h']]:[right,left,['Alt+h','Alt+l']];
+const main=p.locator('.live .entry').first();
+const [from,there,back]=await front()===left?[left,right,['Control+Alt+ArrowRight','Control+Alt+ArrowLeft']]:[right,left,['Control+Alt+ArrowLeft','Control+Alt+ArrowRight']];
 await p.keyboard.press(back[0]);await until(front,there);await p.waitForTimeout(500);await p.keyboard.press(back[1]);await until(front,from);
 await main.click();await p.keyboard.type('hl');assert.equal(await main.inputValue(),'hl');await main.fill('');
 // It comes with the next start, once, and not with ?plain.
@@ -30,8 +30,11 @@ await file('desktop.tl',write('assert(keys:write("ctrl+shift+left\\nf6\\n"))\nlo
 await until(async()=>(await log('keys')).some(one=>/"h" is a key that types/.test(one)),true);
 const told=()=>p.evaluate(()=>tab.desk.events.all.get('key').map(one=>one.key)),before=(await told()).length,since=async()=>(await told()).slice(before);
 await p.waitForTimeout(500);await main.click();for(const key of ['F6','Control+Shift+ArrowLeft','Alt+j','F7'])await p.keyboard.press(key);await until(since,['f6','ctrl+shift+left']);await until(async()=>(await log('got')).length,2);
-// While the page asks something, no key is told.
-await p.evaluate(()=>document.body.classList.add('asking'));await p.keyboard.press('F6');await p.evaluate(()=>document.body.classList.remove('asking'));assert.equal((await since()).length,2);
+// While the page asks something, no key is told, and none of a field for a secret.
+await p.evaluate(()=>{self.hand=tab.kernel.hand();hand.reach('example.com',443,true).catch(()=>{});});await p.waitForFunction(()=>document.body.classList.contains('asking'));await p.keyboard.press('F6');await p.evaluate(()=>hand.end());await p.waitForFunction(()=>!document.body.classList.contains('asking'));assert.equal((await since()).length,2);
+await t.type('cosmic key openrouter');await p.waitForFunction(()=>document.activeElement.type==='password');await p.keyboard.press('F6');await p.keyboard.press('Control+c');await t.idle();assert.equal((await since()).length,2);
+// It keeps nothing from being copied or replaced, and goes on after that.
+await p.evaluate(()=>tab.whole.idle());const saw=await p.evaluate(()=>tab.whole.still(async()=>[...tab.kernel.live].filter(one=>one.words[0]==='desktop.tl').length));assert.equal(saw,0);await until(runs,1);
 // Without the file nothing runs, and the keys are free again.
 await p.evaluate(()=>tab.kernel.remove('desktop.tl'));await until(runs,0);await p.keyboard.press('F6');await p.waitForTimeout(200);assert.equal((await since()).length,2);
 // From the shell they are held as long as the file is open.

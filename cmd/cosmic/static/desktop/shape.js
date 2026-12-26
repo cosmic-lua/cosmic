@@ -246,5 +246,5 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, place
     if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
     return {top: top ?? windows.get('terminal 1'), renamed: !!main && was.name !== name};
   }
-  return {closed, closed_read: () => closed_read, contents, reopened, removes, puts_by, keep_shape, reopen, leave_sites, free, comes, placing: () => placing, tries: () => tries};
+  return {closed, closed_read: () => closed_read, contents, reopened, removes, puts_by, keep_shape, reopen, leave_sites, free, comes, trying, placing: () => placing, tries: () => tries};
 }
