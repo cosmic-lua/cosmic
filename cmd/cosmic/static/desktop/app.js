@@ -320,8 +320,11 @@ events.heard = event => { if (event.what === 'opened' || event.what === 'closed'
 function shows() { kernel.shows([...[...windows.values()].map(w => w.id), ...closed.keys()]); }
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
+// What `cosmic lsp` says in the editors: read once somebody types in one, or points at it.
+let language;
+const languages = () => language ??= import('./language.js').then(({Language}) => languages.made = new Language((words, how) => kernel.start(words, how), () => [...kernel.files.keys()], async text => { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; for (const link of page.querySelectorAll('a')) link.replaceWith(...link.childNodes); return [...page.childNodes]; }, text => note(text)));
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { if (path === DEFAULTS) { offered = null; for (const w of windows.values()) w.lists?.(); } for (const w of [...windows.values(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { languages.made?.touched(path); if (path === DEFAULTS) { offered = null; for (const w of windows.values()) w.lists?.(); } for (const w of [...windows.values(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -949,7 +952,7 @@ const desk = {
     const {taken, problems} = await dressed(css);
     if (!taken) { await dressed(); return {css: await look(), variables: variables(), problems, theirs: []}; }
     if (!await kernel.bytes(LOOK)) await kernel.write(LOOK, new Uint8Array());
-    return {css, variables: variables(), problems, theirs: await kernel.drawn(LOOK, encoder.encode(css)) ? [LOOK] : []};
+    return {css, variables: variables(), problems, theirs: await kernel.drawn(LOOK, encoder.encode(css))};
   },
   windows: stack,
   /** What the query `sql` finds in what the desktop measured of itself, up to now. */
@@ -965,7 +968,7 @@ const desk = {
     if (w && !w.node.isConnected) throw new Error('that window is closed');
     if (w) { w.draws(title, html); front(w); } else w = browse('', undefined, {agent, title, html});
     w.file = file; w.html = html;
-    await kernel.drawn(file, encoder.encode(html)).then(theirs => { if (theirs) agent?.changed([file]); }).catch(error => { w.file = undefined; note(`${file} was not kept: ${error.message}`); });
+    await kernel.drawn(file, encoder.encode(html)).then(theirs => { if (theirs.length) agent?.changed(theirs); }).catch(error => { w.file = undefined; note(`${file} was not kept: ${error.message}`); });
     return w;
   },
   shell(agent) {
@@ -1279,7 +1282,7 @@ async function edit(path, draft, typing = false, at = null) {
       const bytes = encoder.encode(text), of = sent.findLast(one => one.text === plain(text)), count = writes, {by, theirs} = of ?? {by: null, theirs: false};
       try {
         if (await tab.read(path).then(was => decoder.decode(was), () => null) !== text) {
-          if ((by || !of) && await kernel.drawn(path, bytes)) by?.changed([path]);
+          if (by || !of) { const theirs = await kernel.drawn(path, bytes); if (theirs.length) by?.changed(theirs); }
           if (of && (!by || theirs)) await tab.write(path, bytes);
         }
       } catch (error) { failed = error.message; throw error; }
@@ -1622,7 +1625,7 @@ const FIND_MOST = 200;
 function teal(w) {
   const {file} = w;
   const names = w.path === undefined ? ['app', file.slice('apps/'.length, -'.tl'.length)] : [w.kind(), w.path, w.path.replace(/^.*\//, '')];
-  runs_app(w, kernel, {note: text => note(text, w.key), begins: list => begins(names, list, w.chosen), chose: (name, value) => { w.chosen = {...w.chosen, [name]: value}; reread(w); }, brings: {colors: (text, name) => tab.colors(text, name),
+  runs_app(w, kernel, {note: text => note(text, w.key), begins: list => begins(names, list, w.chosen), chose: (name, value) => { w.chosen = {...w.chosen, [name]: value}; reread(w); }, brings: {colors: (text, name) => tab.colors(text, name), checks: async editor => (await languages()).follow(editor),
     async image(path) { await kernel.saving; const bytes = await kernel.bytes(path) ?? new Uint8Array(); return `data:${raster(bytes) ?? 'image/svg+xml'};base64,${to64(bytes)}`; },
     code: (node, text, name) => colored(node, text, said => tab.colors(said, name)),
     async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body, all = [...page.childNodes]; for (const node of all) node.markup = node.outerHTML ?? node.data; linked(page, go); return all; }},
@@ -1697,7 +1700,7 @@ async function shown_file(path) {
   const w = [...windows.values()].find(w => w.file === path && w.path === undefined);
   if (w) return front(w);
   await kernel.saving;
-  const wrote = (await cosmic('files')).files.find(file => file.path === path)?.agent;
+  const real = (await kernel.held(path))?.path, wrote = (await cosmic('files')).files.find(file => file.path === real)?.agent;
   await visit(path, wrote ? talk()?.agent ?? undefined : undefined);
 }
 /** Shows a file that changed anew in the windows where it is. */

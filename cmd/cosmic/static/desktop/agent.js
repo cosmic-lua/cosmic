@@ -306,7 +306,7 @@ export class Agent {
     const its = this.page?.keeps && this.page.path === path;
     path = path.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
     if (its || (this.page?.keeps && this.page.path === path)) await this.page.keeps(text);
-    else if (await this.desk.drawn(path, text)) this.changed([path]);
+    else { const theirs = await this.desk.drawn(path, text); if (theirs.length) this.changed(theirs); }
     return {path};
   }
   /** Puts `label` behind the title of a window, or takes away the one there, where it is empty. */
