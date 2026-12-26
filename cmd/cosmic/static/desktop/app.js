@@ -8,7 +8,7 @@ import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
 import {about, desks, first, fresh, hold, leave, named as addressed, names as address, remove, tidy} from './desks.js';
-import {Agent, Asker, Hosts, named, plainly} from './agent.js';
+import {Agent, Asker, Hosts, named, plainly, quoted} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
@@ -1213,12 +1213,20 @@ function picker(w) {
 }
 const hear = async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text;
 /** Gives `words`, which the person said, to the agent of the window in front: that of a terminal which waits, or a chat's. Any other window has the first chat. */
+/** Who gets what the person says of `about`, a selection: the terminal that it is in, where its agent listens, or the chat that it is in or whose agent the window
+ *  is of, or the one written to last. An agent that another began is no such one, unless the person wrote to it. */
+function hearer({w}) {
+  if (w.terminal && !w.agent && w.terminal.open_to_words()) return w;
+  const near = [w, w.agent?.talk?.w];
+  return talks_on(w).find(one => near.includes(one) || one.chat.wrote || !one.starter);
+}
 function says_to_agent(words, about) {
   if (about) {
-    // What it is about names its own place, so that the last talk can take it.
-    const text = noted([{...about, remark: words}]).trimEnd(), there = talk_on(about.w);
-    if (there) front(there);
-    (there ? Promise.resolve(there.chat) : last_chat().then(talk)).then(chat => chat.say(text)).catch(error => note(error.message)); return;
+    const to = hearer(about), text = noted([{...about, remark: words}]).trimEnd();
+    // The prompt has one line.
+    if (to?.terminal) return to.terminal.tells(`${quoted(about.words.replace(/\s+/g, ' ').trim(), 1500)} ${words}`);
+    if (to) front(to);
+    (to ? Promise.resolve(to.chat) : last_chat().then(talk)).then(chat => chat.say(text)).catch(error => note(error.message)); return;
   }
   const w = in_front(), {terminal} = w ?? {};
   if (terminal && !w.agent && terminal.open_to_words()) return terminal.tells(words);
@@ -1531,7 +1539,7 @@ const stopped = error => splash('The tab did not start', error.message, 'Load ag
 function begin() { landing ??= land().catch(stopped).finally(() => { landing = null; }); }
 // Another desktop comes with a page of its own. What the page writes in the address itself is no such event.
 addEventListener('hashchange', () => { if (addressed()) location.reload(); });
-phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {hear, chosen: selected_now, say: says_to_agent}); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {hear, chosen: selected_now, gets: about => { const to = hearer(about); return to ? named(to) : 'A new chat'; }, say: says_to_agent}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

@@ -60,7 +60,7 @@ export function commenting(page) {
   const row = document.createElement('div'), button = (textContent, id) => Object.assign(document.createElement('button'), {textContent, id});
   const [opens, runs, comments] = [button('Open', 'open'), button('Run', 'run'), button('Comment', 'comment')];
   row.id = 'selected'; row.hidden = true; row.append(opens, runs, comments); document.body.append(row);
-  let pointer = null, turn = 0, late, now = null;
+  let pointer = null, turn = 0, late, now = null, framed = null;
   const hide = () => { for (const one of [row, ...row.children]) one.hidden = true; now = null; turn++; };
   const show = async got => {
     const mine = ++turn;
@@ -89,7 +89,11 @@ export function commenting(page) {
   runs.onclick = does(it => page.runs(it));
   const remarks = remarking(page);
   comments.onclick = does(it => { const {left, top} = row.style; getSelection().removeAllRanges(); remarks(it, {left, top}); });
-  return {show, remarks, chosen: () => selected(page)};
+  return {
+    remarks, show: got => { framed = got; return show(got); },
+    // What is selected in a frame is known from what the frame said last.
+    chosen: async () => await selected(page) ?? (framed?.w.node.matches('.front') && framed.w.node.isConnected ? framed : null),
+  };
 }
 
 /** The line in which the person writes a remark on `got`: Enter adds it to the notes that wait, and Send, or Ctrl and Enter, sends them all. */

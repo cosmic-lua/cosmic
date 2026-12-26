@@ -282,7 +282,7 @@ Open.run({
 A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits in the message box, with the line.
 `cosmic docs cosmic.open` tells more.
 
-On a phone, select text and then press the microphone: what you say goes to the agent with the text, and with its file and line.
+On a phone, select text in a page, a file or a terminal, and then press the microphone: what you say goes to the agent with the text, and with its file and line.
 
 Press what is selected, and more is selected: from the word to the text in quotes, the line and the block, and then the word again. On a phone a tap
 selects the word first. What these presses go through is yours too, in the second list of `open.tl`. With this, the whole function comes after the block:

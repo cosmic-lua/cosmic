@@ -4,8 +4,8 @@ import {made as make} from './dom.js';
 import {Ear} from './hear.js';
 import {sheet} from './phone.js';
 
-/** `hear` is that of hear.js, `chosen()` gives what is selected, as comment.js has it, or null, and `say(words, about)` gives the words to the agent, with what they are about. */
-export function speaks(desk, {hear, chosen, say}) {
+/** `hear` is that of hear.js, `chosen()` gives what is selected, as comment.js has it, or null, `gets(about)` names who gets words about it, and `say(words, about)` gives them to the agent. */
+export function speaks(desk, {hear, chosen, gets, say}) {
   const text = make('textarea', {rows: 1, ariaLabel: 'What you said'}), why = make('p', {className: 'bad', role: 'status'}), who = make('p', {className: 'who'});
   const ear = new Ear(text, hear, said => { why.textContent = said; });
   if (!ear.node) return;
@@ -13,17 +13,18 @@ export function speaks(desk, {hear, chosen, say}) {
   const send = make('button', {className: 'main', textContent: '✦ Send to the agent'}), off = make('button', {textContent: 'Cancel'});
   const said = sheet('said', make('div', {}, over, text, why, make('p', {className: 'do'}, off, ear.node, send), who)), open = make('button', {id: 'speak', ariaLabel: 'Speak to the agent'}, ear.node.firstChild.cloneNode(true));
   // Counts what was begun: what is sent late is not the next one.
-  let begun = 0, about = null, seen = null;
-  const tells = got => { about = got; over.hidden = !got; what.textContent = got ? got.words.replace(/\s+/g, ' ').trim().slice(0, 200) : ''; over.title = got?.from ?? ''; };
+  let begun = 0, about = null, seen = null, to = '';
+  const tells = got => { about = got; over.hidden = !got; what.textContent = got ? got.words.replace(/\s+/g, ' ').trim().slice(0, 200) : ''; over.title = got?.from ?? ''; if (got) to = gets(got); fit(); };
   none.onclick = () => tells(null);
-  const fit = () => { text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px'; send.disabled = !text.value.trim() && ear.state === 'rests'; who.textContent = ear.by + ' writes it down. The agent gets it when you send it.'; };
+  const fit = () => { text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px'; send.disabled = !text.value.trim() && ear.state === 'rests'; who.textContent = ear.by + ' writes it down. ' + (about ? `${to} gets it when you send it.` : 'The agent gets it when you send it.'); };
   text.addEventListener('input', () => { why.textContent = ''; fit(); });
   ear.node.addEventListener('state', fit);
   // The press may drop the selection, so it is read first.
   open.onpointerdown = () => { seen = chosen(); };
   // The browser takes the microphone only in the press itself.
   open.onclick = () => {
-    const mine = ++begun; (seen ?? chosen()).then(got => { if (got && mine === begun) tells(got); }).catch(() => {}); seen = null;
+    // Words that were kept stay with what they were about.
+    const mine = ++begun, kept = !!text.value.trim(); if (!kept) tells(null); (seen ?? chosen()).then(got => { if (!kept && mine === begun) tells(got); }).catch(() => {}); seen = null;
     why.textContent = ''; said.showPopover(); if (ear.state === 'rests') ear.begin(); fit();
   };
   off.onclick = () => { begun++; ear.quits(); text.value = ''; tells(null); said.hidePopover(); };
@@ -36,7 +37,7 @@ export function speaks(desk, {hear, chosen, say}) {
     const words = text.value.replace(/\s+/g, ' ').trim(), there = said.matches(':popover-open');
     fit();
     if (!heard || !there || !words) return;
-    const it = about; text.value = ''; tells(null); said.hidePopover(); if (it) getSelection().removeAllRanges(); say(words, it);
+    const it = about; begun++; text.value = ''; tells(null); said.hidePopover(); if (it) getSelection().removeAllRanges(); say(words, it);
   };
   desk.after(open, said);
 }
