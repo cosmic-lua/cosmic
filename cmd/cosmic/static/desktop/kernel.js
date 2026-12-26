@@ -246,7 +246,7 @@ export class Kernel {
       if (over) return;
       const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
       // The shell hands on what it was started with, so this comes last.
-      if (/^(build|check|fix|test)$/.test(words[0]) && cosmics(env.PWD, files)) env.COSMIC_BUILD_CACHE = BUILDS;
+      if (/^(build|check|fix|lsp|test)$/.test(words[0]) && cosmics(env.PWD, files)) env.COSMIC_BUILD_CACHE = BUILDS;
       const given = {}, mine = words.some(word => /^--mcp(=|$)/.test(word));
       if (agent && !inside && mine) say('the servers are those of --mcp alone, so the agent does not see the desktop\n');
       if (agent && !inside && !mine) {
