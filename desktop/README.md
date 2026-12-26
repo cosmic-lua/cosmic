@@ -135,8 +135,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
 - `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand, and what runs in
   each window; `cosmic update` loads the newer one, and asks first where that ends something. `doing` in `app.js` says what runs, for all of these;
-  the shell of a terminal tells it of its jobs (`&`). A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
-  person's to run ([`cmd/cosmic/tabos/commands.tl`]).
+  the shell of a terminal tells it of its jobs (`&`). A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. [`cmd/cosmic/tabos/commands.tl`] reads both.
+- Of the lines that are the tab's own work, an agent runs in its terminal those that only tell something, such as `cosmic status`, and the person is asked about those
+  that change how the tab stands, such as `cosmic update` and `cosmic agent model NAME`. Those that take a secret, end in a loss, or decide which hosts an agent reaches
+  are the person's (`may` in [`verbs.js`]). [`tests/agent-run.cjs`] tests this.
 - The desktop measures itself. [`measure.js`] notes what happens and how long it takes: starts, programs, requests, windows, slow frames and keys,
   what jumps, errors by their place in the code. Every ten seconds [`cmd/cosmic/tabos/measure.tl`] keeps that in `measure.db`, a SQLite database of its own
   beside the files, whose size has a limit. `desk measure` shows where the time went, and `desk measure sql='SELECT …'` asks for anything else; agents and
@@ -199,6 +201,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`find.js`]: ../cmd/cosmic/static/desktop/find.js
+[`verbs.js`]: ../cmd/cosmic/static/desktop/verbs.js
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
@@ -218,6 +221,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/apps.cjs`]: tests/apps.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
+[`tests/agent-run.cjs`]: tests/agent-run.cjs
 [`tests/find.cjs`]: tests/find.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
