@@ -52,7 +52,7 @@ local function across(tmp: string, node: LocalApi.TabNode?, asks: function(clien
           if more == nil or more == false then break end
           request = request .. more
         end
-        assert(conn:write(LocalApi.answer(request, node, "this tab is not on a tailnet yet", false)))
+        assert(conn:write(LocalApi.answer(request, node, "this tab is not on a tailnet yet")))
         assert(conn:close())
       end
     end)
@@ -97,15 +97,7 @@ local function test_a_tab_on_no_tailnet_says_so(tmp: string)
 end
 
 local function test_what_is_no_request_is_refused()
-  assert(LocalApi.answer("hello\r\n\r\n", NODE, "", false):find("^HTTP/1.1 400 ") ~= nil)
-  assert(LocalApi.answer("GET /", NODE, "", false):find("^HTTP/1.1 400 ") ~= nil)
+  assert(LocalApi.answer("hello\r\n\r\n", NODE, ""):find("^HTTP/1.1 400 ") ~= nil)
+  assert(LocalApi.answer("GET /", NODE, ""):find("^HTTP/1.1 400 ") ~= nil)
 end
 
-local function test_an_agent_reads_and_reaches_no_machine()
-  local function asked(line: string): string
-    return LocalApi.answer(line .. " HTTP/1.1\r\nHost: local-tailscaled.sock\r\n\r\n", NODE, "", true)
-  end
-  assert(asked("GET /localapi/v0/status"):find("^HTTP/1.1 200 ") ~= nil)
-  assert(asked("GET /localapi/v0/status?peers=false"):find("nas", 1, true) == nil)
-  assert(asked("POST /localapi/v0/ping?ip=100.64.0.2&type=TSMP"):find("^HTTP/1.1 403 ") ~= nil)
-end

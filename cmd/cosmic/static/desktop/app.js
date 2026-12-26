@@ -155,17 +155,20 @@ const on = {
 let joining = false, up = false, waiting = null, link = null, given = 0;
 /** Gives up a join, also one that no node knows of yet, while the control server's key is asked for. */
 function giveUp() {
-  given++; letting?.abort();
+  given++; letting.join?.abort();
   if (waiting && !joining) { waiting.fail(new Error('given up')); waiting = null; }
 }
-let letting = null;
+/** What gives up the question that each command asks, by the command. */
+const letting = {};
+const asking_for = what => { letting[what]?.abort(); return (letting[what] = new AbortController()).signal; };
 /** Has the person let this tab itself go to the server at `url`, as any program's connection does (`connect` in kernel.js): it then brings the tab into a network. */
-async function lets(url) {
-  const {hostname, port, protocol} = new URL(url), tls = /^(https|wss):$/.test(protocol), hand = Object.assign(tab.hand(), {from: 'this tab'}), mine = letting = new AbortController();
-  try { await hand.reach(hostname.replace(/^\[|\]$/g, ''), Number(port) || (tls ? 443 : 80), tls, {signal: mine.signal}); } finally { hand.end(); if (letting === mine) letting = null; }
+async function lets(url, signal) {
+  const {hostname, port, protocol} = new URL(url), tls = /^(https|wss):$/.test(protocol), hand = Object.assign(tab.hand(), {from: 'this tab'});
+  try { await hand.reach(hostname.replace(/^\[|\]$/g, ''), Number(port) || (tls ? 443 : 80), tls, {signal}); } finally { hand.end(); }
 }
-async function join(control, key, name, auth_key, mine = given) {
-  await lets(control);
+async function join(control, key, name, auth_key, mine = given, asked = false) {
+  if (mine !== given) throw new Error('given up');
+  if (!asked) await lets(control, asking_for('join'));
   if (!key && control === TAILSCALE) key = TAILSCALE_KEY;
   if (!key) {
     const answer = await fetch(control + '/key?v=151', {referrerPolicy: 'no-referrer', credentials: 'omit'}).catch(() => null);
@@ -187,7 +190,8 @@ const tab = {
     await cosmic('exit', {name: exit}); looks();
     return cosmic('status');
   },
-  async join({name, control, key, auth, login}) {
+  /** `let` says that the person let this tab reach that server already, as in the window of a link that names it. */
+  async join({name, control, key, auth, login, let: asked = false}) {
     const mine = given, was = await cosmic('hello');
     control = control?.replace(/\/+$/, '');
     if (was.control && control && control !== was.control) throw new Error(`this tab is a machine of ${was.control}: \`cosmic tailscale logout\` first`);
@@ -203,7 +207,7 @@ const tab = {
     const done = new Promise((done, fail) => { waiting = own = {done, fail, login}; });
     done.catch(() => {});
     if (joining) { if (link) login(link); } else {
-      try { await join(server, key ?? (server === was.control ? was.control_key : undefined), name, auth, mine); } catch (error) { if (waiting === own) waiting = null; throw error; }
+      try { await join(server, key ?? (server === was.control ? was.control_key : undefined), name, auth, mine, asked); } catch (error) { if (waiting === own) waiting = null; throw error; }
     }
     return done;
   },
@@ -217,19 +221,17 @@ const tab = {
   /** A command of the terminal that the tab's own program reads: what it says, and may ask first. */
   async command(more) {
     const [verb, what, word] = more.words;
-    if (verb === 'wireguard' && what === 'up' && more.typed === undefined) {
-      const relay = more.words.map(one => /^--relay=(.*)/.exec(one)?.[1]).find(Boolean) ?? (await cosmic('hello')).tunnel.relay;
-      if (URL.canParse(relay)) await lets(relay);
-    }
+    const begun = (verb === 'wireguard' && what === 'up') || (verb === 'tailscale' && what === 'serve') ? asking_for(verb) : null, asks = more => cosmic('command', {...more, origin: location.origin, page: VERSION, stamp: stamp()});
     if (verb === 'tailscale' && what === 'serve' && word === 'on') {
       const hand = tab.hand();
-      try { if (!await hand.leave('Let your tailnet see the files of this tab?', 'Any machine that your tailnet lets reach this one can then read them all, until `cosmic tailscale serve off`.')) throw new Error('the person did not let the tailnet see the files'); } finally { hand.end(); }
+      try { if (!await hand.leave('Let your tailnet see the files of this tab?', 'Any machine that your tailnet lets reach this one can then read them all, until `cosmic tailscale serve off`.', undefined, {signal: begun})) throw new Error('the person did not let the tailnet see the files'); } finally { hand.end(); }
     }
-    const got = await cosmic('command', {...more, origin: location.origin, page: VERSION, stamp: stamp()});
+    let got = await asks(more);
+    if (got.reach) { await lets(got.reach, begun); if (begun.aborted) throw new Error('stopped'); got = await asks({...more, let: got.reach}); }
     if (got.other) await leaveSites();
     return got;
   },
-  cancel: () => { letting?.abort(); return cosmic('wireguard cancel').catch(() => {}); },
+  cancel: verb => { letting[verb]?.abort(); return verb === 'wireguard' ? cosmic('wireguard cancel').catch(() => {}) : undefined; },
   locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
   unsealed: () => !!self.PublicKeyCredential && !tab.locked() && !open_said,
@@ -639,7 +641,7 @@ async function invite() {
     w.gone = () => { gone = true; asking = false; covered('invite', false); tab.down().catch(() => {}); };
     say(`Joining ${host}… ${close}`);
     try {
-      const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
+      const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, let: true, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
       say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); if (windows.get('invitation') === w) open('machines');
     } catch (error) { say(`The tab did not join: ${clean(error)}`); }
     if (!gone) { asking = false; covered('invite', false); w.gone = undefined; }

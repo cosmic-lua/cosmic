@@ -4,7 +4,7 @@ import {raster} from './drop.js';
 import {Colors, el} from './highlight.js';
 import {Talk} from './prompt.js';
 import {ends} from './sight.js';
-const PRINTED_MOST = 400_000, PART = 3000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
+const PRINTED_MOST = 400_000, PART = 3000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, REPLY_MS = 500, encoder = new TextEncoder();
 
 /** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
 const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
@@ -240,7 +240,7 @@ export class Terminal {
     this.warned = !!quote;
   }
   /** The shell waits for a line. */
-  ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); this.turns(); }
+  ready() { this.idle = this.began = true; if (!this.shell.agent) this.shell.program?.hand?.forgive(); this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); this.turns(); }
   /** Tells whoever asks that a line runs now, or that one has ended. */
   turns() { this.node.dispatchEvent(new Event('turn', {bubbles: true})); }
   /** Whether `words` stand in the line that the person had this terminal run, so that no script says them. */
@@ -285,7 +285,7 @@ export class Terminal {
     if (signal?.aborted) return {output, ended: false};
     this.tap = text => { output = (output + text).slice(-1 << 16); };
     // A question is there to be answered by the next line.
-    const rest = Promise.race([wait(this.rests, true), wait(this.asks, false)]);
+    const replies = !!this.asking && this.idle, rest = Promise.race([wait(this.rests, true), wait(this.asks, false), ...(replies ? [new Promise(done => setTimeout(done, REPLY_MS, false))] : [])]);
     this.enter(line);
     const ended = await rest;
     if (!ended) this.tap = null;

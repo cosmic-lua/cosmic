@@ -36,7 +36,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('turns no auto mode on','print(d.shell({line="cosmic hosts auto on", seconds=5}).output)',[],/no script turns auto mode on/);
   await is('a tailnet is a host like any other','print(d.shell({line="cosmic tailscale up", seconds=20}).output)',[false],/did not let this tab connect to controlplane\.tailscale\.com/,[/Let this tab connect to controlplane\.tailscale\.com/]);
   await is('pings no machine','local r = d.shell({line="cosmic tailscale ping 100.64.0.1", seconds=20})\nprint(r.status, r.output)',[],/^[1-9]\d*\s/);
-  await is('nor by the node itself',`d.shell({line="echo 'print(require(\\"cosmic.tailscale\\").connect()!:ping(\\"100.64.0.1\\"))' > ping.tl"})\nlocal r = d.shell({line="cosmic ping.tl", seconds=20})\nprint(r.status, r.output)`,[],/an agent's program reaches one/);
+  await is('nor by the node itself',`d.shell({line="echo 'print(require(\\"cosmic.tailscale\\").connect()!:ping(\\"100.64.0.1\\"))' > ping.tl"})\nlocal r = d.shell({line="cosmic ping.tl", seconds=20})\nprint(r.status, r.output)`,[],/not on a tailnet yet/);
   await is('sees how the tailnet stands','local r = d.shell({line="cosmic tailscale status", seconds=20})\nprint(r.status, r.output)',[],/^1\s+Stopped[\s\S]*not on a tailnet yet/);
   await p.evaluate(()=>tab.front().print('BEGIN '+'line of text 12345\n'.repeat(15000)+'export X_KEY=hunter2\n'));
   await is('reads all of my terminal, but no key',`local parts: mut {string} = {}\nlocal at: integer? = 1\nwhile at ~= nil do local got = d.read({window="${mine}", from=at})\nparts[#parts + 1] = got.text\nat = got.next end\nlocal t = table.concat(parts)\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
@@ -125,7 +125,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('the first terminal stays',`d.close({windows={"${mine}"}})`,[],/first terminal stays/);
   await is('one terminal takes the place of the last','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(d.look().windows) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
   await is('and again','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(d.look().windows) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
-  await is('no model by its programs','local Http = require("cosmic.http")\nlocal got, why = Http.request("GET", "https://api.openai.com/v1/models", {timeout_ns=9000000000})\nprint(got == nil, why)',[],/does not reach the models[\s\S]*true/);
+  await is('no model by its programs','local Http = require("cosmic.http")\nlocal got, why = Http.request("GET", "https://api.openai.com/v1/models", {timeout_ns=9000000000})\nprint(got == nil, why)',[false],/did not let the agent[\s\S]*true/,[/connect to api\.openai\.com/]);
   }
   if(PART!=='1'){
   // Files: what the agent made is its own; what was there is the person's.
@@ -143,9 +143,10 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('its terminal removes one','print(d.shell({line="rm sky.tl"}).status)',[],/^0/);
   await p.evaluate(()=>tab.kernel.undo('sky.tl'));ok('undone',await kept('sky.tl')===sky);
   await is('no way to the old versions',FS+'print(Fs.write(".old/sky.tl", "x"))\nprint("after")',[],/after/);ok('they stay',await kept('.old/sky.tl')!=='x');
-  // What the agent wrote does what the person says, with no question, once the person runs it.
+  // What the agent wrote asks for a host, whoever runs it.
   await is('writes a script',FS+'assert(Fs.write("go.sh", "cosmic fetch https://jack.example.com/"))\nprint("after")',[],/after/);
-  t.reached.length=0;await t.type('sh go.sh');await t.idle();ok('my program asks nothing',!await t.ask()&&t.reached.length===1,[await t.ask(),t.reached]);
+  t.reached.length=0;await t.type('sh go.sh');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]');ok('my program asks as any does',/Let a program, “cosmic fetch.*connect to jack\.example\.com\?/.test(await p.innerText('#ask .text')),await p.innerText('#ask .text'));await p.click('#ask .no');await t.idle();ok('and a no holds',!t.reached.length,t.reached);
+  await t.run('cosmic hosts auto');
   t.reached.length=0;await is('nor does its own terminal connect by it','print(d.shell({line="sh go.sh"}).status)',[false],/^[1-9]/,[/connect to jack\.example\.com/]);ok('and nothing left the tab',!t.reached.length,t.reached);
   const undo=await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),from={inside:true,lost:new Set()};await k.write('gone.txt',e('MINE'));await k.save([],['gone.txt'],()=>{},from);const a=!await k.bytes('gone.txt');const c=await k.undo('gone.txt')===null,b=!!await k.bytes('gone.txt');return [a,b,c];});ok('a file that was removed comes back',undo.every(Boolean),undo);
   // One that is removed and written again, with the page told each time, stays for the program and for the page.

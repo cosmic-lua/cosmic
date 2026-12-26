@@ -1,6 +1,7 @@
 // The page's side of a terminal's shell. The shell is `cosmic sh`, a program as any other: this starts it, tells it of
 // Ctrl-C, and runs the programs it starts, some of which are windows of this page.
 import {COSMIC} from './kernel.js';
+import {reached} from './agent.js';
 import {bare} from './terminal.js';
 import {Verbs} from './verbs.js';
 
@@ -149,6 +150,12 @@ export class Shell {
         const got = await tab.meant(words[0], cwd);
         if (got?.kind === 'folder') throw new Error(`${words[0]} is a folder`);
         if (got?.kind === 'command') throw new Error(`a rule of open.tl makes this line of it: ${got.to}`);
+        // The person types where they go. A script of theirs asks, as any program does.
+        const to = got?.kind === 'site' ? got.to : got ? '' : words[0], url = /^https?:/.test(to) && URL.canParse(to) ? new URL(to) : null;
+        if (url && !this.agent && !this.terminal.by_hand([name, ...words])) {
+          const hand = tab.hand();
+          try { await this.verbs.held(hand.reach(...reached(url), {text: `Let a script open ${url.href} ?`}), () => hand.end()); } finally { hand.end(); }
+        }
         return void await tab.open(!this.agent || !got || got.ruled ? words[0] : [got.to, got.line, got.column].filter(Boolean).join(':'), got);
       }
       case 'desk': {

@@ -243,7 +243,7 @@ export class Kernel {
       }
       // The agent itself, which holds the talk with the person: nothing that it started answers for it.
       else if (kind === 'unix' && rest === JUDGE && agent?.by_person && !inside) agent.judge(to, on);
-      else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
+      else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready(), this.meets()]).then(async ([files, {env: held}]) => {
@@ -347,19 +347,19 @@ export class Kernel {
         made.write(bytes);
         if (made.unsent() > REQUEST_MOST) { made.close(); stream.fail(`more than ${REQUEST_MOST >> 20} MB wait to be sent`); }
       }, made.close);
-    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, git: program.git}, to, then); else this.tcp({host: to_host ?? host, port, agent: program.guarded, git: program.git}, to, then, tls);
+    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, inside, git: program.git, leads: held ? null : signal => this.hand_of(program).reach(host, port, tls, {signal, leads: true})}, to, then); else this.tcp({host: to_host ?? host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
   /** One request to the tab's node, as tailscaled takes it at its socket, and the answer. */
-  tailscaled(agent, to, on) {
+  tailscaled(to, on) {
     const text = new TextDecoder();
     let request = '';
     on(bytes => {
       if (request === null) return;
       request += text.decode(bytes, {stream: true});
       if (!request.includes('\r\n\r\n')) return;
-      this.cosmic('localapi', {request, agent}).then(({reply}) => { to({bytes: encoder.encode(reply)}); to({end: true}); }, error => to({why: error.message}));
+      this.cosmic('localapi', {request}).then(({reply}) => { to({bytes: encoder.encode(reply)}); to({end: true}); }, error => to({why: error.message}));
       request = null;
     }, () => {});
     to({opened: true});
@@ -414,7 +414,7 @@ export class Kernel {
     on(bytes => { try { take(bytes); } catch (error) { sent = true; to({why: error.message}); } }, () => stop.abort());
     to({opened: true});
   }
-  async fetched({host, port, agent, keyed, git}, {method, path, headers}, body, to, signal) {
+  async fetched({host, port, agent, keyed, inside, git, leads}, {method, path, headers}, body, to, signal) {
     const began = performance.now(), took = {sent: body?.length, got: 0, ok: false};
     try {
       // A path that does not begin as one would go on with the host's name.
@@ -423,10 +423,15 @@ export class Kernel {
       const own = headers.filter(([name]) => !OWN_HEADERS.test(name));
       // The tab's own program puts a key in, where the program holds the word for one and may send it there. A request with none of the
       // headers that it looks at goes as it is: a clone sends thousands.
-      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, method, query: git && url.pathname === '/graphql' && !url.search ? decoder.decode(body) : undefined, git, keyed, headers: own});
+      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, method, query: git && url.pathname === '/graphql' && !url.search ? decoder.decode(body) : undefined, git, keyed, inside, headers: own});
       for (const [name, value] of sent) kept.append(name, value);
-      const answer = await fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal,
-        credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret || agent ? 'error' : 'follow'});
+      const asks = redirect => fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect});
+      let answer = await asks('manual');
+      // The site leads elsewhere, and the browser does not say where: that is new access too. What changed something there is not sent twice.
+      if (answer.type === 'opaqueredirect') {
+        if (secret || !leads || !/^(GET|HEAD)$/.test(method)) throw new Error(`${host} leads this request elsewhere, and the browser does not say where: name the address that it leads to`);
+        await leads(signal); answer = await asks('follow');
+      }
       took.first = performance.now() - began; took.status = answer.status;
       let text = `HTTP/1.1 ${answer.status} ${answer.statusText || 'OK'}\r\nconnection: close\r\n`;
       for (const [name, value] of answer.headers) if (!/^(content-length|content-encoding|transfer-encoding|connection)$/.test(name)) text += `${name}: ${value}\r\n`;
@@ -434,7 +439,7 @@ export class Kernel {
       if (answer.body) for (let reader = answer.body.getReader(), part; !(part = await reader.read()).done;) { took.got += part.value.length; to({bytes: part.value}); }
       took.ok = answer.ok; to({end: true});
     } catch (error) {
-      if (!signal.aborted) to({why: error instanceof TypeError ? `${host}: the browser did not reach it, or the site does not let other pages read it (CORS)${agent ? ', or it leads elsewhere' : ''}` : error.message});
+      if (!signal.aborted) to({why: error instanceof TypeError ? `${host}: the browser did not reach it, or the site does not let other pages read it (CORS)` : error.message});
     } finally { Measure.event('request', models(host) ? host : 'a site', performance.now() - began, {...took, app: agent?.page?.file, ok: took.ok || signal.aborted, stopped: signal.aborted}); }
   }
 }
