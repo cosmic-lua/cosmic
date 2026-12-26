@@ -154,9 +154,9 @@ export async function pour(body, stream, at) {
   }
 }
 
-/** The scheme `tls:` of host.mjs: the program writes a request in the clear to the host and port that `url` names, and the runtime
- *  makes it with `fetch`. It follows no redirect, which the program's own client does. */
-export function fetched(url, stream) {
+/** The scheme `tls:` of host.mjs: the program writes a request in the clear to the host and port that `url` names, and `reach`
+ *  makes it, as `fetch` does. It follows no redirect, which the program's own client does. */
+export const fetching = reach => Object.assign((url, stream) => {
   const came = new Incoming(), gone = new AbortController(), handler = {
     stopped: false, taken: null,
     write: bytes => came.push(bytes),
@@ -170,7 +170,7 @@ export function fetched(url, stream) {
     const {headers} = head;
     headers.delete('host');
     const body = !head.chunked && !head.length ? undefined : streamed(came.body(head), () => {});
-    const answer = await fetch(`https://${url.slice(4)}${path}`, {method, headers, signal: gone.signal, redirect: 'manual',
+    const answer = await reach(`https://${url.slice(4)}${path}`, {method, headers, signal: gone.signal, redirect: 'manual',
       body: head.length ? body.pipeThrough(new FixedLengthStream(head.length)) : body});
     // The runtime undoes these two, by these very names, and then neither that nor the length holds.
     const undone = method !== 'HEAD' && /^(gzip|br)$/.test(answer.headers.get('content-encoding')), length = answer.headers.get('content-length');
@@ -182,5 +182,5 @@ export function fetched(url, stream) {
   })().catch(error => { if (!handler.stopped) stream.fail(error.message); });
   stream.opened();
   return handler;
-}
-fetched.direct = true;
+}, {direct: true});
+export const fetched = fetching((url, how) => fetch(url, how));
