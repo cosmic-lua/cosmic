@@ -45,7 +45,7 @@ local class Saving
         for name, value in pairs(headers) do
           heads[name] = value
         end
-        local got, why = self.page:question("web", { method = method, url = url, headers = heads, body = Codec.base64(body), bytes = true, raw = true })
+        local got, why = self.page:question("web", { method = method, url = url, headers = heads, body = Codec.base64(body), raw = true })
         if got == nil then return nil, why end
         local bytes, bad = Codec.unbase64(Json.string_of(got["body"]) or "")
         if bytes == nil then return nil, bad end
