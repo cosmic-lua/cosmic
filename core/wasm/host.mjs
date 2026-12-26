@@ -607,15 +607,16 @@ class SealedBytes extends PooledBytes {
  *  their first bytes. One worker at a time has a pool: a second is refused. */
 export class PrivateFiles {
   /** Opens the pool `name`, or makes it. It holds `spare` files ready: as many can a program make, directories
-   *  included, before it waits once.
+   *  included, before it waits once. Where a page is loaded again, the browser lets go of the files of the worker before a
+   *  moment later: they are waited for, `wait` milliseconds at most.
    *
    *  A pool made with `key`, 32 bytes, is sealed, by the cipher of `module`, a compiled cosmic program: names and bytes
    *  are read and changed with that key alone, and a changed byte is an I/O error. What it does not hide is how many
    *  files there are and how long each is. What it does not notice is an older copy of a file or a part of one put back
    *  in its place, or a file cut short. */
-  static async open(name, {key, module, spare = 32} = {}) {
+  static async open(name, {key, module, spare = 32, wait = 0} = {}) {
     const files = new PrivateFiles();
-    Object.assign(files, {title: name, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, closed: false,
+    Object.assign(files, {title: name, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, closed: false,
       cipher: key === undefined ? null : await Cipher.open(key, module), dirty: key === undefined ? null : new Set()});
     const root = await navigator.storage.getDirectory();
     files.directory = await root.getDirectoryHandle(name, {create: true});
@@ -644,7 +645,12 @@ export class PrivateFiles {
     return files;
   }
   async handle(name) {
-    const file = await this.directory.getFileHandle(String(name), {create: true}), handle = await file.createSyncAccessHandle();
+    const file = await this.directory.getFileHandle(String(name), {create: true});
+    let handle;
+    while (!handle) try { handle = await file.createSyncAccessHandle(); } catch (error) {
+      if (error.name !== 'NoModificationAllowedError' || performance.now() > this.until) throw error;
+      await new Promise(done => setTimeout(done, 20));
+    }
     if (this.closed) {
       handle.close();
       throw new Error(`the files "${this.title}" were closed`);
