@@ -228,9 +228,9 @@ export class Chat {
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
     if (!page) { this.agent.forgive(); this.page.by_person(); }
-    const whole = (answers ? ANSWERED : '') + text;
-    if (steers && this.busy) this.give({type: 'steer', text: whole});
-    else this.give({type: 'prompt', text: whole, model: this.asked = this.picked ?? undefined});
+    text = (answers ? ANSWERED : '') + text;
+    if (steers && this.busy) this.give({type: 'steer', text});
+    else this.give({type: 'prompt', text, model: this.asked = this.picked ?? undefined});
   }
   /** The turn begins: its line says what goes on. */
   work() {
