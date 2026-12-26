@@ -319,7 +319,7 @@ Ui.IN_WINDOW = "COSMIC_WINDOW"
 --- Where the desktop answers a program ([`Ui.desk`]).
 local DESKTOP <const> = "/run/desktop.sock"
 
---- How long it may take, in nanoseconds: a call may wait 100 seconds for each question to the person, or for what happens.
+--- How long it may take, in nanoseconds: a call may wait 100 seconds for each question to the person.
 local ANSWER_NS <const> = 600 * 1000000000
 
 --- The longest line that an app hears, which holds the text of one field.
@@ -559,7 +559,7 @@ function Ui.open(what: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { what = what, find = if opts ~= nil then opts.find else nil end }
 end
 
---- Brings the window to the front whose id is `window`, as `look` of the desktop's server says them.
+--- Brings the window to the front whose id is `window`, as `/dev/windows` lists them.
 function Ui.show(window: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { window = window, find = if opts ~= nil then opts.find else nil end }
 end

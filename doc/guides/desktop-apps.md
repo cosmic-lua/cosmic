@@ -150,8 +150,8 @@ cosmic apps/notes.tl # exits 1
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
   works once after each press of a button, of Enter in a field, or of Ctrl-S in
   an editor.
-- `/dev/windows` has the windows as files, which an app reads and writes as any
-  others: `ctl` of each tells of it and moves or closes it, `body` is what it
+- `/dev/windows` has the windows as files, which an app reads
+  with [`Fs.read`] and writes with [`Fs.write_output`]: `ctl` of each tells of it and moves or closes it, `body` is what it
   holds, and `settings` what may be set.
 
 ## replace a window of the desktop's own
@@ -220,6 +220,8 @@ or `desk app name=files`.
 [`cosmic.svg`]: ../../cosmic/svg.tl
 [`cosmic.ui`]: ../../cosmic/ui.tl
 [`Fs.mkdirs`]: ../../cosmic/fs.tl
+[`Fs.read`]: ../../cosmic/fs.tl
+[`Fs.write_output`]: ../../cosmic/fs.tl
 [`Measure.span`]: ../../cosmic/measure.tl
 [`Ui.button`]: ../../cosmic/ui.tl
 [`Ui.card`]: ../../cosmic/ui.tl

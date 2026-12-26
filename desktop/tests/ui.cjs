@@ -28,13 +28,13 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
 
   // Events.
   await t.type('open chat');await p.waitForSelector('.say textarea');await wait(2000);
-  await say('watch','local events <close> = Fs.open_read("/dev/events")!\nassert(Fs.write("x.txt", "1"))\nd.shell({line="false"})\nlocal said = ""\nwhile not said:find("\\"ended\\"", 1, true) do said = said .. tostring(events:read(8000)!) end\nprint(said)');await rest();
+  await say('watch','local events <close> = Fs.open_read("/dev/events")!\nassert(Fs.write("x.txt", "1"))\nd.shell({line="false"})\nlocal said = ""\nwhile not said:find("\\"ended\\"", 1, true) do said = said .. tostring(events:read(1000000)!) end\nprint(said)');await rest();
   ok('files, lines and windows are told',/"ended"[^\n]*"line":"false"[^\n]*"status":1/.test(last())&&/"opened"/.test(last())&&/"path":"x.txt"/.test(last()),last());
   await say('input','print("read", (require("cosmic.fs").stdin:read(10)))');await rest();ok('a snippet has no input',/^read\s+(false|nil)/.test(last()),last());
   // An agent that starts two, waits for them, and writes to one.
   play.by=text=>/^From the agent/.test(text)?`local d = require("mcp.desktop")\nprint("I am", "${/part (\w)/.exec(text)?.[1]??'again'}")`:null;
   play.reply='All done';
-  await say('team','local a = d.agent({say="part A", title="Ann"}).window\nlocal b = d.agent({say="part B"}).window\nctl(a, "place 0 0 50% 100%\\nplace 0 0 40% 100%")\nctl(b, "place 50% 0 40% 100%")\nlocal events <close> = Fs.open_read("/dev/events")!\nlocal idle: mut {string: string} = {}\nwhile not (idle[a] and idle[b]) do\n  for line in tostring(events:read(8000)!):gmatch("[^\\n]+") do local e = Json.decode_object(line)! if e["state"] == "idle" then idle[tostring(e["window"])] = tostring(e["text"]) end end\nend\nprint("idle", idle[a], idle[b])\nd.tell({window=a, say="again"})\nlocal _ = events:read(8000)!\nfor _, w in ipairs(d.agents().agents) do print(w.title, w.state, w.you) end');await rest();
+  await say('team','local a = d.agent({say="part A", title="Ann"}).window\nlocal b = d.agent({say="part B"}).window\nctl(a, "place 0 0 50% 100%\\nplace 0 0 40% 100%")\nctl(b, "place 50% 0 40% 100%")\nlocal events <close> = Fs.open_read("/dev/events")!\nlocal idle: mut {string: string} = {}\nwhile not (idle[a] and idle[b]) do\n  for line in tostring(events:read(1000000)!):gmatch("[^\\n]+") do local e = Json.decode_object(line)! if e["state"] == "idle" then idle[tostring(e["window"])] = tostring(e["text"]) end end\nend\nprint("idle", idle[a], idle[b])\nd.tell({window=a, say="again"})\nlocal _ = events:read(1000000)!\nfor _, w in ipairs(d.agents().agents) do print(w.title, w.state, w.you) end');await rest();
   const team=said.find(x=>/^idle/m.test(x))??"";ok("starts two agents and waits for them",/idle\s+All done\s+All done/.test(team)&&/Ann\s+(working|idle)/.test(team)&&/Chat\s+working\s+true/.test(team),[team,last()]);
   ok('each in a chat of its own',(await all('.window h2')).filter(x=>/^(Ann|Agent 3)/.test(x)).length===2,await all('.window h2'));
   ok('the message says whom it is from',/From the agent in window \w+, “Chat”:\s+part A/.test((await all('.talk .mine')).join('|')),await all('.talk .mine'));
@@ -107,7 +107,7 @@ print(w.file, table.concat(w.problems, "; "))`;
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});
   ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.does('close',{window:id}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));
   await p.evaluate(()=>{tab.desk.windows().find(w=>w.key==='chat').chat.text.value='';});
-  await say('wait on','local events <close> = Fs.open_read("/dev/events")!\nwhile true do local _ = events:read(8000)! end');await p.waitForFunction(()=>tab.desk.events.waiting.size===1,null,{timeout:20000}).catch(()=>{});const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
+  await say('wait on','local events <close> = Fs.open_read("/dev/events")!\nwhile true do local _ = events:read(1000000)! end');await p.waitForFunction(()=>tab.desk.events.waiting.size===1,null,{timeout:20000}).catch(()=>{});const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
   ok('nobody waits after Stop',waited===1&&await waits()===0,[waited,await waits()]);
   await p.waitForTimeout(6500);await p.reload();await p.waitForSelector('.window.apps',{timeout:30000});
   ok('it is there after a reload, with no question',await panel(/has agents/)&&!await t.ask(),[await all('.window.apps'),await t.ask()]);

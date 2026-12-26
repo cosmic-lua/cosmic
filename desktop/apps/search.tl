@@ -64,11 +64,12 @@ local function read_windows(): (boolean) | (nil, Failure)
   for _, name in ipairs(names) do
     local at = "/dev/windows/" .. name
     -- One may close meanwhile.
-    local ctl = Fs.read(at .. "/ctl")
+    local ctl, _ = Fs.read(at .. "/ctl")
     local one = if ctl ~= nil then (Shape.record_of("Window"):decode_into(ctl)) else nil end
     if one ~= nil and one.open and one.kind ~= "search" then
-      local text = Fs.read(at .. "/body")
-      if text ~= nil then all[#all + 1] = { window = name, title = one.title, text = text } end
+      -- One that still loads is found by its title.
+      local text, _ = Fs.read(at .. "/body")
+      all[#all + 1] = { window = name, title = one.title, text = text or "" }
     end
   end
   windows, read_at = all, now

@@ -36,4 +36,7 @@ assert.deepEqual(await p.evaluate(async()=>{const k=tab.kernel,real=k.cosmic,sai
  try{for(const named of [false,true])await k.connect('tls','nas:443',{guarded:true,agent:{reach:async()=>{}}},({why})=>{if(why)said.push(why);},()=>{},{held:true,named}).catch(error=>said.push(error.message));}finally{k.cosmic=real;}return said.map(one=>/name it in the grant/.test(one)?'refused':one);}),['refused','dialed']);
 const churn=await p.evaluate(async()=>{let over=false;const e=new TextEncoder(),busy=(async()=>{for(let i=0;!over;i++){await tab.kernel.write('tmp'+i%5,e.encode('x'+i));await tab.kernel.remove('tmp'+i%5);}})(),bad=[];
  for(let i=0;i<10;i++){let said='';const status=await tab.kernel.start(['--version'],{out:b=>said+=new TextDecoder().decode(b)}).done;if(status)bad.push(said);}over=true;await busy;return bad;});assert.deepEqual(churn,[]);
+// An editor that is not saved goes by a line of the person's that says so, and by no other.
+await runs('edit n.txt');await p.locator('.window textarea').last().fill('unsaved');const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.unsaved).id),unsaved=()=>p.evaluate(()=>tab.desk.windows().filter(w=>w.unsaved).length);await p.evaluate(()=>tab.front().input.focus());
+await runs(`echo close > /dev/windows/${id}/ctl`);assert.equal(await unsaved(),1);await runs(`rm -r /dev/windows/${id}`);assert.equal(await unsaved(),0);
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});
