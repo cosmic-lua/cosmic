@@ -52,8 +52,9 @@ export class Terminal {
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
-    const field = type => { const one = Object.assign(el('input'), {type, ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' '}); one.setAttribute('autocorrect', 'off'); return one; };
-    this.input = this.open = field('text'); this.secret = field('password');
+    // The one for a line is a textarea of one row: over an `input`, iOS offers the passwords of this site, whatever `autocomplete` says.
+    const field = (tag, more) => { const one = Object.assign(el(tag, 'entry'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' ', ...more}); one.setAttribute('autocorrect', 'off'); return one; };
+    this.input = this.open = field('textarea', {rows: 1}); this.secret = field('input', {type: 'password'});
     const line = el('span', 'line'), back = el('span', 'colors');
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);
     this.go = Object.assign(el('button', 'enter'), {type: 'button', textContent: '↵', ariaLabel: 'Enter this line', hidden: true, onclick: event => { event.stopPropagation(); this.send(); this.input.focus({preventScroll: true}); }});
@@ -71,6 +72,11 @@ export class Terminal {
     };
     this.node.onmouseup = event => { if (!event.target.closest('.talk') && getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
     this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) { this.hues.draw(); this.aim(); } };
+    // Some keyboards enter a line with no key that says so.
+    this.open.onbeforeinput = event => { if (/^insert(LineBreak|Paragraph)$/.test(event.inputType)) { event.preventDefault(); if (!this.pasting) this.send(); } };
+    // A textarea takes a line's end, which nobody would see: lines that come in another way than a paste are one line, which the person enters.
+    const joins = event => { if (/[\r\n]/.test(this.open.value) && !event.isComposing) { const at = this.open.selectionEnd; this.open.value = this.open.value.replace(/[\r\n]/g, ' '); this.open.setSelectionRange(at, at); } };
+    this.open.addEventListener('input', joins, true); this.open.addEventListener('compositionend', joins, true);
     this.open.onpaste = this.secret.onpaste = event => {
       const text = event.clipboardData.getData('text');
       if (!text.includes('\n')) return;
@@ -468,8 +474,10 @@ export class Terminal {
   /** Finishes the word before the end of the line: a command, or a file. */
   async complete() {
     const line = this.input.value, got = await this.shell.complete(line);
-    if (!got?.words.length || this.input.value !== line) return;
-    const {from, words: all} = got, word = line.slice(from);
+    if (!got || this.input.value !== line) return;
+    // One line shows no name that has a line's end in it.
+    const {from} = got, all = got.words.filter(one => !/[\r\n]/.test(one)), word = line.slice(from);
+    if (!all.length) return;
     let same = all[0];
     for (const one of all) while (!one.startsWith(same)) same = same.slice(0, -1);
     if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !/[/ ]$/.test(same) ? ' ' : '');

@@ -16,6 +16,12 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await t.p.evaluate(()=>{document.querySelector('.term').scrollTop=0;keyboard(443,290)});await t.p.locator('.term').click({position:{x:200,y:60}});assert.equal(await t.p.evaluate(()=>document.querySelector('.term').scrollTop),0);
  await t.p.evaluate(()=>keyboard(0));await t.p.waitForTimeout(100);
  b=await t.p.locator('#desk').boundingBox();assert.equal(b.y,0);assert.equal(b.height,812);
+ // A swipe that goes past the end: the page is put back once, when all is still, and the end of the text comes in sight only then. A test has no
+ // iOS that moves the page, so this plays what the browser tells of it. A finger that never leaves holds nothing up.
+ const moves=await t.p.evaluate(async()=>{const real=self.scrollTo,wait=ms=>new Promise(done=>setTimeout(done,ms));let count=0;self.scrollTo=()=>{count++;};
+  for(let i=0;i<8;i++){keyboard(812,5+i);await wait(20);}const during=count;await wait(400);keyboard(0);self.scrollTo=real;return [during,count];});assert.deepEqual(moves,[0,1]);
+ const glides=await t.p.evaluate(async()=>{const {node,out}=tab.front(),wait=ms=>new Promise(done=>setTimeout(done,ms)),left=()=>Math.round(node.scrollHeight-node.scrollTop-node.clientHeight),more=document.createElement('div');more.style.height='900px';
+  tab.front().down();await wait(100);node.dispatchEvent(new Event('touchmove'));out.append(more);await wait(60);const under=left();node.dispatchEvent(new Event('scroll'));await wait(110);const gliding=left();await wait(300);const still=left();more.style.height='950px';await wait(100);const after=left();more.remove();return [under>0,gliding>0,still<2,after<2];});assert.deepEqual(glides,[true,true,true,true]);
  // Windows: one has the screen, and its bar is at the bottom. All of them are a list, which a tap on the bar opens.
  const front=()=>t.p.evaluate(()=>document.querySelector('.window.front h2').textContent),list=t.p.locator('#windows'),rows=()=>list.locator('.to').allInnerTexts();
  await t.run('open files');await t.run('edit sky.tl');await t.run('open terminal');await t.p.waitForTimeout(600);await shot(3);
@@ -53,18 +59,24 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  assert.equal(await t.p.locator('.front > header').isVisible(),false,'the text has the room');b=await box('.first .live');assert(b.y+b.height<=402,'the prompt is above the keys: '+JSON.stringify(b));
  // On its side, a phone leaves little: the row of keys is still whole.
  await t.p.evaluate(()=>keyboard(150,0));b=await t.p.locator('#keys').boundingBox();assert(b.y+b.height<=150.5,JSON.stringify(b));await t.p.evaluate(()=>keyboard(443,0));
- const line=t.p.locator('.first .live input'),key=name=>t.p.locator('#keys').getByRole('button',{name,exact:true}).tap();
- await t.p.keyboard.type('ls sk');await key('tab');await t.p.waitForFunction(()=>document.querySelector('.first .live input').value==='ls sky.tl ',null,{timeout:3000}).catch(async()=>{await shot('tab');throw new Error('tab: '+JSON.stringify(await line.inputValue())+await t.p.evaluate(()=>document.activeElement.outerHTML+tab.front().idle))});
+ const line=t.p.locator('.first .live .entry'),key=name=>t.p.locator('#keys').getByRole('button',{name,exact:true}).tap();
+ await t.p.keyboard.type('ls sk');await key('tab');await t.p.waitForFunction(()=>document.querySelector('.first .live .entry').value==='ls sky.tl ',null,{timeout:3000}).catch(async()=>{await shot('tab');throw new Error('tab: '+JSON.stringify(await line.inputValue())+await t.p.evaluate(()=>document.activeElement.outerHTML+tab.front().idle))});
  await key('|');await key('~');assert.equal(await line.inputValue(),'ls sky.tl |~');await shot(5);
  await key('ctrl');await key('/');await t.p.keyboard.press('Backspace');await t.p.keyboard.type('u');assert.equal(await line.inputValue(),'ls sky.tl |~u','another key ends ctrl');
  await key('ctrl');await t.p.keyboard.type('u');assert.equal(await line.inputValue(),'');
  await key('Line before');assert.equal(await line.inputValue(),'open terminal');await line.fill('');
  await t.p.evaluate(()=>{const at=document.activeElement;for(const one of ['echo ','\u201c','a','\u201d',' ','\u2014'])document.execCommand('insertText',false,one)});
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
+ // Lines that are dropped, or that a keyboard puts in at once, are one line that waits, with nothing unseen in it.
+ await line.fill('');await line.evaluate(node=>{node.value='echo one\ntouch unseen.txt';node.dispatchEvent(new InputEvent('input',{inputType:'insertFromDrop',bubbles:true}));});
+ assert.equal(await line.inputValue(),'echo one touch unseen.txt');assert(!await t.p.evaluate(()=>tab.kernel.bytes('unseen.txt').then(x=>!!x,()=>false)));
+ // A keyboard that enters a line with no key for it does so once.
+ await line.fill('echo x >> lines.txt');assert(await line.evaluate(node=>!node.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertLineBreak',bubbles:true,cancelable:true}))));await t.p.waitForTimeout(500);
+ assert.equal(await t.p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('lines.txt'))),'x\n');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
  // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
  await swipe(-80);
- assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['INPUT','Terminal 2']);
+ assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['TEXTAREA','Terminal 2']);
  await t.type('edit lost.tl');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='lost.tl',null,{timeout:3000});assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY');
  await t.p.evaluate(()=>keyboard(0));await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await shot(6);
  console.log('phone ok');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});

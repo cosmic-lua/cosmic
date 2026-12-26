@@ -116,7 +116,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
-  changes its width. [`cmd/cosmic/tabos/marks.tl`] reads and writes the file, and gives each mark a title in
+  changes its width. In a terminal it lies in the text that scrolls, where the browser moves both as one and Cmd-F finds a note too.
+  [`cmd/cosmic/tabos/marks.tl`] reads and writes the file, and gives each mark a title in
   words, such as `a ring around "n4" in window 2 (a.tl), line 5`, so that a program or an agent with no eyes knows what is meant.
   While the pen is out, two fingers, or Ctrl and the wheel, show the desktop up to six times as large, and the pen draws finer.
   They may write the file too: the page draws a short list of shapes from it, and none of its markup. A new mark is added to the end of what
@@ -158,6 +159,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
+  A desktop has an id of 4 letters, the same on each device. Each passkey is called by that id, when and on what it was made; the locked page
+  says which passkey it takes, and `cosmic store` which one opens the stored desktop.
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
   its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.

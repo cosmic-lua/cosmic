@@ -9,20 +9,20 @@ const SVG='<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><scrip
  const give=(kind,at,files,text)=>p.evaluate(([kind,at,files,text])=>{const d=new DataTransfer();for(const [name,body] of files)d.items.add(new File([Uint8Array.from(atob(body),c=>c.charCodeAt(0))],name));if(text)d.setData('text/plain',text);
   const on=[...document.querySelectorAll(at)].at(-1);const e=kind==='paste'?new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}):new DragEvent(kind,{dataTransfer:d,bubbles:true,cancelable:true});return !on.dispatchEvent(e)},[kind,at,files.map(([n,b])=>[n,Buffer.from(b).toString('base64')]),text]);
  const heads=()=>p.evaluate(()=>[...document.querySelectorAll('.window h2')].map(h=>h.textContent)), names=()=>p.evaluate(async()=>(await tab.cosmic('files')).files.map(f=>f.path).filter(n=>!n.startsWith('.')));
- const line=()=>p.locator('.live input').last().inputValue(), soon=(f,...a)=>p.waitForFunction(f,...a,{timeout:15000}), close=n=>p.evaluate(n=>{for(const w of document.querySelectorAll('.window'))if(w.querySelector('h2').textContent.startsWith(n))w.querySelector('.close').click()},n);
+ const line=()=>p.locator('.live .entry').last().inputValue(), soon=(f,...a)=>p.waitForFunction(f,...a,{timeout:15000}), close=n=>p.evaluate(n=>{for(const w of document.querySelectorAll('.window'))if(w.querySelector('h2').textContent.startsWith(n))w.querySelector('.close').click()},n);
  const kept=async n=>{for(let i=0;!(await names()).includes(n);i++){assert(i<100,n+' was not kept');await p.waitForTimeout(100)}};
  const pic=png(640,400);
  assert(await give('dragover','#desk',[['grad.png',pic]]));assert(await p.evaluate(()=>document.body.classList.contains('drag')));
  assert(await give('drop','#desk',[['grad.png',pic]]));await soon(()=>document.querySelector('.picture')?.naturalWidth===640);await soon(()=>document.body.innerText.includes('640 × 400, png'));
  assert((await heads()).some(h=>h==='grad.png'),await heads());assert(!await p.evaluate(()=>document.body.classList.contains('drag')));await p.screenshot({path:L.dir+'/i1.png'});
  // The same name again, a paste, and names that would hide a file or leave the directory.
- await give('paste','.live input',[['grad.png',pic]]);await kept('grad-2.png');
+ await give('paste','.live .entry',[['grad.png',pic]]);await kept('grad-2.png');
  await give('drop','#desk',[['.bashrc','x'],['../.root/x','y'],['notes.txt','hello']]);await kept('notes.txt');
  console.log(await names());assert(!(await p.evaluate(async()=>(await tab.cosmic('files')).files.map(f=>f.path))).some(n=>/^\.(bash|\.)/.test(n)));
  await close('grad');await close('Files');
  // A line that is begun takes the name; text beside a picture is text.
- await p.locator('.live input').last().fill('cosmic image ');await give('drop','.term',[['a b(1).png',png(100,300)]]);await soon(()=>[...document.querySelectorAll('.live input')].at(-1).value.includes('1'));
- assert.equal(await line(),'cosmic image a\\ b\\(1\\).png ');assert(!await give('paste','.live input',[['image.png',pic]],'cells'));
+ await p.locator('.live .entry').last().fill('cosmic image ');await give('drop','.term',[['a b(1).png',png(100,300)]]);await soon(()=>[...document.querySelectorAll('.live .entry')].at(-1).value.includes('1'));
+ assert.equal(await line(),'cosmic image a\\ b\\(1\\).png ');assert(!await give('paste','.live .entry',[['image.png',pic]],'cells'));
  await p.keyboard.press('Enter');await p.waitForTimeout(200);await t.idle();console.log(await t.text());await t.run('cosmic image grad.png');await t.run('cosmic image grad.png | cat');
  const shown=await p.evaluate(()=>[...document.querySelectorAll('.term img')].map(i=>[i.naturalWidth,i.naturalHeight,Math.round(i.getBoundingClientRect().width),Math.round(i.getBoundingClientRect().height)]));console.log(shown);assert.equal(shown.length,2);await p.screenshot({path:L.dir+'/i2.png'});
  // A program prints pictures by the module, in parts that come apart.
@@ -37,7 +37,7 @@ const SVG='<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><scrip
  assert.equal(await p.evaluate(()=>self.pwned),undefined);await t.run('open grad.png');await soon(()=>document.querySelector('.picture'));
  await give('drop','#desk',[['cut.png',pic.subarray(0,20)]]);await soon(()=>[...document.querySelectorAll('.window .empty')].some(e=>/damaged/.test(e.textContent)));
  // Names that a shell would read otherwise: a space of macOS, an option, a line's end of Unicode.
- await p.locator('.live input').last().fill('cosmic image ');await give('drop','.term',[['at 4\u202fPM.png',png(20,20)],['--x.png',png(20,20)],['a\u2028b.png',png(20,20)]]);await soon(()=>[...document.querySelectorAll('.live input')].at(-1).value.includes('a-b'));
+ await p.locator('.live .entry').last().fill('cosmic image ');await give('drop','.term',[['at 4\u202fPM.png',png(20,20)],['--x.png',png(20,20)],['a\u2028b.png',png(20,20)]]);await soon(()=>[...document.querySelectorAll('.live .entry')].at(-1).value.includes('a-b'));
  const n=await p.locator('.term img').count();await p.keyboard.press('Enter');await t.idle();assert.equal(await p.locator('.term img').count(),n+3);
  // Pictures of few bytes and many pixels do not pile up.
  await p.evaluate(b=>{for(let i=0;i<200;i++)tab.front().print('\x1b_Ga=T,f=100;'+b+'\x1b\\')},(()=>{const b=Buffer.from(png(1,1));b.writeUInt32BE(8000,16);b.writeUInt32BE(8000,20);return b.toString('base64')})());assert(await p.locator('.term img').count()<20);

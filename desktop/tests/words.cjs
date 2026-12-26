@@ -3,7 +3,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
 (async()=>{
   const phone=!!process.env.PHONE,opt=phone?{viewport:{width:402,height:812},isMobile:true,hasTouch:true}:{};let n=0,p;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
-  const wait=ms=>p.waitForTimeout(ms),term=()=>p.locator('.term').first(),input=()=>term().locator('.live input'),text=()=>term().innerText();
+  const wait=ms=>p.waitForTimeout(ms),term=()=>p.locator('.term').first(),input=()=>term().locator('.live .entry'),text=()=>term().innerText();
   const agents=()=>term().locator('.live').evaluate(x=>x.classList.contains('agents')),shot=async name=>{if(process.env.SHOTS)await p.screenshot({path:`${process.env.SHOTS}/${name}${phone?'-phone':''}.png`});};
   const aims=async line=>{await input().fill('');await input().pressSequentially(line);await wait(250);const got=await agents();await input().fill('');return got;};
   if(!phone){
