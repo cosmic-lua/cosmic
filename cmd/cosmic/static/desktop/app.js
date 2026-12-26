@@ -6,7 +6,7 @@ import {Kernel, from64, to64} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
-import {about, desks, first, fresh, hold, named as addressed, names as address, remove, tidy} from './desks.js';
+import {about, desks, first, fresh, hold, leave, named as addressed, names as address, remove, tidy} from './desks.js';
 import {Agent, Asker, Hosts, named, plainly} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
@@ -386,7 +386,7 @@ function splash(title, text, act, does, more = false, others = []) {
   covered('gate', true); $('gate').hidden = false; heaven.open(hurry);
   $('title').textContent = title; $('note').textContent = text;
   $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('act').disabled = false;
-  $('over').hidden = !more; $('over').textContent = 'Start over'; delete $('over').dataset.sure;
+  $('over').hidden = !more; $('over').disabled = false; $('over').textContent = 'Start over'; delete $('over').dataset.sure;
   for (const one of $('gate').querySelectorAll('.other')) one.remove();
   $('gate').append(...others.map(([text, does, why]) => { const one = el('button', text, {className: 'other', onclick: does}); if (why) one.append(el('small', why)); return one; }));
 }
@@ -1831,12 +1831,12 @@ async function bring(id, all) {
       await start('to come');
       await tab.command({...given, locked: false}); await tab.sealed_by(passkey); await tab.command({...given, locked: true});
       const came = (await cosmic('store', {what: 'id'})).id, there = all.find(one => one.id === came);
-      if (there) { halt(); await remove(pool); picked = {name: there.name}; address(came); return begin(); }
+      if (there) { halt(); await remove(pool); leave(); picked = {name: there.name}; address(came); return begin(); }
       await cosmic('called', {pool, name: came});
       address(came); halt();
       if (id && came !== id) untold += `That passkey opens desktop ${came}, not ${id}.\n`;
     } catch (error) {
-      if (keep.pool === pool) { halt(); keep.pool = null; await remove(pool).catch(error => note(error.message)); }
+      if (keep.pool === pool) { halt(); keep.pool = null; await remove(pool).catch(error => note(error.message)); leave(); }
       say(error.name === 'NotAllowedError' ? NO_PASSKEY : error.message);
       works(false);
       return;
@@ -1874,7 +1874,10 @@ async function land() {
   // Loaded again, it makes no other.
   if (id === 'new') address('');
   // Another tab may have changed its lock before it let go.
-  if (store) store = (await desks()).find(one => one.name === pool);
+  if (store) {
+    store = (await desks()).find(one => one.name === pool);
+    if (!store) { leave(); picked = null; return land(); }
+  }
   Object.assign(keep, {pool, lock: store?.lock ?? null});
   if (store?.broken) throw new Error(store.broken);
   if (!store) {

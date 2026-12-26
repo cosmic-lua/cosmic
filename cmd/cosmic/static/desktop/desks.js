@@ -24,11 +24,13 @@ export async function hold(name) {
   // A page from before a browser could have several takes this lock for itself, and erases every desktop but its own: never beside one.
   if (!await (alone ??= locked(BASE, 'shared'))) { alone = null; return false; }
   if (mine === name) return true;
-  release?.(); mine = release = null;
+  leave();
   if (!await locked(lock_of(name), 'exclusive', over => { release = over; })) return false;
   mine = name;
   return true;
 }
+/** Lets go of the desktop that this tab has. */
+export function leave() { release?.(); mine = release = null; }
 /** The directories of the desktops that tabs have now, this one's too. */
 const used = async () => new Set((await navigator.locks.query()).held.map(({name}) => name).filter(name => name.startsWith(lock_of(''))).map(name => name.slice(lock_of('').length)));
 /** Holds a desktop that is yet to be made, where there is none and no other tab makes one: its name, or null. */

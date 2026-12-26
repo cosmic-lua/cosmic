@@ -51,10 +51,11 @@ async function make(pool, key, whole) {
   const at = await pooled(pool, true);
   await put(at, 'key', to64(key)); await put(at, 'lock', ''); if (whole) await put(at, 'whole', 'yes');
 }
-/** Notes the id of the desktop in the pool, which is whole. */
+/** Notes the id of the desktop in the pool, which is whole. The word that says so is written once, as a desktop is erased without it. */
 async function called({pool, name}) {
   const at = await pooled(pool);
-  await put(at, 'id', name); await put(at, 'whole', 'yes');
+  const said = await at.getFileHandle('whole').then(async file => (await file.getFile()).text(), () => '');
+  await put(at, 'id', name); if (said !== 'yes') await put(at, 'whole', 'yes');
 }
 /** Writes `text` in the file `name` of the pool, where that is given, and then empties the file `other`: these are `key`, which holds the
  *  key as it is, and `lock`, which holds it sealed. One of them is whole at every moment. Gives why the other has not been emptied. */
