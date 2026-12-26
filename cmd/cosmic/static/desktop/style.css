@@ -197,7 +197,11 @@ body.asking #comment { display: none; } #comment { position: fixed; z-index: 214
 .numbered > :is(textarea, .colors) { padding-left: 46px; } .numbered .colors { counter-reset: line; } .numbered .colors > div { position: relative; } .numbered .colors > div::before { counter-increment: line; content: counter(line); position: absolute; top: 0; right: 100%; margin-right: 12px; white-space: pre; color: var(--faint); opacity: .7; }
 .editor .colored, .line .colored { color: transparent; }
 .h-comment { color: #8a8a8a; } .h-string { color: #97c4ff; } .h-number { color: #96d9f6; } .h-constant { color: #ffcc81; } .h-keyword { color: #b969f3; } .h-function { color: #ba8ffd; } .h-type { color: #e290f0; }
-.h-property { color: #ffa359; } .h-operator { color: #08c0ef; } .h-heading { color: #ffa359; font-weight: 600; } .h-strong { color: #ffcc81; font-weight: 600; } .h-emphasis { color: #b969f3; } .h-link { color: #ba8ffd; }
+.h-property { color: #ffa359; } .h-operator { color: #08c0ef; } .h-link { color: #ba8ffd; }
+/* Markdown is read as it will look, with its marks still there, and pale. Each letter keeps its width, so that it lies under the one of the field. */
+.h-heading, .h-strong { font-weight: 600; } .h-emphasis { font-style: italic; } .h-mark { color: var(--faint); } .h-quote { color: var(--soft); }
+/* Prose has lines of 72 letters at most, in the middle, with more room between them. */
+.prose > * { padding-inline: max(16px, calc((100% - 72ch) / 2)); line-height: 1.7; } .prose.numbered > * { padding-left: max(46px, calc((100% - 72ch) / 2)); }
 textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: none; color: var(--ink); outline: none; caret-color: var(--blue); }
 
 /* The parts of an app that is Teal alone: views.js. */
