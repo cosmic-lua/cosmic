@@ -30,6 +30,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Der = require("internal.cosmic.der")
 local Failure = require("cosmic.failure")
+local type Time = require("cosmic.time")
 -- The raw module behind it; see cosmic/store.tl for why it is off the
 -- public surface.
 local raw_x509 = require("internal.cosmic.x509")
@@ -85,7 +86,7 @@ local record X509
     anchors: {Codec.Bytes}
     --- When the chain must be valid, in nanoseconds since the epoch, as
     --- [`Clock.now_ns`] reads it; now when nil.
-    at_ns?: integer
+    at_ns?: Time.Instant
     --- A DNS name the leaf's subjectAltName must hold, matched as TLS
     --- matches a host (a wildcard covers one label). The subject's
     --- common name is never matched. Not empty.

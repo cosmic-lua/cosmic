@@ -165,20 +165,14 @@ local class Store
   mut settling: integer
   mut stays: integer
 
-  --- A string that the store holds by `name`, "" for none.
-  function kept(self, name: string): string
-    local held = self.keys:read(name)
-    return if held is string then held else "" end
-  end
-
   --- Whether this device keeps its desktop at the server.
   function on(self): boolean
-    return self:kept("store.on") ~= ""
+    return self.keys:kept("store.on") ~= ""
   end
 
   --- The save that is kept by `name`: `store.last`, the last one that this device made or took, or `store.tried`, whose answer may be lost.
   function known(self, name: string): Known
-    local held = object(self:kept(name))
+    local held = object(self.keys:kept(name))
     local pieces: mut {string} = {}
     for i, one in ipairs(Json.array_of(held["pieces"]) or {}) do
       pieces[i] = Json.string_of(one) or ""
@@ -374,7 +368,7 @@ end
 
 --- Keeps the key of a door that this device made or opened, to delete it with the desktop.
 local function known_door(store: Store, key: string): (true) | (nil, Failure)
-  local name, held = Codec.hex(key), store:kept("store.doors")
+  local name, held = Codec.hex(key), store.keys:kept("store.doors")
   if held:find(name, 1, true) ~= nil then return true end
   return store.keys:write("store.doors", held .. name .. "\n")
 end
@@ -429,7 +423,7 @@ end
 
 --- What the server has that this device has not seen.
 local function news(store: Store): (News) | (nil, Failure)
-  local key = Codec.unhex(store:kept("store.key"))
+  local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil then return nil, Failure.new("this desktop is not stored") end
   local mark, why = Carry.mark(store.keys, store.files)
   if mark == nil then return nil, why end
@@ -450,7 +444,7 @@ local function news(store: Store): (News) | (nil, Failure)
   end
   -- One whose answer was lost, and which the server took, is the last one that this device made.
   if tried.number > last.number and save.number >= tried.number and has(tried) then
-    local ok, why3 = store:note(tried, if last.number > 0 then followed(last.number, last.pieces, store:kept("store.after")) else "" end, true)
+    local ok, why3 = store:note(tried, if last.number > 0 then followed(last.number, last.pieces, store.keys:kept("store.after")) else "" end, true)
     if ok == nil then return nil, why3 end
     last = tried
   end
@@ -502,7 +496,7 @@ end
 --- Saves the desktop where something changed since the last save, or where `always`: whether it was saved, or the save of another device
 --- that is in the way.
 local function save(store: Store, always: boolean): (Saved) | (nil, Failure)
-  local key = Codec.unhex(store:kept("store.key"))
+  local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil then return nil, Failure.new("this desktop is not stored") end
   local box = desk_of(key)
   local mark, why = Carry.mark(store.keys, store.files)
@@ -533,7 +527,7 @@ local function save(store: Store, always: boolean): (Saved) | (nil, Failure)
   ok, why4 = Carry.note(store.keys, path)
   if ok == nil then return nil, why4 end
   local at = Clock.now_ns() // 1000000
-  local after = if last.number > 0 then followed(last.number, last.pieces, store:kept("store.after")) else "" end
+  local after = if last.number > 0 then followed(last.number, last.pieces, store.keys:kept("store.after")) else "" end
   -- What the server still has is not sent again, but for once where it says that a piece is not there.
   local known: mut {string: boolean} = {}
   for _, name in ipairs(last.pieces) do
@@ -652,7 +646,7 @@ local function taken(store: Store, key: string, there: Save, how: Taking): (Carr
   if ok == nil then return nil, why end
   local aside, why2 = Carry.replace(store.keys, store.files, store.dir, path, { theirs = how.theirs, folder = how.folder, done = function(aside: Carry.Aside): (true) | (nil, Failure)
     -- What the person was not told yet stays.
-    return store.keys:write("store.said", store:kept("store.said") .. told(aside))
+    return store.keys:write("store.said", store.keys:kept("store.said") .. told(aside))
   end })
   if aside == nil then return nil, why2 end
   -- What only this device had is a change to save; and where this one goes on, so is all of it.
@@ -666,7 +660,7 @@ end
 --- Deletes the box of the desktop of `key`, with the doors that this device knows, and forgets it here.
 local function finish(store: Store, key: string): (true) | (nil, Failure)
   local boxes: mut {Box} = {}
-  for name in store:kept("store.doors"):gmatch("%x+") do
+  for name in store.keys:kept("store.doors"):gmatch("%x+") do
     local door = Codec.unhex(name)
     if door ~= nil then boxes[#boxes + 1] = box_of(derived(door, "the name of a door")) end
   end
@@ -694,7 +688,7 @@ local function asked(store: Store, method: string, path: string, body: string): 
   local turn, busy = alone(store)
   if turn == nil then return nil, busy end
   local _ <close> = turn
-  local key = Codec.unhex(store:kept("store.key"))
+  local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil or not store:on() then
     return nil, Failure.new("this desktop is not stored: `cosmic desktop store on` begins")
   end
@@ -744,7 +738,7 @@ local function hung(store: Store, secret: string, key: string): (true) | (nil, F
   -- Until that is done, `cosmic desktop store` says that it is not.
   local ok, why = store.keys:write("store.due", "yes")
   if ok == nil then return nil, why end
-  ok, why = hang(store, secret, key, store:kept("store.invite"))
+  ok, why = hang(store, secret, key, store.keys:kept("store.invite"))
   if ok == nil then return nil, why end
   -- Until then the title is that of the passkey before, which opens it still.
   return store.keys:write_all({ ["store.due"] = "", ["store.title"] = "" })
@@ -753,7 +747,7 @@ end
 --- The key of the desktop, once its box is made with `invite`: nothing is in it yet.
 local function prepared(store: Store, invite: string): (string) | (nil, Failure)
   if store:on() then return nil, Failure.new("this desktop is stored already") end
-  local key = Codec.unhex(store:kept("store.key"))
+  local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil or #key ~= 32 then
     local random, why = Rand.entropy(32)
     if random == nil then return nil, why end
@@ -766,7 +760,7 @@ local function prepared(store: Store, invite: string): (string) | (nil, Failure)
   local there, why4 = store:ask(desk_of(key), "GET", "", "")
   if there == nil then return nil, why4 end
   -- The invite that made it makes its doors too, whichever is given now.
-  if there.status == 200 and store:kept("store.invite") ~= "" then return key end
+  if there.status == 200 and store.keys:kept("store.invite") ~= "" then return key end
   local ok, why3 = store.keys:write("store.invite", invite)
   if ok == nil then return nil, why3 end
   ok, why3 = made(store, desk_of(key), "desk", invite)
@@ -825,7 +819,7 @@ function Stored.door(store: Store, secret: string): (true) | (nil, Failure)
   local turn, busy = alone(store)
   if turn == nil then return nil, busy end
   local _ <close> = turn
-  local key = Codec.unhex(store:kept("store.key"))
+  local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil or not store:on() then return nil, Failure.new("this desktop is not stored") end
   return hung(store, secret, key)
 end
@@ -873,7 +867,7 @@ function Stored.open(store: Store, secret: string, folder: string): (Carry.Aside
   if there == nil then return nil, why2 end
   if there == false then return nil, Failure.new(NO_DOOR) end
   -- One that this device began to store and did not finish goes.
-  local began = Codec.unhex(store:kept("store.key"))
+  local began = Codec.unhex(store.keys:kept("store.key"))
   if began ~= nil and #began == 32 and began ~= door.key then
     local ended, why5 = finish(store, began)
     if ended == nil then return nil, why5 end
@@ -894,7 +888,7 @@ end
 
 --- `size` bytes for the use `what`, the same on each device that has this stored desktop.
 function Stored.derive(store: Store, what: string, size: integer): (string) | (nil, Failure)
-  local key = Codec.unhex(store:kept("store.key"))
+  local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil or #key ~= 32 then return nil, Failure.new("this desktop is not stored") end
   return Hash.hkdf("sha256", key, "", VERSION .. ": " .. what, size)
 end
@@ -1004,7 +998,7 @@ function Stored.settle(store: Store, theirs: boolean, folder: string): (Carry.As
   local turn, busy = alone(store)
   if turn == nil then return nil, busy end
   local _ <close> = turn
-  local key = Codec.unhex(store:kept("store.key"))
+  local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil then return nil, Failure.new("this desktop is not stored") end
   local found, why = news(store)
   if found == nil then return nil, why end
@@ -1026,7 +1020,7 @@ end
 
 --- What the person is to be told of what the last [`Stored.settle`] or [`Stored.open`] put aside, "" for nothing: once, but where `again`.
 function Stored.said(store: Store, again: boolean): (string) | (nil, Failure)
-  local said = store:kept("store.said")
+  local said = store.keys:kept("store.said")
   if said ~= "" and not again then
     local ok, why = store.keys:write("store.said", "")
     if ok == nil then return nil, why end
@@ -1039,7 +1033,7 @@ function Stored.finish(store: Store): (true) | (nil, Failure)
   local turn, busy = alone(store)
   if turn == nil then return nil, busy end
   local _ <close> = turn
-  local key = Codec.unhex(store:kept("store.key"))
+  local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil or #key ~= 32 then return nil, Failure.new("this desktop is not stored") end
   return finish(store, key)
 end

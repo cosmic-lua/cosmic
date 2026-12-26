@@ -76,8 +76,7 @@ local class Tunnel
   mut turn: integer
 
   function kept(self, name: string): string
-    local held, _ = self.keys:read("wireguard." .. name)
-    return if held is string then held else "" end
+    return self.keys:kept("wireguard." .. name)
   end
 
   --- Whether the tab is to have its tunnel, up now or not.

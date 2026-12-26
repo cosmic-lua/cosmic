@@ -22,6 +22,12 @@ local class Keys is Store.State
       { name, Sqlite.blob(value) })
   end
 
+  --- The string that is kept as `name`, "" for none.
+  function kept(self, name: string): string
+    local held, _ = self:read(name)
+    return if held is string then held else "" end
+  end
+
   --- Writes all of `values`, by their names, or none.
   function write_all(self, values: {string: string}): (true) | (nil, Failure)
     return self.db:transact(function(): (true) | (nil, Failure)

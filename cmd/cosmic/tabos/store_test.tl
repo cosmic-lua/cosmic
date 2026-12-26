@@ -283,11 +283,11 @@ local function test_a_desktop_goes_to_another_device_with_the_passkey_alone(tmp:
     assert(Stored.find(phone, OTHER) == nil)
     assert(#assert(Stored.open(phone, ONE, "before")).paths == 2)
     assert(text(phone, "notes.md") == "a note" and text(phone, "before/notes.md") == "another note" and text(phone, "before/mine.txt") == "of the phone" and text(phone, "mine.txt") == "none")
-    assert(phone:kept("secret.openrouter") == "a key" and phone:kept("_machinekey") == "" and phone:kept("tab.down") == "yes")
+    assert(phone.keys:kept("secret.openrouter") == "a key" and phone.keys:kept("_machinekey") == "" and phone.keys:kept("tab.down") == "yes")
     assert(#assert(Fs.list(phone.work)) == 0, "nothing that is open is left behind")
     -- Nothing that the server saw is open.
     for _, body in ipairs(it.seen) do
-      for _, secret in ipairs({ "a note", "notes.md", "a key", mac:kept("store.key") }) do
+      for _, secret in ipairs({ "a note", "notes.md", "a key", mac.keys:kept("store.key") }) do
         assert(body:find(secret, 1, true) == nil)
       end
     end
@@ -296,7 +296,7 @@ local function test_a_desktop_goes_to_another_device_with_the_passkey_alone(tmp:
     local news = assert(Stored.look(mac))
     assert(news.newer ~= nil and not news.changed)
     assert(#assert(Stored.settle(mac, true, "before")).paths == 0)
-    assert(text(mac, "before/mine.txt") == "of the phone" and mac:kept("_machinekey") == "the node's" and mac:kept("tab.down") == "")
+    assert(text(mac, "before/mine.txt") == "of the phone" and mac.keys:kept("_machinekey") == "the node's" and mac.keys:kept("tab.down") == "")
     news = assert(Stored.look(mac))
     assert(news.newer == nil and not news.changed)
     assert(not assert(Stored.save(mac, false)).saved, "nothing changed")
@@ -430,7 +430,7 @@ local function test_who_may_begin_and_what_ends(tmp: string)
     assert(Stored.door(mac, OTHER))
     assert(Stored.open(phone, OTHER, "before"))
     assert(Stored.finish(mac))
-    assert(not mac:on() and mac:kept("store.key") == "")
+    assert(not mac:on() and mac.keys:kept("store.key") == "")
     assert(phone.files:write("a.txt", "one"))
     local saved, ended = Stored.save(phone, false)
     assert(saved == nil and tostring(ended):find("was deleted", 1, true) ~= nil and not phone:on())
@@ -490,7 +490,7 @@ local function test_a_desktop_is_stored_and_opened_by_a_talk(tmp: string)
     assert(talked(mac, {}, {}):find("03:04:06, Mac", 1, true) ~= nil)
     for _, odd in ipairs({ "", "cosmic", title .. "\27[2J", title .. "\n" }) do
       assert(Stored.called(mac, odd))
-      assert(mac:kept("store.title") == "")
+      assert(mac.keys:kept("store.title") == "")
     end
     said, did = talked(phone, { "open" }, {})
     assert(said:find("https://use.cosmic.as/#open", 1, true) ~= nil and did == "")
@@ -503,7 +503,7 @@ local function test_a_desktop_is_stored_and_opened_by_a_talk(tmp: string)
     assert(said == "no lock" and not phone:on())
     said, did = talked(phone, { "open", "--here" }, { typed = { "yes" }, secret = ONE, title = title })
     assert(said == "" and did:find("|ask by hand Open the desktop saved at noon in the place of this one%?.* %[y/n%] |replace {}|seal {}|reload {}") ~= nil, did)
-    assert(phone:on() and phone:kept("store.title") == title)
+    assert(phone:on() and phone.keys:kept("store.title") == title)
     -- A desktop has the same id on each device.
     local id = assert(Carry.id(mac.keys))
     assert(#id == 4 and assert(Carry.id(phone.keys)) == id and talked(phone, {}, {}):find("^desktop    " .. id .. "\nstore      on\n") ~= nil)
@@ -757,21 +757,21 @@ local function test_keys_of_both_stay(tmp: string)
       assert(on.keys:write_all({ ["secret.github"] = "old", ["secret.openai"] = "both", ["secret.leaked"] = "a key", ["wireguard.config"] = "of the mac", ["wireguard.token"] = "its token", ["secret.suffix"] = "mac.ts.net" }))
       assert(on.keys:write("tab.control", "https://control.example"))
     end)
-    assert(phone:kept("wireguard.token") == "its token" and phone:kept("secret.suffix") == "mac.ts.net")
+    assert(phone.keys:kept("wireguard.token") == "its token" and phone.keys:kept("secret.suffix") == "mac.ts.net")
     assert(phone.keys:write_all({ ["secret.github"] = "new", ["secret.openai"] = "", ["secret.suffix"] = "phone.ts.net" }))
     assert(Stored.save(phone, false))
     assert(mac.keys:write_all({ ["secret.anthropic"] = "of the mac", ["secret.leaked"] = "" }))
     assert(Stored.settle(mac, true, "before"))
-    assert(mac:kept("secret.github") == "new" and mac:kept("secret.anthropic") == "of the mac" and mac:kept("secret.openai") == "" and mac:kept("secret.leaked") == "" and mac:kept("secret.suffix") == "mac.ts.net")
+    assert(mac.keys:kept("secret.github") == "new" and mac.keys:kept("secret.anthropic") == "of the mac" and mac.keys:kept("secret.openai") == "" and mac.keys:kept("secret.leaked") == "" and mac.keys:kept("secret.suffix") == "mac.ts.net")
     assert(assert(Stored.save(mac, false)).saved, "the key that only the mac had goes to the others")
     assert(phone.keys:write("secret.openrouter", "of the phone"))
     assert(Stored.settle(phone, false, "elsewhere"))
-    assert(phone:kept("secret.anthropic") == "of the mac" and phone:kept("secret.openrouter") == "of the phone" and phone:kept("secret.github") == "new")
+    assert(phone.keys:kept("secret.anthropic") == "of the mac" and phone.keys:kept("secret.openrouter") == "of the phone" and phone.keys:kept("secret.github") == "new")
     -- A tunnel is one thing: none is made of two.
     local other = device(it, tmp, "other")
     assert(other.keys:write_all({ ["wireguard.config"] = "of the other", ["secret.github"] = "of the other" }))
     assert(Stored.open(other, ONE, "before"))
-    assert(other:kept("wireguard.config") == "of the other" and other:kept("wireguard.token") == "" and other:kept("secret.github") == "new")
+    assert(other.keys:kept("wireguard.config") == "of the other" and other.keys:kept("wireguard.token") == "" and other.keys:kept("secret.github") == "new")
   end)
 end
 
@@ -889,7 +889,7 @@ local function test_a_begin_that_was_cut_off_keeps_what_others_have(tmp: string)
     assert(Stored.save(phone, false))
     assert(Stored.open(mac, OTHER, "before") == nil and not desk(it).gone)
     assert(Stored.door(mac, ONE))
-    assert(mac:kept("store.due") == "" and assert(Stored.look(mac)).newer ~= nil)
+    assert(mac.keys:kept("store.due") == "" and assert(Stored.look(mac)).newer ~= nil)
   end)
 end
 
@@ -912,7 +912,7 @@ local function test_a_key_that_gives_way_is_kept(tmp: string)
       desk(it).pieces[name] = body
     end
     assert(#assert(Stored.settle(mac, true, "before")).services == 1)
-    assert(phone:kept("secret.github") == "old" and mac:kept("secret.github") == "old" and mac:kept("secret.github.other") == "new of mac")
+    assert(phone.keys:kept("secret.github") == "old" and mac.keys:kept("secret.github") == "old" and mac.keys:kept("secret.github.other") == "new of mac")
     local said = assert(Stored.said(mac, true))
     assert(said:find("cosmic desktop store key github", 1, true) ~= nil and assert(Stored.said(mac, false)) == said and assert(Stored.said(mac, false)) == "")
     -- The other device has it too, and each of three keys stays.
@@ -921,7 +921,7 @@ local function test_a_key_that_gives_way_is_kept(tmp: string)
     assert(Stored.settle(phone, false, "elsewhere"))
     assert(assert(Stored.save(phone, false)).saved)
     assert(Stored.settle(mac, true, "before"))
-    assert(mac:kept("secret.github") == "new of phone" and mac:kept("secret.github.other") == "new of mac", mac:kept("secret.github.other"))
+    assert(mac.keys:kept("secret.github") == "new of phone" and mac.keys:kept("secret.github.other") == "new of mac", mac.keys:kept("secret.github.other"))
   end)
 end
 
@@ -954,7 +954,7 @@ local function test_a_begin_with_no_door_yet_says_so(tmp: string)
     assert(Stored.begin(mac, INVITE, ONE) == nil)
     assert(mac.keys.db:exec("DROP TRIGGER cut"))
     if mac:on() then
-      assert(mac:kept("store.due") ~= "")
+      assert(mac.keys:kept("store.due") ~= "")
     else
       assert(Stored.begin(mac, INVITE, ONE))
     end
@@ -1011,7 +1011,7 @@ local function test_a_key_that_gave_way_elsewhere_is_kept(tmp: string)
     local news = assert(Stored.look(phone))
     assert(news.newer ~= nil and not news.changed)
     assert(Stored.settle(phone, true, "before"))
-    assert(phone:kept("secret.github") == "old" and phone:kept("secret.github.other") == "new of phone")
+    assert(phone.keys:kept("secret.github") == "old" and phone.keys:kept("secret.github.other") == "new of phone")
   end)
 end
 
@@ -1111,7 +1111,7 @@ local function test_what_is_as_it_once_was_is_a_change_too(tmp: string)
     end
     local news = assert(Stored.look(mac))
     assert(Stored.settle(mac, true, "before"))
-    assert(news.changed and mac:kept("secret.github") == "K1")
+    assert(news.changed and mac.keys:kept("secret.github") == "K1")
   end)
 end
 
@@ -1144,7 +1144,7 @@ local function test_what_was_put_aside_is_told_after_a_cut(tmp: string)
     assert(Stored.settle(mac, true, "before") == nil)
     assert(mac.keys.db:exec("DROP TRIGGER cut"))
     assert(Stored.settle(mac, true, "again"))
-    assert(mac:kept("secret.github") == "P" and mac:kept("secret.github.other") == "M")
+    assert(mac.keys:kept("secret.github") == "P" and mac.keys:kept("secret.github.other") == "M")
     assert(assert(Stored.said(mac, true)):find("desktop store key github", 1, true) ~= nil)
   end)
 end
@@ -1227,7 +1227,7 @@ local function test_a_store_that_was_begun_can_be_ended(tmp: string)
     assert(Stored.prepare(mac, INVITE))
     assert(not mac:on())
     assert(Stored.finish(mac))
-    assert(desk(it).gone and mac:kept("store.key") == "")
+    assert(desk(it).gone and mac.keys:kept("store.key") == "")
     -- One that was begun with one invite goes on with it, as the server gives a door only where that made the desk.
     assert(Stored.prepare(mac, INVITE))
     assert(Stored.begin(mac, SECOND, ONE))
@@ -1238,7 +1238,7 @@ local function test_a_store_that_was_begun_can_be_ended(tmp: string)
     -- A passkey that has a desktop leaves no second box.
     assert(Stored.begin(phone, INVITE, OTHER))
     assert(Stored.begin(mac, INVITE, OTHER) == nil)
-    assert(mac:kept("store.key") == "")
+    assert(mac.keys:kept("store.key") == "")
     local count = 0
     for _, box in pairs(it.boxes) do
       if box.kind == "desk" and not box.gone then count = count + 1 end
