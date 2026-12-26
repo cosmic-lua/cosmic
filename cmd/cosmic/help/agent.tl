@@ -69,7 +69,7 @@
 ---   `--model` takes. With no name it lists the models of the providers
 ---   whose key is set, a `*` before the one that fresh sessions ask.
 ---   `--clear` forgets the choice, which is kept in
----   `~/.config/cosmic/agent-model`.
+---   `~/.config/cosmic/settings`.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `show` prints a kept session as Markdown: the newest in this
 ---   directory, or `--session`'s. `--full` prints every line of it.

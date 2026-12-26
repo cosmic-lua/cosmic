@@ -9,7 +9,7 @@ import {bare} from './terminal.js';
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTES_MOST = 6;
+const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTES_MOST = 6, JUDGED_MOST = 12;
 
 /** The words of a message, as the model's API takes one. */
 const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
@@ -21,10 +21,10 @@ const ANSWERED = '(What was pressed and filled in, in your question. You wrote i
 
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program; `render(text)`, Markdown as nodes;
-   *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
+   *  `models()`; `key(name)`, which asks for one; `front(w)`; `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page) {
-    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
+    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], wanted: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0, picked: null});
     this.log = el('div', 'talk'); this.log.role = 'log'; this.end = ends(this.log);
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
@@ -85,6 +85,8 @@ export class Chat {
     }
     for (const choice of question.choices.length ? question.choices : ['Send']) { const button = el('button', question.choices.length ? '' : 'main', choice); button.value = choice; buttons.append(button); }
     card.append(buttons);
+    // A script's click makes a submit event that counts as trusted, so it ends here. Enter in a field is a trusted click.
+    buttons.onclick = event => { if (!event.isTrusted) event.preventDefault(); };
     card.onsubmit = event => {
       event.preventDefault();
       // It may have come up under a finger that meant something else.
@@ -117,8 +119,9 @@ export class Chat {
     if (this.closed) return;
     const mine = ++this.epoch;
     this.log.replaceChildren(); this.question = null;
-    const {length} = await this.page.models();
+    const signed = await this.page.models(), {length} = signed;
     if (mine !== this.epoch) return;
+    if (!this.program) this.signed = String(signed);
     if (!length) return this.keyless();
     // A program in a terminal writes the session: it is shown once that ends.
     this.later = this.page.elsewhere();
@@ -151,17 +154,17 @@ export class Chat {
   }
   /** Starts the session `id`: the newest where it is null, and a new one where it is 0. */
   begin(show) {
-    const {id} = this, of = decoder(), complaints = [], errors = decoder();
+    const {id} = this, to = this.picked ?? (id === 0 ? this.model : null), of = decoder(), complaints = [], errors = decoder();
     let text = '', settle, there = false;
     const ready = new Promise(done => { settle = done; });
-    const {agent, program} = this.page.start(['--keep-warm', '0', ...(id ? ['--session', String(id)] : id === 0 ? (this.model ? ['--model', this.model] : []) : ['--continue'])], (bytes, fd) => {
+    const {agent, program} = this.page.start(['--keep-warm', '0', ...(id ? ['--session', String(id)] : id === 0 ? [] : ['--continue']), ...(to ? ['--model', to] : [])], (bytes, fd) => {
       if (this.program !== program) return;
       if (fd === 2) return void complaints.push(errors.decode(bytes, {stream: true}));
       text += of.decode(bytes, {stream: true});
       for (let cut; (cut = text.indexOf('\n')) >= 0; text = text.slice(cut + 1)) {
         let event;
         try { event = JSON.parse(text.slice(0, cut)); } catch { continue; }
-        if (event.type === 'session') { there = true; this.id = event.id; this.page.remember(event.id); if (show) this.give({type: 'history'}); else settle(true); }
+        if (event.type === 'session') { there = true; this.id = event.id; this.answers(event.model); if (show) this.give({type: 'history'}); else settle(true); }
         else if (event.type === 'history') settle(true);
         else this.heard(event);
       }
@@ -171,15 +174,22 @@ export class Chat {
       agent.end();
       if (this.program !== program) return settle(false);
       this.program = this.agent = null;
-      if (!there && id !== 0 && status !== 130) return settle('none');
-      this.starting = null;
       const why = complaints.join('').replace(/^cosmic: agent: (rpc: )?/gm, '').trim(), {busy} = this;
+      if (!there && id !== 0 && /^no session /m.test(why)) return settle('none');
+      this.starting = null;
       this.rest();
-      if (busy && status !== 130) this.bad(why || 'The agent ended.');
+      // One that only shows the talk may find no key for its model: another model goes on with it.
+      if (status !== 130) { if (busy) this.bad(why || 'The agent ended.'); else if (!there) this.note(why); }
       settle(false);
     });
     return ready;
   }
+  /** Has the model `name` answer from the next message on that begins a turn. */
+  picks(name) { this.picked = name; }
+  /** The model that is to answer what begins after this. */
+  get next() { return this.picked ?? this.model; }
+  /** Takes note that `model` answers, by the name that its company has for it, and not the one that a reply gives itself. */
+  answers(model) { this.model = /^claude-(opus|sonnet|haiku)/.exec(model)?.[1] ?? model; if (!this.picked) this.page.answers(model); }
   /** Lets go of the program, and of what waits for it. */
   drop() { this.epoch++; const {program} = this; this.program = this.agent = this.starting = null; program?.kill(130); }
   give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
@@ -196,10 +206,9 @@ export class Chat {
     if (no) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
     // One that comes back with the page learns its session first.
-    await this.opening;
     if (this.closed) throw new Error('that chat is closed');
-    const mine = this.epoch; clearTimeout(this.dozing);
-    const {length} = await this.page.models();
+    let mine = this.epoch; clearTimeout(this.dozing);
+    const signed = await this.page.models(), {length} = signed;
     if (mine !== this.epoch) { if (!page && !answers) this.keeps(text); return; }
     // The question stays, with what stands in its fields.
     if (!length && answers) return void this.note('There is no key for a model any more: cosmic key openrouter');
@@ -208,23 +217,32 @@ export class Chat {
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
-    const steers = this.busy; if (!alone) this.unsaid = [];
-    this.sent.push({text, steers, page, node: this.add(el('div', 'mine', text))}); this.down();
+    const steers = this.busy, own = !page && !answers; if (!alone) this.unsaid = [];
+    // A program has the keys that there were when it began.
+    if (this.picked && !steers && this.program && this.signed !== String(signed)) { this.drop(); mine = this.epoch; }
+    if (!this.program) this.signed = String(signed);
+    if (steers && own) this.wanted.push(text);
+    this.sent.push({text, steers, page, own, answers, node: this.add(el('div', 'mine', text))}); this.down();
     // What a page or another agent says answers no question of the person's.
     this.question?.keeps();
     if (!steers) this.work();
     // The first ask may only have found that there is no session yet.
-    const there = await (async () => await this.started() || (mine === this.epoch && await this.started()))().catch(error => { this.starting = null; this.note(error.message); return false; });
+    const there = await (async () => await this.started() || (mine === this.epoch && this.busy && await this.started()))().catch(error => { this.starting = null; this.note(error.message); return false; });
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
     if (!page) { this.agent.forgive(); this.page.by_person(); }
-    this.give({type: steers && this.busy ? 'steer' : 'prompt', text: (answers ? ANSWERED : '') + text});
+    text = (answers ? ANSWERED : '') + text;
+    if (steers && this.busy) this.give({type: 'steer', text});
+    else this.give({type: 'prompt', text, model: this.asked = this.picked ?? undefined});
   }
   /** The turn begins: its line says what goes on. */
   work() {
+    // An answer to its question goes on with what they asked for before.
+    const own = this.sent.filter(one => one.own).map(one => one.text);
+    if (own.length || !this.sent.at(-1)?.answers) this.wanted = own;
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now()};
+    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), asked: this.wanted, code: ''};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -234,6 +252,18 @@ export class Chat {
     if (this.turn.did.at(-1) !== said) this.turn.did.push(said);
     if (w) this.turn.windows.add(w);
     this.turn.says.textContent = said;
+  }
+  /** What auto mode said, {does, answer, why}. The person can tell the owner of the store that it was wrong: a refusal has a button for
+   *  that in sight, and the others have theirs in the turn's line. */
+  judged({does, answer, why}) {
+    const {turn} = this, said = `Auto mode ${{yes: 'let it', no: 'refused to'}[answer] ?? 'asked you before it could'} ${does}`, key = `${answer} ${does} ${why}`;
+    // A program may try the same again and again, and what was let by takes no room from what was refused.
+    if (!turn || turn.judged.has(key) || [...turn.judged].filter(one => one.startsWith(answer)).length >= JUDGED_MOST) return;
+    turn.judged.add(key);
+    const row = el('p', 'judged', `${said}: ${why} `), button = el('button', '', 'Was this wrong?'), parts = {request: turn.asked.join('\n\n'), code: turn.code};
+    button.onclick = event => { if (event.isTrusted) this.page.report({does, answer, why, ...parts}); };
+    row.append(button);
+    this.page.reports().then(may => { if (!may) return; if (answer === 'no') this.add(row); else turn.line.append(row); }, () => {});
   }
   /** The files that were there before, which the agent changed. */
   changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else { this.add(this.undos(names)); this.down(); } }
@@ -281,7 +311,7 @@ export class Chat {
   stop() {
     if (!this.busy || this.stopped) return;
     this.stopped = true; this.epoch++; this.turn.says.textContent = 'Stopping…';
-    const {program} = this, end = () => { if (this.busy && this.program === program) { this.drop(); this.rest(); this.note('Stopped.'); } };
+    const {turn} = this, end = () => { if (this.busy && this.turn === turn) { this.drop(); this.rest(); this.note('Stopped.'); } };
     this.give({type: 'abort'});
     this.stopping = setTimeout(end, STOP_MS);
   }
@@ -297,18 +327,17 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  fresh() { this.unasks(); this.drop(); this.rest(); this.unsaid = []; this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
   shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
+    if (event.type === 'model') { if (this.picked === this.asked) this.picked = null; return this.answers(event.model); }
     if (event.type === 'message') return this.message(event.message, event.past);
     if (event.type === 'delta') {
       if (typeof event.text !== 'string') return;
       if (this.turn) this.turn.first ??= performance.now() - this.turn.began;
       this.live ??= this.add(el('div', 'theirs live'), this.turn?.line ?? null);
       this.live.textContent += event.text; this.end_in_sight();
-    } else if (event.type === 'request') { if (event.request?.model) { const {model} = event.request; this.model = /^claude-(opus|sonnet|haiku)/.exec(model)?.[1] ?? model; this.page.title(model); } }
-    else if (event.type === 'end') {
+    } else if (event.type === 'end') {
       const {stopped} = this, late = !stopped && this.sent.some(one => one.steers);
       if (!event.ok && !stopped) this.said = `It failed: ${event.error ?? 'it did not work'}`;
       this.rest(late, event.ok);
@@ -325,9 +354,11 @@ export class Chat {
       this.live?.remove(); this.live = null;
       if (text.trim()) this.said = text;
       if (text.trim()) this.theirs(text, past ? at_end : turn?.line ?? null);
-      for (const {id, input} of blocks_of(content, 'tool_use')) {
+      const uses = blocks_of(content, 'tool_use'), code_of = input => typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2);
+      if (turn && !past && uses.length) turn.code = uses.map(({input}) => code_of(input)).join('\n\n');
+      for (const {id, input} of uses) {
         if (!turn || past) continue;
-        const code = el('pre', '', typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2));
+        const code = el('pre', '', code_of(input));
         const title = typeof input?.title === 'string' ? input.title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MOST) : '';
         // Each run stands under what the agent says it is for.
         if (title) { const run = el('details', 'run'); run.append(el('summary', '', title), code); turn.line.append(run); turn.titles.push(title); } else turn.line.append(code);

@@ -10,7 +10,7 @@ let next = 0, agent = false, host, database, surfaces = null;
 function remote(url, stream, held = false, named = true) {
   const id = ++next;
   let unsent = 0;
-  streams.set(id, stream);
+  streams.set(id, stream); stream.breaks = url === 'interrupt:';
   send({open: id, url, held, named});
   return {
     // Of an offered file, whose page says when it has done what was written.
@@ -91,8 +91,18 @@ function windows(ids) {
   if (!Host.PAUSES) return;
   host.parents(WINDOWS);
   if (!host.nodes.has(EVENTS)) host.offer(EVENTS, 'window:events', true);
-  for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !ids.includes(Number(path.slice(WINDOWS.length).split('/')[0]))) host.nodes.delete(path);
-  for (const id of ids) for (const name of ['ctl', 'body']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
+  for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !ids.includes(path.slice(WINDOWS.length).split('/')[0])) host.nodes.delete(path);
+  for (const id of ids) for (const name of ['ctl', 'body', 'settings']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
+  for (const id of ids) host.offer_removal(WINDOWS + id, `window:${id}`);
+}
+
+/** Offers the tailnet as files (net.js): how it stands, and the `machines` that it has now, or null where the tab is on none. */
+function net(machines) {
+  if (!Host.PAUSES) return;
+  if (!host.nodes.has('/net/status')) host.offer('/net/status', 'net:status');
+  for (const path of [...host.nodes.keys()]) if (path.startsWith('/net/peers/') ? !machines?.includes(path.split('/')[3]) : !machines && path.startsWith('/net/listen')) host.nodes.delete(path);
+  for (const name of machines ?? []) if (!host.nodes.has(`/net/peers/${name}`)) { host.offer(`/net/peers/${name}/status`, `net:peers/${name}/status`); host.offer_numbers(`/net/peers/${name}/tcp`, `net:peers/${name}/tcp`); }
+  if (machines) host.offer_numbers('/net/listen', 'net:listen');
 }
 
 /** Removes the folders that are empty now that another program took `names` out of them, but for those in `stay`. */
@@ -160,6 +170,7 @@ self.onmessage = async ({data}) => {
     return;
   }
   if (data.windows && host) return windows(data.windows);
+  if ('machines' in data && host) return net(data.machines);
   if (data.from) {
     const heard = others.get(data.from);
     if (data.bytes) return heard?.said(data.fd, data.bytes);
@@ -170,12 +181,12 @@ self.onmessage = async ({data}) => {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();
     if (data.done) stream?.handler.done();
-    if (data.bytes) stream?.push(data.bytes);
+    if (data.bytes) { if (stream?.breaks) host.breaks(); stream?.push(data.bytes); }
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, built, given = {}, terminal, policies = []} = data, schemes = {};
-  for (const name of ['unix', 'interrupt', 'complete', 'jobs', 'drawn', 'prompt', 'window']) schemes[name] = remote;
+  for (const name of ['unix', 'interrupt', 'complete', 'jobs', 'drawn', 'prompt', 'window', 'net']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
@@ -205,7 +216,7 @@ self.onmessage = async ({data}) => {
   // A database may be a program, which starts only with a mode that lets it.
   const row = [];
   for (const [name, blob, mode, at, ino] of files) place(name, blob, mode, at, ino, row);
-  windows(data.windows);
+  windows(data.windows); net(data.machines);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.
