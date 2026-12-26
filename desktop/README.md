@@ -27,7 +27,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   a site or reaches a host, and the models are the only hosts it has unasked. Auto mode is on until `cosmic hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
-  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
+  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
+  a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic feedback` is, and nothing goes before the person sends it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
   it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
@@ -50,6 +51,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `w.settings()`, and an app by [`cosmic/ui.tl`]'s `settings`: an editor has `wrap` and `numbers`, a chat has `model`. What a new window begins with
   is in `~/.config/cosmic/settings`, as `editor: wrap off`, `*.md: numbers on` or `NAME: size 20` for the app `NAME`; `agent: model haiku` there is what
   `cosmic agent model` keeps. What was set of an editor or an app stays with its window. [`tests/settings.cjs`] tests this.
+- Each window has the setting `tag`: commands with a `;` between two, of which the page makes a row of buttons under the title. A button shows the
+  whole command that it enters, with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]), and it runs in the folder of that file. An
+  editor is saved first. The
+  word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. [`tests/tags.cjs`] tests this.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
   for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
@@ -101,8 +106,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   image and draws that ([`picture.js`]). What looks like a key is left out of all but a drawn page, which makes its own picture in its frame.
   The site of a machine gives none. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
-- [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
-  the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
+- [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
+  same rules as a click. Run enters one line in a terminal, in the folder of the file or of the line that printed it ([`cmd/cosmic/tabos/line.tl`]);
+  several stand at the prompt, to be read first. Comment puts them above the message field of the chat with where they are from, and they go with
+  the next message; `LINE | comment WORDS` sends what a line prints. A page in a frame tells by itself what is selected in it, so there is no Run
+  for it, and none of the three in one that stands without its scripts.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -142,7 +150,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   of cosmic takes about 30 s the first time, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
   out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
 - A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
-  its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. It is in the page's memory, so a reload drops it.
+  its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. The person's is on the disk too, beside
+  the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. That is about 600 MB for a clone of cosmic. An agent's is in the page's
+  memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
@@ -195,6 +205,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`apps/view.tl`]: apps/view.tl
+[`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
 [`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl
@@ -202,6 +213,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
+[`cmd/cosmic/tabos/line.tl`]: ../cmd/cosmic/tabos/line.tl
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
 [`cmd/cosmic/tabos/meant.tl`]: ../cmd/cosmic/tabos/meant.tl
 [`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
@@ -252,6 +264,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/speak.cjs`]: tests/speak.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
+[`tests/tags.cjs`]: tests/tags.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
 [`tests/times.cjs`]: tests/times.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
