@@ -38,9 +38,14 @@ It lets a host by for that step alone, refuses it, or leaves it to you. It is on
 \`cosmic hosts forget\` takes every yes back, and so does another network. What is connected stays so.
 \`plain\` stands before a host whose connection may not be encrypted.
 `,
+  desktops: `usage: cosmic desktops
+
+Lists the desktops that this browser keeps, each with its address. Each has its own files, keys and lock, and a tab of its own.
+The address of one that this browser does not have asks for its passkey, and brings it from the store.
+`,
   erase: `usage: cosmic erase
 
-Erases the files and keys that this tab keeps, after it has asked you.
+Erases this desktop, its files and keys, after it has asked you. Other desktops in this browser stay.
 A desktop that you stored stays in the store: \`cosmic store off\` deletes that.
 `,
 };
@@ -62,7 +67,7 @@ export class Verbs {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
     if (/^(key|lock|unlock|erase|wireguard|store|feedback)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
-    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|hosts|store|feedback|key|agent|status|update)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|desktops|hosts|store|feedback|key|agent|status|update)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
@@ -80,13 +85,18 @@ export class Verbs {
     if (verb === 'help' && /^(status|update)$/.test(which)) return this.asked([which, '--help'], io);
     if (verb === 'lock') { io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. Your passkey opens the keys and files of this tab the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the page opens the keys and files with no passkey.\n'); return; }
+    if (verb === 'desktops') {
+      if (rest.length) throw new Error('cosmic desktops takes no words');
+      io.out((await tab.desktops()).map(({id, at, about}) => `${id || '(no id yet)'}  ${id ? at + '  ' : ''}${about}\n`).join('') + `A new one: ${location.origin}/#new\n`);
+      return;
+    }
     if (verb === 'download') {
       io.out('One moment: this puts your desktop in a file.\n');
       io.out(await tab.download() ? 'Saved. Where you want to go on: sh my-cosmic desktop\n' : 'The file was not saved.\n');
       return;
     }
     if (verb === 'erase') {
-      const sure = await this.held(this.terminal.ask('Erase the keys and files of this tab? Type yes: '));
+      const sure = await this.held(this.terminal.ask('Erase the keys and files of this desktop? Type yes: '));
       if (sure.trim() === 'yes') await tab.erase(); else io.out('Nothing was erased.\n');
       return;
     }

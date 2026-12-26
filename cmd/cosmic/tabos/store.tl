@@ -386,7 +386,7 @@ local function hang(store: Store, secret: string, key: string, invite: string): 
   local door = found.door
   if door ~= nil then
     if door.key == key then return known_door(store, found.key) end
-    return nil, Failure.new("this passkey has a stored desktop already: `cosmic store open` brings it here")
+    return nil, Failure.new("this passkey has a stored desktop already: `cosmic store open` says how to open it")
   end
   local ok, why2 = made(store, found.free, "door", invite)
   if ok == nil then return nil, why2 end
@@ -805,7 +805,7 @@ function Stored.begin(store: Store, invite: string, secret: string): (true) | (n
     if there.status ~= 410 and there.status ~= 404 then
       local ended, why8 = finish(store, key)
       if ended == nil then return nil, why8 end
-      return nil, Failure.new("this passkey has a stored desktop already: `cosmic store open` brings it here")
+      return nil, Failure.new("this passkey has a stored desktop already: `cosmic store open` says how to open it")
     end
     local gone, why7 = store:ask(door.box, "DELETE", "", "")
     if gone == nil then return nil, why7 end

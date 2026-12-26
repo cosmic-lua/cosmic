@@ -61,7 +61,8 @@ other devices. On its own, it says how the store stands, and which passkey opens
   ask   asks the owner for an invite, with some words that only the owner can read. This desktop tells you once you are invited.
   on    begins. It takes an invite code, as there is little room yet. A link that you were sent does the same.
   save  saves now. While the desktop is open, it saves by itself about once a minute, where something changed.
-  open  on another device: brings your desktop there.
+  open  on another device: says how to open your desktop there, beside those that are there already. With --here, it takes the
+        place of this one, and the files that only this one has are kept in a folder.
   off   deletes the stored desktop. What each device has stays there.
 
 For the owner of the server:
@@ -153,7 +154,8 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if got == nil then return nil, why end
     return { text = got.text, question = got.question, words = true, held = got.held }
   end
-  if #asked.words > 1 or (verb ~= nil and verb ~= "on" and verb ~= "save" and verb ~= "open" and verb ~= "off") then
+  local here = verb == "open" and asked.words[2] == "--here"
+  if #asked.words > (if here then 2 else 1 end) or (verb ~= nil and verb ~= "on" and verb ~= "save" and verb ~= "open" and verb ~= "off") then
     return nil, Failure.new("cosmic store takes ask, on, save, open, off, invites or invite NAME")
   end
   local on = store:on()
@@ -164,7 +166,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     local id, unnamed = Carry.id(store.keys)
     if id == nil then return nil, unnamed end
     if not on then
-      return { text = "This desktop, " .. id .. ", is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` brings one here.\n" }
+      return { text = "This desktop, " .. id .. ", is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` says how to open a stored one here.\n" }
     end
     local at = store:known("store.last").at
     local title, due = store:kept("store.title"), store:kept("store.due") ~= ""
@@ -210,7 +212,9 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if ok == nil then return nil, why end
     ok, why = Stored.called(store, asked.title)
     if ok == nil then return nil, why end
-    return { text = "Stored. On another device, open this address and type: cosmic store open\n" }
+    local id, unnamed = Carry.id(store.keys)
+    if id == nil then return nil, unnamed end
+    return { text = "Stored. On another device, open " .. ADDRESS .. "/#" .. id .. " with your passkey.\n" }
   elseif verb == "save" then
     if not on then
       return nil, Failure.new("this desktop is not stored: `cosmic store on` begins")
@@ -222,6 +226,10 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     end
     return { text = "Saved.\n" }
   elseif verb == "open" then
+    if not here then
+      return { text = "Open " .. ADDRESS .. "/#open in another tab, or that address with the desktop's id. Your passkey brings it there, and this one stays.\n" ..
+          "`cosmic store open --here` puts it in the place of this one.\n" }
+    end
     if on then
       return nil, Failure.new("this desktop is stored already, and follows your other devices")
     end

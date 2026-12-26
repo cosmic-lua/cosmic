@@ -271,4 +271,5 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
 }
 #carry { width: min(480px, calc(100% - 24px)); padding: 26px 28px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 10px; } #carry::backdrop { background: rgb(0 0 0 / .6); }
 #carry code { display: block; margin: 14px 0 18px; font: 600 17px/1.5 var(--mono); user-select: all; overflow-wrap: anywhere; } #carry p { color: var(--soft); } #carry .words { box-sizing: border-box; width: 100%; padding: 9px 12px; color: inherit; font: 14px/1.4 var(--sans); background: none; border: 1px solid var(--line); border-radius: 7px; } #carry .answers { flex-wrap: wrap; }
+#gate .other { display: block; width: 100%; margin-top: 8px; text-align: left; } #gate .other small { display: block; color: var(--soft); }
 #gate input ~ button { display: block; margin-top: 8px; } #gate input { display: block; box-sizing: border-box; width: 100%; margin: 0 0 14px; padding: 9px 11px; font: 15px var(--mono); color: var(--ink); background: var(--bar); border: 1px solid var(--edge); border-radius: 6px; }

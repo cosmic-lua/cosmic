@@ -93,6 +93,7 @@ const begun = new Promise(done => { begin = done; });
 self.onmessage = ({data}) => {
   if (data.module) return begin(data);
   if (data.do === 'relock') return void relock(data).then(left => say({id: data.id, ok: true, value: {left}}), error => say({id: data.id, error: String(error?.message ?? error)}));
+  if (data.do === 'called') return void pooled(data.pool).then(at => put(at, 'id', data.name)).then(() => say({id: data.id, ok: true}), error => say({id: data.id, error: String(error?.message ?? error)}));
   if (data.blob) return database?.take(data.part, data.blob);
   const {give: files, ...ask} = data;
   try { for (const [path, bytes] of loaded(Object.entries(files ?? {}))) give(path, bytes); } catch (error) { return say({id: data.id, error: String(error?.message ?? error)}); }
