@@ -395,7 +395,8 @@ local insert_catalog_extracted =
 --- write, since each is a function of what the table's test holds equal and
 --- of the identities [`usable_base`] holds equal. Each statement below is
 --- the full one beside it, with the base's rows for those modules in
---- its place. The docs are written whole ([`insert_docs`]): that takes a fifth of the time of a merge with the base's.
+--- its place. The docs are the base's where no edit moved more of them than their lines ([`find_docs_stand`]), and
+--- are written whole ([`insert_docs`]) elsewhere: their ids count them all.
 local reused_modules <const> = "(SELECT path FROM temp.reused)"
 
 local make_reused <const> = {
@@ -452,13 +453,49 @@ local insert_typed_uses_reusing <const> =
   "WHERE p.path NOT IN " .. reused_modules .. " AND " .. in_the_file .. " " ..
   "ORDER BY r.module, r.member, p.path, r.line"
 
---- The uses of the modules that stand, which both statements above
---- left out: each is a row of the base, whichever of the two wrote it. No
---- declaration stands, so its rows are read anew ([`insert_declared_requires`]).
-local carry_uses <const> =
-  "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, from_file, line) " ..
-  "SELECT module, symbol, from_module, from_file, line FROM prev.uses " ..
-  "WHERE from_module IN " .. reused_modules
+--- The uses of the modules that stand: each is a row of the base, whichever of the two statements above wrote it. Every
+--- row of the base is copied, into a table that is still empty, and the others' are dropped again: SQLite copies a
+--- whole table record by record without reading into it, in a third of the time that choosing the rows takes. No
+--- declaration stands, so its rows go too and are read anew ([`insert_declared_requires`]).
+local carry_uses <const>: {string} = {
+  "INSERT INTO out.uses SELECT * FROM prev.uses",
+  "DELETE FROM out.uses WHERE from_module NOT IN " .. reused_modules,
+}
+
+--- The modules and the declarations whose docs may not be the base's, in `temp.docs_moved`: those that do not stand.
+local make_docs_moved <const>: {string} = {
+  "DROP TABLE IF EXISTS temp.docs_moved",
+  "CREATE TEMP TABLE docs_moved (path TEXT PRIMARY KEY) WITHOUT ROWID",
+  "INSERT INTO temp.docs_moved (path) SELECT path FROM plan WHERE path NOT IN " .. reused_modules ..
+    " UNION SELECT i.path FROM inputs i LEFT JOIN deflated d ON d.source_hash = i.source_hash AND d.core = " .. deflating_core ..
+    " LEFT JOIN prev.decls r ON r.path = i.path WHERE " .. AnalysisSchema.declaration("i.kind") .. " AND r.source IS NOT d.data",
+}
+
+--- The docs of `temp.docs_moved` as this write would insert them, each with its place among its module's, and as the
+--- base holds them: all that a row says but its line and its id.
+local docs_now <const> = "SELECT i.path AS module, d.symbol, d.source_symbol, d.exported, d.kind, d.signature, d.text, " ..
+  "i.file AS file, row_number() OVER (PARTITION BY i.path ORDER BY d.ordinal) AS place, d.line AS line " ..
+  "FROM temp.docs_moved m JOIN inputs i ON i.path = m.path JOIN main.docs d ON d.source_hash = i.source_hash"
+local docs_then <const> = "SELECT module, symbol, source_symbol, exported, kind, signature, text, file, " ..
+  "row_number() OVER (PARTITION BY module ORDER BY id) AS place, id FROM prev.docs WHERE module IN (SELECT path FROM temp.docs_moved)"
+local docs_columns <const> = "module, symbol, source_symbol, exported, kind, signature, text, file, place"
+
+--- Whether the docs of the base are those of this write but for the lines: it holds docs of the same modules and
+--- declarations, and as many of each, in the same order, that say the same.
+local docs_stand <const> =
+  "SELECT NOT EXISTS (SELECT path FROM plan EXCEPT SELECT path FROM prev.modules EXCEPT SELECT path FROM prev.decls) AND " ..
+  "NOT EXISTS (SELECT module FROM prev.docs EXCEPT SELECT path FROM plan EXCEPT SELECT path FROM inputs WHERE " ..
+  AnalysisSchema.declaration("kind") .. ") AND " ..
+  "NOT EXISTS (SELECT " .. docs_columns .. " FROM (" .. docs_now .. ") EXCEPT SELECT " .. docs_columns .. " FROM (" .. docs_then .. ")) AND " ..
+  "NOT EXISTS (SELECT " .. docs_columns .. " FROM (" .. docs_then .. ") EXCEPT SELECT " .. docs_columns .. " FROM (" .. docs_now .. "))"
+
+--- The docs of a base that stand, whole, with the words listed of them, and then the lines an edit moved.
+local carry_docs <const>: {string} = {
+  "INSERT INTO out.docs SELECT * FROM prev.docs",
+  "INSERT INTO out.docs_words SELECT * FROM prev.docs_words",
+  "UPDATE out.docs AS o SET line = n.line FROM (" .. docs_now .. ") n JOIN (" .. docs_then .. ") t " ..
+    "ON t.module = n.module AND t.place = n.place WHERE o.id = t.id AND o.line <> n.line",
+}
 
 --- What the shipped database is a function of, as one hash: this run's
 --- plan with each module's file, the declarations, fingerprints,
@@ -832,12 +869,29 @@ end
 --- The statements that fill the rows extracted from the sources, in the
 --- order they run: those that carry the base's rows for the modules that
 --- stand where `reusing`.
-local function extraction(reusing: boolean): {string}
-  if reusing then
-    return { insert_catalog_extracted, insert_docs, insert_uses_reusing,
-      insert_typed_uses_reusing, carry_uses, insert_declared_requires, insert_examples }
+local function extraction(reusing: boolean, docs_standing: boolean): {string}
+  local out: mut {string} = { insert_catalog_extracted }
+  local function add(statements: {string})
+    for _, statement in ipairs(statements) do
+      out[#out + 1] = statement
+    end
   end
-  return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_declared_requires, insert_examples }
+  add(if docs_standing then carry_docs else { insert_docs } end)
+  if reusing then add(carry_uses) end
+  add(if reusing then { insert_uses_reusing, insert_typed_uses_reusing } else { insert_uses, insert_typed_uses } end)
+  add({ insert_declared_requires, insert_examples })
+  return out
+end
+
+--- Whether the docs of the base stand in this write ([`docs_stand`]), given its `temp.reused`. False where the base
+--- cannot say: they are written whole then.
+local function find_docs_stand(db: Sqlite.Handle): boolean
+  for _, statement in ipairs(make_docs_moved) do
+    local ok, _ = db:exec(statement)
+    if not ok then return false end
+  end
+  local rows, _ = db:rows(docs_stand)
+  return holds(rows)
 end
 
 --- Fills `temp.reused` ([`make_reused`]) from the base, and returns
@@ -1085,7 +1139,8 @@ local function project(handle: work.Handle,
     if not placed then return false, place_trouble end
   end
   local none: {string} = {}
-  for _, statement in ipairs(if lean then none else extraction(reusing) end) do
+  local docs_standing = not lean and reusing and find_docs_stand(db)
+  for _, statement in ipairs(if lean then none else extraction(reusing, docs_standing) end) do
     local ok, failure = db:exec(statement)
     if not ok then
       return false, tostring(failure)
@@ -1109,7 +1164,7 @@ local function project(handle: work.Handle,
       return false, note_trouble
     end
   end
-  for _, statement in ipairs(schema.rebuild("out.")) do
+  for _, statement in ipairs(schema.rebuild("out.", docs_standing)) do
     local ok, failure = db:exec(statement)
     if not ok then
       return false, tostring(failure)
