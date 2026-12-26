@@ -390,9 +390,9 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
     if declared ~= nil and original ~= nil and missing ~= nil and names_invalid(missing.type) then
       local shown = Calls.shown(ctx, declared, original.type)
       local tparam = if original.type.tag == "var" then declared.tparams[original.type.index + 1] else nil end
-      local bounds: {Type} = if tparam ~= nil then tparam.bounds or {} else {} end
-      for i, bound in ipairs(bounds) do
-        shown = shown .. (if i == 1 then " is " else " & " end) .. show(ctx, bound)
+      local bound = if tparam ~= nil then tparam.bound else nil end
+      if bound ~= nil then
+        shown = shown .. " is " .. show(ctx, bound)
       end
       wanted = quoted(shown)
     end
@@ -979,7 +979,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
           local held = Generics.value(sub, k)
           if held ~= nil then solved[#solved + 1] = held end
         end
-        -- The instance is taken only if every type parameter is solved, none conflicts, and each meets its bounds.
+        -- The instance is taken only if every type parameter is solved, none conflicts, and each meets its bound.
         local meets = #solved == #given_fn.tparams and #sub.conflicts == 0
         -- Whether the callee's own declaration gives the function every parameter type, whatever its type parameters
         -- are: nothing the call passes can change a type found for the function, and no bound it fails can be met here.
@@ -994,7 +994,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         local shown: mut {string} = {}
         for k, tp in ipairs(given_fn.tparams) do
           local held = solved[k]
-          for _, bound in ipairs(tp.bounds or {}) do
+          local bound = tp.bound
+          if bound ~= nil then
             if meets and held ~= nil and not below(ctx, held, bound) then
               local wanted_bound = "`is " .. show(ctx, bound) .. "`"
               local fix = if Types.builtin_bound(bound) then "pass a function over " .. Types.bound_meets(bound.tag) else
@@ -1103,8 +1104,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   for i = 1, #c.tparams do
     local held = Generics.value(solver, i)
     -- A bound `any` does not meet is left to `cannot_infer`.
-    local bounds = c.tparams[i]!.bounds or {}
-    if held == nil and to_any and #bounds == 0 and solver.tainted[i] ~= true and solver.invalid_at[i] ~= true then
+    if held == nil and to_any and c.tparams[i]!.bound == nil and solver.tainted[i] ~= true and solver.invalid_at[i] ~= true then
       held = store.any
     end
     if held ~= nil then
@@ -1169,7 +1169,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   end
   for i, tp in ipairs(c.tparams) do
     local held = given[i]
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       if held.tag ~= "invalid" and not below(ctx, held, bound) then -- checked: nil_not_allowed
         local builtin = Types.builtin_bound(bound)
         local lacking = Calls.lacking(ctx, held, bound)
@@ -1185,15 +1186,9 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
           local held_name = show(ctx, held)
           local scope = if (held.tag == "var") then ctx.bounds[#ctx.bounds - held.depth] else nil end
           local own_param = if scope ~= nil and (held.tag == "var") then scope[held.index + 1] else nil end
-          local own = if own_param ~= nil then own_param.bounds else nil end
-          local wanted: mut {Type} = {}
-          for _, b in ipairs(own or {}) do
-            wanted[#wanted + 1] = b
-          end
-          wanted[#wanted + 1] = bound
-          report(ctx, "bound_unmet", node, msg, "bound " .. quoted(held_name) .. " by " .. tq(ctx, bound) ..
-              " where it is declared (`<" .. held_name .. " is " .. Types.bounds_text(assert(Types.bounds(wanted)),
-                function(b: Type): string return show(ctx, b) end) .. ">`)", { held_name, show(ctx, bound) })
+          local own = if own_param ~= nil then own_param.bound else nil end
+          report(ctx, "bound_unmet", node, msg, Types.bound_fix(held_name, show(ctx, bound), if own ~= nil then show(ctx, own) else nil end),
+            { held_name, show(ctx, bound) })
         elseif loud and builtin then
           report(ctx, "bound_unmet", node, msg,
             if bound.tag == "Numeric" then "pass `integer` or `number` values: their arithmetic answers their own type" elseif
@@ -2241,19 +2236,6 @@ function Calls.joined_text(ctx: Ctx, e: Ast.Node): string?
     return left .. right
   end
   return Calls.literal_text(ctx, at)
-end
-
---- The DDL and its argument where `e` is `Sqlite.schema(ddl)` with a literal `ddl`; nil otherwise.
-function Calls.schema_call(ctx: Ctx, e: Ast.Node): string?, Ast.Node?
-  local at = peel(e)
-  if not (at.kind == "Call") or Calls.sqlite_function(ctx, at.callee) ~= "schema" then
-    return nil, nil
-  end
-  local given = at.args[1]
-  if given == nil then
-    return nil, nil
-  end
-  return Calls.joined_text(ctx, given), given
 end
 
 --- Reads the SQL of a call on a handle of a `local schema` (its receiver's type `recv`) against that schema: SQL that

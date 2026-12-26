@@ -768,7 +768,7 @@ Codes.catalog = {
   },
   {
     code = "sql_schema", rule = "SQL on a handle of a schema is read",
-    why = "a `local schema` and `Sqlite.schema` run their DDL as the program makes the schema, and raise where SQLite " ..
+    why = "a `local schema` runs its DDL as the program makes the schema, and raises where SQLite " ..
       "refuses it, so DDL that SQLite refuses is found where it is written",
     fix = "write DDL that SQLite runs, and that creates the tables alone",
   },

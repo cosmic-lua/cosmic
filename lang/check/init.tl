@@ -1384,14 +1384,6 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
         ctx.consts[b.id] = literal.value
       else
         ctx.library[b.id] = Calls.library_value(ctx, literal) -- checked: nil_not_allowed
-        local ddl, given = Calls.schema_call(ctx, literal)
-        if ddl ~= nil and given ~= nil then
-          local refusal = require("lang.sql").schema(ddl)
-          if refusal ~= nil then
-            report(ctx, "sql_schema", given, "SQLite refuses the schema's DDL: " .. refusal,
-              "write DDL that SQLite runs, and that creates the tables alone", { refusal })
-          end
-        end
         local columns, many = Calls.result_columns(ctx, literal)
         if columns ~= nil then
           if many then
