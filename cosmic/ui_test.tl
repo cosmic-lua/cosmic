@@ -259,6 +259,20 @@ local function test_bytes_that_are_no_text_are_shown_all_the_same()
   assert(heard(window, "{}").root.text == "a\u{FFFD}b")
 end
 
+--- An app says what it follows, and has each line of it before the next view.
+local function test_a_file_that_goes_on_comes_by_lines()
+  local got: mut {string} = {}
+  local window = Ui.window({
+    title = "Talk",
+    follows = "/dev/windows/k7f2/session",
+    line = function(text: string) table.insert(got, text) end,
+    draw = function(): Ui.Node return Ui.text(table.concat(got, "|")) end,
+  })
+  assert(Ui.hear(window, "{}")!:find('"follows":"/dev/windows/k7f2/session"', 1, true) ~= nil)
+  assert(heard(window, '{"lines": ["a", "{\\"b\\": 1}"]}').root.text == 'a|{"b": 1}')
+  assert(heard(window, '{"lines": ["c"]}').root.text == 'a|{"b": 1}|c')
+end
+
 --- What an app opens goes with the next view, once.
 local function test_what_is_opened_goes_with_the_next_view()
   local window = Ui.window({

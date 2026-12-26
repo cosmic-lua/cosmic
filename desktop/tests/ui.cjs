@@ -38,7 +38,7 @@ const D='local d = require("mcp.desktop")\n';
   await say('team','local a = d.agent({say="part A", title="Ann"}).window\nlocal b = d.agent({say="part B"}).window\nd.arrange({tile={a, b}})\nlocal idle: mut {string: string} = {}\nwhile not (idle[a] and idle[b]) do\n  local got = d.wait({what={"agent"}, seconds=25}).events\n  if #got == 0 then break end\n  for _, e in ipairs(got) do if e.state == "idle" then idle[e.window!] = e.text! end end\nend\nprint("idle", idle[a], idle[b])\nd.tell({window=a, say="again"})\nd.wait({what={"agent"}, seconds=5})\nfor _, w in ipairs(d.agents().agents) do print(w.title, w.state, w.you) end');await rest();
   const team=said.find(x=>/^idle/m.test(x))??"";ok("starts two agents and waits for them",/idle\s+All done\s+All done/.test(team)&&/Ann\s+(working|idle)/.test(team)&&/Chat\s+working\s+true/.test(team),[team,last()]);
   ok('each in a chat of its own',(await all('.window h2')).filter(x=>/^(Ann|Agent 3)/.test(x)).length===2,await all('.window h2'));
-  ok('the message says whom it is from',/From the agent in window \w+, “Chat”:\s+part A/.test((await all('.talk .mine')).join('|')),await all('.talk .mine'));
+  ok('the message says whom it is from',/From the agent in window \w+, “Chat”:\s+part A/.test((await all('.told .page > blockquote:has(> :not(blockquote))')).join('|')),await all('.told .page > blockquote:has(> :not(blockquote))'));
   await wait(500);await p.evaluate(()=>tab.kernel.saving);
   await p.evaluate(()=>{self.ann=tab.desk.windows().find(w=>w.name==='Ann').chat;});
   await p.evaluate(()=>{for(const w of document.querySelectorAll('.window'))if(/^(Ann|Agent 3)/.test(w.querySelector('h2').textContent))w.querySelector('.close').click();});play.by=null;
@@ -97,7 +97,7 @@ print(w.file, table.concat(w.problems, "; "))`;
   ok('no variable ends a style',/^0\s+nil\s+true\s+text is hard to read: --ink on --pick/.test(last()),last());
   await say('html','local w = d.draw({title="Light", html="<style>@layer base { html{--text:#222;background:#fff} }</style><p id=light>l</p>"})\nprint(d.script({window=w.window, js="return getComputedStyle(document.documentElement).backgroundColor + getComputedStyle(light).color"}).value, d.read({window=w.window}).title)\nprint(pcall(d.script, {window=w.window, js="return \'x\'.repeat(70000)"}))\nprint(d.script({window=w.window, js="return 1"}).text)');await rest();
   ok('a style of the page wins',/^"rgb\(255, 255, 255\)rgb\(34, 34, 34\)"/.test(last())&&/more than 64 KB/.test(last()),last());
-  const chats=()=>p.locator('.window:has(.talk)').count(),many=await chats();
+  const chats=()=>p.locator('.window:has(.told)').count(),many=await chats();
   await say('bad','print(pcall(d.agent, {say=" "}))\nprint(#d.agents().agents)');await rest();ok('one that says nothing leaves no chat',await chats()===many,await chats());
   // What a terminal says in the sessions of the chat is there after the chat goes on.
   const home=`XDG_DATA_HOME=~/.local/share/windows/${await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').id)} `;

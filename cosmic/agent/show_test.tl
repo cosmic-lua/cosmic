@@ -214,6 +214,30 @@ local function test_records_of_a_session()
       call.text == long and call.model == "m")
 end
 
+--- An object that [`Show.message`] gave, as a file of the session has it, is read as the message is.
+local function test_an_event_is_read_as_its_message()
+  local session = Show.records()
+  local came = session.event(Show.message({ role = "user", content = "hi" }, 5000000000, "m"))
+  assert(#came == 1 and came[1]!.kind == "user" and came[1]!.text == "hi" and came[1]!.at == 5000000000)
+  came = session.event(Show.message({ role = "assistant", content = { { type = "clear" } } }, 6000000000))
+  assert(#came == 1 and came[1]!.kind == "clear" and came[1]!.at == 6000000000)
+  assert(#session.event({ type = "delta", text = "hi" }) == 0)
+end
+
+--- A change of the model is said once, before what the new one says.
+local function test_transcript_tells_another_model()
+  local wrote = ""
+  local session, write = Show.records(), Show.transcript(function(part: string)
+    wrote = wrote .. part
+  end)
+  for i, model in ipairs({ "a", "a", "b", "b" }) do
+    for _, one in ipairs(session.read({ role = "assistant", content = "says " .. tostring(i) }, nil, model)) do
+      write(one)
+    end
+  end
+  assert(wrote == "says 1\n\nsays 2\n\n*From here, b answers.*\n\nsays 3\n\nsays 4\n", wrote)
+end
+
 --- What a session holds cannot move the cursor, nor write a heading or end its fold through a tool's name.
 local function test_transcript_holds_no_control_or_forged_heading()
   local wrote = ""

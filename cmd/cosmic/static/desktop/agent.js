@@ -441,20 +441,25 @@ export class Agent {
     if (!this.page && w.chat === this.talk?.chat) throw new Error('that is your own chat');
     return w;
   }
-  /** Gives the talk of `window` to `to`, line by line (session.js). That of a closed one ends. */
-  async session({window, to, on}) {
+  /** Gives the talk of `window` to `gives`, as lines (session.js), until what this returns is called, or until it ends, as that of a closed
+   *  one does. `all` is for the window's own app. */
+  async session({window, gives, over, all = false}) {
     const shut = this.desk.closed.get(window), w = shut ? null : this.window(window);
     if (shut ? shut.kind !== 'chat' : !w.chat) throw new Error(`window ${window} is no chat: agents() lists them`);
-    this.desk.did(this, `read “${shut?.title ?? w.name ?? w.heading()}”`);
-    if (w) return w.chat.session.read(to, on);
-    on(() => {}, () => {}); to({opened: true}); await this.desk.said(window, bytes => to({bytes})); to({end: true});
+    if (!all) this.desk.did(this, `read “${shut?.title ?? w.name ?? w.heading()}”`);
+    if (w) return w.chat.session.read(gives, over, all);
+    await this.desk.said(window, gives); over();
+    return () => {};
   }
   /** Writes to the agent whose chat is `window`. */
   async tell({window, say}) {
     if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
     const w = this.talk_in(window);
+    const here = this.page?.chat === w.chat;
+    // The agent must see no key: what looks like one goes with a second press alone.
+    if (here && bare(say) !== say && this.warned !== say) { this.warned = say; throw new Error('this may be a key or a password, which the agent would see and send to its model. It is not sent yet. If it is none, press again'); }
     await this.pays();
-    this.desk.say(this, w, say); this.desk.did(this, `wrote to “${w.name}”`, w);
+    this.desk.say(this, w, say); if (!here) this.desk.did(this, `wrote to “${w.name}”`, w);
     return {window};
   }
   agents() { return {agents: this.desk.agents(this)}; }

@@ -325,7 +325,7 @@ function shows() {
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { if (path === DEFAULTS) { offered = null; for (const w of windows.values()) w.lists?.(); } for (const w of [...windows.values(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { if (path === DEFAULTS) { offered = null; for (const w of windows.values()) w.lists?.(); } for (const w of [...running(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -444,7 +444,7 @@ async function change(work) {
   if (changing) throw new Error('another terminal downloads');
   busy();
   let over; changing = new Promise(done => { over = done; });
-  const apps = [...windows.values()].filter(w => w.rest); unready();
+  const apps = running().filter(w => w.rest); unready();
   // One whose window was closed may still write what it was to keep.
   try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest && !one.shell).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); ready_soon(); }
 }
@@ -1006,8 +1006,9 @@ const desk = {
   say(agent, w, text) {
     desk.sayable(text, w);
     unasked++; w.due = true;
-    const mine = agent.typed || agent.by_person, talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = mine ? null : agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : null);
-    w.chat.say(from ? `From ${from}:\n\n${text}` : text, !mine, true).catch(error => note(error.message)).finally(() => { w.due = false; });
+    // The window of a talk is the desktop's own app, or the person's.
+    const here = agent.page?.chat === w.chat, mine = agent.typed || agent.by_person || (here && agent.own), talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = mine ? null : agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : null);
+    w.chat.say(from ? `From ${from}:\n\n${text}` : text, !mine, !here).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
@@ -1024,7 +1025,7 @@ const desk = {
   /** Gives what was said in the chat `id`, which is closed, to `out`, as its session holds it. */
   async said(id, out) {
     await closed.get(id)?.writing;
-    const wrong = [], status = await kernel.start(['agent', 'show', '--json'], {inside: true, env: {HOME: '/home/tab', XDG_DATA_HOME: sessions_of(id)}, out: (bytes, fd) => fd === 2 ? void wrong.push(decoder.decode(bytes)) : out(bytes)}).done;
+    const wrong = [], text = new TextDecoder(), status = await kernel.start(['agent', 'show', '--json'], {inside: true, env: {HOME: '/home/tab', XDG_DATA_HOME: sessions_of(id)}, out: (bytes, fd) => fd === 2 ? void wrong.push(decoder.decode(bytes)) : out(text.decode(bytes, {stream: true}))}).done;
     if (status) throw new Error(wrong.join('').trim() || 'its session could not be read');
   },
   settings, view: visit, meant: tab.meant, closed, contents, reopened, removes,
@@ -1081,6 +1082,8 @@ $('stop').onclick = () => { for (const agent of [...agents.values()]) if (agent.
 
 // --- windows ----------------------------------------------------------------------------------
 const windows = new Map();
+/** The windows, each with the app that draws the talk in it, where it is a chat. */
+const running = () => [...windows.values()].flatMap(w => w.shown ? [w, w.shown] : [w]);
 /** The windows, the one on top first: of two at one height, the later one, as the browser draws it. */
 function stack() { return [...windows.values()].reverse().sort((a, b) => b.node.style.zIndex - a.node.style.zIndex); }
 let height = 1, placed = 0;
@@ -1178,7 +1181,7 @@ const apps = {machines: () => own('machines'), files: () => own('files'), search
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
 /** The windows of the desktop's own that are apps (apps/ beside this file), each with its title and size. The person's file of the same name,
  *  apps/NAME.tl, takes its place. */
-const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340], log: ['Log', 560, 260], view: ['View', 640, 520], edit: ['Editor', 480, 560]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
+const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340], log: ['Log', 560, 260], view: ['View', 640, 520], edit: ['Editor', 480, 560], chat: ['Chat', 380, 560]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
 const own_text = file => fetch(new URL(file, import.meta.url)).then(got => { if (!got.ok) throw new Error(`${file} did not load: ${got.status}`); return got.text(); });
 /** The search over all windows and files, for `text` where there is one: it is typed there. */
 async function search(text) {
@@ -1497,16 +1500,17 @@ function talked(w, {number, titled}) {
     w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about),
     /** Takes the question `node` in, and says whether it is seen whole. */
     takes(node, forward) {
-      if (!w.node.isConnected || !w.chat.busy) return false;
+      // A chat asks over the windows.
+      if (!w.terminal || !w.node.isConnected || !w.chat.busy) return false;
       if (forward) { if (!w.node.classList.contains('front')) front(w); if (node.parentNode !== w.chat.log) w.chat.add(node); w.chat.down(); }
       const words = node.querySelector('.text');
-      const at = node.getBoundingClientRect(), log = (w.terminal?.node ?? w.chat.log).getBoundingClientRect(), desk = $('desk').getBoundingClientRect();
+      const at = node.getBoundingClientRect(), log = w.terminal.node.getBoundingClientRect(), desk = $('desk').getBoundingClientRect();
       return at.height > 0 && words.scrollHeight <= words.clientHeight + 1 && getComputedStyle(node).visibility === 'visible' && [log, desk].every(room => at.left >= room.left - 1 && at.right <= room.right + 1 && at.top >= room.top - 1 && at.bottom <= room.bottom + 1);
     },
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
-    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, hear, key: name => type(`cosmic key ${name}`), front, working, answers: model => w.answers?.(model),
+    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, hear, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
     undo: path => kernel.undo(path), asked: text => { if (number) (text ? kernel.write(asks, encoder.encode(text)) : kernel.bytes(asks).then(there => there && kernel.remove(asks))).catch(error => note(error.message)); },
     question: async () => { if (!number) return null; await kernel.saving; try { return JSON.parse(decoder.decode(await kernel.bytes(asks) ?? encoder.encode('null'))); } catch { return null; } },
     elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
@@ -1589,7 +1593,12 @@ function chat(number = 1, name, model, starter, fresh = !!starter) {
   if (model) w.chat.model = model;
   const more = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { if (w.chat.id > 0 || w.chat.busy) another_chat(w.chat.next); else w.chat.text.focus(); }});
   w.node.querySelector('.close').before(picker(w), more);
-  w.gone = () => { asker.over(); w.chat.shut(); };
+  // The app that draws the talk stands above the field, in a window of its own as far as it knows.
+  const room = el('div', null, {className: 'told'}); w.body.prepend(room);
+  w.shown = teal(Object.assign(Object.create(w), {body: room, file: 'apps/chat.tl', path: w.id, title() {}}));
+  w.says = async () => cosmic('talked', {lines: w.chat.session.messages()});
+  w.check = () => w.shown.check(); Object.defineProperty(w, 'problems', {get: () => w.shown.problems, set() {}});
+  w.gone = () => { asker.over(); w.chat.shut(); w.shown.gone(); };
   // What an agent says to one that it starts comes right after this.
   if (fresh) w.chat.id = 0;
   w.chat.open().catch(error => note(error.message));
@@ -1610,7 +1619,8 @@ async function last_chat() {
 const app_file = name => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `apps/${name}.tl` : null, is_app = path => /^apps\/[\p{L}\p{N}_\-]+\.tl$/u.test(path);
 /** Opens the app that is the file `file`, or brings it to the front. */
 async function opened(file) {
-  const its = own_name(file); if (its) return own(its);
+  const its = own_name(file); if (its === 'chat') { await last_chat(); return [...windows.values()].find(w => w.chat && w.chat === talk()); }
+  if (its) return own(its);
   if (!is_app(file)) throw new Error(`${file} is no app: an app is a file apps/NAME.tl`);
   const there = [...windows.values()].find(w => w.file === file);
   if (there) { front(there); return there; }
@@ -1631,7 +1641,12 @@ function teal(w) {
   runs_app(w, kernel, {note: text => note(text, w.key), begins: list => begins(names, list, w.chosen), chose: (name, value) => { w.chosen = {...w.chosen, [name]: value}; reread(w); }, brings: {colors: (text, name) => tab.colors(text, name),
     async image(path) { await kernel.saving; const bytes = await kernel.bytes(path) ?? new Uint8Array(); return `data:${raster(bytes) ?? 'image/svg+xml'};base64,${to64(bytes)}`; },
     code: (node, text, name) => colored(node, text, said => tab.colors(said, name)),
-    async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body, all = [...page.childNodes]; for (const node of all) node.markup = node.outerHTML ?? node.data; linked(page, go); return all; }},
+    async follows(path, hand, gives) {
+      const [, window] = /^\/dev\/windows\/(\w+)\/session$/.exec(path) ?? [];
+      if (!window) throw new Error(`${path} is not to be followed: want /dev/windows/ID/session`);
+      return hand.act('session', {window, gives, over() {}, all: window === w.id && !!w.chat});
+    },
+    async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; if (w.chat) named_files(page, new Set((await tab.files()).map(({path}) => path))); const all = [...page.childNodes]; for (const node of all) node.markup = node.outerHTML ?? node.data; linked(page, go); return all; }},
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
     opens: async (hand, {what, edit: typing, window, find}) => {
       const at = window === undefined ? await opens(hand, String(what), typing === true) : [...windows.values()].find(w => w.id === window);
@@ -1644,6 +1659,10 @@ function teal(w) {
 }
 /** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, or a site, which `hand` asks for. */
 async function opens(hand, what, typing) {
+  // What the app of a chat does there.
+  const [, does, name] = (hand.page?.chat ? /^(undo|key):(.+)$/s.exec(what) : null) ?? [];
+  if (does === 'undo') return hand.page.chat.undo(name);
+  if (does === 'key' && /^\w+$/.test(name)) return void type(`cosmic key ${name}`);
   const got = await tab.meant(what);
   if (typing) return edit(got?.kind === 'file' ? got.to : what.replace(/^(\/home\/tab\/|(\.?\/)+)/, ''), undefined, true, got);
   if (Object.hasOwn(apps, what)) return void open(what);
@@ -1684,6 +1703,16 @@ function linked(page, go) {
 /** What an agent said, from `html` that cosmic made of it: the names of files open them. */
 function page_of(html, files, agent) {
   const page = new DOMParser().parseFromString(html, 'text/html').body;
+  named_files(page, files);
+  linked(page, to => {
+    // What an agent wrote may tell the site what the agent read.
+    if (/^https?:/.test(to)) asker.ask(`Go to ${to.slice(0, 1000)} ?`, 'The agent wrote this link.').then(yes => { if (yes) return browseOut(to); }).catch(error => note(error.message));
+    else if (!/^(\w+:|#)/.test(to)) shown_file(decodeURIComponent(to.replace(/^(\.?\/)+/, ''))).catch(error => note(error.message));
+  });
+  return [...page.childNodes];
+}
+/** Has each name of one of `files` in the words of `page` open that. */
+function named_files(page, files) {
   const walk = document.createTreeWalker(page, NodeFilter.SHOW_TEXT), texts = [];
   while (walk.nextNode()) if (!walk.currentNode.parentElement.closest('a, pre')) texts.push(walk.currentNode);
   for (const node of texts) {
@@ -1691,12 +1720,6 @@ function page_of(html, files, agent) {
     if (parts.length < 3) continue;
     node.replaceWith(...parts.map((part, i) => { const path = part.replace(/^\/home\/tab\//, ''); return i % 2 && files.has(path) ? el('button', part, {className: 'name', onclick: () => shown_file(path).catch(error => note(error.message))}) : part; }));
   }
-  linked(page, to => {
-    // What an agent wrote may tell the site what the agent read.
-    if (/^https?:/.test(to)) asker.ask(`Go to ${to.slice(0, 1000)} ?`, 'The agent wrote this link.').then(yes => { if (yes) return browseOut(to); }).catch(error => note(error.message));
-    else if (!/^(\w+:|#)/.test(to)) shown_file(decodeURIComponent(to.replace(/^(\.?\/)+/, ''))).catch(error => note(error.message));
-  });
-  return [...page.childNodes];
 }
 /** Brings the file `path` to the front: the drawing that it is, or a window that shows it. */
 async function shown_file(path) {
@@ -1708,7 +1731,7 @@ async function shown_file(path) {
 }
 /** Shows a file that changed anew in the windows where it is. */
 async function changed(path) {
-  for (const w of [...windows.values()]) {
+  for (const w of running()) {
     if (w.file === path) {
       if (w.rest) { w.draws(); continue; }
       const bytes = await kernel.bytes(path), html = bytes && decoder.decode(bytes);

@@ -1,6 +1,6 @@
-// What is out of sight in a terminal or a talk is not laid out (`content-visibility` in style.css). Two things follow.
+// What is out of sight in a terminal, with a talk in it is not laid out (`content-visibility` in style.css). Two things follow.
 
-const SCROLLS = '.term, .talk:not(.term .talk)';
+const SCROLLS = '.term';
 /** The words of `node`, or of `parts` of it, as they are laid out, all of them: the browser tells nothing of what it has not laid out. */
 export function said(node, parts = [node]) {
   const scrolls = node.closest(SCROLLS) ?? node.querySelector(SCROLLS), at = scrolls?.scrollTop;

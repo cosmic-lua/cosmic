@@ -99,7 +99,11 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   const [, window, name, how] = /^(\w+)\/(ctl|body|settings|session|in)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (name === (how === 'r' ? 'in' : 'session')) return fail(new Error(`it is only ${how === 'r' ? 'written' : 'read'}`));
-  if (name === 'session') return void after(window, () => {}).then(() => hand.act('session', {window, to, on})).catch(fail);
+  if (name === 'session') return void after(window, () => {}).then(async () => {
+    const gives = line => to({bytes: encoder.encode(line)});
+    let stop = () => {}; on(() => {}, () => stop());
+    to({opened: true}); stop = await hand.act('session', {window, gives, over: () => to({end: true})});
+  }).catch(fail);
   if (how === 'r') {
     on(() => {}, () => {});
     // The program stands still until this ends, and a site may load for long.

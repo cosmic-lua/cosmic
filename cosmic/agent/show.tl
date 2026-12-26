@@ -74,6 +74,8 @@ local record Show
     --- What a message, as the API takes it, tells of, in order; with when it came and the model that wrote it, where they are known.
     --- A call is given once its result is there.
     read: function(message: Json.Value, at?: integer, model?: string): {Show.Record}
+    --- The same of an object that [`Show.message`] makes, as each line of `cosmic agent show --json` is one. Any other tells nothing.
+    event: function(event: {string: Json.Value}): {Show.Record}
     --- The calls that still wait for a result.
     waiting: function(): {Show.Record}
   end
@@ -540,7 +542,17 @@ function Show.records(): Show.Records
     end
     return out
   end
-  return { read = read, waiting = waiting }
+  local function event(object: {string: Json.Value}): {Show.Record}
+    local at, _ = Time.parse_rfc3339(Json.string_of(object["at"]) or "")
+    local message = object["message"]
+    if object["type"] == "clear" then
+      return read({ role = "assistant", content = Json.array({ { type = "clear" } }) }, at)
+    elseif object["type"] == "message" and message ~= nil then
+      return read(message, at, Json.string_of(object["model"]))
+    end
+    return {}
+  end
+  return { read = read, event = event, waiting = waiting }
 end
 
 --- What writes each record of a session to `out` as Markdown, for a transcript that grows: the user's words are a block quote, the
@@ -548,7 +560,7 @@ end
 --- and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text.
 ---
 --- A divider, a rule and the time in `zone` as RFC 3339 writes it, stands before the first record that has a time, the first of a new
---- day, and one that comes an hour or more after the one before.
+--- day, and one that comes an hour or more after the one before. Where another model answers than before, a line says so.
 ---
 ---     local write = Show.transcript(function(text: string) io.write(text) end)
 ---     write({ kind = "user", text = "hi" }) -- writes > hi
@@ -557,6 +569,7 @@ function Show.transcript(out: function(text: string), options?: Show.TranscriptO
   local zone = (options and options.zone) or Time.UTC
   local begun = false
   local last: integer? = nil
+  local by: string? = nil
   local function put(text: string)
     out((if begun then "\n" else "" end) .. text .. "\n")
     begun = true
@@ -574,6 +587,13 @@ function Show.transcript(out: function(text: string), options?: Show.TranscriptO
         put("*" .. Time.format_rfc3339(time - time % Clock.seconds(1), zone) .. "*")
       end
       last = time
+    end
+    local model = one.model
+    if model ~= nil then
+      if by ~= nil and by ~= model then
+        put("*From here, " .. (safe(model):gsub("[%c*_`<>%[%]\\]", "")) .. " answers.*")
+      end
+      by = model
     end
     if one.kind == "user" then
       put(quoted(one.text))

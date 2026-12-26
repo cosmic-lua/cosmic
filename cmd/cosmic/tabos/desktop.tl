@@ -571,12 +571,36 @@ local function brief(schema: Object, told: mut {string: string}, at: string): st
   return "{" .. table.concat(parts, ", ") .. "}"
 end
 
+--- The talk with an agent as Markdown: see [`DesktopServer`].
+local function talked(lines: {Json.Value}): string
+  local Show = require("cosmic.agent.show")
+  local out: mut {string} = {}
+  local session, write = Show.records(), Show.transcript(function(text: string)
+    table.insert(out, text)
+  end)
+  for _, line in ipairs(lines) do
+    local event, _ = Json.decode_object(if line is string then line else "" end)
+    if event ~= nil then
+      for _, one in ipairs(session.event(event)) do
+        write(one)
+      end
+    end
+  end
+  for _, one in ipairs(session.waiting()) do
+    write(one)
+  end
+  return table.concat(out)
+end
+
 local record DesktopServer
   --- The text of a window that shows `body`, in base 64, of the type `kind`.
   said: function(kind: string, body: string): (string) | (nil, Failure)
+  --- the talk with an agent, whose messages are `lines`, as `cosmic agent show --json` prints them, as Markdown
+  talked: function(lines: {Json.Value}): string
 end
 
 DesktopServer.said = said
+DesktopServer.talked = talked
 
 --- The server of one agent, whose questions `ask` takes to the page.
 function DesktopServer.new(ask: Ask): McpServer.Instance

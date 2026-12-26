@@ -24,7 +24,7 @@ const PLAYED={
   await t.idle();await t.p.waitForTimeout(2500);await t.idle();
   has(await t.run('cosmic agent ask hi'),'no key for a model');
   // OpenRouter gives a key for a code of its page: the chat's button begins that.
-  await t.type('open chat');await t.p.locator('.talk button.main').click();await t.p.waitForFunction(()=>[...tab.desk.windows()].some(w=>w.terminal?.asking));
+  await t.type('open chat');await t.p.locator('.told button.main').click();await t.p.waitForFunction(()=>[...tab.desk.windows()].some(w=>w.terminal?.asking));
   const page=new URL(await t.p.locator('.term a').last().getAttribute('href'));assert(page.origin+page.pathname==='https://openrouter.ai/auth'&&page.searchParams.get('code_challenge_method')==='S256');
   await t.type('OTHER_KEY=abc');await t.idle();assert.equal(traded.length,0);has(await t.text(),'neither a code nor a key');
   has(await keep('cosmic key openrouter','bad-code'),'Invalid code');assert.match(await t.run('cosmic key'),/openrouter: none/);

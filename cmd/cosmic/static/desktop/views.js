@@ -8,7 +8,7 @@ import {ends as follows} from './sight.js';
 import {editor} from './highlight.js';
 import * as Measure from './measure.js';
 
-const LINE_MOST = 8 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000, END_PX = 40, SAME_MOST = 1000;
+const LINE_MOST = 8 << 20, TOLD_MOST = 1 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000, END_PX = 40, SAME_MOST = 1000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
@@ -87,7 +87,7 @@ async function pages(node) {
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
   text: {make: () => el('p'), set: (node, {text}) => { node.textContent = words(text); }},
-  button: {make: does => { const node = el('button'); let held = false; node.onclick = event => { node.clicked = event.detail > 0; if (node.clicked || !held) does('press', ''); }; node.onfocus = node.onblur = () => { node.clicked = false; }; node.onkeydown = event => { held = event.repeat; }; return node; }, set: (node, {text, on, off}) => { node.textContent = words(text); node.classList.toggle('main', on === true); node.disabled = off === true; }},
+  button: {make: does => { const node = el('button'); let held = false; node.onclick = event => { if (!event.isTrusted && node.closest('.told')) return; node.clicked = event.detail > 0; if (node.clicked || !held) does('press', ''); }; node.onfocus = node.onblur = () => { node.clicked = false; }; node.onkeydown = event => { held = event.repeat; }; return node; }, set: (node, {text, on, off}) => { node.textContent = words(text); node.classList.toggle('main', on === true); node.disabled = off === true; }},
   field: field('input'), long: field('textarea'),
   check: {
     make: does => { const tick = Object.assign(el('input'), {type: 'checkbox'}); tick.onchange = () => does('change', tick.checked ? 'yes' : ''); return el('label', tick, el('span')); },
@@ -324,6 +324,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       Measure.felt('draw', w.file, performance.now() - last);
       if (fresh) Measure.event('app', w.file, w.ms = Math.round(one.waited));
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
+      if (now.follows !== undefined) listens(words(now.follows));
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       if (begun) begun.then(done); else done();
     };
@@ -345,7 +346,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
         const sent = asked.shift();
         if (began && sent) Measure.felt('view', w.file, performance.now() - sent);
         if (!newest) began ||= performance.now();
-        newest = line; one.owed--; for (const ask of one.waits) ask.left--;
+        newest = line; one.owed--; tells_lines(); for (const ask of one.waits) ask.left--;
         if (one.again && !one.owed) { one.again = false; one.send({tick: true}); }
         // Each view may be passed over but for what it opens, once for a press, and no more than a few.
         if (pressed.length && line.includes('"open":')) try { const now = JSON.parse(line); if (now.open && now.count >= pressed[0]) { pressed = pressed.filter(at => at > now.count); for (const what of now.open.slice(0, 5)) Promise.resolve(opens(its, what)).catch(error => note(`${title}: ${error.message}`)); } } catch {}
@@ -354,11 +355,19 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       if (newest && drawing === null) { const soon = FRAME_MS - (performance.now() - last); if (soon <= 0) shows(); else drawing = setTimeout(shows, soon); }
     }});
     one.draws = () => newest !== null;
+    // What it follows, a line at a time: what came while it was at work is told at once.
+    const heard = []; let stop = null;
+    const tells_lines = () => {
+      if (one.over || one.owed || !heard.length) return;
+      let room = TOLD_MOST, most = 0; while (most < heard.length && (room -= heard[most].length) >= 0) most++;
+      one.send({lines: heard.splice(0, Math.max(1, most))});
+    };
+    const listens = path => { stop ??= Promise.resolve(brings.follows(path, its, text => { heard.push(...text.split('\n').filter(Boolean)); tells_lines(); })).catch(error => { note(`${title}: ${error.message}`); return () => {}; }); };
     one.send({});
     // Where cosmic itself is still to load, a first view takes its time.
     if (live) setTimeout(() => { if (one === next) { next = null; end(one); over('It showed nothing in 20 seconds.'); done(); } }, FIRST_MS);
     one.program.done.then(status => {
-      its.end(); for (const {done} of one.waits) done(); clearTimeout(drawing); clearTimeout(one.late); clearInterval(one.timer); done();
+      its.end(); stop?.then(ends => ends()); for (const {done} of one.waits) done(); clearTimeout(drawing); clearTimeout(one.late); clearInterval(one.timer); done();
       if (one.over) return;
       one.over = true;
       const why = errors.trim();
