@@ -2,6 +2,7 @@
 --- words and says theirs. What only the page can do, a passkey and a join, it asks of the page.
 
 local Carry = require("cmd.cosmic.tabos.carry")
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
@@ -341,7 +342,13 @@ local function stored(desk: Desk): string
     return if desk.read("store.key") == "" then "off: this desktop is on this device alone" else "a part of this desktop is stored: see `cosmic store`" end
   end
   if trouble ~= "" then return "on, but not up to date: " .. trouble end
-  return if desk.read("store.due") ~= "" then "on, but your passkey does not open it yet: `cosmic store on` mends that" else "on: your other devices can open this desktop" end
+  if desk.read("store.due") ~= "" then
+    return "on, but your passkey does not open it yet: `cosmic store on` mends that"
+  end
+  local last, _ = Json.decode_object(desk.read("store.last"))
+  local at = if last ~= nil then Json.integer_of(last["at"]) else nil end
+  if at == nil then return "on: your other devices can open this desktop" end
+  return "on, last saved " .. require("cmd.cosmic.tabos.store").long(Clock.now_ns() // 1000000 - at) .. " ago: `cosmic store` says more"
 end
 
 local function status(desk: Desk, asked: Asked): Answer
