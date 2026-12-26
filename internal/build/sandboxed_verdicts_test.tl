@@ -16,13 +16,11 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local artifact = require("internal.build.artifact")
-local build_paths = require("internal.build.paths")
 local harness_epoch = require("internal.build.harness_epoch")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
@@ -142,7 +140,7 @@ end
 --- input moves a key (a module of the closure, a variable's value, the
 --- declaration) is internal/build/declared_key_test.tl's, and a run that an edited
 --- module or another variable moves is below
---- ([`test_a_store_is_keyed_by_its_bytes_not_its_address`]) and in
+--- ([`test_a_store_is_keyed_by_its_address`]) and in
 --- internal/build/shared_verdicts_tool_test.tl.
 local function test_a_sandboxed_verdict_stands_until_what_it_declares_changes(tmp: string)
   local _, said, root = seeded(tmp)
@@ -227,33 +225,6 @@ local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: strin
   assert(Fs.write(stray, ""))
   said("0 ran, 5 stood")
   assert(table.concat(listed(), " ") == table.concat(after, " "), "a whole run left " .. table.concat(listed(), " "))
-end
-
---- A run that runs no test writes a closure store again, to hold it to its digest, where the row that says what the last
---- sample was of names another projection or other digests; and writes none after a sample of the same.
-local function test_a_standing_run_samples_a_store_only_where_one_may_have_moved(tmp: string)
-  local _, said, root = seeded(tmp)
-  local records = support.build_dir(root) .. "/build.db"
-  local stores = build_paths.resolve(root).stores
-  local function sampled(): string
-    local _ = said("0 ran, 3 stood")
-    local db = assert(Sqlite.open(records))
-    local row = assert(db:one("SELECT value FROM meta WHERE key = 'store_sample'"), "no sample was recorded")
-    assert(db:close())
-    return row:text(1)
-  end
-  -- The first run wrote its stores, which is sample enough of them: the one after it takes the first.
-  local first = sampled()
-  -- A sample is written into the stores' directory and removed, which moves its times.
-  local before = assert(sys.stat(stores))
-  assert(sampled() == first)
-  local same = assert(sys.stat(stores))
-  assert(same.mtime == before.mtime and same.mtime_ns == before.mtime_ns, "a sample was taken where nothing moved")
-  -- A module no test loads moves the projection and no key.
-  assert(Fs.write(root .. "/suite/apart.tl", "local record apart\nend\nreturn apart\n"))
-  assert(sampled() ~= first, "no sample was taken of another projection")
-  local after = assert(sys.stat(stores))
-  assert(after.mtime ~= before.mtime or after.mtime_ns ~= before.mtime_ns, "the row moved with no sample taken")
 end
 
 --- Forced, by `--all` or COSMIC_TEST_ALL, every test runs.
@@ -1217,18 +1188,15 @@ end
   assert(#now == 1 and now[1] ~= stores[1], table.concat(now, " "))
 end
 
---- A test is keyed by the bytes of the store of its closure, not by
---- where the store is: an edit to the code that writes it -- stood in
---- for by COSMIC_TEST_STORE_SALT, which moves every store's address, as
---- a comment in internal/build/schema.tl does -- or to the core that runs it
---- writes each store again, at its new address, and every test stands
---- on it; an edit to a module of a closure that changes what it does
---- (a comment moves nothing of the pure store), which moves its store's
---- bytes, runs its tests again. And a
+--- A test is keyed by the address of the store of its closure, which
+--- all the store's bytes follow from: an edit to the code that writes it
+--- -- stood in for by COSMIC_TEST_STORE_SALT -- writes each store again and
+--- runs every test on it; an edit to a module of a closure that changes
+--- what it does (a comment moves nothing of the pure store) runs its tests
+--- again, and writes their store alone. And a
 --- checkout of the same content that has no store stands on the
---- verdicts another reached without writing one: the digest of each
---- store's bytes is kept by its address beside them.
-local function test_a_store_is_keyed_by_its_bytes_not_its_address(tmp: string)
+--- verdicts another reached without writing one.
+local function test_a_store_is_keyed_by_its_address(tmp: string)
   local root = tmp .. "/root"
   checkout(root)
   local env = environment(tmp .. "/cache/verdicts.db")
@@ -1237,14 +1205,8 @@ local function test_a_store_is_keyed_by_its_bytes_not_its_address(tmp: string)
   assert(first:find("3 ran, 0 stood", 1, true), first)
   env["COSMIC_TEST_STORE_SALT"] = "another writer"
   local rewritten = run(root, tmp .. "/rewritten.out", env)
-  assert(rewritten:find("0 ran, 3 stood", 1, true) and
+  assert(rewritten:find("3 ran, 0 stood", 1, true) and
       rewritten:find("3 closure stores written", 1, true), rewritten)
-  -- So does the core that runs that code -- SQLite, and its bindings --
-  -- stood in for by COSMIC_TEST_STORE_RUNTIME.
-  env["COSMIC_TEST_STORE_RUNTIME"] = "another core"
-  local recored = run(root, tmp .. "/recored.out", env)
-  assert(recored:find("0 ran, 3 stood", 1, true) and
-      recored:find("3 closure stores written", 1, true), recored)
   assert(Fs.write(root .. "/suite/lib.tl", "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nlocal _ = lib.value + 1\nreturn lib\n"))
   local edited = run(root, tmp .. "/edited.out", env)
   assert(edited:find("1 ran, 2 stood", 1, true), edited)
@@ -1329,7 +1291,7 @@ local function test_a_pure_store_run_credits_an_imports_lines_where_a_comment_mo
 end
 
 --- A test whose closure holds a module that declares it reads any text (requires [`internal.build.reads.all`]) is given the store
---- of its closure with its text and keyed by its bytes, as one that declares `store_text` is: a comment in that module
+--- of its closure with its text, as one that declares `store_text` is: a comment in that module
 --- runs it, where a comment in a module it imports only for what it does runs nothing.
 local function test_a_test_importing_a_reader_of_all_text_is_not_given_the_pure_store(tmp: string)
   local root = tmp .. "/root"
@@ -1371,74 +1333,6 @@ local function test_a_pure_store_is_not_held_for_an_unsandboxed_run(tmp: string)
     "-- a note\n\nlocal record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
   local noted = run(root, tmp .. "/noted.out", env)
   assert(noted:find("1 ran, 2 stood", 1, true), noted)
-end
-
---- A digest kept of a store's address that its bytes, here or written
---- again, do not match is an error of the run, never a key a verdict is
---- kept under: a test that runs is keyed again by the store it was
---- given, and the store is kept aside for a report.
-local function test_a_store_whose_bytes_differ_from_its_kept_digest_fails_the_run(tmp: string)
-  local root = tmp .. "/root"
-  checkout(root)
-  local env = environment(tmp .. "/cache/verdicts.db")
-  local first = run(root, tmp .. "/first.out", env)
-  skip_if_unsandboxed(first)
-  local function forge()
-    local db = assert(Sqlite.open(tmp .. "/cache/verdicts.db", { writable = true }))
-    assert(db:exec("UPDATE stores_v1 SET digest = 'not the digest of its bytes'"))
-    assert(db:close())
-  end
-  -- Where the stores are here, as they were written: each is held to
-  -- what the shared verdicts keep of its address. The run keeps its own
-  -- digests in their place, and says so.
-  forge()
-  local here = run(root, tmp .. "/here.out", env, nil, true)
-  assert(here:find("must follow from its address alone", 1, true) and
-      here:find("the shared verdicts at", 1, true) and here:find("The next run keeps", 1, true) and
-      here:find("test: %d+ of %d+ tests? failed"), here)
-  -- Where they are not: the checkout takes the digests kept, and its
-  -- tests, given stores that are not those bytes, are keyed again.
-  forge()
-  checkout(tmp .. "/second")
-  local second = run(tmp .. "/second", tmp .. "/second.out", env, { "--all" }, true)
-  assert(second:find("must follow from its address alone", 1, true) and
-      second:find("test: %d+ of %d+ tests? failed"), second)
-  local kept_aside = false
-  local listed_names, _ = Fs.list(support.build_dir(tmp .. "/second") .. "/stores")
-  for _, entry in ipairs(listed_names or {}) do
-    if entry:match("%.mismatch%.db$") then kept_aside = true end
-  end
-  assert(kept_aside, "the store whose bytes differ was not kept aside")
-end
-
---- A run that writes no store writes one again, aside, and holds it to
---- the store it keyed its tests by: a store here whose bytes no write of
---- its address makes, though the shared verdicts agree with it, is an
---- error of the run, naming both.
-local function test_a_run_that_writes_no_store_checks_one(tmp: string)
-  local root = tmp .. "/root"
-  checkout(root)
-  local env = environment(tmp .. "/cache/verdicts.db")
-  local first = run(root, tmp .. "/first.out", env)
-  skip_if_unsandboxed(first)
-  -- Every store, and what the shared verdicts keep of it, made to agree
-  -- on bytes no write makes.
-  local db = assert(Sqlite.open(tmp .. "/cache/verdicts.db", { writable = true }))
-  local listed: {string} = assert(Fs.list(support.build_dir(root) .. "/stores"))
-  for _, entry in ipairs(listed) do
-    local address = entry:match("^base%-(%x+)%.db$") or entry:match("^(%x+)%.db$")
-    if address ~= nil then
-      local path = support.build_dir(root) .. "/stores/" .. entry
-      local data = assert(Fs.read(path)) .. "tampered"
-      assert(Fs.write(path, data))
-      assert(db:run("UPDATE stores_v1 SET digest = ?1 WHERE address = ?2",
-        { { text = Hash.hex_sha256(data) }, { text = address } }))
-    end
-  end
-  assert(db:close())
-  local checked = run(root, tmp .. "/checked.out", env, nil, true)
-  assert(checked:find("must follow from its address alone", 1, true) ~= nil and
-      checked:find("%.db has %x+") ~= nil and checked:find("test: %d+ of %d+ tests? failed") ~= nil, checked)
 end
 
 --- A module of a project whose functions say what the database a worker runs on holds: whether it has a module, and how

@@ -117,7 +117,7 @@ local record Plist
     --- A string's text, as UTF-8.
     text?: string
     --- A data's bytes.
-    data?: string
+    data?: Codec.Bytes
     --- A date, as seconds from 2001-01-01T00:00:00Z: add [`Plist.reference_date`] for seconds from 1970.
     date?: number
     --- An array's values, in order.
@@ -1239,7 +1239,7 @@ end
 --- Which form `bytes` are in, by how they begin: "binary" after `bplist`, "xml" where the first character is
 --- `<`, after a byte order mark or whitespace or neither, and nil for anything else. It reads no further, so
 --- bytes it names may still not decode.
-function Plist.form(bytes: string): Plist.Form?
+function Plist.form(bytes: Codec.Bytes): Plist.Form?
   if bytes:sub(1, 6) == "bplist" then return "binary" end
   if bytes:find("^[%s\0\xEF\xBB\xBF\xFE\xFF]*<") ~= nil then return "xml" end
   return nil
@@ -1247,7 +1247,7 @@ end
 
 --- The value `bytes` hold, in whichever form they are; nil and a [`Failure`] when they are in neither or are refused,
 --- as the module's doc lists.
-function Plist.decode(bytes: string, opts?: Plist.DecodeOptions): (Plist.Value) | (nil, Failure)
+function Plist.decode(bytes: Codec.Bytes, opts?: Plist.DecodeOptions): (Plist.Value) | (nil, Failure)
   local max_depth = depth_of(if opts == nil then nil else opts.max_depth end)
   local form = Plist.form(bytes)
   local value, why: Plist.Value?, string
@@ -1272,7 +1272,7 @@ end
 ---
 --- The binary form writes a table that stands in several places once, as one object. The XML form writes it
 --- at each place.
-function Plist.encode(value: Plist.Value, opts?: Plist.EncodeOptions): (string) | (nil, Failure)
+function Plist.encode(value: Plist.Value, opts?: Plist.EncodeOptions): (Codec.Bytes) | (nil, Failure)
   local w: Writing = {
     sort_keys = opts ~= nil and opts.sort_keys == true,
     max_depth = depth_of(if opts == nil then nil else opts.max_depth end),
@@ -1318,7 +1318,7 @@ function Plist.string(text: string): Plist.Value
 end
 
 --- Data of `bytes`.
-function Plist.data(bytes: string): Plist.Value
+function Plist.data(bytes: Codec.Bytes): Plist.Value
   return { kind = "data", data = bytes }
 end
 

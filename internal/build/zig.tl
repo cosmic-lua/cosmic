@@ -473,14 +473,15 @@ end
 --- build`'s maker, and the cache code it runs, from its library at run
 --- time, so a record there fixes what `zig build` does without a zig of
 --- our own; the compiler's own copy of that code is fixed only in a
---- rebuilt zig. Nil and "" when there are no records, nil and why when
+--- rebuilt zig. Record 07 is of the allocator, which a wasm core has
+--- from that library. Nil and "" when there are no records, nil and why when
 --- the library cannot be written: every zig command then fails, `cc` and
 --- `env` among them, rather than run on a library the tree did not ask
 --- for. Builds that start at once before it exists each copy it, and all
 --- but the first to finish discard theirs.
 -- A `lib-<key>` no record set names any more (each record edit leaves the one before, 234 MB for zig 0.17) is removed
 -- once no run has used it for thirty days ([`retire`]).
--- TODO: drop patch/zig-lib/ and this function's call once bin/zig.pin
+-- TODO: drop patch/zig-lib/01 to 06 once bin/zig.pin
 -- names a zig whose library carries its fixes (cosmic-lua/zig's branches
 -- cache-same-contents-hit and build-root-path, not yet sent upstream).
 local function patched_lib(root: string, install: string): string?, string

@@ -93,7 +93,7 @@
 --- path): holding it would run every test again for an edit to any of
 --- them. What a worker runs of the
 --- compiler's making is the bytecode of its closure's modules, which
---- its store holds, keyed by its bytes ([`store_digest`]; the store
+--- its store holds, keyed by its address ([`internal.build.closure_store`]; the store
 --- carries each module's bytecode and the rows it has of it) as the
 --- projection is by its contents; the compiler Teal itself compiles
 --- to (`vendor.tl`) is carried by its bytecode too. Whether a module compiles at all is
@@ -258,8 +258,8 @@ local record declared_key
     --- their module's path.
     group: string
     --- The module's `graph_key` ([`internal.build.module`]): the sources of every
-    --- module it reaches, of which its compile key holds only what the module names. For a test given the pure store, "pure": the store's bytes
-    --- are in `closure_store`, and the graph's key moves with a comment.
+    --- module it reaches, of which its compile key holds only what the module names. For a test given the pure store, "pure": the store's address
+    --- is in `closure_store`, and the graph's key moves with a comment.
     module_key: string
     runtime: string
     --- The identity of the code that compiles, and of the code that compiled
@@ -315,9 +315,9 @@ local record declared_key
     --- Whether `program`, and each program of o/bin, is keyed by all it carries but its modules' own rows
     --- ([`program_parts`]): a key that holds only what a test's runs read of those.
     program_rest?: boolean
-    --- The digest of the bytes of the store of its module's import
+    --- The address of the store of its module's import
     --- closure its worker is given at o/cosmic.db where its module does
-    --- not declare `store` ([`store_digest`]), or nil where it is given
+    --- not declare `store` ([`internal.build.closure_store`]'s `address`), or nil where it is given
     --- the whole projection, keyed by its contents.
     closure_store?: string
     --- What a checked run (`cosmic test --check-types`) holds in its key, and an ordinary run
@@ -800,8 +800,8 @@ local function spelled_program(digests: declared_key.Digests, path: string, st: 
   if known ~= nil then return known end
   local data = bytes_of(digests, path)
   if data == nil then return nil end
-  -- TODO: remember this beyond one tree's build.db, keyed by the program's bytes, as shared_verdicts' `stores_v1`
-  -- remembers a store's digest by its address, for a run no seed reaches ([`launcher_seed`]): the first run of a fresh
+  -- TODO: remember this beyond one tree's build.db, keyed by the program's bytes, in the shared verdicts,
+  -- for a run no seed reaches ([`launcher_seed`]): the first run of a fresh
   -- checkout, or a nested run whose parent keyed no program.
   local parts, trouble = parts_of_data(data)
   local spelled: string
@@ -1010,20 +1010,6 @@ function declared_key.seed_launcher(digests: declared_key.Digests, seed: string)
   digests.seeded = said .. "\0" .. identity
   digests.seeded_program = nil
   if program_identity ~= nil then digests.seeded_program = said .. "\0" .. program_identity end
-end
-
---- The digest of the bytes of the closure store at `path`
---- ([`internal.build.closure_store`]'s `write`), which a key holds as its
---- [`Spec.closure_store`], or "missing" where it is not a regular file.
---- Remembered in `digests` as `program` is, so a store written this
---- run is read once however many keys hold it. A store's bytes, not its
---- address, since the address digests the code that writes it too: an
---- edit to that code which writes the same bytes -- a comment in
---- internal/build/schema.tl -- moves no key.
-function declared_key.store_digest(digests: declared_key.Digests, path: string): string
-  local st, _ = sys.stat(path)
-  if st == nil or st.kind ~= "file" then return "missing" end
-  return remembered(digests, "store\0" .. path, st, hex_sha256)
 end
 
 --- What one entry is, for its line in a key: "missing", "file" and its
@@ -1327,10 +1313,9 @@ function declared_key.preimage(digests: declared_key.Digests,
   end
   -- The store its worker is given at o/cosmic.db: the whole projection,
   -- by its contents, where the module declares `store`; else the store
-  -- of its closure, by its bytes ([`store_digest`]), which neither an
+  -- of its closure, by its address, which all its bytes follow from and which neither an
   -- edit to a module outside the closure nor adding or removing one
-  -- moves ([`internal.build.closure_store`]'s `address`), nor an edit to the code
-  -- that writes it that writes the same bytes. The names of the tree's modules a worker
+  -- moves ([`internal.build.closure_store`]'s `address`). The names of the tree's modules a worker
   -- refuses a `require` of are no part of it: a name there only turns
   -- such a `require` into a refusal, never into a load.
   local closure_store = spec.closure_store
@@ -1795,8 +1780,7 @@ end
 
 --- A digest of the modules `names` names, each by its name and what
 --- `sources` says it is ([`internal.build.test_key`]'s `harness`: its stripped
---- bytecode's hash for the harness's digest, and its source's hash and
---- whole bytecode's beside it for the closure store's salt), sorted, so their order is no part of it.
+--- bytecode's hash), sorted, so their order is no part of it.
 --- Nothing they require is walked. A module no source names is left
 --- out.
 function declared_key.harness(names: {string}, sources: {string:string}): string

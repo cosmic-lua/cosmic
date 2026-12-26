@@ -6,6 +6,18 @@ local Transcript = require("internal.shell.transcript")
 -- A script starts `/bin/sh`, and a few commands read `/etc/passwd`.
 Test.policy({ profiles = { "system" } })
 
+--- The writer goes on only once its first line has come out at the end, so a command that held it would leave both waiting.
+local function test_a_pipe_hands_on_what_there_is_before_it_waits()
+  Transcript.holds([==[
+$ mkfifo back; { echo one; read x < back; echo two $x; } | cat | grep o | while read l; do echo $l; [ "$l" = one ] && echo seen > back; done; rm back
+one
+two seen
+$ { sleep 0.1; echo hey; } | { awk 'BEGIN { print "S" > "kept"; printf "%d\\n", 1 / 0 }' 2> /dev/null; cat; echo $?; }; rm -f kept
+hey
+0
+]==], "")
+end
+
 local function test_the_language()
   Transcript.holds([==[
 $ echo "a  b" c'd e'f \$x "$HOME" '$HOME' "\$HOME" "a\nb"
@@ -620,6 +632,8 @@ $ sh -c '(kill $$); echo no'; echo $?; sh -c 'trap "echo T" TERM; (kill $$); ech
 143
 T
 yes
+$ PASS='x y' env A='b c d' sh -c 'sleep .1' "" $HOME plain & jobs; wait
+[1]  Running    env A='b c d' sh -c 'sleep .1' '' $HOME plain
 $ mkfifo p; { read x < p; echo "ran on"; } & sleep .1; kill $!; wait $!; echo $?; timeout .1 cat p; echo $?; (sleep .1; : > p) & cat p; echo ok
 143
 124

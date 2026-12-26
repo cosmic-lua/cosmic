@@ -192,13 +192,8 @@ local DROPPED_WAIT_NS <const> = Clock.seconds(5)
 --- The capability under which control gives a service host each of its
 --- services' addresses (Go's `tailcfg.NodeAttrServiceHost`).
 local SERVICE_HOST <const> = "service-host"
---- The ranges of Tailscale's addresses: an address of one alone in a
---- peer's AllowedIPs, past its own, is a service's it hosts, and is
---- reached through it, as Go routes it without RouteAll.
-local TAILSCALE_V4 <const> = assert(Ip.prefix("100.64.0.0/10"))
---- Of those, ChromeOS's VM range, which Go's IsTailscaleIP leaves out.
+--- ChromeOS's VM range, one of Tailscale's that Go's IsTailscaleIP leaves out.
 local CHROMEOS_VM <const> = assert(Ip.prefix("100.115.92.0/23"))
-local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
 --- How long [`Node.up`] waits, past the first map, for the node to be
 --- reachable through its home DERP region and for control to know it:
 --- where DERP is out of reach, direct paths may still serve.
@@ -455,10 +450,19 @@ local function services_json(services: {string: {integer: boolean}}): string, st
   return text, Hash.hex_sha256(text .. "\n")
 end
 
+--- Raises, at the caller of a method that listens, for a `port` out of range.
+local function checked_port(port: integer)
+  if math.type(port) ~= "integer" or port < 1 or port > 65535 then
+    error("tailnet: a port to listen at is from 1 to 65535", 3)
+  end
+end
+
 --- Whether the address `bytes` is one of Tailscale's, as Go's
---- IsTailscaleIP says.
+--- IsTailscaleIP says. One alone in a peer's AllowedIPs, past its own, is
+--- a service's it hosts, and is reached through it, as Go routes it
+--- without RouteAll.
 local function tailscale_address(bytes: string): boolean
-  return (Ip.contains(TAILSCALE_V4, bytes) and not Ip.contains(CHROMEOS_VM, bytes)) or Ip.contains(TAILSCALE_V6, bytes)
+  return Ip.tailscale(bytes) and not Ip.contains(CHROMEOS_VM, bytes)
 end
 
 --- The prefixes WireGuard routes to `p`: its addresses, and each single
@@ -1674,7 +1678,7 @@ local class Node is WebTailnet.Node
   function build(self, addresses: {string}): (true) | (nil, Failure)
     local stack, why = Netstack.new({
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
-      output_parts = function(head: string, rest: string, first: integer, last: integer)
+      output = function(head: string, rest: string, first: integer, last: integer)
         self:outbound(head, rest, first, last)
       end,
       room = function(destination: string): integer return self:room(destination) end,
@@ -2450,15 +2454,19 @@ local class Node is WebTailnet.Node
   --- a port out of range or `opts.addresses` ([`listen_service`]
   --- listens at a service's).
   function listen(self, port: integer, opts?: Netstack.ListenOptions): (Listener) | (nil, Failure)
-    if math.type(port) ~= "integer" or port < 1 or port > 65535 then
-      error("tailnet: a port to listen at is from 1 to 65535", 2)
-    end
+    checked_port(port)
     if opts ~= nil and opts.addresses ~= nil then
       error("tailnet: a node listens at its own addresses: listen_service listens at a service's", 2)
     end
     if self.closed then return nil, Failure.new("tailnet: the node is closed") end
+    return self:listener(port, opts)
+  end
+
+  --- Internal: a listener at `port`, of the service `name` where given,
+  --- bound at once where the node is up.
+  function listener(self, port: integer, opts?: Netstack.ListenOptions, name?: string): (Listener) | (nil, Failure)
     local listener: Listener = {
-      address = Net.tcp("0.0.0.0", port), service = nil, bound_at = "", on_close = nil, ready = self.ready,
+      address = Net.tcp("0.0.0.0", port), service = name, bound_at = "", on_close = nil, ready = self.ready,
       gone = function(): boolean return self.closed end,
       open_set = self.listeners, port = port, options = opts, inner = nil,
       failure = nil, refused = nil, open = true,
@@ -2466,7 +2474,7 @@ local class Node is WebTailnet.Node
     local stack = self.stack
     if stack ~= nil then
       self:bind(listener, stack)
-      local failure = listener.failure
+      local failure = listener.failure or listener.refused
       if failure ~= nil then return nil, failure end
     end
     self.listeners[listener] = true
@@ -2490,9 +2498,7 @@ local class Node is WebTailnet.Node
   --- The service is reached at `<label>.<tailnet's domain>` ([`service_fqdn`]).
   function listen_service(self, name: string, port: integer, opts?: Netstack.ListenOptions):
       (Listener) | (nil, Failure)
-    if math.type(port) ~= "integer" or port < 1 or port > 65535 then
-      error("tailnet: a port to listen at is from 1 to 65535", 2)
-    end
+    checked_port(port)
     if opts ~= nil and opts.addresses ~= nil then
       error("tailnet: a service's listener listens at the addresses control gives the service", 2)
     end
@@ -2505,19 +2511,8 @@ local class Node is WebTailnet.Node
     if ports ~= nil and ports[port] ~= nil then
       return nil, Failure.new(("tailnet: %s is already hosted at port %d: close that listener first"):format(name, port))
     end
-    local listener: Listener = {
-      address = Net.tcp("0.0.0.0", port), service = name, bound_at = "", on_close = nil, ready = self.ready,
-      gone = function(): boolean return self.closed end,
-      open_set = self.listeners, port = port, options = opts, inner = nil,
-      failure = nil, refused = nil, open = true,
-    }
-    local stack = self.stack
-    if stack ~= nil then
-      self:bind(listener, stack)
-      local failure = listener.failure or listener.refused
-      if failure ~= nil then return nil, failure end
-    end
-    self.listeners[listener] = true
+    local listener, why = self:listener(port, opts, name)
+    if listener == nil then return nil, why end
     listener.on_close = function()
       self:advertise(name, port, false)
       -- The address and port it held may be what another was refused for.
@@ -2553,9 +2548,7 @@ local class Node is WebTailnet.Node
   --- the map comes later and says so, `accept` fails. Raises for a port
   --- out of range or `opts.addresses`.
   function listen_funnel(self, port: integer, opts?: Netstack.ListenOptions): (Ingress.Listener) | (nil, Failure)
-    if math.type(port) ~= "integer" or port < 1 or port > 65535 then
-      error("tailnet: a port to listen at is from 1 to 65535", 2)
-    end
+    checked_port(port)
     local o: Netstack.ListenOptions = opts or {}
     if o.addresses ~= nil then
       error("tailnet: a Funnel listener has no addresses of its own", 2)
@@ -2580,8 +2573,9 @@ local class Node is WebTailnet.Node
     return listener
   end
 
-  --- Internal: the node's MagicDNS suffix, its own name past the first
-  --- label (Go's MagicDNSSuffix); "" before the first map.
+  --- The MagicDNS suffix of the node's tailnet (`example.ts.net`): its own
+  --- name past the first label, or the name where it has one label alone
+  --- (Go's MagicDNSSuffix); "" before the first map.
   function suffix(self): string
     local map = self.map
     if map == nil then return "" end

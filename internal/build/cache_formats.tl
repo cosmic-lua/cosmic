@@ -19,8 +19,6 @@ local record cache_formats
   mut compressed: string
   --- Current declared-input verdict table.
   mut declared: string
-  --- Current closure-store digest table.
-  mut stores: string
   --- Current table of what each test that runs the program read of its modules.
   mut observed: string
   --- Compile/parse prefixes and current versions, for writer migration.
@@ -37,8 +35,8 @@ local record cache_formats
   mut bridge_statements: {string}
   --- Statements the verdict cache initializes with.
   mut verdicts: {string}
-  --- The supported observation-keyed verdict table, retained by current writers.
-  mut legacy_verdicts: string
+  --- The supported tables of earlier formats, retained by current writers.
+  mut legacy_verdicts: {string}
 end
 
 local compiled <const> = "compiled_v2"
@@ -46,10 +44,9 @@ local parsed <const> = "parsed_v1"
 local compressed <const> = "compressed_v1"
 local bridge <const> = "bridge_v2"
 local declared <const> = "declared_v1"
-local stores <const> = "stores_v1"
 local observed <const> = "observed_v1"
 cache_formats.compiled, cache_formats.parsed, cache_formats.compressed = compiled, parsed, compressed
-cache_formats.declared, cache_formats.stores, cache_formats.observed = declared, stores, observed
+cache_formats.declared, cache_formats.observed = declared, observed
 cache_formats.bridge = bridge
 cache_formats.compile_versions = { { prefix = "compiled_v", number = 2 }, { prefix = "parsed_v", number = 1 },
   { prefix = "compressed_v", number = 1 } }
@@ -115,10 +112,6 @@ cache_formats.verdicts = {
                                                   origin TEXT NOT NULL,
                                                   parts TEXT NOT NULL DEFAULT '')]],
   "CREATE INDEX IF NOT EXISTS " .. declared .. "_by_use ON " .. declared .. " (used_ns)",
-  "CREATE TABLE IF NOT EXISTS " .. stores .. [[ (address TEXT PRIMARY KEY,
-                                                digest TEXT NOT NULL,
-                                                used_ns INTEGER NOT NULL)]],
-  "CREATE INDEX IF NOT EXISTS " .. stores .. "_by_use ON " .. stores .. " (used_ns)",
   -- `verdict` is the key of the row of `declared` the test passed under, whose coverage and duration a run that
   -- stands on these reads takes.
   "CREATE TABLE IF NOT EXISTS " .. observed .. [[ (rest_key TEXT PRIMARY KEY,
@@ -130,11 +123,15 @@ cache_formats.verdicts = {
   "CREATE INDEX IF NOT EXISTS " .. observed .. "_by_verdict ON " .. observed .. " (verdict)",
 }
 
---- The observation format that preceded declared-input verdicts. Only this
---- version's historical shape is supported; a number in a name is no schema.
-cache_formats.legacy_verdicts = [[CREATE TABLE verdicts_v4 (key TEXT PRIMARY KEY,
+--- The tables that preceded these, which a file kept since may hold still: the verdicts by what a test was
+--- observed to read, and the digest of each closure store's bytes. Only their
+--- historical shape is supported; a number in a name is no schema.
+cache_formats.legacy_verdicts = {
+  [[CREATE TABLE verdicts_v4 (key TEXT PRIMARY KEY,
   test TEXT NOT NULL, module_key TEXT NOT NULL, reads BLOB NOT NULL,
   hits BLOB NOT NULL, elapsed_ns INTEGER NOT NULL, used_ns INTEGER NOT NULL,
-  origin TEXT NOT NULL)]]
+  origin TEXT NOT NULL)]],
+  "CREATE TABLE stores_v1 (address TEXT PRIMARY KEY, digest TEXT NOT NULL, used_ns INTEGER NOT NULL)",
+}
 
 return cache_formats

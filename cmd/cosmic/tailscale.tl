@@ -230,6 +230,11 @@ local function address_of(ts: Tailscale.Client, word: string): string?, Miss
       return first, { code = bare.ok, why = "" }
     end
   end
+  if status.backend_state ~= "Running" then
+    local health = status.health[1]
+    return nil, { code = bare.failed, why = "this node is " .. status.backend_state .. ", so it knows no " .. word ..
+        (if health ~= nil then ": " .. health else "" end) }
+  end
   return nil, { code = bare.failed, why = "no node of the tailnet is named " .. word }
 end
 
@@ -932,7 +937,7 @@ end
 verb.spec = {
   name = "tailscale",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.tailscale_test", "cmd.cosmic.tailnet_test", "cmd.cosmic.tailnet_run_test",
+  tests = { "cmd.cosmic.tailscale_test", "cmd.cosmic.tailnet_test", "cmd.cosmic.tailnet_run_test", "cmd.cosmic.tailnet_tool_test",
     "cmd.cosmic.tailnet_launch_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,

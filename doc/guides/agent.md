@@ -92,7 +92,27 @@ The model's name selects the provider: one with a slash is OpenRouter's.
 `--provider anthropic|openai|openrouter` or `COSMIC_AGENT_PROVIDER` sets
 it outright. With no model named, the first of Anthropic, OpenAI and
 OpenRouter whose key is set answers, and a line says which. Each key goes to its
-own provider alone. The model must support tools. `cosmic docs cosmic.agent.openrouter` lists
+own provider alone.
+
+To ask another model from now on, choose it by a name that `--model` takes. With no
+name, the command lists the models there are a key for, and marks the one that a fresh
+session asks:
+
+```text
+$ cosmic agent model haiku
+Fresh sessions ask claude-haiku-5-5, by anthropic. One that is there goes on with its own model, until --model or /model names another.
+$ cosmic agent model
+  opus  claude-opus-5-6  anthropic
+  sonnet  claude-sonnet-5-6  anthropic
+* haiku  claude-haiku-5-5  anthropic
+```
+
+`cosmic agent model --clear` forgets the choice. In a `chat`, `/model sonnet` goes on
+with another model from the next prompt on, and `/model` says which one answers.
+`/clear` begins anew: the model reads nothing of what was said so far, and
+`cosmic agent show` still prints it.
+
+A model of OpenRouter must support tools. `cosmic docs cosmic.agent.openrouter` lists
 what differs: the cache is not kept warm, and the cost is the one
 OpenRouter reports.
 
@@ -339,7 +359,7 @@ give values in place of text, and raise where they fail:
   file's own variable by its name, with its comment and its lines, from
   the project's `.tl` files.
 - [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once) and [`Host.write`].
-- [`Fetch.request`] (`url, opts?`): an HTTP request to a public address
+- [`Http.fetch`] (`url, opts?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
   redirect.
 - [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`]
@@ -441,10 +461,16 @@ What the default sandbox holds:
   directory and in their home. They read and run the system's
   programs (`/usr`, `/bin`, the directories on `PATH`), and read the
   files programs need, such as `/etc/ssl`. Nothing else is there.
-- **Git.** `.git` is capped to r, as are the git directories of a
-  worktree, so no command writes a hook or a config. `git commit` by
-  [`Host.bash`] fails for that reason. [`Host.git_add`] and
-  [`Host.git_commit`] commit, because the agent's own process does it.
+- **Git.** A repository in the working directory is the commands' to
+  change, its `.git` too, as are the git directories of a worktree or a
+  submodule. Where a worktree's repository is not named `.git`,
+  `name.git` or `.bare`, the start says so, and `--grant` adds it. So
+  `git commit` works by [`Host.bash`], and [`Host.git_add`] and
+  [`Host.git_commit`] work without `--commands`. A command may also
+  leave a hook, or a setting such as `core.fsmonitor`. Your next git
+  command there runs it outside the sandbox, with your rights. After a
+  run you do not trust, look at `.git/hooks` and `.git/config` first, or
+  use `--sandbox read`.
 - **Programs.** Without `--commands`, no file but cosmic's own may
   run. With `--sandbox off`, a `run` program still may run one.
 - **Home.** The commands get a home of their own, not yours, kept
@@ -480,8 +506,10 @@ These flags change it:
   be loopback or private (`--connect 127.0.0.1:8123`).
 - `--auto`: auto mode. A small model, the judge, says whether the tools
   may connect to a host that no flag names. It reads what you wrote and
-  the code that asks, and nothing that a tool said. What you pipe into
-  `ask` counts as your words. Its yes holds for that host while the
+  the code that asks, and nothing that a tool said; for a path it also
+  reads where the agent works. What you pipe into `ask` counts as your
+  words. It leaves a mail address or an account that you did not write
+  to you. Its yes holds for that host while the
   calls of that reply run, and its no gives the model a reason. After 3
   refusals in a row, or 20 in all, it is not asked again until you write. Where it is not
   sure, `chat` asks you, and the other commands refuse. It is a model,
@@ -494,9 +522,9 @@ These flags change it:
   world (`openWorldHint` false). Without `--auto` these are made with
   no question. Its yes is for one of them, made once. Of a push it reads
   the commit messages and the names of the files, not what is in them.
-  A push that adds more than 50 commits, or whose clone records no default
-  branch of origin (`git remote set-head origin -a` does), it cannot
-  judge. Where it is not sure, a `chat` at a terminal asks you about that
+  A push that adds more than 50 commits it cannot judge. Commits
+  that the origin has only under refs that this clone never fetched
+  count too, so run `git fetch` first where others pushed. Where it is not sure, a `chat` at a terminal asks you about that
   act. Elsewhere the model is told to end its turn and ask you: say what
   you allow in your own words, as a bare yes does not tell the judge what
   you mean. In a `chat` at a terminal, `/auto` turns auto mode on or off
@@ -505,24 +533,16 @@ These flags change it:
   say more. A snippet can also ask for a path as the session runs, with
   `Host.request_access(path, "r")`: a `chat` at a terminal asks you, and
   `--auto` asks the judge. A directory opens with all that is in it,
-  hidden files too. The judge decides alone only on a path in your home
-  with no hidden name in the path itself, and on writing only where no
-  git repository is and no program of your `PATH`, nor what a link there leads to; the rest it leaves to
-  you. After a yes the session starts again with the path open, and goes
-  on with the same turn: programs that a snippet left running end, MCP
+  hidden files too. The judge decides alone only on a path to read (or
+  to run programs of) in your home, with no hidden name in the path
+  itself. The rest, and each path to be written, it leaves to you.
+  After a yes the session starts again with the path open, and goes on
+  with the same turn: programs that a snippet left running end, MCP
   servers start anew, and so does a `--budget`. One run opens at most 16
   paths. After a no the same request is not heard again until you
   write, and after three none is.
   The path is closed when the run ends. The session has to be held in a
   sandbox of its own, so not on macOS yet, nor under `rpc`.
-- `--uncap dir`: commands may make and change git repositories in this
-  directory below the working one. Elsewhere there, a repository is read
-  alone, and one a command makes (`git clone`, `cargo new`) is renamed
-  `.git.refused` once the command ends, because git runs the hooks and
-  config of any repository it is run in. Run no git of your own in `dir`
-  that you would not let the agent run. It holds for other agents live in
-  the same tree too, and a link a command makes to `dir` from elsewhere is
-  renamed.
 - `--sandbox off`: no sandbox. The tools get your user's rights and
   environment, a key that is set in it included, and can read the file of the kept keys.
 
@@ -535,7 +555,7 @@ cosmic agent ask 'do the external (http) links in the docs still work?'
 > ...
 > ```teal
 > local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
-> local res, err = Fetch.request(url, { fail_status = false })
+> local res, err = Http.fetch(url, { fail_status = false })
 > if res ~= nil then
 >   print(tostring(res.status))
 > else
@@ -543,7 +563,7 @@ cosmic agent ask 'do the external (http) links in the docs still work?'
 > end
 > ```
 > ```output
-> failed: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: http: cannot connect: www.iana.org:443...
+> failed: http: cannot connect: www.iana.org:443: www.iana.org: Connection refused
 > ```
 > I couldn't check the links from here. The only external link in the docs is in `README.md:12`, to `https://www.iana.org/assignments/media-types/media-types.xhtml`. My request to it failed with "Connection refused" on port 443, so this sandbox appears to have no outbound network access. That means I can't say whether the link works.
 >
@@ -560,7 +580,7 @@ cosmic agent ask --continue --network 'ok, try again'
 > cosmic: agent: going on with session 3 (10 messages, claude-haiku-5-5)
 > ```teal
 > local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
-> local res, err = Fetch.request(url, { fail_status = false })
+> local res, err = Http.fetch(url, { fail_status = false })
 > if res ~= nil then
 >   print(tostring(res.status))
 > else
@@ -658,7 +678,7 @@ cosmic agent ask --continue --budget turns=6 'go on'
 `--model sonnet` costs less than the default, `opus`, and `--model haiku`
 costs least: its input and output cost a twentieth of sonnet's, or a
 quarter for a prompt over 100,000 tokens. A session keeps the model it
-used last, until `--model` names another. `--effort low` to `max` sets
+used last, until `--model`, or `/model` in a `chat`, names another. `--effort low` to `max` sets
 how hard the model thinks (default `low` for haiku, which cost a quarter
 more at `medium` on the same evals and passed no more, and `medium` for
 the rest).
@@ -683,7 +703,11 @@ these, so its counts differ:
   goes on with the newest one in the directory, `--session <id>` with
   any session, and `--fork` in a copy.
 - `cosmic agent show` prints the newest session as Markdown, and
-  `--session <id>` another.
+  `--session <id>` another. Your words are a block quote, the agent's
+  are plain text, and what it did is folded in `<details>`. With
+  `--follow` it goes on as the session does: `cosmic agent show
+  --follow > talk.md` keeps the talk in a file. `--json` prints each
+  message as a line of JSON, for a program.
 - A tool output too long to give the model is cut, and a note atop it
   names the output's id. In a `run` program, `Host.output(id)` reads
   it back as the database keeps it, and `Host.history(query)` runs one
@@ -821,7 +845,6 @@ the host's root, so do this only on a machine you can lose.
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
-[`Fetch.request`]: ../../cosmic/fetch.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.check`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl
@@ -840,3 +863,4 @@ the host's root, so do this only on a machine you can lose.
 [`Host.uses`]: ../../cosmic/agent/host.tl
 [`Host.write`]: ../../cosmic/agent/host.tl
 [`Host`]: ../../cosmic/agent/host.tl
+[`Http.fetch`]: ../../cosmic/http/init.tl

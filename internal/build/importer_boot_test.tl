@@ -225,7 +225,7 @@ local function test_the_tokens_of_the_walked_code_name_what_the_parse_found()
     return edges[name] or {}
   end
   local walked: mut {string:boolean} = {}
-  for _, key in ipairs({ "writer", "stamper", "linker" }) do
+  for _, key in ipairs({ "writer", "stamper" }) do
     for _, name in ipairs((assert(identity.modules(key, requires)))) do
       walked[name] = true
     end

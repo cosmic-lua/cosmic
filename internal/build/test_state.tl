@@ -484,8 +484,7 @@ local record test_state
     --- example module the run selected that does not declare `store`; the
     --- projection that store is derived from, its basis, and each store
     --- built or found this run, by address (`store_at`). A key holds a
-    --- store by its bytes ([`declared_key.store_digest`]), the address
-    --- only where it is and whether it must be written.
+    --- store by its address, which all its bytes follow from.
     stores: mut {string:string}
     --- What a run of some modules needs to tell the others' stores from those no module names
     --- ([`internal.build.test_key`]'s `sweep_others`); nil in a run of every one, and in one that
@@ -515,15 +514,10 @@ local record test_state
     --- The address of the store of no module, which holds what every
     --- closure store holds alike -- the schema, as the code that writes
     --- it lays it out, and the `meta` rows each keeps -- and which the
-    --- census names by its bytes (`base_store_digest`).
+    --- census names.
     mut base_store?: string
-    --- The digest of the bytes of each store this run keyed a test by, by
-    --- address (`address_digest`), and whether it may take one from the
-    --- shared verdicts: not under `--no-shared`, which stands on nothing
-    --- another checkout kept. And the core the stores' addresses are
+    --- The core the stores' addresses are
     --- salted with: the runtime's identity, less the run's other parts.
-    store_digests: mut {string:string}
-    consult_shared: boolean
     mut store_runtime?: string
     --- The identity of the core the run's workers run ([`declared_key.runtime_identity`]),
     --- which the key of a worker on a sealed database holds in place of the
@@ -531,18 +525,11 @@ local record test_state
     mut core?: string
     --- The digests of the program's modules and of its declarations that the tree lacks (`library_digest`).
     mut library?: { modules: string, declarations: string }
-    --- What the shared verdicts keep of each address this run looked up
-    --- ("" for none), the closure and kind each address was keyed for, and
-    --- the addresses whose bytes it found to differ, said once each.
-    store_kept: mut {string:string}
-    store_names: mut {string:{string}}
-    store_bases: mut {string:boolean}
     --- The test module a pure store at an address is for ([`internal.build.closure_store`]'s
     --- `write` takes it as `own`), by address; none for a store that is not pure.
     store_owns: mut {string:string}
     --- The addresses of full stores written without their text ([`closure_store.write`]'s `bare`).
     store_bare: mut {string:boolean}
-    store_mismatched: mut {string:boolean}
     --- How many of them this run wrote, their bytes, and the time taken.
     mut written: integer
     mut written_bytes: integer

@@ -4,6 +4,7 @@
 -- (core/fail.h's cosmic_failure).
 --- @kind binding
 
+local type Codec = require("cosmic.codec")
 local type Failure = require("cosmic.failure")
 
 local record compress
@@ -17,13 +18,13 @@ local record compress
     -- be out of memory); the stream is finished after an error, and after
     -- a raise inside the call (Lua out of memory). Raises when
     -- `max_bytes` is not positive, and on a finished stream.
-    update: function(Stream, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
+    update: function(Stream, chunk: Codec.Bytes, max_bytes?: integer): (Codec.Bytes) | (nil, Failure)
     -- No more input: returns the remaining output, which for a decoder
     -- is only what follows its drained output (in practice ""). Raises
     -- while [`pending()`] is true, and on a finished stream. nil and a
     -- Failure as `update` gives, or if a decoder's compressed stream ended
     -- early.
-    finish: function(Stream): (string) | (nil, Failure)
+    finish: function(Stream): (Codec.Bytes) | (nil, Failure)
     -- Deflater only, raising on any other: the output held back, ending at
     -- a byte's edge with an empty stored block (00 00 ff ff), so that all
     -- the input so far can be decoded. The stream goes on.
@@ -35,7 +36,7 @@ local record compress
     pending: function(Stream): boolean
     -- Decoder only: input bytes fed after the end of the stream, "" if
     -- none.
-    rest: function(Stream): string
+    rest: function(Stream): Codec.Bytes
     -- `local s <close> = ...`: the stream is finished and its codec
     -- freed; [`rest()`] still works.
     __close: function(Stream, any)

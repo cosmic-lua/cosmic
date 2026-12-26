@@ -272,6 +272,65 @@ the variable is not set and which command makes a key.
 On a server, copy `dist/hello` there and set the same variables where the
 service manager keeps a service's environment. It needs no `cosmic` and no source tree.
 
+## at Cloudflare
+
+A program of the project's own, [`cmd/deploy/main.tl`], puts it at Cloudflare as
+a Worker, built for wasm, with no server to look after. It says what is to be
+there, and [`cosmic.cloudflare`] does the work:
+
+```text
+local Cloudflare = require("cosmic.cloudflare")
+
+local app: Cloudflare.App = {
+  name = "hello",
+  workers = {
+    { name = "hello", program = "cmd/hello", secrets = { "HELLO_KEYS" },
+      variables = { HELLO_PROXIES = "loopback", HELLO_HTTPS = "1" } },
+  },
+}
+
+return function(argv: {string}): integer return Cloudflare.main(app, argv) end
+```
+
+It needs the account's id and a token that may edit Workers Scripts, and the
+value of a secret the first time. It prints the address:
+
+```text
+export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
+export HELLO_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())')
+cosmic cmd/deploy/main.tl
+```
+
+After a change, the same line makes what differs, and keeps the secrets and the
+program's files; `cosmic cmd/deploy/main.tl --plan`
+only says what it would do. A program that is to run there as well as on a
+server keeps to this:
+
+- It keeps its files under its working directory, `/data`. A SQLite database
+  works there, and an answer goes out only once what it wrote is kept.
+- It is stopped with no signal when nobody has asked for a while, so
+  the app's `lifespan` does not clean up, and what is in memory alone is lost.
+- A stream of events holds it in memory, and Cloudflare counts that time. A
+  WebSocket does not reach it.
+
+One copy runs for the whole world, as it holds the files. With
+`copies = "near"` each of Cloudflare's locations where people come in has a
+copy of its own, as near to them as it hosts them. These keep no file, so what
+is to stay goes to a store that they share: a D1 database
+([`cosmic.cloudflare.d1`]), which is SQLite, or a KV namespace
+([`cosmic.cloudflare.kv`]) for what is read often and written seldom. The
+Worker names them, and the deploy makes those that are not there:
+
+```text
+{ name = "hello", program = "cmd/hello", copies = "near",
+  d1 = { DB = "hello" }, kv = { CACHE = "hello-cache" } },
+```
+
+`D1.named("DB")` and `Kv.named("CACHE")` open them. Both modules also work on
+a server: there `DB` holds the store's address at Cloudflare's API. A deploy
+deletes no store and no Worker: it says what the app no longer has, and
+`--delete d1/hello` deletes that one.
+
 ## the tests
 
 The tests check the fingerprint, the settings, and what the proxy and https
@@ -362,6 +421,10 @@ test: 5 tests passed
 [`Assets.directory`]: ../../cosmic/web/assets.tl
 [`Assets.embedded`]: ../../cosmic/web/assets.tl
 [`Assets.memory`]: ../../cosmic/web/assets.tl
+[`cmd/deploy/main.tl`]: ../../cmd/deploy/main.tl
+[`cosmic.cloudflare.d1`]: ../../cosmic/cloudflare/d1.tl
+[`cosmic.cloudflare.kv`]: ../../cosmic/cloudflare/kv.tl
+[`cosmic.cloudflare`]: ../../cosmic/cloudflare/init.tl
 [`cosmic.web`]: ../../cosmic/web/init.tl
 [`Dev.app`]: ../../cosmic/web/dev.tl
 [`Server.ServeSpec.compress`]: ../../cosmic/http/server.tl

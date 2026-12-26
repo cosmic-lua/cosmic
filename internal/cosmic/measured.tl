@@ -1,0 +1,12 @@
+--- Internal: how the library tells of what it did, and how long that took, without requiring what keeps it. cosmic.measure sets
+--- `tell` while the program measures itself; until then it is nil, and a call costs one look at it.
+
+local record Measured
+  --- Told of one thing that was done: its kind ("request", "serve", "sql", "child"), what it was, when it began by
+  --- [`Clock.monotonic_ns`], and whether it failed.
+  mut tell?: function(kind: string, name: string, began: integer, failed: boolean)
+  --- Writes what was told and is not yet kept, before a [`Proc.exit`], which runs no finalizer.
+  mut flush?: function()
+end
+
+return Measured

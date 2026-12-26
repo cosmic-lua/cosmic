@@ -1,5 +1,5 @@
 --- `cosmic wireguard proxy <file>`: a WireGuard tunnel in this process
---- ([`cosmic.wireguard`]) and a proxy into it ([`cosmic.tailnet.proxy`]),
+--- ([`cosmic.wireguard`]) and a proxy into it ([`cosmic.net.proxy`]),
 --- for a machine with no root or no WireGuard. The help page
 --- ([`cmd.cosmic.help.wireguard`]) says what it does.
 ---
@@ -19,7 +19,7 @@ local type Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Net = require("cosmic.net")
-local Proxy = require("cosmic.tailnet.proxy")
+local Proxy = require("cosmic.net.proxy")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local TerminalText = require("internal.build.terminal_text")
 local Wireguard = require("cosmic.wireguard")

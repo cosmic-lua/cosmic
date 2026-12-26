@@ -1,7 +1,6 @@
---- Under --sandbox write, a snippet's `.git` is read alone ([`cosmic.agent.policy`]): no write of it, by any call,
---- sets a hook, a filter or a config a git program run later would obey. Host.git_add and Host.git_commit still
---- commit, since the agent's own process serves them (cosmic/agent/tools.tl); under --sandbox read they are refused.
---- Host.git_push and Host.github_pr are served there too, with the GitHub credential the snippet never holds.
+--- What a snippet does to the working directory's repository. It reads and writes `.git` as any other of its files, so
+--- Host.git_add and Host.git_commit run in its own sandbox; under --sandbox read they write nothing. The agent's own
+--- process serves Host.git_push and Host.github_pr, with the GitHub credential the snippet never holds.
 local AgentGithub = require("cosmic.agent.github")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -57,6 +56,9 @@ local function forge_for(ref: string, asked: mut {string}): AgentGithub.Forge
   return { prefix = "agent/", timeout_ns = Clock.seconds(30), pushed = {}, url = "http://github.test/o/r.git",
     github = { timeout_ns = Clock.seconds(30), request = request },
     token = function(_: Github.Repository): (string) | (nil, Failure) return "t" end,
+    origin = function(): (Github.Repository) | (nil, Failure)
+      return Github.repository("https://github.com/o/r")
+    end,
     script = { reply("application/x-git-receive-pack-advertisement", advertised),
       reply("application/x-git-receive-pack-result", pkt("unpack ok\n") .. pkt("ok " .. ref .. "\n") .. "0000") } }
 end
@@ -64,35 +66,37 @@ end
 local SNIPPET <const> = [[
 local Host = require("cosmic.agent.host")
 local Fs = require("cosmic.fs")
-local wrote_config, _ = Fs.write(".git/config", "[core]\n\thooksPath = /tmp\n")
 local wrote_hook, _ = Fs.write(".git/hooks/pre-commit", "#!/bin/sh\n")
 Host.write("a.txt", "one\nmore\n")
 Host.write("b.txt", "two\nmore\n")
 Host.git_add({ "a.txt" })
 local oid = Host.git_commit("a: add more")
-return { config = wrote_config == true, hook = wrote_hook == true, oid = oid }
+return { hook = wrote_hook == true, oid = oid }
 ]]
 
-local function test_a_snippet_commits_but_cannot_write_dot_git()
+--- It commits as the person the agent was started by, whose own git config its sandbox does not show.
+local function test_a_snippet_commits_as_the_person_and_writes_dot_git()
   local dir = assert(Fs.mkdtemp("agent-git-"))
   repository(dir)
   local w = Worker.new()
   local context: Tools.Context = { cwd = dir, worker = w,
-    policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} })) }
+    policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {},
+      person = { name = "Ada Lovelace", email = "ada@example.com", time = 0, tz = "+0000" } })) }
   local r = Tools.run("run", { code = SNIPPET }, context)
   Worker.close(w)
   assert(not r.is_error, r.text .. " config: " .. Fs.read(dir .. "/.git/config")!)
-  assert(r.text:find('"config":false', 1, true) ~= nil and r.text:find('"hook":false', 1, true) ~= nil, r.text)
-  assert(Fs.read(dir .. "/.git/config")!:find("hooksPath", 1, true) == nil)
-  assert(not Fs.status(dir .. "/.git/hooks/pre-commit")!.exists)
+  assert(r.text:find('"hook":true', 1, true) ~= nil and Fs.status(dir .. "/.git/hooks/pre-commit")!.exists, r.text)
   local repo = assert(Git.open(dir))
   local log = assert(repo:log({ limit = 1 }))
   assert(log[1]!.message == "a: add more\n" and r.text:find(log[1]!.oid, 1, true) ~= nil, r.text)
+  local by = log[1]!.author
+  assert(by.name == "Ada Lovelace" and by.email == "ada@example.com" and log[1]!.committer.name == by.name, by.name)
   local status = assert(repo:status())
   assert(#status.staged == 0 and #status.unstaged == 1 and status.unstaged[1]!.path == "b.txt", "b.txt left alone")
 end
 
---- An add that would run past the snippet's time ends with it: nothing is staged, and the index is not left locked.
+--- An add that would run past the snippet's time ends with it: nothing is staged. The lock it leaves,
+--- as a killed git does, is the snippets' own to remove, as the next add says.
 local function test_an_add_ends_with_the_time_of_its_snippet()
   local dir = assert(Fs.mkdtemp("agent-git-"))
   repository(dir)
@@ -111,34 +115,20 @@ local paths: mut {string} = {}
 for i = 1, 40 do paths[i] = "large" .. tostring(i) end
 Host.git_add(paths)
 ]] }, context)
-  Worker.close(w)
-  assert(r.is_error and r.text:find("ran past 2 seconds", 1, true) ~= nil, r.text)
-  local repo = assert(Git.open(dir))
-  assert(#assert(repo:status()).staged == 0, "the add went on past the snippet's time")
-  assert(not Fs.status(dir .. "/.git/index.lock")!.exists)
-end
-
---- A snippet that asks the agent past Host's own functions, with a path or a message that is no string, is refused by
---- the agent, and nothing is staged or committed.
-local function test_a_git_call_with_an_argument_of_another_type_is_refused()
-  local dir = assert(Fs.mkdtemp("agent-git-"))
-  repository(dir)
-  local w = Worker.new()
-  local context: Tools.Context = { cwd = dir, worker = w,
-    policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} })) }
-  local r = Tools.run("run", { code = [[
+  local again = Tools.run("run", { code = [[
 local Host = require("cosmic.agent.host")
-local Json = require("cosmic.json")
+local _, why = pcall(Host.git_add, { "a.txt" })
+Fs.remove(".git/index.lock")!
 Host.write("a.txt", "one\nmore\n")
-local _, path_why = Host.call("git.add", { paths = Json.array({ "a.txt", 7 }) })
-local _, message_why = Host.call("git.commit", { message = 7 })
-return tostring(path_why) .. "; " .. tostring(message_why)
+Host.git_add({ "a.txt" })
+return tostring(why)
 ]] }, context)
   Worker.close(w)
-  assert(not r.is_error, r.text)
-  assert(r.text:find("git.add: a path is no string; host: git.commit: git.commit: the call has no message", 1, true) ~= nil,
-    r.text)
-  assert(#assert(assert(Git.open(dir)):status()).staged == 0, "a refused call staged a file")
+  assert(r.is_error and r.text:find("ran past 2 seconds", 1, true) ~= nil, r.text)
+  assert(not again.is_error and again.text:find("remove it if none runs", 1, true) ~= nil, again.text)
+  local repo = assert(Git.open(dir))
+  local staged = assert(repo:status()).staged
+  assert(#staged == 1 and staged[1]!.path == "a.txt", "the add that ran out of time staged a file")
 end
 
 local NEW_REPOSITORY <const> = [[
@@ -149,8 +139,8 @@ local head, _ = Fs.write(".git/HEAD", "ref: refs/heads/main\n")
 return { made = made == true, config = config == true, head = head == true }
 ]]
 
---- With no .git at all, a snippet cannot make one: the session holds an empty one, read alone.
-local function test_a_snippet_in_a_directory_with_no_dot_git_cannot_make_one()
+--- Where there is no .git, a snippet may make one.
+local function test_a_snippet_makes_a_repository()
   local dir = assert(Fs.mkdtemp("agent-git-"))
   local w = Worker.new()
   local context: Tools.Context = { cwd = dir, worker = w,
@@ -158,18 +148,20 @@ local function test_a_snippet_in_a_directory_with_no_dot_git_cannot_make_one()
   local r = Tools.run("run", { code = NEW_REPOSITORY }, context)
   Worker.close(w)
   assert(not r.is_error, r.text)
-  assert(r.text:find('"config":false', 1, true) ~= nil and r.text:find('"head":false', 1, true) ~= nil, r.text)
-  assert(not Fs.status(dir .. "/.git/config")!.exists and not Fs.status(dir .. "/.git/HEAD")!.exists)
-  assert(Fs.status(dir .. "/.git")!.is_dir)
-  assert(Git.open(dir) == nil, "an empty .git is no repository")
+  assert(r.text:find('"config":true', 1, true) ~= nil and r.text:find('"head":true', 1, true) ~= nil, r.text)
+  assert(Fs.status(dir .. "/.git/config")!.exists and Fs.status(dir .. "/.git/HEAD")!.exists)
 end
 
---- What the agent serves of git is of the working directory's own repository ([`Policy.foreign`]).
+--- Neither the snippet nor the agent, which reads as a snippet does, uses a repository that the snippet may not read,
+--- however `.git` leads there.
 local function test_a_git_call_is_refused_in_a_repository_of_another_directory()
   local other, dir = assert(Fs.mkdtemp("agent-git-")), assert(Fs.mkdtemp("agent-git-"))
   repository(other)
-  assert(Fs.write(dir .. "/.git", "gitdir: " .. assert(Fs.absolute(other)) .. "/.git\n"))
+  local private = assert(Fs.absolute(other)) .. "/.git"
   local head, _ = assert(Git.open(other)):head()
+  assert(Fs.write(dir .. "/.git", "gitdir: " .. private .. "\n"))
+  assert(Fs.write(dir .. "/private", private))
+  assert(Fs.write(dir .. "/head", assert(if head is string then head else nil end)))
   local w = Worker.new()
   local asked: mut {string} = {}
   local context: Tools.Context = { cwd = dir, worker = w, github = forge_for("refs/heads/agent/x", asked),
@@ -181,13 +173,24 @@ local _, add = pcall(Host.git_add, { "new.txt" })
 local _, commit = pcall(Host.git_commit, "new")
 local _, push = pcall(Host.git_push, "agent/x")
 local _, pull = pcall(Host.github_pr, { branch = "agent/x", title = "x" })
-return table.concat({ tostring(add), tostring(commit), tostring(push), tostring(pull) }, "\n")
+Fs.remove(".git")!
+Fs.symlink(assert(Fs.read("private")), ".git")!
+local _, linked = pcall(Host.git_push, "agent/x")
+Fs.remove(".git")!
+Fs.mkdirs(".git/refs/heads")!
+Fs.write(".git/config", "[core]\n\tbare = false\n")!
+Fs.write(".git/HEAD", assert(Fs.read("head")) .. "\n")!
+Fs.mkdirs(".git/objects/info")!
+Fs.write(".git/objects/info/alternates", assert(Fs.read("private")) .. "/objects\n")!
+local _, borrowed = pcall(Host.git_push, "agent/x")
+return table.concat({ tostring(add), tostring(commit), tostring(push), tostring(pull), tostring(linked), tostring(borrowed) }, "\n")
 ]] }, context)
   Worker.close(w)
   assert(not r.is_error, r.text)
-  for _, name in ipairs({ "git.add", "git.commit", "git.push", "github.pr" }) do
-    assert(r.text:find(name .. ": the agent does not use this repository", 1, true) ~= nil, name .. ": " .. r.text)
-  end
+  assert(r.text:find("git_add: ", 1, true) ~= nil and r.text:find("git_commit: ", 1, true) ~= nil, r.text)
+  local _, refusals = r.text:gsub("host: git_push: ", "")
+  assert(refusals == 3 and r.text:find("host: github_pr: ", 1, true) ~= nil and r.text:find('"oid"', 1, true) == nil, r.text)
+  assert(r.text:find("is not in the store", 1, true) ~= nil, "the objects of the other are not read: " .. r.text)
   assert(#asked == 0)
   local repo = assert(Git.open(other))
   local after, _ = repo:head()
@@ -202,7 +205,8 @@ local function test_a_read_only_session_commits_nothing()
     policy = assert(Policy.of(dir, { mode = "read", network = false, grants = {} })) }
   local r = Tools.run("run", { code = "require(\"cosmic.agent.host\").git_add({ \"a.txt\" })" }, context)
   Worker.close(w)
-  assert(r.is_error and r.text:find("read the working directory alone", 1, true) ~= nil, r.text)
+  assert(r.is_error and r.text:find("git_add: ", 1, true) ~= nil and r.text:find("Read-only file system", 1, true) ~= nil, r.text)
+  assert(not Fs.status(dir .. "/.git/index.lock")!.exists)
 end
 
 local PUSH <const> = [[
@@ -216,6 +220,23 @@ local _, unbranched = Host.call("git.push", { branch = 7 })
 return { oid = pushed.oid, number = pull.number, url = pull.url, outside = tostring(outside),
   bodiless = tostring(bodiless), untitled = tostring(untitled), unbranched = tostring(unbranched) }
 ]]
+
+--- A push that was judged is read twice in processes held as the snippets are, and sent where both reads tell the same.
+local function test_a_judged_push_is_read_in_the_sandbox()
+  local dir = assert(Fs.mkdtemp("agent-git-"))
+  repository(dir)
+  local w = Worker.new()
+  local policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  local forge = forge_for("refs/heads/agent/more", {})
+  local script = assert(forge.script)
+  local reads = Tools.reads(w, dir, policy, forge.timeout_ns)
+  local sends = assert(AgentGithub.carried({ ...forge, script = { script[1]! } }, reads, "agent/more"))
+  assert(assert(sends.given):find('"files":["a.txt"', 1, true) ~= nil, sends.given)
+  forge.judged = { ["agent/more"] = sends }
+  local pushed = assert(AgentGithub.push(forge, reads, "agent/more"))
+  Worker.close(w)
+  assert(pushed.oid == sends.head)
+end
 
 --- A snippet pushes HEAD to a prefixed branch and opens a pull request of it; the agent's process holds the token,
 --- and a branch outside the prefix is refused. With no credential, both calls say how to set one; under --sandbox

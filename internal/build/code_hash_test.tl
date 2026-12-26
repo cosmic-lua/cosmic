@@ -172,6 +172,5 @@ local function test_the_staged_code_is_the_code_the_binary_carries(tmp: string)
   local after = assert(identity.record_identities(handle.db))
   assert(after.writer == identities.writer, "an edit to a declaration moved the writer's identity")
   assert(after.stamper == identities.stamper, "an edit to a declaration moved the stamping code's identity")
-  assert(after.linker == identities.linker, "an edit to a declaration moved the links' code identity")
   work.close(handle)
 end

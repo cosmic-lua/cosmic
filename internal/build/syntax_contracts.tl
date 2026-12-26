@@ -893,7 +893,7 @@ local function check_union_function(run: Run, fn: Ast.Node, parts: Parts, head: 
     run.used.exempt[key] = true
     return
   end
-  local lists: {{Ast.RType}} = if parts.rets ~= nil then parts.rets.lists else {} end
+  local lists: {{Ast.Type}} = if parts.rets ~= nil then parts.rets.lists else {} end
   local alone = #lists == 2 and (#nth(lists, 1) == 1 or #nth(lists, 2) == 1)
   -- The checker takes a class for any interface it has the shape of, listed or not: only a list tells it here.
   report(run, "failure_never", token_of(fn), name .. ": every return answers a value, so the declared failure never happens",
@@ -1557,7 +1557,7 @@ end
 --- reached through the library by another name. Each needs the whole program's flow to tell, and this check runs on a module at a time.
 local function check_inspections(run: Run)
   -- TODO: follow the words `tostring` makes of a [`cosmic.failure`] record as its `message`, once the code that reads them
-  -- (cosmic/agent/tools.tl, cosmic/tailnet/proxy.tl, and cmd/cosmic's agent.tl, mcp.tl and sandbox.tl) branches on the record.
+  -- (cosmic/agent/tools.tl, cosmic/net/proxy.tl, and cmd/cosmic's agent.tl, mcp.tl and sandbox.tl) branches on the record.
   local subject = run.subject
   local index = run.index
   local tokens = subject.chunk.tokens

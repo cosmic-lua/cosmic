@@ -125,12 +125,12 @@ end
 local record ServeOptions
   --- Whether a connection may reach the child, asked before any of its
   --- bytes do: its `peer` is where it came from, and over a
-  --- [`cosmic.tailnet`] node's listener, [`Node.whois`] says who that is.
+  --- [`cosmic.tailnet`] node's listener, [`cosmic.web.tailnet.Node.whois`] says who that is.
   --- Nil admits every connection.
   accept?: function(conn: Net.Conn): boolean
   --- Who a connection admitted comes from, told to the child on its
   --- opening line ([`cosmic.net.passage`]): over a [`cosmic.tailnet`]
-  --- node's listener, [`Node.whois`] of its `peer` and `address`
+  --- node's listener, [`cosmic.web.tailnet.Node.whois`] of its `peer` and `address`
   --- hosts. False, or a whois whose `own` is true, is told as no node
   --- of the tailnet; nil and a Failure, or a raise, closes the
   --- connection, as an app that cannot tell who asks admits nobody.

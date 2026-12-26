@@ -35,7 +35,6 @@
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
-local Wasm = require("internal.cosmic.wasm")
 
 --- Removes the scratch directory `path` ([`Fs.scratch`]) with its `owner` file last: everything else first, then `owner`,
 --- then the directory. A removal that fails partway leaves `owner`, so the next sweep can still lock it, prove its holder
@@ -137,7 +136,9 @@ local class File
   --- The next bytes, at most `count` of them, or `false` at the end of
   --- the file, as a [`Stream.Reader`] returns them; nil and a Failure when the
   --- read fails. It returns what one read of the system gives, which may
-  --- be fewer than `count` before the end. A `count` below 1 raises.
+  --- be fewer than `count` before the end, and where a descriptor that
+  --- does not block has nothing yet, it waits, with the whole program.
+  --- A `count` below 1 raises.
   function read(self, count: integer): (string | false) | (nil, Failure)
     if count < 1 then
       error("fs: read's count must be at least 1, got " .. tostring(count), 2)
@@ -146,8 +147,8 @@ local class File
       local data, why, errno = sys.read(self.fd, count)
       if data == "" then return false end
       if data ~= nil then return data end
-      if not (Wasm.here and errno == sys.EAGAIN) then return nil, Failure.of_errno(errno, why) end
-      -- A page has no descriptor that blocks, so what a read waits for elsewhere is waited for here.
+      if errno ~= sys.EAGAIN then return nil, Failure.of_errno(errno, why) end
+      -- A descriptor that does not block, as none does in a web page.
       local ready, trouble, poll_errno = sys.poll({ self.fd }, { sys.POLLIN }, -1)
       if ready == nil then return nil, Failure.of_errno(poll_errno, trouble) end
     end

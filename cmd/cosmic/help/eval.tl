@@ -2,8 +2,8 @@
 --- file, against this binary's own standard library, with no tree
 --- around it -- nothing staged or built, no build directory written,
 --- and no staleness check. The chunk is checked as strictly as a file
---- run `--standalone` is (a warning is refused with an error, but an
---- unused name is let pass), except that a `c and x or y`, which a
+--- run `--standalone` is (but an unused name
+--- is let pass), except that a `c and x or y`, which a
 --- file is refused for, is let pass too; and one
 --- the checker refuses does not run: its messages are printed and it
 --- exits 4, as a file that does not compile does. It reaches the
@@ -17,8 +17,8 @@
 --- `string?`, and `arg` as a file run's, `arg[0]` being `-e` (`stdin` for `cosmic -`); it prints only what it prints. What it returns is the
 --- exit code, as a built program's is: nothing is 0, a whole number
 --- from 0 to 255, or text naming one, is itself, a table (or Json.null) is printed as
---- JSON and exits 0 (5 where it cannot be written), and anything else is complained about and exits 2. `cosmic eval '<chunk>' [args...]` is the
---- same. `cosmic - [args...]` (or `cosmic run -`) runs the chunk standard
+--- JSON and exits 0 (5 where it cannot be written), and anything else is complained about and exits 2.
+--- `cosmic - [args...]` runs the chunk standard
 --- input holds the same way, named `stdin` in messages: `echo 'print(1)' |
 --- cosmic -`. Standard input that is a terminal is refused, exit 5.
 --- @public

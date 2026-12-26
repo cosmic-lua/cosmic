@@ -121,18 +121,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                            gzip BLOB,
                                            zstd BLOB,
                                            PRIMARY KEY (path, sha256, rules, core)) WITHOUT ROWID]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS link_answers (kind TEXT NOT NULL,
-                                          path TEXT NOT NULL,
-                                          value TEXT NOT NULL,
-                                          found INTEGER NOT NULL,
-                                          PRIMARY KEY (kind, path)) WITHOUT ROWID]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS link_fill (fingerprint TEXT NOT NULL)]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS link_fill_answers (link TEXT PRIMARY KEY NOT NULL,
-                                                  kind TEXT NOT NULL,
-                                                  module TEXT NOT NULL,
-                                                  symbol TEXT NOT NULL,
-                                                  path TEXT NOT NULL,
-                                                  anchor TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS typed_refs (key TEXT NOT NULL,
                                            ordinal INTEGER NOT NULL,
                                            module TEXT NOT NULL,
@@ -407,16 +395,6 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- A pair this checkout lacks is taken from the cache every checkout shares
 --- ([`internal.build.shared_compiles`]'s cache.db), and one made here is offered to
 --- it, so a fresh worktree or clone compresses only what no sibling has.
----
---- `link_answers` is what the disk gave the last time
---- [`internal.build.link_index`]'s `pending` resolved the tree's links, by a
---- fingerprint of the links and the code that resolves them, so a run
---- that finds every result the same does not resolve them again.
----
---- `link_fill` and `link_fill_answers` are what each link named the last
---- time [`internal.build.link_index`]'s `fill` resolved it, by a key of the link
---- and not its line, with a fingerprint of what else the answers follow,
---- so a projection whose symbols did not move resolves only new links.
 ---
 --- `typed_refs` is what one compile's checker found a record's field
 --- used through (build.receivers): keyed by the compile's own key,

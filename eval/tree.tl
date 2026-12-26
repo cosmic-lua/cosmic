@@ -226,8 +226,8 @@ end
 
 --- The command that asks `arm`'s agent, in the checkout it works in.
 function Tree.command(arm: Tree.Arm, options: Tree.Options, prompt: string): {string}
-  local argv: mut {string} = { "bin/cosmic", "agent", "ask", "--model", arm.model, "--commands", "--grant", ".:rwxc",
-    "--budget", string.format("cost=%.4f", options.run_usd) }
+  local argv: mut {string} = { "bin/cosmic", "agent", "ask", "--model", arm.model, "--commands", "--budget",
+    string.format("cost=%.4f", options.run_usd) }
   if options.openrouter then
     argv[#argv + 1] = "--provider"
     argv[#argv + 1] = "openrouter"

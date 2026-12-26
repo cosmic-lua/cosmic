@@ -143,8 +143,8 @@ local function test_a_history_cut_off_at_several_commits_is_held_to_mains_tip_or
     answers[names] = { TIP .. "\trefs/heads/main\n" .. SHA .. "\trefs/heads/topic\n" }
     answers[fetch("refs/heads/topic", "refs/heads/main")] = { "" }
     answers["rev-parse --verify --quiet FETCH_HEAD^{commit}"] = { TIP .. "\n" }
-    answers["rev-list --parents " .. TIP] = { TIP .. "\n" }
-    answers["cat-file commit " .. TIP] = { commit({ cut_at }) }
+    answers["rev-list --first-parent " .. TIP] = { ENTRY .. "\n" .. TIP .. "\n" }
+    answers["cat-file commit " .. TIP] = { commit({ cut_at, OLDER }) }
     answers["ls-remote origin refs/heads/topic"] = { topic .. "\trefs/heads/topic\n" }
     return step(MANUAL, answers)
   end
@@ -171,7 +171,7 @@ local function test_a_commit_on_main_is_its_own_base()
     ["ls-remote origin refs/heads/main refs/heads/topic"] = { TIP .. "\trefs/heads/main\n" .. SHA .. "\trefs/heads/topic\n" },
     [fetch("refs/heads/topic", "refs/heads/main")] = { "" },
     ["rev-parse --verify --quiet FETCH_HEAD^{commit}"] = { TIP .. "\n" },
-    ["rev-list --parents " .. TIP] = { TIP .. "\n" },
+    ["rev-list --first-parent " .. TIP] = { ENTRY .. "\n" .. TIP .. "\n" },
     ["cat-file commit " .. TIP] = { commit({ SHA }) },
     ["ls-remote origin refs/heads/topic"] = { SHA .. "\trefs/heads/topic\n" },
   })
@@ -227,7 +227,7 @@ local function test_main_asks_nothing_and_a_run_that_names_no_base_fails()
     ["ls-remote origin refs/heads/main refs/heads/topic"] = { TIP .. "\trefs/heads/main\n" .. SHA .. "\trefs/heads/topic\n" },
     [fetch("refs/heads/topic", "refs/heads/main")] = { "" },
     ["rev-parse --verify --quiet FETCH_HEAD^{commit}"] = { TIP .. "\n" },
-    ["rev-list --parents " .. TIP] = { TIP .. "\n" },
+    ["rev-list --first-parent " .. TIP] = { ENTRY .. "\n" .. TIP .. "\n" },
     ["cat-file commit " .. TIP] = { commit({}) },
   })
   assert(apart.code == 1 and apart.output == "" and apart.said:find("the job fails here", 1, true) ~= nil, apart.output .. apart.said)

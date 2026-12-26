@@ -145,10 +145,23 @@ local function test_a_removed_verb_names_the_new_form(tmp: string)
       proxy:find("usage: cosmic tailscale proxy", 1, true) ~= nil, proxy)
 end
 
+--- `run`, `eval` and `version` are pages of `cosmic help` and no words of the command line: each is refused with what
+--- runs its page's command.
+local function test_run_eval_and_version_are_refused_with_what_replaced_them(tmp: string)
+  local spelled = { run = "`cosmic <file.tl> [args]`", eval = "`cosmic -e '<chunk>' [args]`", version = "`cosmic --version`" }
+  for word, now in pairs(spelled) do
+    for _, words in ipairs({ { word, "x.tl" }, { word, "--help" }, { word } }) do
+      local said = verbs_fixture.expect(tmp, word, words, 2).stderr
+      assert(said:find("cosmic " .. word .. " was removed: ", 1, true) ~= nil and said:find(now, 1, true) ~= nil, said)
+    end
+    local _ = verbs_fixture.expect(tmp, "help", { "help", word }, 0)
+  end
+end
+
 --- A word another tool names a job by is refused with the verb that does it, where a directory has the name too, and
 --- `help` of it says the same; a file of the name is run as a file is.
 local function test_a_word_of_another_tool_names_the_verb(tmp: string)
-  local wanted <const>: {string: string} = { fmt = "`cosmic fix`", bench = "`cosmic test --bench`", uuid = "`cosmic rand uuid`",
+  local wanted <const>: {string: string} = { fmt = "`cosmic fix`", bench = "`cosmic test --bench`", uuid = "Rand.uuid()",
     lint = "`cosmic check`", ["-v"] = "`cosmic --version`", ["--check"] = "`cosmic check`" }
   for word, verb in pairs(wanted) do
     local said = verbs_fixture.expect(tmp, word, { word }, 2).stderr

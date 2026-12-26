@@ -21,7 +21,7 @@
 --- whole program, a `.d.tl` among them declares the globals every file may use and must carry `--- @kind binding` (`--- @kind language`
 --- is only for the build of cosmic's own tree, which this is not), and a `cosmic.*`
 --- module no file named is the module of is the one this binary carries. With no `.d.tl` named the files are checked as
---- `cosmic --standalone` checks a file: against the globals this binary carries, and a warning is listed with the errors, so `--errors` names what `--standalone` would
+--- `cosmic --standalone` checks a file: against the globals this binary carries, so `--errors` names what `--standalone` would
 --- refuse (still exit 0, the Lua still written). A syntax error refuses and writes nothing, any other error is reported and the Lua written anyway.
 ---
 --- Like `cosmic json` it prints no summary: its standard output is the Lua of a single file written without `-o`, and its
@@ -245,7 +245,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   -- The `cosmic.*` modules are the binary's own. With no `.d.tl` named the files are checked as a standalone run checks
-  -- one: its globals too, and the warnings it refuses ([`internal.build.pipeline`]'s `alone`). The exit contract stays:
+  -- one: its globals too ([`internal.build.pipeline`]'s `alone`). The exit contract stays:
   -- type errors are listed, not refused.
   local Pipeline = require("internal.build.pipeline")
   local options, options_why = Pipeline.alone()

@@ -19,8 +19,10 @@ local Proc = require("cosmic.proc")
 local Programs = require("internal.shell.programs")
 local Shells = require("internal.shell.shell")
 local Signal = require("cosmic.signal")
+local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
 local TerminalText = require("internal.build.terminal_text")
+local type Words = require("internal.shell.words")
 local sys = require("cosmic.sys")
 
 local type Shell = Shells.Shell
@@ -78,6 +80,7 @@ local function standard(fd: integer): Flow.Open
   local function fill(): (string | false) | (nil, Failure)
     while true do
       if held ~= "" then return part(held) end
+      Flow.rest()
       local ready, late = Poll.readable(fd)
       if ready == nil then return nil, late end
       local text, _, errno = sys.read(fd, 65536)
@@ -137,7 +140,7 @@ function Session.new(request: Session.Request): Shell
     builtins[name] = builtin
   end
   local mask = Machine.umask()
-  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0, beside = 0,
+  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
     began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false }, {
       builtins = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,
@@ -202,6 +205,10 @@ local function converse(shell: Shell, input: Flow.Input): integer
   if interactive and not Machine.in_page() and terminal ~= nil and terminal.fd == 0 and require("internal.build.line_editor").fits(0, 2) then
     typing = { lines = shell.session.history, ahead = "" }
   end
+  local talk: Words.Prompt? = if typing ~= nil then require("internal.shell.words").new(shell) else nil end
+  -- Whether the hint of it was shown, and the words that may hold a key and wait for a second Enter.
+  local hinted = false
+  local held: string? = nil
   local function finish(left: string): integer, {string}
     local answer = Complete.words(shell, left)
     return answer.kept, answer.words
@@ -213,19 +220,12 @@ local function converse(shell: Shell, input: Flow.Input): integer
   end
   -- What runs here may print any mark of a prompt, so a page is also told by a stream, which it opens once, for the shell:
   -- `A` and the status before a prompt, with `more` where what was typed is not whole yet and the quote that is open, if one is,
-  -- `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does; `J` before that where a job
-  -- of an earlier line, or of its script, still runs, and `K` before `A` or `L` where what ran left what a
-  -- later line may run.
+  -- `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does.
   local told = if interactive then Programs.page("prompt:") else nil end
   local function tell(mark: string)
     if told == nil then return end
     told.output:write(mark .. "\n")
     told.output:flush()
-  end
-  local function tell_kept()
-    if not shell.kept then return end
-    shell.kept = false
-    tell("K")
   end
   while true do
     local line: string | false = false
@@ -233,27 +233,61 @@ local function converse(shell: Shell, input: Flow.Input): integer
     local wrong: string? = nil
     -- Whether Ctrl-C gave the line up, which the terminal shows already.
     local dropped = false
+    -- What runs, for the agent to hear of; nil where it is the agent itself.
+    local ran: string? = nil
+    local asked: string? = nil
     local stopped, quit = attended(shell, function()
       -- What a command read ahead of the terminal is taken before anything more is typed.
       local keys = if typing ~= nil and shell.fds[0] == terminal and input.at > #input.held then typing else nil end
       if keys ~= nil then
         shell:writes(1):flush()
         shell:writes(2):flush()
+        local other: LineEditor.Other? = nil
+        if talk ~= nil and entry == "" and until_line == nil then
+          talk!:look()
+          if talk!.on then
+            other = { sign = "\u{2726} ", takes = function(text: string): boolean
+              return talk!:takes(text)
+            end }
+            if not hinted then
+              hinted = true
+              shell:writes(2):write(require("internal.shell.words").HINT .. "\n")
+              shell:writes(2):flush()
+            end
+          end
+        end
         -- The editor draws the last line of the prompt again and again, and those above it stand.
         local above, last = prompt(shell, entry ~= ""):match("^(.-)([^\n]*)$")
         if above ~= nil and above ~= "" then
           shell:writes(2):write(above)
           shell:writes(2):flush()
         end
-        local read, why = require("internal.build.line_editor").read(0, 2, last or "", plain, keys, finish)
+        local read, why = require("internal.build.line_editor").read(0, 2, last or "", plain, keys, finish, other)
         if read == nil then Flow.give_up(why) end
         dropped = read.outcome == "interrupted"
+        local warned = held
+        held = nil
         line = if read.outcome == "line" then read.text else false end
+        if read.words then
+          local text = read.text
+          line = ""
+          if warned ~= text and require("internal.shell.words").secret(text) then
+            shell:writes(2):write("This may hold a key or a password, which the agent would see. Enter again sends it as it is.\n")
+            shell:writes(2):flush()
+            -- An Enter that was typed before that was read is none, so what is typed ahead goes.
+            local _, _ = sys.tcflush(0, "input")
+            -- The line stands at the next prompt, with its sign.
+            local again = text:gsub("%c", " ")
+            held, keys.ahead, keys.to = again, again, "words"
+            return
+          end
+          asked = text
+          return
+        end
       elseif interactive then
         shell:writes(1):flush()
         shell:writes(2):flush()
         local text = prompt(shell, entry ~= "")
-        tell_kept()
         tell("A " .. tostring(shell.status) .. (if entry ~= "" then " more" .. quote else "" end))
         -- A page is told where a prompt begins and ends, in the marks that terminals know (OSC 133).
         if Machine.in_page() then
@@ -293,10 +327,8 @@ local function converse(shell: Shell, input: Flow.Input): integer
         wrong = read.why
         return
       end
-      tell_kept()
-      if shell.session.beside > 0 then tell("J") end
       tell("L " .. (whole:gsub("\n", "\r")))
-      list = read.list
+      ran, list = whole, read.list
     end)
     if stopped or dropped or (quit ~= nil and quit.status == 130) then
       if not interactive or shell.session.ended then return 130 end
@@ -318,9 +350,21 @@ local function converse(shell: Shell, input: Flow.Input): integer
       end
       return shell.status
     end
-    if list ~= nil or dropped then
+    if list ~= nil or asked ~= nil or dropped then
       local ended, left = attended(shell, function()
-        if list ~= nil then shell:run(list!) else shell:trapped() end
+        if asked ~= nil then
+          -- A turn that Ctrl-C ended is left by an error, and the shell's own trap for it runs all the same.
+          local answered, trouble = pcall(function() shell.status = talk!:ask(asked!) end)
+          if #shell.caught > 0 then
+            if not answered then shell.status = 130 end
+            shell:trapped()
+          end
+          if not answered then error(trouble, 0) end
+        elseif list ~= nil then
+          shell:run(list!)
+        else
+          shell:trapped()
+        end
         shell:writes(1):flush()
       end)
       if ended and left == nil then left = Flow.stopped() end
@@ -337,6 +381,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
         shell.status = left.status
         shell.leaving, shell.loops, shell.calls, shell.tested, shell.locals = nil, 0, 0, 0, nil
       end
+      if talk ~= nil and ran ~= nil then talk!:heard(ran!, shell.status) end
     end
   end
 end
@@ -350,7 +395,8 @@ local function units(text: string): integer
   return count
 end
 
---- Answers what a page asks while its shell runs: Ctrl-C, and how a word may go on.
+--- Answers what a page asks while its shell runs: Ctrl-C, what runs beside the prompt and its end, how a word may go on, and
+--- whether a line is an agent's.
 local function attend_page(shell: Shell): {Poll.Task}
   local tasks: mut {Poll.Task} = {}
   local function serve(url: string, body: function(Programs.Served))
@@ -362,6 +408,31 @@ local function attend_page(shell: Shell): {Poll.Task}
   serve("interrupt:", function(served: Programs.Served)
     while served.input:read() ~= false do interrupt(shell) end
   end)
+  -- A line of the shell's lists its jobs, each time that one begins or ends, and a line of the page's ends them all.
+  serve("jobs:", function(served: Programs.Served)
+    local session = shell.session
+    local function running(): mut {Shells.Job}
+      local out: mut {Shells.Job} = {}
+      for id = 1, session.made do
+        local job = session.jobs[id]
+        if job ~= nil and job.status == nil and job.signal == nil then out[#out + 1] = job end
+      end
+      return out
+    end
+    session.changed = function()
+      local texts: mut {string} = {}
+      for i, job in ipairs(running()) do
+        texts[i] = String.as_utf8(job.text)
+      end
+      served.output:write(Json.encode(Json.array(texts))! .. "\n")
+      served.output:flush()
+    end
+    while served.input:line() ~= false do
+      for _, job in ipairs(running()) do
+        shell:end_job(job, 15)
+      end
+    end
+  end)
   serve("complete:", function(served: Programs.Served)
     while true do
       local line = served.input:line()
@@ -369,9 +440,15 @@ local function attend_page(shell: Shell): {Poll.Task}
       local asked, _ = Json.decode_object(line)
       local text = if asked ~= nil then Json.string_of(asked["line"]) else nil end
       if asked ~= nil and text ~= nil then
-        local answer = Complete.words(shell, text)
-        local id = asked["id"]
-        local reply, _ = Json.encode({ id = if id == nil then 0 else id end, from = units(text:sub(1, answer.kept)), words = Json.array(answer.words) })
+        local given = asked["id"]
+        local id = if given == nil then 0 else given end
+        local reply: string?
+        if asked["whose"] == true then
+          reply = Json.encode({ id = id, agent = Complete.whose(shell, asked["replies"] == true)(text) })
+        else
+          local answer = Complete.words(shell, text)
+          reply = Json.encode({ id = id, from = units(text:sub(1, answer.kept)), words = Json.array(answer.words) })
+        end
         if reply ~= nil then
           served.output:write(reply .. "\n")
           served.output:flush()

@@ -44,5 +44,5 @@ end
 
 local function fuzz_spans_are_in_order_and_apart(): Fuzz.Target
   return Fuzz.target({ name = "highlighted spans", gen = gen, check = holds,
-    requires = { "json property", "markdown strong", "markdown comment", "shell function", "sql comment", "teal keyword", "teal string" } })
+    requires = { "json property", "markdown strong", "markdown mark", "shell function", "sql comment", "teal keyword", "teal string" } })
 end

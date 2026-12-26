@@ -7,6 +7,7 @@
 local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 
@@ -43,8 +44,8 @@ local function over(link: Link, body: function(a: Netstack.Stack, b: Netstack.St
         end)
       end
     end
-    local a = assert(Netstack.new({ addresses = { "100.64.0.1" }, output = to("b") }))
-    local b = assert(Netstack.new({ addresses = { "100.64.0.2" }, output = to("a") }))
+    local a = assert(Netstack.new({ addresses = { "100.64.0.1" }, output = NetstackFixture.whole(to("b")) }))
+    local b = assert(Netstack.new({ addresses = { "100.64.0.2" }, output = NetstackFixture.whole(to("a")) }))
     stacks["a"], stacks["b"] = a, b
     local runs = { Poll.spawn(function() a:run() end), Poll.spawn(function() b:run() end) }
     body(a, b)

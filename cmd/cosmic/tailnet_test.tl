@@ -3,11 +3,14 @@
 --- refuses before a node starts.
 
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Key = require("cosmic.key")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
 local tailnet = require("cmd.cosmic.tailnet")
 local bare = require("internal.build.bare")
@@ -129,6 +132,21 @@ local function test_options()
   assert(code == 0 and plan ~= nil, said)
   assert(plan.shown == "[::1]:8080" and plan.hostname == "work-laptop" and plan.ephemeral and plan.state == nil)
   assert(plan.control_url == "https://hs.example")
+end
+
+local function test_a_tunnel_is_read_before_the_node_starts()
+  local config = "[Interface]\nPrivateKey = " .. Codec.base64(Key.generate("x25519").secret) .. "\nAddress = 10.77.0.2/32\n\n[Peer]\nPublicKey = " ..
+    Codec.base64(Key.generate("x25519").public.bytes) .. "\nEndpoint = 127.0.0.1:9\nAllowedIPs = 10.77.0.0/16\n"
+  local code, plan, said = run({ "tailscale", "proxy", "--wireguard", "home.conf" }, { ["home.conf"] = config })
+  assert(code == 0 and plan ~= nil and plan.wireguard ~= nil and plan.wireguard.addresses[1] == "10.77.0.2", said)
+  local code2, none, said2 = run({ "tailscale", "proxy", "--wireguard", "home.conf" }, { ["home.conf"] = "PrivateKey = hidden\n" })
+  assert(code2 == bare.undone and none == nil and said2:find("home.conf", 1, true) ~= nil and said2:find("hidden", 1, true) == nil, said2)
+  local code3, none3, said3 = run({ "tailscale", "proxy", "--wireguard", "gone.conf" })
+  assert(code3 == bare.undone and none3 == nil and said3:find("No such file", 1, true) ~= nil, said3)
+  local both = { "tailscale", "proxy", "--exit-node", "home", "--wireguard", "home.conf" }
+  local code4, _, said4 = run(both, { ["home.conf"] = config:gsub("10%.77%.0%.0/16", "0.0.0.0/0") })
+  assert(code4 == bare.refused and said4:find("one of the two", 1, true) ~= nil and run(both, { ["home.conf"] = config }) == 0, said4)
+  assert(run({ "tailscale", "proxy", "--wireguard", "" }) == bare.refused and run({ "tailscale", "browse", "--wireguard", "x" }) == bare.refused)
 end
 
 local function test_an_exit_node_is_only_the_one_named()
@@ -469,7 +487,7 @@ local function test_browse_with_an_exit_node_opens_no_other_proxy()
   local root = assert(Fs.absolute(assert(Fs.mkdtemp("cosmic-tailnet-other-"))))
   local said: mut {string} = {}
   Net.with_loopback(function(conn: Net.Conn)
-    Proxy.serve(conn, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+    NetProxy.serve(conn, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
       return nil, Failure.new("none")
     end, pac = function(): string return Proxy.pac("127.0.0.1:1", "") end })
   end, function(port: integer)

@@ -1,0 +1,255 @@
+# desktop apps
+
+<!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
+
+The desktop of use.cosmic.as, which `cosmic desktop` serves too, runs in a
+browser tab. Its windows can be programs of yours. This guide shows how to
+write one in Teal, how to replace a window of the desktop's own, and what else
+of the desktop you or an agent can change.
+
+An app is one file, `apps/NAME.tl`, on the desktop. `open NAME` in a terminal
+starts it, where NAME has letters, digits, `_` and `-`, and is none of the desktop's
+own, such as `log` or `guide`. There is no HTML and no JavaScript in it: the program says which
+parts its window has, and the desktop draws them. [`cosmic.ui`] is the module.
+
+## a first app
+
+Type `edit apps/count.tl` in a terminal of the desktop, and save this:
+
+```teal file=apps/count.tl
+local Ui = require("cosmic.ui")
+
+local count = 0
+
+Ui.run{
+  title = "Count",
+  draw = function(): Ui.Node
+    return Ui.row{
+      Ui.text("Pressed " .. tostring(count) .. " times"),
+      Ui.button("Press", function() count = count + 1 end, { main = true }),
+    }
+  end,
+}
+```
+
+`open count` shows it. The program runs as long as its window is open. Run by
+itself, as here, it has none, and ends: "this program has a window on the desktop:
+keep it as apps/NAME.tl there".
+
+```sh
+cosmic apps/count.tl # exits 1
+```
+
+```output
+```
+
+- `draw` returns the whole window. It is called at the start, and after each
+  thing that happened. It is never asked what changed: the desktop compares.
+- What a part does is a function, which changes the program's own variables.
+- What is to last goes in a file, with [`cosmic.fs`]. The variables go when the
+  window closes.
+
+## edit it while it runs
+
+Change the file and save. The window shows the new version in about a quarter
+of a second. The desktop starts the new program beside the old one, and gives
+it the window with its first view. What was typed in a field stays there; the
+other variables start anew.
+
+Where the new version does not work, the window stays as it was, and says what
+is wrong. For types and syntax `cosmic check FILE` says the same. An error that
+comes later, at a press, ends the app, and the window has a button to start it
+again. `cosmic docs cosmic.ui` lists the parts with their types.
+
+## the parts
+
+- Words: [`Ui.text`], with a tone such as `"title"`, `"soft"` or `"bad"`.
+- To press: [`Ui.button`], and [`Ui.check`], a box with a tick.
+- To fill in: [`Ui.field`], of one line or several, [`Ui.choice`], and
+  [`Ui.slider`], a knob from 0 to 1.
+- To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
+- For what grows at its end, such as a talk or a log: [`Ui.feed`]. A reader who is
+  at the end stays there.
+- To edit a text: [`Ui.editor`], with colors, a caret and Undo. The app's
+  `unsaved` has the window stay open at the first press that closes it.
+- To show files: [`Ui.image`], a picture, [`Ui.code`], a text in color, and
+  [`Ui.markdown`], a page whose links call your function.
+- To show: [`Ui.meter`], a bar, and [`Ui.picture`], an SVG made with
+  [`cosmic.svg`], such as a chart.
+- To draw on: [`Ui.surface`], for what an SVG is too slow for, such as many
+  points or what moves. The app draws on it with a [`Ui.Pen`], and hears where
+  the pointer is. Its `shade` has the graphics card draw, by a shader in WGSL,
+  such as a photo while its colors change. `pen.gpu` says where there is none.
+
+A list whose rows come and go gives each a name with [`Ui.keyed`], so that a
+caret or a tick stays with its row.
+
+Every text is shown as text. No app can put markup, a style or a script in the
+page, so a file or a web answer from anywhere is safe to show.
+
+## files, time and the network
+
+This app shows the last lines of `notes.md`, whoever writes that file, and
+opens it in the editor:
+
+```teal file=apps/notes.tl
+local Fs = require("cosmic.fs")
+local String = require("cosmic.string")
+local Ui = require("cosmic.ui")
+
+local NOTES <const> = "notes.md"
+
+--- The last ten lines of the notes.
+local function last(): string
+  local lines: mut {string} = {}
+  local notes, _ = Fs.read(NOTES)
+  for line in String.lines(notes or "No notes yet.") do
+    lines[#lines + 1] = line
+  end
+  return table.concat(lines, "\n", math.max(1, #lines - 9))
+end
+
+local text = last()
+
+Ui.run{
+  title = "Notes",
+  changed = function(path: string)
+    if path == NOTES then text = last() end
+  end,
+  draw = function(): Ui.Node
+    return Ui.column{
+      Ui.text(text),
+      Ui.button("Edit", function() Ui.edit(NOTES) end),
+    }
+  end,
+}
+```
+
+```sh
+cosmic apps/notes.tl # exits 1
+```
+
+```output
+```
+
+- `changed` is called with the path of each file that something else changed.
+- `follows` names a file that goes on, `/dev/windows/ID/session`, and `line`
+  is called with each line of it: the talk with an agent, one message a line.
+  [`cosmic.agent.show`] turns each into Markdown for [`Ui.markdown`].
+- `settings` returns what can be set of the app, each a [`Ui.Setting`] with its name, its value and what it may be. The person and any
+  program set it by `echo size 20 > /dev/windows/ID/settings`, and the desktop keeps it with the window.
+- `tick` is called each `every` seconds while the desktop is seen, for a clock or a site that is read
+  again.
+- `key` is called with each key that is pressed while the window is in front and
+  no field, box, list or slider has the focus, for a game or a shortcut.
+- [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
+  work only after a press of the person's.
+- [`cosmic.http`] reaches the network. The person is asked once for each host,
+  and the yes is kept for all apps and agents.
+  A public site answers only where it lets pages of a browser read it.
+
+- [`Ui.desk`] makes the calls that an agent has, all but `ask` and `picture`: `Ui.desk("shell", { line = "ls" })`
+  runs a line in a terminal, and
+  `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
+  works once after each press of a button, of Enter in a field, or of Ctrl-S in
+  an editor.
+- `/dev/windows` has the windows as files, which an app reads
+  with [`Fs.read`] and writes with [`Fs.write_output`]: `ctl` of each tells of it and moves or closes it, `body` is what it
+  holds, and `settings` what may be set.
+
+## replace a window of the desktop's own
+
+The window that `open files` shows is such an app as well. A file
+`apps/files.tl` takes its place:
+
+1. Type `edit apps/files.tl`. The editor begins with the program that the
+   desktop has.
+2. Change it, and save. The window shows your version.
+3. Remove the file, and the desktop's own is back. The address with `?plain`
+   after it shows the desktop's own too, so a bad version locks nobody out.
+
+These windows are apps of this kind: `files`, `search`, `machines`, `log`, and
+`view` and `edit`, which get the path of a file as their argument.
+
+## test one
+
+[`Ui.window`] and [`Ui.hear`] run an app with no desktop, a line at a time, so
+a test needs no browser. `cosmic docs Ui.hear` has an example.
+
+## see what is slow
+
+The desktop measures each app, with nothing in the app for that. In a terminal:
+
+    desk measure sql="SELECT kind, count, failed, mean, most FROM summary WHERE name = 'apps/notes.tl'"
+
+- `app` is the time until its first view.
+- `view` is the time from a press, a key or a tick until the app answers with a
+  view: its `draw` and its handlers.
+- `draw` is the time that the page then takes to show that view. Many parts make
+  it long.
+- `program` is a whole run. One that has `failed` ended with an error.
+
+All times are in ms. The table `event` has when each view of 50 ms or more came.
+The numbers stay in this browser.
+
+To time a part of the app by itself, give it a name with [`Measure.span`]. It is
+then the kind `span`, as `apps/notes.tl parse`. The kind `sql` has the time that
+the app spent in SQLite.
+
+## for an agent, and for scripts
+
+An agent on the desktop writes `apps/NAME.tl` and opens it, like you. Where there
+is no folder `apps` yet, a program makes it first with [`Fs.mkdirs`]. It also
+has calls for the desktop itself, and a line `desk CALL NAME=VALUE` in a
+terminal makes the same ones, all but `ask`: `desk open what=files`
+or `desk app name=files`.
+
+- The windows themselves are files, for an agent too: `cat /dev/windows/*/ctl`
+  lists them with their places and problems, `echo close > /dev/windows/k7f2/ctl`
+  closes one, and `cat /dev/events` tells what happens.
+- `open` opens a window, `app` gives the source of an app, and `shell` runs a
+  line in a terminal.
+- `draw` shows a page of HTML that an agent wrote, such as a chart. It runs no
+  scripts and loads nothing, so what it shows is in it. What moves is an app,
+  with a [`Ui.surface`]. `picture` shows the agent what the person sees.
+- `style` changes the look: `desktop.css` is a file of yours, over the
+  desktop's own style.
+- `agent`, `tell` and `agents` start and reach other
+  agents, `ask` puts a question to the person, and `machines` lists those of the
+  tailnet.
+
+[`cosmic.agent.show`]: ../../cosmic/agent/show.tl
+[`cosmic.fs`]: ../../cosmic/fs.tl
+[`cosmic.http`]: ../../cosmic/http/init.tl
+[`cosmic.svg`]: ../../cosmic/svg.tl
+[`cosmic.ui`]: ../../cosmic/ui.tl
+[`Fs.mkdirs`]: ../../cosmic/fs.tl
+[`Fs.read`]: ../../cosmic/fs.tl
+[`Fs.write_output`]: ../../cosmic/fs.tl
+[`Measure.span`]: ../../cosmic/measure.tl
+[`Ui.button`]: ../../cosmic/ui.tl
+[`Ui.card`]: ../../cosmic/ui.tl
+[`Ui.check`]: ../../cosmic/ui.tl
+[`Ui.choice`]: ../../cosmic/ui.tl
+[`Ui.code`]: ../../cosmic/ui.tl
+[`Ui.column`]: ../../cosmic/ui.tl
+[`Ui.desk`]: ../../cosmic/ui.tl
+[`Ui.edit`]: ../../cosmic/ui.tl
+[`Ui.editor`]: ../../cosmic/ui.tl
+[`Ui.feed`]: ../../cosmic/ui.tl
+[`Ui.field`]: ../../cosmic/ui.tl
+[`Ui.hear`]: ../../cosmic/ui.tl
+[`Ui.image`]: ../../cosmic/ui.tl
+[`Ui.keyed`]: ../../cosmic/ui.tl
+[`Ui.markdown`]: ../../cosmic/ui.tl
+[`Ui.meter`]: ../../cosmic/ui.tl
+[`Ui.open`]: ../../cosmic/ui.tl
+[`Ui.Pen`]: ../../cosmic/ui.tl
+[`Ui.picture`]: ../../cosmic/ui.tl
+[`Ui.row`]: ../../cosmic/ui.tl
+[`Ui.Setting`]: ../../cosmic/ui.tl
+[`Ui.slider`]: ../../cosmic/ui.tl
+[`Ui.surface`]: ../../cosmic/ui.tl
+[`Ui.table`]: ../../cosmic/ui.tl
+[`Ui.text`]: ../../cosmic/ui.tl
+[`Ui.window`]: ../../cosmic/ui.tl

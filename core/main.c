@@ -335,7 +335,7 @@ static struct {
   int status;
 } entry;
 
-/* Requires the main module, whose top level gets the words after the
+/* Loads the main module, whose top level gets the words after the
  * program's name as its `...`, and returns what it returns, a function, with
  * the command line as a table whose slot 0 is the program's own name. It
  * returns nothing for a module that is no function. Every step here can
@@ -347,18 +347,20 @@ static int enter_main (lua_State *L) {
     lua_pushstring(L, entry.argv[i]);
     lua_seti(L, -2, i);
   }
-  lua_pushcfunction(L, cosmic_store_give_words);
+  lua_pushcfunction(L, cosmic_store_run);
   lua_pushstring(L, entry.name);
   lua_pushvalue(L, -3);
-  lua_call(L, 2, 0);
-  lua_getglobal(L, "require");
-  lua_pushstring(L, entry.name);
-  lua_call(L, 1, 1);
+  lua_call(L, 2, 2);
+  if (!lua_toboolean(L, -2)) {
+    lua_getglobal(L, "require");
+    lua_pushstring(L, entry.name);
+    lua_call(L, 1, 1);
+  }
   if (!lua_isfunction(L, -1)) {
     entry.status = complain("the main module is not a function", entry.name);
     return 0;
   }
-  lua_insert(L, -2);
+  lua_pushvalue(L, 1);
   return 2;
 }
 

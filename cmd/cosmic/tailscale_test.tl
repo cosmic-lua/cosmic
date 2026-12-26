@@ -304,6 +304,8 @@ local function test_status_of_a_node_that_needs_login_says_where_to_log_in(tmp: 
   local ran = run(tmp, { "status" }, NO_HTTPS)
   assert(ran.code == 1, ran.err)
   assert(ran.out == "NeedsLogin: log in at https://login.tailscale.com/a/x\n", ran.out)
+  local ping = run(tmp, { "ping", "nas" }, NO_HTTPS)
+  assert(ping.code == 1 and ping.err:find("this node is NeedsLogin, so it knows no nas", 1, true) ~= nil, ping.err)
 end
 
 --- What a peer names itself reaches the terminal escaped, so it can

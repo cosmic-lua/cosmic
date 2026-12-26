@@ -32,6 +32,7 @@
 --- @public
 --- @computes
 
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 
 local record Cbor
@@ -67,7 +68,7 @@ local record Cbor
     --- An "integer"'s value.
     integer?: integer
     --- A "bytes" or "text" item's bytes; a "big" item's magnitude.
-    bytes?: string
+    bytes?: Codec.Bytes
     --- Whether a "big" item is negative.
     negative?: boolean
     --- An "array"'s items.
@@ -458,7 +459,7 @@ end
 ---
 ---     local first = assert(Cbor.decode_first("\x01\x02"))
 ---     assert(first.item.integer == 1 and first.next == 2)
-function Cbor.decode_first(text: string, at?: integer, opts?: Cbor.DecodeOptions): (Cbor.Decoded) | (nil, Failure)
+function Cbor.decode_first(text: Codec.Bytes, at?: integer, opts?: Cbor.DecodeOptions): (Cbor.Decoded) | (nil, Failure)
   local start = at or 1
   if start < 1 then return nil, Failure.new("cbor: at is from 1") end
   local depth = (opts or {}).max_depth or DEFAULT_DEPTH
@@ -479,7 +480,7 @@ end
 ---
 ---     local item = assert(Cbor.decode("\x83\x01\x02\x03"))
 ---     assert(#item.items! == 3)
-function Cbor.decode(text: string, opts?: Cbor.DecodeOptions): (Cbor.Item) | (nil, Failure)
+function Cbor.decode(text: Codec.Bytes, opts?: Cbor.DecodeOptions): (Cbor.Item) | (nil, Failure)
   local first, why = Cbor.decode_first(text, 1, opts)
   if first == nil then return nil, why end
   if first.next <= #text then
@@ -511,7 +512,7 @@ function Cbor.integer(n: integer): Cbor.Item
 end
 
 --- A byte string item.
-function Cbor.bytes(s: string): Cbor.Item
+function Cbor.bytes(s: Codec.Bytes): Cbor.Item
   return { kind = "bytes", bytes = s }
 end
 
@@ -554,7 +555,7 @@ end
 --- or a simple value below 0, from 24 to 31, or past 255.
 ---
 ---     assert(Cbor.encode(Cbor.array({ Cbor.integer(1), Cbor.text("a") })) == "\x82\x01\x61a")
-function Cbor.encode(item: Cbor.Item, opts?: Cbor.EncodeOptions): string
+function Cbor.encode(item: Cbor.Item, opts?: Cbor.EncodeOptions): Codec.Bytes
   return spell(item, (opts or {}).sort == true)
 end
 

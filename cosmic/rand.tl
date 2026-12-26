@@ -28,6 +28,7 @@
 ---     local id = assert(Rand.uuid())
 
 local Clock = require("cosmic.clock")
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Number = require("cosmic.number")
 local sys = require("cosmic.sys")
@@ -44,7 +45,7 @@ local record Rand
     mut float: function(self: Source): number
 
     --- `count` bytes drawn uniformly. Raises when `count` is negative.
-    mut bytes: function(self: Source, count: integer): string
+    mut bytes: function(self: Source, count: integer): Codec.Bytes
 
     --- A float drawn from the normal distribution of mean `mean`
     --- (default 0) and standard deviation `stddev` (default 1), by
@@ -257,7 +258,7 @@ function Rand.new(seed: integer): Rand.Source
     float = function(_self: Rand.Source): number
       return unit(draw)
     end,
-    bytes = function(_self: Rand.Source, count: integer): string
+    bytes = function(_self: Rand.Source, count: integer): Codec.Bytes
       if count < 0 then
         error(("rand: bytes(%d): count is negative"):format(count), 2)
       end
@@ -298,7 +299,7 @@ end
 --- nonce: unlike a [`Source`], never the same twice and never replayable.
 --- Raises when `count` is negative or past 1 MiB. Returns the bytes, or
 --- nil and why none were drawn.
-function Rand.entropy(count: integer): (string) | (nil, Failure)
+function Rand.entropy(count: integer): (Codec.Bytes) | (nil, Failure)
   local bytes, trouble = sys.entropy(count)
   if bytes == nil then
     return nil, Failure.new("rand: entropy: " .. trouble)
@@ -315,7 +316,7 @@ end
 --- test can replay, and the first sixteen of a hash a name-based one.
 --- Raises when `bytes` is not sixteen bytes or `version` is out of range.
 --- `version` is the version to mark the bytes with, none when nil.
-function Rand.uuid_of(bytes: string, version?: integer): string
+function Rand.uuid_of(bytes: Codec.Bytes, version?: integer): string
   if #bytes ~= 16 then
     error(("rand: uuid_of: bytes is of length %d, not 16"):format(#bytes), 2)
   end
@@ -344,7 +345,7 @@ end
 --- An error it raises is not caught. A version 7 draw reads the clock
 --- first, and asks for no bytes when it refuses the reading.
 function Rand.uuid_maker(
-    entropy?: function(count: integer): (string) | (nil, Failure),
+    entropy?: function(count: integer): (Codec.Bytes) | (nil, Failure),
     now_ns?: function(): integer
 ): function(version?: integer): (string) | (nil, Failure)
   local draw_bytes = entropy or Rand.entropy

@@ -2,7 +2,7 @@
 --- @computes
 
 local record Line
-  --- Letters of `set` that are on, and "pipefail".
+  --- Letters of `set` that are on, and "pipefail" and "nowords".
   options: mut {string: boolean}
   --- The commands of `-c`.
   mut text?: string
@@ -19,7 +19,7 @@ local LETTERS <const>: {string: boolean} = { a = true, e = true, f = true, n = t
 
 --- The options of `set -o`, each with its letter.
 local NAMES <const>: {string: string} = {
-  allexport = "a", errexit = "e", noglob = "f", noexec = "n", nounset = "u", xtrace = "x", noclobber = "C", pipefail = "pipefail",
+  allexport = "a", errexit = "e", noglob = "f", noexec = "n", nounset = "u", xtrace = "x", noclobber = "C", pipefail = "pipefail", nowords = "nowords",
 }
 
 local record Lines

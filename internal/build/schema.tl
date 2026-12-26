@@ -378,8 +378,8 @@ end
 --- would keep the two in sync, which a write-once database has no use
 --- for. `docs_fts` and `docs_words` take each text of `docs` without its
 --- `@entry` lines ([`link_text.untagged_sql`]), inserted rather than
---- rebuilt.
-function schema.rebuild(qualifier: string): {string}
+--- rebuilt. `worded`: `docs_words` holds the words of these very `docs` already, so it is left as it is.
+function schema.rebuild(qualifier: string, worded?: boolean): {string}
   local out: mut {string} = {}
   for name in Build.ddl:gmatch("CREATE VIRTUAL TABLE (%S+)") do
     if name == "docs_fts" then
@@ -391,6 +391,7 @@ function schema.rebuild(qualifier: string): {string}
       out[#out + 1] = "INSERT INTO " .. qualifier .. name .. "(" .. name .. ") VALUES ('rebuild')"
     end
   end
+  if worded == true then return out end
   -- The words of `docs`, whole: `docs_fts` lists only their stems, which are not words to show a reader or to
   -- search for again. An index of the same text unstemmed, made and dropped here, counts them; it
   -- keeps no positions or sizes, which no count reads. [`cosmic.doc`]'s

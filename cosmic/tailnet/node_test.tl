@@ -25,9 +25,12 @@ local Magicsock = require("cosmic.tailnet.magicsock")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
+local Router = require("cosmic.net.router")
 local Store = require("cosmic.tailnet.store")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
@@ -35,6 +38,7 @@ local Test = require("cosmic.test")
 local Time = require("cosmic.time")
 local Tls = require("cosmic.tls")
 local Web = require("cosmic.web")
+local Tunnels = require("cosmic.wireguard")
 local Wireguard = require("cosmic.wireguard.device")
 local acme_fixture = require("internal.build.acme_fixture")
 local derp_fixture = require("internal.build.derp_fixture")
@@ -912,10 +916,24 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
   assert(world.updates >= 1, "the socket's endpoints went to control")
 end
 
+--- Two ends of a WireGuard tunnel on the loopback: 10.77.0.1, and the one that reaches it.
+local function tunnel_pair(): (Tunnels.Tunnel, Tunnels.Tunnel)
+  local a, b = Key.generate("x25519"), Key.generate("x25519")
+  local function up(text: string): Tunnels.Tunnel
+    return assert(Tunnels.start(assert(Tunnels.decode(text)), { host = "127.0.0.1" }, WAIT))
+  end
+  local far = up("[Interface]\nPrivateKey = " .. Codec.base64(a.secret) .. "\nAddress = 10.77.0.1\n[Peer]\nPublicKey = " ..
+      Codec.base64(b.public.bytes) .. "\nAllowedIPs = 10.77.0.2\n")
+  local near = up("[Interface]\nPrivateKey = " .. Codec.base64(b.secret) .. "\nAddress = 10.77.0.2\n[Peer]\nPublicKey = " ..
+      Codec.base64(a.public.bytes) .. "\nEndpoint = 127.0.0.1:" .. tostring(far:port()) .. "\nAllowedIPs = 10.77.0.0/16\n")
+  return far, near
+end
+
 --- A proxy into the tailnet ([`cosmic.tailnet.proxy`]) dials through
 --- its node: a client on the loopback asks for `wiki` by CONNECT and the
 --- page names the proxy's node as the one that asked, and an address
---- outside the tailnet is refused without a packet sent.
+--- outside the tailnet is refused without a packet sent. A WireGuard tunnel
+--- behind the same proxy reaches its own peer.
 local function test_a_proxy_reaches_a_peer_as_its_node()
   local world = new_world()
   local alice = Tailnet.new(options(world, "alice-laptop", 1))
@@ -937,9 +955,20 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
       Poll.spawn(function()
         assert(wiki:up(WAIT))
         assert(alice:up(WAIT))
+        local one, other = tunnel_pair()
+        local far <close> = one
+        local tunnel <close> = other
+        local router = Router.new({ Router.tailnet{ node = alice }, Router.wireguard{ config = tunnel.config, tunnel = tunnel } })
         Net.with_loopback(function(conn: Net.Conn)
-          Proxy.serve(conn, { dial = Proxy.tailnet(alice) })
+          NetProxy.serve(conn, { dial = router:dialer() })
         end, function(port: integer)
+          local site = assert(far:listen(80))
+          local _ = Poll.spawn(function()
+            local beside <close> = assert(site:accept())
+            assert(beside:write("from the tunnel"))
+          end)
+          local through <close> = assert(NetProxy.through(Net.tcp("127.0.0.1", port))("10.77.0.1", 80, WAIT))
+          assert(through:read(15) == "from the tunnel")
           local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
           assert(conn:write("CONNECT wiki:80 HTTP/1.1\r\n\r\n"))
           local head = ""
@@ -1749,9 +1778,7 @@ local function exit_node(world: World): Out
       end
     end,
   })
-  local function output(packet: string)
-    local _ = device:send(packet)
-  end
+  local output = NetstackFixture.whole(function(packet: string) local _ = device:send(packet) end)
   local made: Out = { device = device, near = assert(Netstack.new({ addresses = { "100.64.0.1", "fd7a:115c:a1e0::1" }, output = output })),
     far = assert(Netstack.new({ addresses = { PUBLIC }, output = output })), asked = {} }
   out = made

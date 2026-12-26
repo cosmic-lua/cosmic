@@ -121,10 +121,6 @@ local record Agent
     --- ([`Agent.bound`]), so one task is many surfaces for the same skill and its answer's shape is not learned. Nil
     --- for a task with one target.
     choices?: {{string: string}}
-    --- True for a task that changes the fixture's own sources: its runs get `--grant .:rwxc`, as the agent otherwise
-    --- holds what the tool rebuilds itself from read-only to snippets in a checkout of cosmic
-    --- (cosmic/agent/policy.tl), and no answer could pass.
-    edits_sources?: boolean
     --- The limit of a run of it, in dollars (`agent ask --budget`); nil for none.
     usd?: number
     --- True for a task that `all` leaves out, as it costs far more than the rest.
@@ -698,7 +694,6 @@ Agent.tasks = {
   },
   {
     name = "rename-many",
-    edits_sources = true,
     prompt = "Rename the constant MAX_BYTES to BYTES_MOST in every .tl file under cosmic/ that has it, " ..
       "everywhere it appears as a whole word, and change nothing else.",
     truth = "\"$tool\" - rename-many < \"$shared/truth.tl\"",
@@ -723,7 +718,6 @@ Agent.tasks = {
   },
   {
     name = "rename",
-    edits_sources = true,
     prompt = "In cosmic/agent/tools.tl, rename the constant MAX_REPLY to MOST_REPLY everywhere it appears, " ..
       "and change nothing else.",
     truth = "\"$tool\" - rename < \"$shared/truth.tl\"",
@@ -739,7 +733,6 @@ Agent.tasks = {
   },
   {
     name = "header",
-    edits_sources = true,
     prompt = "cosmic/agent/tools.tl starts with a block of lines that each start `---`. Replace that whole block, " ..
       "its first line too, with the one line `--- The tools of cosmic agent.` and change nothing else.",
     truth = "\"$tool\" - header < \"$shared/truth.tl\"",
@@ -831,7 +824,6 @@ Agent.tasks = {
   },
   {
     name = "docedit",
-    edits_sources = true,
     prompt = "In cosmic/compress.tl, before each line that starts `local function <name>(`, such as " ..
       "`local function helper(`, where the line just before it does not start with `---`, insert the line `--- TODO: say what this does.`, and change " ..
       "nothing else.",
@@ -857,7 +849,6 @@ Agent.tasks = {
   },
   {
     name = "append-many",
-    edits_sources = true,
     held = true,
     prompt = "Add the line `-- end` at the end of each non-test .tl file directly in {dir}/, and change nothing else.",
     truth = "\"$tool\" - append-many {dir} < \"$shared/truth.tl\"",
@@ -895,7 +886,6 @@ Agent.tasks = {
   },
   {
     name = "rename-shared",
-    edits_sources = true,
     held = true,
     own = true,
     prompt = "In cosmic/, rename the function format of cosmic/web/cookies.tl (`Cookies.format`) to render, " ..
@@ -1351,7 +1341,7 @@ function Agent.bound(task: Agent.Task, seed: integer, rep: integer): Agent.Task
   local setup = task.setup
   return { name = task.name, prompt = fill(task.prompt), follow_up = task.follow_up, truth = fill(task.truth),
     check = fill(task.check), fixture = task.fixture, setup = if setup ~= nil then fill(setup) else nil end,
-    servers = task.servers, site = task.site, held = task.held, own = task.own, edits_sources = task.edits_sources, usd = task.usd, apart = task.apart }
+    servers = task.servers, site = task.site, held = task.held, own = task.own, usd = task.usd, apart = task.apart }
 end
 
 --- `text`'s lines, each without its trailing blanks, and with no blank lines at its end: what grading compares.
@@ -1639,10 +1629,6 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
             argv[#argv + 1] = effort
           end
           if tool.commands == true then argv[#argv + 1] = "--commands" end
-          if task.edits_sources == true then
-            argv[#argv + 1] = "--grant"
-            argv[#argv + 1] = ".:rwxc"
-          end
           local usd = task.usd
           if usd ~= nil then
             argv[#argv + 1] = "--budget"

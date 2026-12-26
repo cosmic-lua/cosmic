@@ -521,14 +521,18 @@ end
 --- its closures to, so a sealed program's modules are those the tests of
 --- it ran against. Keep the two in step.
 local function requires_of(db: Handle, name: string, types: boolean): {string}
-  local rows, trouble = db:rows(
-    "SELECT i.requires FROM imports i WHERE i.path = ?1 AND (?2 = 1 OR " ..
-      "NOT EXISTS (SELECT 1 FROM modules m WHERE m.path = i.path AND " ..
-      "m.kind IN ('module', 'main') AND " ..
-      "instr(chunk(m.bytecode), CAST(i.requires AS BLOB)) = 0)) ORDER BY i.requires",
-    { text(name), { integer = if types then 1 else 0 end } })
+  local read = store.observed_as({ name }, function(): Read
+    local rows, trouble = db:rows(
+      "SELECT i.requires FROM imports i WHERE i.path = ?1 AND (?2 = 1 OR " ..
+        "NOT EXISTS (SELECT 1 FROM modules m WHERE m.path = i.path AND " ..
+        "m.kind IN ('module', 'main') AND " ..
+        "instr(chunk(m.bytecode), CAST(i.requires AS BLOB)) = 0)) ORDER BY i.requires",
+      { text(name), { integer = if types then 1 else 0 end } })
+    return { rows = rows, trouble = tostring(trouble) }
+  end)
+  local rows = read.rows
   if rows == nil then
-    error("store: " .. name .. ": " .. tostring(trouble), 3)
+    error("store: " .. name .. ": " .. read.trouble, 3)
   end
   local out: mut {string} = {}
   for index, row in ipairs(rows) do
@@ -810,7 +814,12 @@ local function write_database(names: {string}, file: string, main: string?,
     if not transacted then return false, tostring(transact_why) end
     return true, ""
   end
-  local ok, why = fill()
+  -- Of the modules it reads the rows of `names` alone.
+  local ok, why = false, ""
+  local _ = store.observed_as(names, function(): boolean
+    ok, why = fill()
+    return ok
+  end)
   local _, _ = db:close()
   if not ok then
     return false, why

@@ -11,7 +11,7 @@
 ---     local ok, trouble = Http.download(
 ---       "https://example.com/big.zip", "big.zip", { timeout_ns = Clock.minutes(10), digests = { ["sha256"] = "..." } })
 ---
---- Every request states `timeout_ns`, how long the whole of it may take
+--- Every request but [`Http.fetch`]'s states `timeout_ns`, how long the whole of it may take
 --- ([`Http.FOREVER`] for a stream meant to run until it is closed): a
 --- request left to wait for good is a fault no one sees.
 ---
@@ -22,7 +22,8 @@
 --- rest take it as they take a file; [`Http.request`] reads the whole
 --- body for the common case, with any method ([`Http.get`] for a GET),
 --- and [`Http.download`] streams it straight to a file, verifying a
---- checksum while it goes.
+--- checksum while it goes. [`Http.fetch`] is the short form for a program
+--- that reads one page or API reply as data.
 ---
 --- A proxy that the environment names (`http_proxy`, `https_proxy`,
 --- `all_proxy`, `no_proxy`) is used as curl uses it, with one exception.
@@ -59,6 +60,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
 local Innermost = require("internal.cosmic.innermost_guard")
+local Measured = require("internal.cosmic.measured")
 local Poll = require("cosmic.poll")
 
 -- The raw module behind this one lives under the reserved
@@ -619,6 +621,25 @@ local record Http
     max_bytes?: integer
   end
 
+  --- What [`Http.fetch`] may be told; every field may be left out.
+  record FetchOptions
+    --- The method: GET by default, POST where there is a body.
+    method?: string
+    --- Request headers, name to value.
+    headers?: {string:string}
+    --- The request body.
+    body?: string
+    --- How long the whole request may take, in nanoseconds ([`Clock.seconds`]): 30 seconds by default. As for any other
+    --- request, [`Http.FOREVER`] is no limit, and 0 raises.
+    timeout_ns?: integer
+    --- Whether a status of 400 or more fails: true by default.
+    fail_status?: boolean
+    --- Whether to connect to a public address alone, for a URL that is not trusted ([`Http.Options.public_only`]).
+    public_only?: boolean
+    --- Tests only: canned replies in place of the network ([`Http.Options.script`]).
+    script?: {string}
+  end
+
   --- What [`Http.download`] takes: [`Http.Options`] and the digests the
   --- body must have.
   record DownloadOptions is Options
@@ -650,11 +671,11 @@ local record Http
   --- fails. `sent` after close raises.
   type Response = Response
 
-  --- What [`Http.request`] and [`Http.get`] return: a status, a whole
+  --- What [`Http.request`], [`Http.get`] and [`Http.fetch`] return: a status, a whole
   --- body, and headers, bundled into one value since most fallible
   --- functions here return one value, or nil and a [`Failure`].
   --- [`Http.download`] and [`Http.check_certificate`] return true, or
-  --- nil and a Failure. [`Fetch.request`](../fetch.tl) returns one too.
+  --- nil and a Failure.
   record Reply
     --- The final response's HTTP status code, after any redirect taken.
     status: integer
@@ -662,8 +683,8 @@ local record Http
     body: string
     --- The response headers, keyed by lower-case name, as [`Response.headers`].
     headers: {string:string}
-    --- Of [`cosmic.fetch`] alone: whether the body was longer than its most, and cut there. Nil from this module, which
-    --- refuses a longer body.
+    --- Of [`Http.fetch`] alone: whether the body was longer than the most it reads, and cut there. The others refuse
+    --- a longer body.
     cut?: true
   end
 
@@ -1412,7 +1433,13 @@ local function fetched(url: string, opts: Fetch.Options, sent: Sent?): (Response
   elseif method == "POST" and body == nil then
     body = ""
   end
+  local began = if Measured.tell ~= nil then Clock.monotonic_ns() else 0 end
   local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, opts)
+  local tell = Measured.tell
+  if tell ~= nil then
+    local at = require("cosmic.url").parse(url)
+    tell("request", if at ~= nil then at.host else "" end, began, got == nil or got.status >= 400)
+  end
   if got == nil then return nil, why end
   local response: Response = {
     status = got.status, headers = got.headers, url = got.url, script = opts.script, closed = false, body = got.body, skip = nil,
@@ -1656,6 +1683,42 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
   local response, trouble = opened(url, opts, sent)
   if response == nil then return nil, trouble end
   return whole(response, limit, opts.decompress == true, method)
+end
+
+--- The most bytes of a body [`Http.fetch`] reads, which keeps what a program prints or returns within a reply.
+local FETCH_BYTES <const> = 384 << 10
+
+--- One page or API reply as data, with no options needed: it follows no redirect, fails on a status of 400 or more, as
+--- `curl -f` does, and cuts a body past 384 KiB (`cut` in the reply says so).
+---
+---     local got = assert(Http.fetch("https://example.com/"))
+---     print(got.status, #got.body)
+---
+--- The failure of a status holds the method, URL, status and the start of the body; `fail_status = false` returns the
+--- reply instead, for a program that reads an error's body. A 3xx is returned, its `location` header with it: a program
+--- that follows it makes a new call. A URL that does not say `http://` or `https://` fails, so that nothing goes in the
+--- clear for want of a word. [`Http.request`] is the same with every option of [`Http.Options`], and refuses a
+--- body that is too long. It follows redirects unless told not to.
+function Http.fetch(url: string, opts?: Http.FetchOptions): (Http.Reply) | (nil, Failure)
+  local o: Http.FetchOptions = opts or {}
+  local full: Http.OpenOptions = { timeout_ns = o.timeout_ns or Clock.seconds(30), headers = o.headers,
+    follow = false, fail_status = o.fail_status ~= false, public_only = o.public_only, script = o.script }
+  stated(full)
+  if url:find("^%a[%w+.-]*://") == nil then
+    return nil, Failure.new("http: the URL does not start with http:// or https://")
+  end
+  local response, why = opened(url, full, { method = o.method, body = o.body })
+  if response == nil then
+    if why.code ~= nil and why.kind == "library" then
+      return nil, Failure.coded(why.message .. "; give {fail_status = false} to read the response as a value", why.code)
+    end
+    return nil, why
+  end
+  -- A task killed as it reads leaves no connection behind.
+  local held <close>: Response = response
+  local body, cut = Stream.read_at_most(held, FETCH_BYTES)
+  if body == nil then return nil, cut end
+  return { status = held.status, headers = held.headers, body = body, cut = if cut then true else nil end }
 end
 
 --- An algorithm and the hex digest a download must have by it.

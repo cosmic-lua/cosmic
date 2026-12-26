@@ -202,6 +202,19 @@ local class Host
       return { status = 200, body = self:file(e.oid) }
     end
     if authorization ~= nil and not known then return said(401, "Bad credentials") end
+    if parts.path == "/graphql" then
+      if not known then return said(401, "This endpoint requires you to be authenticated.") end
+      local query = assert(Json.string_of(assert(Json.decode_object(body or ""))["query"]))
+      local owner, name = query:match('^query{repository%(owner:"([^"]*)",name:"([^"]*)"%){.*}}$')
+      assert(self.name == tostring(owner) .. "/" .. tostring(name), query)
+      local out: mut {string: Json.Value} = {}
+      for alias, oid in query:gmatch('(b%d+):object%(oid:"(%x+)"%){%.%.%.on Blob{text}}') do
+        -- Wrong bytes stay for the request of one file, which comes after.
+        local text = self.wrong_file or assert(self:repo():read(oid)).data
+        out[alias] = { text = if text:find("\0", 1, true) == nil then text else Json.null end }
+      end
+      return json(200, { data = { repository = out } })
+    end
     local base = "/repos/" .. self.name
     local path = parts.path .. (if parts.query ~= nil then "?" .. parts.query! else "" end)
     if path:sub(1, #base) ~= base or (self.private and not known) then

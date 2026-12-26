@@ -10,6 +10,7 @@ local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
@@ -98,11 +99,11 @@ local function wire(faults?: Faults, opts?: Sizes): Wire
   local clock: mut {integer} = { 1000000000 }
   local o = opts or {}
   local function made(v4: string, v6: string, seed: integer, sack?: boolean): Netstack.Stack
-    return assert(Netstack.new({
+    return NetstackFixture.held({
       addresses = { v4, v6 }, seed = seed, clock = function(): integer return clock[1]! end,
       receive_bytes = o.receive_bytes, send_bytes = o.send_bytes, time_wait_limit = o.time_wait_limit,
       keepalive_ns = o.keepalive_ns, sack = sack, room = if seed == 1 then o.room else nil end,
-    }))
+    })
   end
   local w: Wire = {
     a = made(A4, A6, 1, o.sack), b = made(B4, B6, 2, if o.sack_b ~= nil then o.sack_b else o.sack end), clock = clock, flight = {}, draw = Rand.new(7),
@@ -122,7 +123,7 @@ local function collect(w: Wire)
     local from_a = side == 1
     local from = if from_a then w.a else w.b end
     local to = if from_a then w.b else w.a end
-    for _, bytes in ipairs(from:packets()) do
+    for _, bytes in ipairs(NetstackFixture.sent(from)) do
       local f = w.faults
       local drop = f.drop
       if drop ~= nil and drop(from_a, bytes) then
@@ -543,7 +544,7 @@ end
 --- A wrong host, port or timeout is an error of the caller's
 --- line, from `open` and `dial` alike.
 local function test_a_wrong_host_or_port_is_blamed_on_the_caller()
-  local stack = assert(Netstack.new({ addresses = { A4 } }))
+  local stack = NetstackFixture.held({ addresses = { A4 } })
   local calls: {function()} = {
     function() local _, _ = stack:open("nowhere", 80) end,
     function() local _, _ = stack:dial("nowhere", 80) end,
@@ -585,7 +586,7 @@ end
 --- The TCP segments among the packets `stack` sent.
 local function sent_by(stack: Netstack.Stack): {tcp.Segment}
   local out: mut {tcp.Segment} = {}
-  for _, bytes in ipairs(stack:packets()) do
+  for _, bytes in ipairs(NetstackFixture.sent(stack)) do
     local header = assert(Packet.parse(bytes))
     out[#out + 1] = assert(tcp.parse(bytes, header.first, header.last))
   end
@@ -671,13 +672,13 @@ end
 local function held_data(on_error?: function(message: string)): Held
   local clock: mut {integer} = { 1000000000 }
   local raising = false
-  local stack = assert(Netstack.new({
+  local stack = NetstackFixture.held({
     addresses = { A4 }, seed = 1, clock = function(): integer return clock[1]! end, on_error = on_error,
     room = function(_destination: string): integer
       if raising then error("boom") end
       return 0
     end,
-  }))
+  })
   local conn = assert(stack:open(B4, 80))
   conn:set_timeout(0)
   local syn = sent_by(stack)[1]!
@@ -1086,16 +1087,16 @@ end
 --- listener at 80, window scaling on: B, the Net.Conn B accepted, and
 --- the sequence number at the start of the peer's data.
 local function handshaken(receive_bytes?: integer, clock?: function(): integer): Netstack.Stack, Net.Conn, integer
-  local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2, receive_bytes = receive_bytes, clock = clock }))
+  local b = NetstackFixture.held({ addresses = { B4, B6 }, seed = 2, receive_bytes = receive_bytes, clock = clock })
   local listener = assert(b:listen(80))
   local options = string.pack(">BBI2BBBB", 2, 4, 1460, 1, 3, 3, 7)
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, "", options))
-  local synack = segments(b:packets())[1]!
+  local synack = segments(NetstackFixture.sent(b))[1]!
   assert(synack.flags == (tcp.SYN | tcp.ACK))
   b:input(raw(A4, B4, 5000, 80, 1001, synack.seq + 1, tcp.ACK, 65535, ""))
   local conn = assert(listener:accept(0))
   conn:set_timeout(0)
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   return b, conn, 1001
 end
 
@@ -1122,7 +1123,7 @@ local function test_overlapping_out_of_order_segments_hold_no_more_than_the_wind
   for at = 1, 8000 do
     b:input(raw(A4, B4, 5000, 80, seq + at, tcb.snd_nxt, tcp.ACK, 65535, data:sub(at + 1, at + 1200)))
   end
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   local held = 0
   for i, piece in ipairs(tcb.ooo_data) do
     held = held + #piece
@@ -1218,14 +1219,14 @@ local function test_an_ack_does_not_walk_every_held_segment()
     local again = raw(A4, B4, 5000, 80, seq + 2, tcb.snd_nxt, tcp.ACK, 65535, "x")
     local best = math.maxinteger
     for _ = 1, 10 do
-      local _ = b:packets()
+      local _ = NetstackFixture.sent(b)
       local started = Clock.monotonic_ns()
       for _ = 1, 50 do
         b:input(again)
       end
       best = math.min(best, Clock.monotonic_ns() - started)
     end
-    assert(#b:packets() == 50, "each is answered")
+    assert(#NetstackFixture.sent(b) == 50, "each is answered")
     return best
   end
   local few, many = least(8), least(1024)
@@ -1263,22 +1264,22 @@ end
 
 local function test_a_packet_from_no_peers_address_is_dropped()
   for _, from in ipairs({ "127.0.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", B4 }) do
-    local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2 }))
+    local b = NetstackFixture.held({ addresses = { B4, B6 }, seed = 2 })
     assert(b:listen(80))
     b:input(raw(from, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-    assert(#b:packets() == 0 and b.counts.why == "from no peer's address", from .. ": " .. b.counts.why)
+    assert(#NetstackFixture.sent(b) == 0 and b.counts.why == "from no peer's address", from .. ": " .. b.counts.why)
   end
   for _, from in ipairs({ "::1", "::", "::ffff:127.0.0.1", "ff02::1", B6 }) do
-    local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2 }))
+    local b = NetstackFixture.held({ addresses = { B4, B6 }, seed = 2 })
     assert(b:listen(80))
     b:input(raw(from, B6, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-    assert(#b:packets() == 0 and b.counts.why == "from no peer's address", from .. ": " .. b.counts.why)
+    assert(#NetstackFixture.sent(b) == 0 and b.counts.why == "from no peer's address", from .. ": " .. b.counts.why)
   end
   -- A peer's address is taken.
-  local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2 }))
+  local b = NetstackFixture.held({ addresses = { B4, B6 }, seed = 2 })
   assert(b:listen(80))
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-  assert(segments(b:packets())[1]!.flags == (tcp.SYN | tcp.ACK))
+  assert(segments(NetstackFixture.sent(b))[1]!.flags == (tcp.SYN | tcp.ACK))
 end
 
 local function test_an_ack_older_than_the_window_moves_nothing()
@@ -1286,13 +1287,13 @@ local function test_an_ack_older_than_the_window_moves_nothing()
   local tcb = only_tcb(b)
   assert(conn:write(payload(3000, 14)))
   local una, wnd = tcb.snd_una, tcb.snd_wnd
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   -- An ACK behind SND.UNA by more than any window the peer gave (8 MiB
   -- at its scale), shutting the window: it is answered
   -- with an ACK and moves no window.
   b:input(raw(A4, B4, 5000, 80, seq + 1, una - 0x10000000, tcp.ACK, 0, ""))
   assert(tcb.snd_wnd == wnd and tcb.snd_una == una, tostring(tcb.snd_wnd))
-  local answer = segments(b:packets())
+  local answer = segments(NetstackFixture.sent(b))
   assert(#answer == 1 and answer[1]!.flags == tcp.ACK and answer[1]!.ack == seq,
     tostring(#answer) .. " " .. tostring(answer[1] and answer[1]!.flags) .. " " .. tostring(answer[1] and answer[1]!.ack))
   -- One a little behind is a duplicate: it moves no window either.
@@ -1307,20 +1308,20 @@ local function test_window_updates_are_no_duplicate_acks()
   local b, conn, seq = handshaken()
   local tcb = only_tcb(b)
   assert(conn:write(payload(6000, 15)))
-  local sent = segments(b:packets())
+  local sent = segments(NetstackFixture.sent(b))
   assert(#sent >= 4, tostring(#sent))
   local una, cwnd = tcb.snd_una, tcb.cwnd
   for i = 1, 3 do
     b:input(raw(A4, B4, 5000, 80, seq, una, tcp.ACK, 400 + i, ""))
   end
   assert(not tcb.recovering and tcb.dupacks == 0 and tcb.cwnd == cwnd, tostring(tcb.dupacks))
-  assert(#segments(b:packets()) == 0, "a window update drew a retransmission")
+  assert(#segments(NetstackFixture.sent(b)) == 0, "a window update drew a retransmission")
   -- Three with the window unchanged are duplicates, and send again
   -- what SND.UNA starts.
   for _ = 1, 3 do
     b:input(raw(A4, B4, 5000, 80, seq, una, tcp.ACK, 403, ""))
   end
-  local again = segments(b:packets())
+  local again = segments(NetstackFixture.sent(b))
   assert(tcb.recovering and #again >= 1 and again[1]!.seq == una, tostring(#again))
 end
 
@@ -1340,7 +1341,7 @@ local function test_congestion_avoidance_counts_bytes_not_acks()
       for i = 1, per_window do
         b:input(raw(A4, B4, 5000, 80, seq, una + (flight * i) // per_window, tcp.ACK, 65535, ""))
       end
-      local _ = b:packets()
+      local _ = NetstackFixture.sent(b)
     end
     local grew = (tcb.cwnd - began) // mss
     assert(grew >= 9 and grew <= 10, ("%d ACKs a window: %d segments in 10 windows"):format(per_window, grew))
@@ -1356,7 +1357,7 @@ local function test_cwnd_grows_only_where_it_is_the_limit()
   for _ = 1, 50 do
     assert(conn:write(payload(1000, 17)))
     b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_max, tcp.ACK, 65535, ""))
-    local _ = b:packets()
+    local _ = NetstackFixture.sent(b)
   end
   assert(tcb.snd_una == tcb.snd_max and tcb.cwnd == began, tostring(tcb.cwnd) .. " of " .. tostring(began))
   -- More to send than cwnd, in slow start: it grows.
@@ -1373,7 +1374,7 @@ local function test_cwnd_grows_only_where_it_is_the_limit()
   for _ = 1, 10 do
     assert(tcb.snd_una ~= tcb.snd_max)
     held:input(raw(A4, B4, 5000, 80, held_seq, tcb.snd_max, tcp.ACK, 40, ""))
-    local _ = held:packets()
+    local _ = NetstackFixture.sent(held)
   end
   assert(tcb.cwnd == began, tostring(tcb.cwnd) .. " of " .. tostring(began))
 end
@@ -1414,7 +1415,7 @@ local function test_a_loss_forgets_what_congestion_avoidance_counted()
   local client, _ = connected(w, B4, 80)
   tcb = only_tcb(w.a)
   assert(client:write(payload(100000, 22)))
-  local _ = w.a:packets()
+  local _ = NetstackFixture.sent(w.a)
   tcb.avoided = tcb.cwnd - 1
   while tcb.retries == 0 do
     advance(w, assert(w.a:deadline()))
@@ -1439,10 +1440,10 @@ local function test_time_wait_takes_only_a_later_syn_and_no_reset()
   assert(waiting.state == "TIME-WAIT" and waiting.failure == "", waiting.failure)
   -- A SYN behind the old connection's sequence numbers is answered by
   -- TIME-WAIT; one past them opens a new connection.
-  local _ = w.b:packets()
+  local _ = NetstackFixture.sent(w.b)
   w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 5000, 0, tcp.SYN, 65535, ""))
   assert(only_tcb(w.b) == waiting)
-  local answer = segments(w.b:packets())
+  local answer = segments(NetstackFixture.sent(w.b))
   assert(#answer == 1 and answer[1]!.flags == tcp.ACK, tostring(answer[1] and answer[1]!.flags))
   w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt + 5000, 0, tcp.SYN, 65535, ""))
   local fresh = only_tcb(w.b)
@@ -1464,11 +1465,11 @@ local function test_a_reconnect_on_a_port_pair_in_time_wait_is_taken()
   assert(pump(w, function(): boolean return only_tcb(w.b).state == "TIME-WAIT" end))
   local waiting = only_tcb(w.b)
   advance(w, w.clock[1]! + 1000000)
-  local again = assert(Netstack.new({
+  local again = NetstackFixture.held({
     addresses = { A4, A6 }, seed = 1, clock = function(): integer return w.clock[1]! end,
-  }))
+  })
   local _ = assert(again:open(B4, 80))
-  local syn = again:packets()
+  local syn = NetstackFixture.sent(again)
   assert(#syn == 1 and segments(syn)[1]!.source_port == waiting.destination_port)
   w.b:input(syn[1]!)
   local fresh = only_tcb(w.b)
@@ -1477,15 +1478,15 @@ end
 
 local function test_a_syn_sent_again_does_not_hold_a_half_open_connection()
   local clock: mut {integer} = { 1000000000 }
-  local b = assert(Netstack.new({ addresses = { B4 }, seed = 2, clock = function(): integer
+  local b = NetstackFixture.held({ addresses = { B4 }, seed = 2, clock = function(): integer
     return clock[1]!
-  end }))
+  end })
   local listener = assert(b:listen(80, { backlog = 1 }))
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-  assert(segments(b:packets())[1]!.flags == (tcp.SYN | tcp.ACK))
+  assert(segments(NetstackFixture.sent(b))[1]!.flags == (tcp.SYN | tcp.ACK))
   -- The peer sends its SYN again: the SYN-ACK goes again too.
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-  assert(segments(b:packets())[1]!.flags == (tcp.SYN | tcp.ACK))
+  assert(segments(NetstackFixture.sent(b))[1]!.flags == (tcp.SYN | tcp.ACK))
   -- Re-sent every 0.9 s, faster than the timer: the timer still counts,
   -- so the half-open connection ends after MAX_SYNS, as with no re-sends.
   for _ = 1, 100 do
@@ -1493,7 +1494,7 @@ local function test_a_syn_sent_again_does_not_hold_a_half_open_connection()
     b:tick()
     if count(b) == 0 then break end
     b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-    local _ = b:packets()
+    local _ = NetstackFixture.sent(b)
   end
   assert(count(b) == 0, "the half-open connection ended")
   local _, _ = listener:close()
@@ -1511,8 +1512,8 @@ local function time_waiting(): (Wire, tcp.Tcb)
   assert(pump(w, function(): boolean
     return only_tcb(w.b).state == "TIME-WAIT" and #w.flight == 0
   end))
-  local _ = w.a:packets()
-  local _ = w.b:packets()
+  local _ = NetstackFixture.sent(w.a)
+  local _ = NetstackFixture.sent(w.b)
   return w, only_tcb(w.b)
 end
 
@@ -1526,7 +1527,7 @@ local function test_an_out_of_window_fin_does_not_extend_time_wait()
     w.b:tick()
     if count(w.b) == 0 then break end
     w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 1000 * i, waiting.snd_nxt, tcp.FIN | tcp.ACK, 65535, ""))
-    local _ = w.b:packets()
+    local _ = NetstackFixture.sent(w.b)
   end
   assert(count(w.b) == 0, "TIME-WAIT ended")
   assert(w.b.time_waiting == 0, tostring(w.b.time_waiting))
@@ -1540,14 +1541,14 @@ local function test_a_fin_sent_again_restarts_time_wait()
   w.b:tick()
   -- The peer's FIN again, at rcv_nxt - 1: our ACK of it was lost.
   w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 1, waiting.snd_nxt, tcp.FIN | tcp.ACK, 65535, ""))
-  local answer = segments(w.b:packets())
+  local answer = segments(NetstackFixture.sent(w.b))
   assert(#answer == 1 and answer[1]!.flags == tcp.ACK and answer[1]!.ack == waiting.rcv_nxt)
   advance(w, started + 1500 * 1000000)
   w.b:tick()
   assert(only_tcb(w.b) == waiting and waiting.state == "TIME-WAIT", "restarted at 0.9 s, it lasts past 1 s")
   -- A FIN in the window is no retransmission: ACKed, no restart.
   w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt, waiting.snd_nxt, tcp.FIN | tcp.ACK, 65535, ""))
-  assert(#segments(w.b:packets()) == 1)
+  assert(#segments(NetstackFixture.sent(w.b)) == 1)
   advance(w, started + 1900 * 1000000)
   w.b:tick()
   assert(count(w.b) == 0, "TIME-WAIT ended 1 s after the FIN sent again")
@@ -1562,7 +1563,7 @@ local function test_a_fin_sent_again_and_again_holds_time_wait_only_so_long()
     w.b:tick()
     if count(w.b) == 0 then break end
     w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 1, waiting.snd_nxt, tcp.FIN | tcp.ACK, 65535, ""))
-    local _ = w.b:packets()
+    local _ = NetstackFixture.sent(w.b)
   end
   assert(count(w.b) == 0, "TIME-WAIT ended")
   assert(w.clock[1]! - started <= 4 * 1000000000 + 900 * 1000000, tostring(w.clock[1]! - started))
@@ -1638,17 +1639,17 @@ local function test_time_wait_holds_no_more_connections_than_its_limit()
 end
 
 local function test_a_reset_inside_the_window_in_syn_received_draws_an_ack()
-  local b = assert(Netstack.new({ addresses = { B4 }, seed = 2 }))
+  local b = NetstackFixture.held({ addresses = { B4 }, seed = 2 })
   local listener = assert(b:listen(80))
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-  local synack = segments(b:packets())[1]!
+  local synack = segments(NetstackFixture.sent(b))[1]!
   assert(synack.flags == (tcp.SYN | tcp.ACK))
   -- RFC 5961 3.2: a reset in the window but not at its edge is answered
   -- with an ACK; the half-open connection stays.
   b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
   local tcb = only_tcb(b)
   assert(tcb.state == "SYN-RECEIVED", tcb.state)
-  local answer = segments(b:packets())
+  local answer = segments(NetstackFixture.sent(b))
   assert(#answer == 1 and answer[1]!.flags == tcp.ACK and answer[1]!.ack == 1001)
   -- One at the edge ends it.
   b:input(raw(A4, B4, 5000, 80, 1001, 0, tcp.RST, 0, ""))
@@ -1660,29 +1661,29 @@ end
 --- ACK each half second, not one each.
 local function test_challenge_acks_are_rate_limited()
   local now: mut {integer} = { 1000000000 }
-  local b = assert(Netstack.new({
+  local b = NetstackFixture.held({
     addresses = { B4 }, seed = 2, clock = function(): integer return now[1]! end,
-  }))
+  })
   local listener = assert(b:listen(80))
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-  assert(#segments(b:packets()) == 1)
+  assert(#segments(NetstackFixture.sent(b)) == 1)
   -- The peer's SYN sent again draws its SYN-ACK once a half second.
   now[1] = now[1]! + 500000000
   for _ = 1, 1000 do
     b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
   end
-  local synacks = segments(b:packets())
+  local synacks = segments(NetstackFixture.sent(b))
   assert(#synacks == 1 and synacks[1]!.flags == (tcp.SYN | tcp.ACK), tostring(#synacks))
   now[1] = now[1]! + 500000000
   for _ = 1, 1000 do
     b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
   end
-  local answers = segments(b:packets())
+  local answers = segments(NetstackFixture.sent(b))
   assert(#answers == 1 and answers[1]!.flags == tcp.ACK, tostring(#answers))
   now[1] = now[1]! + 500000000
   b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
   b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
-  assert(#segments(b:packets()) == 1)
+  assert(#segments(NetstackFixture.sent(b)) == 1)
   assert(only_tcb(b).state == "SYN-RECEIVED")
   local _, _ = listener:close()
 end
@@ -1718,21 +1719,21 @@ local function test_acks_no_data_drew_are_rate_limited()
     for i = 1, 1000 do
       b:input(floods[name]!(i))
     end
-    local answers = segments(b:packets())
+    local answers = segments(NetstackFixture.sent(b))
     assert(#answers == 1 and answers[1]!.flags == tcp.ACK, name .. ": " .. tostring(#answers))
   end
   assert(only_tcb(b).state == "ESTABLISHED")
   -- Data before the window, its ACK lost, is answered every time.
   b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 65535, "data"))
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   for _ = 1, 3 do
     b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 65535, "data"))
   end
-  assert(#segments(b:packets()) == 3)
+  assert(#segments(NetstackFixture.sent(b)) == 3)
   for _ = 1, 3 do
     b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK | tcp.FIN, 65535, ""))
   end
-  assert(#segments(b:packets()) == 3)
+  assert(#segments(NetstackFixture.sent(b)) == 3)
 end
 
 --- A keepalive or zero-window probe, one before the window, is answered
@@ -1747,9 +1748,9 @@ local function test_probes_are_answered_each_time()
     for _ = 1, 5 do
       now[1] = now[1]! + 100000000
       b:input(raw(A4, B4, 5000, 80, 900000, 0, tcp.SYN, 65535, ""))
-      local _ = b:packets()
+      local _ = NetstackFixture.sent(b)
       b:input(raw(A4, B4, 5000, 80, seq, ack, tcp.ACK, 65535, ""))
-      for _, s in ipairs(segments(b:packets())) do
+      for _, s in ipairs(segments(NetstackFixture.sent(b))) do
         assert(s.flags == tcp.ACK and s.seq == tcb.snd_nxt and s.ack == tcb.rcv_nxt)
         n = n + 1
       end
@@ -1758,18 +1759,18 @@ local function test_probes_are_answered_each_time()
   end
   assert(answers(first - 1, tcb.snd_una) == 5, "keepalive probes")
   b:input(raw(A4, B4, 5000, 80, first, tcb.snd_una, tcp.ACK, 65535, payload(4096, 3)))
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   assert(tcb.rcv_adv == tcb.rcv_nxt, "the window is shut")
   assert(answers(tcb.rcv_nxt - 1, tcb.snd_una) == 5, "zero-window probes")
   for _ = 1, 3 do
     b:input(raw(A4, B4, 5000, 80, tcb.rcv_nxt, tcb.snd_una, tcp.ACK, 65535, "x"))
-    local got = segments(b:packets())
+    local got = segments(NetstackFixture.sent(b))
     assert(#got == 1 and got[1]!.ack == tcb.rcv_nxt and got[1]!.window == 0, "a zero-window probe of one byte")
   end
   for _ = 1, 3 do
     b:input(raw(A4, B4, 5000, 80, tcb.rcv_nxt, tcb.snd_max + 1, tcp.ACK, 65535, "x"))
   end
-  assert(#segments(b:packets()) <= 1, "one whose ACK is refused is limited")
+  assert(#segments(NetstackFixture.sent(b)) <= 1, "one whose ACK is refused is limited")
   assert(answers(tcb.rcv_nxt - 1, tcb.snd_max + 1) == 0, "an ACK of what was never sent")
   assert(answers(tcb.rcv_nxt - 1, tcb.snd_una - 1) == 0, "an ACK from before what is in flight")
   assert(answers(tcb.rcv_nxt - 2, tcb.snd_una) == 0, "two before the window")
@@ -2063,10 +2064,10 @@ local function test_reading_tells_the_peer_of_room_in_every_state()
       b:input(raw(A4, B4, 5000, 80, first + at, ack, tcp.ACK, 65535, payload(2048, 8)))
     end
     assert(tcb.state == state, tcb.state)
-    local before = segments(b:packets())
+    local before = segments(NetstackFixture.sent(b))
     assert(before[#before]!.window == 0, state)
     assert(#drained(conn) == 4096)
-    local after = segments(b:packets())
+    local after = segments(NetstackFixture.sent(b))
     assert(#after == 1 and (after[1]!.window << tcb.rcv_scale) == 4096, state .. ": " .. tostring(#after))
   end
 end
@@ -2098,10 +2099,10 @@ local function test_a_probe_that_acks_more_is_answered()
   local b, conn, first = handshaken()
   local tcb = only_tcb(b)
   assert(conn:write("hello"))
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   b:input(raw(A4, B4, 5000, 80, first - 1, tcb.snd_max, tcp.ACK, 65535, ""))
   assert(tcb.snd_una == tcb.snd_max)
-  local got = segments(b:packets())
+  local got = segments(NetstackFixture.sent(b))
   assert(#got == 1 and got[1]!.flags == tcp.ACK, tostring(#got))
 end
 
@@ -2204,7 +2205,7 @@ local function test_a_segment_with_no_data_goes_no_further_than_the_window()
     local tcb = only_tcb(b)
     local una = tcb.snd_una
     assert(conn:write(payload(5000, 4)))
-    local _ = b:packets()
+    local _ = NetstackFixture.sent(b)
     local function bare(): tcp.Segment
       now[1] = now[1]! + Clock.seconds(1)
       if how == "reset" then
@@ -2212,7 +2213,7 @@ local function test_a_segment_with_no_data_goes_no_further_than_the_window()
       else
         b:input(raw(A4, B4, 5000, 80, first, 0, tcp.SYN, 65535, ""))
       end
-      local got = segments(b:packets())
+      local got = segments(NetstackFixture.sent(b))
       return got[#got]!
     end
     b:input(raw(A4, B4, 5000, 80, first + 100, una, tcp.ACK, 2048 >> tcb.snd_scale, ""))
@@ -2224,7 +2225,7 @@ local function test_a_segment_with_no_data_goes_no_further_than_the_window()
     if how == "ack" then
       -- A FIN queued now waits for the window too.
       assert(conn:shutdown("write"))
-      assert(#segments(b:packets()) == 0)
+      assert(#segments(NetstackFixture.sent(b)) == 0)
     end
   end
 end
@@ -2451,10 +2452,10 @@ local function blocks(s: tcp.Segment, base: integer): {{integer}}
 end
 
 local function test_a_receiver_reports_what_it_holds_past_a_gap()
-  local b = assert(Netstack.new({ addresses = { B4 }, seed = 2 }))
+  local b = NetstackFixture.held({ addresses = { B4 }, seed = 2 })
   local listener = assert(b:listen(80))
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, "", string.pack(">BBI2BBBB", 2, 4, 1460, 1, 1, 4, 2)))
-  local synack = segments(b:packets())[1]!
+  local synack = segments(NetstackFixture.sent(b))[1]!
   assert(synack.sack_permitted == true, "a SYN-ACK answers SACK-permitted with its own")
   b:input(raw(A4, B4, 5000, 80, 1001, synack.seq + 1, tcp.ACK, 65535, ""))
   local _ = assert(listener:accept(0))
@@ -2464,7 +2465,7 @@ local function test_a_receiver_reports_what_it_holds_past_a_gap()
   for _, from in ipairs({ 1000, 5000, 3000 }) do
     b:input(raw(A4, B4, 5000, 80, 1001 + from, ack, tcp.ACK, 65535, data:sub(from + 1, from + 1000)))
   end
-  local acks = segments(b:packets())
+  local acks = segments(NetstackFixture.sent(b))
   local last = acks[#acks]!
   assert(last.ack == 1001, "the gap holds the cumulative ACK")
   local got = blocks(last, 1001)
@@ -2475,16 +2476,16 @@ local function test_a_receiver_reports_what_it_holds_past_a_gap()
   assert(got[3]![1] == 1000 and got[3]![2] == 2000)
   -- A piece that joins two ranges makes them one block.
   b:input(raw(A4, B4, 5000, 80, 1001 + 2000, ack, tcp.ACK, 65535, data:sub(2001, 3000)))
-  local joined = blocks(segments(b:packets())[1]!, 1001)
+  local joined = blocks(segments(NetstackFixture.sent(b))[1]!, 1001)
   assert(#joined == 2 and joined[1]![1] == 1000 and joined[1]![2] == 4000, "the run the piece joined comes first")
   -- The first gap fills: the range past the second is left.
   b:input(raw(A4, B4, 5000, 80, 1001, ack, tcp.ACK, 65535, data:sub(1, 1000)))
-  local filled = segments(b:packets())
+  local filled = segments(NetstackFixture.sent(b))
   local left = blocks(filled[#filled]!, 1001)
   assert(filled[#filled]!.ack == 1001 + 4000 and #left == 1 and left[1]![1] == 5000 and left[1]![2] == 6000)
   -- The second fills: no block is left to report.
   b:input(raw(A4, B4, 5000, 80, 1001 + 4000, ack, tcp.ACK, 65535, data:sub(4001, 5000)))
-  local whole = segments(b:packets())
+  local whole = segments(NetstackFixture.sent(b))
   assert(whole[#whole]!.ack == 1001 + 6000 and whole[#whole]!.sacks == nil)
 end
 
@@ -2493,7 +2494,7 @@ local function test_no_sack_is_sent_to_a_peer_that_did_not_offer_it()
   local tcb = only_tcb(b)
   assert(not tcb.sack_ok)
   b:input(raw(A4, B4, 5000, 80, seq + 2000, tcb.snd_nxt, tcp.ACK, 65535, payload(1000, 21)))
-  local acks = segments(b:packets())
+  local acks = segments(NetstackFixture.sent(b))
   assert(#acks == 1 and acks[1]!.sacks == nil)
 end
 
@@ -2513,7 +2514,7 @@ local function test_a_sender_takes_only_blocks_inside_what_it_sent()
   -- As though the peer had offered SACK.
   tcb.sack_ok = true
   assert(conn:write(payload(5000, 22)))
-  local sent = segments(b:packets())
+  local sent = segments(NetstackFixture.sent(b))
   assert(#sent >= 4)
   local una = tcb.snd_una
   local function ack_with(edges: {integer})
@@ -2972,7 +2973,7 @@ local function test_an_ack_that_reports_nothing_new_starts_no_sack_recovery()
   -- As though the peer had offered SACK.
   tcb.sack_ok = true
   assert(conn:write(payload(8000, 24)))
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   local una = tcb.snd_una
   local function ack_with(ack: integer, left: integer, right: integer)
     b:input(raw(A4, B4, 5000, 80, 1001, ack, tcp.ACK, 65535, "",
@@ -3009,13 +3010,13 @@ local function test_a_short_hole_is_sent_again_no_further_than_what_was_sent()
   end
   assert(conn:write(payload(5000, 4)))
   assert(tcb.snd_max == ((una + 384) & 0xffffffff), "the window holds the rest")
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   for i = 1, 3 do
     b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 384 >> tcb.snd_scale, "",
       string.pack(">BBBBI4I4", 1, 1, 5, 10, (una + 128) & 0xffffffff, (una + 128 + 64 * i + 64) & 0xffffffff)))
   end
   assert(tcb.recovering)
-  for _, s in ipairs(segments(b:packets())) do
+  for _, s in ipairs(segments(NetstackFixture.sent(b))) do
     assert(s.last - s.first + 1 <= 384, tostring(s.last - s.first + 1))
   end
 end
@@ -3028,7 +3029,7 @@ local function test_a_sack_of_the_fin_past_a_hole_counts_as_new()
   local mss = tcb.snd_mss
   assert(conn:write(payload(3 * mss, 25)))
   assert(conn:shutdown("write"))
-  local _ = b:packets()
+  local _ = NetstackFixture.sent(b)
   local una = tcb.snd_una
   local function ack_with(right: integer)
     b:input(raw(A4, B4, 5000, 80, 1001, una, tcp.ACK, 65535, "",

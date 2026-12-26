@@ -4,12 +4,13 @@
 ---
 --- The result is the same on every host that holds the tree: [`cosmic.git`] reads the tree's own `.gitignore` files
 --- alone, with no git program, so neither the user's global excludes (`core.excludesFile`), nor `.git/info/exclude`,
---- nor the global or system git configuration is read. Where the tree cannot be read as a repository (the root is no
---- repository, or its index cannot be read) only `node_modules/` is left alone, and the `say` that [`ignored.of`] is
---- given hears of that once. A project below the repository's top is read with the `.gitignore` files above it.
+--- nor the global or system git configuration is read. Where the root is in no repository, or in one
+--- [`cosmic.git`] refuses or cannot read, only `node_modules/` is left alone, and the `say` that [`ignored.of`] is
+--- given hears of the second once. A project below the repository's top is read with the `.gitignore` files above it.
 
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local sys = require("cosmic.sys")
 
 local record ignored
   --- What [`ignored.of`] reads of the tree at `root`, as one text: the paths it leaves alone, or why it could read none.
@@ -22,7 +23,7 @@ end
 --- `root`, and directories (which are listed whole) by theirs.
 local function listed(root: string, say?: function(string)): {string: boolean}?, {string: boolean}?
   -- `plain`: no GIT_DIR or GIT_WORK_TREE of a hook may name another repository.
-  local opened, _ = Git.open(root, { plain = true })
+  local opened, why = Git.open(root, { plain = true })
   local function unread(trouble: any): {string: boolean}?, {string: boolean}?
     if say ~= nil and trouble ~= nil then
       say("the ignored paths of " .. root .. " cannot be read (" .. tostring(trouble) ..
@@ -30,8 +31,11 @@ local function listed(root: string, say?: function(string)): {string: boolean}?,
     end
     return nil, nil
   end
-  -- No repository there is no trouble to tell of: the project is not under git.
-  if opened == nil then return nil, nil end
+  if opened == nil then
+    -- No repository there is no trouble to tell of: the project is not under git.
+    if why.errno == sys.ENOENT then return nil, nil end
+    return unread(why)
+  end
   local all, trouble = opened:ignored()
   if all == nil then return unread(trouble) end
   -- The paths come from the top of the worktree, and the project may lie below it.

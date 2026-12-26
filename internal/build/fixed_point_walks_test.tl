@@ -95,21 +95,3 @@ local function test_the_seed_s_library_files_are_in_the_writer_s_identity()
   end
   assert(held > 0, "the seed lists no file of the standard library")
 end
-
---- The links' code identity (`linker` of [`identity.modules`]) is a part of the writer's: every module of it is in the writer's,
---- and the rest of the writer is not in it, so an edit to internal.build.writer, internal.build.bom or the JSON codec the bill of materials
---- reaches resolves no link again.
-local function test_the_link_code_is_a_part_of_the_writer_and_leaves_the_rest_out()
-  local writer = set_of((assert(identity.writer_modules(Store.requires))))
-  local linker = assert(identity.modules("linker", Store.requires))
-  assert(#linker > 0, "the links' code holds no module")
-  local found = set_of(linker)
-  assert(found["internal.build.link_index"] == true, "internal.build.link_index is not in the links' code")
-  for _, name in ipairs(linker) do
-    assert(writer[name] == true, name .. " is in the links' code but not in the writer's")
-  end
-  for _, name in ipairs({ "internal.build.writer", "internal.build.identity", "internal.build.bom", "cosmic.json" }) do
-    assert(writer[name] == true, name .. " is not in the writer's identity, so this test checks nothing of it")
-    assert(not (found[name] == true), name .. " is in the links' code: an edit to it would resolve every link again")
-  end
-end

@@ -780,7 +780,9 @@ end
 
 local function ln(command: Command): integer
   local options = command:options("sfnviTrt:", { symbolic = "s", force = "f", ["no-dereference"] = "n", verbose = "v", ["target-directory"] = "t", ["no-target-directory"] = "T", relative = "r" })
-  if Machine.in_wasm() then command:stop("this system has no links; `cp` makes a copy") end
+  if Machine.in_wasm() and not options:has("s") then
+    command:stop("this system has no hard links; `ln -s` makes a symbolic one")
+  end
   local words = options.words
   local froms, target, into: {string}, string, boolean
   if #words == 1 and options.values["t"] == nil then
@@ -882,7 +884,6 @@ end
 
 local function owner(only_group: boolean): function(Command): integer
   return function(command: Command): integer
-    if Machine.in_wasm() then command:stop("files have no owners on this system") end
     local options = command:options("Rhvcf", { recursive = "R", ["no-dereference"] = "h" })
     local words: mut {string} = Commands.after(options.words, 0)
     local text = table.remove(words, 1)
@@ -1266,9 +1267,6 @@ local Files: Commands.Applets = {
   du = { usage = "[-sahkmbc] [-d DEPTH] [FILE]...", about = "how much files take", run = du },
   tree = { usage = "[-ad] [-L DEPTH] [DIR]...", about = "show directories as a tree", run = tree },
   mkfifo = { usage = "NAME...", about = "make named pipes", run = function(command: Command): integer
-    if Machine.in_wasm() then
-      command:stop("this system has no named pipes; `|` joins two commands")
-    end
     for _, name in ipairs(command:options("").words) do
       local done, _, errno = sys.mkfifo(command:path(name), 0x1b6)
       local ok, why = told(done, errno)

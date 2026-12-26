@@ -645,7 +645,7 @@ end
 --- [`Srp.Client`] of `(Srp.Client | false) | (nil, Failure)` or of `Srp.Client?`.
 local function returned_types(rets: Ast.Rets?): {string}
   local out: mut {string} = {}
-  local function go(t: Ast.RType)
+  local function go(t: Ast.Type)
     if (t.kind == "TypeName") then
       out[#out + 1] = table.concat(t.path, ".")
     elseif (t.kind == "TypeOptional") or (t.kind == "TypeMut") then
@@ -656,7 +656,7 @@ local function returned_types(rets: Ast.Rets?): {string}
       end
     end
   end
-  local lists: {{Ast.RType}} = if rets ~= nil then rets.lists else {} end
+  local lists: {{Ast.Type}} = if rets ~= nil then rets.lists else {} end
   for _, list in ipairs(lists) do
     local first = list[1]
     if first ~= nil then

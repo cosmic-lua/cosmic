@@ -19,8 +19,8 @@
 --- they name one parent between them, that parent is the merge base. Where
 --- they name several (the branch merged main, or a commit with a parent
 --- on main and another off it), the base is main's tip if that is one of
---- them, and otherwise the one parent that main's own history, fetched
---- down to the run's ref, is cut off at, which must be one of them. A
+--- them, and otherwise the parent that main's own line (first parents),
+--- fetched down to the run's ref, is cut off at, which must be one of them. A
 --- commit that is on main already is its own base.
 ---
 --- A fetch is cut off after FETCH_SECONDS (60, 0 for no limit), and one
@@ -125,6 +125,17 @@ local function cut_off_at(git: ChangedPaths.Git, tip: string): {string}?
   return parents
 end
 
+--- The first parent of the last commit the checkout's history of `tip` holds on the way of first parents, "" where
+--- git cannot say. A train merges each pull request into main's line, so that way is main's own.
+local function line_cut_off_at(git: ChangedPaths.Git, tip: string): string
+  local walked = git({ "rev-list", "--first-parent", tip }, LOCAL_SECONDS)
+  local last = walked.output:match("(%x+)%s*$") or ""
+  if not walked.ok or not ChangedPaths.is_commit(last) then return "" end
+  local commit = git({ "cat-file", "commit", last }, LOCAL_SECONDS)
+  local header = commit.output:match("^(.-)\n\n") or commit.output
+  return if commit.ok then header:match("\nparent (%x+)") or "" else "" end
+end
+
 local function holds(list: {string}, item: string): boolean
   for _, each in ipairs(list) do
     if each == item then return true end
@@ -171,7 +182,7 @@ local function grew_from(git: ChangedPaths.Git, step: StepEnv.Step, fetching: Fe
   if ChangedPaths.is_commit(tip) and (tip == sha or holds(parents, tip)) then
     return tip, "the tip of main, which its history holds"
   end
-  -- Main's own history down to the run's ref: main is one line of commits, so it is cut off at one, whose parent is the
+  -- Main's own history down to the run's ref: main's line is cut off at one commit, whose first parent is the
   -- newest commit of main the ref reaches. The ref must still name the run's commit, or that parent says nothing of it.
   if ref:match("^refs/") == nil or not fetched(git, step, fetching, ref, branch) then
     return "", ""
@@ -179,9 +190,8 @@ local function grew_from(git: ChangedPaths.Git, step: StepEnv.Step, fetching: Fe
   local head = git({ "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}" }, LOCAL_SECONDS)
   local top = head.output:match("^(%x+)") or ""
   if not head.ok or not ChangedPaths.is_commit(top) then return "", "" end
-  local under = cut_off_at(git, top) or {}
-  local base = under[1] or ""
-  if #under ~= 1 or not (holds(parents, base) or (not reached and base == sha)) then
+  local base = line_cut_off_at(git, top)
+  if base == "" or not (holds(parents, base) or (not reached and base == sha)) then
     return "", ""
   end
   if named_now(git, fetching, { ref })[ref] ~= sha then
@@ -222,7 +232,7 @@ function CeilingsBase.ceilings_base(env: {string:string}, step: StepEnv.Step, gi
   end
   if not ChangedPaths.is_commit(base) then
     local said = "no base on main found, so the markers of the tree cannot be held to it and the job fails here: " ..
-      "the format check refuses a change with no base rather than let a raised marker through. Run the job again"
+      "the format check refuses a change with no base rather than let a raised marker through. Run the job again, or merge main into the branch"
     step.print(said)
     step.summary(said)
     return 1

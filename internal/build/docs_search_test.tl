@@ -31,7 +31,7 @@ local function test_the_tool_records_the_public_library()
       "AND file NOT GLOB 'cosmic/*/*' AND path NOT IN (SELECT path FROM public_modules)), " ..
       "(SELECT group_concat(path, ' ' ORDER BY path) FROM modules WHERE kind = 'module' AND path LIKE 'cosmic.%' " ..
       "AND path NOT IN (SELECT path FROM public_modules)), " ..
-      "(SELECT count(*) FROM public_modules WHERE path IN ('cmd.cosmic.help.hash', 'cmd.cosmic.help.test'))"))
+      "(SELECT count(*) FROM public_modules WHERE path IN ('cmd.cosmic.help.json', 'cmd.cosmic.help.test'))"))
   local row = assert(rows[1])
   assert(row:integer(1) == 5, "a module any module may require is public, a declaration among them: " .. tostring(row:integer(1)))
   assert(row:integer(2) == 0, "an internal module, a test or a module outside the library is recorded: " .. tostring(row:integer(2)))
@@ -42,7 +42,8 @@ local function test_the_tool_records_the_public_library()
   -- a module whose docs a project has lost:
   -- say `--- @public` in it, or name it here on purpose.
   local kept = "cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.run_text cosmic.agent.run_text_data " ..
-    "cosmic.agent.where_text cosmic.child.cgroup cosmic.child.hold cosmic.doc.declared cosmic.doc.examples cosmic.doc.members cosmic.doc.pages " ..
+    "cosmic.agent.where_text cosmic.child.cgroup cosmic.child.hold cosmic.cloudflare.definition cosmic.cloudflare.deploy cosmic.cloudflare.files cosmic.cloudflare.plan " ..
+    "cosmic.cloudflare.remote cosmic.cloudflare.store cosmic.doc.declared cosmic.doc.examples cosmic.doc.members cosmic.doc.pages " ..
     "cosmic.doc.resolve cosmic.doc.search cosmic.doc.types cosmic.doc.usage cosmic.html.shown cosmic.http.fetch " ..
     "cosmic.http.h1 cosmic.http.h2_connection cosmic.http.h2_rules cosmic.http.h2_server " ..
     "cosmic.http.meter cosmic.http.proxy cosmic.http.script cosmic.http.upload cosmic.http.wire " ..
@@ -51,10 +52,10 @@ local function test_the_tool_records_the_public_library()
     "cosmic.sandbox.tailnet cosmic.sandbox.term_filter cosmic.sandbox.term_relay cosmic.tailnet.exchange cosmic.tailnet.exit " ..
     "cosmic.tailnet.ingress cosmic.tailnet.tsmp " ..
     "cosmic.template.codegen cosmic.template.context cosmic.template.dialect.html cosmic.template.lex " ..
-    "cosmic.template.markup cosmic.template.parse cosmic.template.types cosmic.web.builtin " ..
-    "cosmic.web.csrf_field cosmic.web.csrf_meta cosmic.web.dev_tag cosmic.web.error_page " ..
-    "cosmic.web.errors cosmic.web.htmx_head cosmic.web.login cosmic.web.markup_data cosmic.web.negotiate " ..
-    "cosmic.web.request cosmic.web.router cosmic.wireguard.config " ..
+    "cosmic.template.markup cosmic.template.parse cosmic.template.types cosmic.web.app cosmic.web.builtin " ..
+    "cosmic.web.client_cert cosmic.web.csrf_field cosmic.web.csrf_meta cosmic.web.dev_tag cosmic.web.error_page " ..
+    "cosmic.web.errors cosmic.web.htmx_head cosmic.web.login cosmic.web.markup_data cosmic.web.middleware cosmic.web.negotiate " ..
+    "cosmic.web.request cosmic.web.response cosmic.web.route cosmic.web.router cosmic.web.testing cosmic.web.typed cosmic.wireguard.config " ..
     "cosmic.wireguard.device.allowedips cosmic.wireguard.device.noise cosmic.wireguard.device.replay cosmic.wireguard.relay cosmic.wireguard.relay_links"
   assert(row:text(5) == kept, "the modules the library keeps to itself: " .. row:text(5))
 end

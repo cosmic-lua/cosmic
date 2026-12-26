@@ -565,7 +565,7 @@ end
 --- `store`, else the whole projection. A caller keys the store as it gives it
 --- ([`internal.build.declared_key`]): the whole projection by its contents only
 --- where the module declares `store`, so it gives one that does not the
---- store of its closure, keyed by its bytes. `projection` names the whole
+--- store of its closure, keyed by its address. `projection` names the whole
 --- projection where it is not at the build directory's cosmic.db.
 ---
 --- The plan holds the paths of a worker started under a [`cosmic.sandbox`]

@@ -102,22 +102,34 @@ end
 
 local function test_markdown()
   check("# Tea\n\n- a **b** and `c` in snake_case_x\n> [d](e) *f* 2 * 3", "markdown", {
-    "heading:# Tea", "operator:-", "strong:**b**", "string:`c`", "operator:>", "link:[d](e)", "emphasis:*f*" })
+    "mark:# ", "heading:Tea", "mark:-", "mark:**", "strong:b", "mark:**", "mark:`", "string:c", "mark:`", "mark:>", "mark:[", "link:d",
+    "mark:](e)", "quote: ", "mark:*", "emphasis:f", "mark:*", "quote: 2 * 3" })
 end
 
 --- Marks beside each other are apart, and only a run as long as the one that opens closes.
 local function test_markdown_marks_that_touch()
-  check(">`a` >\n> > [a](b)", "markdown", { "operator:>", "string:`a`", "operator:> >", "link:[a](b)" })
-  check(">quoted\n-x", "markdown", { "operator:>" })
-  check("**a *b*** *a **b*** ***a** b*", "markdown", { "strong:**a *b***", "emphasis:*a **b***", "strong:***a**" })
-  check("`a``b` *a **b** c* [x](y", "markdown", { "string:`a``b`", "emphasis:*a **b** c*" })
+  check(">`a` >\n> > [a](b)", "markdown", {
+    "mark:>", "mark:`", "string:a", "mark:`", "quote: >", "mark:> >", "mark:[", "link:a", "mark:](b)" })
+  check(">quoted\n-x", "markdown", { "mark:>", "quote:quoted" })
+  check("**a *b*** *a **b*** ***a** b*", "markdown", {
+    "mark:**", "strong:a *b*", "mark:**", "mark:*", "emphasis:a **b**", "mark:*", "mark:***", "strong:a", "mark:**" })
+  check("`a``b` *a **b** c* [x](y", "markdown", {
+    "mark:`", "string:a``b", "mark:`", "mark:*", "emphasis:a **b** c", "mark:*" })
+end
+
+--- A sign after a space closes nothing, nor does an underscore in a word. A heading holds other parts, as a quote does.
+local function test_markdown_signs_that_close()
+  check("_a_b_ 5 *3 and 4 * 5", "markdown", { "mark:_", "emphasis:a_b", "mark:_" })
+  check("*a\\* b* caf\u{E9}_au_ x", "markdown", { "mark:*", "emphasis:a\\* b", "mark:*" })
+  check("# a `b`", "markdown", { "mark:# ", "heading:a ", "mark:`", "string:b", "mark:`" })
+  check("```\nx\n```", "markdown", { "mark:```", "string:x\n", "mark:```" })
 end
 
 --- A code block is read as its own language, to its fence or to the end of the text.
 local function test_markdown_code_blocks()
   check("```teal\nreturn 1\n```\n*a*\n~~~\nplain ```\n~~~\n```sh\nls", "markdown", {
-    "comment:```teal", "keyword:return", "number:1", "comment:```", "emphasis:*a*", "comment:~~~", "string:plain ```\n",
-    "comment:~~~", "comment:```sh", "function:ls" })
+    "mark:```teal", "keyword:return", "number:1", "mark:```", "mark:*", "emphasis:a", "mark:*", "mark:~~~", "string:plain ```\n",
+    "mark:~~~", "mark:```sh", "function:ls" })
 end
 
 local function test_a_language_is_found_by_the_end_of_a_name()

@@ -34,7 +34,7 @@
 --- other language is needed.
 ---
 --- To copy tables between database files, open the target writable and
---- `ATTACH` the other file; [the SQL guide](doc/guides/sql.md) has the
+--- `ATTACH` the other file; [the SQL guide](../doc/guides/sql.md) has the
 --- sections "copying tables between files" and "prepared statements".
 --- `cosmic sql` cannot attach.
 ---
@@ -43,7 +43,7 @@
 --- text in YAML's flow style reads the same through either.
 ---
 --- Every handle has the SQL functions, virtual tables and
---- collations [the SQL guide](doc/guides/sql.md) lists, and only those:
+--- collations [the SQL guide](../doc/guides/sql.md) lists, and only those:
 --- SQLite's own, its math and percentile functions, cosmic's (`REGEXP`
 --- is [`cosmic.regex`]'s engine), and the extensions from SQLite's
 --- `ext/misc/` the core is built with (`generate_series`, `decimal`,
@@ -55,8 +55,10 @@
 local type raw_sqlite = require("internal.cosmic.sqlite")
 
 local sqlite = require("internal.cosmic.sqlite")
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
+local Measured = require("internal.cosmic.measured")
 local Waits = require("internal.cosmic.waits")
 
 --- The SQLite storage class of a result cell, as [`Sqlite.Row.kind`] names
@@ -109,7 +111,7 @@ local interface Row
   --- raises.
   text: function(Row, integer): string
   --- The bytes of a BLOB cell. Any other cell raises.
-  blob: function(Row, integer): string
+  blob: function(Row, integer): Codec.Bytes
   --- The bytes of a TEXT or BLOB cell, for a column that may hold
   --- either. An integer, number or NULL cell raises.
   bytes: function(Row, integer): string
@@ -461,6 +463,30 @@ end
 --- The value `PRAGMA synchronous` takes for each [`Synchronous`].
 local SYNCHRONOUS <const>: {Synchronous: string} = { off = "OFF", normal = "NORMAL", full = "FULL", extra = "EXTRA" }
 
+--- A statement that runs while the program measures itself (cosmic.measure).
+local record Running
+  sql: string
+  --- When it began, by CLOCK_MONOTONIC.
+  began: integer
+end
+
+--- Those that run, by their statement: one whose caller raised goes with it.
+local running: mut {raw_sqlite.Statement: Running} = setmetatable({}, { __mode = "k" })
+
+--- Notes that `statement` begins to run.
+local function begins(statement: raw_sqlite.Statement, sql: string)
+  local now, _ = sys.clock_gettime(sys.CLOCK_MONOTONIC)
+  if now ~= nil then running[statement] = { sql = sql, began = now } end
+end
+
+--- Tells of `statement`, which has run, where the program measures itself.
+local function has_run(statement: raw_sqlite.Statement, bad: boolean)
+  local tell, one = Measured.tell, running[statement]
+  if tell == nil or one == nil then return end
+  running[statement] = nil
+  tell("sql", one.sql, one.began, bad)
+end
+
 --- Whether a [`Statement`] is still open: a query on it rewinds it as
 --- the query ends, unless it was closed first.
 local record Kept
@@ -489,6 +515,7 @@ local function finish(query: Query)
   elseif kept ~= nil then
     local _ = statement:reset_result()
   end
+  if Measured.tell ~= nil then has_run(statement, query.failed ~= nil) end
   if kept == nil then statement:release() end
 end
 
@@ -615,6 +642,7 @@ local function prepared(handle: raw_sqlite.Handle, sql: string,
   if outcome is raw_sqlite.PrepareResult then return nil, failed(outcome) end
   local statement = outcome
   if unbound == true then return statement end
+  if Measured.tell ~= nil then begins(statement, sql) end
   local at, why, code = statement:bind_all(given or NO_VALUES)
   if at == nil then return statement end
   statement:release()
@@ -628,7 +656,9 @@ end
 local function executed(handle: raw_sqlite.Handle, sql: string): Failure?
   local statement, trouble = prepared(handle, sql, nil, true, true)
   if statement == nil then return trouble end
+  if Measured.tell ~= nil then begins(statement, sql) end
   local state = stepped(statement)
+  if Measured.tell ~= nil then has_run(statement, state is raw_sqlite.ExecResult) end
   statement:release()
   if state is raw_sqlite.ExecResult then return failed(state) end
   return nil
@@ -638,7 +668,8 @@ end
 --- not: nil where every value is bound. A refusal rewinds the statement,
 --- its bindings cleared; a value of no shape a parameter takes raises at
 --- the caller of the method that calls this.
-local function bound_to(statement: raw_sqlite.Statement, values?: {raw_sqlite.Param}): Failure?
+local function bound_to(statement: raw_sqlite.Statement, sql: string, values?: {raw_sqlite.Param}): Failure?
+  if Measured.tell ~= nil then begins(statement, sql) end
   local at, why, code = statement:bind_all(values or NO_VALUES)
   if at == nil then return nil end
   local _ = statement:reset_result()
@@ -683,6 +714,9 @@ end
 local class Statement
   --- Internal: the compiled statement. No caller reads or writes it.
   statement: raw_sqlite.Statement
+  --- Internal: its SQL, by which it is measured. No caller reads or
+  --- writes it.
+  sql: string
   --- Internal: whether it is closed, which a query on it reads. No
   --- caller reads or writes it.
   kept: Kept
@@ -692,14 +726,16 @@ local class Statement
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
     local statement = self.statement
-    local trouble = bound_to(statement, values)
+    local trouble = bound_to(statement, self.sql, values)
     if trouble ~= nil then return nil, trouble end
     local state = stepped(statement)
     if state is raw_sqlite.ExecResult then
       local _ = statement:reset_result()
+      if Measured.tell ~= nil then has_run(statement, true) end
       return nil, failed(state)
     end
     local ended = rewound(statement, state == "row")
+    if Measured.tell ~= nil then has_run(statement, ended ~= nil) end
     if ended ~= nil then return nil, ended end
     return true
   end
@@ -710,9 +746,10 @@ local class Statement
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
     local statement = self.statement
-    local trouble = bound_to(statement, values)
+    local trouble = bound_to(statement, self.sql, values)
     if trouble ~= nil then return nil, trouble end
     local out, failure = all_rows(statement)
+    if Measured.tell ~= nil then has_run(statement, out == nil) end
     local _ = statement:reset_result()
     if out == nil then return nil, failure end
     return out
@@ -724,10 +761,11 @@ local class Statement
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
     local statement = self.statement
-    local trouble = bound_to(statement, values)
+    local trouble = bound_to(statement, self.sql, values)
     if trouble ~= nil then return nil, trouble end
     local row, failure = step_row(statement)
     local ended = rewound(statement, row ~= nil)
+    if Measured.tell ~= nil then has_run(statement, failure ~= nil or ended ~= nil) end
     if ended ~= nil then return nil, ended end
     if row ~= nil then return row end
     return nil, failure
@@ -742,7 +780,7 @@ local class Statement
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
     local statement = self.statement
-    local trouble = bound_to(statement, values)
+    local trouble = bound_to(statement, self.sql, values)
     if trouble ~= nil then return nil, trouble end
     self.kept.busy = true
     local q: Query = { statement = statement, open = true, ended = false, failed = nil, kept = self.kept }
@@ -798,7 +836,14 @@ local class Handle
   --- changed the database when a later one fails. For SQL holding a NUL
   --- it returns nil and why ([`Sqlite.MISUSE`]).
   function exec(self, sql: string): (true) | (nil, Failure)
+    local tell = Measured.tell
+    local began: integer? = nil
+    if tell ~= nil then
+      local now, _ = sys.clock_gettime(sys.CLOCK_MONOTONIC)
+      began = now
+    end
     local outcome = self.connection:exec_result(sql)
+    if tell ~= nil and began ~= nil then tell("sql", "exec", began, outcome.code ~= OK) end
     if outcome.code ~= OK then return nil, failed(outcome) end
     return true
   end
@@ -822,10 +867,12 @@ local class Handle
       -- A write with RETURNING stopped at its first row commits at this
       -- reset in autocommit, which returns a failure of the commit.
       local reset = statement:reset_result()
+      if Measured.tell ~= nil then has_run(statement, reset is raw_sqlite.ExecResult) end
       statement:release()
       if reset is raw_sqlite.ExecResult then return nil, failed(reset) end
       return true
     end
+    if Measured.tell ~= nil then has_run(statement, state is raw_sqlite.ExecResult) end
     statement:release()
     if state is raw_sqlite.ExecResult then return nil, failed(state) end
     return true
@@ -851,10 +898,12 @@ local class Handle
       -- Stopped before its end, so in autocommit the statement commits at
       -- this reset, which returns a failure of the commit.
       local reset = statement:reset_result()
+      if Measured.tell ~= nil then has_run(statement, reset is raw_sqlite.ExecResult) end
       statement:release()
       if reset is raw_sqlite.ExecResult then return nil, failed(reset) end
       return row
     end
+    if Measured.tell ~= nil then has_run(statement, failure ~= nil) end
     statement:release()
     return nil, failure
   end
@@ -866,6 +915,7 @@ local class Handle
     local statement, trouble = prepared(self.connection, sql, values, false, true)
     if statement == nil then return nil, trouble end
     local out, failure = all_rows(statement)
+    if Measured.tell ~= nil then has_run(statement, out == nil) end
     statement:release()
     if out == nil then return nil, failure end
     return out
@@ -898,6 +948,7 @@ local class Handle
     while true do
       local row, failure = step_row(statement)
       if row == nil then
+        if Measured.tell ~= nil then has_run(statement, failure ~= nil) end
         statement:release()
         if failure ~= nil then return nil, failure end
         return out
@@ -1200,7 +1251,7 @@ local class Handle
   function prepare(self, sql: string): (Statement) | (nil, Failure)
     local statement, trouble = prepared(self.connection, sql, nil, true)
     if statement == nil then return nil, trouble end
-    local kept: Statement = { statement = statement, kept = { closed = false, busy = false } }
+    local kept: Statement = { statement = statement, sql = sql, kept = { closed = false, busy = false } }
     return kept
   end
 
@@ -2204,7 +2255,7 @@ end
 --- binds as text, which compares unequal to the same bytes as a blob.
 ---
 ---     db:run("INSERT INTO files VALUES (?1, ?2)", { name, Sqlite.blob(data) })
-function Sqlite.blob(bytes: string): Sqlite.Value
+function Sqlite.blob(bytes: Codec.Bytes): Sqlite.Value
   return { blob = bytes }
 end
 

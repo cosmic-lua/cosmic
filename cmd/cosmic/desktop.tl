@@ -1,11 +1,10 @@
---- `cosmic desktop`: serves the desktop that runs in a browser tab, the page of cmd/cosmic/static/desktop, with the two
---- programs that it runs: this cosmic, and the tab's own node, cmd/cosmic/tabos. The help page ([`cmd.cosmic.help.desktop`]) says
+--- `cosmic desktop`: serves the desktop that runs in a browser tab, the page of cmd/cosmic/static/desktop, with the
+--- program that it runs: this cosmic, which is the tab's own node too ([`cmd.cosmic.tabos.main`]). The help page ([`cmd.cosmic.help.desktop`]) says
 --- what it does.
 ---
---- A program is the bare core for wasm, one for both, and a database, which the page asks for in parts (`PartedBytes` of
---- core/wasm/host.mjs). The database of the first is the one this cosmic carries, and the other is made from its modules
---- when it is asked for first. core/wasm/parts.mjs lays the parts out for a slow network, with what a start reads in the
---- first ones; here each lies where it is.
+--- The program is the bare core for wasm and the database that this cosmic carries, which the page asks for in parts
+--- (`PartedBytes` of core/wasm/host.mjs). core/wasm/parts.mjs lays the parts out for a slow network, with what a start
+--- reads in the first ones; here each lies where it is.
 
 local Array = require("cosmic.array")
 local Defer = require("cosmic.defer")
@@ -14,6 +13,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Pages = require("cmd.cosmic.pages")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
@@ -29,8 +29,6 @@ end
 
 --- The pages of a part, and the bytes of a page.
 local PER <const>, PAGE <const> = 64, 4096
---- The main module of the tab's own node.
-local NODE <const> = "cmd.cosmic.tabos.main"
 --- What the core that a page runs is named by.
 local WASM <const> = "wasi-wasm32"
 
@@ -48,6 +46,8 @@ local record File
   type: string
   data: string
   gzip?: string
+  --- Set where the path has no page, and this says so.
+  lost?: boolean
 end
 
 --- The row of the file of the page at `path`, or none.
@@ -67,26 +67,6 @@ local function carried(path: string): (File) | (nil, Failure)
   return { type = row:text(1), data = row:bytes(2), gzip = if row:null(3) then nil else row:blob(3) end }
 end
 
---- The bytes of the database that `make` puts at the path it is given.
-local function made_by(make: function(path: string): (true) | (nil, Failure)): (string) | (nil, Failure)
-  local folder, unmade = Fs.mkdtemp("cosmic-desktop-")
-  if folder == nil then return nil, unmade end
-  local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(folder) end)
-  local path = folder .. "/made.db"
-  local made, why = make(path)
-  if made == nil then return nil, why end
-  return Fs.read(path)
-end
-
---- The database of the tab's node, made of the modules this cosmic carries.
-local function node(): (string) | (nil, Failure)
-  return made_by(function(path: string): (true) | (nil, Failure)
-    local sealed, why = Store.seal(Store.closure({ NODE }), path, { main = NODE })
-    if sealed == nil then return nil, why end
-    return true
-  end)
-end
-
 --- This cosmic's own database, which programs in the tab can read: without the desktop that it may carry.
 local function own(): (string) | (nil, Failure)
   local whole, why = Store.own_database()
@@ -94,14 +74,19 @@ local function own(): (string) | (nil, Failure)
   local state, unread = rows_of("state.sealed")
   if state == nil then return nil, unread end
   if #state == 0 then return whole end
-  return made_by(function(path: string): (true) | (nil, Failure)
-    local wrote, why2 = Fs.write(path, whole)
-    if wrote == nil then return nil, why2 end
-    local db_opened, why3 = Sqlite.open(path, { writable = true, create = false })
-    if db_opened == nil then return nil, why3 end
-    local db <close> = db_opened
-    return db:exec("DELETE FROM payload WHERE program = 'cosmic' AND path = 'desktop/state.sealed'; VACUUM")
-  end)
+  local folder, unmade = Fs.mkdtemp("cosmic-desktop-")
+  if folder == nil then return nil, unmade end
+  local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(folder) end)
+  local path = folder .. "/cosmic.db"
+  local wrote, why2 = Fs.write(path, whole)
+  if wrote == nil then return nil, why2 end
+  local opened, why3 = Sqlite.open(path, { writable = true, create = false })
+  if opened == nil then return nil, why3 end
+  local cleared, why4 = opened:exec("DELETE FROM payload WHERE program = 'cosmic' AND path = 'desktop/state.sealed'; VACUUM")
+  local closed, why5 = opened:close()
+  if cleared == nil then return nil, why4 end
+  if closed == nil then return nil, why5 end
+  return Fs.read(path)
 end
 
 --- The page. It names the desktop that this cosmic carries, if one was put in it (cmd/cosmic/tabos/carry.tl).
@@ -114,10 +99,16 @@ local function page(): (File) | (nil, Failure)
   return { type = index.type, data = data }
 end
 
---- What gives each file, from the core `core`: a database is made once.
+--- The pages to read ([`cmd.cosmic.pages`]) of this cosmic.
+local function book_of(): (Pages.Book) | (nil, Failure)
+  local databases = Store.databases()
+  return Pages.read(Array.at(databases, #databases))
+end
+
+--- What gives each file, from the core `core`: the database is read once, and so are the pages to read.
 local function files(core: string): function(path: string): (File) | (nil, Failure)
-  local made: mut {string: string} = {}
-  local makers: {string: function(): (string) | (nil, Failure)} = { cosmic = own, tabos = node }
+  local database: string? = nil
+  local pages: Pages.Book? = nil
   return function(path: string): (File) | (nil, Failure)
     if path == "core.wasm" then return { type = "application/wasm", data = core } end
     if path == "launcher.bin" then
@@ -126,42 +117,66 @@ local function files(core: string): function(path: string): (File) | (nil, Failu
       return { type = "application/octet-stream", data = head }
     end
     if path == "index.html" then return page() end
-    local program, name = path:match("^(%l+)/([%w.]+)$")
-    local maker = if program ~= nil then makers[program] else nil end
-    if program == nil or name == nil or maker == nil then return carried(path) end
-    local database = made[program]
-    if database == nil then
-      local bytes, why = maker()
-      if bytes == nil then return nil, why end
-      database = bytes
-      made[program] = bytes
+    if Pages.holds(path) then
+      local book, why = pages, nil
+      if book == nil then
+        book, why = book_of()
+        if book == nil then return nil, why end
+        pages = book
+      end
+      local text, none = Pages.found(book, path)
+      if text == nil then return nil, none end
+      return { type = text.type, data = text.data, lost = text.lost }
+    end
+    local name = path:match("^cosmic/([%w.]+)$")
+    if name == nil then return carried(path) end
+    local whole = database
+    if whole == nil then
+      local read, why = own()
+      if read == nil then return nil, why end
+      whole, database = read, read
     end
     if name == "index.json" then
-      local text, why = Json.encode({ size = #database, page = PAGE, per = PER, start = 0, first = Json.array({}) })
+      local text, why = Json.encode({ size = #whole, page = PAGE, per = PER, start = 0, first = Json.array({}) })
       if text == nil then return nil, why end
       return { type = "application/json", data = text }
     end
     local number = math.tointeger(tonumber(name:match("^(%d%d?%d?%d?%d?)%.wasm$")))
-    if number == nil or number * PER * PAGE >= #database then
+    if number == nil or number * PER * PAGE >= #whole then
       return nil, Failure.new(path .. ": there is no such part")
     end
-    return { type = "application/wasm", data = database:sub(number * PER * PAGE + 1, (number + 1) * PER * PAGE) }
+    return { type = "application/wasm", data = whole:sub(number * PER * PAGE + 1, (number + 1) * PER * PAGE) }
+  end
+end
+
+--- Whether the page of the desktop answers an address, by the rules that the published site has too (`_redirects` beside the page). It reads its own address:
+--- /your/NAME opens a scene of cmd/cosmic/tabos/story.tl, /invite the window that asks for an invite to the store, and /try/NAME an example.
+local function answered(): function(address: string): boolean
+  local patterns: mut {string} = {}
+  for address in assert(carried("_redirects")).data:gmatch("\n(%S+) /index%.html 200") do
+    patterns[#patterns + 1] = "^" .. address:gsub("%-", "%%-"):gsub(":%w+", "[^/]+") .. "$"
+  end
+  return function(address: string): boolean
+    for _, pattern in ipairs(patterns) do
+      if address:find(pattern) ~= nil then return true end
+    end
+    return false
   end
 end
 
 --- What answers a request, of a cosmic whose core for wasm is `core`.
 local function answering(core: string, say: function(line: string)): function(Server.Request): Server.Reply
-  local file = files(core)
+  local file, is_page = files(core), answered()
   return function(request: Server.Request): Server.Reply
     if request.method ~= "GET" and request.method ~= "HEAD" then
       return { status = 405, headers = { ["Allow"] = "GET, HEAD" }, body = "" }
     end
     local path = request.path:sub(2)
-    -- Each address of cmd/cosmic/tabos/story.tl is the same page, which reads its own address.
-    if path == "" or path:find("^an?%-[%l-]+$") ~= nil or path:find("^your%-[%l-]+$") ~= nil then
+    if is_page(request.path) and not Pages.holds(path) then
       local host = request.headers["host"] or ""
       if named(host) ~= host then
-        return { status = 307, headers = { ["Location"] = "http://" .. named(host) .. "/" .. path, ["Cache-Control"] = "no-store" }, body = "" }
+        local asked = if request.query == "" then path else path .. "?" .. request.query end
+        return { status = 307, headers = { ["Location"] = "http://" .. named(host) .. "/" .. asked, ["Cache-Control"] = "no-store" }, body = "" }
       end
       path = "index.html"
     end
@@ -172,18 +187,12 @@ local function answering(core: string, say: function(line: string)): function(Se
     end
     local headers: mut {string: string} = { ["Content-Type"] = found.type, ["Cache-Control"] = "no-cache",
       ["X-Content-Type-Options"] = "nosniff", ["Vary"] = "Accept-Encoding" }
-    -- The frame of a drawn page, whose scripts run where the browser lets it connect to nothing: what sw.js of the page
-    -- answers with where the desktop is published, as it has a service worker there alone.
-    if path == "frame.html" and request.query == "held" then
-      headers["Connection-Allowlist"] = "(response-origin)"
-      return { status = 200, headers = headers, body = (found.data:gsub('<meta charset="utf%-8">', '%0<meta name="held">', 1)) }
-    end
     local zipped = found.gzip
     if zipped ~= nil and Server.encoding(request.headers["accept-encoding"], { "gzip" }) == "gzip" then
       headers["Content-Encoding"] = "gzip"
       return { status = 200, headers = headers, body = zipped }
     end
-    return { status = 200, headers = headers, body = found.data }
+    return { status = if found.lost == true then 404 else 200 end, headers = headers, body = found.data }
   end
 end
 

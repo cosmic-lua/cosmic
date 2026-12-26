@@ -3,6 +3,7 @@
 -- and a Failure (core/fail.h's cosmic_failure).
 --- @kind binding
 
+local type Codec = require("cosmic.codec")
 local type Failure = require("cosmic.failure")
 
 local record hash
@@ -12,10 +13,10 @@ local record hash
     userdata
 
     -- Raises on a finished hasher.
-    update: function(Hasher, data: string)
+    update: function(Hasher, data: Codec.Bytes)
     -- The raw digest, or code for an HMAC; the hasher is finished after
     -- this and every further call to it throws.
-    digest: function(Hasher): (string) | (nil, Failure)
+    digest: function(Hasher): (Codec.Bytes) | (nil, Failure)
     -- `local h <close> = ...`: an unfinished digest is abandoned and
     -- the hasher finished.
     __close: function(Hasher, any)

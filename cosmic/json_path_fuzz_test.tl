@@ -1,8 +1,7 @@
 --- Fuzz properties for cosmic.json's path readers, which read text from
 --- outside: `query` and `from_path` are total on any bytes and name a
---- byte inside the text when they refuse it; `from_pointer` is total
---- too; and steps written as a normalized path or a JSON Pointer read
---- back as the same steps, reaching the same value. `FUZZ_SEED` and
+--- byte inside the text when they refuse it; and steps written as a
+--- normalized path read back as the same steps, reaching the same value. `FUZZ_SEED` and
 --- `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Array = require("cosmic.array")
@@ -142,6 +141,15 @@ local function holder(steps: Json.Steps, builds: {string}, i: integer): any
   return list
 end
 
+--- `steps`, none from the end, as RFC 6901 writes them.
+local function written(steps: Json.Steps): string
+  local out = ""
+  for _, step in ipairs(steps) do
+    out = out .. "/" .. if step is string then (step:gsub("[~/]", { ["~"] = "~0", ["/"] = "~1" })) else tostring(step - 1) end
+  end
+  return out
+end
+
 local function steps_hold(input: string): boolean, string
   local steps, builds = steps_of(input)
   local value = holder(steps, builds, 1)
@@ -169,18 +177,7 @@ local function steps_hold(input: string): boolean, string
   end
   local pointer, err = Json.pointer(steps)
   if pointer == nil then return false, "pointer refused: " .. tostring(err) end
-  local back, berr = Json.from_pointer(value, pointer)
-  if back == nil then
-    return false, "from_pointer refused its own pointer " .. Json.quote(pointer) .. ": " .. tostring(berr)
-  end
-  if assert(Json.pointer(back)) ~= pointer then
-    return false, "from_pointer read other steps: " .. pointer
-  end
-  local got2, why2 = Json.get(value, back)
-  assert(got2 ~= nil, tostring(why2))
-  if got2 ~= "leaf" then
-    return false, "the steps reach another value: " .. pointer
-  end
+  if pointer ~= written(steps) then return false, "pointer wrote other steps: " .. pointer end
   local path, perr = Json.path(steps)
   if path == nil then return false, "path refused: " .. tostring(perr) end
   local again, aerr = Json.from_path(path)
@@ -196,39 +193,6 @@ local function steps_hold(input: string): boolean, string
   return true, ""
 end
 
---- `from_pointer` never raises on any bytes, and a pointer it reads
---- names a value `get` reaches.
-local POINTED <const> = assert(Json.decode_object('{"a": [1, {"b": null, "": [true]}], "~": {"/": 2}, "0": "zero"}',
-  { null_value = Json.null }))
-
-local function pointer_holds(input: string): boolean, string
-  local ok, raised = pcall(function(): Json.Steps?, Failure?
-    local v, why = Json.from_pointer(POINTED, input)
-    return v, why
-  end)
-  if not ok then return false, "from_pointer raised: " .. tostring(raised) end
-  local steps, err = Json.from_pointer(POINTED, input)
-  if steps == nil then
-    if not tostring(err):match("^json: ") then
-      return false, "a refusal outside the module: " .. tostring(err)
-    end
-    Fuzz.label("refused")
-    return true, ""
-  end
-  local _, gerr = Json.get(POINTED, steps)
-  if gerr ~= nil then
-    return false, "a pointer read, its steps reach nothing: " .. tostring(gerr)
-  end
-  Fuzz.label("read")
-  return true, ""
-end
-
-local function gen_pointer(src: Fuzz.Source): string
-  local samples = { "", "/a/1/b", "/a/1/", "/~0/~1", "/0", "/a/01", "/a/-", "/~2", "/a/0/x" }
-  if src:int(0, 2) == 0 then return Fuzz.bytes(src, 12) end
-  return Fuzz.mutate(src, Fuzz.pick(src, samples), src:int(0, 3))
-end
-
 local function fuzz_queries_read_or_name_a_column(): Fuzz.Target
   return Fuzz.target({ name = "json query", gen = gen_query, check = query_holds,
     requires = { "read", "refused", "singular" } })
@@ -237,11 +201,6 @@ end
 local function fuzz_steps_round_trip_through_both_texts(): Fuzz.Target
   return Fuzz.target({ name = "json steps", gen = gen_steps, check = steps_hold,
     requires = { "stepped", "from the end" } })
-end
-
-local function fuzz_pointers_read_or_refuse(): Fuzz.Target
-  return Fuzz.target({ name = "json pointer", gen = gen_pointer, check = pointer_holds,
-    requires = { "read", "refused" } })
 end
 
 --- A drawn document, of objects keyed "a", "b" or "c", arrays and

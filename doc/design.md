@@ -207,8 +207,7 @@ a wait blocks. [`core/wasm/host.mjs`] is the host for a web worker and for Node.
 program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
 or `tls:<host>:<port>`, where they would dial: the page says where it leads,
-and the TLS is the page's. An agent's worker is an instance that the page
-starts ([`Pages.run`]), as each program of a page's shell is. [`Net.listen`] opens
+and the TLS is the page's. [`Net.listen`] opens
 `listen:<host>:<port>:<backlog>`, a port of a loopback that the programs of one
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no
@@ -217,13 +216,26 @@ A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
 lays its database out in parts, the pages a start reads first, and
 `PartedBytes` loads each part when SQLite reads a page of it.
 
+A page can also offer a file whose bytes it makes when a program asks
+(`Host.offer`). To open it opens a stream, and an open, a read or a write
+pauses the program inside that call until the page answers, in any coroutine
+and under C, by JSPI (`WebAssembly.Suspending`). The whole program stands
+still meanwhile, its tasks too, and a shell hears no Ctrl-C, so a page must answer soon. A browser without
+JSPI has `Host.PAUSES` false, and its page offers no such file.
+`Host.offer_numbers` puts a directory with such a file for each port, which
+it does not list, as each opening of one is a connection.
+
 That host has processes too. A program asks it for one by the files under
 `/dev/process/` ([`core/wasm/process.c`]), so a host with none answers
 `ENOSYS` and the module needs no import of its own. A child is another
 instance of the core in the same worker, on another cosmic database, and it
 shares its parent's files, pipes and locks. Only one runs at a time: a
 child runs while the others wait, so nothing stops one that computes, and
-a wait in C, as SQLite's for a lock, lets no other run. A pipe
+a wait in C, as SQLite's for a lock, lets no other run. So the page may run
+a child elsewhere (the host's `away`): the desktop gives each program of a
+shell, and each that an agent starts, a web worker and a copy of the files
+of its own, and can end it as it computes. The host joins its standard
+streams, its status and its policy to those of the start. A pipe
 takes 64 MB that nobody has read, then refuses more. A
 file has the mode it was given, as Linux keeps one for root, and nobody is
 held to it but a start, which needs a mode that lets it. A start with other credentials or a terminal is
@@ -253,11 +265,38 @@ failure says that the call is absent.
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes
 a change of several names one step, so a closed tab or a loss of power leaves
-the old state or the new. With a key, each block is sealed with
+the old state or the new. Each block is sealed with
 XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
 hide or notice: how many files there are and how long, an older copy of a
 file or of a part put back, and a file cut short. Other code of the same origin is trusted.
 [`core/wasm/host_check.mjs`] stops it at random points and checks what is left.
+
+The same host runs a web server as a Worker at Cloudflare
+([`core/wasm/worker.mjs`]). One Durable Object holds the program and gives it
+each request at the port it listens at. The program's files under `/data` are
+rows of the object's own SQLite. What the program writes waits in memory until
+the program waits or something it says goes out, and then goes in place in one
+transaction. So an answer never tells of what is not kept, a stop at any moment
+leaves the files as they were at one, and a sync costs nothing. An object that nobody asks is
+dropped from memory, with no signal, and costs nothing until the next request
+starts it: so the host sets no timer for a wait that has no end. No clock moves
+there while the thread is held, so a sleep under a call of C is over at once.
+With `COPIES` as `near` there is an object for each Cloudflare location that a
+request comes in at, made near it, and `/data` is in memory. A program in the
+Worker itself would start anew too often: a start takes more than the 10 ms of
+CPU that the free plan gives a request.
+A D1 database or a KV namespace that the Worker is given is answered at
+`https://stores.internal` ([`core/wasm/worker_stores.mjs`]) in the words of
+Cloudflare's own API, so [`cosmic.cloudflare.d1`] and [`cosmic.cloudflare.kv`]
+are the same in a Worker and on a server. Each start has a new key for it, so
+an address that a visitor has the program fetch reaches no store.
+A deploy ([`cosmic.cloudflare`]) keeps no record of what it put there: a record can be lost or
+wrong, and two people have two. It asks Cloudflare each time, finds a store by
+its name, and leaves on each Worker a tag with its app and on each version the
+hash of its content. So it changes only what differs, sees what somebody changed
+or took back by hand, and never touches a Worker that is not the app's. It deletes nothing unless a line names it.
+None of this needs JSPI. [`core/wasm/worker_check.mjs`] runs it in Cloudflare's
+own runtime, and stops that while it answers.
 
 zig's bundled musl is the libc on Linux, and its libSystem stubs are
 the link target on macOS. the zig pin is therefore the libc pin. a
@@ -675,8 +714,8 @@ input to the build, never to the runtime. one database holds:
   ([`internal/build/link_index.tl`]). a row holds what the link names (a
   symbol, a file, or a heading of one) and where it is. A parse keeps
   each link as written. it is resolved as the database is written,
-  when every module is known. what the files it names said signs the
-  database. `cosmic uses` lists links beside the uses, marked `link`,
+  when every module is known, from the files the build found, never from
+  the disk. `cosmic uses` lists links beside the uses, marked `link`,
   and lists them for a file's path too. `cosmic docs` counts them on a
   page.
 - **examples**: one row per worked example. an example is a
@@ -1501,8 +1540,7 @@ it:
   [`lang/flow.tl`] decides reachability: which statements end their
   block, and so which narrowings survive an `if`.
   [`lang/check_codes.tl`] lists every code an error can carry.
-  [`lang/truthy.tl`] and [`lang/warnings.tl`] are the rules for
-  conditions and for the things worth a hint.
+  [`lang/truthy.tl`] holds the rules for conditions.
 - [`lang/codegen.tl`] writes the Lua, one file at a time, from the
   tree and what the checker concluded. [`lang/fact_wraps.tl`] adds the
   checks of a checked run (below).
@@ -1598,8 +1636,7 @@ first value is never nil or false, where every other list's is `nil` or
 `false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
-guard: `is` of a class or a tagged union, a narrowing declaration, or
-a validator ([`cosmic.shape`]). `any` is legal only where untrusted
+guard: `is` of a class or a tagged union, or a validator ([`cosmic.shape`]). `any` is legal only where untrusted
 data enters.
 
 two uses of a generic declaration are related by how its body uses
@@ -1643,8 +1680,7 @@ the rules the checker holds, each with its own codes, are these.
   declared one (exactly, and `mut`, for a `mut` one). each field it
   lacks is fixed and optional or nilable. it is also below a map
   `{string: V}` that is not `mut`.
-- a type parameter is bounded by one of these, or by several
-  (`T is A & B`), and its argument meets each of them:
+- a type parameter has at most one bound, which its argument meets:
   - an interface.
   - `Ordered`: a number type, a string type, or a class that declares
     `__lt` and `__le`. `<` compares its values.
@@ -2044,9 +2080,9 @@ cosmic.db, carried.db, build.db, stores/, bin/, core/ and the rebuild
 lock. nothing falls back to a checkout's `o/`, which the build never
 reads.
 
-every verb of `cosmic` is one entry of one table, [`cmd/cosmic/verb_list.tl`]:
-how to load its help (cmd/cosmic/help/<verb>.tl) and its spec
-([`cmd/cosmic/verb_spec.tl`]), with its place in `cosmic help`. a verb's
+[`cmd/cosmic/verb_help.tl`] says how to load the help of each verb of `cosmic`
+(cmd/cosmic/help/<verb>.tl) and its place in `cosmic help`, and
+[`cmd/cosmic/verb_list.tl`] how to load its spec ([`cmd/cosmic/verb_spec.tl`]). a verb's
 code is cmd/cosmic/<verb>.tl: its command line, parsed once, and its run.
 a library the verb calls, such as internal/build/embed.tl, stays in internal/build/ and
 takes typed options, never argv.
@@ -2223,6 +2259,7 @@ with the status `proposed`.
 [`internal/build/test_worker.tl`]: ../internal/build/test_worker.tl
 [`internal/build/tree_checks/readers.tl`]: ../internal/build/tree_checks/readers.tl
 [`internal/build/vendor.tl`]: ../internal/build/vendor.tl
+[`cmd/cosmic/verb_help.tl`]: ../cmd/cosmic/verb_help.tl
 [`cmd/cosmic/verb_list.tl`]: ../cmd/cosmic/verb_list.tl
 [`cmd/cosmic/verb_spec.tl`]: ../cmd/cosmic/verb_spec.tl
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
@@ -2287,7 +2324,6 @@ with the status `proposed`.
 [`lang/scopes.tl`]: ../lang/scopes.tl
 [`lang/truthy.tl`]: ../lang/truthy.tl
 [`lang/types.tl`]: ../lang/types.tl
-[`lang/warnings.tl`]: ../lang/warnings.tl
 [`lang/prelude.d.tl`]: ../lang/prelude.d.tl
 [`lang/stdlib.d.tl`]: ../lang/stdlib.d.tl
 [`Proc.exit`]: ../cosmic/proc.tl
@@ -2319,10 +2355,16 @@ with the status `proposed`.
 [`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
+[`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
+[`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
+[`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
+[`cosmic.cloudflare.d1`]: ../cosmic/cloudflare/d1.tl
+[`cosmic.cloudflare.kv`]: ../cosmic/cloudflare/kv.tl
+[`cosmic.cloudflare`]: ../cosmic/cloudflare/init.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
@@ -2393,7 +2435,6 @@ with the status `proposed`.
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
 [`Net.listen`]: ../cosmic/net.tl
-[`Pages.run`]: ../internal/cosmic/page_stream.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
 [`Store.holds`]: ../cosmic/store.tl

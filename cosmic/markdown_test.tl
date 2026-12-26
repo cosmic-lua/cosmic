@@ -81,6 +81,26 @@ local function test_raw_html_is_text()
   has(html, "&amp;lt;b&amp;gt;")
 end
 
+local function test_a_folded_part()
+  assert(render("<details>\n<summary>a &lt;b&gt; &amp;lt; *c* &copy;</summary>\n\n```\n</details>\n```\n\n</details>\nafter") ==
+      "<details>\n<summary>a &lt;b&gt; &amp;lt; *c* &amp;copy;</summary>\n<pre><code>&lt;/details&gt;\n</code></pre>\n</details>\n<p>after</p>\n")
+  assert(render("a\n<details open><summary>b</summary>\nc\n</details>") ==
+      "<p>a</p>\n<details open>\n<summary>b</summary>\n<p>c</p>\n</details>\n")
+  assert(render("<details>\n<details>\n\n</details>\n</details>") == "<details>\n<details>\n</details>\n</details>\n")
+  -- A fence in a list's item ends with it, and what it holds closes nothing.
+  has(render("- ```\n  x\n  ```\n\n<details>\nb\n</details>"), "</ul>\n<details>\n<p>b</p>\n</details>\n")
+  has(render("<details>\n- ```\n  </details>\n  ```\n\n</details>"), "&lt;/details&gt;\n</code></pre></li>\n</ul>\n</details>\n")
+  has(render("- a\n  <details>\n  b\n  </details>"), "<details>\n<p>b</p>\n</details></li>")
+  has(render("| a |\n|---|\n| b |\n<details>\nc\n</details>"), "</table>\n<details>\n<p>c</p>\n</details>\n")
+  -- What does not close, holds more than that word or stands elsewhere is text.
+  has(render("<details>\na"), "&lt;details&gt;")
+  has(render("a\n</details>"), "&lt;/details&gt;")
+  has(render("<details onclick=x>\n</details>"), "&lt;details onclick")
+  has(render("<details><b>\n</details>"), "&lt;details&gt;&lt;b&gt;")
+  has(render("a <details> b </details>"), "&lt;details&gt;")
+  has(render("<details><summary><script>x</script></summary>\n</details>"), "<summary>&lt;script&gt;")
+end
+
 local function test_urls_run_nothing()
   for _, url in ipairs({ "javascript:alert(1)", " JaVaScRiPt:alert(1)", "java\tscript:alert(1)", "data:text/html,<script>",
       "vbscript:x", "//evil.example/x", "&#106;avascript:alert(1)" }) do
@@ -163,7 +183,8 @@ end
 --- linear piece's large run passed `GIVE_UP_NS` once at 80x, which alone ended its attempts.
 local function test_pathological_input_is_linear()
   for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
-      "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* ", "[`", "[a `", "![![", "[`x``x```x````x`````x" }) do
+      "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* ", "[`", "[a `", "![![", "[`x``x```x````x`````x", "<details>\n",
+      "<details>\n</details>\n", "</details>\n" }) do
     local seen = {}
     local ok = false
     for _ = 1, ATTEMPTS do
@@ -273,6 +294,21 @@ end
 local function test_a_block_that_the_text_leaves_open_ends_with_its_last_line()
   assert(render("```\na\n") == "<pre><code>a\n</code></pre>\n")
   assert(render("```\na\n\n") == "<pre><code>a\n\n</code></pre>\n")
+end
+
+local function test_a_time_with_its_zone()
+  local function time(text: string): string
+    return '<time datetime="' .. text .. '">' .. text .. "</time>"
+  end
+  local a, b = "2026-12-25T18:11:05-08:00", "2026-12-26T02:11:05.25Z"
+  assert(render("*" .. a .. "*, <" .. b .. ".\n" .. a) == "<p><em>" .. time(a) .. "</em>, &lt;" .. time(b) .. ".\n" .. time(a) .. "</p>\n")
+  assert(render("_" .. a .. "_ ~~" .. a .. "~~") == "<p><em>" .. time(a) .. "</em> <del>" .. time(a) .. "</del></p>\n")
+  assert(render("at:" .. a .. ": (" .. b .. ")") == "<p>at:" .. time(a) .. ": (" .. time(b) .. ")</p>\n")
+  assert(render("[" .. a .. "](/x) `" .. a .. "`"):find("<time", 1, true) == nil)
+  for _, other in ipairs({ "2026-12-25T18:11:05", "2026-12-25", "x" .. a, a .. "0", "2026-12-25T18:11:05Zed", "2026-12-25T18:11Z",
+      "/log/" .. a .. ".txt", a .. ".txt", "/x?t=" .. a, a .. "-x", a .. ":80", "log_" .. a .. "_x", a .. "_x", "a_" .. b }) do
+    assert(render(other) == "<p>" .. other .. "</p>\n", other)
+  end
 end
 
 local function test_list_from_zero()

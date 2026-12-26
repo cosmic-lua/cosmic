@@ -193,6 +193,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   -- What [`Assets.default`] reads to serve a program's own `cmd/<name>/static/` from disk, as a built one carries it.
   source_run.main = name
   source_run.projection = database
+  standalone.measure()
   local load_module = require("internal.build.load_module")
   local entry = standalone.entry(load_module.run(name, words))
   if entry ~= nil then
@@ -221,7 +222,7 @@ local function run_unlocked(file: string, argv: {string}, tree_root: Root, name:
     return nil
   end
   local run_stamp = require("internal.build.run_stamp")
-  local key = run_stamp.key(db, root, standing.own, run_stamp.own_tool(), name)
+  local key = run_stamp.key(db, standing.own, run_stamp.own_tool(), name)
   local _, _ = db:close()
   local database = build_paths.under(dir).projection
   if key == nil or not run_stamp.holds(dir, key, name, database) then return nil end
@@ -335,7 +336,7 @@ local function run(file: string, argv: {string}): integer
 
   -- Nothing the build reads has moved since the last good run of this module: the projection that run left is the
   -- one a build would write again ([`internal.build.run_stamp`]).
-  local stamp_key = run_stamp.key(handle.db, root, standing.own, tool, name)
+  local stamp_key = run_stamp.key(handle.db, standing.own, tool, name)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, name, database) then
     local _, _ = work.close(handle)
     return run_projected(file, argv, tree_root, name, database)
@@ -525,39 +526,16 @@ function Dispatch.main(argv: {string}): integer
   if word == "--profile" then
     return profiled(argv, Dispatch.main)
   end
-  -- Read as `help run` and `help eval` before a lean tool is built again below, which this call does itself.
+  -- Read as `help eval` before a lean tool is built again below, which this call does itself.
   local second_word = argv[2]
-  if (word == "run" or word == "eval" or word == "-e") and (second_word == "--help" or second_word == "-h") then
-    return Dispatch.main({ "help", if word == "run" then "run" else "eval" end })
+  if word == "-e" and (second_word == "--help" or second_word == "-h") then
+    return Dispatch.main({ "help", "eval" })
   end
   -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version`, or an editor's
   -- session it was handed, runs on it. Where it cannot be built, it still says what its commands are.
   if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
     local lean = require("internal.build.reboot").lean_exit(argv)
     if lean ~= nil and not asks_help(argv) then return lean end
-  end
-  -- `run`, `eval` and `version` name the pages `cosmic help run`, `help eval` and `help version`, so each word is
-  -- taken as its page's short form: `eval` as `-e`, `version` as `--version` and `run <file>` as `<file>`.
-  if word == "eval" or word == "version" then
-    local spelled: mut {string} = { if word == "eval" then "-e" else "--version" end }
-    for slot = 2, #argv do
-      spelled[#spelled + 1] = argv[slot]
-    end
-    argv, word = spelled, spelled[1]
-  elseif word == "run" then
-    -- Any other word goes on as a file run, whose own messages name a missing file, a Lua file or a directory.
-    local file = argv[2]
-    if file == nil or file == "help" or (file:sub(1, 1) == "-" and file ~= "--standalone" and file ~= "-") or
-        (file ~= "--standalone" and file:sub(-3) ~= ".tl" and spec_of(file) ~= nil) then
-      log:complain("run takes a file to run, `cosmic run <file.tl> [args]`, `cosmic run -` for standard input, or `cosmic run --standalone " ..
-          "<file.tl>`, not " .. (if file ~= nil then file else "nothing" end) .. "; see `cosmic help run`")
-      return 2
-    end
-    local shifted: mut {string} = {}
-    for slot = 2, #argv do
-      shifted[#shifted + 1] = argv[slot]
-    end
-    argv, word = shifted, file
   end
   -- Before `-e` and `-` too, which check their chunk as a file is checked: a withheld global's refusal there says what
   -- to use instead, as a file's does.
@@ -631,8 +609,8 @@ function Dispatch.main(argv: {string}): integer
   -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
   -- The verb's own module of cmd.cosmic.cli alone: [`cmd.cosmic.cli`] loads every verb's.
-  local entry = require("cmd.cosmic.verb_list").verbs[verb]
-  local command = if chosen ~= nil and entry ~= nil then entry.command() else nil end
+  local load_command = require("cmd.cosmic.verb_help").commands[verb]
+  local command = if chosen ~= nil and load_command ~= nil then load_command() else nil end
   local options = if chosen ~= nil and command ~= nil then command.spec or {} else {} end -- checked: literal_needs_type
   -- A subcommand typed by no word (`fetch`'s `get`) runs for a line that names none, so its options are the verb's.
   local default_sub: string? = nil
@@ -823,9 +801,8 @@ function Dispatch.main(argv: {string}): integer
     local exists_status, _ = Fs.status(verb)
     local exists = exists_status ~= nil and exists_status.exists
     if exists ~= true then
-      -- The verbs typed by their names: all but `standalone`, which is typed `--standalone` (or
-      -- `run --standalone`).
-      local untyped: {string:boolean} = { standalone = true }
+      -- The verbs typed by their names: all but those `cosmic help` names a page of and a file or an option runs.
+      local untyped: {string:boolean} = { run = true, standalone = true, eval = true, version = true }
       local typed: mut {string} = {}
       for _, known in ipairs(require("cmd.cosmic.cli").order) do
         if untyped[known] == nil then typed[#typed + 1] = known end

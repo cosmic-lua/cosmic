@@ -31,7 +31,7 @@ local function test_shell_is_read_in_linear_work()
 end
 
 local function test_markdown_is_read_in_linear_work()
-  check("markdown", { "[", "[a](", "*a ", "_a `", "``a`", "```\n", "~~~~\n```\n", "```md\n", "`a``" })
+  check("markdown", { "[", "[a](", "*a ", "_a `", "``a`", "```\n", "~~~~\n```\n", "```md\n", "`a``", "> `a` ", "# _a_ " })
 end
 
 --- Holds the work on `large`, Markdown of four times the length of `small`, to its length.

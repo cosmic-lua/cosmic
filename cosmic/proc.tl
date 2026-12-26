@@ -2,6 +2,7 @@
 
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local Measured = require("internal.cosmic.measured")
 local sys = require("cosmic.sys")
 
 -- `relaunch` lives in the raw process table, under the reserved
@@ -80,6 +81,8 @@ Proc.NO_ARTIFACT = "this process has no artifact to start again"
 --- Ends the process with a status. This is the explicit replacement for
 --- os.exit; it does not run finalizers and does not return.
 function Proc.exit(status: integer): never
+  local flush = Measured.flush
+  if flush ~= nil then flush() end
   sys.exit(status)
 end
 

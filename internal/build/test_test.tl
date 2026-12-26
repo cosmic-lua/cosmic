@@ -133,7 +133,7 @@ end
 --- The harness's digest, which every key holds, is what a worker runs and
 --- the code that makes and reads a key, each by its bytecode stripped of
 --- debug information; a closure store's address is salted by what writes
---- it and what that requires, by source and bytecode. So an edit to how a
+--- it and what that requires, by the same. So an edit to how a
 --- key is computed, to how a verdict is looked up under one or kept
 --- (internal.build.test_key) moves the digest when it changes the bytecode, and a
 --- comment's does not; so does one to the worker, to the plan of its
@@ -251,10 +251,11 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
   -- row's digest stays. The key's code requires cosmic.sqlite too
   -- (internal.build.shared_verdicts), and with it what it requires.
   for _, name in ipairs({ "internal.build.closure_store", "internal.build.schema" }) do
-    assert(edited(name) == "store", name .. " moved " .. edited(name))
+    assert(edited(name) == "", name .. " moved " .. edited(name))
+    assert(recompiled(name) == "store", name .. " recompiled moved " .. recompiled(name))
   end
   for _, name in ipairs({ "cosmic.sqlite", "cosmic.sys" }) do
-    assert(edited(name) == "store", name .. " moved " .. edited(name))
+    assert(edited(name) == "", name .. " moved " .. edited(name))
     assert(recompiled(name) == "harnessstore", name .. " recompiled moved " .. recompiled(name))
   end
   -- internal.build.bind reads the shared verdicts' rows; a closure store's writer

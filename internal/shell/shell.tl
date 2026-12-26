@@ -6,7 +6,6 @@ local Arithmetic = require("internal.shell.arithmetic")
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
-local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -69,8 +68,6 @@ local record Session
   mut last_job: integer
   --- How many jobs there have been.
   mut made: integer
-  --- How many of them run, those that a script left behind too.
-  mut beside: integer
   began: integer
   --- What was typed.
   history: mut {string}
@@ -79,12 +76,10 @@ local record Session
   ends: mut {integer: integer}
   --- Whether a signal ends the shell.
   mut ended: boolean
+  --- Hears that a job began or ended.
+  mut changed?: function()
 end
 
---- The commands of the shell by which it holds what it read, or what a later line runs.
-local KEEPS <const>: {string: boolean} = {
-  ["."] = true, source = true, eval = true, alias = true, read = true, trap = true, set = true, getopts = true,
-}
 --- The commands whose words `name=value` are assignments, whose values are not cut.
 local DECLARES <const>: {string: boolean} = { export = true, readonly = true, ["local"] = true }
 
@@ -175,7 +170,11 @@ local function shown(node: Syntax.Node): string
       for _, part in ipairs(word) do
         text[#text + 1] = if part.kind == "text" then part.text elseif part.kind == "param" then "$" .. part.name else "$(...)" end
       end
-      words[#words + 1] = table.concat(text)
+      local whole = table.concat(text)
+      -- In quotes again where it needs them, after the `=` of `NAME=value`, so that a password of several words still reads as one.
+      local before, value = whole:match("^([%w_-]+=)(.*)$")
+      local rest = value or whole
+      words[#words + 1] = (before or "") .. (if whole == "" or rest:find("[%s'\"]") ~= nil then Syntax.quote(rest) else rest end)
     end
     return table.concat(words, " ")
   end
@@ -195,11 +194,8 @@ local class Shell
   applet: function(string): Commands.Applet?
   mut vars: mut {string: Variable}
   mut functions: mut {string: Syntax.Node}
-  --- Whether what ran in it may have left something that a later line runs or gives on without saying it: a function, an
-  --- alias, what was read into it or what a command said.
-  mut kept: boolean
   aliases: mut {string: string}
-  --- Letters of `set`, each true where it is on; "pipefail" by its name.
+  --- Letters of `set`, each true where it is on; "pipefail" and "nowords" by their names.
   mut options: mut {string: boolean}
   mut args: {string}
   mut name: string
@@ -392,7 +388,6 @@ local class Shell
 
   --- What the commands of `body` print, without the new lines at its end.
   function capture(self, body: Syntax.List): string
-    self.kept = true
     local parts: mut {string} = {}
     local open = Flow.writer(Flow.output(function(text: string): (true) | (nil, Failure)
       parts[#parts + 1] = text
@@ -757,7 +752,7 @@ local class Shell
       limits[letter] = one
     end
     return {
-      session = self.session, builtins = self.builtins, applet = self.applet, vars = vars, functions = functions, aliases = aliases, kept = false,
+      session = self.session, builtins = self.builtins, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
       options = options, args = self.args, name = self.name, cwd = self.cwd, status = self.status, fds = fds, traps = traps,
       tasks = tasks or self.tasks, leaving = nil, levels = 0, loops = 0, calls = self.calls, tested = self.tested, captured = nil,
       line = self.line, letter = self.letter, interactive = false, locals = nil,
@@ -960,7 +955,7 @@ local class Shell
       end)
       return self:checked(status)
     elseif node.kind == "function" then
-      self.functions[node.name], self.kept = node.body, true
+      self.functions[node.name] = node.body
       return 0
     end
     return self:redirected(node.redirects, function(): integer return self:run(node.body) end)
@@ -1040,20 +1035,15 @@ local class Shell
     local inner = self:fork({ [0] = Flow.reader(Flow.text("")) }, tasks)
     inner.apart = true
     session.made = session.made + 1
-    session.beside = session.beside + 1
     local id = session.made
     local done: mut {integer} = {}
     local task = Poll.spawn(function()
-      local _ <close> = Defer.new(function()
-        session.beside = session.beside - 1
-        -- What it wrote, a later line may run.
-        self.kept = true
-      end)
       local status = inner:finish(function(): integer return inner:run(node) end)
       done[1] = status
       local job = session.jobs[id]
       if job ~= nil then
         job.status = if job.signal ~= nil then 128 + job.signal! else status end
+        if job.signal == nil and session.changed ~= nil then session.changed!() end
       end
       -- What waits for a job asks soon: a script that starts them for ever keeps the last.
       session.over = session.over + 1
@@ -1064,10 +1054,21 @@ local class Shell
     end)
     session.jobs[id] = { id = id, text = shown(node), task = task, tasks = tasks, status = done[1] }
     session.last_job = id
+    if session.changed ~= nil then session.changed!() end
     if self.interactive then
       self:writes(2):write("[" .. tostring(id) .. "] " .. tostring(Jobs.above + id) .. "\n")
       self:writes(2):flush()
     end
+  end
+
+  --- Ends `job` as `signal` would.
+  function end_job(self, job: Job, signal: integer)
+    job.signal = signal
+    for _, task in ipairs(job.tasks) do
+      task:cancel()
+    end
+    job.task:cancel()
+    if self.session.changed ~= nil then self.session.changed!() end
   end
 
   --- Runs `body` with descriptors changed as `redirects` say.
@@ -1189,7 +1190,6 @@ local class Shell
       end)
     end
     if name == "exec" then
-      self.kept = true
       -- What it opens stays open.
       local was: mut {integer: Flow.Open | false} = {}
       self:writes(1):flush()
@@ -1261,7 +1261,6 @@ local class Shell
       if body ~= nil then return self:call(body, argv) end
     end
     local builtin = self.builtins[name]
-    if builtin ~= nil and KEEPS[name] == true then self.kept = true end
     local applet = if builtin == nil and not (#argv == 1 and self.session.alone(name)) then self.applet(name) else nil end
     self:ready()
     return self:attempt(name, applet, function(command: Commands.Command): integer
@@ -1474,7 +1473,7 @@ function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
     fds[fd] = open
   end
   return {
-    session = session, builtins = start.builtins, applet = start.applet, vars = start.vars, functions = {}, aliases = {}, kept = false,
+    session = session, builtins = start.builtins, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
     options = start.options, args = start.args, name = start.name, cwd = start.cwd, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
     leaving = nil, levels = 0, loops = 0, calls = 0, tested = 0, captured = nil, line = 0, letter = 2, interactive = start.interactive,
     locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, beside_terminal = false,

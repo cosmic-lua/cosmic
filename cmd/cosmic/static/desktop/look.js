@@ -70,6 +70,8 @@ export function dress(css, nodes) {
   if (/url\(\s*["']?(?!data:)/.test(css)) problems.push('url() loads nothing here but data: pictures');
   if (were.some(node => !seen(node)) || found.some(node => !met(node))) { off = true; problems.push('not taken, as it hides the main windows'); }
   else for (const node of were) {
+    // The button of all windows holds nothing.
+    if (!node.lastElementChild) continue;
     const {color} = getComputedStyle(node.lastElementChild), {backgroundColor} = getComputedStyle(node), far = contrast(color, backgroundColor);
     if (far < 4.5) { problems.push(`text is hard to read: ${color} on ${backgroundColor} is ${far.toFixed(1)}:1, and 4.5:1 is the least`); break; }
   }

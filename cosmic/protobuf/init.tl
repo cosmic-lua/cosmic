@@ -38,6 +38,7 @@
 --- is read in place when it is asked for.
 --- @computes
 
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Raw = require("internal.cosmic.protobuf")
 
@@ -251,7 +252,7 @@ end
 --- more than `max_fields` fields. It never raises for any bytes; it raises for an option that is no integer of
 --- 1 or more. Only the fields of this message are read: an embedded one is read when `message` asks for it.
 --- Empty bytes are a message of no fields.
-function Protobuf.decode(data: string, opts?: Protobuf.Options): (Protobuf.Message) | (nil, Failure)
+function Protobuf.decode(data: Codec.Bytes, opts?: Protobuf.Options): (Protobuf.Message) | (nil, Failure)
   local o: Protobuf.Options = opts or {}
   local max_depth = bound("max_depth", o.max_depth, Protobuf.default_depth)
   local max_fields = bound("max_fields", o.max_fields, Protobuf.default_fields)
@@ -274,7 +275,7 @@ end
 --- The bytes of `fields`, in their order, or nil and why one cannot be written: a number that is no field's, a
 --- wire type that is none of the four, or a value that is not what its wire type holds. What
 --- [`Protobuf.decode`]'s `fields` lists is written as the same fields, each varint in the fewest bytes.
-function Protobuf.encode(fields: {Protobuf.Field}): (string) | (nil, Failure)
+function Protobuf.encode(fields: {Protobuf.Field}): (Codec.Bytes) | (nil, Failure)
   -- The core's writer takes each field as it is checked, so no string is built for a field in Lua.
   local writer = Raw.writer()
   for _, field in ipairs(fields) do
@@ -422,7 +423,7 @@ end
 --- `max_depth` deep at most, the described one counted, and 1000 deep at most whatever `max_depth` says. An
 --- embedded message past any of these is shown as bytes, not refused. Time and memory grow with the bytes and how deep they nest: an embedded message's bytes are copied
 --- once for each message around them.
-function Protobuf.describe(data: string, opts?: Protobuf.Options): (string) | (nil, Failure)
+function Protobuf.describe(data: Codec.Bytes, opts?: Protobuf.Options): (string) | (nil, Failure)
   local o: Protobuf.Options = opts or {}
   if o.indent ~= nil and type(o.indent) ~= "string" then
     error("protobuf: indent must be a string", 2)
@@ -438,7 +439,7 @@ end
 
 --- `value` as a varint, 1 to 10 bytes: the fewest that hold it, and ten for a negative one. Before a
 --- message's bytes it is the length that frames them in a stream.
-function Protobuf.varint(value: integer): string
+function Protobuf.varint(value: integer): Codec.Bytes
   return varint_bytes(value)
 end
 
@@ -446,7 +447,7 @@ end
 --- end inside it, or it holds more than 64 bits. It never raises. A failure with fewer than 10 bytes from `at`
 --- on is always the first, so a reader of a stream then waits for more bytes. A length read from a peer is any
 --- 64 bits, negative above 2^63 - 1: hold it to a limit before waiting for that many bytes.
-function Protobuf.decode_varint(data: string, at?: integer): (Protobuf.Varint) | (nil, Failure)
+function Protobuf.decode_varint(data: Codec.Bytes, at?: integer): (Protobuf.Varint) | (nil, Failure)
   local start = at or 1
   if math.type(start) ~= "integer" or start < 1 then
     return nil, Failure.new(("protobuf: %s is no position"):format(tostring(start)))

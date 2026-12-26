@@ -513,7 +513,7 @@ local function id(command: Command): integer
     uid, gid = user.uid, user.gid
   end
   local groups: mut {integer} = { gid }
-  if name == nil and not Machine.in_wasm() then
+  if name == nil then
     local more, _ = sys.getgroups()
     for _, one in ipairs(more or {}) do
       if one ~= gid then groups[#groups + 1] = one end
@@ -663,7 +663,7 @@ local System: Commands.Applets = {
   tty = { usage = "[-s]", about = "the terminal's name", run = function(command: Command): integer
     local open = command.host:descriptor(0)
     local name: string? = nil
-    if open ~= nil and open.fd ~= nil and not Machine.in_wasm() then
+    if open ~= nil and open.fd ~= nil then
       local found, _ = sys.ttyname(open.fd)
       name = found
     end

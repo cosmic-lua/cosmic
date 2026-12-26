@@ -1,8 +1,8 @@
 // Takes the desktop elsewhere: `cosmic download` saves a cosmic with all of it inside, sealed (cmd/cosmic/tabos/carry.tl), and the
 // page of `cosmic desktop`, served from such a file, opens it in a browser that has no desktop of its own there.
+import {el} from './dom.js';
 import {beside} from './parts.js';
 const NAME = 'my-cosmic', WORK = '/tmp';
-const el = (name, text, more = {}) => Object.assign(document.createElement(name), text === undefined ? {} : {textContent: text}, more);
 async function bytes(name) {
   const answer = await fetch(beside(name));
   if (!answer.ok) throw new Error(`${name} did not load (${answer.status})`);
@@ -14,8 +14,8 @@ async function bytes(name) {
 export async function pack(cosmic, program, alone) {
   const [head] = await Promise.all([bytes('launcher.bin'), program.ready()]);
   return alone(async () => {
-    const {key} = await cosmic('download', {work: WORK, give: {[WORK + '/launcher']: head, [WORK + '/cosmic.db']: {index: program.index, parts: program.parts}}});
-    return {key, file: await cosmic('take', {path: `${WORK}/cosmic`})};
+    const {key, blob} = await cosmic('download', {work: WORK, give: {[WORK + '/launcher']: head, [WORK + '/cosmic.db']: {index: program.index, parts: program.parts}}});
+    return {key, file: blob};
   });
 }
 
@@ -34,8 +34,23 @@ export function hand({key, file}) {
   return new Promise(over => box.addEventListener('close', () => { box.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000); over(saved); }));
 }
 
+/** Asks which desktop goes on, this one or the one that another device saved `at` that time, and does `act` with whether it is the other: resolves once
+ *  that is done, or once the person puts it off. */
+export function choose({at, changed}, act) {
+  const box = el('dialog', undefined, {id: 'carry'}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
+  const both = [['Go on with that one', true, 'main'], ['Keep this one', false, '']].map(([text, theirs, className]) => el('button', text, {className, onclick: async () => {
+    for (const one of both) one.disabled = true;
+    said.textContent = 'One moment.';
+    try { await act(theirs); box.close(); } catch (error) { said.textContent = error.message; for (const one of both) one.disabled = false; }
+  }}));
+  tools.append(...both);
+  box.append(el('h1', 'Another device saved this desktop'), el('p', `That was at ${new Date(at).toLocaleString()}. ${changed ? 'This one changed too, or the store does not know. The files that changed on the one you leave are kept in a folder.' : 'Nothing changed here since.'}`), tools, said);
+  document.body.append(box); box.showModal();
+  return new Promise(over => box.addEventListener('close', () => { box.remove(); over(); }));
+}
+
 /** Asks for the key of the carried desktop at the page's gate, and opens it, or the person begins with an empty one. `name` names that desktop, and `seal`
- *  makes a passkey for what comes, where the browser has them. */
+ *  makes a passkey for what comes, by its id, where the browser has them. */
 export function unpack(cosmic, {name, act, say, seal}) {
   return new Promise(over => {
     const key = el('input', undefined, {type: 'password', autocomplete: 'off', placeholder: 'xxxxx-xxxxx-xxxxx-xxxxx-xxxxx', ariaLabel: 'The key of the desktop'});
@@ -47,8 +62,8 @@ export function unpack(cosmic, {name, act, say, seal}) {
       try {
         const ask = {work: WORK, key: key.value, give: {[WORK + '/state.sealed']: await bytes('state.sealed')}};
         // The key alone first, so that no passkey is made for one that opens nothing.
-        await cosmic('unpack', ask);
-        if (sealed) await seal();
+        const {id} = await cosmic('unpack', ask);
+        if (sealed) await seal(id);
         await cosmic('unpack', {...ask, name});
         return end();
       } catch (error) { say(error.message); }

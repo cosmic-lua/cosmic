@@ -26,7 +26,6 @@ local Hash = require("cosmic.hash")
 local Poll = require("cosmic.poll")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
-local Wasm = require("internal.cosmic.wasm")
 
 local record Stream
   interface Reader
@@ -72,15 +71,14 @@ local record Stream
   end
 
   --- How [`Stream.from_fd`] and [`Stream.to_fd`] wait for a descriptor
-  --- that has nothing to read or no room to write. `timeout_ns` and
+  --- that has nothing to read or no room to write. One in non-blocking
+  --- mode is waited for through [`Poll.wait`], so in a task of
+  --- [`Poll.run`] the other tasks run meanwhile. `timeout_ns` and
   --- `wait` need `nonblocking`: a blocking descriptor cannot be
   --- waited on in pieces, so asking for either raises.
   record FdOptions
     --- That the descriptor is in non-blocking mode (the caller set
-    --- `O_NONBLOCK`): a read that finds nothing, or a write that finds
-    --- no room, waits for the descriptor instead of failing, through
-    --- [`Poll.wait`], so in a task of [`Poll.run`] the other tasks run
-    --- meanwhile.
+    --- `O_NONBLOCK`), so that a wait for it can be bounded.
     nonblocking?: boolean
     --- The longest one `read` or one `write` waits in all, in
     --- nanoseconds, from its call; nil for no limit. A call that runs
@@ -466,14 +464,14 @@ end
 --- `opts` as [`Stream.from_fd`] and [`Stream.to_fd`] take them, checked,
 --- raising at `level` above the caller of this function's caller.
 local function fd_options(opts: Stream.FdOptions?, level: integer): Stream.FdOptions
-  if opts == nil then return { nonblocking = Wasm.here } end
+  if opts == nil then return {} end
   Poll.checked_ns(opts.timeout_ns, "stream", "timeout_ns", level + 1)
   if (opts.timeout_ns ~= nil or opts.wait ~= nil) and opts.nonblocking ~= true then
     error("stream: timeout_ns and wait need nonblocking = true: a blocking descriptor " ..
         "cannot be waited on in pieces", level + 1)
   end
   -- A copy, so a field set after this check cannot go past it.
-  return { nonblocking = opts.nonblocking == true or Wasm.here, timeout_ns = opts.timeout_ns, wait = opts.wait }
+  return { nonblocking = opts.nonblocking, timeout_ns = opts.timeout_ns, wait = opts.wait }
 end
 
 --- Waits for `fd` to have `events` until `deadline` (nil for no limit),
@@ -534,7 +532,7 @@ local class FdReader is Stream.Reader
         local _, _ = release(self)
         return false
       end
-      if not (opts.nonblocking == true and (errno == sys.EAGAIN or errno == sys.EINTR)) then
+      if errno ~= sys.EAGAIN and errno ~= sys.EINTR then
         local why = if trouble ~= "" then trouble else "stream: read failed" end
         local failure = Failure.broken(errno, why)
         self.failed = failure
@@ -610,9 +608,9 @@ end
 --- Reader that owns the file it reads. Over a regular file the Reader
 --- can `skip`.
 ---
---- Over a descriptor in non-blocking mode, `opts.nonblocking` makes a
---- read that finds nothing wait for data, as [`Stream.FdOptions`] says,
---- and `opts.timeout_ns` bounds that wait: the read then fails with a
+--- A read that finds nothing on a descriptor in non-blocking mode waits
+--- for data, as [`Stream.FdOptions`] says, and where `opts.nonblocking` says
+--- that it is in that mode, `opts.timeout_ns` bounds that wait: the read then fails with a
 --- [`Failure`] of kind "timeout", and may be called again. A deadline or a cancelled
 --- task is the one failure that is not sticky.
 ---
@@ -1210,20 +1208,13 @@ local class ToFdWriter is Stream.FdWriter
         end
         at = at + put
         self.went = self.went + put
-      elseif options.nonblocking == true and (errno == sys.EAGAIN or errno == sys.EINTR) then
+      elseif errno == sys.EAGAIN or errno == sys.EINTR then
         local ready, why = wait_for(fd, sys.POLLOUT, options, deadline)
         if ready == nil then
           if resumable(why) then return nil, why end
           self.failed = why
           return nil, why
         end
-      elseif errno == sys.EINTR then
-        -- A blocking write a signal interrupted before it took a byte
-        -- is tried again; one that took some has returned them.
-      elseif errno == sys.EAGAIN then
-        -- A descriptor the caller made non-blocking without saying so:
-        -- no room now, which a later write may find.
-        return nil, Failure.broken(errno, trouble)
       else
         local failure = Failure.broken(errno, trouble)
         self.failed = failure
@@ -1253,13 +1244,11 @@ end
 --- already reached it. A `write` goes out whole: it writes until every
 --- byte has gone, or fails. A failure is sticky, every later write
 --- returning it, but for a deadline or a cancelled task, which leave
---- the Writer as it was, and for no room on a descriptor not declared
---- `nonblocking`, which a later write may find. A write a signal
---- interrupts is tried again.
+--- the Writer as it was. A write a signal interrupts is tried again.
 ---
---- Over a descriptor in non-blocking mode, `opts.nonblocking` makes a
---- write that finds no room wait for it, as [`Stream.FdOptions`] says,
---- and `opts.timeout_ns` bounds the whole call: it fails with a
+--- A write that finds no room on a descriptor in non-blocking mode waits
+--- for it, as [`Stream.FdOptions`] says, and where `opts.nonblocking` says
+--- that it is in that mode, `opts.timeout_ns` bounds the whole call: it fails with a
 --- Failure of kind "timeout" having written part of `data`, which `written`
 --- counts, so the caller can write the rest, or give up knowing how
 --- much of it went.

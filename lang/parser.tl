@@ -794,23 +794,25 @@ local function is_operator(word: string, n: integer): boolean
   return peek_text(n) == word and not (begins_line(S.pos + n) and AFTER_NAME[peek_text(n + 1)] == true)
 end
 
-local function parse_rtype(): Ast.RType
+--- An item of a return list. TypeScript's `v is T` and `asserts v is T` are refused there, and read as no type.
+local function parse_rtype(): Ast.Type
   local first = S.pos
-  if S.kind == "identifier" and is_operator("is", 1) then
-    local param = S.text
-    advance()
-    advance()
-    local t = parse_type()
-    return { kind = "Narrows", id = 0, first = first, last = end_of(), param = param, type = t, asserts = false }
-  elseif S.text == "asserts" and peek_kind(1) == "identifier" and is_operator("is", 2) then
-    advance()
-    local param = S.text
-    advance()
-    advance()
-    local t = parse_type()
-    return { kind = "Narrows", id = 0, first = first, last = end_of(), param = param, type = t, asserts = true }
+  local asserting = S.text == "asserts" and peek_kind(1) == "identifier" and is_operator("is", 2)
+  if not asserting and not (S.kind == "identifier" and is_operator("is", 1)) then
+    return parse_type()
   end
-  return parse_type()
+  if asserting then
+    advance()
+  end
+  local name = S.text
+  advance()
+  advance()
+  parse_type()
+  report("narrowing_return", first, "a function declares no test of its parameter: `" .. quoted_text(first, end_of()) ..
+      "` is not in the grammar",
+    if asserting then "declare no return value, and test `" .. name .. "` where the function is called"
+      else "return `boolean`, and test `" .. name .. "` with `is` where the function is called" end)
+  return { kind = "TypeError", id = 0, first = first, last = end_of() }
 end
 
 --- The type of a function type: `function<T>(a: A, b?: B, ...: C): R`.
@@ -1063,8 +1065,8 @@ end
 
 --- The items of a return list that is not in parentheses, or of the part of one
 --- inside them (`parens`, where a `,` always continues the list).
-local function parse_rlist(parens: boolean): {Ast.RType}, boolean
-  local items: mut {Ast.RType} = { parse_rtype() }
+local function parse_rlist(parens: boolean): {Ast.Type}, boolean
+  local items: mut {Ast.Type} = { parse_rtype() }
   while S.text == "," and (parens or not starts_parameter()) do
     advance()
     if parens and S.text == ")" then
@@ -1083,13 +1085,13 @@ end
 
 parse_rets = function(): Ast.Rets
   local first = S.pos
-  local lists: mut {{Ast.RType}} = {}
+  local lists: mut {{Ast.Type}} = {}
   local variadics: mut {boolean} = {}
   local variadic = false
   if S.text == "(" then
     local open = S.pos
     advance()
-    local items: {Ast.RType} = {}
+    local items: {Ast.Type} = {}
     if S.text ~= ")" then
       items, variadic = parse_rlist(true)
     end
@@ -1100,7 +1102,7 @@ parse_rets = function(): Ast.Rets
       while S.text == "|" do
         advance()
         local o = S.pos
-        local more: {Ast.RType} = {}
+        local more: {Ast.Type} = {}
         local more_variadic = false
         if expect("(", "to begin the next list of a union of value lists", "write each list of the union in parentheses: `(true, R) | (false, E)`") then
           if S.text ~= ")" then
@@ -1111,22 +1113,15 @@ parse_rets = function(): Ast.Rets
         lists[#lists + 1] = more
         variadics[#variadics + 1] = more_variadic
       end
-    elseif #items == 1 and not variadic and (S.text == "?" or S.text == "|") and not ((head.kind == "Narrows")) then -- checked: nil_not_allowed
+    elseif #items == 1 and not variadic and (S.text == "?" or S.text == "|") and head ~= nil then
       lists[1], variadics[1] = { continue_type(open, head) }, false
     else
       lists[1], variadics[1] = items, variadic
     end
   else
-    local items: {Ast.RType}
+    local items: {Ast.Type}
     items, variadic = parse_rlist(false)
     lists[1], variadics[1] = items, variadic
-  end
-  for i, list in ipairs(lists) do
-    for _, item in ipairs(list) do
-      if (item.kind == "Narrows") and (#lists > 1 or #list > 1 or variadics[i] == true) then
-        report("narrowing_return", item.first, "a narrowing return is the whole return list: `" .. quoted_text(item.first, item.last) .. "` stands with others")
-      end
-    end
   end
   return { kind = "Rets", id = 0, first = first, last = end_of(), lists = lists, variadic = variadics }
 end
@@ -1138,20 +1133,14 @@ parse_typeparams = function(): {Ast.TypeParam}
   while true do
     local first = S.pos
     local name = binding("a type parameter")
-    local constraints: mut {Ast.TypeName} = {}
+    local bound: Ast.TypeName? = nil
     if S.text == "is" then
       advance()
-      while true do
-        local cfirst = S.pos
-        local path = parse_path()
-        constraints[#constraints + 1] = { kind = "TypeName", id = 0, first = cfirst, last = S.pos - 1, path = path, args = {} }
-        if S.text ~= "&" then
-          break
-        end
-        advance()
-      end
+      local bfirst = S.pos
+      local path = parse_path()
+      bound = { kind = "TypeName", id = 0, first = bfirst, last = S.pos - 1, path = path, args = {} }
     end
-    list[#list + 1] = { kind = "TypeParam", id = 0, first = first, last = S.pos - 1, name = name, constraints = constraints }
+    list[#list + 1] = { kind = "TypeParam", id = 0, first = first, last = S.pos - 1, name = name, bound = bound }
     if S.text == "," then
       advance()
     else

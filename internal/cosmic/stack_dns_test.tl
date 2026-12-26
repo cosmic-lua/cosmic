@@ -3,6 +3,7 @@
 local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Poll = require("cosmic.poll")
 local StackDns = require("internal.cosmic.stack_dns")
 
@@ -17,12 +18,12 @@ local SECOND <const> = "fd00::1"
 local function joined(asker: {string}): Netstack.Stack, Netstack.Stack
   local a: Netstack.Stack? = nil
   local b: Netstack.Stack? = nil
-  a = assert(Netstack.new({ addresses = asker, output = function(packet: string)
+  a = assert(Netstack.new({ addresses = asker, output = NetstackFixture.whole(function(packet: string)
     b!:input(packet)
-  end }))
-  b = assert(Netstack.new({ addresses = { FIRST, SECOND }, output = function(packet: string)
+  end) }))
+  b = assert(Netstack.new({ addresses = { FIRST, SECOND }, output = NetstackFixture.whole(function(packet: string)
     a!:input(packet)
-  end }))
+  end) }))
   return a!, b!
 end
 
@@ -178,14 +179,14 @@ local function test_an_answer_from_another_place_is_not_taken()
   Poll.run(function()
     local asker: Netstack.Stack? = nil
     local function stack(address: string): Netstack.Stack
-      return (assert(Netstack.new({ addresses = { address }, output = function(packet: string)
+      return (assert(Netstack.new({ addresses = { address }, output = NetstackFixture.whole(function(packet: string)
         asker!:input(packet)
-      end })))
+      end) })))
     end
     local server, intruder = stack(FIRST), stack("10.0.0.9")
-    asker = assert(Netstack.new({ addresses = { "10.0.0.2" }, output = function(packet: string)
+    asker = assert(Netstack.new({ addresses = { "10.0.0.2" }, output = NetstackFixture.whole(function(packet: string)
       server:input(packet)
-    end }))
+    end) }))
     local port, other, far = assert(server:datagram(53)), assert(server:datagram(54)), assert(intruder:datagram(53))
     local serving = Poll.spawn(function()
       local asked = assert(port:receive())

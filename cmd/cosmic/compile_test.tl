@@ -167,11 +167,13 @@ local REQUIRE <const> = "--- @kind binding\nglobal require: function(string): an
 local function test_a_d_tl_is_skipped_with_a_note_and_types_a_require(tmp: string)
   local globals = file(tmp, "globals.d.tl", REQUIRE)
   local decl = file(tmp, "shapes.d.tl", "--- @kind binding\nlocal record Shape\n  n: integer\nend\nreturn Shape\n")
-  local user = file(tmp, "user.tl", "local Shape = require(\"shapes\")\nlocal s: Shape = { n = 1 }\nreturn s\n")
+  local user = file(tmp, "user.tl", "local Shape = require(\"shapes\")\nlocal s: Shape = { n = 1 }\nlocal spare = 1\nreturn s\n")
   local ran = run({ "--errors", "-o", tmp .. "/out", globals, decl, user })
   assert(ran.code == 0, ran.err)
   assert(ran.err:find("shapes.d.tl: declares globals and types and has no Lua", 1, true), ran.err)
-  assert(not ran.err:find("not found", 1, true) and not ran.err:find("type error", 1, true), ran.err)
+  -- the one error listed is of a name nothing uses
+  assert(not ran.err:find("not found", 1, true) and ran.err:find("(unused_variable)", 1, true) ~= nil and
+      ran.err:find("1 type error", 1, true) ~= nil, ran.err)
   assert(assert(Fs.status(tmp .. "/out/user.lua")).exists and not assert(Fs.status(tmp .. "/out/shapes.lua")).exists)
 end
 

@@ -136,6 +136,15 @@ function Auth.bearer(env: function(string): string?, variable: string, docs: str
   return fixed({ authorization = "Bearer " .. key })
 end
 
+--- The headers of a JSON request that `signed`, what a [`Auth.Sign`] gave, signs: a table of its own.
+function Auth.headers(signed: {string: string}): mut {string: string}
+  local out: mut {string: string} = { ["content-type"] = "application/json" }
+  for name, value in pairs(signed) do
+    out[name] = value
+  end
+  return out
+end
+
 --- An API's root: what `env` reads for `variable`, less any slash at its end, else `root`.
 function Auth.root(env: function(string): string?, variable: string, root: string): string
   local set = env(variable)

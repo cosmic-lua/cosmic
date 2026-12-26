@@ -24,7 +24,7 @@ local function answers(dir: string, asks: {{string: Json.Value}}): {string}
     end
     lines[i] = assert(Json.encode(line)) .. "\n"
   end
-  local started = Test.cosmic({ "-e", 'local main = require("cmd.cosmic.tabos.main") return main({})' },
+  local started = Test.cosmic({ "desktop", "--node" },
     { env = { TAB_DATA = dir }, input = table.concat(lines), stdout = "stream", timeout_ns = Clock.seconds(60) })
   local child <close> = assert(Child.start(started.argv, started.options))
   -- They come in the order they are done, and one that tries to bring a tunnel up does not end by itself.
@@ -70,7 +70,7 @@ local function test_a_connection_goes_the_way_that_is_said_or_nowhere(tmp: strin
   -- A tunnel for everything, which is not up: what goes to it says so, and nothing else goes there.
   assert(keys:write_all({ ["wireguard.config"] = config("0.0.0.0/0"), ["wireguard.on"] = "yes" }))
   local way, dialed = led(tmp, "example.com", 80)
-  assert(way == '{"way":"node"}' and dialed:find("carries every site, and it is not up", 1, true) ~= nil, way .. dialed)
+  assert(way == '{"way":"node"}' and dialed:find("carries this site, and it is not up", 1, true) ~= nil, way .. dialed)
   for _, one in ipairs({ { "example.com", "agent" }, { "api.anthropic.com", "agent" }, { "api.anthropic.com", "none" }, { "api.github.com", "git" } }) do
     way, dialed = led(tmp, one[1]!, 80, one[2]!)
     assert(way == '{"way":"browser"}' and dialed:find(HTTPS_ALONE, 1, true) ~= nil, one[1]! .. ": " .. way .. dialed)
@@ -85,6 +85,14 @@ local function test_a_connection_goes_the_way_that_is_said_or_nowhere(tmp: strin
   assert(way == '{"way":"browser"}' and dialed:find(HTTPS_ALONE, 1, true) ~= nil, way .. dialed)
   way = led(tmp, "nas.tail1.ts.net", 80, "agent")
   assert(way == '{"way":"node"}', way)
+  -- The person's go nowhere while the node is not up, and by the browser once the tab has left the tailnet.
+  way = led(tmp, "example.com", 80)
+  assert(way == '{"way":"browser"}', way)
+  assert(keys:write("tab.down", ""))
+  way, dialed = led(tmp, "example.com", 80)
+  assert(way == '{"way":"node"}' and dialed:find("whose exit node gopeer carries every site", 1, true) ~= nil, way .. dialed)
+  way = led(tmp, "example.com", 80, "agent")
+  assert(way == '{"way":"browser"}', way)
 end
 
 local function test_to_forget_the_node_keeps_what_is_the_persons(tmp: string)
@@ -102,7 +110,7 @@ local function test_a_desktop_opens_only_where_none_is(tmp: string)
   end
   assert(assert(Home.open(from)):write("secret.openrouter", "a key"))
   local key = assert(Carry.key())
-  local sealed = assert(Carry.sealed(from, tmp, key))
+  local sealed = assert(Carry.sealed(from, tmp, key, "k7f2"))
   local function unpack(with: string): {string}
     assert(Fs.write(tmp .. "/state.sealed", sealed))
     return answers(to, { { ["do"] = "empty" }, { ["do"] = "unpack", work = tmp, key = with, name = "one" }, { ["do"] = "secret", name = "openrouter" } })
@@ -112,7 +120,7 @@ local function test_a_desktop_opens_only_where_none_is(tmp: string)
   -- With no name the key alone is tried.
   assert(Fs.write(tmp .. "/state.sealed", sealed))
   got = answers(to, { { ["do"] = "unpack", work = tmp, key = key }, { ["do"] = "empty" } })
-  assert(got[1] == "{}" and got[2] == '{"empty":true}', table.concat(got, " "))
+  assert(got[1] == '{"id":"k7f2"}' and got[2] == '{"empty":true}', table.concat(got, " "))
   got = unpack(key)
   assert(got[1] == '{"empty":true}' and got[3] == '{"value":"a key"}', table.concat(got, " "))
   assert(assert(Home.open(to)):read("secret.carried") == "one")

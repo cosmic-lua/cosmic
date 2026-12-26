@@ -10,21 +10,7 @@
   // Strict, as a function that is not tells the page's scripts what called it, and on which port.
   'use strict';
   if (self === top) return;
-  if (self.origin !== 'null') return hold();
-  /** This frame around the page: of the desktop's own origin, so that the service worker can give it rules for its connections (`held` in
-   *  sw.js). The page is a sandboxed frame in it, and takes them over. Nothing of the page's comes here. */
-  function hold() {
-    const inner = document.createElement('iframe'), text = '<!doctype html>' + document.documentElement.outerHTML;
-    inner.setAttribute('sandbox', 'allow-scripts allow-forms'); inner.referrerPolicy = 'no-referrer'; inner.srcdoc = text;
-    addEventListener('DOMContentLoaded', () => { document.body.style.cssText = 'margin: 0; overflow: hidden'; inner.style.cssText = 'display: block; border: 0; width: 100vw; height: 100vh'; document.body.append(inner); });
-    const ready = new Promise(done => { inner.onload = done; });
-    addEventListener('message', function first(event) {
-      if (event.source !== parent || event.origin !== origin) return;
-      removeEventListener('message', first);
-      ready.then(() => inner.contentWindow.postMessage(event.data, '*', event.ports));
-    });
-    addEventListener('focus', () => inner.focus());
-  }
+  if (self.origin !== 'null') return;
   // The port itself is never called by a name that the page's scripts could change: who has it could ask for a page anew.
   let say, count = 0, site = '', keep;
   const asked = new Map(), streams = new Map();
@@ -65,7 +51,7 @@
         const from = node.getAttribute(name);
         if (!from || own_blob.test(from) || (!scripts && node.localName === 'script')) continue;
         for (const gone of ['srcset', 'integrity', 'crossorigin']) node.removeAttribute(gone);
-        work.push(quiet(ask(real(from))).then(got => (got || lost.push(from), got) ? node.setAttribute(name, blob(got)) : node.removeAttribute(name)));
+        work.push(quiet(ask(real(from))).then(got => got ? node.setAttribute(name, blob(got)) : node.removeAttribute(name)));
       }
     };
     replace(SOURCES, 'src'); replace('video[poster]', 'poster');
@@ -87,164 +73,123 @@
     return Promise.all(work);
   }
 
-  /** What a page of the agent's has more than others: `cosmic`, by which it runs commands and sends messages; and what goes
-   *  wrong in it is told. */
-  const ons = [], keys = new Map(), lives = new Map();
-  let lost = [];
-  function tool() {
-    const wrong = text => say({problem: String(text).slice(0, 500)});
-    for (const from of lost.splice(0)) wrong(`not loaded, as a page here reaches no network: ${from}`);
-    addEventListener('error', ({message, lineno, target}) => wrong(message ? `${message}${lineno ? ` (line ${lineno})` : ''}` : `a ${target.localName} did not load`), true);
-    addEventListener('unhandledrejection', ({reason}) => wrong(`not caught: ${reason?.message ?? reason}`));
-    addEventListener('securitypolicyviolation', ({blockedURI}) => wrong(`not loaded, as a page here reaches no network: ${blockedURI}`));
-    const {error} = console;
-    console.error = (...all) => { wrong(all.map(one => one?.message ?? String(one)).join(' ')); error.apply(console, all); };
-    const call = more => new Promise((done, fail) => { asked.set(++count, [done, fail]); say({id: count, ...more}); });
-    // A key that is pressed in the page itself: the desktop hears none of those.
-    addEventListener('keydown', event => {
-      const does = event.isTrusted && keys.get([...['ctrl', 'alt', 'shift', 'meta'].filter(one => event[one + 'Key']), event.code.replace(/^Key|^Digit/, '').toLowerCase()].join('+'));
-      if (does) { event.preventDefault(); does(); }
-    }, true);
-    // This frame's text has an address that is not its own, so the browser would go to that for a place in the page.
-    addEventListener('click', event => {
-      const to = event.target.closest?.('a[href^="#"], area[href^="#"]')?.getAttribute('href');
-      if (to && !event.defaultPrevented && !event.button) { event.preventDefault(); location.hash = to; }
-    });
-    self.cosmic = {
-      run: line => call({run: String(line)}).then(({output, status}) => ({output, status})),
-      send: value => call({send: JSON.stringify(value) ?? 'null'}).then(() => {}),
-      desk: (what, args = {}) => call({desk: String(what), args: JSON.stringify(args)}).then(({got}) => got),
-      live(source, does, {every} = {}) {
-        const id = ++count;
-        lives.set(id, got => { if (got.error) wrong(`${source}: ${got.error}`); does(got.text, got.error ? {error: got.error} : {}); });
-        say({live: id, source: String(source), every: Number(every) || 60});
-        return () => { lives.delete(id); say({live: id, quit: true}); };
-      },
-      on: (kind, does) => { ons.push([String(kind), does]); },
-      key: (name, does) => call({key: String(name).toLowerCase()}).then(({name}) => { keys.set(name, does); }),
-    };
-  }
   /** What of the page does not fit in its window. */
   const measure = () => setTimeout(() => { const {scrollWidth, scrollHeight} = document.documentElement; say({measured: [scrollWidth, scrollHeight, innerWidth, innerHeight]}); }, 100);
 
   /** The variables of the desktop's look, for any style of the page's to win over, and for a page of an agent's: `var(--paper)` is there what it is on the desktop. */
   const worn = variables => `@layer cosmic { :where(:root) { ${Object.entries(variables).map(([name, value]) => `${name}: ${value};`).join(' ')} } }`;
   const DRESS = '@layer cosmic { :where(:root) { color-scheme: dark; background: var(--paper); color: var(--text); } :where(body) { font: 15px/1.45 var(--sans); } :where(h1, h2, h3, strong) { color: var(--ink); } :where(a) { color: var(--link); } :where(pre, code) { font-family: var(--mono); } :where(button, input, select, textarea) { font: inherit; } }';
-  /** Runs `js`, the body of an async function, for the agent that tries its page. */
-  async function script(id, js) {
-    const press = async (key, ms = 40) => {
-      const name = {' ': 'Space'}[key] ?? (/^[a-z]$/i.test(key) ? 'Key' + key.toUpperCase() : /^\d$/.test(key) ? 'Digit' + key : key);
-      const keyCode = {ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27, Tab: 9, Backspace: 8}[key] ?? key.toUpperCase().charCodeAt(0);
-      for (const type of ['keydown', 'keyup']) {
-        (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(type, {key, code: name, keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true}));
-        await new Promise(done => setTimeout(done, type === 'keydown' ? ms : 0));
-      }
-    };
-    try {
-      const value = await new (async () => {}).constructor('press', js)(press);
-      await new Promise(done => setTimeout(done, 50));
-      say({script: id, value: JSON.stringify(value), text: document.body?.innerText ?? ''});
-    } catch (error) { say({script: id, error: `${error?.name ?? 'Error'}: ${error?.message ?? error}`}); }
-  }
+  /** A picture of what the page shows now (picture.js). */
+  let imaged = null;
+  const picture = () => imaged().then(url => say({pictured: url}), error => say({pictured: '', why: `this browser drew no picture of the page (${error?.message || error}): go by its text`}));
 
-  /** A picture of what the page shows now, for the agent that wrote it: the page's own copy, drawn by the browser as an image. */
-  const PICTURE_MOST = 360_000;
-  async function picture(id) {
-    try {
-      const root = document.documentElement, {clientWidth: width, clientHeight: height} = root, copy = root.cloneNode(true);
-      const [from, to] = [root, copy].map(node => [...node.querySelectorAll('*')]);
-      const drawn = (node, wide, high) => { const canvas = document.createElement('canvas'); canvas.width = wide; canvas.height = high; canvas.getContext('2d').drawImage(node, 0, 0, wide, high); return canvas.toDataURL(); };
-      // What a page holds beside its markup: what is drawn, typed, chosen and scrolled to.
-      const as_image = (i, src) => { const image = document.createElement('img'), {width, height} = getComputedStyle(from[i]); for (const {name, value} of from[i].attributes) if (!/^(src|srcset|width|height)$/.test(name)) image.setAttribute(name, value); image.src = src; image.style.width = width; image.style.height = height; to[i].replaceWith(image); };
-      from.forEach((node, i) => {
-        const twin = to[i];
-        try {
-          if (node instanceof HTMLCanvasElement) { if (node.width && node.height) as_image(i, node.toDataURL()); }
-          else if (node instanceof HTMLImageElement) { if (/^blob:/.test(node.currentSrc) && node.naturalWidth) as_image(i, drawn(node, node.naturalWidth, node.naturalHeight)); }
-          else if (node instanceof HTMLVideoElement) { if (node.videoWidth) as_image(i, drawn(node, node.videoWidth, node.videoHeight)); }
-          else if (node instanceof HTMLInputElement) { if (/^(checkbox|radio)$/.test(node.type)) twin.toggleAttribute('checked', node.checked); else twin.setAttribute('value', node.value); }
-          else if (node instanceof HTMLTextAreaElement) twin.textContent = node.value;
-          else if (node instanceof HTMLOptionElement) twin.toggleAttribute('selected', node.selected);
-        } catch { /* It stays out of the picture. */ }
-        if (node !== document.body && (node.scrollTop || node.scrollLeft)) for (const child of twin.children) child.style.translate = `${-node.scrollLeft}px ${-node.scrollTop}px`;
-      });
-      for (const gone of copy.querySelectorAll('script, noscript, template')) gone.remove();
-      const {scrollX, scrollY} = window, body = copy.querySelector('body'), of = node => getComputedStyle(node).backgroundColor, none = 'rgba(0, 0, 0, 0)';
-      // Not `translate`, which would take what is fixed with it.
-      copy.style.cssText += `; display: block; position: relative; left: ${-scrollX}px; top: ${-scrollY}px; width: ${width}px; min-height: ${height}px;`;
-      if (body) body.style.minHeight = getComputedStyle(document.body).minHeight;
-      // No text of the page's may end the image's markup: the serializer writes it as XML, where a control character has no place.
-      const markup = new XMLSerializer().serializeToString(copy).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '');
-      const image = new Image();
-      image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${markup}</foreignObject></svg>`);
-      await image.decode();
-      let url;
-      for (const scale of [1, .75, .5]) {
-        const canvas = document.createElement('canvas'), sheet = canvas.getContext('2d');
-        canvas.width = Math.max(1, width * scale); canvas.height = Math.max(1, height * scale);
-        sheet.fillStyle = [document.body, root].map(node => node ? of(node) : none).find(one => one !== none) ?? '#fff';
-        sheet.fillRect(0, 0, canvas.width, canvas.height); sheet.drawImage(image, 0, 0, canvas.width, canvas.height);
-        url = [canvas.toDataURL('image/png'), canvas.toDataURL('image/jpeg', .85)].find(one => one.length <= PICTURE_MOST);
-        if (url) break;
-      }
-      if (!url) throw new Error('the picture is too large');
-      say({script: id, value: url, text: ''});
-    } catch (error) { say({script: id, error: `this browser drew no picture of the page (${error?.message || error}): go by its text`}); }
-  }
-
-  // A page of a file or of an agent's, without its scripts, where the browser does not hold its connections (`walled` in app.js): no policy of a browser stops a script from making a connection whose host
-  // name tells what it read. It is made of what is known to load nothing, and stands in a frame of its own that may run none.
-  const KNOWN = new Set(('html head body title style div span p br hr wbr h1 h2 h3 h4 h5 h6 header footer main nav section article aside address blockquote pre code kbd samp var b strong i em u s small sub sup mark abbr cite q dfn time data del ins bdi bdo ruby rt rp '
-    + 'ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th figure figcaption img details summary button input label select option optgroup textarea progress meter fieldset legend output a').split(' '));
-  const SHAPES = new Set('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern marker filter feBlend feColorMatrix feComponentTransfer feComposite feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset feTurbulence'.split(' '));
-  const HTML_NS = 'http://www.w3.org/1999/xhtml', SVG_NS = 'http://www.w3.org/2000/svg';
-  const SAYS = new Set('id class style title alt lang dir role hidden open width height colspan rowspan span scope align valign type value placeholder name for min max step checked disabled readonly selected multiple size rows cols start reversed datetime high low optimum tabindex'.split(' '));
-  const still_css = text => text.replace(/@import[^;]*;?/gi, '').replace(/url\(\s*(?!['"]?(#|data:))[^)]*\)/gi, 'none');
+  // A page of a file or of an agent's stands still. No policy of a browser stops a script from making a connection whose host name tells
+  // what it read, so such a page has none: it is made anew of what is known to load nothing, under a policy that lets no script run.
+  const names = text => new Set(text.split(' '));
+  const KNOWN = names('html head body title style div span p br hr wbr h1 h2 h3 h4 h5 h6 header footer main nav section article aside address blockquote pre code kbd samp var b strong i em u s small sub sup mark abbr cite q dfn time data del ins bdi bdo ruby rt rp '
+    + 'ul ol li dl dt dd menu table caption colgroup col thead tbody tfoot tr td th figure figcaption picture img details summary dialog button input label select option optgroup datalist textarea progress meter fieldset legend output hgroup search a center font tt big strike acronym nobr');
+  const SHAPES = names('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern marker style title desc a image foreignObject switch '
+    + 'filter feBlend feColorMatrix feComponentTransfer feComposite feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset feTurbulence feDiffuseLighting feSpecularLighting feDistantLight fePointLight feSpotLight');
+  const MATHS = names('math mrow mi mo mn ms mtext mspace mfrac msqrt mroot msup msub msubsup munder mover munderover mmultiscripts mprescripts mtable mtr mtd mstyle mpadded mphantom merror semantics');
+  /** Those that load something, or show nothing without a script. */
+  const GONE = names('iframe frame frameset object embed applet portal fencedframe audio video canvas slot xmp plaintext noembed noframes');
+  /** Those that show nothing of their own, so that nobody has to hear that they are not there. */
+  const UNSEEN = names('meta base template param track source metadata annotation annotation-xml');
+  const HTML_NS = 'http://www.w3.org/1999/xhtml', KINDS = {[HTML_NS]: KNOWN, 'http://www.w3.org/2000/svg': SHAPES, 'http://www.w3.org/1998/Math/MathML': MATHS};
+  const SAYS = names('id class style title alt lang dir role hidden open width height colspan rowspan span scope align valign type value placeholder name for min max step checked disabled readonly selected multiple size rows cols start reversed datetime high low optimum tabindex list label '
+    + 'media border bgcolor cellpadding cellspacing color face nowrap maxlength popover popovertarget');
+  const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
+  /** `text` with no address in it, but in a comment. The policy would let none load either: this tells which there were. Each part of the
+   *  expression reads on from where the last one stopped, so that a long text with no end to a bracket takes no longer than its length. */
+  const ADDRESS = /\/\*[^]*?(?:\*\/|$)|@import\s*(?:url\(\s*("[^"]*"|'[^']*')\s*\)|url\(([^)]*)(?:\)|$)|("[^"]*"|'[^']*'))?[^;]*(?:;|$)|url\((?!\s*['"]?(?:#|data:))(?:\s*("[^"]*"|'[^']*')\s*\)|([^)]*)(?:\)|$))/gi;
+  const still_css = (text, gone) => text.replace(ADDRESS, (all, ...from) => { if (all.startsWith('/*')) return all; gone.lost.add(from.slice(0, 5).find(Boolean) ?? ''); return all.startsWith('@') ? '' : 'none'; });
   /** What the browser says of a node, and no element in it that has such a name: `<input name=attributes>` hides that of its form. */
   const reads = (type, name) => { const {get} = Object.getOwnPropertyDescriptor(type.prototype, name); return node => get.call(node); };
   const type_of = reads(Node, 'nodeType'), children = reads(Node, 'childNodes'), attributes = reads(Element, 'attributes'), space_of = reads(Element, 'namespaceURI'), name_of = reads(Element, 'localName');
-  const top_of = reads(Document, 'documentElement'), title_of = reads(Document, 'title'), text_of = reads(Element, 'outerHTML');
-  /** A copy of `node` in `to`, with only what is known, or null. `gone.scripts` is set where a script was left out. */
-  function known(node, to, gone) {
-    if (type_of(node) === 3) return to.createTextNode(node.data);
+  const top_of = reads(Document, 'documentElement'), text_of = reads(Node, 'textContent');
+  /** A copy of `node` in this document, with only what is known, or null. `gone` tells of what was left out: whether there were `scripts`, and
+   *  what was `lost`, an address or a kind of element. `links` has the address of each link that leads out of the page. */
+  function known(node, gone, links) {
+    if (type_of(node) === 3) return document.createTextNode(node.data);
     if (type_of(node) !== 1) return null;
-    const space = space_of(node), name = name_of(node), svg = space === SVG_NS;
-    for (const {name} of attributes(node)) if (/^on/i.test(name)) gone.scripts = true;
-    if (!svg && space !== HTML_NS) return null;
-    if (name === 'script') { gone.scripts = true; return null; }
-    if (svg ? !SHAPES.has(name) : /^(link|meta|base|template|noscript|iframe|frame|frameset|object|embed|param|applet|xmp|plaintext|noembed|noframes|portal|fencedframe|audio|video|source|track|picture|canvas|slot)$/.test(name)) return null;
-    const made = to.createElementNS(space, svg || KNOWN.has(name) ? name : 'div');
-    for (const {name: said, value} of attributes(node)) {
-      if (/^(href|xlink:href)$/.test(said)) { if (svg && value.startsWith('#')) made.setAttribute('href', value); }
-      else if (said === 'src') { if (name === 'img' && /^data:image\//i.test(value)) made.setAttribute('src', value); }
-      else if (said === 'style') made.setAttribute('style', still_css(value));
-      else if (SAYS.has(said) || /^(aria|data)-[\w-]+$/.test(said) || (svg && /^[a-zA-Z][\w-]*$/.test(said) && !/^on|^(is|src|from|to|values|ping|target|action)$/i.test(said))) made.setAttribute(said, svg && /url\(/i.test(value) ? still_css(value) : value);
+    const space = space_of(node), name = name_of(node), html = space === HTML_NS, all = [...attributes(node)].map(({name, value}) => [name, value]), said = new Map(all);
+    if (name === 'script' || all.some(([name]) => /^on/i.test(name))) gone.scripts = true;
+    if (name === 'script') return null;
+    if (html && name === 'link') { if (/stylesheet/i.test(said.get('rel'))) gone.lost.add(said.get('href') ?? '<link>'); return null; }
+    // An element with a name of its own does nothing without a script. A form does nothing here, and its fields could hide what this asks of it.
+    const as = KINDS[space]?.has(name) || html && /^[a-z][\w.]*-[\w.-]*$/.test(name) ? name : GONE.has(name) || UNSEEN.has(name) ? null : html ? /^(form|noscript)$/.test(name) ? 'div' : 'span' : KINDS[space] === MATHS ? 'mrow' : null;
+    if (!as) { if (!UNSEEN.has(name)) gone.lost.add(said.get('src') || `<${name}>`); return null; }
+    const made = document.createElementNS(space, as);
+    let to = null;
+    for (const [name, value] of all) {
+      if (/^(href|xlink:href|src)$/.test(name)) {
+        const [, link, scheme] = /^\s*(#|(?:([a-z]+):)?)/i.exec(value);
+        if (name !== 'src' && link === '#') made.setAttribute('href', value.trim());
+        else if (name !== 'src' && as === 'a' && /^https?$/i.test(scheme) && URL.canParse(value)) to = value.trim();
+        else if (/^(img|image)$/.test(as) && /^data:image\//i.test(value)) made.setAttribute(html ? 'src' : 'href', value);
+        // The text of a link that leads nowhere is there.
+        else if (as !== 'a') gone.lost.add(value);
+      } else if (name === 'srcset' && as === 'img') gone.lost.add(value);
+      // An image by the name of something of this document's hides that.
+      else if (name === 'name' && as === 'img') continue;
+      else if (name === 'style') made.setAttribute('style', still_css(value, gone));
+      else if (html ? SAYS.has(name) || /^(aria|data)-[\w-]+$/.test(name) : /^[a-zA-Z][\w-]*$/.test(name) && !/^on|^(is|from|to|ping|target|action|actiontype)$/i.test(name)) made.setAttribute(name, html ? value : still_css(value, gone));
     }
-    if (!svg && name === 'style') { made.textContent = still_css(node.textContent); return made; }
-    for (const child of children(node)) { const kept = known(child, to, gone); if (kept) made.append(kept); }
+    // The address is not in the link, as a browser may connect to that before the person lets it.
+    if (to) { links.set(made, to); made.setAttribute('href', '#'); made.setAttribute('title', to); }
+    if (as === 'style') { made.textContent = still_css(text_of(node), gone); return made; }
+    for (const child of children(node)) { const kept = known(child, gone, links); if (kept) made.append(kept); }
     return made;
   }
-  const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
-  function still(text, look) {
-    const gone = {scripts: false}, read = text => new DOMParser().parseFromString(text, 'text/html');
-    const clean = page => { const to = document.implementation.createHTMLDocument(''); to.replaceChild(known(top_of(page), to, gone), top_of(to)); return text_of(top_of(to)); };
-    // What reads in another way the second time is no page, but a trick: its text is shown.
-    let made = clean(read(text)); const again = clean(read(made));
-    if (clean(read(again)) !== again) { const page = document.implementation.createHTMLDocument(''), pre = page.createElement('pre'); pre.textContent = text; page.body.append(pre); made = page.documentElement.outerHTML; } else made = again;
-    const inner = document.createElement('iframe'), show = variables => {
-      const rules = look ? `<style>${worn(variables).replace(/</g, '')}</style>${look.dress ? `<style>${DRESS}</style>` : ''}` : '';
-      inner.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${POLICY}">${rules}${made}`;
-    };
-    inner.setAttribute('sandbox', ''); inner.referrerPolicy = 'no-referrer'; inner.style.cssText = 'position: fixed; inset: 0; width: 100%; height: 100%; border: 0;';
-    show(look?.variables); worn_still = show;
-    document.body.append(inner);
+  /** Shows the page `text` so, in this document itself. */
+  async function still(text, look) {
+    document.head.append(Object.assign(document.createElement('meta'), {httpEquiv: 'Content-Security-Policy', content: POLICY}));
+    const gone = {scripts: false, lost: new Set()}, links = new WeakMap(), page = known(top_of(new DOMParser().parseFromString(text, 'text/html')), gone, links);
+    const style = rules => Object.assign(document.createElement('style'), {textContent: rules}), wears = style(worn(look.variables));
+    // First in the page, so that a style of its own wins.
+    (page.querySelector('head') ?? page).prepend(wears, ...(look.dress ? [style(DRESS)] : []));
+    looks = variables => { wears.textContent = worn(variables); };
+    document.replaceChild(page, document.documentElement);
+    addEventListener('click', event => { const to = links.get(event.target.closest('a')); if (to) { event.preventDefault(); say({go: to}); } });
+    finds(); selects();
     if (gone.scripts) say({still: true});
-    say({title: title_of(read(made))});
+    const lost = [...gone.lost].map(one => one.trim().slice(0, 100)).filter(Boolean);
+    if (lost.length) say({problem: `not in the page, which stands still and reaches no network: ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ` and ${lost.length - 4} more` : ''}`});
+    say({title: document.title});
+    await Promise.all([...page.querySelectorAll('img[src]')].map(image => quiet(image.decode())));
   }
-  let worn_still = null, stands = false;
+  /** Gives such a page the desktop's look as that changes. */
+  let looks = null;
 
-  async function draw({url, type, bytes, cookies, tools, look, stands}) {
-    if (stands) return still(new TextDecoder().decode(bytes), look);
+  /** The code that looks for words here (find.js), as it was before any script of a site's ran. */
+  let looks_in = null, looked = null;
+  function find({text, step}) {
+    if (step) return looked?.go(step);
+    if (!text) { looked?.drop(); looked = null; return; }
+    looked ??= looks_in(document.documentElement, found => say({found}));
+    looked.look(text);
+  }
+  /** Cmd-F, or Ctrl-F, as the desktop hears no key that is pressed in the page. */
+  function finds() {
+    const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform), sheet = new CSSStyleSheet();
+    addEventListener('keydown', event => { if (event.isTrusted && !event.defaultPrevented && !event.altKey && !event.shiftKey && (/^[a-z]$/i.test(event.key) ? /f/i.test(event.key) : event.code === 'KeyF') && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) { event.preventDefault(); say({finds: true}); } });
+    sheet.replaceSync('::highlight(found) { background: #ffde80; color: #111; } ::highlight(found-now) { background: #ff9632; color: #111; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }
+
+  /** What the person selected here, as the desktop does not see that: its buttons stand beside it. */
+  function selects() {
+    let late;
+    const tell = () => {
+      const chosen = getSelection(), all = chosen.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0).getClientRects() : [], last = all[all.length - 1];
+      say({selected: {words: last ? String(chosen).slice(0, 4000) : '', x: last?.right ?? 0, y: last?.bottom ?? 0}});
+    };
+    document.addEventListener('selectionchange', () => { clearTimeout(late); late = setTimeout(tell, 200); });
+  }
+
+  async function draw({url, type, bytes, cookies, look, finder, pictures}) {
+    [looks_in, imaged] = [finder, pictures].map(code => new Function('"use strict"; return ' + code)());
+    if (look) return still(new TextDecoder().decode(bytes), look);
     const text = () => new TextDecoder().decode(bytes);
     let page;
     if (/^text\/html|xhtml/.test(type)) {
@@ -253,11 +198,6 @@
       base = new URL(page.querySelector('base[href]')?.getAttribute('href') ?? '', url).href;
       for (const gone of page.querySelectorAll('base, meta[http-equiv], link[rel~=icon], link[rel~=preload], link[rel~=modulepreload], link[rel~=manifest], link[rel~=dns-prefetch i], link[rel~=preconnect i], link[rel~=prefetch i]')) gone.remove();
       await load(page, true);
-      if (look) {
-        // First in the page, so that a style of its own wins.
-        const style = (rules, id) => { const node = page.createElement('style'); if (id) node.id = id; node.textContent = rules; return node; };
-        page.head.prepend(style(worn(look.variables), 'cosmic-look'), ...(look.dress ? [style(DRESS)] : []));
-      }
     } else {
       page = document.implementation.createHTMLDocument('');
       if (/^image\//.test(type)) {
@@ -270,14 +210,10 @@
         page.body.append(pre);
       }
     }
-    let html = ('<!doctype html>' + page.documentElement.outerHTML).replace(/shadowrootmode/gi, 'data-gone');
-    if (tools) { html = plain(html); document.head.append(Object.assign(document.createElement('meta'), {httpEquiv: 'Content-Security-Policy', content: "script-src-elem blob:; script-src-attr 'unsafe-inline'; script-src 'unsafe-eval' blob:"})); }
+    const html = ('<!doctype html>' + page.documentElement.outerHTML).replace(/shadowrootmode/gi, 'data-gone');
     document.open();
-    if (tools) fenced();
-    if (tools) hears();
-    alone();
+    alone(); finds(); selects();
     if (site) { move(url); listen(cookies ?? ''); }
-    if (tools) tool();
     write.call(document, html);
     document.close();
     if (site) new MutationObserver(seen => { for (const {type, target, addedNodes} of seen) for (const node of type === 'attributes' ? [target] : addedNodes) if (node.nodeType === 1) load(node, false); })
@@ -285,115 +221,10 @@
     say({title: document.title});
   }
 
-  /** Tells of each press of the person's in this page. The page's scripts, which come later, reach neither `hand` nor what is
-   *  called here, and an event of their own is not trusted. A page may take the keyboard while the person types elsewhere, so a
-   *  key counts only once they clicked here. */
-  let hand;
-  function hears() {
-    let here = false;
-    const {get: repeats} = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, 'repeat'), {apply} = Reflect;
-    // Only the page's own comes here, as one does not bubble.
-    addEventListener('blur', () => { here = false; });
-    addEventListener('pointerdown', event => { if (event.isTrusted) { here = true; hand(1); } }, true);
-    addEventListener('keydown', event => { if (event.isTrusted && here && !apply(repeats, event, [])) hand(1); }, true);
-  }
-
-  /** What a page of an agent's gets none of. A `link` opens connections that no policy stops, to a host whose name may hold what the page
-   *  read. A frame, or another document in this one's place, has functions of its own, which `fenced` did not change. */
-  const BARRED = ['link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'fencedframe', 'portal', 'noscript'], barred = BARRED.join();
-  /** `html` with none of those, as text that a browser reads as it was looked at here. An inline script becomes a blob, as the policy
-   *  of such a page lets no other run: else a `javascript:` address would put a new document here. */
-  function plain(html) {
-    const clear = root => {
-      for (const one of root.querySelectorAll(barred + ', script[type=speculationrules i], script[type=importmap i], plaintext, xmp, noembed, noframes')) one.remove();
-      for (const one of root.querySelectorAll('script:not([src])')) if (one.namespaceURI === 'http://www.w3.org/1999/xhtml' && one.textContent.trim()) { one.setAttribute('src', blob({bytes: one.textContent, type: 'text/javascript'})); one.textContent = ''; }
-      for (const one of root.querySelectorAll('template')) clear(one.content);
-    };
-    for (let i = 0; i < 9; i++) {
-      const page = new DOMParser().parseFromString(html, 'text/html');
-      clear(page);
-      const now = '<!doctype html>' + page.documentElement.outerHTML;
-      if (now === html) return html;
-      html = now;
-    }
-    throw new Error('its text reads in another way each time');
-  }
-  /** Takes from the scripts of an agent's page, which come later, each way to make one of the `BARRED`. What is called here is held here,
-   *  as those scripts may change all else. */
-  function fenced() {
-    const {apply} = Reflect, {defineProperty, getOwnPropertyDescriptor} = Object, {toLowerCase, lastIndexOf, slice} = String.prototype, HTML = 'http://www.w3.org/1999/xhtml';
-    // While the port is heard, `event` would lead to it.
-    defineProperty(self, 'event', {value: undefined});
-    // Engines differ in which kind of a chain holds a property: Chromium has one between Range and AbstractRange.
-    const got = (kind, name) => { let on = kind.prototype; while (!getOwnPropertyDescriptor(on, name)) on = Object.getPrototypeOf(on); const {get} = getOwnPropertyDescriptor(on, name); return of => apply(get, of, []); };
-    const name_of = got(Element, 'localName'), space_of = got(Element, 'namespaceURI'), parent_of = got(Node, 'parentNode'), first = got(Node, 'firstChild'), next = got(Node, 'nextSibling'), type_of = got(Node, 'nodeType'), content = got(HTMLTemplateElement, 'content'), host = got(ShadowRoot, 'host');
-    const {createElement, createElementNS, createDocumentFragment, execCommand, querySelectorAll: in_document} = Document.prototype, {querySelectorAll: in_element} = Element.prototype, {querySelectorAll: in_fragment} = DocumentFragment.prototype;
-    const {appendChild, insertBefore, replaceChild, removeChild} = Node.prototype, inert = document.implementation.createHTMLDocument('');
-    const {set: put_inner} = getOwnPropertyDescriptor(Element.prototype, 'innerHTML'), length = got(NodeList, 'length'), {item} = NodeList.prototype;
-    const is = {__proto__: null}; for (const name of BARRED) is[name] = true;
-    /** `name` as text, once, and whether an element of that name is barred. */
-    const bad = name => { const low = apply(toLowerCase, name, []); return is[apply(slice, low, [apply(lastIndexOf, low, [':']) + 1])] === true; };
-    let tells = 0;
-    const told = () => { if (tells++ < 3) say({problem: 'a page here has no link, meta, base or frame element, as those reach the network'}); };
-    const sweep = root => {
-      const type = type_of(root), all = type === 9 ? in_document : type === 11 ? in_fragment : in_element, found = apply(all, root, [barred + ',template']);
-      for (let i = 0, end = length(found); i < end; i++) {
-        const one = apply(item, found, [i]), parent = parent_of(one);
-        if (is[name_of(one)]) { if (parent) apply(removeChild, parent, [one]); told(); } else if (space_of(one) === HTML) sweep(content(one));
-      }
-      return root;
-    };
-    /** What `html` says inside of `at`, with none of those. */
-    const read = (html, at) => {
-      const type = at ? type_of(at) : 0, of = type === 11 ? null : type === 1 ? at : null;
-      const into = of && space_of(of) ? apply(createElementNS, inert, [space_of(of), name_of(of)]) : apply(createElement, inert, ['body']);
-      apply(put_inner, into, [html]);
-      const from = space_of(into) === HTML && name_of(into) === 'template' ? content(into) : into, all = apply(createDocumentFragment, inert, []);
-      for (let one; (one = first(from));) apply(appendChild, all, [one]);
-      return sweep(all);
-    };
-    const does = (on, name, value) => { if (name in on) defineProperty(on, name, {value, writable: true, configurable: true, enumerable: true}); };
-    const sets = (on, name, set) => { const was = getOwnPropertyDescriptor(on, name); if (was) defineProperty(on, name, {...was, set}); };
-    does(Document.prototype, 'createElement', function (name, more) { name = `${name}`; if (bad(name)) { told(); name = 'x-gone'; } return apply(createElement, this, more === undefined ? [name] : [name, more]); });
-    does(Document.prototype, 'createElementNS', function (space, name, more) { name = `${name}`; if (bad(name)) { told(); name = 'x-gone'; } return apply(createElementNS, this, more === undefined ? [space, name] : [space, name, more]); });
-    does(Document.prototype, 'execCommand', function (what, ui, value) { what = `${what}`; return apply(toLowerCase, what, []) === 'inserthtml' ? false : apply(execCommand, this, [what, ui, value]); });
-    const {createDocument} = DOMImplementation.prototype;
-    does(DOMImplementation.prototype, 'createDocument', function (space, name, kind = null) { name = name == null ? '' : `${name}`; if (bad(name)) { told(); name = 'x-gone'; } return apply(createDocument, this, [space, name, kind]); });
-    const {parseFromString} = DOMParser.prototype, start_of = got(Range, 'startContainer');
-    does(DOMParser.prototype, 'parseFromString', function (text, type) { return sweep(apply(parseFromString, this, [text, type])); });
-    does(Range.prototype, 'createContextualFragment', function (text) { return read(`${text}`, start_of(this)); });
-    const fill = (into, all) => { for (let one; (one = first(into));) apply(removeChild, into, [one]); apply(appendChild, into, [all]); };
-    sets(Element.prototype, 'innerHTML', function (html) { const all = read(html === null ? '' : `${html}`, this); fill(space_of(this) === HTML && name_of(this) === 'template' ? content(this) : this, all); });
-    sets(ShadowRoot.prototype, 'innerHTML', function (html) { fill(this, read(html === null ? '' : `${html}`, host(this))); });
-    sets(Element.prototype, 'outerHTML', function (html) { const parent = parent_of(this); if (parent && type_of(parent) !== 9) apply(replaceChild, parent, [read(html === null ? '' : `${html}`, parent), this]); });
-    does(Element.prototype, 'insertAdjacentHTML', function (where, html) {
-      where = apply(toLowerCase, `${where}`, []); html = `${html}`;
-      const inside = where === 'afterbegin' || where === 'beforeend', into = inside ? this : parent_of(this);
-      if (!inside && where !== 'beforebegin' && where !== 'afterend') throw new DOMException('no such place: ' + where, 'SyntaxError');
-      if (!into || type_of(into) === 9) throw new DOMException('it has no parent', 'NoModificationAllowedError');
-      apply(insertBefore, into, [read(html, into), where === 'beforebegin' ? this : where === 'afterbegin' ? first(this) : where === 'afterend' ? next(this) : null]);
-    });
-    const {define} = CustomElementRegistry.prototype;
-    does(CustomElementRegistry.prototype, 'define', function (name, kind, more) { const from = more?.extends, of = from === undefined ? from : `${from}`; if (of !== undefined && bad(of)) throw new DOMException('not in a page here', 'NotSupportedError'); return apply(define, this, of === undefined ? [name, kind] : [name, kind, {__proto__: null, extends: of}]); });
-    // The outer page's policy lets this one go nowhere, but a browser may connect before it asks that.
-    // Chromium tells a frame such as this one of no such event: there `held` in sw.js alone stops it.
-    self.navigation?.addEventListener('navigate', event => { if (!event.hashChange && !event.destination.sameDocument && event.cancelable) { event.preventDefault(); say({problem: 'a page here goes to no other address'}); } });
-    const isDocument = value => { try { return type_of(value) === 9; } catch { return false; } }, answer = got(XMLHttpRequest, 'response');
-    defineProperty(XMLHttpRequest.prototype, 'response', {configurable: true, enumerable: true, get() { const value = answer(this); return isDocument(value) ? sweep(value) : value; }});
-    delete XMLHttpRequest.prototype.responseXML;
-    for (const name of ['XSLTProcessor', 'documentPictureInPicture']) delete self[name];
-    // Newer ways to read HTML, also those to come.
-    const KEPT = /^(innerHTML|outerHTML|insertAdjacentHTML|getHTML|createHTMLDocument)$/;
-    for (const name of Object.getOwnPropertyNames(self)) {
-      let kind; try { kind = self[name]; } catch { continue; }
-      if (typeof kind === 'function') for (const on of [kind, kind.prototype]) if (on) for (const one of Object.getOwnPropertyNames(on)) if (/html/i.test(one) && !KEPT.test(one)) delete on[one];
-    }
-  }
-
   // A policy stops no WebRTC in most browsers, and a frame within this one would have it again, by `srcdoc`, which no
   // policy stops either. So a frame is taken out as soon as it is put in, before it loads, also in a shadow tree, and
   // what makes a shadow tree this cannot see is gone. The scripts of a site run beside this, so it hinders them, and is no
-  // wall: what keeps the keys is the frame's origin, which is no one's. For a page of an agent's, `fenced` is the wall.
+  // wall: what keeps the keys is the frame's origin, which is no one's.
   const write = Document.prototype.write;
   function alone() {
     for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete self[name];
@@ -566,26 +397,30 @@
     }});
   }
 
-  let agents = false, drawn = Promise.resolve();
+  /** Tells the window once the browser has painted the page, so that the one before may go. The page may hinder this: the window waits for a while alone. */
+  const paints = requestAnimationFrame.bind(self), later = setTimeout.bind(self);
+  // What was painted comes to the screen a little later, and the browser tells when, but not of a page with no text and no image.
+  const seen = new Promise(done => { try { new PerformanceObserver(list => { if (list.getEntriesByName('first-contentful-paint').length) done(); }).observe({type: 'paint', buffered: true}); } catch { done(); } });
+  async function painted() {
+    if (document.readyState !== 'complete') await new Promise(done => addEventListener('load', done, {once: true}));
+    paints(() => paints(() => { const tell = () => say({painted: true}); seen.then(tell); later(tell, 100); }));
+  }
+
+  let drawn = Promise.resolve();
   const {apply} = Reflect, data_of = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get;
   addEventListener('message', event => {
     if (say || event.source !== parent) return;
     const [port] = event.ports; let begun = false;
     say = port.postMessage.bind(port);
-    hand = event.ports[1].postMessage.bind(event.ports[1]);
     port.addEventListener('message', event => {
       const data = event.isTrusted ? apply(data_of, event, []) : {};
       if (data.draw) {
         if (begun) return;
-        begun = true; agents = data.draw.tools; stands = !!data.draw.stands; drawn = draw(data.draw).catch(error => say({problem: String(error)})); return; }
+        begun = true; drawn = draw(data.draw).catch(error => say({problem: String(error)})); drawn.then(painted); return; }
       if (data.measure) return void measure();
-      // Not by what came of the drawing, which may have failed.
-      if (data.script && stands) return say({script: data.script, error: 'the scripts of a page do not run in this browser'});
-      if (data.script) { if (agents) drawn.then(() => data.picture ? picture(data.script) : script(data.script, data.js)); return; }
-      if (data.look && stands) return worn_still?.(data.look);
-      if (data.look) { drawn.then(() => { const node = document.getElementById('cosmic-look'); if (node) node.textContent = worn(data.look); }); return; }
-      if (data.event || data.pressed) { for (const does of data.pressed ? [keys.get(data.pressed)] : ons.filter(([kind]) => kind === data.event.what).map(([, does]) => does)) try { does?.(data.event); } catch (error) { console.error(error); } return; }
-      if (data.lives) { try { lives.get(data.lives)?.(data); } catch (error) { console.error(error); } return; }
+      if (data.find) { drawn.then(() => find(data.find)); return; }
+      if (data.picture) { drawn.then(picture); return; }
+      if (data.look) { drawn.then(() => looks?.(data.look)); return; }
       if (data.stream) return streams.get(data.stream)?.(data);
       const [done, fail] = asked.get(data.id) ?? [];
       asked.delete(data.id);

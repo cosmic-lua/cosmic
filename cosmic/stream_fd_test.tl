@@ -4,6 +4,7 @@
 
 local support = require("internal.build.test_support_fixture")
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
@@ -49,6 +50,23 @@ local function test_a_read_with_a_timeout_fails_with_the_timeout_word(tmp: strin
   local ended, ended_why = r:read()
   assert(ended == false, tostring(ended_why))
   assert(sys.close(reader))
+end
+
+--- A descriptor that another made non-blocking, as a terminal's can be, is waited for with no option asked for, and so it is
+--- by a File.
+local function test_a_read_waits_where_the_descriptor_does_not_block(tmp: string)
+  local reader, writer = fifo(tmp, "unsaid")
+  local r = Stream.from_fd(reader)
+  Poll.run(function()
+    Poll.spawn(function()
+      Clock.sleep(Clock.ms(20))!
+      assert(sys.write(writer, "late") == 4)
+    end)
+    assert(Test.chunk(r) == "late")
+  end)
+  assert(sys.write(writer, "file") == 4)
+  assert(Fs.from_fd(reader):read(4) == "file")
+  assert(sys.close(writer))
 end
 
 --- Only a regular file can seek, so only its Reader has a `skip`: a pipe's

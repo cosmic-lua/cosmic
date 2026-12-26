@@ -4,6 +4,9 @@
 --- A host and a path are given as the browser reads them, since the browser is what goes there.
 
 local Failure = require("cosmic.failure")
+local HostName = require("internal.cosmic.host_name")
+local Ip = require("internal.cosmic.ip")
+local Packet = require("cosmic.netstack.packet")
 local String = require("cosmic.string")
 
 --- A company whose models `cosmic agent` asks.
@@ -37,8 +40,15 @@ local record Request
   path: string
   --- Its headers, a name in small letters and a value each.
   headers: {{string}}
+  --- What it sends to the GraphQL API of GitHub, "" for any other.
+  query?: string
   --- Whether it is `git`, started by a terminal's shell for the person.
   git: boolean
+  --- Whether it is an agent, which reaches the models with no question: the keys that go there are the tab's alone then, as
+  --- another's would tell its account what the agent read.
+  keyed: boolean
+  --- Whether a program of an agent's sends it, which spends no key of a model.
+  inside: boolean
 end
 
 --- A request as the browser is to send it.
@@ -73,26 +83,21 @@ Ways.COMPANIES = {
 Ways.GITHUB = "github-token-kept-by-this-tab"
 local GIT_HOST_API <const> = "https://api.github.com"
 
---- The last names that are never the public's.
-local PRIVATE <const> = { "ts.net", "local", "internal", "localhost" }
-
 --- Whether the public is never asked for `host`: a name or an address of a tailnet, whose names end in `suffix` ("" for
---- none known), or of a private network.
+--- none known), or of a private network. What the browser would read as an address, though it is not written as one
+--- (`2130706433`), may be private. A domain itself, which others' names lie under, is the public's: `example.com` has a
+--- site where a tailnet's names end in it.
 function Ways.own(host: string, suffix: string): boolean
-  if String.contains(host, ":") then
-    return host:find("^f[cd]%x%x:") ~= nil or host:find("^fe[89ab]%x:") ~= nil or host == "::" or host == "::1"
+  local name = Ip.unmap_text(HostName.bare(host))
+  if name == "" or HostName.is_local(name) or Ip.partial(name) then return true end
+  local bytes = Packet.address(name)
+  if bytes ~= nil then return Ip.tailscale(bytes) end
+  for _, domain in ipairs({ "ts.net", "internal", suffix }) do
+    if HostName.under(name, domain) and name ~= HostName.bare(domain) then
+      return true
+    end
   end
-  local first, second = host:match("^(%d+)%.(%d+)%.%d+%.%d+$")
-  local a, b = math.tointeger(tonumber(first or "")), math.tointeger(tonumber(second or ""))
-  if a ~= nil and b ~= nil then
-    return a == 0 or a == 10 or a == 127 or (a == 100 and b >= 64 and b < 128) or (a == 169 and b == 254) or
-      (a == 172 and b >= 16 and b < 32) or (a == 192 and b == 168)
-  end
-  if not String.contains(host, ".") then return true end
-  for _, last in ipairs(PRIVATE) do
-    if String.ends_with(host, "." .. last) then return true end
-  end
-  return suffix ~= "" and String.ends_with(host, "." .. suffix)
+  return false
 end
 
 --- What the names of a tailnet end in, where `dns` is a machine's whole name there; "" where that is one label alone,
@@ -100,6 +105,27 @@ end
 function Ways.suffix(dns: string): string
   local rest = dns:lower():gsub("%.$", ""):match("^[^.]*%.(.*)$") or ""
   return if String.contains(rest, ".") then rest else "" end
+end
+
+--- The name and the port ("" for none) in `typed`, which has no scheme: of `me:word@grafana:3000/d`, `grafana` and `3000`. An IPv4
+--- address in IPv6's form is that of IPv4.
+function Ways.host(typed: string): (string, string)
+  local at = (typed:match("^[^/?#]*") or ""):gsub("^.*@", "")
+  local host = (at:match("^%[([^%]]*)%]") or at:match("^[^:]*") or ""):lower():gsub("%.$", "")
+  local high, low = host:match("^::ffff:(%x+):(%x+)$")
+  local a, b = math.tointeger(tonumber(high or "", 16)), math.tointeger(tonumber(low or "", 16))
+  if a ~= nil and b ~= nil then host = ("%d.%d.%d.%d"):format(a >> 8, a & 255, b >> 8, b & 255) end
+  return host, at:match(":(%d+)$") or ""
+end
+
+--- The addresses to try, in this order, for `typed`, which has no scheme. A `public` site is asked by https, or by http at a port that it
+--- names, and never by less because it was not reached. A machine's site is mostly http, and one of a Tailscale `service` is https; where nothing
+--- listens for the one, the other is tried.
+function Ways.sites(typed: string, service: boolean, public: boolean): {string}
+  local http, https = "http://" .. typed, "https://" .. typed
+  local host, port = Ways.host(typed)
+  if public then return { if port ~= "" and port ~= "443" then http else https end } end
+  return if service or String.ends_with(host, ".ts.net") then { https, http } else { http, https } end
 end
 
 --- Whether `host` is a company's, whose key goes by the browser alone.
@@ -118,8 +144,17 @@ local function takes(one: Company, path: string): boolean
   return false
 end
 
+--- Whether `body` asks GitHub's GraphQL API for texts of one repository, as [`cosmic.github_carrier`] does, and for nothing else: that
+--- API could change all that the token may.
+local function asks_texts(body: string): boolean
+  local inner = body:match('^{"query":"query{repository%(owner:\\"[%w-]+\\",name:\\"[%w_.-]+\\"%){(.*)}}"}$')
+  if inner == nil then return false end
+  return (inner .. " "):gsub('b%d+:object%(oid:\\"%x+\\"%){%.%.%.on Blob{text}} ', "") == ""
+end
+
 --- Whether the token for GitHub goes with `method` to `path`: what `git` and `git pr` ask, and nothing else of the account.
-local function takes_token(method: string, path: string): boolean
+local function takes_token(method: string, path: string, query: string): boolean
+  if path == "/graphql" then return method == "POST" and asks_texts(query) end
   local rest = path:match("^/repos/[%w_.-]+/[%w_.-]+(.*)$")
   if rest == nil then return false end
   if method == "GET" then
@@ -146,7 +181,13 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
     for _, one in ipairs(Ways.COMPANIES) do
       local bare = name == "x-api-key" and value == one.stands
       if not bare and not (name == "authorization" and value == "Bearer " .. one.stands) then
+        if asked.keyed and asked.origin == one.origin and (name == "x-api-key" or name == "authorization") then
+          return nil, Failure.new("an agent goes to " .. one.name .. " with the key that this tab keeps alone: set it with `cosmic key " .. one.id .. "`")
+        end
         continue
+      end
+      if asked.inside then
+        return nil, Failure.new("what an agent starts asks no model with the key that this tab keeps: the " .. one.name .. " key is for `cosmic agent` alone")
       end
       if asked.origin ~= one.origin or coded or not takes(one, asked.path) then
         return nil, Failure.new("the " .. one.name .. " key goes to the models of " .. one.origin:gsub("^https://", "") .. " alone")
@@ -158,7 +199,7 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
       end
     end
     if name == "authorization" and value == "Bearer " .. Ways.GITHUB then
-      if not asked.git or asked.origin ~= GIT_HOST_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path) then
+      if not asked.git or asked.origin ~= GIT_HOST_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path, asked.query or "") then
         return nil, Failure.new("the GitHub token goes to the repositories of api.github.com alone, for `git`")
       end
       put = "Bearer " .. key("github")

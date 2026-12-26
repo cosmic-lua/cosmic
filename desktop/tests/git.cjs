@@ -11,10 +11,19 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  for(const host of ['api.github.com','raw.githubusercontent.com'])await t.ctx.route(`https://${host}/**`,forward);
  const has=async(line,...parts)=>{const said=await t.run(line);for(const part of parts)assert(said.includes(part),`${line}: no ${part}`);return said;};
  await t.idle();
+ // A clone goes to two hosts, and the first of them is asked for as any program's is.
+ await t.type('git clone https://github.com/owner/repo');await t.p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]');assert.match(await t.p.innerText('#ask .text'),/a program, “cosmic git clone.*connect to api\.github\.com\?/);
+ assert.equal(asked.length,0);await t.p.click('#ask .no');await t.idle();assert.match(await t.text(),/did not let a program/);
+ await t.lets('api.github.com','raw.githubusercontent.com');
  await has('git clone https://github.com/owner/repo','into repo, with its newest commit only');
  assert(asked.every(line=>line.endsWith(' ')),'no token yet');
  await has('cd repo; git status; ls -a','on branch main, level with origin/main','nothing changed','run.sh');
- await has('cat link.tl','hi.tl');
+ // A link stays one from program to program, and leads to its file.
+ await has('cat link.tl','print("hi")');await has('ls -l link.tl','link.tl -> hi.tl');await has('git status','nothing changed');
+ // One that a program makes is one for the next.
+ await t.run('ln -s run.sh made.sh');await has('git status','made.sh');await has('./made.sh','run');
+ const by_page=word=>t.p.evaluate(word=>tab.kernel.write('repo/made.sh',new TextEncoder().encode(`#!/bin/sh\necho ${word}\n`)),word);
+ await by_page('ran');await has('ls -l made.sh; cat run.sh','made.sh -> run.sh','echo ran');await by_page('run');await has('rm made.sh; git status','nothing changed');
  await has('git switch -c topic','on the new branch topic');
  await has('echo changed >> a.txt; mkdir -p new; echo one > new/b.txt; git status','changed    a.txt','new/b.txt');
  await has('git diff','+changed');
@@ -34,10 +43,10 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  // Nor does a `git` that a program starts: it cannot push.
  for(const how of [{},{inside:true,guarded:true,typed:true}]){const said=await t.p.evaluate(async how=>{let text='';const one=tab.kernel.start(['git','push'],{...how,env:{PWD:'/home/tab/repo'},out:bytes=>{text+=new TextDecoder().decode(bytes);}});return `${await one.done} ${text}`;},how);assert(said.startsWith('5 ')&&said.includes('GitHub takes a push only with a token'),said);}
  // What the tab cannot keep fails the program that wrote it.
- await has('cosmic -e \'assert(require("cosmic.fs").write("big", ("x"):rep(25 << 20)))\'; echo "status $?"','big was not kept','status 5');
+ await has('cosmic -e \'assert(require("cosmic.fs").write("big", ("x"):rep(65 << 20)))\'; echo "status $?"','big was not kept','status 5');
  const before=asked.length;
  const held=await t.p.evaluate(async()=>{const out=[],ask=(git,host,method,path,extra={})=>new Promise(done=>tab.kernel.fetched({host,port:443,agent:false,git},{method,path,headers:[['authorization','Bearer github-token-kept-by-this-tab']]},new Uint8Array(),m=>{if(m.why||m.end)done(m.why??'answered');},new AbortController().signal));
-  for(const one of [[false,'api.github.com','GET','/repos/owner/repo'],[true,'api.github.example','GET','/repos/owner/repo'],[true,'api.github.com','GET','/user'],[true,'api.github.com','DELETE','/repos/owner/repo'],[true,'api.github.com','PUT','/repos/owner/repo/contents/x'],[true,'api.github.com','POST','/repos/owner/repo/hooks'],[true,'api.github.com','GET','/repos/owner/repo/../../../user'],[true,'api.github.com','GET','/repos/owner/repo/git/%2e%2e/hooks'],[true,'api.github.com','POST','/repos/owner/repo/actions/secrets'],[true,'raw.githubusercontent.com','GET','/owner/repo/main/a.txt'],[true,'api.github.com','PATCH','/repos/owner/repo/git/refs/tags/x']])out.push(one.join(' ')+': '+await ask(...one));return out;});
+  for(const one of [[false,'api.github.com','GET','/repos/owner/repo'],[true,'api.github.example','GET','/repos/owner/repo'],[true,'api.github.com','GET','/user'],[true,'api.github.com','POST','/graphql'],[true,'api.github.com','DELETE','/repos/owner/repo'],[true,'api.github.com','PUT','/repos/owner/repo/contents/x'],[true,'api.github.com','POST','/repos/owner/repo/hooks'],[true,'api.github.com','GET','/repos/owner/repo/../../../user'],[true,'api.github.com','GET','/repos/owner/repo/git/%2e%2e/hooks'],[true,'api.github.com','POST','/repos/owner/repo/actions/secrets'],[true,'raw.githubusercontent.com','GET','/owner/repo/main/a.txt'],[true,'api.github.com','PATCH','/repos/owner/repo/git/refs/tags/x']])out.push(one.join(' ')+': '+await ask(...one));return out;});
  for(const line of held)assert(line.includes('alone, for `git`'),line);
  assert.equal(asked.length,before);
  // After a reload the repository is as it was.

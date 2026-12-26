@@ -1,6 +1,6 @@
 --- Internal: one HTTP/1.1 exchange over a [`Net.Conn`]: a request
 --- written, its response's head read, and the body read as the caller
---- asks. [`cosmic.http.fetch`] opens the connections, follows the
+--- asks. [`./cosmic/http/fetch.tl`] opens the connections, follows the
 --- redirects and keeps the connections an exchange leaves whole.
 ---
 --- The response is read by [`cosmic.http.wire`], the one HTTP/1.1
@@ -525,6 +525,9 @@ end
 function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1.Answer) | (nil, Failure, boolean)
   local body = request.body
   local fields = request.fields
+  local tasked = Poll.in_task()
+  -- Also where there is no way to write and read in turns.
+  local body_first = request.body_first or not (tasked or conn:turns())
   local first: string? = nil
   if body ~= nil then
     local length = if body is string then #body else request.length end
@@ -532,14 +535,14 @@ function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1
     framed[#framed + 1] = if length ~= nil then { name = "Content-Length", value = tostring(length) }
       else { name = "Transfer-Encoding", value = "chunked" } end
     fields = framed
-    if body is string and (#body <= WRITTEN_FIRST or request.body_first) then first = body end
+    if body is string and (#body <= WRITTEN_FIRST or body_first) then first = body end
   end
   local head, unwritable = wire.request_head(request.method, request.target, fields)
   if head == nil then
     local _, _ = conn:close()
     return nil, Failure.within(unwritable, "http: cannot send the request"), false
   end
-  local now, tasked = Clock.monotonic_ns(), Poll.in_task()
+  local now = Clock.monotonic_ns()
   local limits = request.limits
   local meter = Meter.new(limits, now)
   local e: Exchange = {
@@ -577,7 +580,7 @@ function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1
     local by_turns: string? = if body is string and not tasked then body else nil end
     local sending: Sending = { text = by_turns, at = 1, whole = false, ended = false, over = false }
     e.sending = sending
-    if request.body_first then
+    if body_first then
       send_body(conn, meter, body, request.length, sending)
     elseif by_turns == nil then
       sending.task = Poll.spawn(function() send_body(conn, meter, body, request.length, sending) end)

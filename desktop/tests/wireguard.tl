@@ -1,5 +1,5 @@
 -- The far end of wireguard.cjs: a WireGuard peer at UDP port 51899 of the loopback, whose 10.77.0.1 answers http at 80
--- and names at 53. It writes home.conf and full.conf, the configs of this tab's end, in DIR.
+-- and names at 53, and greets whoever connects at 81. It writes home.conf and full.conf, the configs of this tab's end, in DIR.
 local Codec = require("cosmic.codec")
 local Dns = require("cosmic.dns")
 local Fs = require("cosmic.fs")
@@ -24,7 +24,7 @@ end
 local known: {string: string} = { ["nas.home.test"] = "10.77.0.1", ["public.example.com"] = "10.77.0.1", ["elsewhere.example.com"] = "192.0.2.7" }
 local tunnel <close> = assert(Wireguard.new(assert(Wireguard.decode("[Interface]\nPrivateKey = " .. text_of(b.secret) ..
     "\nAddress = 10.77.0.1/32\nListenPort = 51899\n\n[Peer]\nPublicKey = " .. text_of(a.public.bytes) .. "\nAllowedIPs = 10.77.0.2/32\n"))))
-local port = assert(tunnel:datagram(53))
+local port, greets = assert(tunnel:datagram(53)), assert(tunnel:listen(81))
 
 --- Answers what comes at the port of names.
 local function answer()
@@ -42,17 +42,31 @@ local function answer()
   end
 end
 
+--- Speaks first, waits for a line, and says it once more.
+local function greet()
+  while true do
+    local conn <close> = assert(greets:accept())
+    assert(conn:write("welcome\n"))
+    local line, _ = conn:read()
+    assert(conn:write("you said " .. (if line is string then line else "nothing\n" end)))
+  end
+end
+
 assert(HttpServer.serve({
   listeners = {},
   on_ready = function()
     assert(tunnel:up())
     Poll.spawn(answer)
+    Poll.spawn(greet)
   end,
   listening = { assert(tunnel:listen(80)) },
   handle = function(req: HttpServer.Request): HttpServer.Reply
     print("served", req.path)
     if req.path == "/large" then
       return { status = 200, body = string.rep("0123456789abcdef", 65536 * 4) }
+    end
+    if req.path == "/away" then
+      return { status = 302, headers = { location = "http://10.77.0.1/moved" }, body = "" }
     end
     return { status = 200, headers = { ["content-type"] = "text/html" }, body = "<title>nas</title><p>hello from the far side, at " .. req.path .. "</p>" }
   end,

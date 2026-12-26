@@ -1,4 +1,4 @@
---- `cosmic agent ask [prompt...] | <chat|policy|prompt|resume|rpc|serve|sessions|show> ...`: a
+--- `cosmic agent ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...`: a
 --- small coding agent, after pi. It is Claude or another model, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
@@ -30,7 +30,9 @@
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
 ---   for the turn to end. `/auto` turns auto mode (`--auto`) on or
----   off. A failed turn does not end the chat.
+---   off. `/model <name>` goes on with another model. `/clear` begins anew
+---   in the same session: the model reads nothing of what was said, and
+---   `show` still tells it. A failed turn does not end the chat.
 ---   A line that names a PNG, JPEG, GIF or WebP file sends the picture with
 ---   it, and waits for the turn to end: drop the file on the terminal to
 ---   write its name (`what is wrong in shot.png?`).
@@ -63,6 +65,11 @@
 ---   on GitHub's page. The App is named the first time only. A run keeps
 ---   the token that it begins with, which GitHub ends 1 to 8 hours later,
 ---   unless the App's "Expire user authorization tokens" is off.
+--- - `model [name]` chooses the model of fresh sessions, by a name that
+---   `--model` takes. With no name it lists the models of the providers
+---   whose key is set, a `*` before the one that fresh sessions ask.
+---   `--clear` forgets the choice, which is kept in
+---   `~/.config/cosmic/settings`.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `show` prints a kept session as Markdown: the newest in this
 ---   directory, or `--session`'s. `--full` prints every line of it.
@@ -84,7 +91,7 @@
 ---   OpenRouter (`OPENROUTER_API_KEY`, `cosmic docs
 ---   cosmic.agent.openrouter`).
 --- - With no `--model`, a session goes on with its own model, and a fresh
----   one takes the first provider whose key is set: `opus` of Anthropic,
+---   one takes what `cosmic agent model` chose, else the first provider whose key is set: `opus` of Anthropic,
 ---   else `sol` of OpenAI, else `anthropic/claude-sonnet-5.6` of
 ---   OpenRouter. Unless Anthropic's is the only key, a line on standard
 ---   error says which model answers.
@@ -110,9 +117,9 @@
 --- a line, printed once what it tells of is kept:
 ---
 --- - `{"type":"session","id":7}` names the session. rpc adds
----   `unfinished`.
+---   `unfinished` and `model`, which answers the next prompt.
 --- - `message`: a message joined the conversation, in the form the API
----   takes.
+---   takes, with `at`, when it came, and the `model` of a reply.
 --- - `tool`: a call starts (`name`, `input`).
 --- - `result`: a call ended (`name`, `is_error`).
 --- - `request`: a request ended (its model, status, ms, tokens and cost).
@@ -125,13 +132,17 @@
 ---   list of files, each its bytes in base64, adds images and sounds, as
 ---   `ask --image` and `--audio` do, with their limits (and, sent to
 ---   `serve`, at most 23 MiB of files in one command). `follow_up`
----   takes them too, and `steer` takes none.
+---   takes them too, and `steer` takes none. `"model":"haiku"` has another
+---   model answer from this prompt on, as a `model` event then says. Where
+---   that model cannot be had, the turn ends without an answer.
 --- - `steer` goes to the model after the running tool, and skips the
 ---   calls after it.
 --- - `follow_up` runs after the turn.
 --- - `abort` stops the turn, a tool or a reply where it is. The words so
 ---   far are kept, as a message.
 --- - `resume` finishes an unfinished turn.
+--- - `clear` begins anew after the turn: the model reads nothing of what
+---   was said so far, which stays in the session. A `clear` event says so.
 ---
 --- Between turns, `steer` and `follow_up` run as prompts.
 ---
@@ -170,12 +181,10 @@
 ---   asked of the proxy, which reaches its own host's loopback.
 --- - `--grant path[:rwxc]` adds a path. In a `chat` at a terminal, or with
 ---   `--auto`, a snippet can ask for one ([`Host.request_access`]).
---- - Every repository below the working directory is read alone, and one a
----   command makes (`git clone`, `cargo new`) is renamed aside once the
----   command ends. `--uncap dir` leaves those in `dir` and below it to
----   the commands, those of other agents live in the same tree too: git
----   run there obeys the hooks and config they write. A link they make
----   to it from elsewhere is renamed aside.
+--- - A repository in the working directory is theirs to change, `.git`
+---   too. A hook or a setting that they leave there runs with your rights
+---   at your next git command: look before you run git after a run that
+---   you do not trust.
 ---
 --- GitHub (`cosmic docs cosmic.agent.github`): set `GITHUB_TOKEN` (a
 --- fine-grained token with Contents and Pull requests to write), or
@@ -200,6 +209,12 @@
 ---   message, each tool's whole output, and each request with its usage
 ---   and cost (`cosmic docs cosmic.agent.sessions`). The model reads it
 ---   with Host.output and Host.history in run.
+--- - `show` prints a session as Markdown: your words are a block quote,
+---   the agent's are plain text (a quote of its own is two levels deep),
+---   and what it did is in `<details>`, long programs and outputs cut.
+---   A rule and the time stand at a new day and after an hour's pause.
+---   With `--follow` it goes on as the session does, in another
+---   terminal, an editor or a viewer: `cosmic agent show --follow > talk.md`.
 --- - A run that ends mid-turn loses nothing: `cosmic agent resume` takes
 ---   the turn up again (`cosmic docs cosmic.agent`).
 --- - A program runs the loop itself with [`cosmic.agent`].
@@ -209,7 +224,7 @@ local Flags = require("cosmic.flags")
 
 local model: Flags.Option = { value = "name",
   about = "opus, sonnet or haiku; astra, sol, terra, luna or gpt-... of OpenAI; vendor/name of OpenRouter " ..
-    "(default the session's own, else one by the key that is set)" }
+    "(default the session's own, else what `cosmic agent model` chose, else one by the key that is set)" }
 local provider: Flags.Option = { value = "name", about = "where the conversation goes (default COSMIC_AGENT_PROVIDER, else the " ..
     "model's, else the first whose key is set)",
   choices = { "anthropic", "openai", "openrouter" } }
@@ -222,16 +237,13 @@ local fork: Flags.Option = { about = "copy the newest session here, or --session
 local session: Flags.Option = { value = "id", about = "go on with the session of this id" }
 local sandbox: Flags.Option = { value = "mode", about = "what the tools may change",
   choices = { "write", "read", "off" }, default = "write" }
-local network: Flags.Option = { about = "let snippets (cosmic.fetch, cosmic.http) and their programs reach the network" }
+local network: Flags.Option = { about = "let snippets (cosmic.http) and their programs reach the network" }
 local connect: Flags.Option = { value = "host:port", about = "let the tools reach this target too: an address " ..
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local auto: Flags.Option = { about = "auto mode: a small model judges each other host the tools want, against what you asked " ..
     "for; chat asks you where it is not sure, the rest refuse. It judges pushes, pull requests and MCP calls too" }
 local grant: Flags.Option = { value = "path[:rwxc]",
   about = "let the tools reach this path too, read alone unless letters say more" }
-local uncap: Flags.Option = { value = "dir",
-  about = "let commands make and change the git repositories in this directory below the working one; " ..
-    "git run there obeys them" }
 local commands: Flags.Option = { about = "let snippets run programs (Host.bash), as the grants below let them; " ..
     "by default none runs" }
 local modules: Flags.Option = { value = "list",
@@ -251,7 +263,6 @@ local function session_spec(): mut {string: Flags.Option}
     ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--auto"] = auto, ["--grant"] = grant, ["--mcp"] = mcp,
-    ["--uncap"] = uncap,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
   }
 end
@@ -291,10 +302,11 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "ask [prompt...] | <chat|policy|prompt|resume|rpc|serve|sessions|show> ...",
+  usage = "ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
+    { line = "model haiku", about = "ask Haiku from now on, in fresh sessions" },
     { line = "sessions", about = "list the kept sessions" },
     { line = "show --session 3", about = "print a kept session as Markdown" },
   },
@@ -308,16 +320,22 @@ local command: Flags.Command = {
     sessions = { about = "the newest sessions in this directory",
       spec = { ["--json"] = { about = "print a JSON object per session, one a line" } } },
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
-      spec = { ["--session"] = { value = "id", about = "show the session of this id" }, ["--full"] = { about = "show every line of each tool result and call input" } } },
+      spec = { ["--session"] = { value = "id", about = "show the session of this id" }, ["--full"] = { about = "show every line of each tool result and call input" },
+        ["--follow"] = { about = "go on, and show each message as it comes, until Ctrl-C" },
+        ["--json"] = { about = "print each message as a line of JSON, as ask --json does, with nothing cut" } } },
     prompt = { about = "what the model reads before a prompt: the system prompt, the MCP servers and the run tool's text",
       spec = { ["--commands"] = commands, ["--modules"] = modules, ["--mcp"] = mcp, ["--run-text"] = run_text } },
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
-        ["--uncap"] = uncap, ["--commands"] = commands } },
+        ["--commands"] = commands } },
     key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
       usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
         ["--app"] = { value = "id", about = "the client id of the GitHub App to sign in by" } } },
+    model = { about = "choose the model of fresh sessions, by a name that --model takes; with none, list those there are a key for",
+      usage = "[--clear | --json | name]", spec = { ["--clear"] = { about = "forget the choice" },
+        ["--json"] = { about = "print a JSON object per model, one a line" } } },
+    outgoing = { about = "reads the repository for a push; the agent starts it", hidden = true },
     worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },

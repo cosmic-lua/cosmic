@@ -24,7 +24,7 @@ const PLAYED={
   await t.idle();await t.p.waitForTimeout(2500);await t.idle();
   has(await t.run('cosmic agent ask hi'),'no key for a model');
   // OpenRouter gives a key for a code of its page: the chat's button begins that.
-  await t.type('open chat');await t.p.locator('.talk button.main').click();await t.p.waitForFunction(()=>[...tab.desk.windows()].some(w=>w.terminal?.asking));
+  await t.type('open chat');await t.p.locator('.told button.main').click();await t.p.waitForFunction(()=>[...tab.desk.windows()].some(w=>w.terminal?.asking));
   const page=new URL(await t.p.locator('.term a').last().getAttribute('href'));assert(page.origin+page.pathname==='https://openrouter.ai/auth'&&page.searchParams.get('code_challenge_method')==='S256');
   await t.type('OTHER_KEY=abc');await t.idle();assert.equal(traded.length,0);has(await t.text(),'neither a code nor a key');
   has(await keep('cosmic key openrouter','bad-code'),'Invalid code');assert.match(await t.run('cosmic key'),/openrouter: none/);
@@ -54,6 +54,8 @@ const PLAYED={
     const url=new URL(to);
     return new Promise(end=>tab.kernel.fetched({host:url.hostname,port:443},{method:'GET',path:url.pathname,headers:[[name,value]]},null,got=>end(got.why??'sent'),new AbortController().signal));
   },[host,name,value]),/goes to the models of .* alone/);
+  // What an agent starts spends no key, also where the person lets it reach the company.
+  assert.match(await t.p.evaluate(()=>new Promise(end=>tab.kernel.fetched({host:'api.openai.com',port:443,inside:true},{method:'GET',path:'/v1/models',headers:[['authorization','Bearer sk-kept-by-this-tab']]},null,got=>end(got.why??'sent'),new AbortController().signal))),/asks no model/);
   assert.equal(seen.length,n);
   await t.run('cosmic key anthropic --clear');has(await t.run('cosmic agent ask hi'),'by openai');
   console.log('all passed');

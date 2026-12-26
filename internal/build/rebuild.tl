@@ -216,7 +216,7 @@ local function project(root: string, verb: string, start: boolean, carried?: str
   local projection = build_paths.resolve(root).projection
   -- Nothing a build reads has moved since the last build here that refused nothing: the projection it left is the one
   -- a build would write again ([`internal.build.run_stamp`]), so none is derived, compiled or written.
-  local stamp_key = run_stamp.key(handle.db, root, found.standing.own, tool, run_stamp.whole)
+  local stamp_key = run_stamp.key(handle.db, found.standing.own, tool, run_stamp.whole)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, run_stamp.whole, projection) then
     -- Still a build in the tree's history ([`work.record`]): the last passing build's modules, all cached.
     -- Not the plan table: a failed build since may have left it part filled.

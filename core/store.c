@@ -748,48 +748,54 @@ static int store_searcher (lua_State *L) {
   return 1;
 }
 
-/* The preloaded loader of the module named by upvalue 3: calls the loader
- * the store's searcher found, upvalue 1, with the elements of upvalue 2. It
- * serves one load, so it takes itself out of package.preload. */
-static int loader_with_words (lua_State *L) {
-  lua_settop(L, 0);
-  lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
-  lua_pushvalue(L, lua_upvalueindex(3));
-  lua_pushnil(L);
-  lua_settable(L, -3);
-  lua_pushvalue(L, lua_upvalueindex(1));
-  lua_Unsigned count = lua_rawlen(L, lua_upvalueindex(2));
-  if (count >= INT_MAX || !lua_checkstack(L, (int)count + 1))
-    return luaL_error(L, "too many words to run a program with");
-  for (int i = 1; i <= (int)count; i++) lua_rawgeti(L, lua_upvalueindex(2), i);
-  lua_call(L, (int)count, 1);
-  return 1;
+/* What the loader left as the module at argument 1's value, as `require` keeps
+ * it: what it returned (on top), else what it put in package.loaded itself,
+ * else true. */
+static int program_loaded (lua_State *L, int status, lua_KContext context) {
+  (void)status;
+  (void)context;
+  if (!lua_isnil(L, -1)) {
+    lua_pushvalue(L, -1);
+    lua_setfield(L, 3, lua_tostring(L, 1));
+  } else if (lua_getfield(L, 3, lua_tostring(L, 1)) == LUA_TNIL) {
+    lua_pushboolean(L, 1);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, 3, lua_tostring(L, 1));
+  }
+  lua_pushboolean(L, 1);
+  lua_insert(L, -2);
+  return 2;
 }
 
-int cosmic_store_give_words (lua_State *L) {
+int cosmic_store_run (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   luaL_checktype(L, 2, LUA_TTABLE);
   lua_settop(L, 2);
   lua_getfield(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
   lua_getfield(L, 3, name);
-  if (lua_toboolean(L, -1)) {
-    return 0;
+  bool loaded = lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  if (!loaded) {
+    lua_getfield(L, 3, "package");
+    lua_getfield(L, -1, "searchers");
+    for (lua_Integer i = 1; lua_geti(L, 5, i) != LUA_TNIL; i++) {
+      lua_pushvalue(L, 1);
+      lua_call(L, 1, 2);
+      if (lua_isfunction(L, -2)) break;
+      lua_pop(L, 2);
+    }
+    if (lua_isfunction(L, -2) && lua_type(L, -1) == LUA_TSTRING) {
+      lua_pop(L, 1);
+      lua_Unsigned count = lua_rawlen(L, 2);
+      if (count >= INT_MAX || !lua_checkstack(L, (int)count + 1))
+        return luaL_error(L, "too many words to run a program with");
+      for (int i = 1; i <= (int)count; i++) lua_rawgeti(L, 2, i);
+      lua_callk(L, (int)count, 1, 0, program_loaded);
+      return program_loaded(L, LUA_OK, 0);
+    }
   }
-  lua_getfield(L, 3, "package");
-  lua_getfield(L, -1, "searchers");
-  lua_geti(L, -1, 2);
-  lua_pushvalue(L, 1);
-  lua_call(L, 1, 2);
-  if (lua_isfunction(L, -2) && lua_type(L, -1) == LUA_TSTRING) {
-    lua_pop(L, 1);
-    lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
-    lua_insert(L, -2);
-    lua_pushvalue(L, 2);
-    lua_pushvalue(L, 1);
-    lua_pushcclosure(L, loader_with_words, 3);
-    lua_setfield(L, -2, name);
-  }
-  return 0;
+  lua_pushboolean(L, 0);
+  return 1;
 }
 
 static void release_database (void *db) { sqlite3_close_v2(db); }

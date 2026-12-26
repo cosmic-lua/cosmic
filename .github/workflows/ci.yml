@@ -7,7 +7,7 @@
 
   "on": {
     # A train (`train/**`) is a branch of reviewed changes on main, one
-    # commit each. Its push runs the train's tests and reports the `ci` check;
+    # merge commit each. Its push runs the train's tests and reports the `ci` check;
     # main then moves to that very commit, and its own push fills the
     # caches. A push to any other branch runs nothing. A manual run of a
     # branch runs what main's daily run does, macOS only when it asks

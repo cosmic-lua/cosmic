@@ -1,4 +1,5 @@
 cosmic/clock.tl
+cosmic/codec.tl
 cosmic/env.tl
 cosmic/failure.tl
 cosmic/fs.tl
@@ -18,8 +19,8 @@ internal/build/test_names.tl
 internal/build/withheld.tl
 internal/cosmic/digests.tl
 internal/cosmic/library_names.tl
+internal/cosmic/measured.tl
 internal/cosmic/waits.tl
-internal/cosmic/wasm.tl
 lang/ast.tl
 lang/boundaries.tl
 lang/boundary_checks.tl
@@ -42,6 +43,7 @@ lang/check/returned.tl
 lang/check/table_literals.tl
 lang/check/tests.tl
 lang/check/unfilled.tl
+lang/check/unused.tl
 lang/check/values.tl
 lang/check/writes.tl
 lang/check_codes.tl
@@ -62,4 +64,3 @@ lang/sql.tl
 lang/syntax_codes.tl
 lang/truthy.tl
 lang/types.tl
-lang/warnings.tl

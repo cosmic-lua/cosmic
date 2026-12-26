@@ -12,6 +12,9 @@
 --- `available` once a run) comes here too: every `cosmic test` waits for
 --- it, and it needs [`internal.build.test_hold`] alone, where dispatch's `-e` would
 --- load the checker to type a chunk.
+---
+--- So does the node of a desktop in a browser tab (`cosmic desktop --node`, [`cmd.cosmic.tabos.main`]), which its page
+--- starts from the database of cosmic itself (cmd/cosmic/static/desktop/worker.js): the page waits for what a start reads.
 
 --- Runs the command line and returns its exit code. `argv` is the
 --- command line, the verb at slot 1.
@@ -36,6 +39,9 @@ local function main(argv: {string}): integer
       return 1
     end
     return 0
+  end
+  if argv[1] == "desktop" and mode == "--node" and argv[3] == nil then
+    return require("cmd.cosmic.tabos.main")(argv)
   end
   return require("cmd.cosmic.dispatch").main(argv)
 end

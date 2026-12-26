@@ -17,11 +17,13 @@
 ---       text(e)
 ---     end
 
-local type Agent = require("cosmic.agent")
+local Agent = require("cosmic.agent")
 local type AgentEdit = require("cosmic.edit")
 local Diff = require("cosmic.diff")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
+local Clock = require("cosmic.clock")
+local Time = require("cosmic.time")
 local Sessions = require("cosmic.agent.sessions")
 local Tools = require("cosmic.agent.tools")
 
@@ -30,10 +32,55 @@ local record Show
   --- the layout `cosmic fix` writes.
   type Arrange = function(code: string): string?
 
-  --- The options of [`Show.session`].
-  record SessionOptions
+  --- The options of [`Show.transcript`].
+  record TranscriptOptions
     --- The most lines shown of one tool result or call input; nil for all of them.
     most_lines?: integer
+    --- The zone of the times in a transcript; nil for UTC.
+    zone?: Time.Zone
+    --- Whether the user's words stand as they were typed, with a mark before each sign that Markdown reads. A reader keeps their spaces
+    --- and lines only where it shows white space as it is.
+    typed?: boolean
+  end
+
+  --- What a record of a session is: the user's words, the agent's, what it thought, a call of a tool with its result, the mark that
+  --- the agent began anew, with nothing of what came before ([`Agent.Session.clear`]), or the note that something else was sent, such as
+  --- an image.
+  enum RecordKind "user" "agent" "thought" "call" "clear" "other" end
+
+  --- One thing that happened in a session ([`Show.records`]).
+  record Record
+    --- What it is.
+    kind: Show.RecordKind
+    --- The words, whole. A call's are what it returned, and another's the API's name for it.
+    text: string
+    --- When its message came, as [`Clock.now_ns`] gives it, where that is known.
+    at?: integer
+    --- The model, where the agent made it and the model is known.
+    model?: string
+    --- A call's tool.
+    tool?: string
+    --- What a call does, in a line.
+    title?: string
+    --- A call's program.
+    code?: string
+    --- A call's input as JSON, where it is no program.
+    input?: string
+    --- Whether a call failed.
+    failed?: boolean
+    --- Whether a call has no result yet: its program still runs, or the agent was ended first.
+    waits?: boolean
+  end
+
+  --- A session read as records ([`Show.records`]).
+  record Records
+    --- What a message, as the API takes it, tells of, in order; with when it came and the model that wrote it, where they are known.
+    --- A call is given once its result is there.
+    read: function(message: Json.Value, at?: integer, model?: string): {Show.Record}
+    --- The same of an object that [`Show.message`] makes, as each line of `cosmic agent show --json` is one. Any other tells nothing.
+    event: function(event: {string: Json.Value}): {Show.Record}
+    --- The calls that still wait for a result.
+    waiting: function(): {Show.Record}
   end
 end
 
@@ -273,10 +320,25 @@ function Show.text(out: function(line: string), err: function(line: string), lay
   end
 end
 
+--- A message of a session as the object that `cosmic agent show --json` and `ask --json` print of it: `type`, the message as the API
+--- takes it, and, where they are known, `at`, when it came, as RFC 3339 writes it in UTC, and the `model` that wrote it. [`Show.records`]
+--- reads such objects.
+---
+--- The mark that the agent began anew ([`Agent.Session.clear`]) is `{type = "clear", at}`.
+function Show.message(message: Json.Value, at?: integer, model?: string): mut {string: Json.Value}
+  local object = Json.object_of(message)
+  local first = Json.object_of((Json.array_of(object and object["content"]) or {})[1])
+  local clear = first ~= nil and first["type"] == "clear"
+  local out: mut {string: Json.Value} = if clear then { type = "clear" } else { type = "message", message = message } end
+  if at ~= nil then out["at"] = Time.format_rfc3339(at, nil, { digits = 3 }) end
+  if model ~= nil and not clear then out["model"] = String.as_utf8(model) end
+  return out
+end
+
 --- The JSON object `cosmic agent ask --json` writes for `e`, or nil for one it writes nothing of (text, which the
 --- message that holds it carries): `{type = "delta", text, index}` for a piece of the model's words (text only) as they arrive,
 --- `{type = "tool", name, input}`, `{type = "result", name, is_error}`, `{type = "blocked", name, caller, reason}`,
---- `{type = "message", message}`, or `{type = "request", request = {model, status, ms, the token counts, cost, warm, summary}}`,
+--- `{type = "message", message, at, model}` ([`Show.message`]), or `{type = "request", request = {model, status, ms, the token counts, cost, warm, summary}}`,
 --- warm true for a request that asked for no reply ([`Agent.Session.warm`]), summary true for one that asked the model
 --- to sum up the conversation ([`Provider.summary`]): neither is a turn.
 local function object_of(e: Agent.Event): Json.Value?
@@ -288,7 +350,7 @@ local function object_of(e: Agent.Event): Json.Value?
   if e.kind == "blocked" then
     return { type = "blocked", name = e.name, caller = e.caller, reason = e.reason }
   end
-  if e.kind == "message" then return { type = "message", message = e.message } end
+  if e.kind == "message" then return Show.message(e.message, e.at, e.model) end
   if e.kind == "request" then
     local q = e.request
     local usage: mut {string: Json.Value} = { model = q.served or q.model, status = q.status, ms = q.ms }
@@ -345,52 +407,231 @@ local function fence(text: string, info: string, most?: integer): string
   return mark .. info .. "\n" .. body .. tail .. "\n" .. mark
 end
 
---- Session `history` ([`Sessions.read`]) as Markdown: a heading, then each message under its role with its text, its
---- thinking in a quote, each tool call and each result in a fence, and what a reply cost.
----
----     local db = assert(Sessions.open(":memory:"))
----     local id = assert(Sessions.start(db, "/", "m", 0))
----     assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
----     local history = assert(Sessions.read(db, id))
----     print(Show.session(history)) -- starts with # Session 1
-function Show.session(history: Sessions.History, options?: Show.SessionOptions): string
-  local most = options and options.most_lines
-  local out: mut {string} = {}
-  table.insert(out, "# Session " .. tostring(history.id))
-  table.insert(out, string.format("%s, started %s UTC, %s, $%.3f", safe(history.cwd), history.started,
-    safe(history.model), history.cost))
-  for _, m in ipairs(history.messages) do
-    local title = "## " .. safe(m.role):gsub("%s", " ")
-    local u = m.usage
-    if u ~= nil then
-      local price = ""
-      local spent = u.cost
-      if spent ~= nil then price = string.format(", $%.4f", spent) end
-      title = title .. string.format(" (%s, %d in, %d out, %d cached, %d ms%s)", safe(u.model), u.input_tokens,
-        u.output_tokens, u.cache_read, u.ms, price)
-    end
-    table.insert(out, title)
-    for _, p in ipairs(m.parts) do
-      if p.kind == "text" then
-        table.insert(out, safe(p.text))
-      elseif p.kind == "thinking" then
-        local quoted: mut {string} = {}
-        for _, line in ipairs(lines_of(safe(p.text))) do
-          table.insert(quoted, "> " .. line)
-        end
-        table.insert(out, table.concat(quoted, "\n"))
-      elseif p.kind == "tool_use" then
-        table.insert(out, "Call `" .. safe(p.name or "?"):gsub("[`\n]", " ") .. "`:")
-        table.insert(out, fence(p.input or "{}", "json", most))
-      elseif p.kind == "tool_result" then
-        table.insert(out, if p.is_error == true then "Result (error):" else "Result:" end)
-        table.insert(out, fence(p.text, "", most))
+--- A call of a tool that waits for its result, when it was made, and the model that made it.
+local record Asked
+  part: Sessions.Part
+  at?: integer
+  model?: string
+end
+
+--- The column after `text`, in which a tab goes on to the next fourth one.
+local function column(text: string): integer
+  local at = 0
+  for c in text:gmatch(".") do
+    at = at + (if c == "\t" then 4 - at % 4 else 1 end)
+  end
+  return at
+end
+
+--- The agent's `text`, for a transcript. A code block that it leaves open is closed, or all that comes after it would be code; a
+--- fence in a list ends with its item. A block quote gets one more level, as one level is the user's words. One in a list stays.
+local function said(text: string): string
+  local lines: mut {string} = {}
+  local open: string? = nil
+  -- The column at which the text of the list item starts that the lines are in, or 0.
+  local item = 0
+  -- Whether the line before is of a paragraph, which no empty item ends, and no number but 1.
+  local para = false
+  -- Whether the line before starts an item and holds nothing else.
+  local empty = false
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local indent = column(line:match("^%s*") or "")
+    local mark, gap = line:match("^( ? ? ?[-*+])(%s*)")
+    if mark == nil then mark, gap = line:match("^( ? ? ?%d+[.)])(%s*)") end
+    local bare = line:gsub("%s", "")
+    local rule = #bare > 2 and (bare:find("^%-+$") ~= nil or bare:find("^%*+$") ~= nil or bare:find("^_+$") ~= nil)
+    local made = line
+    local starts = mark ~= nil and gap ~= nil and not rule and (gap ~= "" or bare == mark:gsub("%s", "")) and
+      (not para or (gap ~= "" and bare ~= mark:gsub("%s", "") and (mark:find("%d") == nil or mark:find("^%s*1[.)]") ~= nil)))
+    local goes_on = false
+    if open ~= nil then
+      local run = line:match("^ ? ? ?(```+)%s*$") or line:match("^ ? ? ?(~~~+)%s*$")
+      if run ~= nil and run:sub(1, #open) == open then open = nil end
+    elseif bare == "" and empty then
+      -- An item that starts with a blank line ends there.
+      item = 0
+    elseif bare ~= "" and (item == 0 or indent < item) then
+      item = 0
+      if starts and mark ~= nil and gap ~= nil then
+        local at = column(mark .. gap)
+        item = if gap == "" or at - #mark > 4 then #mark + 1 else at end
+      elseif line:find("^ ? ? ?>") ~= nil then
+        made = "> " .. line:sub(indent + 1)
       else
-        table.insert(out, "(" .. safe(p.kind) .. ")")
+        open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
+        -- No heading, rule, code or underline of a heading goes on.
+        goes_on = open == nil and not rule and line:find("^ ? ? ?#") == nil and (para or indent < 4) and
+          not (para and bare:find("^[-=]+$") ~= nil)
       end
     end
+    para = goes_on
+    empty = starts and item > 0 and indent < item and mark ~= nil and bare == mark:gsub("%s", "")
+    table.insert(lines, made)
   end
-  return table.concat(out, "\n\n") .. "\n"
+  if open ~= nil then table.insert(lines, open) end
+  return table.concat(lines, "\n")
+end
+
+--- `text` as a block quote, whose marks also hold in it a fence or an element that it leaves open.
+local function quoted(text: string): string
+  return "> " .. text:gsub("\n", "\n> "):gsub("> \n", ">\n")
+end
+
+--- `text` as Markdown that shows it as it was typed. A line that begins with a space has one there that Markdown does not take for its own.
+local function typed(text: string): string
+  local lines: mut {string} = {}
+  for line in String.lines(text) do
+    -- Markdown shows two empty lines as one.
+    local again = line:find("%S") == nil and lines[#lines] == ""
+    local room, rest = (if again then " " else line end):match("^([ \t]*)(.*)$")
+    table.insert(lines, (if room == nil or room == "" then "" else "\u{00A0}" .. room:sub(2) end) .. ((rest or ""):gsub("%s+$", ""):gsub("%p", "\\%0")))
+  end
+  return table.concat(lines, "\n")
+end
+
+--- A call as a record. Its `result` is nil where there is none yet.
+local function called(asked: Asked?, result: Sessions.Part?, at: integer?): Show.Record
+  local call = asked and asked.part
+  local given = (call and call.input) or "{}"
+  local input = Json.object_of((Json.decode(given))) or {}
+  local name = (call and call.name) or "?"
+  local code = input["code"]
+  return { kind = "call", text = if result ~= nil then safe(result.text) else "" end, at = at, model = asked and asked.model, tool = name,
+    title = safe(Show.title(input) or (if name == "run" then "Ran a program" else name .. " " .. Show.input(input) end)),
+    code = if code is string then safe(code) else nil end, input = if code is string then nil else given end,
+    failed = result ~= nil and result.is_error == true, waits = result == nil }
+end
+
+--- Reads a session as what happened in it, for a program that shows it in its own way.
+---
+---     local session = Show.records()
+---     print(session.read({ role = "user", content = "hi" })[1]!.text) -- hi
+function Show.records(): Show.Records
+  local calls: mut {Asked} = {}
+  -- Takes the call `id` off the list.
+  local function answered(id: string?): Asked?
+    for n, one in ipairs(calls) do
+      if one.part.call == id then return table.remove(calls, n) end
+    end
+    return nil
+  end
+  local function read(message: Json.Value, at?: integer, model?: string): {Show.Record}
+    local out: mut {Show.Record} = {}
+    for _, m in ipairs(Sessions.messages({ message })) do
+      for _, p in ipairs(m.parts) do
+        -- The first line keeps its indent, which may be that of code.
+        local words = ("\n" .. safe(p.text)):gsub("^%s*\n", ""):gsub("%s+$", "")
+        if p.kind == "text" then
+          -- A note on the budget has the user's role and is not the user's.
+          if words ~= "" and not (m.role == "user" and Agent.is_budget_note(p.text)) then
+            table.insert(out, if m.role == "user" then { kind = "user", text = words, at = at } else
+              { kind = "agent", text = words, at = at, model = model } end)
+          end
+        elseif p.kind == "thinking" then
+          if words ~= "" then
+            table.insert(out, { kind = "thought", text = words, at = at, model = model })
+          end
+        elseif p.kind == "tool_use" then
+          table.insert(calls, { part = p, at = at, model = model })
+        elseif p.kind == "tool_result" then
+          table.insert(out, called(answered(p.call), p, at))
+        elseif p.kind == "clear" then
+          -- A call from before it gets no result any more.
+          while true do
+            local one = table.remove(calls, 1)
+            if one == nil then break end
+            table.insert(out, called(one, nil, one.at))
+          end
+          table.insert(out, { kind = "clear", text = "", at = at })
+        else
+          table.insert(out, { kind = "other", text = safe(p.kind), at = at })
+        end
+      end
+    end
+    return out
+  end
+  local function waiting(): {Show.Record}
+    local out: mut {Show.Record} = {}
+    for _, one in ipairs(calls) do
+      table.insert(out, called(one, nil, one.at))
+    end
+    return out
+  end
+  local function event(object: {string: Json.Value}): {Show.Record}
+    local at, _ = Time.parse_rfc3339(Json.string_of(object["at"]) or "")
+    local message = object["message"]
+    if object["type"] == "clear" then
+      return read({ role = "assistant", content = Json.array({ { type = "clear" } }) }, at)
+    elseif object["type"] == "message" and message ~= nil then
+      return read(message, at, Json.string_of(object["model"]))
+    end
+    return {}
+  end
+  return { read = read, event = event, waiting = waiting }
+end
+
+--- What writes each record of a session to `out` as Markdown, for a transcript that grows: the user's words are a block quote, the
+--- agent's are plain, with its own quotes two levels deep or more, and each call is a `<details>` whose summary is its title. Its input
+--- and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text.
+---
+--- A divider, a rule and the time in `zone` as RFC 3339 writes it, stands before the first record that has a time, the first of a new
+--- day, and one that comes an hour or more after the one before. Where another model answers than before, a line says so.
+---
+---     local write = Show.transcript(function(text: string) io.write(text) end)
+---     write({ kind = "user", text = "hi" }) -- writes > hi
+function Show.transcript(out: function(text: string), options?: Show.TranscriptOptions): function(one: Show.Record)
+  local most = options and options.most_lines
+  local zone = (options and options.zone) or Time.UTC
+  local begun = false
+  local last: integer? = nil
+  local by: string? = nil
+  local function put(text: string)
+    out((if begun then "\n" else "" end) .. text .. "\n")
+    begun = true
+  end
+  local function fold(summary: string, parts: {string})
+    local line = summary:gsub("%s+", " "):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+    put("<details>\n<summary>" .. line .. "</summary>\n\n" .. table.concat(parts, "\n\n") .. "\n\n</details>")
+  end
+  return function(one: Show.Record)
+    local time, before = one.at, last
+    if time ~= nil then
+      if before == nil or time - before >= Clock.hours(1) or Time.format_date(before, zone) ~= Time.format_date(time, zone) then
+        -- A rule at the very start would open front matter.
+        if begun then put("---") end
+        put("*" .. Time.format_rfc3339(time - time % Clock.seconds(1), zone) .. "*")
+      end
+      last = time
+    end
+    local model = one.model
+    if model ~= nil then
+      if by ~= nil and by ~= model then
+        put("*From here, " .. (safe(model):gsub("[%c*_`<>%[%]\\]", "")) .. " answers.*")
+      end
+      by = model
+    end
+    if one.kind == "user" then
+      put(quoted(if options ~= nil and options.typed == true then typed(one.text) else one.text end))
+    elseif one.kind == "agent" then
+      put(said(one.text))
+    elseif one.kind == "thought" then
+      fold("Thought", { quoted(one.text) })
+    elseif one.kind == "call" then
+      local code = one.code
+      local parts: mut {string} = {}
+      table.insert(parts, if code ~= nil then fence(code, "teal", most) else fence(one.input or "{}", "json", most) end)
+      if one.text ~= "" then
+        table.insert(parts, fence(one.text, if one.failed == true then "error" else "output" end, most))
+      end
+      if one.waits == true then table.insert(parts, "*No result yet.*") end
+      fold(one.title or "", parts)
+    elseif one.kind == "clear" then
+      put("---")
+      put("*The agent begins anew here.*")
+    else
+      put(quoted("(" .. one.text .. ")"))
+    end
+  end
 end
 
 return Show

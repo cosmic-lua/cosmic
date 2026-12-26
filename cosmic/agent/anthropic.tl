@@ -6,6 +6,7 @@
 --- ([`cosmic.agent.compaction`]) that the API itself wrote and signed, so
 --- that the thinking in what comes after it still holds.
 
+local Auth = require("cosmic.agent.auth")
 local Compaction = require("cosmic.agent.compaction")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
@@ -117,10 +118,8 @@ local function context(model: string): Provider.Context?
 end
 
 local function headers(signed: {string: string}, drops_thinking: boolean): {string: string}
-  local h: mut {string: string} = { ["content-type"] = "application/json", ["anthropic-version"] = VERSION }
-  for k, v in pairs(signed) do
-    h[k] = v
-  end
+  local h = Auth.headers(signed)
+  h["anthropic-version"] = h["anthropic-version"] or VERSION
   local more = signed["anthropic-beta"]
   local betas = if drops_thinking then BETAS .. "," .. BINDING else BETAS end
   h["anthropic-beta"] = if more ~= nil then betas .. "," .. more else betas end

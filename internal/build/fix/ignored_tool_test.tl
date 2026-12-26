@@ -97,6 +97,17 @@ local function test_without_git_node_modules_is_still_skipped(tmp: string)
   assert(assert(result.stdout):find("node_modules", 1, true) == nil, result.stdout)
 end
 
+--- A repository that cosmic.git refuses says that its ignored paths are not known; no repository at all says nothing.
+local function test_a_refused_repository_is_said(tmp: string)
+  local said = "the ignored paths of"
+  local root = project(tmp, "project", true)
+  git(root, { "config", "core.sharedRepository", "group" })
+  local refused = assert(run(root, { "fix" }).stdout)
+  assert(refused:find(said, 1, true) ~= nil and refused:find("core.sharedRepository", 1, true) ~= nil, refused)
+  local plain = assert(run(project(tmp, "plain", false), { "fix" }).stdout)
+  assert(plain:find(said, 1, true) == nil, plain)
+end
+
 --- A negation un-ignores one file of an ignored directory's contents: it is a target again.
 local function test_a_negated_path_is_a_link_again(tmp: string)
   local root = project(tmp, "project", true)

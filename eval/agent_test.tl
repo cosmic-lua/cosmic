@@ -1405,17 +1405,8 @@ local function asked_for(name: string): string
   return asked
 end
 
-local function test_a_task_that_changes_sources_is_granted_them_and_a_dropped_bullet_gives_a_text()
-  assert(asked_for("append-many"):find("--grant .:rwxc --run-text /o/t/text Add the line", 1, true) ~= nil,
-    asked_for("append-many"))
-  assert(asked_for("todos"):find("--grant", 1, true) == nil)
-  -- Each task on the fixture that is checked by the hash of a source changes one.
-  for _, task in ipairs(Agent.tasks) do
-    if task.fixture == nil then
-      local hashed = task.check:find("sha256sum", 1, true) ~= nil
-      assert(hashed == (task.edits_sources == true), task.name)
-    end
-  end
+local function test_a_dropped_bullet_gives_a_text()
+  assert(asked_for("append-many"):find("--run-text /o/t/text Add the line", 1, true) ~= nil, asked_for("append-many"))
 end
 
 --- A round of one run by [`Agent.main`] with `more` on its command line, in `tmp`: its exit status, how often the agent

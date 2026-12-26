@@ -34,6 +34,7 @@
 --- @public
 
 local Cipher = require("cosmic.cipher")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Key = require("cosmic.key")
 local NoiseState = require("internal.cosmic.noise_state")
@@ -56,45 +57,6 @@ local RESPONSE_PAYLOAD <const> = 48
 local TAG <const> = 16
 local MAX_MESSAGE <const> = 4096
 local MAX_PLAINTEXT <const> = MAX_MESSAGE - HEADER - TAG
-
---- One direction's turn: who reads, or who writes, now. A second caller
---- waits for the first to end, so two tasks never interleave a frame.
-local record Turn
-  --- Whether a caller holds it.
-  mut busy: boolean
-  --- The callers that wait for it, made by the first: a Notifier is made
-  --- only in a run, and a connection is used outside one too.
-  mut waiters?: Poll.Notifier
-end
-
---- Waits for `turn`, then holds it; nil and why when the wait fails.
-local function take(turn: Turn): (true) | (nil, Failure)
-  while turn.busy do
-    local waiters = turn.waiters or Poll.notifier()
-    turn.waiters = waiters
-    local ok, why = waiters:wait()
-    if ok == nil then return nil, why end
-  end
-  turn.busy = true
-  return true
-end
-
---- Gives `turn` up, waking the next caller.
-local function give(turn: Turn)
-  turn.busy = false
-  local waiters = turn.waiters
-  if waiters ~= nil then waiters:notify_one() end
-end
-
---- A turn held by a `<close>` local, given back when its block ends,
---- however it ends.
-local class Holding
-  turn: Turn
-
-  function __close(self)
-    give(self.turn)
-  end
-end
 
 --- The nonce of the `n`th message of a direction: 4 zero bytes and `n`
 --- as 8 big-endian bytes. It is big-endian where WireGuard's is
@@ -209,10 +171,10 @@ local class Secured is Noise.Conn
   mut ended: boolean
   --- Internal: whether the connection was closed.
   mut closed: boolean
-  --- Internal: the reading side's turn.
-  read_turn: Turn
-  --- Internal: the writing side's turn.
-  write_turn: Turn
+  --- Internal: held by the read under way, so two never share a frame.
+  reading: Poll.Lock
+  --- Internal: held by the write under way.
+  writing: Poll.Lock
 
   --- Ends both sides and closes the stream beneath, the reader and the
   --- writer; a read or write that waits fails. Safe to call more than once.
@@ -318,9 +280,9 @@ local class Secured is Noise.Conn
     if max_bytes ~= nil and max_bytes < 1 then
       error("tailnet.noise: max_bytes must be at least 1", 2)
     end
-    local ok, why = take(self.read_turn)
+    local ok, why = self.reading:acquire()
     if ok == nil then return nil, why end
-    local _ <close>: Holding = { turn = self.read_turn }
+    local _ <close> = Defer.new(function() self.reading:release() end)
     while self.plain == "" do
       if self.closed then return nil, refuse("the connection is closed") end
       local failure = self.rx_failure
@@ -341,9 +303,9 @@ local class Secured is Noise.Conn
   --- [`Failure`], after which every write fails, since the peer's count of
   --- frames may no longer be this side's. An empty `data` sends nothing.
   function write(self, data: string): (true) | (nil, Failure)
-    local ok, why = take(self.write_turn)
+    local ok, why = self.writing:acquire()
     if ok == nil then return nil, why end
-    local _ <close>: Holding = { turn = self.write_turn }
+    local _ <close> = Defer.new(function() self.writing:release() end)
     if self.closed then return nil, refuse("the connection is closed") end
     local failure = self.tx_failure
     if failure ~= nil then return nil, failure end
@@ -372,7 +334,7 @@ local function new_conn(source: Stream.Reader, sink: Stream.Writer, version: int
   local c: Secured = {
     version = version, peer = peer, handshake_hash = h, source = source, sink = sink, rx_key = rx_key,
     tx_key = tx_key, rx_failure = nil, tx_failure = nil, skip = nil, rx_count = 0, tx_count = 0, raw = "", plain = "", ended = false, closed = false,
-    read_turn = { busy = false }, write_turn = { busy = false },
+    reading = Poll.lock("tailnet.noise: another read is under way"), writing = Poll.lock("tailnet.noise: another write is under way"),
   }
   return c
 end

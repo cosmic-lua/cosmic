@@ -1,3 +1,4 @@
+// run.mjs: by hand
 // The time to the first prompt: a new browser each time, then the page again, at a slow and at a fast line.
 const {chromium}=require('playwright'),fs=require('fs');(async()=>{const url=process.argv[2]??'http://localhost:8092/',out={};
 for(const [name,mbit] of [['fast',0],['10Mbit',10]]){const first=[],again=[];for(let i=0;i<(mbit?3:7);i++){const d=require('./lib.cjs').dir+'/first-'+i;fs.rmSync(d,{recursive:true,force:true});const c=await chromium.launchPersistentContext(d,{viewport:{width:1200,height:760}}),p=c.pages()[0],s=await c.newCDPSession(p);

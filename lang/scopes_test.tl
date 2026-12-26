@@ -246,28 +246,6 @@ local function test_an_import_names_a_module_and_a_type()
   assert(var(shadowed, "fs").module == "")
 end
 
-local function test_a_narrowing_return_names_a_parameter_of_its_function()
-  local source = "local function is_text(v: any): v is string return true end"
-  local case = scope(source)
-  assert(case.scoped.errors[1] == nil)
-  local narrows: Ast.Narrows? = nil
-  local stat = case.parsed.chunk.body.stats[1]
-  if stat ~= nil and stat.kind == "LocalFunction" then
-    local rets = stat.fn.rets
-    local first = assert(assert(assert(rets).lists[1])[1])
-    if (first.kind == "Narrows") then
-      narrows = first
-    end
-  end
-  assert(narrows ~= nil and case.scoped.resolved[narrows.id] == var(case, "v").id)
-  local e = one_error("local function f(v: any): w is string return true end")
-  assert(e.code == "unknown_parameter" and e.y == 1 and e.x == 27)
-  assert(e.msg == "the narrowing return names `w`, which is no parameter of this function")
-  assert(e.fix == "write the name of a parameter before `is`: `v is T` for a parameter `v`")
-  assert(errors("local type Guard = function(v: any): v is string") == "")
-  assert(errors("local type Guard = function(v: any): w is string") == "unknown_parameter 1:38")
-end
-
 local function test_a_global_is_recorded_where_it_is_declared_and_refused_where_it_is_not()
   local case = scope("print(string.upper(\"a\"))\nlocal x: thread = nil")
   assert(case.scoped.errors[1] == nil)

@@ -4,7 +4,6 @@
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
 local Ceilings = require("internal.build.ceilings")
-local ErrorRender = require("internal.build.error_render")
 local Globals = require("internal.build.syntax_globals")
 local Lexer = require("lang.lexer")
 local Markers = require("internal.build.markers")
@@ -98,7 +97,7 @@ end
 --- What a build refuses of `text` before it checks it, and the plan it compiles it by: a `global`, an analysis it refuses (a
 --- [`Test.policy`] it does not take), a policy outside a test, a test that returns a value or an example that returns none.
 --- With `own_tree`, the plan of a standard-library module carries its stub, which cosmic's own build holds it to. A `generated`
---- text is a template's Teal, whose warnings a build discounts as it does a generated module's. A text the checker does
+--- text is a template's Teal. A text the checker does
 --- not parse has no plan, and is refused with the parser's error, which stops the build there. A `reading` of the same text
 --- is taken as its parse.
 function syntax_read.plan_of(name: string, text: string, path: string, kind: string, own_tree: boolean,
@@ -114,7 +113,7 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
     local other = first.other
     refusals[1] = { line = said.line, column = said.column, message = said.message, code = said.code,
       offset = first.offset, length = first.length, other = if other ~= nil then other.offset else nil end,
-      other_length = if other ~= nil then other.length else nil end, severity = said.severity }
+      other_length = if other ~= nil then other.length else nil end }
     return { plan = nil, refusals = refusals, halted = true, parsed = false, requires = {},
       chunk = nil, known = nil }
   end
@@ -186,8 +185,8 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
     known = known }
 end
 
---- The refusals `told` tells, one each. One of the checker's is at the place the checker gave it, with the span at fault, the
---- second place, and whether it is a warning or a hint; any other is where its words place it ([`plan.refusal_of`]). A line
+--- The refusals `told` tells, one each. One of the checker's is at the place the checker gave it, with the span at fault and the
+--- second place; any other is where its words place it ([`plan.refusal_of`]). A line
 --- that counts errors is left out: a list of the errors in an editor, each at its place, has no use for it.
 function syntax_read.refusals_of(told: {Driver.Told}): mut {Refusal}
   local out: mut {Refusal} = {}
@@ -199,7 +198,6 @@ function syntax_read.refusals_of(told: {Driver.Told}): mut {Refusal}
         line = problem.y, column = problem.x, message = plan.refusal_of(line.text).message, code = problem.code,
         offset = problem.offset, length = problem.length, other = if other ~= nil then other.offset else nil end,
         other_length = if other ~= nil then other.length else nil end,
-        severity = if problem.kind == "error" then "error" elseif problem.kind == "hint" then "hint" else "warning" end,
       }
     elseif line.count == nil and line.text ~= "" then
       out[#out + 1] = plan.refusal_of(line.text)
@@ -231,7 +229,7 @@ local function add_stale(refusals: mut {Refusal}, file: string, text: string, st
 end
 
 --- What the checker refuses of the module `compiled` in the program of `pipeline` that a session holds ([`internal.build.lsp.held`]),
---- whose text is the document's, the calls a build completes completed ([`TreeProgram.splice`]): every error and warning the checker finds and what else the pipeline
+--- whose text is the document's, the calls a build completes completed ([`TreeProgram.splice`]): every error the checker finds and what else the pipeline
 --- refuses ([`Pipeline.review`]: in a module of the discipline its contracts and the calls it judged no rule of, in a
 --- standard-library module its stub, the generator's own refusals), each worded as a build words it. The checker's errors are
 --- refusals here: the checker words them itself ([`internal.build.error_render`]). A declaration file is checked and
@@ -252,11 +250,6 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
   local told: mut {Driver.Told} = {}
   for _, line in ipairs(build:held(outcome, pipeline.project ~= true, nil, stale)) do
     told[#told + 1] = line
-  end
-  if not outcome.broken then
-    for _, warning in ipairs(outcome.warnings) do
-      told[#told + 1] = { text = ErrorRender.line(compiled.file, warning), file = compiled.file, problem = warning }
-    end
   end
   return syntax_read.refusals_of(told), stale
 end

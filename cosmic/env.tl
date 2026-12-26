@@ -43,6 +43,8 @@ local record Env
     "COSMIC_WEB_BOOT"
     --- "1" is development mode.
     "COSMIC_WEB_DEV"
+    --- The file that a program keeps its measures in.
+    "COSMIC_MEASURE"
     --- The roots clients trust by default.
     "COSMIC_CA_ROOTS"
     --- The lock's path, handed to a child that would take it.
@@ -93,8 +95,6 @@ local record Env
     "COSMIC_TEST_SANDBOX"
     --- For a test of the runner alone: "1" fails each copy that writes closure stores.
     "COSMIC_TEST_STORE_COPIES_FAIL"
-    --- For a test of the runner alone: the core the store is keyed to.
-    "COSMIC_TEST_STORE_RUNTIME"
     --- For a test of the runner alone: salts the store key.
     "COSMIC_TEST_STORE_SALT"
     --- The seconds a test may run.

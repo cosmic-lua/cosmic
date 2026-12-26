@@ -30,7 +30,8 @@ function LoadModule.load(name: string): any
 end
 
 function LoadModule.run(name: string, words: {string}): any
-  Compiled.give_words(name, words)
+  local ran, value = Compiled.run(name, words)
+  if ran then return value end
   return (LoadModule.load(name))
 end
 

@@ -4,7 +4,7 @@
 --- stack's answers to them: a SYN-ACK, a reset, an echo reply.
 
 local Codec = require("cosmic.codec")
-local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Packet = require("cosmic.netstack.packet")
 local tcp = require("cosmic.netstack.tcp")
 
@@ -83,10 +83,10 @@ local function test_packets_linux_wrote_read_back()
 end
 
 local function test_a_stack_answers_linuxs_syn()
-  local stack = assert(Netstack.new({ addresses = { "100.64.0.5" }, seed = 1 }))
+  local stack = NetstackFixture.held({ addresses = { "100.64.0.5" }, seed = 1 })
   -- No listener: a reset that acks the SYN.
   stack:input(bytes(LINUX_SYN))
-  local out = stack:packets()
+  local out = NetstackFixture.sent(stack)
   assert(#out == 1)
   local reply = assert(Packet.parse(out[1]!))
   assert(Packet.text(reply.destination) == "100.64.0.1")
@@ -97,14 +97,14 @@ local function test_a_stack_answers_linuxs_syn()
   -- A listener: a SYN-ACK with this end's MSS and window scale.
   assert(stack:listen(8080))
   stack:input(bytes(LINUX_SYN))
-  out = stack:packets()
+  out = NetstackFixture.sent(stack)
   assert(#out == 1)
   local answer = assert(tcp.parse(Packet.payload(assert(Packet.parse(out[1]!)))))
   assert(answer.flags == (tcp.SYN | tcp.ACK) and answer.ack == 0x364435cb, tostring(answer.flags))
   assert(answer.mss == 1240 and answer.scale ~= nil)
   -- The same SYN again (the SYN-ACK was lost): the SYN-ACK again.
   stack:input(bytes(LINUX_SYN))
-  local again = assert(tcp.parse(Packet.payload(assert(Packet.parse(stack:packets()[1]!)))))
+  local again = assert(tcp.parse(Packet.payload(assert(Packet.parse(NetstackFixture.sent(stack)[1]!)))))
   assert(again.flags == (tcp.SYN | tcp.ACK) and again.seq == answer.seq)
 end
 
@@ -126,7 +126,7 @@ local record Ping
 end
 
 local function test_a_stack_answers_a_ping_over_both_families()
-  local stack = assert(Netstack.new({ addresses = { "100.64.0.5", "fd7a:115c:a1e0::5" } }))
+  local stack = NetstackFixture.held({ addresses = { "100.64.0.5", "fd7a:115c:a1e0::5" } })
   local pings: {Ping} = {
     { from = "100.64.0.1", to = "100.64.0.5", request = 8, reply = 0 },
     { from = "fd7a:115c:a1e0::1", to = "fd7a:115c:a1e0::5", request = 128, reply = 129 },
@@ -136,7 +136,7 @@ local function test_a_stack_answers_a_ping_over_both_families()
     local destination = assert(Packet.address(case.to))
     local rest = string.pack(">I2I2", 0x1234, 7) .. "ping data"
     stack:input(echo(source, destination, case.request, rest))
-    local out = stack:packets()
+    local out = NetstackFixture.sent(stack)
     assert(#out == 1, case.from)
     local reply = assert(Packet.parse(out[1]!))
     assert(reply.source == destination and reply.destination == source)
@@ -149,11 +149,11 @@ local function test_a_stack_answers_a_ping_over_both_families()
   local bad = echo(assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.5")), 8, "abcd")
   bad = bad:sub(1, -2) .. "e"
   stack:input(bad)
-  assert(#stack:packets() == 0 and stack.counts.why == "a bad ICMP checksum", stack.counts.why)
+  assert(#NetstackFixture.sent(stack) == 0 and stack.counts.why == "a bad ICMP checksum", stack.counts.why)
 end
 
 local function test_malformed_packets_are_dropped_and_said_why()
-  local stack = assert(Netstack.new({ addresses = { "100.64.0.5" } }))
+  local stack = NetstackFixture.held({ addresses = { "100.64.0.5" } })
   local syn = bytes(LINUX_SYN)
   local cases: {{string}} = {
     { "", "an empty packet" },
@@ -167,7 +167,7 @@ local function test_malformed_packets_are_dropped_and_said_why()
     stack:input(case[1]!)
     assert(stack.counts.why == case[2], case[2]! .. ": " .. stack.counts.why)
   end
-  assert(stack.counts.dropped == #cases and #stack:packets() == 0)
+  assert(stack.counts.dropped == #cases and #NetstackFixture.sent(stack) == 0)
   -- To another address.
   local other = Packet.ipv4(assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.9")), 6, "")
   stack:input(other)
@@ -222,13 +222,13 @@ local function test_a_source_route_or_a_misplaced_header_is_refused()
 end
 
 local function test_a_ping_whose_reply_is_past_the_mtu_is_dropped()
-  local stack = assert(Netstack.new({ addresses = { "100.64.0.5" } }))
+  local stack = NetstackFixture.held({ addresses = { "100.64.0.5" } })
   local source, destination = assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.5"))
   stack:input(echo(source, destination, 8, string.rep("p", 1280)))
-  assert(#stack:packets() == 0 and stack.counts.why == "an echo request whose reply is past the MTU",
+  assert(#NetstackFixture.sent(stack) == 0 and stack.counts.why == "an echo request whose reply is past the MTU",
     stack.counts.why)
   stack:input(echo(source, destination, 8, string.rep("p", 1280 - 28)))
-  assert(#stack:packets() == 1)
+  assert(#NetstackFixture.sent(stack) == 1)
 end
 
 --- Packet.header is the header Packet.ip writes before a payload of that
@@ -266,9 +266,9 @@ end
 --- over its own bytes alone: the stack answers it as it answers the
 --- packet unpadded.
 local function test_a_padded_syn_is_answered_as_the_bare_one()
-  local stack = assert(Netstack.new({ addresses = { "100.64.0.5" }, seed = 1 }))
+  local stack = NetstackFixture.held({ addresses = { "100.64.0.5" }, seed = 1 })
   stack:input(bytes(LINUX_SYN) .. "\1\2\3")
-  local out = stack:packets()
+  local out = NetstackFixture.sent(stack)
   assert(#out == 1, "the padded SYN is answered")
   local rst = assert(tcp.parse(Packet.payload(assert(Packet.parse(out[1]!)))))
   assert(rst.flags == (tcp.RST | tcp.ACK) and rst.ack == 0x364435cb)
@@ -292,32 +292,39 @@ local function test_addresses_are_those_of_the_header()
   end
 end
 
---- A queue that never empties holds only what waits, whatever went
---- through it.
+--- The queue holds nothing once a call is done, and keeps a few entries to
+--- fill again, whatever went through it.
 local function test_the_packet_queue_holds_only_what_waits()
-  local stack = assert(Netstack.new({ addresses = { "100.64.0.1" } }))
+  local stack = NetstackFixture.held({ addresses = { "100.64.0.1" } })
   local request = echo("\100\64\0\2", "\100\64\0\1", 8, "\0\1\0\1hi")
-  stack:input(request)
   for _ = 1, 1000 do
     stack:input(request)
-    assert(stack:next_packet(0))
+  end
+  assert(#NetstackFixture.sent(stack) == 1000 and next(stack.out) == nil and #stack.spare == 1)
+  -- A queue that never empties holds what waits alone.
+  stack:send("\100\64\0\2", "head")
+  for _ = 1, 1000 do
+    stack:send("\100\64\0\2", "head")
+    assert(stack:pop() == "head")
   end
   local held = 0
   for _ in pairs(stack.out) do
     held = held + 1
   end
   assert(held == 1, tostring(held) .. " held")
+  assert(stack:pop() == "head" and next(stack.out) == nil)
   for _ = 1, 200 do
     stack:send("\100\64\0\2", "head")
   end
-  assert(#stack:packets() == 201 and next(stack.out) == nil)
+  stack:tick()
+  assert(#NetstackFixture.sent(stack) == 200 and next(stack.out) == nil)
   assert(#stack.spare == 64, tostring(#stack.spare) .. " spare")
 end
 
 --- A queue entry filled again for a packet with no rest has none of the
 --- one before, which may be another connection's data.
 local function test_a_queue_entry_filled_again_keeps_nothing()
-  local stack = assert(Netstack.new({ addresses = { "100.64.0.1" } }))
+  local stack = NetstackFixture.held({ addresses = { "100.64.0.1" } })
   stack:send("\100\64\0\2", "head", "a secret", 3, 8)
   local head, rest, first, last = stack:pop()
   assert(head .. rest:sub(first, last) == "headsecret" and #stack.spare == 1)

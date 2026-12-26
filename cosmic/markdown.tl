@@ -9,8 +9,9 @@
 --- a plain string cannot stand in for it. It is safe by construction, not
 --- by a filter run afterwards:
 ---
---- - Raw HTML in the text is text. `<script>` shows as `&lt;script&gt;`;
----   an entity such as `&lt;` is shown as typed, not decoded.
+--- - Raw HTML in the text is text, but for `<details>` (below). `<script>`
+---   shows as `&lt;script&gt;`; an entity such as `&lt;` is shown as typed,
+---   not decoded.
 --- - Every URL goes through [`Html.href`]: `http`, `https`, `mailto` and
 ---   relative URLs pass, and anything else (`javascript:`, `data:`) becomes
 ---   `about:invalid`.
@@ -26,10 +27,17 @@
 --- - Blocks: paragraphs, ATX and setext headings, fenced and indented code,
 ---   block quotes, bullet and numbered lists (nested by indent), thematic
 ---   breaks and tables with alignment.
+--- - A part that is folded: a line `<details>` or `<details open>`, then
+---   `<summary>text</summary>` on that line or the next, blocks, and a line
+---   `</details>`. The summary is no Markdown, and its `&lt;`, `&gt;` and
+---   `&amp;` are read. A part that does not close is text.
 --- - Inline: code spans, `*`/`_` emphasis, `**`/`__` strong, `~~` strike,
 ---   backslash escapes, hard breaks, `[text](url "title")` links and
 ---   `<https://...>` autolinks.
---- - Left out: link reference definitions, raw HTML, entities, bare URLs
+--- - A time as RFC 3339 writes it, with its zone (`2026-12-25T18:11:05-08:00`),
+---   is a `<time>`, for a page to show in its own way. Not so in code, in a
+---   link's text or as a part of a longer word.
+--- - Left out: link reference definitions, other raw HTML, entities, bare URLs
 ---   and e-mail addresses turned into links, task-list boxes, footnotes,
 ---   and "lazy" lines (a line of a quote or an item needs its `>` or its
 ---   indent).
@@ -286,6 +294,36 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
   return { label = label, dest = unescape(dest), title = unescape(title), stop = after + 1 }
 end
 
+--- The bytes `from` to `to` of `all`, in which nothing is markup, as HTML with each time in it a `<time>`.
+local function timed(all: string, from_byte: integer, to: integer): string
+  local text = all:sub(from_byte, to)
+  if text:find("%dT%d") == nil then return esc(text) end
+  local out: mut {string} = {}
+  local pos, from = 1, 1
+  while true do
+    local first, last = text:find("%f[%w]%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d", from)
+    if first == nil or last == nil then break end
+    local _, fraction = text:find("^%.%d+", last + 1)
+    local whole = fraction or last
+    local _, zone = text:find("^Z%f[^%w]", whole + 1)
+    if zone == nil then
+      _, zone = text:find("^[+-]%d%d:%d%d%f[^%w]", whole + 1)
+    end
+    -- One that is part of a longer word, as a file's name or a URL, is that word's.
+    local start = from_byte + first - 1
+    local before = all:sub(math.max(1, start - 4), start - 1)
+    local after = if zone ~= nil then all:sub(from_byte + zone, from_byte + zone + 3) else "" end
+    if zone ~= nil and before:find("[/=&?+%%@#.-]$") == nil and before:find("%w\\?_+$") == nil and
+        after:find("^[/=&?+%%@#-]") == nil and after:find("^[.:]%w") == nil and after:find("^\\?_+%w") == nil then
+      local time = text:sub(first, zone)
+      table.insert(out, esc(text:sub(pos, first - 1)) .. '<time datetime="' .. time .. '">' .. time .. "</time>")
+      pos = zone + 1
+    end
+    from = (zone or whole) + 1
+  end
+  return table.concat(out) .. esc(text:sub(pos))
+end
+
 --- The HTML of one run of inline text (no block structure in it). `in_link` is true inside a link's text,
 --- where another link may not open and an image is only its text. `depth` is how many links' texts hold it: at
 --- `MAX_DEPTH` a `[` is text.
@@ -295,6 +333,9 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   local len = #text
   local fails = 0
   local runs = runs_of(text)
+  local function words(first: integer, last: integer): string
+    return if in_link then esc(text:sub(first, last)) else timed(text, first, last) end
+  end
 
   local function skip_spaces(from: integer): integer
     local _, e = text:find("^ *", from)
@@ -304,19 +345,20 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   while pos <= len do
     local hit = text:find("[`\\*_~%[!<\n]", pos)
     if hit == nil then
-      nodes[#nodes + 1] = esc(text:sub(pos))
+      nodes[#nodes + 1] = words(pos, len)
       break
     end
     local c = text:sub(hit, hit)
     local seg = text:sub(pos, hit - 1)
+    local began = pos
     pos = hit + 1
     if c == "\n" then
       local k = #seg
       while k > 0 and seg:byte(k) == 32 do k = k - 1 end
-      nodes[#nodes + 1] = esc(seg:sub(1, k)) .. (if #seg - k >= 2 then "<br>\n" else "\n" end)
+      nodes[#nodes + 1] = words(began, began + k - 1) .. (if #seg - k >= 2 then "<br>\n" else "\n" end)
       pos = skip_spaces(pos)
     else
-      if seg ~= "" then nodes[#nodes + 1] = esc(seg) end
+      if seg ~= "" then nodes[#nodes + 1] = words(began, hit - 1) end
       if c == "\\" then
         local nx = text:sub(pos, pos)
         if nx == "\n" then
@@ -670,6 +712,46 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
   return table.concat(out), i
 end
 
+--- `text` of a summary, with the entities in it that a writer needs for any text.
+local function plain(text: string): string
+  return (text:gsub("&(%a+);", { lt = "<", gt = ">", amp = "&" }))
+end
+
+--- What stands behind the `<details>` that `l` begins with, and whether it is open; nil where `l` begins no folded part.
+local function folds(l: string): string?, boolean
+  local how, rest = l:match("^ ? ? ?<details( ?[a-z]*)>[ \t]*(.-)[ \t]*$")
+  if rest == nil or (how ~= "" and how ~= " open") then return nil, false end
+  if rest ~= "" and rest:find("^<summary>.*</summary>$") == nil then return nil, false end
+  return rest, how ~= ""
+end
+
+--- The line of the `</details>` for each line that begins a folded part, where it has one. A line in a fence is neither,
+--- nor is one in a list's item, whose blocks are walked by themselves.
+local function folded(lines: {string}): {integer: integer}
+  local ends: mut {integer: integer} = {}
+  local open: mut {integer} = {}
+  local fence: Fence? = nil
+  local item = 0
+  for i, l in ipairs(lines) do
+    if fence ~= nil then
+      if closes_fence(l, fence) then fence = nil end
+      continue
+    end
+    if item > 0 and (is_blank(l) or indent(l) >= item) then continue end
+    local m = if is_thematic(l) then nil else marker(l) end
+    item = if m ~= nil then m.width else 0 end
+    if l:find("^ ? ? ?</details>[ \t]*$") ~= nil then
+      local start = table.remove(open)
+      if start ~= nil then ends[start] = i end
+    elseif folds(l) ~= nil then
+      open[#open + 1] = i
+    else
+      fence = open_fence(l)
+    end
+  end
+  return ends
+end
+
 --- The HTML of `blocks`, those of a tight list's item or others.
 function Walk.html(blocks: {string | Paragraph}, tight: boolean): string
   local out: mut {string} = {}
@@ -690,15 +772,33 @@ function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string
   local apart = false
   local i = 1
   local n = #lines
+  local ends: {integer: integer} = if depth < MAX_DEPTH then folded(lines) else {} end
   while i <= n do
     local l = at(lines, i)
     local fence = open_fence(l)
+    local stop = ends[i]
     local heading = atx(l)
     local quoted = quote_body(l)
     local m = if depth < MAX_DEPTH and quoted == nil and not is_thematic(l) then marker(l) else nil end
     if not is_blank(l) and #out > 0 and is_blank(at(lines, i - 1)) then apart = true end
     if is_blank(l) then
       i = i + 1
+    elseif stop ~= nil then
+      local summary, open = folds(l)
+      i = i + 1
+      if summary == "" and i < stop then
+        summary = at(lines, i):match("^[ \t]*(<summary>.*</summary>)[ \t]*$")
+        if summary ~= nil then i = i + 1 end
+      end
+      local head = (summary or ""):match("^<summary>(.*)</summary>$")
+      local body: mut {string} = {}
+      for j = i, stop - 1 do
+        table.insert(body, at(lines, j))
+      end
+      out[#out + 1] = (if open then "<details open>\n" else "<details>\n" end) ..
+        (if head ~= nil then "<summary>" .. esc(plain(trim(head))) .. "</summary>\n" else "" end) ..
+        Walk.html(Walk.blocks(body, depth + 1, padding), false) .. "</details>\n"
+      i = stop + 1
     elseif fence ~= nil then
       local body: mut {string} = {}
       i = i + 1
@@ -759,7 +859,7 @@ function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string
         rows[#rows + 1] = "</tr>\n</thead>\n"
         i = i + 2
         local opened = false
-        while i <= n and not interrupts(at(lines, i)) do
+        while i <= n and ends[i] == nil and not interrupts(at(lines, i)) do
           if not opened then rows[#rows + 1] = "<tbody>\n" end
           opened = true
           rows[#rows + 1] = "<tr>\n"
@@ -784,7 +884,7 @@ function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string
             setext = 2
             i = i + 1
             break
-          elseif interrupts(nx) then
+          elseif ends[i] ~= nil or interrupts(nx) then
             break
           end
           para[#para + 1] = (nx:gsub("^ +", ""))

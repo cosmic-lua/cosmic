@@ -29,8 +29,9 @@ local record Highlight
   end
 
   --- What a span is. A name that is none of these, a bracket and a comma have no span. "constant" is `true`, `nil`, a name
-  --- in capitals, or a parameter of SQL; "property" a field, a key of JSON or a variable of a shell. The last four are
-  --- Markdown's.
+  --- in capitals, or a parameter of SQL; "property" a field, a key of JSON or a variable of a shell. The last six are
+  --- Markdown's: "mark" is a sign such as `**`, the `#` of a heading, a bullet or the address of a link, and "quote" the
+  --- text of a quote. The others hold the text between two signs, and any signs within it.
   enum Kind
     "comment"
     "constant"
@@ -44,6 +45,8 @@ local record Highlight
     "emphasis"
     "heading"
     "link"
+    "mark"
+    "quote"
     "strong"
   end
 
@@ -460,10 +463,19 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
     while true do
       local first, last = line:find("%" .. c .. "+", next_at)
       if first == nil or last == nil then return end
-      local key = c .. tostring(last - first + 1)
-      local held = ends[key] or {}
-      held[#held + 1] = last
-      ends[key] = held
+      -- One after a backslash is a letter as any other.
+      local slashes = if c == "`" then 0 else #(line:sub(math.max(1, first - 8), first - 1):match("\\*$") or "") end
+      if slashes % 2 == 1 then
+        next_at = first + 1
+        continue
+      end
+      -- One after a space closes nothing, nor does an underscore before a letter.
+      if c == "`" or (line:find("^%S", first - 1) ~= nil and first > 1 and (c == "*" or line:find("^[%w\x80-\xff]", last + 1) == nil)) then
+        local key = c .. tostring(last - first + 1)
+        local held = ends[key] or {}
+        held[#held + 1] = last
+        ends[key] = held
+      end
       next_at = last + 1
     end
   end
@@ -505,17 +517,43 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
       if words_end ~= nil then last, kind = closed(")", words_end + 1), "link" end
     elseif c == "<" then
       if line:find("^<https?://", first) ~= nil then last, kind = closed(">", first + 1), "link" end
-    elseif line:find("^%S", run + 1) ~= nil and (c == "*" or first == 1 or line:find("^%w", first - 1) == nil) then
+    elseif line:find("^%S", run + 1) ~= nil and (c == "*" or first == 1 or line:find("^[%w\x80-\xff]", first - 1) == nil) then
       -- An underscore in a word is a part of it.
       last, kind = closing(c, run - first + 1, run + 1), if run == first then "emphasis" else "strong" end
     end
     if last ~= nil then
-      add(spans, base + first, base + last, kind)
+      -- What follows the words of a link is its address. Another mark is closed by one as long, or by a shorter one.
+      local head, tail = run, last
+      if c == "[" then
+        tail = line:find("](", first, true) or last
+      elseif c ~= "<" then
+        tail = last - (run - first)
+        while tail < last and line:sub(tail, tail) ~= c do
+          tail = tail + 1
+        end
+      end
+      if tail <= head + 1 then head, tail = first - 1, last + 1 end
+      if head >= first then add(spans, base + first, base + head, "mark") end
+      add(spans, base + head + 1, base + tail - 1, kind)
+      if tail <= last then add(spans, base + tail, base + last, "mark") end
       at = last + 1
     else
       at = run + 1
     end
   end
+end
+
+--- As `inline`, where what is nothing else is of the kind `kind`.
+local function filled(line: string, base: integer, at: integer, kind: Kind, spans: Spans)
+  local parts: Spans = {}
+  inline(line, base, at, parts)
+  local from = base + at
+  for _, span in ipairs(parts) do
+    if span.offset > from then add(spans, from, span.offset - 1, kind) end
+    spans[#spans + 1] = span
+    from = span.offset + span.length
+  end
+  if from <= base + #line then add(spans, from, base + #line, kind) end
 end
 
 local function markdown(text: string, spans: Spans)
@@ -526,7 +564,7 @@ local function markdown(text: string, spans: Spans)
     local mark, info = line:match("^[ \t]*(```+)[ \t]*([^`]*)$")
     if mark == nil then mark, info = line:match("^[ \t]*(~~~+)[ \t]*(.*)$") end
     if mark ~= nil and info ~= nil then
-      if stop >= at then add(spans, at, stop, "comment") end
+      if stop >= at then add(spans, at, stop, "mark") end
       -- The block goes on to a line that is a fence as long, or to the end.
       local fence = if mark:sub(1, 1) == "~" then "^[ \t]*(~~~+)[ \t\r]*$" else "^[ \t]*(```+)[ \t\r]*$" end
       local body = stop + 2
@@ -552,14 +590,16 @@ local function markdown(text: string, spans: Spans)
       elseif code:find("%S") ~= nil then
         add(spans, body, body + #code - 1, "string")
       end
-      if after <= #text + 1 and close <= #text then
-        add(spans, close, math.min(after - 2, #text), "comment")
+      if close <= #text then
+        add(spans, close, math.min(after - 2, #text), "mark")
       end
       at = after
       continue
     end
-    if line:find("^ ? ? ?#+[ \t]") ~= nil then
-      add(spans, at, stop, "heading")
+    local title = match_end(line, "^ ? ? ?#+[ \t]+", 1)
+    if title ~= nil then
+      add(spans, at, at + title - 1, "mark")
+      filled(line, at - 1, title + 1, "heading", spans)
     else
       local begins = match_end(line, "^[ \t]*[-*+][ \t]+", 1) or match_end(line, "^[ \t]*%d+[.)][ \t]+", 1) or
         match_end(line, "^[ \t]*>[> \t]*", 1)
@@ -567,9 +607,13 @@ local function markdown(text: string, spans: Spans)
         local mark_first = line:find("%S") or 1
         -- The bullet or the number, or the `>` of each quote.
         local mark_last = match_end(line, "^[> \t]*>", 1) or match_end(line, "^%S+", mark_first) or mark_first
-        add(spans, at + mark_first - 1, at + mark_last - 1, "operator")
+        add(spans, at + mark_first - 1, at + mark_last - 1, "mark")
       end
-      inline(line, at - 1, (begins or 0) + 1, spans)
+      if line:find("^[ \t]*>") ~= nil then
+        filled(line, at - 1, (begins or 0) + 1, "quote", spans)
+      else
+        inline(line, at - 1, (begins or 0) + 1, spans)
+      end
     end
     at = stop + 2
   end
@@ -593,7 +637,7 @@ end
 --- The numbers of a terminal's own colors, which its theme chooses.
 local COLORS <const>: {Kind: string} = {
   comment = "90", constant = "36", ["function"] = "34", keyword = "35", number = "36", operator = "90", string = "32",
-  type = "33", emphasis = "3", heading = "1;33", link = "34", strong = "1",
+  type = "33", emphasis = "3", heading = "1;33", link = "34", mark = "90", strong = "1",
 }
 
 --- `text` with the escapes that color it on a terminal, in the 16 colors of its theme. Ask [`Proc.color`] whether to

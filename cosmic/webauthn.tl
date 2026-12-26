@@ -83,16 +83,16 @@ local record Webauthn
   --- [`Webauthn.verify_authentication`] checks against.
   record Credential
     --- The credential's id, raw bytes: the key it is looked up by.
-    id: string
+    id: Codec.Bytes
     --- Its public key, as the COSE_Key (RFC 9052) the authenticator sent.
-    public_key: string
+    public_key: Codec.Bytes
     --- The COSE algorithm: -7 (ES256), -8 (EdDSA), -257 (RS256) or -37 (PS256).
     alg: integer
     --- The authenticator's signature counter at the last use; 0 for one
     --- that keeps none, as most passkeys are.
     mut sign_count: integer
     --- The user handle it was made for: [`CreationOptions.user_id`].
-    user_handle: string
+    user_handle: Codec.Bytes
     --- Whether it may be synced to the user's other devices.
     backup_eligible: boolean
     --- Whether it is, as of its last use.
@@ -104,7 +104,7 @@ local record Webauthn
     user_verified: boolean
     --- The authenticator's model id (AAGUID), 16 bytes; all zeros for
     --- one that does not say.
-    aaguid: string
+    aaguid: Codec.Bytes
   end
 
   --- What [`Webauthn.creation_options`] takes.
@@ -117,7 +117,7 @@ local record Webauthn
     --- The user handle: opaque bytes the app chooses for the user, at
     --- most 64, never an email address or a name. A passkey keeps it
     --- and sends it back at login.
-    user_id: string
+    user_id: Codec.Bytes
     --- The name the user knows the account by.
     user_name: string
     --- A name to show; `user_name` by default.
@@ -155,7 +155,7 @@ local record Webauthn
   --- read from a session that has lost it is.
   record Expected
     --- The challenge the options were made with.
-    challenge: string
+    challenge: Codec.Bytes
     --- The origin the page is served from, `https://example.com`.
     origin: string
     --- The relying party id the options named.
@@ -169,7 +169,7 @@ local record Webauthn
     --- self-attestation is taken as before. A chain must be valid now:
     --- an authenticator's certificate cannot be renewed, so a maker's
     --- expired one refuses its authenticators. 1 to 4096 roots.
-    attestation_anchors?: {string}
+    attestation_anchors?: {Codec.Bytes}
   end
 
   --- What [`Webauthn.verify_authentication`] found.
@@ -207,7 +207,7 @@ local MAX_ANSWER <const> = 64 * 1024
 --- request that brings the response (in the session), and use it once.
 ---
 ---     local challenge = Webauthn.challenge()
-function Webauthn.challenge(): string
+function Webauthn.challenge(): Codec.Bytes
   return (assert(Rand.entropy(32)))
 end
 
@@ -235,7 +235,7 @@ end
 ---
 ---     local options = Webauthn.creation_options({ rp_id = "example.com", rp_name = "Example",
 ---       user_id = handle, user_name = "ada" }, Webauthn.challenge())
-function Webauthn.creation_options(opts: Webauthn.CreationOptions, challenge: string): {string: Json.Value}
+function Webauthn.creation_options(opts: Webauthn.CreationOptions, challenge: Codec.Bytes): {string: Json.Value}
   if opts.rp_id == "" then error("webauthn: rp_id must not be empty", 2) end
   if #opts.user_id == 0 or #opts.user_id > 64 then
     error("webauthn: user_id is 1 to 64 bytes", 2)
@@ -268,7 +268,7 @@ end
 --- takes it. Raises on an empty `rp_id`.
 ---
 ---     local options = Webauthn.request_options({ rp_id = "example.com" }, Webauthn.challenge())
-function Webauthn.request_options(opts: Webauthn.RequestOptions, challenge: string): {string: Json.Value}
+function Webauthn.request_options(opts: Webauthn.RequestOptions, challenge: Codec.Bytes): {string: Json.Value}
   if opts.rp_id == "" then error("webauthn: rp_id must not be empty", 2) end
   return {
     challenge = Codec.base64url(challenge),
@@ -608,7 +608,7 @@ end
 ---     local credential = assert(Webauthn.verify_registration(answer, handle, {
 ---       challenge = challenge, origin = "https://example.com", rp_id = "example.com",
 ---     }))
-function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle: string,
+function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle: Codec.Bytes,
                                       expected: Webauthn.Expected): (Webauthn.Credential) | (nil, Failure)
   if #user_handle == 0 or #user_handle > 64 then
     error("webauthn: user_handle is 1 to 64 bytes", 2)
@@ -693,7 +693,7 @@ end
 --- look the passkey up by; nil and why for one that names none.
 ---
 ---     local id = assert(Webauthn.credential_id(answer))
-function Webauthn.credential_id(answer: {string: Json.Value}): (string) | (nil, Failure)
+function Webauthn.credential_id(answer: {string: Json.Value}): (Codec.Bytes) | (nil, Failure)
   local a, why = answer_of(answer)
   if a == nil then return nil, Failure.new(why) end
   return a.id

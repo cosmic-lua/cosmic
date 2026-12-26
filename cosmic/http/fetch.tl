@@ -541,8 +541,6 @@ end
 --- system's reading, and look like a name to every rule here.
 local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
   if opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil then return nil, "" end
-  -- The page goes its own way.
-  if Wasm.here then return nil, "" end
   local host = hop.parts.host
   if Ip.partial(host) then
     return nil, ("http: the URL's host %q is no name, and no address in full, as 127.0.0.1"):format(host)
@@ -561,8 +559,8 @@ end
 --- alone where `public`.
 local function networked(host: string, port: integer, client: Tls.Client?, deadline: integer?, public: boolean): (Net.Conn) | (nil, Failure)
   if port == 0 then return nil, Failure.new(host .. " port 0: there is no such port") end
-  -- A name of this machine's leads nowhere else, whatever DNS says. A page has names of its own.
-  local addresses = if not Wasm.here and Url.loopback(host, { browser = true }) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
+  -- A name of this machine's leads nowhere else, whatever DNS says.
+  local addresses = if Url.loopback(host, { browser = true }) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
   return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses, tls = client, public_only = public })
 end
 
@@ -1031,8 +1029,7 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
     body = body, length = sent.length, host = parts.host, port = port, closing = Fields.lists(connection, "close"),
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES,
       low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS },
-    -- A page's stream takes a write whole, and has no part of one to offer.
-    body_first = scripted or (Wasm.here and not Poll.in_task()),
+    body_first = scripted,
     give_back = function(conn: Net.Conn, parser: wire.Parser)
       if scripted then
         local _, _ = conn:close()

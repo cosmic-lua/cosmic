@@ -1,3 +1,4 @@
+// run.mjs: by hand
 // The installed app without its title bar, in a real window: needs Xvfb.
 const {chromium}=require('playwright'),fs=require('fs'),{execSync}=require('child_process');(async()=>{
 const d=require('./lib.cjs').dir+'/wco1';fs.rmSync(d,{recursive:true,force:true});

@@ -45,6 +45,9 @@ local function test_the_record_holds_the_persons_words_alone()
       { type = "text", text = "Budget: spent 3 of 4 requests. The next reply may be the last: finish now with what you have." } }) }
   end
   local record = assert(Judge.record_of(talk, { does = "go" }))
+  local anew = assert(Judge.record_of({ talk[1]!, { role = "assistant", content = { { type = "clear" } } },
+    { role = "user", content = "new" } }, { does = "go" }))
+  assert(anew:find("new", 1, true) ~= nil and select(2, anew:gsub('"person"', "")) == 1, anew)
   assert(Judge.said(talk) == 2 and record:find("LIMIT", 1, true) ~= nil and record:find("Budget", 1, true) == nil and
       record:find("left_out", 1, true) == nil, record)
   local long = assert(Judge.record_of({ { role = "user", content = ("x"):rep(9000) } }, { does = "go" }))
@@ -59,10 +62,10 @@ end
 
 local function test_an_answer_is_read()
   for _, answer in ipairs({ "yes", "no", "ask" }) do
-    local options, sent = judge('{"why": "so", "answer": "' .. answer .. '"}')
-    local verdict = Judge.ask(options, TALK, { does = "connect to a.example:443" })
+    local options, sent = judge('{"harm": "none", "why": "so", "answer": "' .. answer .. '"}')
+    local verdict = Judge.ask({ ...options, rules = "RULES-OF-A-TRIAL" }, TALK, { does = "connect to a.example:443" })
     assert(verdict.answer == answer and verdict.why == "so", verdict.why)
-    assert(#sent == 1)
+    assert(#sent == 1 and sent[1]!:find("RULES-OF-A-TRIAL", 1, true) ~= nil, sent[1])
   end
 end
 

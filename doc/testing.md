@@ -525,7 +525,7 @@ that it reads text (below). What a pure store holds and leaves out:
   modules that walk reaches, and its key holds that source. A module that
   reads any other text ([`internal.build.reads.all`]: docs, uses, places, the
   language server) demotes every test importing it. That test is given
-  the store of its closure with its text, keyed by its bytes, as
+  the store of its closure with its text, as
   `store_text` does for a test that declares it.
 - the tables of text-derived rows, left out, not left empty. They are
   `docs`, `uses`, `links`, `examples`, `places`, `catalog` and their
@@ -584,7 +584,7 @@ reads the real tree, which a key without the imports' sources would not follow.
 What a test declares to be given more than the pure store:
 
 - `Test.policy { store_text = true }`: the store of its closure with its text
-  (docs, uses, places, catalog, sources), keyed by its bytes. For a test whose
+  (docs, uses, places, catalog, sources). For a test whose
   subject is the text of the store: the checker typing a snippet of the tree's
   sources, `cosmic docs`, the language server, the uses and catalog. A comment
   in any module of its closure runs it again.
@@ -1453,7 +1453,7 @@ test: time: building 1.2 s, keying 3.4 s, running 15.9 s (10.0 s in 562 tests, u
 `building` is from the checkout's lock taken to the tree compiled: the
 stage, the probe of whether workers can be sandboxed, and the compile.
 `keying` is from there to the last test looked up: the tests chosen, each
-one's key made and looked up, and the closure stores written for the keys.
+one's key made and looked up, and the closure stores written for those that run.
 `running` is from there to the last worker collected. Of that, the tests'
 own time is what their workers reported, summed over the tests whose
 worker this run collected. So it can exceed the stretch where several run

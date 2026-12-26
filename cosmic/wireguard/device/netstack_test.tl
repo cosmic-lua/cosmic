@@ -8,6 +8,7 @@ local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Key = require("cosmic.key")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Poll = require("cosmic.poll")
 local Wireguard = require("cosmic.wireguard.device")
 
@@ -34,12 +35,12 @@ local function pair(a_address: string): Pair
   held["a"], held["b"] = wa, wb
   assert(wa:set_peer(b_key.public.bytes, { allowed_ips = { "100.64.0.2/32" } }))
   assert(wb:set_peer(a_key.public.bytes, { allowed_ips = { "100.64.0.1/32" } }))
-  local a = assert(Netstack.new({ addresses = { a_address }, output = function(p: string)
+  local a = assert(Netstack.new({ addresses = { a_address }, output = NetstackFixture.whole(function(p: string)
     wa:send(p)
-  end }))
-  local b = assert(Netstack.new({ addresses = { "100.64.0.2" }, output = function(p: string)
+  end) }))
+  local b = assert(Netstack.new({ addresses = { "100.64.0.2" }, output = NetstackFixture.whole(function(p: string)
     wb:send(p)
-  end }))
+  end) }))
   stacks["a"], stacks["b"] = a, b
   return { a = a, b = b, wa = wa, wb = wb }
 end
