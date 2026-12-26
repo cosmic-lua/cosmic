@@ -16,7 +16,7 @@ end
 verb_help.groups = {
   { "Running code", "run", "standalone", "eval", "repl", "sh", "version", "sandbox", "agent" },
   { "Project", "test", "check", "fix", "build", "deploy", "lsp" },
-  { "Quick tools", "sql", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "image", "git", "profile", "acme", "tailscale", "wireguard", "desktop", "mcp", "compile" },
+  { "Quick tools", "sql", "json", "codec", "archive", "fetch", "time", "qr", "image", "git", "profile", "acme", "tailscale", "wireguard", "desktop", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
   { "This binary", "pack", "bom", "release", "cache" },
 }
@@ -52,12 +52,10 @@ verb_help.commands = {
   lsp = function(): Flags.Command return require("cmd.cosmic.help.lsp") end,
   sql = function(): Flags.Command return require("cmd.cosmic.help.sql") end,
   json = function(): Flags.Command return require("cmd.cosmic.help.json") end,
-  hash = function(): Flags.Command return require("cmd.cosmic.help.hash") end,
   codec = function(): Flags.Command return require("cmd.cosmic.help.codec") end,
   archive = function(): Flags.Command return require("cmd.cosmic.help.archive") end,
   fetch = function(): Flags.Command return require("cmd.cosmic.help.fetch") end,
   time = function(): Flags.Command return require("cmd.cosmic.help.time") end,
-  rand = function(): Flags.Command return require("cmd.cosmic.help.rand") end,
   qr = function(): Flags.Command return require("cmd.cosmic.help.qr") end,
   image = function(): Flags.Command return require("cmd.cosmic.help.image") end,
   profile = function(): Flags.Command return require("cmd.cosmic.help.profile") end,
