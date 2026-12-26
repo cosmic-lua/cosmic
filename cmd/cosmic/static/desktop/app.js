@@ -267,6 +267,8 @@ const tab = {
   async open(what) { const got = await tab.meant(what); if (got && got.kind !== 'site') await goes(got); else if (got || !await reopened(what)) browse(what); },
   /** Whether messages may come to the terminals; `on` sets it. */
   messages: async on => !await word('mute', on === undefined ? undefined : !on),
+  /** The person chose the model `name`, or none, by `cosmic agent model`. */
+  chosen: name => chosen(name),
   hint: async () => (await story('hint')).say, help: () => scene.help,
   /** Whether an agent writes the sessions in the folder `home`, which one program at a time may do; and a folder that is free. */
   talking: (home = SESSIONS) => talks().some(w => w.sessions === home && (w.chat.busy || w.due)) || in_terminal(home),
@@ -910,7 +912,7 @@ const desk = {
   async talk(agent, title, text, model) {
     if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model yet');
     desk.sayable(text);
-    const number = free_chat(2), w = chat(number, plainly(title ?? '').slice(0, 60).trim() || `Agent ${number}`, model ?? (agent.page ? undefined : agent.talk?.chat.model) ?? talk()?.model, agent);
+    const number = free_chat(2), w = chat(number, plainly(title ?? '').slice(0, 60).trim() || `Agent ${number}`, model ?? (agent.page ? undefined : agent.talk?.chat.next) ?? talk()?.next, agent);
     desk.say(agent, w, text);
     return w;
   },
@@ -1040,14 +1042,14 @@ function show(key, title, wide, tall, right = false, id = expected.get(key)) {
     if (right) { node.style.left = Math.max(8, room.width - wide - 20) + 'px'; node.style.top = '16px'; placed--; }
     node.addEventListener('pointerdown', () => { if (!PHONE.matches) front(w); });
     head.onclick = event => {
-      if (event.target.closest('button')) return;
+      if (event.target.closest('button, select')) return;
       if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true});
     };
     head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure && w.body.querySelector('textarea').value.length > DRAFT_MOST) { w.sure = true; return w.title(title + ' is not saved, and too long to keep. Close it again to drop the change.'); } seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     node.querySelector('.seek').onclick = () => seeks.open(w);
-    head.ondblclick = event => { if (!event.target.closest('button') && !PHONE.matches) node.classList.toggle('wide'); };
+    head.ondblclick = event => { if (!event.target.closest('button, select') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
-      if (event.target.closest('button') || node.classList.contains('wide') || PHONE.matches) return;
+      if (event.target.closest('button, select') || node.classList.contains('wide') || PHONE.matches) return;
       const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop;
       head.setPointerCapture(event.pointerId);
       head.onpointermove = e => { node.style.left = e.clientX - x + 'px'; node.style.top = Math.max(0, e.clientY - y) + 'px'; };
@@ -1078,7 +1080,7 @@ document.addEventListener('fullscreenchange', () => { if (document.fullscreenEle
 addEventListener('beforeunload', event => {
   if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines, files, search: () => search(), log, guide, chat: last_chat, agent: () => { another_chat(talk()?.model); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
+const apps = {machines, files, search: () => search(), log, guide, chat: last_chat, agent: () => { another_chat(talk()?.next); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
 function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
 
@@ -1281,6 +1283,8 @@ function worded(w) {
   w.seen.at_prompt = true;
   terminal.prompted = () => cosmic('hello').then(async ({models}) => {
     w.chat.on = models.length > 0; terminal.aim();
+    // The command may have brought a key, or taken one.
+    if (offered && offered.keys !== models.join()) for (const w of windows.values()) w.lists?.();
     // Once for a visitor: what the prompt takes, now that there is a key.
     if (!w.chat.on || (await tab.secret('prompt.keyed')).value) return;
     await tab.secret('prompt.keyed', 'yes');
@@ -1424,7 +1428,7 @@ function talked(w, {number, titled}) {
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
-    models: async () => (await cosmic('hello')).models, hear: async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text, key: name => type(`cosmic key ${name}`), front, working, title: model => titled && w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
+    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, hear: async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text, key: name => type(`cosmic key ${name}`), front, working, answers: model => w.answers?.(model),
     undo: path => kernel.undo(path), asked: text => { if (number) (text ? kernel.write(asks, encoder.encode(text)) : kernel.bytes(asks).then(there => there && kernel.remove(asks))).catch(error => note(error.message)); },
     question: async () => { if (!number) return null; await kernel.saving; try { return JSON.parse(decoder.decode(await kernel.bytes(asks) ?? encoder.encode('null'))); } catch { return null; } },
     elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
@@ -1439,6 +1443,52 @@ function talked(w, {number, titled}) {
     },
   };
 }
+/** The models there are a key for, as `cosmic agent model` lists them: read once for the same keys. */
+let offered, keeping = Promise.resolve();
+async function offers() {
+  const keys = (await cosmic('hello')).models.join();
+  if (offered?.keys !== keys) {
+    const mine = offered = {keys, rows: keys ? agent_model(['--json']).then(([text, why]) => Object.assign(text.split('\n').filter(Boolean).map(line => JSON.parse(line)), {partly: !!why})) : Promise.resolve([])};
+    // One that failed, or has a part of them alone, is asked for again.
+    mine.rows.then(rows => { if ((!rows.length || rows.partly) && offered === mine) offered = null; }, () => { if (offered === mine) offered = null; });
+  }
+  return offered.rows;
+}
+/** Runs `cosmic agent model` with `words`, for what it prints and what it complains of. */
+async function agent_model(words) {
+  const text = [new TextDecoder(), new TextDecoder()], said = ['', ''];
+  const status = await kernel.start(['agent', 'model', ...words], {env: {HOME: '/home/tab'}, out: (bytes, fd) => { said[fd - 1] += text[fd - 1].decode(bytes, {stream: true}); }}).done;
+  if (status !== 0) throw new Error(said[1].replace(/^cosmic: agent: (model: )?/gm, '').trim() || 'cosmic agent model did not work');
+  return said;
+}
+/** The person chose the model `name` for all that is new, or forgot their choice: the terminals' own talks go on with it. */
+function chosen(name) {
+  offered = null;
+  for (const w of windows.values()) { if (w.terminal && w.chat) w.chat.picks(name); w.lists?.(); }
+}
+/** The list of models in the bar of the chat `w`: what is picked there answers its next message, and all that begins after it. */
+function picker(w) {
+  const list = el('select', null, {className: 'model', ariaLabel: 'Model that answers', hidden: true});
+  let rows = [], model = null;
+  const draws = () => {
+    // The one that a fresh chat asks, where none has answered yet.
+    const now = rows.find(row => row.model === model) ?? (model ? {name: model, model, provider: 'This chat'} : rows.find(row => row.fresh));
+    const all = now && !rows.includes(now) ? [now, ...rows] : rows, groups = new Map();
+    for (const {name, model, provider} of all) {
+      if (!groups.has(provider)) groups.set(provider, el('optgroup', null, {label: {anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter'}[provider] ?? provider}));
+      groups.get(provider).append(el('option', name, {value: name, title: model}));
+    }
+    list.replaceChildren(...groups.values()); list.hidden = !all.length; if (now) list.value = now.name;
+  };
+  w.lists = () => offers().then(got => { if (got === rows) return; rows = got; draws(); }).catch(error => note(`The list of models: ${error.message}`));
+  w.answers = name => { if (name !== model) { model = name; draws(); } };
+  list.onchange = () => {
+    const {value} = list; model = rows.find(row => row.name === value)?.model ?? value;
+    w.chat.picks(value);
+    keeping = keeping.then(() => agent_model([value])).then(() => chosen(value)).catch(error => note(error.message));
+  };
+  return list;
+}
 /** The talk with the agent: chat.js. */
 function chat(number = 1, name, model, starter, fresh = !!starter) {
   const key = chat_key(number), titled = name ?? (number === 1 ? 'Chat' : `Chat ${number}`);
@@ -1450,8 +1500,8 @@ function chat(number = 1, name, model, starter, fresh = !!starter) {
   w.name = titled; if (number === 1) aside(w);
   w.chat = new Chat(w.body, talked(w, {number, titled}));
   if (model) w.chat.model = model;
-  const more = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { if (w.chat.id > 0 || w.chat.busy) another_chat(w.chat.model); else w.chat.text.focus(); }});
-  w.node.querySelector('.close').before(more);
+  const more = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { if (w.chat.id > 0 || w.chat.busy) another_chat(w.chat.next); else w.chat.text.focus(); }});
+  w.node.querySelector('.close').before(picker(w), more);
   w.gone = () => { asker.over(); w.chat.shut(); };
   // What an agent says to one that it starts comes right after this.
   if (fresh) w.chat.id = 0;

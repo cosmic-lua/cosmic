@@ -96,7 +96,7 @@ function switches(desk, {all, front, opens}) {
     from = null;
     if (Math.abs(far) >= SWIPE_LEAST && there.length > 1) front(there.at((at + (far < 0 ? 1 : -1)) % there.length));
   });
-  desk.addEventListener('click', event => { if (bar(event) && !event.target.closest('button')) list.showPopover(); });
+  desk.addEventListener('click', event => { if (bar(event) && !event.target.closest('button, select')) list.showPopover(); });
   desk.after(button, list);
 }
 
