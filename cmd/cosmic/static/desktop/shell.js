@@ -173,7 +173,7 @@ export class Shell {
         return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal, by_hand);
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
-      case 'hint': io.out(await tab.hint()); return;
+      case 'hint': { const said = await tab.hint(); io.out(said); this.terminal.advises(said); return; }
       case 'install': io.out(await tab.install() + '\n'); return;
       case 'mesg':
         if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw new Error('mesg y|n');

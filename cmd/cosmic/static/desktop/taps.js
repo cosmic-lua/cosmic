@@ -1,4 +1,4 @@
-// What stands under a terminal on a phone while its keyboard is closed: the lines that were entered last, as buttons. A tap on a name, or on a line
+// What stands under a terminal on a phone while its keyboard is closed: what the last hint offers and the lines that were entered last, as buttons. A tap on a name, or on a line
 // that was entered, has the row offer what can be done with it (cmd/cosmic/tabos/tap.tl). A button shows the whole line that it enters, and
 // what a program printed is never offered as a line, however much it looks like one.
 import {PHONE} from './phone.js';
@@ -48,7 +48,8 @@ export function taps(desk, {front, offer}) {
     const w = front(), terminal = w?.terminal;
     if (!PHONE.matches || !terminal || w.agent) return row.remove();
     if (offered?.terminal !== terminal) { offered = null; mark(); }
-    const last = [...new Set([...terminal.entered].reverse())].filter(line => shown(line, LONG)).slice(0, LINES_MOST);
+    const advised = terminal.advised.filter(line => whole(line, LONGEST));
+    const last = [...new Set([...advised, ...[...terminal.entered].reverse().filter(line => shown(line, LONG))])].slice(0, LINES_MOST);
     row.replaceChildren(...(offered
       ? [...offered.lines.map(line => button(line, () => enters(terminal, line))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : [])]
       : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line)))));
@@ -57,6 +58,8 @@ export function taps(desk, {front, offer}) {
   };
   // A line runs, or has ended, or another window is in front.
   desk.addEventListener('turn', event => { if (!event.target.closest('.window.front')) return; offered = null; mark(); draw(); });
+  // What a tap brought stays.
+  desk.addEventListener('advised', event => { if (event.target.closest('.window.front') && !offered) draw(); });
   PHONE.addEventListener('change', draw);
   desk.addEventListener('mouseup', event => {
     const w = front(), terminal = w?.terminal, mine = ++count;
