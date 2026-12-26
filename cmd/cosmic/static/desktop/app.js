@@ -22,6 +22,7 @@ import {HOLD_MS, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 import {taps} from './taps.js';
 import {speaks} from './speak.js';
+import {timed} from './times.js';
 import * as Measure from './measure.js';
 Measure.reached('page');
 
@@ -1423,8 +1424,9 @@ async function opens(hand, what, typing) {
   if (!site) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return visit(file); }
   await hand.act('open', {what: site});
 }
-/** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
+/** Has the times of `page`, which cosmic made of Markdown, say how long ago they were, and its links do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
 function linked(page, go) {
+  timed(page);
   for (const link of page.querySelectorAll('a')) { const to = link.getAttribute('href') ?? '', button = el('button', null, {className: 'link', title: to, onclick: () => go(to)}); button.append(...link.childNodes); link.replaceWith(button); }
 }
 /** What an agent said, from `html` that cosmic made of it: the names of files open them. */
