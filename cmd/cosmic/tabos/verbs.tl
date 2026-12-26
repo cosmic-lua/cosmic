@@ -46,8 +46,10 @@ local function without(text: string, part: string): string
 end
 
 --- `refusal` of the line `words` with nothing that may be a secret that was typed there: `-auth-key=KEY` holds a key, and what a terminal
---- shows is read by agents.
-local function masked(refusal: string, words: {string}): string
+--- shows is read by agents. The usage that ends a refusal has nothing of the line.
+local function masked(told: string, words: {string}): string
+  local refusal, usage = told:match("^(.*)(; usage: .-)$")
+  if refusal == nil or usage == nil then refusal, usage = told, "" end
   for i = 2, #words do
     local word = words[i]!
     if String.starts_with(word, "-") then
@@ -58,12 +60,13 @@ local function masked(refusal: string, words: {string}): string
         refusal = without(refusal, word:sub(#name + 1))
         if #value >= 6 then refusal = without(refusal, value) end
       end
-    elseif #word >= 16 then
+    end
+    if #word >= 16 and not String.starts_with(word, "--") then
       refusal = without(refusal, word)
     end
     if #word >= 6 and word:find("%d") ~= nil then refusal = without(refusal, word) end
   end
-  return refusal
+  return refusal .. usage
 end
 
 --- Why a line with more than `most` words after `path` is refused.
@@ -115,13 +118,15 @@ function Verbs.run(words: {string}, does: function(read: verb_spec.Read): (strin
   end
   if got ~= nil then return { out = got, err = "", why = "", status = bare.ok } end
   local failure = why!
+  local why_not = failure.message
   local status = if failure.kind == "other" and failure.code ~= nil then failure.code else bare.undone end
   if status == bare.refused then
-    refuse(masked(failure.message, words), table.unpack(path))
+    why_not = masked(why_not, words)
+    refuse(why_not, table.unpack(path))
   else
-    complain(failure.message)
+    complain(why_not)
   end
-  return { out = "", err = err, why = failure.message, status = status }
+  return { out = "", err = err, why = why_not, status = status }
 end
 
 return Verbs
