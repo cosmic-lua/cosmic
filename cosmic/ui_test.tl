@@ -188,7 +188,7 @@ local function test_a_key_comes_before_the_view()
 end
 
 local function test_where_there_is_no_desktop_a_call_to_it_fails()
-  local got, why = Ui.desk("look")
+  local got, why = Ui.desk("log")
   assert(got == nil and why.message:find("the desktop", 1, true) ~= nil, tostring(why))
 end
 

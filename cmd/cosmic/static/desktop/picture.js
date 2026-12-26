@@ -85,7 +85,7 @@ export async function pictured(all, w) {
     if (w) { for (const one of all) if (one !== w) twin(one.node)?.remove(); copy.querySelector('#working')?.remove(); twin(w.node).classList.add('front'); }
     for (const frame of copy.querySelectorAll('iframe')) {
       const [, src] = [...inner].find(([node]) => twin(node) === frame) ?? [], stand = document.createElement(src ? 'img' : 'p');
-      if (src) stand.src = src; else stand.textContent = '(a page that gives no picture: read() tells what it says)';
+      if (src) stand.src = src; else stand.textContent = '(a page that gives no picture: the body of its window tells what it says)';
       stand.className = frame.className; stand.style.cssText = frame.style.cssText + '; flex: 1; width: 100%; min-height: 0;'; frame.replaceWith(stand);
     }
     masked(copy);

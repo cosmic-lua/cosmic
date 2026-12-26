@@ -34,7 +34,6 @@ const {start}=require('./agent.cjs');
  await p.evaluate(()=>tab.kernel.write('s.sh',new TextEncoder().encode('send\n')));ok('no script sends them',/only you send your notes/.test(await line('sh s.sh'))&&await p.locator('.noted').isVisible());
  await select('.window .page','First');await wait(400);await p.click('#comment');await p.keyboard.type('gone');await p.keyboard.press('Escape');ok('Escape drops one',!await p.locator('#remark').isVisible()&&await p.locator('.noted').innerText()==='2 notes');
  await p.evaluate(()=>tab.kernel.write('x.sh',new TextEncoder().encode('send\n')));ok('nor one that is given the word',/only you send your notes/.test(await line('sh x.sh send'))&&/only you send your notes/.test(await line('sh x.sh "tidy; send"')));
- ok('an agent does not close them away',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.act('close',{windows:[id]}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},id)));
  // One that is chosen and closes takes none, and the remark stays.
  await p.evaluate(()=>tab.open('agent'));await wait(1200);await select('.window .page','First');await wait(400);await p.click('#comment');await p.fill('#remark textarea','kept');const other=await p.evaluate(id=>tab.desk.windows().find(w=>w.chat&&!w.terminal&&w.id!==id).id,id);
  await p.selectOption('#remark select',other);await p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id);w.sure=true;w.shut();},other);await p.click('#remark .main');ok('a chat that is closed gets none',/closed/.test(await p.locator('#remark .bad').innerText())&&await p.locator('#remark textarea').inputValue()==='kept');
@@ -72,8 +71,8 @@ const {start}=require('./agent.cjs');
  await p.evaluate(()=>tab.desk.view('page.html'));let inner;for(let i=0;i<100&&!inner;i++){await wait(100);for(const f of p.frames())if(f!==p.mainFrame()&&await f.evaluate(()=>/grebe/.test(document.body?.innerText)&&!document.querySelector('iframe')).catch(()=>false))inner=f;}
  await inner.locator('p').click();await inner.evaluate(()=>getSelection().selectAllChildren(document.querySelector('p')));ok('words of a page in a frame',await there()==='Comment',await there());await p.click('#comment');await p.keyboard.press('Enter');await wait(300);
  ok('and where they are from',await p.locator('.quotes p span').innerText()==='the grebe dives');
- // A chat that closes keeps its notes, in the message field.
- await select('.window .page','First');await wait(400);await p.click('#comment');await p.fill('#remark textarea','third');await p.selectOption('#remark select',id);await p.click('#remark .main');await p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id);w.sure=true;w.shut();},id);await wait(1500);
+ // A chat that an agent or a program closes keeps its notes, in the message field.
+ await select('.window .page','First');await wait(400);await p.click('#comment');await p.fill('#remark textarea','third');await p.selectOption('#remark select',id);await p.click('#remark .main');await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.does('close',{window:id}).finally(()=>hand.end());},id);await wait(1500);
  await line(`open ${id}`);await p.waitForSelector('.say textarea');await wait(800);ok('a chat that closes keeps its notes',/> First\n[^]*third/.test(await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).chat.text.value,id)));
  await t.ctx.close();
 })().catch(e=>{console.log('FAIL',e);process.exit(1);});

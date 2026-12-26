@@ -250,13 +250,13 @@ export class Chat {
     if (!turn) return;
     // Another model than these may have a name of the person's own.
     Measure.event('turn', ['opus', 'sonnet', 'haiku'].includes(this.model) ? this.model : 'other', performance.now() - turn.began, {first: turn.first, ran: turn.ran, stopped, ok: ok || stopped});
-    if (!late) for (const {text, page} of this.sent.splice(0)) if (!page) this.unsaid.push(text);
+    if (!late) for (const {text, own} of this.sent.splice(0)) if (own) this.unsaid.push(text);
     this.tells({type: 'turn', on: false, late, stopped});
     const windows = [...turn.windows].filter(w => w.node.isConnected).map(w => ({window: w.id, title: w.name ?? w.heading()}));
     if (windows.length || turn.files.size) this.left([...turn.files], windows);
   }
-  /** What the person wrote that the agent has not heard, with the words it is about. */
-  unsent(notes = true) { return [...this.unsaid, notes ? this.draft() : '', this.text.value].filter(Boolean).join('\n'); }
+  /** What the person wrote that the agent has not heard, with the words it is about. An answer that they pressed is none: the agent wrote it. */
+  unsent(notes = true) { return [...this.sent.filter(one => one.own).map(one => one.text), ...this.unsaid, notes ? this.draft() : '', this.text.value].filter(Boolean).join('\n'); }
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
     if (!this.busy || this.stopped) return;
@@ -296,6 +296,12 @@ export class Chat {
       if (!event.ok && !stopped) this.bad(event.error ?? 'It did not work.'); else if (stopped) this.note('Stopped.');
     } else if (event.type === 'error') this.bad(event.error);
   }
+  /** The agent has `text`: several that were sent while it worked are heard as one. */
+  has(text) {
+    let count = 0;
+    for (let rest = text, at; (at = this.sent.findIndex(one => rest.includes(one.text))) >= 0; count += at + 1) { const {text: heard} = this.sent[at]; rest = rest.slice(rest.indexOf(heard) + heard.length); this.sent.splice(0, at + 1); }
+    if (count) this.tells({type: 'heard', count});
+  }
   message(event) {
     const {message: {role, content}, past} = event, text = words_of(content);
     if (text.trim()) this.spoken = true;
@@ -305,7 +311,7 @@ export class Chat {
       if (this.turn && !past && uses.length) { this.turn.ran += uses.length; this.turn.code = uses.map(({input}) => typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2)).join('\n\n'); }
     }
     else if (text.trim()) {
-      if (past) { if (!this.sent.length) this.mine = text; } else { const at = this.sent.findIndex(one => text.includes(one.text)); if (at >= 0) { this.sent.splice(0, at + 1); this.tells({type: 'heard', count: at + 1}); } }
+      if (past) { if (!this.sent.length) this.mine = text; } else this.has(text);
     }
     this.tells(event);
   }

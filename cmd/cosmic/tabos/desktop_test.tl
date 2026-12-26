@@ -14,7 +14,6 @@ local function told(name: string): string
 end
 
 local function test_a_call_is_told_by_its_types()
-  same(told("read"), "d.read({window, from?: integer}): {text, title, next?: integer}")
   same(told("machines"), "d.machines(): {exit, joined: boolean, machines: {{exit, line, name, online: boolean, open, about?, address?, os?, user?}}}")
   same(told("log"), "d.log(): {lines: {{at, text}}}")
   same(told("tell"), "d.tell({say, window}): {window}")
@@ -24,8 +23,8 @@ local function test_a_call_is_told_by_its_types()
 end
 
 local function test_a_window_is_told_whole_once()
-  assert(told("look"):find("yours: boolean", 1, true) ~= nil, told("look"))
-  same(told("open"):match("%): (.*)$"), "{as d.look().windows[1]}")
+  assert(told("open"):find("yours: boolean", 1, true) ~= nil, told("open"))
+  same(told("draw"):match("%): (.*)$"), "{as d.open()}")
 end
 
 --- The lines of a talk are its transcript, also of a call that has no result yet, and what is no line of one is left out.

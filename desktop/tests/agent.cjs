@@ -4,6 +4,38 @@
 const L=require('./lib.cjs'),fs=require('fs'),{execFile}=require('child_process'),assert=require('assert');
 const sse=(...parts)=>parts.map(x=>'data: '+JSON.stringify({id:'g',model:'x/y',choices:[x]})+'\n\n').join('')+'data: [DONE]\n\n';
 const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*'};
+/** The windows as an agent's program reads and writes them, by their files, for the snippets of the tests. */
+exports.WINDOWS=`local Files = require("cosmic.fs")
+local Shape = require("cosmic.shape")
+local record Row
+  window: string
+  kind: string
+  title: string
+  open: boolean
+  front?: boolean
+  yours?: boolean
+  here?: boolean
+  x?: integer
+  y?: integer
+  width?: integer
+  height?: integer
+end
+local function rows(): mut {Row}
+  local all: mut {Row} = {}
+  for _, id in ipairs(Files.list("/dev/windows")!) do
+    local one = Shape.record_of("Row"):decode_into(Files.read("/dev/windows/" .. id .. "/ctl")!)!
+    if one.open then all[#all + 1] = one end
+  end
+  return all
+end
+local function front(): Row
+  for _, w in ipairs(rows()) do if w.front == true then return w end end
+  error("no window is in front")
+end
+local Host = require("cosmic.agent.host")
+local function ctl(id: string, line: string) Host.write("/dev/windows/" .. id .. "/ctl", line) end
+local function body(id: string): string return Files.read("/dev/windows/" .. id .. "/body")! end
+`;
 exports.start=async(dir,opt)=>{
  fs.rmSync(dir,{recursive:true,force:true});
  const t=await L.open(dir,{viewport:{width:1360,height:860},...opt}),snippets=[],said=[],reached=[];let system='';const play={reply:'done',wait:0,judged:[],judge:null};

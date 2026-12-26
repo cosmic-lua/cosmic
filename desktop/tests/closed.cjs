@@ -31,4 +31,27 @@ await closes('edit a.txt');await wait(400);await run(`rm -r /dev/windows/${text}
 assert.equal(await p.evaluate(()=>tab.desk.closed.size),0);assert(!(await open()).some(one=>one[0]===two));const main=await id('terminal 1');assert.deepEqual((await run('echo at: $(ls /dev/windows)')).match(/at: (.*)/)[1].split(' ').sort(),(await open()).map(one=>one[0]).sort());
 assert.match(await run(`rm -r /dev/windows/${main}`),/the first terminal stays/);assert((await run('ls /dev/windows')).includes(main));
 assert.equal(await p.evaluate(async()=>(await tab.cosmic('files')).files.filter(one=>/share\/windows/.test(one.path)).length),0);
+// Words of a chat that has no session yet, as with no key, and those that its agent has not heard, stay with it.
+await run('open chat');await p.waitForSelector('.say textarea');const talk=await id('chat');
+await p.evaluate(id=>{const {chat}=tab.desk.windows().find(w=>w.id===id);chat.sent.push({text:'not heard',own:true,node:document.createElement('div')},{text:'a button of the agent',answers:true,node:document.createElement('div')});chat.text.value='not sent';},talk);
+await closes('chat');await wait(500);assert.equal(await p.evaluate(id=>tab.desk.closed.has(id),talk),true);await run(`open ${talk}`);await p.waitForFunction(id=>tab.desk.windows().find(w=>w.id===id)?.chat?.text.value==='not heard\nnot sent',talk);
+// Two that are heard as one text are both heard.
+assert.deepEqual(await p.evaluate(id=>{const {chat}=tab.desk.windows().find(w=>w.id===id);chat.sent.push({text:'one',own:true},{text:'two',own:true},{text:'one more',own:true});chat.message({type:'message',message:{role:'user',content:'one\n\ntwo'}});return chat.sent.splice(0).map(one=>one.text);},talk),['one more']);
+// One in which the person is asked something stays, and is still kept as it closes later.
+await p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id),ask=document.getElementById('ask');self.back=[ask.parentNode,ask.nextSibling];w.body.append(ask);},talk);assert.match(await run(`rm -r /dev/windows/${talk}`),/wait for the answer/);
+await p.evaluate(()=>back[0].insertBefore(document.getElementById('ask'),back[1]));await closes('chat');await wait(500);assert.equal(await p.evaluate(id=>tab.desk.closed.has(id),talk),true);
+await p.evaluate(()=>{const {kernel}=tab,{write}=kernel;self.wrote=[];kernel.write=(path,...rest)=>{wrote.push(path);return write.call(kernel,path,...rest);};});await run(`open ${talk}`);await wait(800);
+await run(`rm -r /dev/windows/${talk}`);await wait(400);assert(!(await p.evaluate(()=>wrote)).some(path=>/closed\.json/.test(path)));assert.equal(await p.evaluate(()=>tab.desk.closed.size),0);
+// An app's change cannot be kept: it stays at a close, also where its text is empty, and goes as it is removed.
+await p.evaluate(()=>tab.kernel.write('apps/note.tl',new TextEncoder().encode(`local Ui = require("cosmic.ui")
+local text = "some"
+Ui.run{ title = "Note",
+  draw = function(): Ui.Node return Ui.editor("note.txt", text, { change = function(now: string) text = now end }) end,
+  unsaved = function(): boolean return text ~= "some" end,
+}
+`)));await wait(500);await run('open note');const app=await p.waitForFunction(()=>tab.desk.windows().find(w=>w.kind()==='app'&&w.body.querySelector('textarea'))?.id).then(x=>x.jsonValue());
+await p.locator('.window.apps .editor textarea').last().fill('');await p.waitForFunction(id=>tab.desk.windows().find(w=>w.id===id).unsaved,app);
+assert.match(await run(`echo close > /dev/windows/${app}/ctl`),/cannot be kept with it/);assert((await open()).some(one=>one[0]===app));
+await run(`rm -r /dev/windows/${app}`);await wait(300);assert(!(await open()).some(one=>one[0]===app));assert.equal(await p.evaluate(()=>tab.desk.closed.size),0);
+assert.equal(await p.evaluate(async()=>(await tab.cosmic('files')).files.filter(one=>/share\/windows/.test(one.path)).length),0);
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

@@ -1,6 +1,6 @@
 // The window of the chat, with a model that is played (agent.cjs). Needs `node desktop/serve.mjs`.
-const {start}=require('./agent.cjs');
-const D='local d = require("mcp.desktop")\n';
+const {start,WINDOWS}=require('./agent.cjs');
+const D='local d = require("mcp.desktop")\n'+WINDOWS;
 (async()=>{
   const t=await start(process.env.PROF||require('./lib.cjs').dir+'/chat'),{p,ctx,play,snippets,said}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
@@ -93,7 +93,7 @@ const D='local d = require("mcp.desktop")\n';
   await say('long',`print(pcall(d.open, {what="http://a.example/${'x'.repeat(850)}"}))`);q=await asked();ok('a long question is not cut short in the talk',!q.within||await p.evaluate(()=>{const x=document.querySelector('#ask .text');return x.scrollHeight<=x.clientHeight+1;}),q);await p.click('#ask .no');await rest();
   ok('no link of the model is one of the browser',!await p.locator('.told a').count());
   await p.evaluate(()=>tab.kernel.write('clock.html',new TextEncoder().encode('<h1>mine</h1>')));await p.waitForTimeout(300);
-  await say('redraw','for _, w in ipairs(d.look().windows) do if w.kind == "drawing" then print(d.draw({window=w.window, title="Clock", html="<h1>new</h1>"}).file) end end');await p.click('#ask .yes',{timeout:8000}).catch(()=>{});await rest();
+  await say('redraw','for _, w in ipairs(rows()) do if w.kind == "drawing" then print(d.draw({window=tostring(w.window), title="Clock", html="<h1>new</h1>"}).file) end end');await p.click('#ask .yes',{timeout:8000}).catch(()=>{});await rest();
   ok('a drawing keeps the file that I changed',/^clock\.html/.test(last())&&await p.evaluate(async()=>(await tab.kernel.home()).find(([n])=>n==='.old/clock.html')?.[1].text())==='<h1>mine</h1>',last());
   // The sessions of a window are in its folder, where a program in a terminal can go on with them.
   await t.type(`XDG_DATA_HOME=~/.local/share/windows/${await p.evaluate(()=>tab.desk.windows().find(w=>w.chat&&!w.terminal).id)} cosmic agent chat --continue`);await p.waitForTimeout(1500);
