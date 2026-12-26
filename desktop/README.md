@@ -17,7 +17,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   from before this that no passkey locks is not opened: the page offers to start over.
 - [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages. `New` opens another chat, and `open chat` the last one again. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
-  the question is kept, in the window's folder until they say something. The list in its bar holds the models that
+  the question is kept in the window's folder until they say something. The list in its bar holds the models that
   `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
 - [`prompt.js`] has a terminal's prompt take plain words for the agent beside commands, once there is a key. The shell says whose
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
@@ -81,6 +81,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   thing that nothing keeps it from is to hold the graphics card, which all windows share, for one frame; it is not drawn again after that.
   [`apps/darkroom.tl`] changes the colors of a photo so, and [`tests/shader.cjs`] tests it.
 - [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
+- `language.js` keeps one `cosmic lsp` for each project with a `.tl` file that a person types in, in any app's editor. It shows what a build would
+  refuse, in place and in a list, and `hints.js` the names that fit and the help of a name. Both are read at the first key, so no start waits for them.
 - The windows of files, of machines and of the log are such apps as well, [`apps/files.tl`], [`apps/machines.tl`] and [`apps/log.tl`], and so is what shows a picture, a text or Markdown, [`apps/view.tl`], and what edits one, [`apps/edit.tl`], one program for each file, which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it

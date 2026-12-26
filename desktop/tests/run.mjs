@@ -6,16 +6,15 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 
 const here = import.meta.dirname, tree = path.resolve(here, '../..'), cosmic = tree + '/bin/cosmic';
 const work = process.env.COSMIC_DESKTOP_WORK = fs.mkdtempSync(os.tmpdir() + '/cosmic-desktop-'), AT_ONCE = 4, MOST_MS = 280_000;
-const ALL = ['chat', 'words', 'ui', 'windows', 'closed', 'apps', 'files', 'edit', 'ahead', 'wall', 'asks', 'free', 'project', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'pages', 'phone', 'taps', 'meant',
-  'pictures', 'keys', 'wireguard', 'passkey-forms', 'link', 'stall', 'measure', 'highlight', 'sight', 'find', 'times', 'look', 'picture', 'comment', 'marks', 'hear', 'speak', 'models', 'settings', 'open', 'tags', 'carry', 'guide', 'surface',
-  'shader', 'smooth'];
+const ALL = ['chat', 'words', 'ui', 'windows', 'closed', 'apps', 'files', 'edit', 'language', 'ahead', 'wall', 'asks', 'free', 'project', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'pages', 'phone',
+  'taps', 'meant', 'pictures', 'keys', 'wireguard', 'passkey-forms', 'link', 'stall', 'measure', 'highlight', 'sight', 'find', 'times', 'look', 'picture', 'comment', 'marks', 'hear', 'speak', 'models', 'settings', 'open', 'tags', 'carry',
+  'guide', 'surface', 'shader', 'smooth'];
 const names = process.argv.length > 2 ? process.argv.slice(2) : ALL;
 
 fs.mkdirSync(work + '/hub', {recursive: true});
 const git = (...words) => execFileSync('git', ['-C', work + '/hub', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...words], {stdio: 'ignore'});
 git('init', '-q', '-b', 'main');
 fs.writeFileSync(work + '/hub/README.md', '# repo\n'); fs.writeFileSync(work + '/hub/hi.tl', 'print("hi")\n'); fs.writeFileSync(work + '/hub/run.sh', '#!/bin/sh\necho run\n', {mode: 0o755});
-// The page keeps no link: git keeps it as a file that holds where it leads, and does not call it changed.
 fs.symlinkSync('hi.tl', work + '/hub/link.tl');
 git('add', '-A'); git('commit', '-qm', 'first');
 fs.writeFileSync(work + '/hub/a.txt', 'a\n'); git('add', '-A'); git('commit', '-qm', 'second');
