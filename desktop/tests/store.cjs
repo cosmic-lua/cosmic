@@ -1,10 +1,7 @@
-// run.mjs: with WRANGLER
-// `cosmic store` between two browsers with one passkey, by way of the store itself (desktop/store), which runs in Cloudflare's own runtime on
-// this machine: WRANGLER names that program.
-const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=require('assert'),{spawn}=require('child_process'),{createHash}=require('crypto');const PORT=8789,AT=`http://localhost:${PORT}`,INVITE='an invite of the test';
-const from=path.resolve(__dirname,'../store'),dir=fs.mkdtempSync(L.dir+'/store-');for(const name of ['server.js','wrangler.json'])fs.copyFileSync(`${from}/${name}`,`${dir}/${name}`);
-fs.writeFileSync(dir+'/.dev.vars',`OWNER=${createHash('sha256').update(INVITE).digest('hex')}\n`);
-const server=spawn(process.env.WRANGLER??'wrangler',['dev','--port',PORT],{cwd:dir,detached:true,stdio:'ignore',env:{...process.env,WRANGLER_SEND_METRICS:'false',CI:'1'}});const over=()=>{try{process.kill(-server.pid)}catch{}};
+// `cosmic store` between two browsers with one passkey, by way of the store itself (desktop/store), as a program of this machine.
+const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=require('assert'),{execFileSync,spawn}=require('child_process'),{createHash}=require('crypto');const PORT=8789,AT=`http://localhost:${PORT}`,INVITE='an invite of the test';
+const tree=path.resolve(__dirname,'../..'),dir=fs.mkdtempSync(L.dir+'/store-');execFileSync('sh',[tree+'/desktop/store/lay.sh',dir+'/project']);execFileSync(tree+'/bin/cosmic',['build','--host','-o',dir+'/out','cmd/boxes'],{cwd:dir+'/project',stdio:'ignore'});
+const server=spawn(dir+'/out/boxes',{cwd:dir,stdio:'ignore',env:{OWNER:createHash('sha256').update(INVITE).digest('hex'),PORT}});const over=()=>{try{server.kill()}catch{}};
 // run.mjs ends what takes too long so, and tries again: the port has to be free then.
 process.on('SIGTERM',()=>{over();process.exit(1);});
 /** One keeper of passkeys for all browsers, as Chromium's own test one gives no other browser what makes its secrets. */

@@ -143,22 +143,3 @@ local function test_a_file_too_large_goes_nowhere()
   end })
   assert(not ok and tostring(said):find("v1/large.bin has 26214401 bytes", 1, true) ~= nil and asked == 0, tostring(said))
 end
-
---- Code goes up with what it is bound to, and Cloudflare is told to keep its secrets.
-local function test_the_store_goes_up_whole_and_keeps_its_secrets()
-  local requests: mut {Cloudflare.Request} = {}
-  local said = Cloudflare.deploy({ token = "secret", config = "desktop/store/wrangler.json", send = function(request: Cloudflare.Request): Http.Reply?, string
-    requests[#requests + 1] = request
-    return reply('{"success":true,"result":{}}'), ""
-  end })
-  assert(said:find("^cosmic%-store: %d+ bytes of code$") ~= nil and #requests == 2, said)
-  local put = requests[1]!
-  assert(put.method == "PUT" and put.path == "/workers/scripts/cosmic-store" and requests[2]!.path == "/workers/scripts/cosmic-store/subdomain")
-  for _, part in ipairs({ '"main_module":"server.js"', '"keep_bindings":["secret_text"]', '"class_name":"Box"', '"class_name":"Invites"', '"type":"ratelimit"',
-      '"namespace_id":"6801"', '"limit":600', 'name="server.js"; filename="server.js"\r\nContent-Type: application/javascript+module\r\n\r\n' ..
-        assert(Fs.read("desktop/store/server.js")) }) do
-    assert(put.body:find(part, 1, true) ~= nil, part:sub(1, 200))
-  end
-  -- A migration that it had already would be refused.
-  assert(put.body:find('"migrations"', 1, true) == nil)
-end
