@@ -57,6 +57,7 @@ local CASES <const>: {Case} = {
   { code = "unclosed", source = "local x = (1 + 2", y = 1, x = 17, says = "`)` to close the parenthesis on line 1", fix = "delete its `(`" },
   { code = "unclosed", source = "local t = { a = 1", y = 1, x = 18, says = "`}` to close the table on line 1", fix = "delete its `{`" },
   { code = "unclosed", source = "local x = f(1, 2", y = 1, x = 17, says = "`)` to close the call on line 1", fix = "where the call on line 1 ends" },
+  { code = "unclosed", source = "local function f<T is A & B>(t: T) end", y = 1, x = 25, says = "`>` to close the list of type", fix = "`>`" },
   { code = "unclosed", source = "repeat\n  x = 1\nend", y = 3, x = 1, count = 1, says = "`until` to close the `repeat` on line 1, found `end`", fix = "write `until`" },
   { code = "expected_token", source = "local a = t:m\n(1)", y = 2, x = 1, says = "expected the arguments of the call `:m`",
     fix = "write the call's arguments in parentheses" },

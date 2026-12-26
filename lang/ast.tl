@@ -409,8 +409,8 @@ local record Ast
   record TypeParam is Base
     kind: "TypeParam"
     name: Binding
-    --- The bounds after `is`, `A & B`, in the order written; none where the parameter has none.
-    constraints: {TypeName}
+    --- The bound after `is`; nil where the parameter has none.
+    bound?: TypeName
   end
 
   --- `is` names the array part (`record Node is {Node}`) or the one interface.
@@ -581,7 +581,7 @@ local SPEC <const>: {string: string} = {
   TypeArray = "element", TypeMap = "key value", TypeRecord = "fields*", TypeUnion = "members*",
   TypeOptional = "inner", TypeMut = "inner", TypeFunction = "typeparams* params* rets",
   PType = "name optional variadic type",
-  TypeParam = "name constraints*",
+  TypeParam = "name bound",
   Record = "scope name typeparams* array supers* members*",
   Interface = "scope name typeparams* supers* members*",
   Class = "scope name typeparams* supers* members* schema schema_value",
@@ -949,8 +949,9 @@ local WALK <const>: {string: function(Ast.Node, Visit)} = {
   TypeParam = function(n: Ast.Node, visit: Visit)
     if n.kind == "TypeParam" then
       visit(n.name)
-      for _, c in ipairs(n.constraints) do
-        visit(c)
+      local bound = n.bound
+      if bound ~= nil then
+        visit(bound)
       end
     end
   end,

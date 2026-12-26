@@ -900,8 +900,9 @@ local function walk_typeparams(list: {Ast.TypeParam})
     declare(p.name, "typeparam", p.name.first, true, nil, false) -- checked: nil_not_allowed*2
   end
   for _, p in ipairs(list) do
-    for _, constraint in ipairs(p.constraints) do
-      ty(constraint)
+    local bound = p.bound
+    if bound ~= nil then
+      ty(bound)
     end
   end
 end
