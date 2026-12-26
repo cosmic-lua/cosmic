@@ -32,9 +32,9 @@ await at('/your',404);await t.idle();await title('cosmic');assert.equal(t.p.url(
 server.kill();assert((await t.p.goto('http://localhost:8092/your/time-machine')).ok());await t.idle();await title('cosmic as your time machine');await up();
 await at('/your/%3Cb%3E%20x',404);await t.idle();await title('cosmic');
 await at('/nothing',404);await t.p.getByText('Nothing is here').waitFor();await t.p.locator('#act').click();await t.idle();assert.equal(t.p.url(),'http://localhost:8092/');
-// /invite opens the window that asks for one, with no network too; loaded again, it is the desktop. What a link brings goes first.
+// /invite opens the window that asks for one, with no network too; loaded again, it is the desktop. What a link brings is answered in its place.
 const heads=()=>t.p.locator('.window h2').allInnerTexts(),asks=async on=>{await t.idle();if(on)await t.p.locator('.window h2',{hasText:'Ask for an invite'}).waitFor();else assert(!(await heads()).includes('Ask for an invite'));assert.equal(t.p.url(),'http://localhost:8092/');};
-await at('/invite',200);await asks(true);await t.p.reload();await t.idle();await t.p.locator('.window:has(h2:text("Ask for an invite")) .close').click({timeout:1000}).catch(()=>{});await t.p.waitForTimeout(2500);await t.p.reload();await asks(false);
+await at('/invite',200);await asks(true);await t.p.waitForTimeout(2500);await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await asks(false);
 await at('/invite#invite='+'a'.repeat(25),200);await t.p.locator('.window h2',{hasText:'Keep your desktop'}).waitFor();await asks(false);
 server.kill();for(const path of ['/invite','/invite.html']){assert((await t.p.goto('http://localhost:8092'+path)).ok(),path);await asks(true);}await up();
 await t.p.goto(process.env.URL);await t.idle();

@@ -556,7 +556,7 @@ async function desktop(make) {
   });
   await resume();
   // Loaded again, this is the desktop. What a link brings is answered in place of the window.
-  if (ASKS) history.replaceState(history.state, '', '/' + location.search);
+  if (ASKS) history.replaceState(history.state, '', '/' + location.search + location.hash);
   if (ASKS && !invited()) ask_here().catch(error => note(error.message));
   invitations(() => invite().catch(error => note(error.message)));
   // For the owner of the store, and for who asked for an invite. One that does not answer is no news.
