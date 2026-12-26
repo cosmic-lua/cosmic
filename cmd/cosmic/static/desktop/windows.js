@@ -7,6 +7,11 @@
 //   settings  read: a line for each setting of the window, with its name, its value and what it may be; write: such lines, each of
 //          which sets one (cosmic/settings.tl). None of one write is set where one of its lines is wrong.
 //
+// and one with a talk in it, a chat or a terminal whose prompt had words for the agent, has two more:
+//
+//   session  read: a line of JSON for each message of the talk, then each as it comes (session.js); that of a closed chat ends
+//   in     write: what the person says to the agent there, sent once it is closed. What a program of theirs writes says whose it is.
+//
 // A closed window that held something of its own, as a chat, is there as well, with "open":false in its ctl. It is only read;
 // `open k7f2` brings it back, and `rm -r /dev/windows/k7f2` removes a window, open or closed, with all that it held.
 //
@@ -15,7 +20,7 @@
 // They have no more rights than the calls of the same names, which do the work.
 import {HTML_MOST} from './agent.js';
 import {KINDS} from './events.js';
-const encoder = new TextEncoder(), decoder = new TextDecoder(), LOADS_MOST_MS = 3000;
+const encoder = new TextEncoder(), decoder = new TextDecoder(), LOADS_MOST_MS = 3000, SAID_MOST = 65536;
 /** The pixels that `word` stands for on a side of `room` pixels: a whole number of them, or a part of the side, as `50%`. */
 function pixels(word, room) {
   if (!/^(-?\d+|\d+(\.\d+)?%)$/.test(word)) throw new Error(`"${word.slice(0, 40)}" is no size: want place X Y WIDTH HEIGHT, each in whole pixels or as 50%`);
@@ -68,6 +73,14 @@ function takes(hand, window, kind) {
   };
 }
 
+/** Takes what is said to the agent of `window`: all that is written is one message. */
+function hears(hand, window, to, on, say) {
+  const words = new TextDecoder(); let text = '';
+  on(bytes => { text += words.decode(bytes, {stream: true}); to(text.length > SAID_MOST ? {why: 'a message has 65536 characters at most'} : {done: true}); },
+    () => { text += words.decode(); if (text.trim() && text.length <= SAID_MOST) after(window, () => hand.act('tell', {window, say: text.replace(/\n$/, '')})).catch(error => say(`/dev/windows/${window}/in: ${error.message}\n`)); });
+  Promise.resolve().then(() => { hand.talk_in(window); to({opened: true}); }).catch(error => to({why: error.message}));
+}
+
 /** Tells what happens until the file is closed: `agent`, of all that no opening of its told yet, and a program of the person's, from now on. */
 async function tells(events, agent, to, on) {
   const over = new AbortController(), seen = agent?.heard ?? new Map(KINDS.map(kind => [kind, events.count]));
@@ -83,14 +96,17 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
   if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.act('remove', {window: gone})).then(() => to({opened: true}), fail); }
-  const [, window, name, how] = /^(\w+)\/(ctl|body|settings)\?(r?w?)$/.exec(rest);
+  const [, window, name, how] = /^(\w+)\/(ctl|body|settings|session|in)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
+  if (name === (how === 'r' ? 'in' : 'session')) return fail(new Error(`it is only ${how === 'r' ? 'written' : 'read'}`));
+  if (name === 'session') return void after(window, () => {}).then(() => hand.act('session', {window, to, on})).catch(fail);
   if (how === 'r') {
     on(() => {}, () => {});
     // The program stands still until this ends, and a site may load for long.
     const late = setTimeout(() => fail(new Error('the window still loads')), LOADS_MOST_MS);
     return void after(window, () => {}).then(() => reads(hand, cosmic, window, name)).then(said => { to({opened: true}); to({bytes: encoder.encode(said)}); to({end: true}); }, fail).finally(() => clearTimeout(late));
   }
+  if (name === 'in') return hears(hand, window, to, on, say);
   const kind = hand.act('look').then(({windows}) => windows.find(row => row.window === window)?.kind);
   let body, failed = false;
   on(bytes => {

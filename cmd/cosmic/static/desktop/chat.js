@@ -4,6 +4,7 @@ import {quoted} from './comment.js';
 import {Ear} from './hear.js';
 import {ends} from './sight.js';
 import * as Measure from './measure.js';
+import {Session} from './session.js';
 import {bare} from './terminal.js';
 
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
@@ -20,7 +21,7 @@ export class Chat {
    *  `models()`; `key(name)`, which asks for one; `front(w)`; `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page) {
-    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0, picked: null});
+    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0, picked: null, session: new Session()});
     this.log = el('div', 'talk'); this.log.role = 'log'; this.end = ends(this.log);
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
@@ -112,7 +113,7 @@ export class Chat {
   async open() {
     if (this.closed) return;
     const mine = ++this.epoch;
-    this.log.replaceChildren(); this.question = null;
+    this.log.replaceChildren(); this.question = null; this.session.anew();
     const signed = await this.page.models(), {length} = signed;
     if (mine !== this.epoch) return;
     if (!this.program) this.signed = String(signed);
@@ -302,10 +303,11 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
+  shut() { this.closed = true; this.session.ends(); this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
     if (event.type === 'model') { if (this.picked === this.asked) this.picked = null; return this.answers(event.model); }
+    if (event.type === 'message' || event.type === 'clear') this.session.add(event);
     if (event.type === 'message') return this.message(event.message, event.past);
     if (event.type === 'delta') {
       if (typeof event.text !== 'string') return;

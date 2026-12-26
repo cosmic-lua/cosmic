@@ -317,7 +317,11 @@ function lent(agent) {
 const SESSIONS = '/home/tab/.local/share', in_terminal = home => [...agents.values()].some(agent => agent.terminal && agent.sessions === home);
 const events = new Events();
 events.heard = event => { if (event.what === 'opened' || event.what === 'closed') shows(); };
-function shows() { kernel.shows([...[...windows.values()].map(w => w.id), ...closed.keys()]); }
+/** Tells the programs the files of each window (windows.js). */
+function shows() {
+  const files = ['ctl', 'body', 'settings'], talks = [...files, 'session'];
+  kernel.shows([...[...windows.values()].map(w => [w.id, talked_in(w) ? [...talks, 'in'] : files]), ...[...closed].map(([id, {kind}]) => [id, kind === 'chat' ? talks : files])]);
+}
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
@@ -727,6 +731,8 @@ function record(w) {
 }
 /** Where the window `id` keeps what is its own: the sessions of its agent, the question that one waits with, and, once it is closed, what it showed. */
 const home_of = id => `.local/share/windows/${id}/`, shut_file = id => home_of(id) + 'closed.json';
+/** Where a program finds the sessions of the agent of the window `id`. */
+const sessions_of = id => `/home/tab/.local/share/windows/${id}`;
 /** The windows that were closed and held something of their own, by their ids: what `record` has of each but its texts, with its kind, its title and
  *  when it was `closed`. Its file has the texts too. `closed_read` ends once those of earlier starts are here. */
 const closed = new Map();
@@ -1000,8 +1006,8 @@ const desk = {
   say(agent, w, text) {
     desk.sayable(text, w);
     unasked++; w.due = true;
-    const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : null);
-    w.chat.say(from ? `From ${from}:\n\n${text}` : text, true).catch(error => note(error.message)).finally(() => { w.due = false; });
+    const mine = agent.typed || agent.by_person, talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = mine ? null : agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : null);
+    w.chat.say(from ? `From ${from}:\n\n${text}` : text, !mine, true).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
@@ -1015,6 +1021,12 @@ const desk = {
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
+  /** Gives what was said in the chat `id`, which is closed, to `out`, as its session holds it. */
+  async said(id, out) {
+    await closed.get(id)?.writing;
+    const wrong = [], status = await kernel.start(['agent', 'show', '--json'], {inside: true, env: {HOME: '/home/tab', XDG_DATA_HOME: sessions_of(id)}, out: (bytes, fd) => fd === 2 ? void wrong.push(decoder.decode(bytes)) : out(bytes)}).done;
+    if (status) throw new Error(wrong.join('').trim() || 'its session could not be read');
+  },
   settings, view: visit, meant: tab.meant, closed, contents, reopened, removes,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
@@ -1059,7 +1071,7 @@ function states() {
   }
 }
 function working() {
-  states();
+  states(); shows();
   const busy = [...agents.values()].filter(agent => !agent.quiet && (!agent.talk || agent.talk.chat.busy));
   // The talk in front shows that itself, with a Stop of its own.
   $('working').hidden = !busy.length; $('working').classList.toggle('talks', busy.every(agent => agent.talk));
@@ -1480,7 +1492,7 @@ const pen = marking({
  *  programs cannot write the same. */
 function talked(w, {number, titled}) {
   const asks = home_of(w.id) + 'asks.json';
-  w.sessions = `/home/tab/.local/share/windows/${w.id}`;
+  w.sessions = sessions_of(w.id);
   const seen = {
     w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about),
     /** Takes the question `node` in, and says whether it is seen whole. */

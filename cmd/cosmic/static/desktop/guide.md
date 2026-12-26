@@ -229,6 +229,13 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
 
+A window with a talk in it has two more files. What a line of yours writes to `in` is your message to the agent there, and `session` gives
+each message as JSON, then the next ones as they come:
+
+```console
+echo "How far are you?" > /dev/windows/k7f2/in
+```
+
 `cat /dev/windows/k7f2/settings` shows what can be set of a window, and `echo wrap off > /dev/windows/k7f2/settings` sets one of them; `open` shows that
 file in an editor, where Save sets them. What new editors and apps begin with is in a file of yours, by the name of the file or the app, or for each `editor`:
 

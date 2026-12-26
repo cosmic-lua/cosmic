@@ -234,7 +234,7 @@ export class Kernel {
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if ((kind === 'window' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
-        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
+        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.by_person = program.shell; hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
         if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else this.desktop(agent ?? program.hand, to, on);
       }
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
@@ -268,8 +268,8 @@ export class Kernel {
     return program;
   }
 
-  /** Tells the programs which windows there are, by their ids. */
-  shows(windows) { this.windows = windows; for (const program of this.live) program.give({windows}); }
+  /** Tells the programs which windows there are: the id of each, and the names of its files. */
+  shows(windows) { if (JSON.stringify(windows) === JSON.stringify(this.windows)) return; this.windows = windows; for (const program of this.live) program.give({windows}); }
 
   /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */
   async route(host, agent = false, git = false) {

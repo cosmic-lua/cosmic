@@ -215,7 +215,7 @@ export class Agent {
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, keep: 1, label: 1, stops: 1, settings: 1, close: 1, remove: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, keep: 1, label: 1, stops: 1, settings: 1, close: 1, remove: 1, session: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
     if (!does) throw new Error('no such request');
     return timed('call', what, async () => this[what](args));
   }
@@ -423,7 +423,7 @@ export class Agent {
       if (!paid) throw new Error('an app writes to an agent where the person presses something, once for each press');
     }
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    if (this.page || this.typed) this.desk.asked();
+    if (this.page || this.typed || this.by_person) this.desk.asked();
   }
   /** Starts another agent, in a chat of its own, with the message `say`. */
   async agent({say, title, model}) {
@@ -434,12 +434,25 @@ export class Agent {
     this.set(w, {});
     return {window: w.id};
   }
-  /** Writes to the agent whose chat is `window`. */
-  async tell({window, say}) {
+  /** The window `window` with a talk in it that is not this agent's own. */
+  talk_in(window) {
     const w = this.window(window);
-    if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
     if (!w.chat || (w.terminal && !w.chat.began)) throw new Error(`window ${window} is no chat: agents() lists them`);
     if (!this.page && w.chat === this.talk?.chat) throw new Error('that is your own chat');
+    return w;
+  }
+  /** Gives the talk of `window` to `to`, line by line (session.js). That of a closed one ends. */
+  async session({window, to, on}) {
+    const shut = this.desk.closed.get(window), w = shut ? null : this.window(window);
+    if (shut ? shut.kind !== 'chat' : !w.chat) throw new Error(`window ${window} is no chat: agents() lists them`);
+    this.desk.did(this, `read “${shut?.title ?? w.name ?? w.heading()}”`);
+    if (w) return w.chat.session.read(to, on);
+    on(() => {}, () => {}); to({opened: true}); await this.desk.said(window, bytes => to({bytes})); to({end: true});
+  }
+  /** Writes to the agent whose chat is `window`. */
+  async tell({window, say}) {
+    if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
+    const w = this.talk_in(window);
     await this.pays();
     this.desk.say(this, w, say); this.desk.did(this, `wrote to “${w.name}”`, w);
     return {window};

@@ -43,6 +43,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/k7f2/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
+- A window with a talk in it has two more. `/dev/windows/ID/session` gives a line of JSON for each message, as `cosmic agent show --json`
+  prints it, then each as it comes ([`session.js`]); that of a closed chat ends. What is written to `in` is one message to the agent there:
+  `git diff | cat - ask.txt > /dev/windows/k7f2/in`. A line of the person's shell is their own word, and what any other program writes says whose it is.
 - `/dev/windows/ID/settings` has a line for each setting of a window, which [`cosmic/settings.tl`] writes, reads and checks. A window says what it has by
   `w.settings()`, and an app by [`cosmic/ui.tl`]'s `settings`: an editor has `wrap` and `numbers`, a chat has `model`. What a new window begins with
   is in `~/.config/cosmic/settings`, as `editor: wrap off`, `*.md: numbers on` or `NAME: size 20` for the app `NAME`; `agent: model haiku` there is what
@@ -214,6 +217,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
+[`session.js`]: ../cmd/cosmic/static/desktop/session.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
