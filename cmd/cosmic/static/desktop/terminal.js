@@ -395,7 +395,7 @@ export class Terminal {
       // Shift-Enter for a line that waited is the same Enter again.
       const again = this.warned_of === line, way = to && other && !again ? (to === 'agent' ? 'shell' : 'agent') : to;
       const words = agent !== null && (way ? way === 'agent' : agent !== other), secret = words && !again && holds_key(line);
-      if (secret) { this.warned_of = line; this.say('\nThis may hold a key or a password, which the agent would see. Enter again sends it as it is.\n\n', 'hint'); }
+      if (secret) { this.warned_of = line; this.say('\ncosmic: this may hold a key or a password, which the agent would see; Enter again sends it\n\n', 'hint'); }
       // With no answer, or where the agent cannot take it now, the line stays: the shell never gets words that were meant for the agent.
       if (agent === null || secret || (words && (!this.open_to_words() || talk.stopped))) { this.input.value = [line, ...this.later.splice(0).map(([one]) => one), this.input.value].join(' ').trim(); this.to = words ? 'agent' : way; }
       else if (!words) this.queue.unshift(line);

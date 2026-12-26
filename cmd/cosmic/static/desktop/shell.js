@@ -11,8 +11,14 @@ const encoder = new TextEncoder(), decoder = new TextDecoder();
 const help = (text, columns) => text.split('\n').every(line => line.length <= columns) ? text
   : text.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
 const HERE = '/home/tab';
-/** The commands that the shell leaves to this page. */
-const PAGE = ['comment', 'cosmic', 'desk', 'edit', 'hint', 'install', 'mesg', 'open', 'send', 'tell'];
+/** The commands that the shell leaves to this page, each with how it is used, as the shell's own say it. */
+const USAGE = {
+  comment: '[WORDS]... <FILE', cosmic: 'VERB', desk: 'CALL [NAME=VALUE]... | CALL JSON', edit: 'FILE[:LINE]', hint: '', install: '', mesg: '[y|n]',
+  open: 'FILE[:LINE] | URL | agent | chat | files | guide | log | machines | pen | search | terminal', send: '[WINDOW]', tell: 'WINDOW WORDS...',
+};
+const PAGE = Object.keys(USAGE), usage = name => `usage: ${name} ${USAGE[name]}`.trim() + '\n';
+/** Why a line is refused, whose usage follows it: status 2. */
+const refused = why => Object.assign(new Error(why), {refused: true});
 
 const HEAD_MOST = 16_000, TAIL_MOST = 8_000;
 /** The text that goes into a command of the page, its start and its end where it is long, or null where the command was stopped. */
@@ -54,7 +60,7 @@ export class Shell {
       if (this.over) return;
       ended(status);
       // One that cannot start is not started for ever.
-      if (status === 134 && Date.now() - began < 5000) { terminal.print('\nThe shell does not start. Load the page again.\n', 'bad'); return; }
+      if (status === 134 && Date.now() - began < 5000) { terminal.print('\ncosmic: sh: it does not start; load the page again\n', 'bad'); return; }
     }
   }
   stop() { this.over = true; this.program?.kill(); }
@@ -127,7 +133,11 @@ export class Shell {
     const say = fd => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) run.said(fd, bytes); };
     run.stop = () => this.verbs.stop?.();
     const io = {out: say(1), err: say(tty[1] && tty[2] ? 1 : 2), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, asks: () => { run.asked = true; }, begun: program => run.begun(program)};
-    try { return await this.command(name, words, io, cwd) ?? 0; } catch (error) { io.err(`${name}: ${error.message}\n`); return 1; }
+    if (name !== 'cosmic' && Object.hasOwn(USAGE, name) && words[0] === '--help') { io.out(usage(name)); return 0; }
+    try { return await this.command(name, words, io, cwd) ?? 0; } catch (error) {
+      io.err(`${name}: ${error.message}\n${error.refused ? usage(name) : ''}`);
+      return error.refused ? 2 : 1;
+    }
   }
   /** The name in this tab of the file `name`, as the shell in `cwd` sees it. */
   path(name, cwd) {
@@ -144,7 +154,7 @@ export class Shell {
     switch (name) {
       case 'cosmic': return this.verbs.run(words, io);
       case 'open': {
-        if (!words[0]) throw new Error('open URL|FILE, or open agent|chat|files|guide|log|machines|pen|terminal');
+        if (!words[0]) throw refused('name a file, a site or a window');
         // An agent opens a window by its name, as `desk open` does.
         if (WINDOWS.has(words[0])) return void await tab.window(this.agent ? words[0] : words[0] === 'terminal' ? 'another' : words[0] === 'guide' && words[1] === 'home' ? 'home' : words[0]);
         const got = await tab.meant(words[0], cwd);
@@ -156,7 +166,7 @@ export class Shell {
           try {
             if (got || !(desk.closed.has(to) || desk.windows().some(w => w.id === to))) {
               const url = URL.canParse(to) ? new URL(to) : null;
-              if (!url || !/^https?:$/.test(url.protocol)) throw new Error(`there is no file ${to}; a site is named http://… in a script`);
+              if (!url || !/^https?:$/.test(url.protocol)) throw new Error(`there is no file ${to}; in a script a site begins with http:// or https://`);
               await this.verbs.held(hand.reach(...reached(url), {text: `Let a script open ${url.href} ?`}), () => hand.end());
             }
           } finally { hand.end(); }
@@ -167,7 +177,7 @@ export class Shell {
         // What an agent may do at the desktop, for scripts too: `desk open what=files`, `desk app name=files`.
         const [what = '', ...rest] = words, args = rest[0]?.startsWith('{') ? JSON.parse(rest.join(' ')) : Object.fromEntries(rest.map(word => {
           const at = word.indexOf('='), value = word.slice(at + 1);
-          if (at < 1) throw new Error('desk CALL NAME=VALUE…, or desk CALL JSON');
+          if (at < 1) throw refused(`${word} is no NAME=VALUE`);
           try { return [word.slice(0, at), JSON.parse(value)]; } catch { return [word.slice(0, at), value]; }
         }));
         const hand = this.agent ?? tab.hand();
@@ -177,34 +187,34 @@ export class Shell {
       }
       case 'comment': {
         // What came in goes to the chat, with where it is from and the person's words.
-        if (io.terminal) throw new Error('LINE | comment [WORDS…], or comment [WORDS…] < FILE');
+        if (io.terminal) throw refused('give it text by a pipe or from a file');
         // A line in the background may be long gone from the prompt when its input ends.
         const line = this.terminal.ran_line, by_hand = this.terminal.by_hand([name, ...words]), text = await taken(io);
         if (text === null) return 130;
-        if (!text.trim()) throw new Error('nothing came in');
+        if (!text.trim()) throw new Error('no input');
         return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal, by_hand);
       }
       case 'tell': {
         const [id, ...rest] = words, text = rest.join(' ');
-        if (!id || !text.trim()) throw new Error('tell WINDOW WORDS…: desk agents lists the windows with an agent');
+        if (!id || !text.trim()) throw refused('name a window and what to say; `desk agents` lists the windows with an agent');
         if (this.agent) return void await this.agent.act('tell', {window: id, say: text});
         return void await tab.tells(id, text, this.terminal.whole_line([name, ...words]));
       }
       case 'send': {
-        if (words.length > 1) throw new Error('send [WINDOW]: tell WINDOW WORDS… sends words');
+        if (words.length > 1) throw refused('it takes one window; `tell` sends words');
         // What is sent is the person's word, so no script does it.
-        if (!this.terminal.whole_line([name, ...words])) throw new Error('only you send your notes: type send yourself');
+        if (!this.terminal.whole_line([name, ...words])) throw new Error('only a person sends notes, by a line of its own at the prompt');
         const count = await tab.sends(words[0]); io.out(`sent ${count} note${count === 1 ? '' : 's'}\n`); return;
       }
       case 'edit': {
-        if (!words[0]) throw new Error('edit FILE[:LINE]');
+        if (!words[0]) throw refused('name a file');
         const got = await tab.meant(words[0], cwd, false);
         return void await tab.edit(got?.kind === 'file' ? got.to : this.path(words[0], cwd), got);
       }
       case 'hint': { const said = await tab.hint(); io.out(said); this.terminal.advises(said); return; }
       case 'install': io.out(await tab.install() + '\n'); return;
       case 'mesg':
-        if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw new Error('mesg y|n');
+        if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw refused('it takes y or n');
         if (words[0]) await tab.messages(words[0] === 'y'); else io.out(`is ${await tab.messages() ? 'y' : 'n'}\n`);
         return;
     }

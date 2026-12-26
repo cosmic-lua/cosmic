@@ -24,7 +24,7 @@ export class Verbs {
     // Its help is that of every cosmic.
     if (TAB.test(`${verb} ${rest[0]}`) && !rest.some(word => /^(--help|-h)$/.test(word))) return this.talks(words, io);
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
-    if (works && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic agent key anthropic`, `cosmic agent key openai` or `cosmic agent key openrouter` keeps one');
+    if (works && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model: `cosmic agent key anthropic`, `cosmic agent key openai` or `cosmic agent key openrouter` keeps one');
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // Auto mode believes what the person wrote: what a script says, or a file that is read in, is not that.
     const by_person = works && !this.agent && io.terminal && this.terminal.by_hand(words);

@@ -31,9 +31,9 @@ const {start}=require('./agent.cjs');
  ok('the row has the remark',/^that\s*which\?$/.test(await p.locator('.quotes p span').first().innerText()),await p.locator('.quotes p span').first().innerText());
  const draft='> that\n("plan.md", line 5)\n\nwhich?\n\n> First\n("plan.md", line 3)\n\nwhy first?';
  ok('the draft is a file',(await line(`cat /dev/windows/${id}/draft`)).includes(draft),await t.text());ok('which is only read',/only read/.test(await line(`echo x > /dev/windows/${id}/draft`)));
- await p.evaluate(()=>tab.kernel.write('s.sh',new TextEncoder().encode('send\n')));ok('no script sends them',/only you send your notes/.test(await line('sh s.sh'))&&await p.locator('.noted').isVisible());
+ await p.evaluate(()=>tab.kernel.write('s.sh',new TextEncoder().encode('send\n')));ok('no script sends them',/only a person sends notes/.test(await line('sh s.sh'))&&await p.locator('.noted').isVisible());
  await select('.window .page','First');await wait(400);await p.click('#comment');await p.keyboard.type('gone');await p.keyboard.press('Escape');ok('Escape drops one',!await p.locator('#remark').isVisible()&&await p.locator('.noted').innerText()==='2 notes');
- await p.evaluate(()=>tab.kernel.write('x.sh',new TextEncoder().encode('send\n')));ok('nor one that is given the word',/only you send your notes/.test(await line('sh x.sh send'))&&/only you send your notes/.test(await line('sh x.sh "tidy; send"')));
+ await p.evaluate(()=>tab.kernel.write('x.sh',new TextEncoder().encode('send\n')));ok('nor one that is given the word',/only a person sends notes/.test(await line('sh x.sh send'))&&/only a person sends notes/.test(await line('sh x.sh "tidy; send"')));
  // One that is chosen and closes takes none, and the remark stays.
  await p.evaluate(()=>tab.open('agent'));await wait(1200);await select('.window .page','First');await wait(400);await p.click('#comment');await p.fill('#remark textarea','kept');const other=await p.evaluate(id=>tab.desk.windows().find(w=>w.chat&&!w.terminal&&w.id!==id).id,id);
  await p.selectOption('#remark select',other);await p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id);w.sure=true;w.shut();},other);await p.click('#remark .main');ok('a chat that is closed gets none',/closed/.test(await p.locator('#remark .bad').innerText())&&await p.locator('#remark textarea').inputValue()==='kept');
@@ -51,7 +51,7 @@ const {start}=require('./agent.cjs');
  const sent=async line=>{await t.type(line);await t.idle();for(let i=0;i<60&&(await p.evaluate(()=>!document.querySelector('.window:has(.say) > header > .stop').hidden)||i<5);i++)await wait(100);await wait(300);return mine();};
  let got=await sent("printf 'one\\ntwo sk-or-v1-0123456789abcdef\\n' | comment why is this");ok('a line of the shell comments on what it prints',/^> one\n> two .*\n\(what went into comment by the line `printf .*\)\n\nwhy is this$/.test(got)&&!/0123456789/.test(got),got);
  got=await sent('comment shorter, please < plan.md');ok('and on a file',/^> # Plan\n[^]*shorter, please$/.test(got),got);
- await t.type('comment what; echo status $?');await t.idle();ok('but not on nothing',/LINE \| comment[^]*status 1/.test(await t.text()),(await t.text()).slice(-300));
+ await t.type('comment what; echo status $?');await t.idle();ok('but not on nothing',/usage: comment[^]*status 2/.test(await t.text()),(await t.text()).slice(-300));
  // What waits for the next message stays, and so does the caret.
  await select('.window .page h1 ~ ul','that');await comment();got=await sent('seq 1 90000 | comment how many');ok('a long text in part, alone',/^> 1\n[^]* …[^]*> 90000\n/.test(got)&&got.length<20000&&!/plan\.md/.test(got),got.slice(0,200)+got.length);
  ok('the words that waited still wait',await p.locator('.quotes p span').innerText()==='that');ok('the caret stays in the terminal',await p.evaluate(()=>!!document.activeElement.closest('.term')));await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));await p.click('.quotes button');

@@ -40,7 +40,7 @@ export function choose({at, changed}, act) {
   const box = el('dialog', undefined, {id: 'carry'}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
   const both = [['Go on with that one', true, 'main'], ['Keep this one', false, '']].map(([text, theirs, className]) => el('button', text, {className, onclick: async () => {
     for (const one of both) one.disabled = true;
-    said.textContent = 'One moment.';
+    said.textContent = 'Opening…';
     try { await act(theirs); box.close(); } catch (error) { said.textContent = error.message; for (const one of both) one.disabled = false; }
   }}));
   tools.append(...both);
@@ -70,7 +70,7 @@ export function unpack(cosmic, {name, act, say, seal}) {
       for (const one of all) one.disabled = false;
       key.focus();
     };
-    act.textContent = seal ? 'Open, sealed by a passkey here' : 'Open'; act.hidden = act.disabled = false; act.onclick = () => open(!!seal);
+    act.textContent = seal ? 'Open, locked by a passkey' : 'Open'; act.hidden = act.disabled = false; act.onclick = () => open(!!seal);
     key.onkeydown = event => { if (event.key === 'Enter') act.click(); };
     if (bare) bare.onclick = () => open(false);
     none.onclick = end;

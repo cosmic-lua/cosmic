@@ -94,7 +94,7 @@ const on = {
     link = url;
     if (waiting) return waiting.login(url);
     const {terminal} = shellWindow();
-    terminal.say('\nThis machine must be approved again:\n'); terminal.link(url);
+    terminal.say('\ncosmic: tailscale: approve this machine again at\n'); terminal.link(url);
   },
   async up() {
     joining = false; up = true; link = null;
@@ -284,7 +284,7 @@ const tab = {
   hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
   /** Sends the words of `quote` to the chat with `remark`; without one, they wait there for what the person writes next. `terminal` ran the line, which the person `typed`, or a script did. */
   async comment(quote, remark, terminal, typed = true) {
-    if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic agent key openrouter');
+    if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model: `cosmic agent key openrouter` keeps one');
     const at = document.activeElement, w = talk_on() ?? chat();
     // A long word is no word, and slow to look for keys in.
     quote.words = bare(quote.words.replace(/\S{200,}/g, '…'));
@@ -305,7 +305,7 @@ const tab = {
     const all = talks().filter(w => w.chat.notes.length && (id === undefined || w.id === id));
     if (all.length !== 1) throw new Error(all.length ? `notes wait in more windows than one: send ${all.map(w => w.id).join(', or send ')}` : `no notes wait${id === undefined ? '' : ` in window ${id}`}`);
     const [w] = all, {length} = w.chat.notes;
-    if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic agent key openrouter');
+    if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model: `cosmic agent key openrouter` keeps one');
     desk.asked(); desk.sayable(w.chat.draft(), w); w.chat.say('').catch(error => note(error.message));
     return length;
   },
@@ -457,7 +457,7 @@ async function desktop(make) {
   // Loaded again, this is the desktop. What a link brings is answered in place of the window.
   if (ASKS || TRY) history.replaceState(history.state, '', '/' + location.search + location.hash);
   if (ASKS && !invited()) ask_here().catch(error => note(error.message));
-  if (TRY && !invited()) try_here(TRY).catch(error => shellWindow().terminal.say(`The link did not work: ${error.message}\n`, 'hint'));
+  if (TRY && !invited()) try_here(TRY).catch(error => shellWindow().terminal.say(`cosmic: the link did not work: ${error.message}\n`, 'hint'));
   TABS.addEventListener('message', ({data}) => {
     // A desktop that has stopped, or asks for its key, takes nothing.
     if (typeof data?.try !== 'string' || data.pool !== keep.pool || !$('gate').hidden) return;
@@ -469,7 +469,7 @@ async function desktop(make) {
   // For the owner of the store, and for who asked for an invite. One that does not answer is no news.
   cosmic('store', {what: 'feedback'}).then(({said}) => { if (said) shellWindow().terminal.say(said, 'hint'); }).catch(() => {});
   if (carried() && (await tab.secret('carried')).value !== carried()) {
-    shellWindow().terminal.say('This cosmic carries another desktop than the one you see.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
+    shellWindow().terminal.say('cosmic: this program carries another desktop than this one; to see it, serve it at another port: `sh my-cosmic desktop --listen 127.0.0.1:8089`\n', 'hint');
     await tab.secret('carried', carried()).catch(error => note(error.message));
   }
   // After the command line has loaded, so that nothing is loaded twice.
@@ -602,7 +602,7 @@ const desk = {
   events, keys: asks_keys,
   /** A chat for another agent, which begins with `text`. */
   async talk(agent, title, text, model) {
-    if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model yet');
+    if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model');
     desk.sayable(text);
     const number = free_chat(2), w = chat(number, plainly(title ?? '').slice(0, 60).trim() || `Agent ${number}`, model ?? (agent.page ? undefined : agent.talk?.chat.next) ?? talk()?.next, agent);
     desk.say(agent, w, text);
@@ -926,7 +926,7 @@ function shellWindow(another = false, was, agent = null) {
       try { Measure.begin(batch => cosmic('measured', batch), {phone: PHONE.matches, first: !seen_before, locked: tab.locked()}, () => ({programs: kernel.live.size, windows: windows.size})); } catch (error) { note(error.message); }
     });
   }
-  if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(scene.motd, 'hello');
+  if (was) { terminal.back(was); if (was.ran) terminal.print('cosmic: the program that ran here has ended\n', 'hint'); } else if (w.main) terminal.print(scene.motd, 'hello');
   w.gone = () => { if (w.chat) { asker.over(); w.chat.shut(); } shell.stop(); };
   if (!agent) worded(w);
   shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(scene.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
@@ -946,7 +946,7 @@ function worded(w) {
     // Once for a visitor: what the prompt takes, now that there is a key.
     if (!w.chat.on || (await tab.secret('prompt.keyed')).value) return;
     await tab.secret('prompt.keyed', 'yes');
-    terminal.say(`\nYou can use plain words here now. $ is the shell, and ✦ is the agent. ${PHONE.matches ? 'A tap on that sign' : 'Shift-Enter'} sends a line to the other one. With your words goes what this terminal showed since the last ones, but for keys.\n\n`, 'hint');
+    terminal.say(`\nThis prompt takes plain words too: $ is the shell, ✦ the agent. ${PHONE.matches ? 'A tap on the sign' : 'Shift-Enter'} sends a line to the other one. The agent also gets what this terminal showed since your last words, without keys.\n\n`, 'hint');
   }).catch(error => note(error.message));
 }
 // --- the story, which cosmic tells (cmd/cosmic/tabos/story.tl), and the sky ------------------------------
@@ -1012,7 +1012,7 @@ function painted() {
     if (!file || file.size > 4 << 20) return heaven.paint(null);
     const [last, times] = (await tab.secret('painting')).value.split(' ').map(Number), before = last === at && !localStorage['sky.left'] ? times : 0;
     localStorage.removeItem('sky.left');
-    if (before > 1) return shellWindow().terminal.say('\nsky.svg stopped this page, so it is not shown. Draw it again, or: rm sky.svg\n\n', 'hint');
+    if (before > 1) return shellWindow().terminal.say('\ncosmic: sky.svg stopped this page and is not shown; draw it again, or remove it\n\n', 'hint');
     await tab.secret('painting', `${at} ${before + 1}`);
     await heaven.paint(`data:image/svg+xml;base64,${to64(await kernel.bytes('sky.svg'))}`, fresh);
     // It is on the screen once the page has drawn two frames, and still answers.
