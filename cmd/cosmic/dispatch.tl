@@ -634,7 +634,8 @@ function Dispatch.main(argv: {string}): integer
   -- The verb's own module of cmd.cosmic.cli alone: [`cmd.cosmic.cli`] loads every verb's.
   local load_command = require("cmd.cosmic.verb_help").commands[verb]
   local command = if chosen ~= nil and load_command ~= nil then load_command() else nil end
-  local options = if chosen ~= nil and command ~= nil then command.spec or {} else {} end -- checked: literal_needs_type
+  local options: {string: boolean | Flags.Option} = {}
+  if chosen ~= nil and command ~= nil and command.spec ~= nil then options = command.spec end
   -- A subcommand typed by no word (`fetch`'s `get`) runs for a line that names none, so its options are the verb's.
   local default_sub: string? = nil
   local listed_subs = if command ~= nil then command.subcommands else nil end
@@ -647,14 +648,15 @@ function Dispatch.main(argv: {string}): integer
     end
   end
   -- The words of a program a verb runs are not the verb's to read.
-  local own = argv
+  local own: {string} = argv
   if chosen ~= nil and chosen.program_slot ~= nil then
     local at = chosen.program_slot(argv)
     if at ~= nil then
-      own = {}
+      local before: mut {string} = {}
       for slot, given in ipairs(argv) do
-        if slot < at then own[#own + 1] = given end -- checked: view_written
+        if slot < at then before[#before + 1] = given end
       end
+      own = before
     end
   end
   -- Whether the verb is typed by its name, and so is a command Flags.dispatch reads the line of: `help`, a file

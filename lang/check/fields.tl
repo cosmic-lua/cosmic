@@ -416,7 +416,8 @@ end
 --- Checks that `key`, of type `kt`, may index a collection keyed by `want`: an `integer` where that is wanted, never
 --- a `number`.
 function Fields.key_ok(ctx: Ctx, key_node: Ast.Node, kt: Type, want: Type, of: string): boolean
-  if below(ctx, kt, want) then
+  if want.tag == "any" or below(ctx, kt, want) then
+    -- A read of `{any: any}` by any key is sound: what the table does not hold reads as nil.
     return true
   end
   if kt.tag == "number" and want.tag == "integer" then

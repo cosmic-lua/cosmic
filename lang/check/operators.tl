@@ -803,6 +803,14 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
     refuse("the metatable tells the class and not its type arguments")
   elseif (tested.tag == "fn") then
     refuse("a function type is tested as `function` and its parameters go unchecked")
+  elseif Types.any_table(tested) or (tested.tag == "array" and tested.element.tag == "any") then
+    -- The tag says all of it, for a value that no other type of table may be: each element is untrusted data too.
+    for _, x in ipairs(members_of(store, value)) do
+      if x.tag ~= "any" and not below(ctx, x, tested) and Tests.lua_kind(x) == "table" then
+        refuse(subject(ctx, value_node) .. " may be a " .. tq(ctx, x) .. ", which is a table or a userdata")
+        break
+      end
+    end
   elseif (tested.tag == "array") or (tested.tag == "map") then
     refuse("the tag says `table` and " .. (if value.tag == "any" then "the contents of untrusted data" else "the elements" end) ..
         " go unchecked")

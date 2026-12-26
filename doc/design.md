@@ -1632,7 +1632,10 @@ first value is never nil or false, where every other list's is `nil` or
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
 guard: `is` of a class or a tagged union, or a validator ([`cosmic.shape`]). `any` is legal only where untrusted
-data enters.
+data enters. `{any: any}` is the type of a table nothing is known of.
+every table is one, it is read alone and never `mut`, and each key and
+value read of it is `any`. so `v is {any: any}` tests untrusted data
+for a table, and proves nothing else.
 
 two uses of a generic declaration are related by how its body uses
 each type parameter. [`lang/relation.tl`] reads that from the fields,
@@ -1660,12 +1663,17 @@ the rules the checker holds, each with its own codes, are these.
 - `never` is the bottom type, the type of a call that does not
   return. code after such a call is unreachable.
 - a function type stands for another when its parameters accept what
-  the other's do, and its returns are subtypes of the other's.
+  the other's do, and its returns are subtypes of the other's. a tail
+  (`T...`) in the other's returns takes any number of values. a
+  function with several overloads is a value only where a function type
+  is declared for it, which picks the first overload that fits.
 - a record, class or interface is below an interface it lists. it is
   also below an interface whose fields it has, each of exactly the
   type the interface declares (a function field's receiver its own),
   `mut` and omittable alike. one that lists an interface has each field
-  of it that it leaves out (a class each but a method). two records,
+  of it that it leaves out (a class each but a method), and may
+  declare a fixed field, which is only read, with a type below the
+  interface's. two records,
   or two classes, are two types, whatever their fields.
 - a table literal of named items with no type given is a record of
   its own. its fields have the types of its values, and are `mut`

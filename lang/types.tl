@@ -501,6 +501,10 @@ local record Types
   --- parameter is read by its bound, and so is not one here.
   keys_a_map: function(t: Type): boolean
 
+  --- Whether `t` is `{any: any}`, the type of a table nothing is known of. It is read alone, never `mut`, and each
+  --- table is one.
+  any_table: function(t: Type): boolean
+
   --- Whether `t` is a class that declares the method `name`, as a class declares a metamethod (`__lt`, `__le`).
   declares_method: function(t: Type, name: string): boolean
 
@@ -879,6 +883,10 @@ function Types.keys_a_map(t: Type): boolean
       kind == "integer_enum"
   end
   return false
+end
+
+function Types.any_table(t: Type): boolean
+  return t.tag == "map" and t.key.tag == "any" and t.value.tag == "any" and not t.mut
 end
 
 function Types.inferred_record(decl: Decl): boolean

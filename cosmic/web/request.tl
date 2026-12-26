@@ -36,7 +36,7 @@ function Request.key<T>(name: string): Types.Key<T>
   if type(name) ~= "string" or name == "" then
     error("web: key takes a name", 2)
   end
-  return { name = name }
+  return { name = name, held = setmetatable({}, { __mode = "k" }) }
 end
 
 --- The key under which a request keeps its decoded query.
@@ -121,12 +121,11 @@ local class Made is Types.Request
   end
 
   function get<T>(self, key: Types.Key<T>): T?
-    -- cast: a slot holds the T that `set` stored under this very key.
-    return self.slots[key] as T -- checked: cast_refused
+    return key.held[self.slots]
   end
 
   function set<T>(self, key: Types.Key<T>, value: T)
-    self.slots[key] = value
+    key.held[self.slots] = value
   end
 
   function query(self): (Url.Query) | (nil, Failure)

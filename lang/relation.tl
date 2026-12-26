@@ -1348,16 +1348,17 @@ local function parameters_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean, d
   return nil
 end
 
---- Whether the alternative `fa` of `f` is below the alternative `ga` of `g`: as many values, each
---- below the matching one.
+--- Whether the alternative `fa` of `f` is below the alternative `ga` of `g`: each value below the matching one, and as
+--- many values where `ga` has no tail. A tail (`T...`) is any number of values, so a value past the items of `ga` is
+--- matched with it, and `fa` may have no tail of its own.
 local function alternative_below(
     j: Relation.Judge, f: Fn, g: Fn, fa: Alt, ga: Alt, why: boolean
 ): Relation.Refusal?
-  if #fa.items ~= #ga.items or (fa.tail == nil) ~= (ga.tail == nil) then
+  if #fa.items < #ga.items or (ga.tail == nil and (#fa.items > #ga.items or fa.tail ~= nil)) then
     return leaf(j, why, "return_length", f, g)
   end
   for k, item in ipairs(fa.items) do
-    local other = ga.items[k]
+    local other = ga.items[k] or ga.tail
     if other == nil then
       return leaf(j, why, "return_length", f, g)
     end
@@ -1609,6 +1610,14 @@ local function into_builtin(j: Relation.Judge, a: Type, b: Type, why: boolean): 
   return leaf(j, why, "mismatch", a, b)
 end
 
+--- Whether every value of type `t` is a table of Lua: not an interface, which a userdata may be a value of.
+local function is_table(t: Type): boolean
+  if t.tag == "named" then
+    return t.value or t.decl.kind == "record" or t.decl.kind == "class"
+  end
+  return t.tag == "array" or t.tag == "map"
+end
+
 --- `a` below `b` where they are different types, neither `invalid`, `a` is not `never`, and the
 --- result is not known.
 local function rule(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refusal?
@@ -1618,6 +1627,8 @@ local function rule(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation
     return leaf(j, why, "any_source", a, b)
   elseif b.tag == "any" then
     return leaf(j, why, "any_sink", a, b)
+  elseif is_table(a) and Types.any_table(b) then
+    return nil
   elseif Types.builtin_bound(b) and not is_alias(a) then
     return into_builtin(j, a, b, why)
   elseif (a.tag == "union") then

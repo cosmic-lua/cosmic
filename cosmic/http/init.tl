@@ -1664,7 +1664,7 @@ end
 --- search API's query), sent as it is with the method named.
 function Http.request(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
   stated(opts)
-  if method == nil or method == "" then -- checked: compare_disjoint
+  if method == "" then
     error("http: Http.request's method is empty; name one, as \"GET\" or \"PUT\"", 2)
   end
   if opts.body ~= nil and method == "HEAD" then

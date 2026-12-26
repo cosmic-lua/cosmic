@@ -171,12 +171,12 @@ end
 --- What `--keys` prints for `value`: an object's keys, sorted, one per
 --- line, or an array's length; nil and why when it is neither.
 local function keys_of(value: any): string?, string
-  if value is {any:any} then -- declared: key_type
+  if value is {any:any} then
     local layout = Json.layout(value)
-    if layout == "array" then return tostring(rawlen(value)) .. "\n", "" end -- checked: any_use
+    if layout == "array" then return tostring(rawlen(value)) .. "\n", "" end
     if layout == "object" then
       local names: mut {string} = {}
-      for key in pairs(value) do -- checked: any_use
+      for key in pairs(value) do
         if key is string then names[#names + 1] = key end
       end
       table.sort(names)

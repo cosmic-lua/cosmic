@@ -39,7 +39,7 @@ end
 
 local function write_list(list: any, name: string, out: mut {string}) -- checked: not_assigned
   out[#out + 1] = "["
-  if list is {any} then -- checked: is_on_record
+  if list is {any} then
     for i, item in ipairs(list) do
       if i > 1 then out[#out + 1] = " " end
       write(item, name, out)

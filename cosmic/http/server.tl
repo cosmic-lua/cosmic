@@ -459,8 +459,8 @@ local function spec_error(field: string, wanted: string): never
 end
 
 --- `v` as a table, or nil when it is none.
-local function table_of(v: any): {any: any}? -- declared: key_type
-  if v is {any: any} then return v end -- declared: key_type
+local function table_of(v: any): {any: any}?
+  if v is {any: any} then return v end
   return nil
 end
 
@@ -469,9 +469,11 @@ end
 --- server can run. `serving` where it is
 --- [`Server.serving`]'s, which sets the fields of an [`Ends`] itself.
 local function checked_spec(spec: any, serving: boolean)
-  if not spec is {any: any} then error("http: " .. (if serving then "serving" else "serve" end) .. " takes a spec table", 3) end -- declared: key_type
+  if not spec is {any: any} then
+    error("http: " .. (if serving then "serving" else "serve" end) .. " takes a spec table", 3)
+  end
   local listening = false
-  for key, value in pairs(spec) do -- checked: any_use
+  for key, value in pairs(spec) do
     if not (key is string and SPEC_FIELDS[key] == true) then
       error("http: spec has no field " .. tostring(key), 3)
     end
@@ -482,7 +484,7 @@ local function checked_spec(spec: any, serving: boolean)
       if not value is {any} then spec_error("listening", "nil or a list of listeners") end
       for _, acceptor in ipairs(value) do
         local wanted = "a list of listeners, each with accept, close and address"
-        if type(acceptor) ~= "table" then spec_error("listening", wanted) end
+        if not acceptor is {any: any} then spec_error("listening", wanted) end
         for _, field in ipairs({ "accept", "close", "address" }) do
           if acceptor[field] == nil then spec_error("listening", wanted) end
         end
@@ -492,24 +494,24 @@ local function checked_spec(spec: any, serving: boolean)
     -- Checked where the spec is walked: reading `spec.compress` apart
     -- would be another read of untrusted data.
     if key == "compress" and type(value) ~= "boolean" then
-      if type(value) ~= "table" then spec_error("compress", "nil, a boolean or a table") end
+      if not value is {any: any} then spec_error("compress", "nil, a boolean or a table") end
       for field, min_bytes in pairs(value) do
         if field ~= "min_bytes" then
           error("http: spec.compress has no field " .. tostring(field), 3)
         end
-        if math.type(min_bytes) ~= "integer" or min_bytes < 0 then
+        if not (min_bytes is integer and min_bytes >= 0) then
           spec_error("compress.min_bytes", "nil or an integer from 0")
         end
       end
     end
   end
-  local listeners = spec.listeners -- checked: any_use
+  local listeners = spec["listeners"]
   local listed = table_of(listeners)
-  if not (listeners == nil and (listening or serving)) and (listed == nil or (#listed == 0 and not listening)) then
+  if not (listeners == nil and (listening or serving)) and (listed == nil or (rawlen(listed) == 0 and not listening)) then
     spec_error("listeners", "a list of one address or more, where `listening` gives none")
   end
-  if type(spec.handle) ~= "function" then spec_error("handle", "a function of a request") end -- checked: any_use
-  local given = spec.limits -- checked: any_use
+  if type(spec["handle"]) ~= "function" then spec_error("handle", "a function of a request") end
+  local given = spec["limits"]
   if given ~= nil then
     local limits = table_of(given)
     if limits == nil then
@@ -526,7 +528,7 @@ local function checked_spec(spec: any, serving: boolean)
     end
   end
   for _, field in ipairs({ "timeout_ns", "grace_ns", "idle_ns", "head_ns", "body_ns" }) do
-    Poll.checked_ns(spec[field], "http", "spec." .. field, 3) -- checked: any_use
+    Poll.checked_ns(spec[field], "http", "spec." .. field, 3)
   end
   if Poll.in_task() then
     local fix = if serving then "call serving outside any Poll.run and make them in the function it is given" else
@@ -551,7 +553,7 @@ local class Timed is Stream.Reader
     if deadline ~= nil then
       local left = deadline - Clock.monotonic_ns()
       if left <= 0 then return nil, Failure.of_words(Poll.TIMEOUT) end
-      if wait == nil or left < wait then wait = left end -- checked: compare_disjoint
+      if left < wait then wait = left end
     end
     self.conn:set_timeout(wait)
     return self.conn:read(max_bytes)
@@ -682,19 +684,19 @@ end
 --- True, or nil and a Failure saying why `reply`, what a handler returned,
 --- is no reply the server can send.
 local function reply_trouble(reply: any): (true) | (nil, Failure)
-  if not reply is {any: any} then -- declared: key_type
+  if not reply is {any: any} then
     return nil, Failure.new("the handler answered " .. type(reply) .. ", not a Server.Reply")
   end
-  for key in pairs(reply) do -- checked: any_use
+  for key in pairs(reply) do
     if not (key is string and REPLY_FIELDS[key] == true) then
       return nil, Failure.new("the reply has no field " .. tostring(key))
     end
   end
-  local status = reply.status -- checked: any_use
+  local status = reply["status"]
   if not (status is integer and (status == 101 or status >= 200) and status <= 999) then
     return nil, Failure.new("the reply's status must be an integer from 200 to 999, or 101 with upgrade")
   end
-  local given = reply.headers -- checked: any_use
+  local given = reply["headers"]
   if given ~= nil then
     local headers = table_of(given)
     if headers == nil then
@@ -704,7 +706,7 @@ local function reply_trouble(reply: any): (true) | (nil, Failure)
       if not name is string then
         return nil, Failure.new("the reply's headers must map names to strings")
       end
-      if value is {any: any} then -- declared: key_type
+      if value is {any: any} then
         -- A list: keys 1..n, all strings.
         local count = 0
         for key, line in pairs(value) do
@@ -723,13 +725,13 @@ local function reply_trouble(reply: any): (true) | (nil, Failure)
       end
     end
   end
-  local body = reply.body -- checked: any_use
+  local body = reply["body"]
   local reader = table_of(body)
   if body ~= nil and not body is string and
-      not (reader ~= nil and type(reader.read) == "function" and type(reader.close) == "function") then
+      not (reader ~= nil and type(reader["read"]) == "function" and type(reader["close"]) == "function") then
     return nil, Failure.new("the reply's body must be nil, a string or a Stream.Reader")
   end
-  local length, close = reply.length, reply.close -- checked: any_use*2
+  local length, close = reply["length"], reply["close"]
   if length ~= nil and not length is integer then
     return nil, Failure.new("the reply's length must be an integer")
   end
@@ -745,11 +747,9 @@ end
 local function drop_body(reply: Server.Reply?)
   if type(reply) ~= "table" then return end
   local body = reply.body
-  if body == nil then return end
-  if type(body) == "table" and not body is string and type(body.close) == "function" then -- checked: interface_method_value, is_disjoint
-    -- Protected: a close that raised once, in the reply's send, may again.
-    local _, _ = pcall(body.close, body) -- checked: interface_method_value
-  end
+  if body == nil or body is string then return end
+  -- Protected: a close that raised once, in the reply's send, may again, and so does a body that has none.
+  local _, _ = pcall(function() local _, _ = body:close() end)
 end
 
 --- `reply`, what a handler returned for a request of `method`, as [`wire.send`] takes it; or nil and why the server
@@ -1440,7 +1440,6 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   end
   -- Once it did not raise, `sent` is what the send returned.
   local result = sent
-  if result == nil then return false end -- checked: compare_disjoint
   local failed = body.state ~= "open" and body.state ~= "done"
   if result.body_failure ~= "" and not failed then
     report(s, "http: " .. where .. ": the reply's body: " .. result.body_failure)

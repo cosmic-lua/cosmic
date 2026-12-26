@@ -17,7 +17,7 @@ local record sqlite
     code: integer
     extended_code: integer
     reason: string
-    cancelled?: boolean -- declared: interface_disagrees
+    cancelled: boolean
     timed_out?: boolean
     --- True for a BUSY the busy handler did not wait for, since the
     --- caller could yield: the wrapper waits it out and runs again.

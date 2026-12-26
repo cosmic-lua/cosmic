@@ -27,7 +27,8 @@ Typed.no_body = NO_BODY
 --- What a handler is given for a slot the route does not read: the empty
 --- [`Web.None`] its spec builds from no fields.
 local function absent<T is Some>(spec: Shape.Typed<T>): T
-  return (must(spec:into({}))) -- checked: literal_needs_type
+  local empty: {string: string} = {}
+  return (must(spec:into(empty)))
 end
 
 --- The methods whose request may carry a body.

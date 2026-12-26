@@ -560,7 +560,8 @@ local function fuzz_a_mut_collection_is_invariant_and_a_view_is_not_below_it(): 
           if j:subtype(s:map(e1, e1), s:map(e2, e2, true)) then
             return false, "a view of a map is below a mut map"
           end
-          if j:subtype(s:map(e1, e1), s:map(e2, e2)) ~= same then
+          -- `{any: any}` is above every table, the one map view that its keys do not hold to another's
+          if j:subtype(s:map(e1, e1), s:map(e2, e2)) ~= (same or e2.tag == "any") then
             return false, "map views with the keys of " .. who .. " are " .. (if same then "refused" else "related" end)
           end
           if j:subtype(s:map(e1, e1), s:map(e1, e2)) ~= covariant then

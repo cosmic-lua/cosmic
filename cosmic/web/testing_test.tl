@@ -204,18 +204,18 @@ local function test_a_handler_may_wait_in_the_loop_the_client_runs_it_in()
 end
 
 local function test_the_lifespan_runs_at_the_first_request_and_cleans_up_on_close()
-  local DB: Web.Key<{string}> = Web.key("db")
+  local DB: Web.Key<mut {string}> = Web.key("db")
   local events: mut {string} = {}
   local function make(): Web.App
     return Web.app{
       routes = { Web.get("/", function(req: Web.Request): Web.Response
-        local db = req.app.state[DB] as mut {string} -- checked: cast_refused
+        local db = assert(req.app:get(DB))
         db[#db + 1] = "request"
         return Web.text(tostring(#db))
       end) },
       lifespan = function(app: Web.App): (Web.Shutdown) | (nil, Failure)
         events[#events + 1] = "start"
-        app.state[DB] = events
+        app:set(DB, events)
         return function() events[#events + 1] = "stop" end
       end,
     }

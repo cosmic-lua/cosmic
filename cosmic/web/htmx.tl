@@ -378,17 +378,19 @@ function Htmx.apply(res: Types.Response, reply: Htmx.Reply): (Types.Response) | 
     if location is Htmx.Location then
       local path, why = url_of("location path", location.path)
       if path == nil then return nil, why end
-      local object: mut {string: any} = { path = path, values = location.values, headers = location.headers } -- checked: any_use
+      local texts: mut {string: string} = {}
       for _, field in ipairs({ { name = "target", value = location.target }, { name = "swap", value = location.swap },
           { name = "select", value = location.select }, { name = "source", value = location.source },
           { name = "event", value = location.event } }) do
         if field.value ~= nil then
           local ok, trouble = text_of("location " .. field.name, field.value)
           if ok == nil then return nil, trouble end
-          object[field.name] = ok -- checked: any_use
+          texts[field.name] = ok
         end
       end
-      local text, json_why = header_json("location", object)
+      local text, json_why = header_json("location", { path = path, values = location.values, headers = location.headers,
+        target = texts["target"], swap = texts["swap"], select = texts["select"], source = texts["source"],
+        event = texts["event"] })
       if text == nil then return nil, json_why end
       put("HX-Location", text)
     else
@@ -424,7 +426,7 @@ function Htmx.apply(res: Types.Response, reply: Htmx.Reply): (Types.Response) | 
     if text == nil then return nil, why end
     put("HX-Reselect", text)
   end
-  local swap: any = reply.reswap -- checked: any_use
+  local swap = reply.reswap
   if swap ~= nil then
     if type(swap) ~= "string" or not swap_ok(swap) then
       return nil, Failure.new("htmx: reswap is not a swap style htmx knows, with modifiers")

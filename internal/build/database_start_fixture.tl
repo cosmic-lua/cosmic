@@ -97,7 +97,7 @@ function database_start_fixture.write_database(path: string, modules: {Module}, 
   for _, module in ipairs(modules) do
     rows[#rows + 1] = module
     local chunk = assert(load(module.source, "=" .. module.name))
-    bytecode[module.name] = string.dump(chunk, true) -- checked: not_assignable
+    bytecode[module.name] = string.dump(chunk, true)
   end
   for _, module in ipairs(rows) do
     -- Each row came from `closure` or `modules`, and both filled `bytecode` under its name.

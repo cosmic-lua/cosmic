@@ -27,7 +27,8 @@
 --- - dense arrays: `{T?}`, `{K: V?}` and an instance that makes one (`List<string?>` for `record
 ---   List<T>` that holds a `{T}`): `array_of_optional`.
 --- - keys: a map's key is `integer`, `string`, `boolean`, an enum or a record, class, interface or
----   userdata, never `number` (`float_key`), `any`, an optional or a union (`key_type`). A type
+---   userdata, never `number` (`float_key`), an optional or a union (`key_type`). `any` keys
+---   `{any: any}` alone, the type of a table nothing is known of, which is never `mut`. A type
 ---   parameter keys a map only where it is bounded by `Key` or an interface (`key_type`).
 --- - distinct names: a field or a method of the name another has, apart from the overloads of a
 ---   declaration file, and an enum value written twice: `repeated_field`, `repeated_value`. A class
@@ -301,7 +302,7 @@ local record Declarations
   end
 
   --- Declares a module the program lacks, with [`Declarations.Program.declare`], and returns whether it did.
-  type Provider = function(Program, module: string): boolean
+  type Provider = function(module: string): boolean
 
   --- The store and what every module lowered into it.
   interface Program
@@ -316,7 +317,7 @@ local record Declarations
     --- of the program can stand for, and a `require` of one the program lacks is a global to use directly.
     library: {string: boolean}
     --- Asked for a module that a type name imports and the program lacks.
-    provider?: Provider
+    mut provider?: Provider
     requires: mut {Decl: Requires}
     --- The types of the values a declaration file declares as globals (`global print <const> = Lib.print`,
     --- `global arg: {string}`), by name: one type, or the overloads of a function in the order they are declared.
@@ -1044,6 +1045,7 @@ end
 
 --- What to write for a type the library no longer declares, by `<module> <name>`.
 local MOVED_TYPES <const>: {string:string} = {
+  ["cosmic.fetch Response"] = "it is `Http.Reply` now, of `cosmic.http`",
   ["cosmic.http Body"] = "it is `Http.Reply` now",
 }
 
@@ -1084,7 +1086,8 @@ local function known_module(ctx: Ctx, module: string): Module?
   local program = ctx.program
   local info = program.modules[module]
   if info == nil then
-    if program.provider ~= nil and program:provider(module) then
+    local provider = program.provider
+    if provider ~= nil and provider(module) then
       info = program.modules[module]
     end
   end
@@ -1627,10 +1630,10 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
           Types.bound_meets("Key") .. " meets it. A call that would infer " .. quoted(name) .. " from this map is refused too " ..
           "(`cannot_infer`) until then", { name })
       return store.invalid
-    elseif refusal ~= nil then
+    elseif refusal ~= nil and not (key.tag == "any" and value.tag == "any" and not mutable) then
       report_at(ctx, "key_type", t.key, "a map is not keyed by " .. key_word(key, binder_names(ctx.frames)),
         "key by `integer`, `string`, `boolean`, an enum, or a record, class, interface or userdata; to key by several types, " ..
-          "declare an enum or a record", { show(ctx, key) })
+          "declare an enum or a record; a table nothing is known of is `{any: any}`, which is read alone", { show(ctx, key) })
       return store.invalid
     end
     if nilable(value) then
@@ -2838,6 +2841,21 @@ local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
               satisfied = true
               break
             end
+            -- A fixed field is only read, so one below the interface's gives a reader of the interface what it expects.
+            if f.mut ~= true and not s.mut and (f.omittable == true or not s.omittable) then
+              local below: mut {boolean} = {}
+              local judged, trouble = pcall(function()
+                below[1] = program.judge:subtype(s.type, expected)
+              end)
+              if not judged then
+                if undefined_message(trouble) then return false end
+                error(trouble, 0)
+              end
+              if below[1] == true then
+                satisfied = true
+                break
+              end
+            end
           end
           if not satisfied then
             local xname = quoted(display(x))
@@ -2890,7 +2908,8 @@ local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
               report_at(ctx, "interface_disagrees", where, mine .. " is " .. quoted(display(s.type)) .. ", but " ..
                   xname .. " declares it as " .. quoted(display(expected)),
                 "change " .. mine .. " to " .. quoted(display(expected)) ..
-                  ": a type that lists an interface declares each of its fields with exactly the interface's type",
+                  (if f.mut == true then ": a type that lists an interface declares a `mut` field with exactly the interface's type" else
+                    ": a type that lists an interface declares a fixed field with the interface's type or one below it" end),
                 { display(s.type), display(expected) })
             elseif s.mut ~= (f.mut == true) then
               report_at(ctx, "interface_disagrees", where, mine .. " is " .. (if s.mut then "mut" else "fixed" end) .. ", but " ..

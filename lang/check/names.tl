@@ -62,7 +62,8 @@ local declaration_value = Names.declaration_value
 function Names.module_value(ctx: Ctx, node: Ast.Node, name: string): Type
   local program = ctx.program
   local info = program.modules[name]
-  if info == nil and program.provider ~= nil and program:provider(name) then
+  local provider = program.provider
+  if info == nil and provider ~= nil and provider(name) then
     info = program.modules[name]
   end
   if info == nil then

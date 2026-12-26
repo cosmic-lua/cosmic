@@ -96,7 +96,7 @@ local record Zip
     --- entry at a time; `false` after the last. A Failure, such as a
     --- symlink's target that cannot be read, is final: every later call
     --- returns it. Independent of `entries`.
-    next: function(Reader): (Entry | false) | (nil, Failure) -- declared: interface_disagrees
+    next: function(Reader): (Entry | false) | (nil, Failure)
     --- The entry whose path is `path`, from the list `entries` builds, so
     --- the same rules hold: the first call must come before `close`.
     --- The first in directory order where an archive holds the path twice.
@@ -255,7 +255,7 @@ local last_dos: LastDay = { date = -1, midnight = 0 }
 --- and a day past its month's end (February 31) to the month's last.
 local function dos_to_unix(date: integer, clock: integer): integer
   if date ~= last_dos.date then
-    local c: Time.CivilFields = { -- checked: literal_shape
+    local c: Time.Wall = {
       year = ((date >> 9) & 0x7F) + 1980,
       month = math.min(math.max((date >> 5) & 0x0F, 1), 12),
       day = math.max(date & 0x1F, 1),
@@ -773,7 +773,15 @@ local function with_target(c: Cursor): (Zip.Entry | false) | (nil, Failure)
   if entry ~= false and entry.kind == "symlink" then
     local target, ltrouble = read_link(entry)
     if target == nil then return nil, ltrouble end
-    entry.linkpath = target -- checked: field_fixed
+    if entry is ReadEntry then
+      local whole: ReadEntry = {
+        path = entry.path, kind = entry.kind, mode = entry.mode, size = entry.size, mtime = entry.mtime,
+        linkpath = target, compressed_size = entry.compressed_size, method = entry.method,
+        method_number = entry.method_number, encrypted = entry.encrypted, crc32 = entry.crc32, offset = entry.offset,
+        bytes = entry.bytes,
+      }
+      return whole
+    end
   end
   return entry
 end
@@ -798,7 +806,7 @@ local class EntryReader is Zip.Reader
   mut by_folded?: {string: Zip.Entry}
   mut closed: boolean
 
-  function next(self): (Zip.Entry | false) | (nil, Failure) -- declared: interface_disagrees
+  function next(self): (Zip.Entry | false) | (nil, Failure)
     if self.closed then return refuse("the reader is closed") end
     local failed = self.failed
     if failed ~= nil then return nil, failed end
