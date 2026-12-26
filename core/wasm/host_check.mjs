@@ -521,6 +521,15 @@ async function calls() {
   };
   assert.equal(open('secret', 0, 2n), -2);
   const mine = open('data/box/mine', 1, (1n << 29n) - 1n);
+  // What a directory lists is what a walk of all the files finds in it, whatever came and went.
+  const lists = path => box.children(path).map(([name]) => name).sort(), under = path => path === '/' ? '/' : path + '/';
+  const walked = path => [...box.nodes.keys()].filter(at => at !== '/' && at.startsWith(under(path)) && !at.includes('/', under(path).length)).map(at => at.slice(under(path).length)).sort();
+  for (const name of ['one', 'two', 'three/four']) { box.parents('/list/' + name); box.nodes.set('/list/' + name, box.node('file', null, box.store('/list').store)); }
+  assert.deepEqual(lists('/list'), ['one', 'three', 'two']);
+  for (const gone of ['/list/one', '/list/one', '/list/three/four', '/list/three', '/list/none']) box.nodes.delete(gone);
+  assert.deepEqual(lists('/list'), ['two']);
+  assert.deepEqual(lists('/list/three'), []);
+  for (const path of ['/', '/list', '/data', '/data/box', '/up', '/up/a']) assert.deepEqual(lists(path), walked(path), path);
   view.setUint32(8192, 100, true);
   view.setUint32(8196, 8, true);
   for (const at of [-8192n, -1n, 1n << 60n]) {

@@ -32,8 +32,11 @@ const encoder = new TextEncoder(), decoder = new TextDecoder(), strict = new Tex
 class Exit extends Error {
   constructor(status) { super('exit ' + status); this.status = status; }
 }
-class Refusal extends Error {
-  constructor(errno) { super('errno ' + errno); this.errno = errno; }
+/** Why a call is refused. It is no Error, which would take the time to note its stack: a build looks for thousands of files that
+ *  are not there. */
+class Refusal {
+  constructor(errno) { this.errno = errno; this.message = 'errno ' + errno; }
+  toString() { return this.message; }
 }
 /** Ends an instance whose process goes on in the program `request` names. */
 class Become extends Error {
@@ -44,6 +47,22 @@ const refuse = errno => { throw new Refusal(errno); };
 const touched = node => { node.time = node.changed = Date.now(); };
 /** A place in a file or a size, which a call gives as 64 bits: before a file's start there may be what a store keeps of it. */
 const place = given => given >= 0n && given <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(given) : refuse(E.INVAL);
+
+/** The files by their paths, and what each directory holds by name, so that to list one does not go through all the files. */
+class Nodes extends Map {
+  held = new Map();
+  within(path) { return this.held.get(path === '/' ? '' : path) ?? []; }
+  set(path, node) {
+    const at = path.lastIndexOf('/'), above = path.slice(0, at);
+    if (path !== '/') { if (!this.held.has(above)) this.held.set(above, new Map()); this.held.get(above).set(path.slice(at + 1), node); }
+    return super.set(path, node);
+  }
+  delete(path) {
+    const at = path.lastIndexOf('/'), beside = this.held.get(path.slice(0, at));
+    if (beside?.delete(path.slice(at + 1)) && beside.size === 0) this.held.delete(path.slice(0, at));
+    return super.delete(path);
+  }
+}
 
 /** A stream of bytes between the program and the page. Its handler, `{write(bytes), close(), unsent?()}`, has what the
  *  program writes; whoever feeds it calls `opened`, `push`, `end` and `fail`. */
@@ -227,7 +246,7 @@ export class Policy {
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Map(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set()}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set()}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
   /** What `pid` names of `parent`'s children: one, a group for a number below -1, any for -1. */
   of(parent, pid) {
@@ -1294,11 +1313,7 @@ export class Host {
     const parent = this.nodes.get(path.slice(0, path.lastIndexOf('/')) || '/') ?? refuse(E.NOENT);
     if (parent.kind !== 'dir') refuse(E.NOTDIR);
   }
-  children(path) {
-    const under = path === '/' ? '/' : path + '/';
-    return [...this.nodes].filter(([at, node]) => !node.unlisted && at !== '/' && at.startsWith(under) && !at.includes('/', under.length))
-      .map(([at, node]) => [at.slice(under.length), node]);
-  }
+  children(path) { return [...this.nodes.within(path)].filter(([, node]) => !node.unlisted); }
   make(path, kind) {
     this.place(path);
     const {store, within} = this.store(path);
