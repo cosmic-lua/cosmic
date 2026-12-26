@@ -213,7 +213,11 @@ async function refusals() {
   await refused('plain', {key, module}, 'no mark of a key');
   const pool = await PrivateFiles.open('sealed', sealed);
   await assert.rejects(PrivateFiles.open('sealed', sealed), /open in another tab/);
-  pool.close();
+  await assert.rejects(PrivateFiles.open('sealed', {...sealed, wait: 60}), /open in another tab/);
+  // One that is let go in time is waited for.
+  const next = PrivateFiles.open('sealed', {...sealed, wait: 60_000});
+  setTimeout(() => pool.close(), 60);
+  (await next).close();
 }
 
 /** A changed byte, and a block put in another's place, is an I/O error. */
