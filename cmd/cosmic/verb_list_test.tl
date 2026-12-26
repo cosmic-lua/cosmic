@@ -6,6 +6,7 @@
 
 local Cli = require("cmd.cosmic.cli")
 local Fs = require("cosmic.fs")
+local verb_help = require("cmd.cosmic.verb_help")
 local verb_list = require("cmd.cosmic.verb_list")
 local Test = require("cosmic.test")
 local Testing = require("cosmic.flags.testing")
@@ -27,28 +28,24 @@ local before <const> = { "run", "standalone", "eval", "version" }
 local after <const> = { "help" }
 
 local function test_every_listed_module_has_its_spec()
-  for name, entry in pairs(verb_list.verbs) do
-    local loader = entry.spec
-    if loader ~= nil then
-      local spec = loader()
-      assert(spec.name == name, name .. ": its spec names " .. tostring(spec.name))
-      local bare: any = spec.bare -- checked: any_use
-      if spec.parsed == nil or spec.program_slot ~= nil then
-        assert(spec.run ~= nil, name .. ": no run, and dispatch may not hand it the line read")
-      else
-        assert(spec.run == nil, name .. ": dispatch runs it by the line read alone, so nothing calls its run")
-      end
-      assert(type(bare) == "boolean", name .. ": say whether it is bare")
+  for name, loader in pairs(verb_list.loads) do
+    local spec = loader()
+    assert(spec.name == name, name .. ": its spec names " .. tostring(spec.name))
+    local bare: any = spec.bare -- checked: any_use
+    if spec.parsed == nil or spec.program_slot ~= nil then
+      assert(spec.run ~= nil, name .. ": no run, and dispatch may not hand it the line read")
+    else
+      assert(spec.run == nil, name .. ": dispatch runs it by the line read alone, so nothing calls its run")
     end
+    assert(type(bare) == "boolean", name .. ": say whether it is bare")
   end
 end
 
 --- A verb that runs the line Flags.dispatch read (its spec's `parsed`) is one whose line dispatch reads.
 local function test_a_verb_that_takes_the_read_line_reads_no_line_of_its_own()
   local taking = 0
-  for name, entry in pairs(verb_list.verbs) do
-    local loader = entry.spec
-    if loader ~= nil and loader().parsed ~= nil then
+  for name, loader in pairs(verb_list.loads) do
+    if loader().parsed ~= nil then
       taking = taking + 1
       assert(loader().own_line ~= true, name .. ": reads its own line")
     end
@@ -93,9 +90,8 @@ local function test_the_verbs_with_a_spec_are_the_grouped_ones_not_code_or_help(
     own[name] = true
   end
   local want: mut {string} = {}
-  for _, name in ipairs(verb_list.order) do
-    local entry = assert(verb_list.verbs[name], name .. " is in verb_list.groups but not in verb_list.verbs")
-    assert((entry.spec == nil) == (own[name] == true),
+  for _, name in ipairs(verb_help.order) do
+    assert((verb_list.loads[name] == nil) == (own[name] == true),
       name .. (if own[name] == true then ": runs code or is help, so has no spec" else ": has no spec" end))
     if own[name] ~= true then want[#want + 1] = name end
   end
@@ -104,24 +100,24 @@ local function test_the_verbs_with_a_spec_are_the_grouped_ones_not_code_or_help(
     got[#got + 1] = spec.name
   end
   assert(table.concat(got, " ") == table.concat(want, " "),
-    "specs answers the listed verbs in verb_list.order's order:\n  " .. table.concat(got, " ") .. "\n  " ..
+    "specs answers the listed verbs in verb_help.order's order:\n  " .. table.concat(got, " ") .. "\n  " ..
       table.concat(want, " "))
 end
 
 local function test_the_groups_name_every_verb_once_and_nothing_else()
   local seen: mut {string:integer} = {}
-  for _, group in ipairs(verb_list.groups) do
+  for _, group in ipairs(verb_help.groups) do
     for slot = 2, #group do
       seen[group[slot]] = (seen[group[slot]] or 0) + 1
     end
   end
-  for name in pairs(verb_list.verbs) do
-    assert(seen[name] == 1, name .. " is in " .. tostring((seen[name] or 0)) .. " groups of verb_list.groups")
+  for name in pairs(verb_help.commands) do
+    assert(seen[name] == 1, name .. " is in " .. tostring((seen[name] or 0)) .. " groups of verb_help.groups")
   end
   for name in pairs(seen) do
-    assert(verb_list.verbs[name] ~= nil, "verb_list.groups names " .. name .. ", which verb_list.verbs lacks")
+    assert(verb_help.commands[name] ~= nil, "verb_help.groups names " .. name .. ", which verb_help.commands lacks")
   end
-  assert(#Cli.order == #verb_list.order, "Cli.order is verb_list.order")
+  assert(#Cli.order == #verb_help.order, "Cli.order is verb_help.order")
 end
 
 --- `cosmic help <verb>` prints each bare verb's clause, in the
@@ -153,8 +149,7 @@ end
 --- was started.
 local function test_every_tree_verb_is_listed()
   for name, kind in pairs(verb_list.tree_paths) do
-    local entry = verb_list.verbs[name]
-    assert(entry ~= nil and entry.spec ~= nil, name .. " runs at its tree's root but is no listed verb")
+    assert(verb_list.loads[name] ~= nil, name .. " runs at its tree's root but is no listed verb")
     assert(kind == "all" or kind == "rest" or kind == "named" or kind == "none", name .. ": " .. kind)
   end
 end
@@ -162,10 +157,10 @@ end
 --- A hint or a removal named as a verb is would never be read.
 local function test_no_hint_or_removed_name_is_a_verb()
   for word in pairs(verb_list.hints) do
-    assert(verb_list.verbs[word] == nil and verb_list.removed[word] == nil, word .. " is a verb, or was one")
+    assert(verb_help.commands[word] == nil and verb_list.removed[word] == nil, word .. " is a verb, or was one")
   end
   for word in pairs(verb_list.removed) do
-    assert(verb_list.verbs[word] == nil, word .. " is a verb")
+    assert(verb_help.commands[word] == nil, word .. " is a verb")
   end
 end
 

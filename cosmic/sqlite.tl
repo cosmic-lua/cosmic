@@ -34,7 +34,7 @@
 --- other language is needed.
 ---
 --- To copy tables between database files, open the target writable and
---- `ATTACH` the other file; [the SQL guide](doc/guides/sql.md) has the
+--- `ATTACH` the other file; [the SQL guide](../doc/guides/sql.md) has the
 --- sections "copying tables between files" and "prepared statements".
 --- `cosmic sql` cannot attach.
 ---
@@ -43,7 +43,7 @@
 --- text in YAML's flow style reads the same through either.
 ---
 --- Every handle has the SQL functions, virtual tables and
---- collations [the SQL guide](doc/guides/sql.md) lists, and only those:
+--- collations [the SQL guide](../doc/guides/sql.md) lists, and only those:
 --- SQLite's own, its math and percentile functions, cosmic's (`REGEXP`
 --- is [`cosmic.regex`]'s engine), and the extensions from SQLite's
 --- `ext/misc/` the core is built with (`generate_series`, `decimal`,
