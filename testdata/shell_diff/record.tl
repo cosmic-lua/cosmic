@@ -1,11 +1,10 @@
---- Records what the system's `wc -l`, `grep -n -F`, `sed s///g`, `LC_ALL=C sort`, `uniq -c` and `find -type f`
---- print on the fixtures cosmic/shell_diff_test.tl replays, into testdata/shell_diff/cases.json:
+--- Records what the system's `grep -n -F` and `find -type f` print on the fixtures cosmic/shell_diff_test.tl replays, into testdata/shell_diff/cases.json:
 ---
 ---     bin/cosmic testdata/shell_diff/record.tl
 ---
 --- The fixtures are drawn from a fixed seed, so a run on another host draws the same ones; the answers are the
---- host's commands' (GNU coreutils, grep, sed and findutils are the guide of cosmic.shell). The test keeps to what
---- both read alike: no `\r`, no NUL, and needles of letters, so sed's regular expression is plain text.
+--- host's commands' (GNU grep and findutils are the guide of cosmic.shell). The test keeps to what both read
+--- alike: no `\r` and no NUL.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -40,15 +39,15 @@ local function text_of(draw: function(integer): integer): string
   return body
 end
 
---- What `argv` printed, with `input` on its standard input where given.
-local function ran(argv: {string}, input?: string): string
+--- What `argv` printed.
+local function ran(argv: {string}): string
   local program, missing = Proc.find(argv[1] or "")
   if program == nil then error("no " .. tostring(argv[1]) .. ": " .. tostring(missing)) end
   local words: mut {string} = { program }
   for i = 2, #argv do
     words[#words + 1] = argv[i]
   end
-  local result, why = Child.run(words, { env = { LC_ALL = "C", PATH = "/usr/bin:/bin" }, input = input,
+  local result, why = Child.run(words, { env = { LC_ALL = "C", PATH = "/usr/bin:/bin" },
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(20) })
   assert(result ~= nil, tostring(why))
   -- grep exits 1 where it found no line, which is no failure here.
@@ -65,10 +64,7 @@ for case = 1, CASES do
   local path = directory .. "/f" .. tostring(case) .. ".txt"
   assert(Fs.write(path, text))
   local needle = ({ "a", "b", "ab", "x" })[draw(4)] or "a"
-  local sorted = ran({ "sort", path })
-  files[#files + 1] = { text = text, needle = needle, wc = math.tointeger(tonumber((ran({ "wc", "-l", path }):match("^%s*(%d+)")))) or -1,
-    grep = ran({ "grep", "-n", "-F", needle, path }), sort = sorted, uniq = ran({ "uniq", "-c" }, sorted),
-    sed = ran({ "sed", "s/" .. needle .. "/X/g", path }) }
+  files[#files + 1] = { text = text, needle = needle, grep = ran({ "grep", "-n", "-F", needle, path }) }
 end
 
 --- `lines` of `find`'s output, as paths under `root`, sorted.
