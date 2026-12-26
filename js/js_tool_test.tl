@@ -46,17 +46,48 @@ local function test_a_moment_is_a_bigint_and_a_zone_stays_in_cosmic()
   assert(time ~= nil)
   holds(time.types, "parse_rfc3339(text: Data): bigint;")
   holds(time.types, "civil(ns: number | bigint, zone?: Time.Zone): Time.Civil;")
-  holds(time.js, "extends Held {\n  get name()")
+  holds(time.js, "static is = [\"Time.Zone\"];\n  get name()")
 end
 
 local function test_only_an_end_that_gives_nothing_closes_and_a_type_that_nothing_gives_is_left_out()
   local pages = Page.write(Types.read({ "cosmic.protobuf", "cosmic.sqlite", "cosmic.json" }))
   local protobuf, sqlite, json = pages["protobuf"], pages["sqlite"], pages["json"]
   assert(protobuf ~= nil and sqlite ~= nil and json ~= nil)
-  holds(sqlite.js, "static closes = true;")
+  holds(sqlite.js, "static ends = \"close\";")
   holds(protobuf.js, "  close() {")
-  assert(protobuf.js:find("closes", 1, true) == nil)
+  assert(protobuf.js:find("static ends", 1, true) == nil)
   assert(json.types:find("LineReader", 1, true) == nil)
+end
+
+local function test_functions_iterators_and_any_number_of_values_cross()
+  local pages = Page.write(Types.read({ "cosmic.regex", "cosmic.svg", "cosmic.time", "cosmic.sqlite" }))
+  local regex, svg, time, sqlite = pages["regex"], pages["svg"], pages["time"], pages["sqlite"]
+  assert(regex ~= nil and svg ~= nil and time ~= nil and sqlite ~= nil)
+  holds(regex.types, "find_all(text: Data, init?: number | bigint): IterableIterator<Regex.Match>;")
+  holds(regex.types, "=> Data, limit?: number | bigint): [string, number];")
+  local rand = Page.write(Types.read({ "cosmic.rand" }))["rand"]
+  assert(rand ~= nil)
+  holds(rand.types, "uuid_maker(entropy?: (count: number) => Data, now_ns?: () => number | bigint): (version?: number | bigint) => string;")
+  holds(svg.types, "f(pattern: Data, ...more: Svg.Value[]): string;")
+  holds(svg.js, "f(pattern, ...more) {")
+  holds(time.types, "from_civil(c: Time.CivilFields, ")
+  assert(sqlite.types:find(" each(", 1, true) == nil)
+end
+
+local function test_an_object_is_also_its_interfaces_and_the_same_name_in_two_modules_is_two()
+  local pages = Page.write(Types.read({ "cosmic.stream", "cosmic.zip", "cosmic.hash" }))
+  local stream, zip = pages["stream"], pages["zip"]
+  assert(stream ~= nil and zip ~= nil)
+  holds(stream.types, "interface Collector extends Stream.Writer {")
+  holds(stream.types, "read(max_bytes?: number | bigint): Uint8Array | null;")
+  holds(stream.js, "static is = [\"Stream.Collector\", \"Stream.Writer\"];")
+  holds(stream.js, "static ends = \"abort\";")
+  holds(zip.js, "class Zip_Reader extends Held {")
+  holds(zip.js, "$Stream_Reader")
+  local compress = Page.write(Types.read({ "cosmic.compress", "cosmic.stream", "cosmic.hash" }))["compress"]
+  assert(compress ~= nil)
+  local _, times = compress.js:gsub("\n  finish%(", "")
+  assert(times == 1)
 end
 
 local function test_what_a_doc_calls_internal_does_not_cross()
@@ -78,8 +109,7 @@ local function test_what_cannot_cross_is_left_out_with_a_reason()
     why[one.name] = one.why
   end
   assert(why["Array.at"] == "it is generic")
-  assert(why["Regex.Pattern:replace_with"] == "it takes or gives a function")
-  assert(why["Svg.f"] == "it takes any number of values")
+  assert(why["Svg.map"] == "it is generic")
   assert(why["Json.encode_any"] == "the type `any`")
 end
 

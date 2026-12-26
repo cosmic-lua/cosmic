@@ -33,6 +33,7 @@
 --- `cosmic docs cosmic.sys` lists every one.
 
 local Env = require("cosmic.env")
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 
@@ -483,7 +484,7 @@ local record Fs
   --- that module requires this one.
   interface Writer
     --- Takes one chunk; nil and a [`Failure`] when it cannot.
-    write: function(Writer, string): (true) | (nil, Failure)
+    write: function(Writer, Codec.Bytes): (true) | (nil, Failure)
     --- Commits what was written. Safe to call more than once.
     close: function(Writer): (true) | (nil, Failure)
     --- Discards what was written, where that means anything. Safe to

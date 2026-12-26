@@ -146,7 +146,7 @@ local record Zip
     --- fails once it, or its compressed form, reaches 4 GiB; with
     --- `opts.size` of 2 GiB or more, it is written as zip64. The
     --- reader is read to its end but not closed.
-    add_file: function(self: Writer, path: string, data: string | Stream.Reader, opts?: EntryOptions): (true) | (nil, Failure)
+    add_file: function(self: Writer, path: string, data: Codec.Bytes | Stream.Reader, opts?: EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
     --- added if missing. Returns `true`, or nil and a Failure.
     add_dir: function(self: Writer, path: string, opts?: EntryOptions): (true) | (nil, Failure)

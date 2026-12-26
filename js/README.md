@@ -16,7 +16,12 @@ const signature = key.sign('message');
 - a [`Failure`] is thrown as a `CosmicError` with its `kind`; a mistake of the caller
   too, with the kind `raised`.
 - an object such as a key or a database stays in cosmic. `using`, or the garbage
-  collector, lets it go.
+  collector, lets it go. the end of a `using` closes it, or gives up (`abort`) a
+  file or archive that was not closed.
+- a function of the page may be given where cosmic takes one, and may itself call
+  cosmic. it cannot be async. what it throws comes out of the call as it was.
+- what a `for` of Teal walks is an iterator: `for (const m of pattern.find_all(text))`.
+- text that is not UTF-8 is an error, such as a line of [`Stream.lines`] with other bytes.
 - one call carries 256 MiB at most.
 - an integer past 2^53 is an error, never a rounded number. a moment of `Time` is a
   bigint, and a page may give a bigint for any integer.
@@ -54,3 +59,4 @@ bin/cosmic js/generate.tl --left   # what does not cross, and why
 [`js/glue.tl`]: glue.tl
 [`js/page.tl`]: page.tl
 [`js/types.tl`]: types.tl
+[`Stream.lines`]: ../cosmic/stream.tl

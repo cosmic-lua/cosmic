@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'; import crypto from 'node:crypto'; impor
 
 const dir = path.resolve(process.argv[2] ?? import.meta.dirname + '/out'), load = file => import(pathToFileURL(`${dir}/${file}.js`));
 const all = Object.assign({}, ...await Promise.all(readdirSync(dir).filter(file => file.endsWith('.js')).map(file => load(file.slice(0, -3)))));
-const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Mime, CosmicError, files} = all;
+const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, CosmicError, files} = all;
 const bytes = text => new TextEncoder().encode(text), text = data => new TextDecoder().decode(data), same = (a, b) => assert.deepEqual(new Uint8Array(a), new Uint8Array(b));
 const fails = (work, kind, words) => assert.throws(work, error => error instanceof CosmicError && error.kind === kind && words.test(error.message) || assert.fail(`${error?.name} ${error?.kind}: ${error?.message}`));
 
@@ -111,6 +111,37 @@ const tests = {
   'the end of a block closes what is open, and changes no message'() {
     const end = Symbol.dispose ?? Symbol.for('Symbol.dispose'), w = Protobuf.writer(); w.open(3); w.int(1, 5)[end](); w.int(2, 2); w.close();
     assert.equal(Codec.hex(w.encode()[0]), '1a0408051002');
+  },
+  'cosmic calls functions of the page, which call cosmic'() {
+    const word = Regex.compile('\\w+'), db = Sqlite.memory(), mine = new Error('mine'); db.exec('CREATE TABLE t(a)');
+    assert.deepEqual(word.replace_with('one two', m => Codec.hex(m.text)), ['6f6e65 74776f', 2]);
+    assert.deepEqual([...word.find_all('a bc')].map(m => m.text), ['a', 'bc']); assert.deepEqual([...word.spans('a bc')].map(([start, stop]) => [start, stop]), [[1, 1], [3, 4]]);
+    db.transact(() => { db.run('INSERT INTO t VALUES (1)'); }); assert.throws(() => db.transact(() => { db.run('INSERT INTO t VALUES (2)'); throw mine; }), error => error === mine);
+    db.transact(() => { assert.throws(() => db.run('nonsense'), CosmicError); db.run('INSERT INTO t VALUES (3)'); }); assert.deepEqual(db.rows('SELECT a FROM t'), [[1], [3]]);
+    assert.throws(() => word.replace_with('one', async () => 'x'), /cannot be async/); assert.throws(() => word.replace_with('one', () => 1), /what the function gave: want text or bytes, got number 1/);
+    assert.throws(() => word.replace_with('one', () => { throw Symbol('x'); }), error => typeof error === 'symbol'); assert.equal(Codec.hex('a'), '61');
+    const maker = Rand.uuid_maker(count => new Uint8Array(count), () => 0); assert.equal(maker(4), '00000000-0000-4000-8000-000000000000'); assert.equal(maker(4), maker(4));
+    let inner; db.transact(() => { inner = Rand.uuid_maker(count => new Uint8Array(count), () => 0); }); assert.equal(inner(4), maker(4));
+    assert.throws(() => db.transact(() => { throw new Error('a'.repeat(1 << 28)); }), error => error.message.length === 1 << 28); assert.equal(db.in_transaction(), false);
+    const pair = new Error('a'.repeat(499) + '😀'); assert.throws(() => db.transact(() => { throw pair; }), error => error === pair); assert.equal(db.in_transaction(), false);
+    const again = () => word.replace_with('x', again)[0]; assert.throws(again, /more than 100 deep/); assert.equal(Codec.hex('a'), '61');
+  },
+  'any number of arguments, and a record for an interface'() {
+    assert.equal(Svg.f('{}-{}', 1, 'x'), '1-x'); assert.throws(() => Svg.f('{}-{}', 1, null), /argument 2: value 2 of the last: got null/); assert(Svg.svg(10, 10, null, Svg.el('g', {}, Svg.el('b'), Svg.el('c')), Svg.el('d')));
+    assert.equal(Time.from_civil({year: 2024, month: 1, day: 1, hour: 0, minute: 0, second: 0, ns: 0}), 1704067200000000000n);
+  },
+  'archives, by streams'() {
+    const kept = Stream.collect(), zip = Zip.writer(kept), data = crypto.randomBytes(300_000); zip.add_file('a/b.txt', 'héllo'); zip.add_file('c', data); zip.add_file('d', Stream.from_string('streamed'), {size: 8}); zip.close();
+    const reader = Zip.open_string(kept.result()), read = name => Stream.read_all(reader.entry(name).open());
+    assert.deepEqual(reader.entries().map(one => [one.path, one.kind, one.size]), [['a/b.txt', 'file', 6], ['c', 'file', 300_000], ['d', 'file', 8]]);
+    assert.equal(text(read('a/b.txt')), 'héllo'); same(read('c'), data); assert.equal(text(read('d')), 'streamed');
+    const tar = Stream.collect(), w = Tar.writer(tar); w.add_dir('x'); w.add_file('x/y', data); w.close();
+    const entries = Tar.reader(Stream.from_string(tar.result())), names = []; for (let one; (one = entries.next());) { names.push(one.path); if (one.kind === 'file') same(Stream.read_all(one.open()), data); }
+    assert.equal(names.length, 2); assert.throws(() => Zip.writer(Stream.from_string('x')), /want Stream\.Writer, got/);
+    const end = Symbol.dispose ?? Symbol.for('Symbol.dispose'), given = Stream.create('/given-up'); given.write('x'); given[end](); assert.equal(files.read('/given-up'), null);
+    const sticky = Stream.sticky(kept, 'n'); assert.throws(() => sticky.put('q'), CosmicError); const a = Stream.collect(), fine = Stream.sticky(a, 'n'); fine.put('q'); fine.usable(); fine.close('!'); fine[end](); assert.equal(text(a.result()), 'q!');
+    const one = Stream.collect(), two = Stream.collect(), both = Stream.tee(one, two); both.write('q'); both.close(); both[end](); assert.equal(text(one.result()) + text(two.result()), 'qq');
+    const stays = Stream.create('/kept'); stays.write('x'); stays.close(); stays[end](); assert.equal(text(files.read('/kept')), 'x');
   },
   'every module loads and gives its values'() {
     let count = 0;

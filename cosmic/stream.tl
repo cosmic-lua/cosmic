@@ -20,6 +20,7 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -33,7 +34,7 @@ local record Stream
     --- or nil and a [`Failure`]; see the module's description. A
     --- `max_bytes` below 1 raises in every Reader of this module, rather
     --- than read as the end of the stream.
-    read: function(Reader, max_bytes?: integer): (string | false) | (nil, Failure)
+    read: function(Reader, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     --- Releases what the Reader holds. Safe to call more than once.
     close: function(Reader): (true) | (nil, Failure)
 
@@ -117,7 +118,7 @@ local record Stream
   --- An in-memory Writer that also hands back everything written to it.
   interface Collector is Writer
     --- Everything written so far.
-    result: function(Collector): string
+    result: function(Collector): Codec.Bytes
   end
 
   --- A Writer that digests everything written to it.
@@ -125,7 +126,7 @@ local record Stream
     --- The raw digest of everything written so far, or nil and why
     --- the hasher could not finish; the Writer takes no more writes
     --- afterward, and asking again returns the same.
-    digest: function(Hashing): (string) | (nil, Failure)
+    digest: function(Hashing): (Codec.Bytes) | (nil, Failure)
   end
 
   --- What [`Stream.transform_writer`] takes beyond its two arguments.
@@ -186,7 +187,7 @@ local record Stream
   interface Sticky
     --- Writes `data` to the Writer, failing as `fail` does when it
     --- cannot.
-    put: function(Sticky, data: string): (true) | (nil, Failure)
+    put: function(Sticky, data: Codec.Bytes): (true) | (nil, Failure)
     --- Keeps `trouble` as the failure (words become a [`Failure`], or
     --- "<name>: write failed" when they are ""), and aborts the Writer,
     --- the first time; nil and the failure kept, every time.
@@ -197,7 +198,7 @@ local record Stream
     --- Puts `trailer` and closes the Writer, once: nil and the
     --- failure kept when there is one, and true when it is already
     --- closed.
-    close: function(Sticky, trailer: string): (true) | (nil, Failure)
+    close: function(Sticky, trailer: Codec.Bytes): (true) | (nil, Failure)
     --- Aborts the Writer unless it is closed or failed already.
     abort: function(Sticky): (true) | (nil, Failure)
   end
@@ -228,9 +229,9 @@ local record Stream
   interface Transform
     --- Feeds a chunk; the output that is ready, possibly "", at most
     --- `max_bytes` bytes of it where the Transform holds output back.
-    update: function(Transform, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
+    update: function(Transform, chunk: Codec.Bytes, max_bytes?: integer): (Codec.Bytes) | (nil, Failure)
     --- Ends the input; what is left.
-    finish: function(Transform): (string) | (nil, Failure)
+    finish: function(Transform): (Codec.Bytes) | (nil, Failure)
     --- Whether `update("")` has more to give.
     pending: function(Transform): boolean
   end
@@ -341,7 +342,7 @@ local record Stream
     --- [`Stream.Reader`] body is read to `opts.size` bytes (to its end, when
     --- the format allows no size), and is not closed. Returns `true`,
     --- or nil and a Failure.
-    add_file: function(ArchiveWriter, path: string, data: string | Reader, opts?: EntryOptions): (true) | (nil, Failure)
+    add_file: function(ArchiveWriter, path: string, data: Codec.Bytes | Reader, opts?: EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
     --- added if missing. Returns `true`, or nil and a Failure.
     add_dir: function(ArchiveWriter, path: string, opts?: EntryOptions): (true) | (nil, Failure)
@@ -453,7 +454,7 @@ end
 ---     assert(r:read() == "abcd" and r:read() == "ef" and r:read() == false)
 ---
 --- `chunk` is the most bytes a read returns, at least 1; none for no limit.
-function Stream.from_string(s: string, chunk?: integer): Stream.Reader
+function Stream.from_string(s: Codec.Bytes, chunk?: integer): Stream.Reader
   if chunk ~= nil and chunk < 1 then
     error("stream: from_string's chunk is " .. tostring(chunk) .. ", not at least 1", 2)
   end
@@ -785,7 +786,7 @@ end
 --- bytes already read from `reader` put back, so a caller can look at the
 --- start of a stream (to tell its format) without losing them. Closing it
 --- closes `reader`. It cannot `skip`.
-function Stream.prepend(prefix: string, reader: Stream.Reader): Stream.Reader
+function Stream.prepend(prefix: Codec.Bytes, reader: Stream.Reader): Stream.Reader
   local r: PrependReader = { prefix = prefix, source = reader, at = 1,
     closed = false, skip = nil }
   return r
@@ -800,7 +801,7 @@ end
 ---
 ---     local head = assert(Stream.read_up_to(reader, 4))
 ---     if #head < 4 then print("shorter than a header") end
-function Stream.read_up_to(reader: Stream.Reader, n: integer): (string) | (nil, Failure)
+function Stream.read_up_to(reader: Stream.Reader, n: integer): (Codec.Bytes) | (nil, Failure)
   if n <= 0 then return "" end
   local first, trouble = reader:read(n)
   if first == nil then return nil, trouble end
@@ -825,7 +826,7 @@ end
 --- Reads exactly `n` bytes, or nil and a Failure when the stream ends
 --- first or `reader` fails (the Reader's own Failure, as
 --- [`Stream.read_up_to`] gives it).
-function Stream.read_exact(reader: Stream.Reader, n: integer): (string) | (nil, Failure)
+function Stream.read_exact(reader: Stream.Reader, n: integer): (Codec.Bytes) | (nil, Failure)
   local data, trouble = Stream.read_up_to(reader, n)
   if data == nil then return nil, trouble end
   if #data < n then
@@ -859,7 +860,7 @@ end
 --- string, or nil and the Reader's own Failure, its kind kept. For
 --- bounded, whole-file cases; a streaming caller reads [`Reader.read`]
 --- in a loop instead, or `copy`s to a Writer.
-function Stream.read_all(reader: Stream.Reader): (string) | (nil, Failure)
+function Stream.read_all(reader: Stream.Reader): (Codec.Bytes) | (nil, Failure)
   local parts: mut {string} = {}
   while true do
     local chunk, trouble = reader:read()
@@ -881,7 +882,7 @@ end
 ---
 ---     local body, over = assert(Stream.read_at_most(reader, 1024))
 ---     if over then print("longer than 1024 bytes") end
-function Stream.read_at_most(reader: Stream.Reader, n: integer): (string, boolean) | (nil, Failure)
+function Stream.read_at_most(reader: Stream.Reader, n: integer): (Codec.Bytes, boolean) | (nil, Failure)
   -- No string is longer than `math.maxinteger`, and one more would raise.
   local most = if n < math.maxinteger then n + 1 else n end
   local data, trouble = Stream.read_all(Stream.limit(reader, most))
@@ -1289,8 +1290,8 @@ local class CollectWriter is Stream.Collector
   end
 
   function abort(self): (true) | (nil, Failure)
+    if not self.closed then self.parts = {} end
     self.closed = true
-    self.parts = {}
     return true
   end
 
@@ -1304,7 +1305,7 @@ end
 --- A Writer that keeps everything written to it in memory, for a
 --- caller building a small archive body it will hand elsewhere (a
 --- request body, say) rather than write straight to a file. `abort`
---- drops what it holds.
+--- drops what it holds, unless `close` came first.
 function Stream.collect(): Stream.Collector
   local c: CollectWriter = { parts = {}, closed = false }
   return c
@@ -1360,7 +1361,7 @@ end
 --- `key`, it is the HMAC under that key ([`Hash.hmac_hasher`]) that
 --- `digest` returns, not the plain digest. Returns the Writer, or nil and
 --- a Failure when the digest cannot start; raises on an unknown algorithm.
-function Stream.hashing(algorithm: Hash.Algorithm, key?: string): (Stream.Hashing) | (nil, Failure)
+function Stream.hashing(algorithm: Hash.Algorithm, key?: Codec.Bytes): (Stream.Hashing) | (nil, Failure)
   local hasher, why = hasher_for(algorithm, key)
   if hasher == nil then return nil, why end
   local h: HashingWriter = { hasher = hasher, closed = false, result = nil, failure = nil }
@@ -1536,7 +1537,7 @@ end
 ---
 ---     local gz = assert(Compress.encoder("gzip"))
 ---     local packed = assert(Stream.run(gz, text))
-function Stream.run(t: Stream.Transform, data: string, max_bytes?: integer): (string) | (nil, Failure)
+function Stream.run(t: Stream.Transform, data: Codec.Bytes, max_bytes?: integer): (Codec.Bytes) | (nil, Failure)
   if max_bytes ~= nil and max_bytes < 0 then
     error("stream: max_bytes must be at least 0", 2)
   end

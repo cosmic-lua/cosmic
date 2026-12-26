@@ -3,7 +3,7 @@
 ---
 --- The checker erases an alias, and here the name counts: [`Codec.Bytes`] is a `Uint8Array` in JavaScript and `string` a
 --- string. So the names are resolved here, through the aliases and imports of each module, to the declaration that they
---- name. What JavaScript cannot have (a type parameter, a callback, `any`) is refused with a reason, and with it the
+--- name. What JavaScript cannot have (a type parameter, `any`) is refused with a reason, and with it the
 --- function that needs it.
 
 local Ast = require("lang.ast")
@@ -30,6 +30,7 @@ local enum TypeKind
   "held"
   "optional"
   "union"
+  "function"
 end
 
 local record Type
@@ -38,7 +39,7 @@ local record Type
   id: integer
   --- How the glue spells it.
   teal: string
-  --- How TypeScript spells it.
+  --- How TypeScript spells it, but for a function, whose values are other ones from cosmic than from a page: [`js.page`] does so.
   ts: string
   --- The module that declares it and its name there, for a type that has a name of its own in JavaScript.
   mut module?: string
@@ -53,8 +54,14 @@ local record Type
   mut members?: {Type}
   mut fields?: {Field}
   mut methods?: {Function}
+  --- The types that an object is too, as its declaration says.
+  mut supers?: {Type}
+  --- What a function takes and gives.
+  calls?: Function
   --- Whether it is an interface: a value of it is of a type that lists it, so none is made from what a page gives.
   interface?: boolean
+  --- For an interface, a record of the same fields, as which a value of it is made.
+  maker?: string
   --- Whether a form of it is left out, so that it crosses into cosmic alone.
   partial?: boolean
   --- Whether it has a `__tostring`.
@@ -72,6 +79,8 @@ end
 local record Parameter
   name: string
   type: Type
+  --- Whether it is the last, a list of all the values that a caller gives from there on.
+  rest?: boolean
 end
 
 local record Function
@@ -108,7 +117,7 @@ end
 
 local record Library
   modules: {Module}
-  --- Every type that crosses, by its number.
+  --- Every type that was met, by its number.
   types: {Type}
   left: {Left}
 end
@@ -125,6 +134,8 @@ local record types
 
   --- The modules that a page gets.
   MODULES: {string}
+  walks: function(one: Function): boolean
+  kinds: function(one: Type): {Type}
 end
 
 --- The modules that work in a page: they compute, or their files may as well be in memory. What needs a process, a network or a terminal has no place there, and the
@@ -132,8 +143,8 @@ end
 types.MODULES = {
   "cosmic.bigint", "cosmic.cbor", "cosmic.cipher", "cosmic.codec", "cosmic.compress", "cosmic.csv", "cosmic.diff", "cosmic.dns", "cosmic.hash", "cosmic.highlight",
   "cosmic.html", "cosmic.image", "cosmic.jose", "cosmic.json", "cosmic.jsonschema", "cosmic.key", "cosmic.markdown", "cosmic.mime", "cosmic.password", "cosmic.plist",
-  "cosmic.protobuf", "cosmic.qr", "cosmic.rand", "cosmic.regex", "cosmic.sqlite", "cosmic.srp", "cosmic.svg", "cosmic.time", "cosmic.url", "cosmic.vector",
-  "cosmic.webauthn", "cosmic.x509", "cosmic.xml", "cosmic.yaml",
+  "cosmic.protobuf", "cosmic.qr", "cosmic.rand", "cosmic.regex", "cosmic.sqlite", "cosmic.srp", "cosmic.stream", "cosmic.svg", "cosmic.tar", "cosmic.time", "cosmic.url", "cosmic.vector",
+  "cosmic.webauthn", "cosmic.x509", "cosmic.xml", "cosmic.yaml", "cosmic.zip",
 }
 
 --- A declaration of a module: `path` is its name there, with those around it.
@@ -187,12 +198,15 @@ local OBJECTS <const>: {string: boolean} = { ["cosmic.time Time.Zone"] = true }
 local PRIMITIVE <const>: {string: TypeKind} = { string = "text", integer = "integer", number = "number", boolean = "boolean" }
 
 --- Why a type of a function does not cross.
-local A_FUNCTION <const> = "it takes or gives a function"
+local A_FUNCTION <const> = "it gives a function or another value"
 
 local NULLS <const> = "it leaves out each null, and `JSON.parse` does not"
 
 --- What crosses and yet is of no use in JavaScript, or a trap.
 local WITHOUT <const>: {string: string} = {
+  ["Stream.Lines:each"] = "it ends in the same way after the last line and at a failure: `next` raises",
+  ["Stream.from_fd"] = "a page has no descriptors", ["Stream.to_fd"] = "a page has no descriptors",
+  ["Sqlite.Query:each"] = "it ends in the same way after the last row and at a failure: `next` raises",
   ["Json.decode"] = NULLS, ["Json.decode_object"] = NULLS, ["Json.decode_array"] = NULLS, ["Json.decode_lines"] = NULLS, ["Json.line_reader"] = NULLS,
 }
 
@@ -229,9 +243,19 @@ local function typed(node: Ast.Node): {Ast.TypeParam}
   return {}
 end
 
+--- The interfaces that a declaration says it is.
+local function supers_of(node: Ast.Node): {Ast.Type}
+  if node.kind == "Record" or node.kind == "Interface" or node.kind == "Class" then
+    return node.supers
+  end
+  return {}
+end
+
 local function has_field(node: Ast.Node, name: string): boolean
   for _, member in ipairs(members_of(node)) do
-    if member.kind == "FieldDecl" and member.name.name == name then return true end
+    if (member.kind == "FieldDecl" or member.kind == "Method") and member.name.name == name then
+      return true
+    end
   end
   return false
 end
@@ -380,9 +404,15 @@ end
 local function optional(reader: Reader, of: Type, falsy: boolean): Type
   if of.kind == "optional" then return of end
   local key = ("%s %d"):format(if falsy then "or false" else "optional" end, of.id)
-  local teal = if falsy then of.teal .. " | false" elseif of.kind == "union" and of.name == nil then "(" .. of.teal .. ")?" else of.teal .. "?" end
+  local teal = if falsy then of.teal .. " | false" elseif of.kind == "function" or (of.kind == "union" and of.name == nil) then "(" .. of.teal .. ")?" else of.teal .. "?" end
   return reader.known[key] or
-    made(reader, key, { kind = "optional", id = next_id(reader), teal = teal, ts = of.ts .. " | null", of = of, falsy = falsy })
+    made(reader, key, { kind = "optional", id = next_id(reader), teal = teal, ts = in_brackets(of.ts) .. " | null", of = of, falsy = falsy })
+end
+
+local function list_of(reader: Reader, of: Type): Type
+  local teal = "{" .. of.teal .. "}"
+  local key = ("list %d"):format(of.id)
+  return reader.known[key] or made(reader, key, { kind = "list", id = next_id(reader), teal = teal, ts = in_brackets(of.ts) .. "[]", of = of })
 end
 
 --- Whether `t`, by its name, is the declaration `owner` itself.
@@ -401,11 +431,11 @@ local function signature(reader: Reader, name: string, doc: string, params: {Ast
                          within: Declared?): (Function) | (nil, string)
   local taken: mut {Parameter} = {}
   for i, param in ipairs(params) do
-    if param.variadic then return nil, "it takes any number of values" end
     if param.type.kind == "TypeMut" then return nil, "it changes what it is given" end
     local got, why = Forms.resolve(reader, param.type, source, within)
     if got == nil then return nil, why end
-    taken[i] = { name = param.name or ("value" .. tostring(i)), type = if param.optional then optional(reader, got, false) else got end }
+    taken[i] = if param.variadic then { name = param.name or "more", type = list_of(reader, got), rest = true } else {
+      name = param.name or ("value" .. tostring(i)), type = if param.optional then optional(reader, got, false) else got end } end
   end
   local results: mut {Type} = {}
   local fails, maybe = false, false
@@ -438,6 +468,39 @@ local function signature(reader: Reader, name: string, doc: string, params: {Ast
   return { name = name, doc = doc, params = taken, results = results, fails = fails, value = false }
 end
 
+--- Whether `one` gives the values of a loop one by one, until it gives none: a page walks it.
+local function walks(one: Function): boolean
+  local first = one.results[1]
+  return #one.params == 0 and not one.fails and first ~= nil and first.kind == "optional"
+end
+
+--- The type of a function that takes and gives what `calls` does.
+local function function_type(reader: Reader, calls: Function): (Type) | (nil, string)
+  local key = "function"
+  local takes: mut {string} = {}
+  for i, param in ipairs(calls.params) do
+    if param.rest == true then return nil, "a function that takes any number of values" end
+    key = key .. " " .. param.name .. " " .. tostring(param.type.id)
+    takes[i] = param.type.teal
+  end
+  key = key .. " gives"
+  local gives: mut {string} = {}
+  for i, result in ipairs(calls.results) do
+    key = key .. " " .. tostring(result.id)
+    gives[i] = result.teal
+  end
+  local out = table.concat(gives, ", ")
+  if calls.fails then
+    key = key .. " or fails"
+    out = "(" .. (if out == "" then "true" else out end) .. ") | (nil, Failure)"
+  elseif #gives > 1 then
+    out = "(" .. out .. ")"
+  end
+  return reader.known[key] or made(reader, key, {
+    kind = "function", id = next_id(reader), teal = "function(" .. table.concat(takes, ", ") .. ")" .. (if out == "" then "" else ": " .. out end), ts = "(...given: never[]) => unknown", calls = calls,
+  })
+end
+
 --- The parameters of a function or a method that is written out, as those of a type of one.
 local function as_types(params: {Ast.Param}): {Ast.PType}?
   local out: mut {Ast.PType} = {}
@@ -467,6 +530,21 @@ end
 local function hold(reader: Reader, one: Type, declared: Declared, full: string)
   local methods: mut {Function} = {}
   one.methods = methods
+  local supers: mut {Type} = {}
+  one.supers = supers
+  for _, super in ipairs(supers_of(declared.node)) do
+    local of, _ = Forms.resolve(reader, super, declared.source, declared.within)
+    if of ~= nil and of.kind == "held" then
+      supers[#supers + 1] = of
+      for _, method in ipairs(of.methods or {}) do
+        local had = has_field(declared.node, method.name)
+        for _, other in ipairs(methods) do
+          had = had or other.name == method.name
+        end
+        if not had then methods[#methods + 1] = method end
+      end
+    end
+  end
   for _, member in ipairs(members_of(declared.node)) do
     local got: Function? = nil
     local why: string? = nil
@@ -539,7 +617,32 @@ local function stays(reader: Reader, declared: Declared): boolean
       end
     end
   end
+  for _, super in ipairs(supers_of(declared.node)) do
+    local of = if super.kind == "TypeName" then find(reader, declared.source, declared.within, super.path) else nil end
+    if of ~= nil and stays(reader, followed(reader, of)) then return true end
+  end
   return false
+end
+
+--- The name of a record beside the interface `declared` that is one and has no field of its own, or nil.
+local function maker_of(reader: Reader, declared: Declared): string?
+  local around = declared.within
+  if around == nil or declared.node.kind ~= "Interface" then return nil end
+  for _, member in ipairs(members_of(around.node)) do
+    local super = if member.kind == "Record" then member.supers[1] else nil end
+    if member.kind == "Record" and #member.supers == 1 and receives(reader, super, declared) then
+      local own = false
+      for _, field in ipairs(member.members) do
+        if field.kind ~= "FieldDecl" or not has_field(declared.node, field.name.name) then
+          own = true
+        end
+      end
+      local beside = around.members[member.name.name]
+      local spelled = if beside ~= nil then reader.spelled[beside] else nil end
+      if not own and spelled ~= nil then return spelled.table .. "." .. spelled.name end
+    end
+  end
+  return nil
 end
 
 --- The type that the declaration `declared` makes.
@@ -609,7 +712,7 @@ local function resolve_declared(reader: Reader, declared: Declared): (Type) | (n
       if not has_field(node, field.name) then fields[#fields + 1] = field end
     end
   end
-  local one = made(reader, key, { kind = "record", id = next_id(reader), teal = full, ts = full, module = spelled.module, name = spelled.name, doc = doc, fields = fields, interface = node.kind == "Interface" })
+  local one = made(reader, key, { kind = "record", id = next_id(reader), teal = full, ts = full, module = spelled.module, name = spelled.name, doc = doc, fields = fields, interface = node.kind == "Interface", maker = maker_of(reader, declared) })
   for _, member in ipairs(node.members) do
     if member.kind == "FieldDecl" then
       local of, why = Forms.resolve(reader, member.type, declared.source, declared)
@@ -642,8 +745,8 @@ local function resolve_union(reader: Reader, node: Ast.TypeUnion, source: Source
       falsy = true
     else
       local got, why = Forms.resolve(reader, t, source, within)
-      if got == nil then
-        if why ~= A_FUNCTION then return nil, why end
+      if got == nil then return nil, why end
+      if got.kind == "function" then
         -- Any other form of it still crosses, into cosmic.
         partial = true
       elseif got.kind == "union" then
@@ -713,9 +816,7 @@ function Forms.resolve(reader: Reader, t: Ast.Type, source: Source, within: Decl
   if t.kind == "TypeArray" then
     local of, why = Forms.resolve(reader, t.element, source, within)
     if of == nil then return nil, why end
-    local teal = "{" .. of.teal .. "}"
-    local key = ("list %d"):format(of.id)
-    return reader.known[key] or made(reader, key, { kind = "list", id = next_id(reader), teal = teal, ts = in_brackets(of.ts) .. "[]", of = of })
+    return list_of(reader, of)
   end
   if t.kind == "TypeMap" then
     local by, why = Forms.resolve(reader, t.key, source, within)
@@ -731,7 +832,12 @@ function Forms.resolve(reader: Reader, t: Ast.Type, source: Source, within: Decl
       else ("Map<%s, %s>"):format(by.ts, of.ts) end
     return reader.known[key] or made(reader, key, { kind = "map", id = next_id(reader), teal = teal, ts = ts, key = by, of = of })
   end
-  if t.kind == "TypeFunction" then return nil, A_FUNCTION end
+  if t.kind == "TypeFunction" then
+    if #t.typeparams > 0 then return nil, "a generic function" end
+    local calls, why = signature(reader, "", "", t.params, t.rets, source, within)
+    if calls == nil then return nil, why end
+    return function_type(reader, calls)
+  end
   if t.kind ~= "TypeName" then return nil, "a type that JavaScript has no form for" end
   local name = table.concat(t.path, ".")
   local primitive = PRIMITIVE[name]
@@ -750,27 +856,41 @@ function Forms.resolve(reader: Reader, t: Ast.Type, source: Source, within: Decl
 end
 
 --- Whether `one` holds, somewhere, a type that was refused after another took it (a type that holds itself), or one that cannot cross in the
---- direction `into` cosmic.
-local function broken(one: Type, into: boolean, seen: mut {Type: boolean}): string?
+--- direction `into` cosmic. `seen` is what was looked at in that direction, and `other` in the other one.
+local function broken(one: Type, into: boolean, seen: mut {Type: boolean}, other: mut {Type: boolean}): string?
   if one.refused ~= nil then return one.refused end
   if seen[one] == true then return nil end
   seen[one] = true
-  if one.interface == true and into then return ("`%s` is an interface"):format(one.teal) end
+  if one.interface == true and one.maker == nil and into then
+    return ("`%s` is an interface"):format(one.teal)
+  end
   if one.partial == true and not into then return A_FUNCTION end
   if one.kind == "row" and into then return "it takes a row" end
   if one.kind == "param" and not into then return "it gives a parameter of SQL" end
   local of, key = one.of, one.key
-  local held = if of ~= nil then broken(of, into, seen) else nil end
+  local held = if of ~= nil then broken(of, into, seen, other) else nil end
   if held ~= nil then return held end
-  local by = if key ~= nil then broken(key, into, seen) else nil end
+  local by = if key ~= nil then broken(key, into, seen, other) else nil end
   if by ~= nil then return by end
   for _, member in ipairs(one.members or {}) do
-    local why = broken(member, into, seen)
+    local why = broken(member, into, seen, other)
     if why ~= nil then return why end
   end
   for _, field in ipairs(one.fields or {}) do
-    local why = broken(field.type, into, seen)
+    local why = broken(field.type, into, seen, other)
     if why ~= nil then return why end
+  end
+  local calls = one.calls
+  if calls ~= nil then
+    -- What a function of JavaScript takes comes from cosmic, and what it gives goes there.
+    for _, param in ipairs(calls.params) do
+      local why = broken(param.type, not into, other, seen)
+      if why ~= nil then return why end
+    end
+    for _, result in ipairs(calls.results) do
+      local why = broken(result, into, seen, other)
+      if why ~= nil then return why end
+    end
   end
   return nil
 end
@@ -781,10 +901,10 @@ local function crossing(reader: Reader, all: {Function}, prefix: string): {Funct
   for _, one in ipairs(all) do
     local why: string? = WITHOUT[prefix .. one.name]
     for _, param in ipairs(one.params) do
-      why = why or broken(param.type, true, {})
+      why = why or broken(param.type, true, {}, {})
     end
     for _, result in ipairs(one.results) do
-      why = why or broken(result, false, {})
+      why = why or broken(result, false, {}, {})
     end
     if why == nil then
       out[#out + 1] = one
@@ -863,6 +983,24 @@ local function read_module(reader: Reader, path: string): Module?
   return { path = path, file = (path:gsub("^cosmic%.", ""):gsub("%.", "_")), name = top.path, doc = table.concat(lead, "\n"), functions = functions, types = {} }
 end
 
+--- `one`, an object, and each type that it is too.
+local function kinds(one: Type): {Type}
+  local all: mut {Type} = { one }
+  local seen: mut {Type: boolean} = { [one] = true }
+  local at = 1
+  while true do
+    local next_one = all[at]
+    if next_one == nil then return all end
+    for _, super in ipairs(next_one.supers or {}) do
+      if seen[super] ~= true then
+        seen[super] = true
+        all[#all + 1] = super
+      end
+    end
+    at = at + 1
+  end
+end
+
 --- Notes `one`, and all that a value of it leads to.
 local function reach(one: Type, reached: mut {Type: boolean})
   if reached[one] == true then return end
@@ -877,6 +1015,11 @@ local function reach(one: Type, reached: mut {Type: boolean})
     reach(field.type, reached)
   end
   Forms.reach_all(one.methods or {}, reached)
+  for _, super in ipairs(one.supers or {}) do
+    reach(super, reached)
+  end
+  local calls = one.calls
+  if calls ~= nil then Forms.reach_all({ calls }, reached) end
 end
 
 function Forms.reach_all(functions: {Function}, reached: mut {Type: boolean})
@@ -923,5 +1066,8 @@ function types.read(paths: {string}): types.Library
   end
   return { modules = out, types = reader.types, left = reader.left }
 end
+
+types.walks = walks
+types.kinds = kinds
 
 return types
