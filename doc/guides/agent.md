@@ -92,7 +92,25 @@ The model's name selects the provider: one with a slash is OpenRouter's.
 `--provider anthropic|openai|openrouter` or `COSMIC_AGENT_PROVIDER` sets
 it outright. With no model named, the first of Anthropic, OpenAI and
 OpenRouter whose key is set answers, and a line says which. Each key goes to its
-own provider alone. The model must support tools. `cosmic docs cosmic.agent.openrouter` lists
+own provider alone.
+
+To ask another model from now on, choose it by a name that `--model` takes. With no
+name, the command lists the models there are a key for, and marks the one that a fresh
+session asks:
+
+```text
+$ cosmic agent model haiku
+Fresh sessions ask claude-haiku-5-5, by anthropic. One that is there goes on with its own model, until --model or /model names another.
+$ cosmic agent model
+  opus  claude-opus-5-6  anthropic
+  sonnet  claude-sonnet-5-6  anthropic
+* haiku  claude-haiku-5-5  anthropic
+```
+
+`cosmic agent model --clear` forgets the choice. In a `chat`, `/model sonnet` goes on
+with another model from the next prompt on, and `/model` says which one answers.
+
+A model of OpenRouter must support tools. `cosmic docs cosmic.agent.openrouter` lists
 what differs: the cache is not kept warm, and the cost is the one
 OpenRouter reports.
 
@@ -656,7 +674,7 @@ cosmic agent ask --continue --budget turns=6 'go on'
 `--model sonnet` costs less than the default, `opus`, and `--model haiku`
 costs least: its input and output cost a twentieth of sonnet's, or a
 quarter for a prompt over 100,000 tokens. A session keeps the model it
-used last, until `--model` names another. `--effort low` to `max` sets
+used last, until `--model`, or `/model` in a `chat`, names another. `--effort low` to `max` sets
 how hard the model thinks (default `low` for haiku, which cost a quarter
 more at `medium` on the same evals and passed no more, and `medium` for
 the rest).
