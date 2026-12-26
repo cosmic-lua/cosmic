@@ -58,15 +58,15 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
-    if (/^(key|lock|unlock|erase|wireguard|store)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
-    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|hosts|store|key|agent|status|update)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    if (/^(key|lock|unlock|erase|wireguard|store|feedback)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
+    if (this.agent && !/^tailscale (status|whois)$/.test(`${verb} ${rest[0]}`) && /^(tailscale|wireguard|lock|unlock|erase|download|hosts|store|feedback|key|agent|status|update)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
     if (verb === 'hosts' && rest.length === 1 && rest[0] === 'forget') { await tab.forget_hosts(); io.out('Agents and apps ask you for each host again.\n'); return; }
     if (verb === 'hosts' && !rest.length) { io.out((await tab.hosts()).map(name => name + '\n').join('') || 'You let no agent and no app reach a host yet.\n'); return; }
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no such words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
-    if (verb === 'store' || (verb === 'help' && which === 'store')) return this.stored(verb === 'help' ? ['store', '--help'] : words, io);
+    if (/^(store|feedback)$/.test(which ?? '')) return this.stored(verb === 'help' ? [which, '--help'] : words, io);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'serve'].includes(rest[0])) return this.asked(words, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help') && !rest.includes('-h')) return this.asked(words, io);
     if (/^(status|update)$/.test(verb ?? '')) return this.asked(words, io);
@@ -133,17 +133,20 @@ export class Verbs {
     io.out(got.text);
   }
 
-  /** `cosmic store`: the tab's program says what it needs, one thing at a time, and this gets it. */
+  /** `cosmic store` and `cosmic feedback`: the tab's program says what it needs, one thing at a time, and this gets it. */
   async stored(words, io) {
-    const {tab, terminal} = this, given = {words, cwd: io.cwd};
+    const {tab, terminal} = this, given = {words, cwd: io.cwd, browser: navigator.userAgent};
     for (let passkey; ;) {
       // To open another desktop is not cut off half way.
-      const work = tab.store(given), got = await (words[1] === 'open' && given.typed ? work : this.held(work)), text = got.text.replace('{at}', () => new Date(got.at).toLocaleString());
+      const work = tab.store(given), got = await (words[0] === 'store' && words[1] === 'open' && given.typed ? work : this.held(work)), text = got.at !== undefined ? got.text.replace('{at}', () => new Date(got.at).toLocaleString()) : got.text;
       if (!got.passkey && !got.question && !got.seal) { io.out(text); if (got.reload) tab.again(); return; }
       if (text) terminal.print(text);
+      given.held = got.held;
       if (got.passkey) { passkey = await this.held(tab.passkey(got.passkey), tab.unask); given.secret = to64(passkey.secret); }
       if (got.seal) await tab.sealed_by(passkey);
-      if (got.question) await this.quietly(async () => { given.typed = (await this.held(terminal.ask(got.question, got.hidden))).trim(); });
+      // Words are typed in sight, and several lines of them are one answer.
+      if (got.question && got.words) given.typed = (await this.held(terminal.ask(got.question, false, true))).trim();
+      else if (got.question) await this.quietly(async () => { given.typed = (await this.held(terminal.ask(got.question, got.hidden))).trim(); });
     }
   }
 
