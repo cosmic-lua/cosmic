@@ -128,8 +128,8 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window .page { padding: 0 12px 14px; }
 .window .page :is(h1, h2, h3) { margin: 1.2em 0 .3em; color: var(--ink); font-size: 17px; white-space: normal; } .window .page h1 { font-size: 24px; } .window .page h2 { font-size: 19px; }
 .page p, .page li { max-width: 40em; } .page :is(a, .link) { color: var(--link); } .link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; } .page code { font: .9em var(--mono); } .page pre { padding: 10px 14px; border-radius: 4px; background: #1c1c1c; overflow-x: auto; }
-/* No paragraph ends in one short word. What the agent says now is broken line by line, or its words would move as more come. */
-:is(.page, .guide, .talk .theirs) :is(p, li, h2, h3) { text-wrap: pretty; } .busy .told .page:nth-last-child(-n+2) :is(p, li, h2, h3) { text-wrap: wrap; }
+/* The browser looks ahead, so that few paragraphs end in one short word. Not in what the agent says now, which stands above the line of what it does: its words would move as more come. */
+:is(.page, .guide, .talk .theirs) :is(p, li, h2, h3) { text-wrap: pretty; } .busy .told .page:has(+ .ui-text) :is(p, li, h2, h3) { text-wrap: wrap; }
 /* A block quote stands out at the margin: in the transcript of an agent it is what the person said. One whose whole text is a quote, as the agent's own are there, is plain. */
 .page blockquote { max-width: 40em; margin: 1em 0; padding: 1px 0 1px 14px; border-left: 3px solid var(--edge); } .page blockquote > :first-child { margin-top: .3em; } .page blockquote > :last-child { margin-bottom: .3em; }
 .page > blockquote { border-color: var(--blue); color: var(--ink); } .page > blockquote:has(> blockquote:only-child) { padding: 0; border: 0; color: inherit; }
