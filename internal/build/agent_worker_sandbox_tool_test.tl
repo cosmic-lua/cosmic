@@ -108,7 +108,6 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
   assert(Fs.mkdirs(dir .. "/bin"))
   assert(Fs.mkdirs(dir .. "/cosmic"))
-  assert(Fs.mkdirs(dir .. "/sub/.git"))
   assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
   local code = "local Host = require(\"cosmic.agent.host\")\nHost.write(\"cosmic/x.tl\", \"x\")\n"
   local w = Worker.new()
@@ -144,11 +143,6 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
     assert(launcher["ok"] == false and kept:find("no --grant", 1, true) ~= nil and
         kept:find("write the file", 1, true) == nil, shown(launcher))
   end
-  -- Nor does a repository below: the --uncap that reopens it lifts its hold, so the rename itself works then.
-  local below = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"sub/.git/x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
-  local uncap = tostring(below["error"])
-  assert(below["ok"] == false and uncap:find("--uncap", 1, true) ~= nil and
-      uncap:find("write the file", 1, true) == nil, shown(below))
   -- A name that holds the words of a rename is not taken for another path.
   local odd = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/a: rename to cosmic/b\")!\n",
     { cwd = dir, policy = p, seconds = 60 }))

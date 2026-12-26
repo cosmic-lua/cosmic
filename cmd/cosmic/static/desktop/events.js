@@ -17,15 +17,16 @@ export class Events {
     this.heard?.(one);
     for (const wait of [...this.waiting]) if (wait.kinds.includes(what)) wait.done();
   }
-  /** Whether somebody waits for a `kind` now. */
-  waits(kind) { return [...this.waiting].some(({kinds}) => kinds.includes(kind)); }
-  /** What came of `kinds` since `seen`, a count for each kind, which goes on; or, where nothing did, what comes in `ms`. */
-  async next(kinds, seen, ms, signal) {
+  /** Whether somebody waits for a `kind` now, to do something about it. */
+  waits(kind) { return [...this.waiting].some(({kinds, looks}) => !looks && kinds.includes(kind)); }
+  /** What came of `kinds` since `seen`, a count for each kind, which goes on; or, where nothing did, what comes in `ms`.
+   *  Who only `looks` takes no message from the one it is for. */
+  async next(kinds, seen, ms, signal, looks = false) {
     const take = () => kinds.flatMap(kind => { const from = seen.get(kind) ?? 0, list = this.all.get(kind).filter(({n}) => n > from); if (list.length) seen.set(kind, list.at(-1).n); return list; }).sort((a, b) => a.n - b.n);
     const now = take();
     if (now.length || signal?.aborted) return now;
     await new Promise(done => {
-      const wait = {kinds, done: () => { clearTimeout(late); this.waiting.delete(wait); signal?.removeEventListener('abort', wait.done); done(); }}, late = setTimeout(() => wait.done(), ms);
+      const wait = {kinds, looks, done: () => { clearTimeout(late); this.waiting.delete(wait); signal?.removeEventListener('abort', wait.done); done(); }}, late = setTimeout(() => wait.done(), ms);
       this.waiting.add(wait); signal?.addEventListener('abort', wait.done, {once: true});
     });
     // Who gave up has heard nothing.

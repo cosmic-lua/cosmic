@@ -48,10 +48,8 @@
 ---     end)
 ---
 --- A repository is read and committed with [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`]
---- and [`Host.git_commit`], which run [`cosmic.git`]: no git program runs, and no hook or filter does. The sandbox
---- holds `.git` to read alone, so the agent's own process stages and commits for the snippet. A snippet does not
---- write the files of `.git`, by [`Host.write`] or any other way, so it sets no hook, filter or identity a git
---- program run later would obey:
+--- and [`Host.git_commit`], which run [`cosmic.git`] in the snippet's own sandbox: no git program runs, and no hook or
+--- filter does:
 ---
 ---     Host.git_add({ "text.tl" })
 ---     print(Host.git_commit("text: note the trim rule"))
@@ -580,53 +578,12 @@ function Host.source(names: string, paths?: {string}): string
   return table.concat(parts, "\n")
 end
 
---- Raises where `path` (or the file `file` a link at it names) is inside a `.git` directory: the agent changes a
---- repository through [`Host.git_add`] and [`Host.git_commit`], never by writing its files, so it cannot set a
---- hook, a filter or an identity (`.git/config`, `.git/hooks`) that a git program run later would obey. This
---- checks the names a call is given, as a tool does, and says why; under --sandbox write the sandbox holds `.git` to
---- read alone too.
-local function refuse_git(verb: string, path: string, file: string)
-  -- The directory the name reaches through its links too: `g/config` where `g` links to `.git`.
-  local reached, _ = Fs.absolute(Fs.dirname(file))
-  local names: mut {string} = { path, file }
-  if reached ~= nil then names[#names + 1] = reached end
-  for _, name in ipairs(names) do
-    local parts: mut {string} = {}
-    for part in name:gmatch("[^/]+") do
-      if part == ".." then
-        if #parts > 0 then parts[#parts] = nil end
-      elseif part ~= "." then
-        parts[#parts + 1] = part
-      end
-    end
-    for _, part in ipairs(parts) do
-      if part:lower() == ".git" then
-        error("host: " .. verb .. ": " .. path .. " is inside .git, which Host.git_add and Host.git_commit change and " ..
-            "a snippet does not write (no hooks, no config)", 3)
-      end
-    end
-  end
-end
-
---- The file a link at `path` names, through each link in turn, or `path` where it is none: so an edit changes what a
---- link names and leaves the link.
-local function linked(path: string): string
-  local at = path
-  for _ = 1, 40 do
-    local target, _ = Fs.readlink(at)
-    if target == nil then return at end
-    at = if target:sub(1, 1) == "/" then target else Fs.dirname(at) .. "/" .. target end
-  end
-  return at
-end
-
 --- Makes each of `edits` in the file `path` as [`Edit.file`] does, and tells the session's change list. Returns how many it
 --- made; raises, naming the edit by its index in `edits` and how to fix it, where one does not match once, or the file
 --- cannot be read or written, and then changes nothing.
 ---
 ---     Host.edit("notes.md", { { old = "teh", new = "the" }, { old = "## Todo", new = "## Done" } })
 function Host.edit(path: string, edits: {Host.Replacement}): integer
-  refuse_git("edit", path, linked(path))
   local made, why = Edit.file(path, edits)
   if made == nil then raise_write("edit", path, why) end
   local hears = noted
@@ -796,19 +753,17 @@ end
 --- Raises where it refuses, and then stages nothing.
 --- @entry an agent's snippet calls it by name
 function Host.git_add(paths: {string})
-  local _, why = Host.call("git.add", { paths = Json.array(paths) })
-  if why ~= nil then raise("git_add", why) end
+  local added, why = repo_here("git_add"):add(paths)
+  if added == nil then raise("git_add", why) end
 end
 
---- Commits what is staged on top of HEAD, as `git commit -m message` does with no hook run, as the identity of the
---- repository's config (`user.name`, `user.email`); returns the new commit's oid. Raises where nothing is
---- staged or there is no identity.
+--- Commits what is staged on top of HEAD, as `git commit -m message` does with no hook run, by whom git would name
+--- where the agent was started (`user.name`, `user.email`); returns the new commit's oid. Raises where nothing is staged
+--- or there is no identity.
 --- @entry an agent's snippet calls it by name
 function Host.git_commit(message: string): string
-  local oid, why = Host.call("git.commit", { message = message })
-  if not (oid is string) then
-    error("host: git_commit: " .. (if why ~= nil then tostring(why) else "the agent answered no oid" end), 2)
-  end
+  local oid, why = repo_here("git_commit"):commit({ message = message })
+  if oid == nil then raise("git_commit", why) end
   return oid
 end
 
@@ -868,7 +823,6 @@ end
 --- in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
 --- is not, and writes nothing; Fs.write writes any bytes. Raises too where it cannot be written.
 function Host.write(path: string, text: string | {string})
-  refuse_git("write", path, linked(path))
   local body = if text is string then text elseif #text == 0 then "" else table.concat(text, "\n") .. "\n" end
   local _, bad = utf8.len(body)
   if bad ~= nil then

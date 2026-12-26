@@ -24,7 +24,7 @@
 --- [`Worker.Options.serve`] serves in the agent and the reply goes back on the worker's input, with the call's
 --- `call_id`: `{"call_id":1,"reply":...}` or `{"call_id":1,"failed":"..."}`. A snippet sets no global, which the checker
 --- refuses; what it keeps for the next it writes to a file. Its standard input is /dev/null. A request to a worker under
---- a policy also names what that policy holds read-only, `"held":["/work/.git"]`, so that a write refused there is told
+--- a policy also names what that policy holds read-only, `"held":["/work/bin"]`, so that a write refused there is told
 --- as held ([`cosmic.agent.policy`]'s `held_why`).
 ---
 --- Under a policy the worker is held as Host.bash's programs are, with these changes. Where it runs no commands
@@ -56,6 +56,8 @@ local sys = require("cosmic.sys")
 local record Worker
   --- The most bytes of a snippet's output a result holds: 64KB.
   OUTPUT_BYTES: integer
+  --- The most bytes a program given an input answers ([`Worker.program`]): 512 MiB.
+  ANSWER_BYTES: integer
 
   --- What the worker writes on its output before (`kind` "start") and after ("end") the output of the request `id`.
   --- What comes before the start is not that request's: a program an earlier snippet started may still write. The
@@ -332,7 +334,7 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
       continue
     end
     if not grant is Sandbox.Path then
-      -- Every other kind stays as it is, so a cap still holds what is beneath a writable grant (.git).
+      -- Every other kind stays as it is, so a cap still holds what is beneath a writable grant (a checkout's launcher).
       grants[#grants + 1] = grant
       continue
     end
@@ -810,14 +812,16 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
 end
 
 Worker.OUTPUT_BYTES = 64 * 1024
+Worker.ANSWER_BYTES = 512 * 1024 * 1024
 
 --- Runs this program, as `set` starts its worker (its `argv` but the closing `agent worker`), with `words` (a verb of
 --- cosmic and its arguments) in `cwd`, for at most `timeout_ns`: its standard output and standard error together. Under
 --- `policy` it is held as the worker is, but that it may start a process, and run this program alone: so
 --- `cosmic test` runs, and the processes it starts of itself, but no other program, with commands or without. What
---- runs is this program's core ([`Child.core`]), so the program's file may lie where a snippet may write.
+--- runs is this program's core ([`Child.core`]), so the program's file may lie where a snippet may write. With `input`,
+--- its standard input, its standard error is kept apart, and up to [`Worker.ANSWER_BYTES`] of its standard output.
 function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: Sandbox.Policy,
-                        timeout_ns?: integer): (Child.Result) | (nil, Failure)
+                        timeout_ns?: integer, input?: string): (Child.Result) | (nil, Failure)
   local given = set.argv
   local kept = #given
   if kept >= 3 and given[kept] == "worker" and given[kept - 1] == "agent" then kept = kept - 2 end
@@ -851,8 +855,9 @@ function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: 
     argv[#argv + 1] = word
   end
   local base = set.base
-  return Child.run(argv, { cwd = cwd, stdin = "null", stdout = "capture", stderr = "stdout", policy = held,
-    timeout_ns = timeout_ns or Child.FOREVER, env = if base ~= nil then base.env else nil end,
+  return Child.run(argv, { cwd = cwd, stdin = if input == nil then "null" else nil end, input = input, stdout = "capture",
+    stderr = if input == nil then "stdout" else "capture" end, capture_limit = if input ~= nil then Worker.ANSWER_BYTES else nil end,
+    policy = held, timeout_ns = timeout_ns or Child.FOREVER, env = if base ~= nil then base.env else nil end,
     fds = if base ~= nil then base.fds else nil end })
 end
 

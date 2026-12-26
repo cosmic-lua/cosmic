@@ -106,11 +106,13 @@ int cosmic_wasm_lock (int fd, char kind, int file, long long start, long long le
 /* A file's mode, which WASI has no word of: the host keeps it, as Linux does
  * for root, and holds nobody to it. It says it in the upper half of a file's
  * count of links, plus one. A host with no modes leaves that half 0: its files
- * are said to have the mode a file is made with. */
+ * are said to have the mode a file is made with. WASI has no word of a named
+ * pipe either, so the mode says that a file is one. */
 static inline int cosmic_wasm_moded (int result, struct stat *found) {
   unsigned said = result == 0 ? (unsigned)(found->st_nlink >> 32) : 0;
   if (said != 0) {
-    found->st_mode = (found->st_mode & S_IFMT) | ((said - 1) & 07777);
+    mode_t kind = ((said - 1) & S_IFIFO) ? S_IFIFO : found->st_mode & S_IFMT;
+    found->st_mode = kind | ((said - 1) & 07777);
     found->st_nlink &= 0xffffffff;
   } else if (result == 0) {
     found->st_mode |= S_ISDIR(found->st_mode) ? 0755 : 0644;

@@ -12,7 +12,6 @@
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
-local Policy = require("cosmic.agent.policy")
 local TerminalText = require("internal.build.terminal_text")
 local sys = require("cosmic.sys")
 
@@ -36,6 +35,36 @@ local WORDS <const>: {{string}} = { { "r", "read" }, { "w", "write" }, { "x", "r
 --- The longest path that is shown to someone who decides, in bytes.
 local MOST_PATH <const> = 500
 
+--- Whether a git repository, a bare one too, may lie below the directory `path`: also where one of its directories
+--- cannot be listed, or a link in it leads out of it.
+local function holds_repository(path: string): boolean
+  local real, _ = sys.realpath(path)
+  if real == nil then return true end
+  local left: mut {string} = { real }
+  while #left > 0 do
+    local dir = table.remove(left)!
+    local names, _ = sys.readdir(dir)
+    if names == nil then return true end
+    for name, kind in pairs(names) do
+      local at = dir .. "/" .. name
+      -- In any letters, as a file system that tells them not apart takes them.
+      if name:lower() == ".git" or name:lower() == "head" then return true end
+      if kind == "link" then
+        local to, _ = sys.realpath(at)
+        if to == nil then return true end
+        if not Fs.within(to, real) then
+          local there, _ = sys.lstat(to)
+          if there == nil or there.kind == "dir" then return true end
+        end
+      elseif kind ~= "file" then
+        local there, _ = sys.lstat(at)
+        if there == nil or there.kind == "dir" then left[#left + 1] = at end
+      end
+    end
+  end
+  return false
+end
+
 --- Whether `path` is in a git repository, a bare one too, itself one, or holds one.
 local function in_repository(path: string): boolean
   local at = path
@@ -51,8 +80,7 @@ local function in_repository(path: string): boolean
   end
   local found, _ = Fs.status(path)
   if found == nil or not found.is_dir then return found == nil end
-  local held = Policy.git_dirs(path)
-  return #held.found > 0 or #held.unlisted > 0 or #held.out > 0
+  return holds_repository(path)
 end
 
 --- How many links on the way to a place are followed.

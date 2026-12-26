@@ -2,7 +2,7 @@
 // this machine: WRANGLER names that program.
 const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=require('assert'),{spawn}=require('child_process'),{createHash}=require('crypto');const PORT=8789,AT=`http://localhost:${PORT}`,INVITE='an invite of the test';
 const from=path.resolve(__dirname,'../store'),dir=fs.mkdtempSync(L.dir+'/store-');for(const name of ['server.js','wrangler.json'])fs.copyFileSync(`${from}/${name}`,`${dir}/${name}`);
-fs.writeFileSync(dir+'/invites.json',JSON.stringify({[createHash('sha256').update(INVITE).digest('hex')]:{desk:1,door:4,bytes:20e6}}));
+fs.writeFileSync(dir+'/.dev.vars',`INVITE_TEST='${JSON.stringify({hash:createHash('sha256').update(INVITE).digest('hex'),desk:1,door:4,bytes:20e6})}'\n`);
 const server=spawn(process.env.WRANGLER??'wrangler',['dev','--port',PORT],{cwd:dir,detached:true,stdio:'ignore',env:{...process.env,WRANGLER_SEND_METRICS:'false',CI:'1'}});const over=()=>{try{process.kill(-server.pid)}catch{}};
 /** One keeper of passkeys for all browsers, as Chromium's own test one gives no other browser what makes its secrets. */
 const keeper=()=>{const id=new Uint8Array(16).fill(7),rest={type:'public-key',id:'x',rawId:id.buffer};
