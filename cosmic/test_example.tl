@@ -9,7 +9,8 @@ local Test = require("cosmic.test")
 -- These examples read USER, which a test reads only once it says so.
 Test.policy{ env = { "USER" } }
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A test module declares what its tests read beyond their own sources
 --- once, as a statement at its top: the call above, which lets the
@@ -48,4 +49,4 @@ function Example.line()
   Test.raises(function() Test.line(Stream.lines(Stream.from_string(""))) end, "the lines ended")
 end
 
-return Example -- checked: export_not_declared
+return Example

@@ -5,7 +5,8 @@ local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Two policies joined: the letters of a path are summed in the order of
 --- "rwxcu", the lists are unions without repeats, and two different
@@ -54,4 +55,4 @@ function Example.loaders()
   assert(Fs.remove_tree(dir))
 end
 
-return Example -- checked: export_not_declared
+return Example

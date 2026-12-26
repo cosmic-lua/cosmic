@@ -17,7 +17,8 @@ local Test = require("cosmic.test")
 --- which would else be what the child runs.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Several children at once, and Ctrl-C ends them before it ends this
 --- process: the guard holds SIGHUP, SIGINT and SIGTERM while they run, each
@@ -201,4 +202,4 @@ assert(Fs.stderr:write("diagnostic\n"))]] }, nil, nil, false)
   assert(assert(h:wait()).ok)
 end
 
-return Example -- checked: export_not_declared
+return Example

@@ -8,7 +8,8 @@ local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- An archive walked entry by entry, whatever it turns out to be: here
 --- a gzipped tar, which `open` knows by its first bytes, not its name.
@@ -69,4 +70,4 @@ function Example.list()
   assert(#entries == 2 and readme.path == "README" and docs.kind == "dir")
 end
 
-return Example -- checked: export_not_declared
+return Example
