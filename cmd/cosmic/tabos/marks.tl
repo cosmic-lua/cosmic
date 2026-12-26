@@ -140,7 +140,10 @@ function Marks.read(text: string): ({Marks.Mark}) | (nil, Failure)
       return nil, Failure.new("it holds more than the desktop draws")
     end
     if #shapes > 0 then
-      local x, y = pair((element.attributes["transform"] or ""):match("^translate(%b())$"))
+      local moved = (element.attributes["transform"] or ""):match("^translate%(([^()]*)%)$")
+      local x, y = pair(moved)
+      -- With one number it goes to the side alone.
+      if x == nil and moved ~= nil then x = tonumber(moved) end
       local left, top = pair(element.attributes["data-scroll"])
       local says = Xml.child(element, "title")
       out[#out + 1] = { window = element.attributes["data-window"], x = x or 0, y = y or 0, left = left, top = top,
@@ -389,7 +392,13 @@ function Marks.answer(ask: Object): (Object) | (nil, Failure)
   local add = got.add
   if add ~= nil then
     if #add.points < 2 then return nil, Failure.new("a mark has a place") end
-    if #marks >= MARKS_MOST then return nil, Failure.new("marks.svg is full: clear it first") end
+    local count = 0
+    for _, mark in ipairs(marks) do
+      count = count + #mark.shapes
+    end
+    if #marks >= MARKS_MOST or count >= SHAPES_MOST then
+      return nil, Failure.new("marks.svg is full: clear it first")
+    end
     marks[#marks + 1] = made(add)
   end
   local out: mut {Json.Value} = {}
@@ -416,8 +425,8 @@ function Marks.answer(ask: Object): (Object) | (nil, Failure)
   local last = marks[#marks]
   if add ~= nil and got.drop == nil and last ~= nil then
     -- What another wrote stays as it is, also what the page does not draw.
-    local before = got.text:match("^(.*)</svg>%s*$")
-    answer["text"] = if before ~= nil then before .. line_of(last) .. "\n</svg>\n" else Marks.write(marks, got.width, got.height) end
+    local before, after = got.text:match("^(.*)(</svg%s*>.*)$")
+    answer["text"] = if before ~= nil and after ~= nil then before .. line_of(last) .. "\n" .. after else Marks.write(marks, got.width, got.height) end
   elseif got.drop ~= nil then
     answer["text"] = Marks.write(marks, got.width, got.height)
   end
