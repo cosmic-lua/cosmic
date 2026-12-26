@@ -85,6 +85,8 @@ export class Chat {
     }
     for (const choice of question.choices.length ? question.choices : ['Send']) { const button = el('button', question.choices.length ? '' : 'main', choice); button.value = choice; buttons.append(button); }
     card.append(buttons);
+    // A script's click makes a submit event that counts as trusted, so it ends here. Enter in a field is a trusted click.
+    buttons.onclick = event => { if (!event.isTrusted) event.preventDefault(); };
     card.onsubmit = event => {
       event.preventDefault();
       // It may have come up under a finger that meant something else.
