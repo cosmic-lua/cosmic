@@ -73,6 +73,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  r=relay(origin,'127.0.0.1:51899');await until(async()=>/at \/back/.test(await t.run('cosmic fetch http://public.example.com/back')),70000);await until(()=>p.frames().some(f=>f.parentFrame()));
  assert.match(await t.run('cosmic wireguard down --forget'),/erased/);assert(!p.frames().some(f=>f.parentFrame()));r.kill();await p.waitForTimeout(500);assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);assert.equal(await ways(['public.example.com',false]),'browser');
  // A page that the relay does not name.
+ await lets();
  r=relay('https://other.example','127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);assert.match(await up('full.conf '+URL_),/--origin=/);assert.match(r.said,/origin/);
  console.log(r.said.slice(-300));assert(!(r.said+far.said).includes(token));console.log('PASS');
  await t.ctx.close();for(const kid of kids)kid.kill('SIGKILL')})().catch(e=>{console.log(e,kids.map(k=>k.said.slice(-600)));for(const kid of kids)kid.kill('SIGKILL');process.exit(1)});
