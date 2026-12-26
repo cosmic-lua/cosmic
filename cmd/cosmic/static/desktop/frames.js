@@ -3,6 +3,9 @@ import {$} from './dom.js';
 import {PHONE} from './phone.js';
 import {said} from './sight.js';
 
+/** A window or the desktop that has the same size for this long is no longer being dragged. */
+const RESTS_MS = 200;
+
 /** The windows of a desktop, which tells `events` of them. `opens(w)` hears of each new one and `closes(w)` of one that goes, and `loses(w)` says
  *  whether a text that is not saved would go with it. `turned()` hears that another one is in front, and `dropped(w, event)` that `w` was dragged, with no
  *  event where the drag broke off. */
@@ -12,7 +15,31 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   function stack() { return [...windows.values()].reverse().sort((a, b) => b.node.style.zIndex - a.node.style.zIndex); }
   /** The window in use. */
   const in_front = () => [...windows.values()].find(w => w.node.classList.contains('front'));
-  let height = 1, placed = 0, shutting = false;
+  let height = 1, placed = 0, shutting = false, told;
+  /** Tells that `w` stands elsewhere or has another size, where it does: `by` the "person", a "program" or the "layout". */
+  function placed_by(w, by) {
+    if (PHONE.matches || !w.node.isConnected) return;
+    const {offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height} = w.node, now = {x, y, width, height}, was = w.stood;
+    w.stood = now;
+    if (was && Object.keys(now).some(side => now[side] !== was[side])) events.tell('placed', {window: w.id, ...now, by});
+  }
+  // The browser alone knows that a corner of a window was dragged. What moved a window by a line of code has told so itself by then.
+  const dragged = new Set();
+  let room, rests;
+  const sizes = new ResizeObserver(all => {
+    const desk = all.some(({target}) => target === $('desk'));
+    // Those that fill the desktop have its new size.
+    if (desk) for (const w of windows.values()) placed_by(w, 'layout');
+    for (const {target} of all) dragged.add(target);
+    clearTimeout(rests); rests = setTimeout(() => {
+      const {clientWidth: width, clientHeight: height} = $('desk'), was = room;
+      room = {width, height};
+      if (was && (was.width !== width || was.height !== height)) events.tell('resized', room);
+      for (const w of windows.values()) if (dragged.has(w.node)) placed_by(w, 'person');
+      dragged.clear();
+    }, RESTS_MS);
+  });
+  sizes.observe($('desk'));
   /** An id for a window, as `k7f2`: chance alone, as a count would begin anew on each copy of the desktop, with no letter that looks like another or
    *  makes a word. None that a window has or had. */
   function fresh_id() {
@@ -28,6 +55,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     const was = w.node.classList.contains('front') && stack()[0] === w;
     w.node.style.zIndex = ++height;
     for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
+    if (told !== w.id) { told = w.id; events.tell('front', {window: w.id, title: w.name ?? w.heading()}); }
     w.node.dispatchEvent(new Event('turn', {bubbles: true})); if (!was) turned();
     // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
     if (!PHONE.matches || w.node.contains(document.activeElement)) return;
@@ -72,21 +100,21 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
       };
       head.lastElementChild.onclick = event => {
         if (loses(w) && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); }
-        closes(w); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()});
+        closes(w); sizes.unobserve(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()});
         const next = stack()[0];
         if (!next) return;
         front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true});
       };
-      head.ondblclick = event => { if (!event.target.closest('button, select') && !PHONE.matches) node.classList.toggle('wide'); };
+      head.ondblclick = event => { if (!event.target.closest('button, select') && !PHONE.matches) { node.classList.toggle('wide'); placed_by(w, 'person'); } };
       head.onpointerdown = event => {
         if (event.target.closest('button, select') || node.classList.contains('wide') || PHONE.matches) return;
         const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop, at = {left: node.offsetLeft, top: node.offsetTop};
         head.setPointerCapture(event.pointerId);
         head.onpointermove = e => { node.style.left = e.clientX - x + 'px'; node.style.top = Math.max(0, e.clientY - y) + 'px'; };
-        head.onpointercancel = () => { head.onpointermove = null; dropped(w); };
-        head.onpointerup = e => { head.onpointermove = null; if (e.clientX - x !== at.left || e.clientY - y !== at.top) dropped(w, e); };
+        head.onpointercancel = () => { head.onpointermove = null; placed_by(w, 'person'); dropped(w); };
+        head.onpointerup = e => { head.onpointermove = null; if (e.clientX - x !== at.left || e.clientY - y !== at.top) { placed_by(w, 'person'); dropped(w, e); } };
       };
-      opens(w); windows.set(key, w); $('desk').append(node); events.tell('opened', {window: w.id, title});
+      opens(w); windows.set(key, w); $('desk').append(node); events.tell('opened', {window: w.id, title}); placed_by(w); sizes.observe(node);
     }
     w.title(title); if (still) w.node.style.zIndex = ++height; else front(w);
     return w;
@@ -105,5 +133,5 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   // An app that is in front has the keys that no field takes.
   addEventListener('keydown', event => { if (!event.defaultPrevented && (event.target === document.body || event.target.closest?.('.window.front')) && in_front()?.takes_key?.(event)) event.preventDefault(); });
   document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
-  return {windows, stack, in_front, front, behind, used, expected, ahead, framed, show, marked, shown};
+  return {windows, stack, in_front, front, placed_by, behind, used, expected, ahead, framed, show, marked, shown};
 }
