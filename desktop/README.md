@@ -114,7 +114,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
-  changes its width. [`cmd/cosmic/tabos/marks.tl`] reads and writes the file, and gives each mark a title in
+  changes its width. In a terminal it lies in the text that scrolls, where the browser moves both as one and Cmd-F finds a note too.
+  [`cmd/cosmic/tabos/marks.tl`] reads and writes the file, and gives each mark a title in
   words, such as `a ring around "n4" in window 2 (a.tl), line 5`, so that a program or an agent with no eyes knows what is meant.
   While the pen is out, two fingers, or Ctrl and the wheel, show the desktop up to six times as large, and the pen draws finer.
   They may write the file too: the page draws a short list of shapes from it, and none of its markup. A new mark is added to the end of what
@@ -132,7 +133,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   what a question looks like, and at the address with `?plain`.
 - On a phone ([`phone.js`]) one window has the whole screen. Its title bar lies at the bottom, with a button that counts the windows. That
   button, or a tap on the bar, lists them, and a swipe along the bar goes to the next one. Under a terminal lies a row of buttons ([`taps.js`]):
-  the lines entered last, or, after a tap on a file, a site or a line, what can be done with it, as [`cmd/cosmic/tabos/tap.tl`] says.
+  what the last hint offers and the lines entered last, or, after a tap on a file, a site or a line, what can be done with it, as [`cmd/cosmic/tabos/tap.tl`] says.
   Each button shows the whole line that it enters. [`tests/phone.cjs`] and [`tests/taps.cjs`] test this.
 - [`cmd/cosmic/tabos/meant.tl`] alone says what a text names: a file or a folder that is there, `FILE:LINE:COLUMN`, a site, or an app.
   `open`, `edit`, the `open` of an agent, a tap on a phone, and a click with Cmd or Ctrl ([`taps.js`]) all ask it. A name is read first in
