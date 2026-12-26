@@ -76,7 +76,7 @@ export class Terminal {
       if (!text.includes('\n')) return;
       event.preventDefault();
       const lines = (this.input.value.slice(0, this.input.selectionStart) + text).replace(/\r/g, '').split('\n');
-      if (this.talk && this.holds && this.input === this.open) { this.input.value = `${lines.join(' ')}${this.input.value.slice(this.input.selectionEnd)}`; return this.hues.draw(); }
+      if (this.asking?.joins || (this.talk && this.holds && this.input === this.open)) { this.input.value = `${lines.join(' ')}${this.input.value.slice(this.input.selectionEnd)}`; return this.hues.draw(); }
       if (this.input === this.open && this.open_to_words()) return void this.pastes(lines);
       this.input.value = lines.pop(); this.hues.draw();
       this.queue.push(...lines); this.next();
@@ -294,11 +294,11 @@ export class Terminal {
   down() { this.end.down(); }
   clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; if (this.talk?.holds()) this.add(this.talk.log, this.talk.log.cost); }
 
-  /** Reads one line, asked for by `question`; `hidden` shows none of it. */
-  ask(question, hidden = false) {
+  /** Reads one line, asked for by `question`; `hidden` shows none of it, and `joins` has lines that are pasted be one. */
+  ask(question, hidden = false, joins = false) {
     this.held = {};
     this.print(question);
-    return new Promise(done => { this.asking = {done, hidden}; this.field(); this.input.focus(); this.next(); });
+    return new Promise(done => { this.asking = {done, hidden, joins}; this.field(); this.input.focus(); this.next(); });
   }
   /** From here a key is about to be asked for: what is typed is hidden, and waits for a question. */
   hush(quiet) { this.quiet = quiet; this.field(); this.next(); }
