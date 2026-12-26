@@ -1,3 +1,4 @@
+// run.mjs: parts 2
 // What the agent sees, does and is refused at the desktop. Needs `node desktop/serve.mjs`. PART=1 and PART=2, with a PROF of their own, run beside each other.
 const {start}=require('./agent.cjs'),assert=require('assert');
 const D='local d = require("mcp.desktop")\n';
