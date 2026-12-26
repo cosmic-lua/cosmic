@@ -17,6 +17,7 @@ local type Stream = require("cosmic.stream")
 -- tailscaled.
 local type Tailscale = require("cosmic.tailscale")
 local Defer = require("cosmic.defer")
+local Measured = require("internal.cosmic.measured")
 local Share = require("internal.cosmic.web_share")
 local Types = require("cosmic.web.types")
 
@@ -306,7 +307,13 @@ function App.new(spec: Types.AppSpec): Types.App
     -- reply that streams a Reader carries the cleanups, which close after
     -- it, the server's to close once it has written the reply.
     local answering <close>: Answering = { req = req, answered = false }
+    local began = if Measured.tell ~= nil then Clock.monotonic_ns() else 0 end
     local ok, reply = pcall(stack, req)
+    local tell = Measured.tell
+    if tell ~= nil then
+      local route = req.route
+      tell("serve", if route ~= nil then req.method .. " " .. route.pattern else "no route" end, began, not ok or reply.status >= 500)
+    end
     if not ok then error(reply, 0) end
     local sent = reply
     local given = sent.body

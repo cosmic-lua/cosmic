@@ -37,7 +37,7 @@ local function test_times_are_summed(tmp: string)
   assert(kept:take({ { name = "read", ms = 3, ok = false } }, list("[]"), list(one)))
   assert(kept:take({}, list("[]"), list(one)))
   assert(rows(kept, "SELECT kind, name, count, failed, printf('%g %g %g %g %g', mean, half_under, most_under, most, total) AS ms FROM summary ORDER BY total DESC") ==
-      '[{"count":200,"failed":2,"kind":"ask","ms":"12 1 1 1000 2396","name":"read"},{"count":1,"failed":1,"kind":"node","ms":"3 3 3 3 3","name":"read"}]')
+      '[{"count":200,"failed":2,"kind":"ask","ms":"11.98 1 1 1000 2396","name":"read"},{"count":1,"failed":1,"kind":"node","ms":"3 3 3 3 3","name":"read"}]')
 end
 
 local function test_only_words_of_the_program_are_kept(tmp: string)
@@ -90,4 +90,14 @@ local function test_an_answer_has_a_size(tmp: string)
   assert(#some.rows == 4 and some.more, tostring(#some.rows))
   local _, twice = kept:ask("SELECT 1 AS x, 2 AS x")
   assert(twice!.message:find("two columns", 1, true) ~= nil, twice!.message)
+end
+
+local function test_the_newest_hour_is_kept_whole(tmp: string)
+  local kept = Measure.at(tmp)
+  local times: mut {Json.Value} = {}
+  for i = 1, 20050 do
+    times[i] = { kind = "span", name = "n" .. tostring(i), count = 1, failed = 0, total = 1, most = 1 }
+  end
+  assert(kept:take({}, list("[]"), Json.array(times)))
+  assert(rows(kept, "SELECT sum(count) AS n FROM time") == '[{"n":20050}]')
 end
