@@ -108,6 +108,7 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 40,
       env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl", COSMIC_CI_EVENT: "pull_request"},
+      outputs: {digest: "${{ steps.made.outputs.digest }}"},
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
@@ -137,6 +138,12 @@
           name: "make the cache of `cosmic test`",
           # reads: core/wasm/test_cache.mjs
           run: "mkdir \"$RUNNER_TEMP/parts\" && cp -R desktop/out/cosmic \"$RUNNER_TEMP/parts/\" && cp desktop/out/core.wasm \"$RUNNER_TEMP/parts/cosmic.core.wasm\" && git clone -q . \"$RUNNER_TEMP/tree\" && node --max-old-space-size=8000 core/wasm/test_cache.mjs \"$RUNNER_TEMP/parts/cosmic\" \"$RUNNER_TEMP/tree\" \"$RUNNER_TEMP/builds.db\" && mv \"$RUNNER_TEMP/builds.db\" desktop/out/",
+        },
+        {
+          name: "name what is made",
+          id: "made",
+          # reads: desktop/digest.sh
+          run: "echo \"digest=$(sh desktop/digest.sh all)\" >> \"$GITHUB_OUTPUT\"",
         },
         {
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
@@ -212,15 +219,9 @@
         },
         {
           name: "hold what goes up to what was tested",
-          env: {TESTED: "${{ needs.desktop.outputs.digest }}"},
+          env: {TESTED: "${{ needs.desktop.outputs.digest }}", MADE: "${{ needs.site.outputs.digest }}"},
           # reads: desktop/digest.sh
-          run: "made=$(sh desktop/digest.sh); echo \"tested $TESTED, made $made\"; [ \"$TESTED\" = \"$made\" ] && [ -z \"$(find site/cards ! -type d ! \\( -type f -name '*.png' \\))\" ]",
-        },
-        # A run that is started once more keeps its commit, and another may have gone up since.
-        {
-          name: "put no older desktop in place of a newer one",
-          env: {GH_TOKEN: "${{ github.token }}"},
-          run: "up=$(curl -fsS https://use.cosmic.as/commit.txt || true); case $up in *[!0-9a-f]*|'') echo 'what is up names no commit' ;; *) how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$up...$GITHUB_SHA\" --jq .status); echo \"$GITHUB_SHA is $how of $up\"; [ \"$how\" = ahead ] || [ \"$how\" = identical ] ;; esac",
+          run: "made=$(sh desktop/digest.sh); echo \"tested $TESTED, made $made\"; [ \"$TESTED\" = \"$made\" ] && [ \"$MADE\" = \"$(sh desktop/digest.sh all)\" ] && [ -z \"$(find site/cards ! -type d ! \\( -type f -name '*.png' \\))\" ]",
         },
         {
           name: "lay out the site",
@@ -290,6 +291,13 @@
           if: "steps.site-download.outcome == 'failure'",
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {name: "cloudflare-site", path: "${{ runner.temp }}/site"},
+        },
+        # A run that is started once more, or this job of it alone, keeps its commit, and a newer one may be up since. What no
+        # longer is in main's history holds nothing back.
+        {
+          name: "put no older desktop in place of a newer one",
+          env: {GH_TOKEN: "${{ github.token }}"},
+          run: "cd \"$RUNNER_TEMP\"; code=$(curl -sS --retry 5 -o up -w '%{http_code}' https://use.cosmic.as/commit.txt); [ \"$code\" != 404 ] || { echo 'what is up names no commit'; exit 0; }; [ \"$code\" = 200 ]; up=$(tr -cd 0-9a-f < up | cut -c1-40); how=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$up...$GITHUB_SHA\" --jq .status 2> why) || { cat why; grep -q 'HTTP 404' why; how=unknown; }; echo \"$GITHUB_SHA is $how of $up\"; [ \"$how\" != behind ]",
         },
         {
           name: "put it at Cloudflare",
