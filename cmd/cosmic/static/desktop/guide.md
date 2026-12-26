@@ -244,6 +244,12 @@ Lock what this tab keeps with a passkey:
 cosmic lock
 ```
 
+See the version, and whether the lock and your networks are on. `cosmic update` loads a newer version when there is one:
+
+```sh
+cosmic status
+```
+
 Go on at another computer, with all that is here in one file:
 
 ```sh

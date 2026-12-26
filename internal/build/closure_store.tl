@@ -4,11 +4,10 @@
 --- derived from the projection [`internal.build.writer`] writes and kept by
 --- `cosmic test` under the build directory's stores/ by its address ([`internal.build.test_key`]), so an
 --- edit to a module outside the closure leaves the store as it was. A
---- test's key holds the store by the digest of its bytes
---- ([`internal.build.declared_key`]'s `store_digest`), not by its address: the
---- address says only where a store is and whether it must be written, so
---- an edit to the code that writes it that leaves its bytes as they were
---- moves no key.
+--- test's key holds the store by that address
+--- ([`internal.build.declared_key`]'s [`closure_store`]), so whatever moves what
+--- a store says must move its address: internal/build/closure_store_test.tl
+--- changes each row of a projection in turn and holds the address to that.
 ---
 --- It is apart from the projection's writer because its code salts
 --- every store's address ([`internal.build.test_key`]'s `store_writer`), and that
@@ -116,8 +115,8 @@ local record closure_store
     --- The names each module's stub requires, by path ([`required_by`]): the checker types a stub
     --- from the stubs of those, so a module a kept stub requires is kept too.
     text_edges: mut {string:{string}}
-    --- Each module with a source, by path, with its digest (inflated, so the compressor moves none) where the run
-    --- holds the pure store, and "" otherwise: what a store holds of a module whose source it keeps ([`source_kept`]).
+    --- Each module with a source, by path, with what a pure store that keeps it holds: its kind, file and tests, the
+    --- digest of its source (inflated, so the compressor moves none) and its imports'. "" where the run holds no pure store: what a store holds of a module whose source it keeps ([`source_kept`]).
     sources: mut {string:string}
     --- The modules each module requires, by path (the `imports` rows), which [`source_kept`] walks from a
     --- walk's roots.
@@ -351,14 +350,6 @@ local function memo_token(whole: string, now_ns?: integer): string?
   return table.concat({ st.size, st.ino, st.dev, written, changed, signature }, " ")
 end
 
---- What says which rows the projection at `whole` holds ([`memo_token`]) and which code reads them ([`memo_code`]), or
---- nil where nothing does.
-function closure_store.identity(whole: string): string?
-  local code, token = memo_code(), memo_token(whole)
-  if code == nil or token == nil then return nil end
-  return code .. " " .. token
-end
-
 --- A basis kept beside a projection, and the [`memo_token`] of the projection it was made of.
 local record Kept
   basis: closure_store.Basis
@@ -517,8 +508,13 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
     local linked: {string:string} = {}
     local bound: {string:string} = {}
     local edges: {string:string} = {}
+    local imports: {string:string} = {}
+    local public: {string:string} = {}
     local groups: {Group} = {
-      { owner = "path", columns = "requires", from = "imports", order = "requires" },
+      -- Whether a module is there under the name too: a store leaves out an import of a module its closure does not
+      -- hold, and keeps one of a name that is no module's ([`closed`]).
+      { owner = "path", columns = "requires held", from = "(SELECT path, requires, requires IN (SELECT path FROM modules) " ..
+          "AS held FROM imports)", order = "requires" },
       { owner = "path", columns = "requires", from = "decl_imports", order = "requires" },
       { owner = "path", columns = "name requires", from = "bound", order = "name" },
       { owner = "module", columns = "symbol source_symbol exported kind signature text file line", from = "docs", order = "id" },
@@ -538,6 +534,8 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
       local digests, group_trouble = grouped(db, group.owner, columns, group.from, group.order)
       if digests == nil then return nil, group_trouble end
       carried[#carried + 1] = digests
+      if #carried == 1 then imports = digests end
+      if group.from == "public_modules" then public = digests end
       if group.from == "links" then linked = digests end
       if group.from == "bound" then bound = digests end
       if group.from == "decl_imports" then edges = digests end
@@ -627,15 +625,17 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
       end
     end
     -- The modules a walk of the code that reads module text ([`internal.build.code_walk`]) can keep the source of
-    -- ([`source_kept`]), pure store or full. The pure address holds each source's digest; the full one holds the
+    -- ([`source_kept`]), pure store or full. The pure address holds each source's digest, the columns its row keeps
+    -- beside it and its imports'; the full one holds the
     -- module's line, which holds its source, so it takes none.
-    local digest = if pure == true then "lower(hex(sha256(inflate(source))))" else "''" end
+    local digest = if pure == true then "kind || char(9) || file || char(9) || lower(hex(sha256(tests))) || char(9) || " ..
+        "lower(hex(sha256(inflate(source))))" else "''" end
     local hashed, hashed_trouble = db:rows(
       "SELECT path, " .. digest .. " FROM modules WHERE kind NOT IN ('test', 'example') " ..
         "AND length(source) > 0 ORDER BY path")
     if hashed == nil then return nil, tostring(hashed_trouble) end
     for _, row in ipairs(hashed) do
-      basis.sources[row:text(1)] = row:text(2)
+      basis.sources[row:text(1)] = if pure == true then row:text(2) .. "\t" .. (imports[row:text(1)] or "") else "" end
     end
     local imported, imported_trouble = db:rows("SELECT path, requires FROM imports ORDER BY path, requires")
     if imported == nil then return nil, tostring(imported_trouble) end
@@ -670,7 +670,7 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
     for _, row in ipairs(decl_rows) do
       basis.decls[row:text(1)] = "decl " .. row:text(1) .. " " .. row:text(2) .. " " .. (declared[row:text(1)] or "") ..
         " " .. (linked[row:text(1)] or "") .. " " .. (bound[row:text(1)] or "") .. " " ..
-        (edges[row:text(1)] or "")
+        (edges[row:text(1)] or "") .. " " .. (public[row:text(1)] or "")
       basis.decl_requires[row:text(1)] = closure_store.required_by(row:text(3))
       basis.pure_decls[row:text(1)] = "decl " .. row:text(1) .. " " .. row:text(2) .. " " ..
         (bound[row:text(1)] or "") .. " " .. (edges[row:text(1)] or "")
@@ -745,9 +745,8 @@ end
 ---
 --- What it carries beyond the closure's names over-approximates the
 --- address: an edit to a declaration carried only this way moves an
---- address no test's verdict need turn on, since what a test reads of a
---- store is what its key holds of it, so this walk keeps a store whole
---- for the checker.
+--- address, and so runs tests, though none may read it: this walk keeps
+--- a store whole for the checker.
 --- It follows declarations alone: a module of the tree one requires is
 --- in `names` already, as a test closure that holds the declaration holds
 --- it ([`internal.build.test_inputs`]'s `declared_modules`), and
@@ -886,14 +885,13 @@ end
 --- shared digest, the digest of the `gated_meta` row where `names` holds a
 --- module that reads it, and `salt`, which names the code that writes it
 --- ([`internal.build.test_key`] passes a digest of this module's and internal.build.schema's
---- sources and bytecode, and nothing of the projection's writer, whose
+--- stripped bytecode, with that of what they require, and nothing of the projection's writer, whose
 --- edits leave a store's bytes alone). An edit to a module or a
 --- declaration outside the closure moves none of these, and neither
 --- does adding or removing one, except a module an example of the
 --- closure could be paired with. So neither the address nor the store
---- moves. The store holds no trace of its address (`write`), so two
---- addresses of the same rows -- an edit to the writer's comments, say
---- -- name stores of the same bytes, which a key holds alike.
+--- moves. A key holds the store by its address, so a row the store takes
+--- and this leaves out would let a test stand that should run.
 ---
 --- With `own`, the address of the pure store ([`closure_store.write`]): the
 --- digest of what that holds, which is each module's line of `basis.pure`
@@ -1141,7 +1139,7 @@ local numbered_chunks: mut {string:string} = {}
 --- place ([`internal.build.test_sandbox`]), so an edit outside the closure leaves
 --- it as it was. Like the projection, a function of its rows alone: a
 --- fresh schema, filled in one order, vacuumed, naming neither its
---- address nor the code that wrote it, so a key holds it by its bytes
+--- address nor the code that wrote it
 --- (internal/build/closure_store_test.tl holds two writes of the same rows to
 --- the same bytes); and synced before it is moved into place, since a
 --- store is written once and read as it is from then on.

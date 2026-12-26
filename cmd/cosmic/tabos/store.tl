@@ -79,6 +79,26 @@ local record Door
   invite: string
 end
 
+--- An invite that was made now.
+local record Link
+  --- What the link has, which the server never learns before it is used.
+  code: string
+  --- Whether it took the place of one by the same name, whose link serves no more.
+  replaced: boolean
+end
+
+--- An invite as the server tells its owner of it.
+local record Invite
+  name: string
+  --- How long it may still make a desktop, in milliseconds: less than 0 once that is over.
+  left: integer
+  --- Whether it ever made a desktop.
+  used: boolean
+  --- How long ago its desktop was saved, in milliseconds, and how large that is; nil where it has none, or nothing is in it.
+  since?: integer
+  size?: integer
+end
+
 local VERSION <const> = "cosmic store 1"
 --- The bytes of the database in a piece: sealed, and where zstd gains nothing, it is still no more than the 1 MiB that the server takes.
 local PIECE <const> = 250 * 4096
@@ -86,6 +106,8 @@ local PIECE <const> = 250 * 4096
 local LIST_MOST <const>, MOST <const> = 1 << 20, 1 << 28
 --- The doors that one passkey may have had: the server never opens one again that was deleted.
 local DOORS_MOST <const> = 20
+--- What the code of an invite is written with, 32 letters and digits that look unlike, and how many it has.
+local LETTERS <const>, CODE <const> = "abcdefghijkmnpqrstuvwxyz23456789", 25
 --- How many letters of names a save has of those that it follows, 20,000 of them: a device that was away for more asks the person. Where the server
 --- parts two devices, a name of 8 letters fits by chance once in 200,000 times at most.
 local AFTER_MOST <const> = 20000 * 9
@@ -660,8 +682,40 @@ local function finish(store: Store, key: string): (true) | (nil, Failure)
   return forgotten(store)
 end
 
+--- Waits until nothing else reads or writes the desktop of `store`: what lets the next one go on when it ends.
+local function alone(store: Store): (Defer) | (nil, Failure)
+  local held, why = store.turn:acquire()
+  if held == nil then return nil, why end
+  return Defer.new(function() store.turn:release() end)
+end
+
+--- What the server answers this desktop, which is its owner's, about invites.
+local function managed(store: Store, method: string, path: string, body: string): ({string: Json.Value}) | (nil, Failure)
+  local turn, busy = alone(store)
+  if turn == nil then return nil, busy end
+  local _ <close> = turn
+  local key = Codec.unhex(store:kept("store.key"))
+  if key == nil or not store:on() then
+    return nil, Failure.new("this desktop is not stored: `cosmic store on` begins")
+  end
+  local got, why = store:ask(desk_of(key), method, path, body)
+  if got == nil then return nil, why end
+  if got.status ~= 200 and got.status ~= 201 then return nil, refused(store, got) end
+  return object(got.body)
+end
+
+--- The invite that `said` tells of, at the server's time `now`.
+local function invite_of(said: {string: Json.Value}, now: integer): Invite
+  local desk = Json.object_of(said["desk"])
+  local at = if desk ~= nil then Json.integer_of(desk["at"]) else nil end
+  return { name = Json.string_of(said["name"]) or "", left = (Json.integer_of(said["until"]) or 0) - now, used = said["made"] == true,
+    since = if at ~= nil then now - at else nil end, size = if desk ~= nil then Json.integer_of(desk["size"]) else nil end }
+end
+
 local record Stored
   type Reply = Reply
+  type Invite = Invite
+  type Link = Link
   type Save = Save
   type News = News
   type Saved = Saved
@@ -676,13 +730,6 @@ Stored.ORIGIN = "https://cosmic-store.cosmic-as.workers.dev"
 --- The stored desktop of `keys` and `files`, which lie in the directory `dir`; `work` is a directory for files that go again.
 function Stored.of(keys: Home.Keys, files: Home.Files, dir: string, work: string, origin: string, send: Send): Store
   return { keys = keys, files = files, dir = dir, work = work, origin = origin, send = send, ahead = 0, turn = Poll.lock("tabos: outside its run"), took = {}, wait = 0, full = "", settling = 0, stays = 0 }
-end
-
---- Waits until nothing else reads or writes the desktop of `store`: what lets the next one go on when it ends.
-local function alone(store: Store): (Defer) | (nil, Failure)
-  local held, why = store.turn:acquire()
-  if held == nil then return nil, why end
-  return Defer.new(function() store.turn:release() end)
 end
 
 --- Has the passkey of `secret` open the stored desktop of `key`, which is this one.
@@ -708,7 +755,13 @@ local function prepared(store: Store, invite: string): (string) | (nil, Failure)
     ok, why2 = store.keys:write_all({ ["store.key"] = Codec.hex(random), ["store.last"] = "", ["store.tried"] = "" })
     if ok == nil then return nil, why2 end
   end
-  local ok, why3 = made(store, desk_of(key), "desk", invite)
+  local there, why4 = store:ask(desk_of(key), "GET", "", "")
+  if there == nil then return nil, why4 end
+  -- The invite that made it makes its doors too, whichever is given now.
+  if there.status == 200 and store:kept("store.invite") ~= "" then return key end
+  local ok, why3 = store.keys:write("store.invite", invite)
+  if ok == nil then return nil, why3 end
+  ok, why3 = made(store, desk_of(key), "desk", invite)
   if ok == nil then return nil, why3 end
   return key
 end
@@ -751,7 +804,7 @@ function Stored.begin(store: Store, invite: string, secret: string): (true) | (n
   if saved == nil then return nil, why5 end
   if not saved.saved then return nil, Failure.new("another device saved this desktop meanwhile") end
   -- The door last: what it opens is there. From then on another device may have it, so this one keeps it from now.
-  local ok, why4 = store.keys:write_all({ ["store.on"] = "yes", ["store.due"] = "yes", ["store.invite"] = invite })
+  local ok, why4 = store.keys:write_all({ ["store.on"] = "yes", ["store.due"] = "yes" })
   if ok == nil then return nil, why4 end
   return hung(store, secret, key)
 end
@@ -811,6 +864,51 @@ function Stored.open(store: Store, secret: string, folder: string): (Carry.Aside
   ok, why3 = store.keys:write_all({ ["store.key"] = Codec.hex(door.key), ["store.doors"] = Codec.hex(found.key) .. "\n", ["store.invite"] = door.invite, ["store.on"] = "yes" })
   if ok == nil then return nil, why3 end
   return aside
+end
+
+--- Makes an invite by `name`, or another in the place of one that holds nothing.
+function Stored.invite(store: Store, name: string): (Link) | (nil, Failure)
+  local random, why = Rand.entropy(CODE)
+  if random == nil then return nil, why end
+  local code = random:gsub(".", function(one: string): string
+    local at = one:byte()! % #LETTERS + 1
+    return LETTERS:sub(at, at)
+  end)
+  local body, why2 = Json.encode({ hash = Hash.hex_sha256(code) })
+  if body == nil then return nil, why2 end
+  local got, why3 = managed(store, "PUT", "/invite/" .. name, body)
+  if got == nil then return nil, why3 end
+  return { code = code, replaced = got["replaced"] == true }
+end
+
+--- The invite by `name`.
+function Stored.invited(store: Store, name: string): (Invite) | (nil, Failure)
+  local got, why = managed(store, "GET", "/invite/" .. name, "")
+  if got == nil then return nil, why end
+  return invite_of(got, Json.integer_of(got["now"]) or 0)
+end
+
+--- All invites, by name.
+function Stored.invites(store: Store): ({Invite}) | (nil, Failure)
+  local all: mut {Invite} = {}
+  local path = "/invites"
+  while true do
+    local got, why = managed(store, "GET", path, "")
+    if got == nil then return nil, why end
+    local before = #all
+    for _, one in ipairs(Json.array_of(got["invites"]) or {}) do
+      all[#all + 1] = invite_of(Json.object_of(one) or {}, Json.integer_of(got["now"]) or 0)
+    end
+    if got["more"] ~= true or #all == before then return all end
+    path = "/invites/" .. all[#all]!.name
+  end
+end
+
+--- Ends the invite by `name`, and deletes the desktop that it stored.
+function Stored.drop(store: Store, name: string): (true) | (nil, Failure)
+  local got, why = managed(store, "DELETE", "/invite/" .. name, "")
+  if got == nil then return nil, why end
+  return true
 end
 
 --- Whether another device saved since this one did.

@@ -61,14 +61,14 @@ await run('echo sk-or-v1-0123456789abcdef0123456789abcdef');
 const said=await p.evaluate(async line=>{const agent=tab.kernel.hand();try{return await agent.act('shell',{line});}finally{agent.end();}},`cat /dev/windows/${main}/body`);
 const heard=await p.evaluate(async()=>{const agent=tab.kernel.hand();agent.typed=false;try{await tab.kernel.write('news.txt',new TextEncoder().encode('x'));return await agent.act('shell',{line:'grep -m1 news.txt /dev/events'});}finally{agent.end();}});assert.match(heard.output,/"what":"file","path":"news.txt"/);
 assert.equal(said.status,0);assert.match(said.output,/hello from one/);assert(!/0123456789abcdef/.test(said.output),said.output);
-// What an agent saves leaves the old text, and what it reads of the events is still there for `wait`; a drawing's message goes on to its own.
+// What an agent saves leaves the old text, and what it reads of the events is still there for `wait`.
 const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const {window}=await agent.act('open',{what:'two.txt'});await tab.edit('two.txt');const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;
   document.activeElement.blur();await line(`echo agents > /dev/windows/${id}/body; echo save > /dev/windows/${id}/ctl`);const free=document.activeElement===document.body;
-  const reads=line('grep -m1 nothing-like-it /dev/events > /dev/null');await new Promise(done=>setTimeout(done,500));const waits=tab.desk.events.waits('message');tab.desk.events.tell('file',{path:'nothing-like-it'});await reads;
-  return {free,waits,old:(await line('cat .old/two.txt')).output,now:(await line('cat two.txt')).output,ended:(await agent.act('wait',{what:['ended'],seconds:1})).events.length>0};}finally{agent.end();}});
+  const reads=line('grep -m1 nothing-like-it /dev/events > /dev/null');await new Promise(done=>setTimeout(done,500));tab.desk.events.tell('file',{path:'nothing-like-it'});await reads;
+  return {free,old:(await line('cat .old/two.txt')).output,now:(await line('cat two.txt')).output,ended:(await agent.act('wait',{what:['ended'],seconds:1})).events.length>0};}finally{agent.end();}});
 // What the person typed in it is theirs, so an agent that writes the file next leaves it in .old/.
 await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
-assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&!kept.waits&&kept.ended,JSON.stringify(kept));
+assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&kept.ended,JSON.stringify(kept));
 // Opened again, a text that is edited is the window that it has.
 const were=await ids();await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'one.txt'});}finally{agent.end();}});assert.deepEqual(await ids(),were);
 // Where both stand, the text follows its file, and the editor stays where it is.

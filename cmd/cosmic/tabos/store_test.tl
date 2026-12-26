@@ -16,6 +16,8 @@ local Test = require("cosmic.test")
 Test.policy{}
 
 local ORIGIN <const>, INVITE <const> = "https://store.example", "an invite"
+--- Another, of someone else.
+local SECOND <const> = "a second invite"
 --- What two passkeys give.
 local ONE <const>, OTHER <const> = ("1"):rep(32), ("2"):rep(32)
 
@@ -26,10 +28,17 @@ end
 
 --- A box of the server.
 local record Box
+  invite: string
   kind: string
   mut held: mut {Held}
   mut pieces: mut {string: string}
   mut gone: boolean
+end
+
+--- An invite of the server, and the size of the desktop that it stored.
+local record Invited
+  hash: string
+  mut size?: integer
 end
 
 --- The server, and what a test has it do.
@@ -46,10 +55,13 @@ local record Server
   mut only?: integer
   --- What it answers to a save in place of taking it, or nil.
   mut says?: Stored.Reply
+  --- The invites by name, and whether who asks is not their owner.
+  invites: mut {string: Invited}
+  mut guest: boolean
 end
 
 local function server(): Server
-  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil }
+  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false }
 end
 
 local function answer(status: integer, value: {string: Json.Value}): Stored.Reply
@@ -72,15 +84,51 @@ local function served(it: Server, method: string, url: string, headers: {string:
   local box = it.boxes[name]
   if method == "POST" then
     local said = assert(Json.decode_object(body))
-    if said["invite"] ~= INVITE then return answer(403, { why = "no such invite" }) end
+    if said["invite"] ~= INVITE and said["invite"] ~= SECOND then
+      return answer(403, { why = "no such invite" })
+    end
     if box ~= nil then return answer(409, { why = "that key has or had a box" }) end
-    it.boxes[name] = { kind = Json.string_of(said["kind"])!, held = {}, pieces = {}, gone = false }
+    it.boxes[name] = { invite = Json.string_of(said["invite"])!, kind = Json.string_of(said["kind"])!, held = {}, pieces = {}, gone = false }
     return answer(201, {})
   end
   local says = it.says
   if says ~= nil and method == "PUT" and rest:find("^/%d+$") ~= nil then return says end
   if box == nil then return answer(404, { why = "no such box" }) end
   if box.gone then return answer(410, { why = "the box was deleted" }) end
+  local who = rest:match("^/invite/([a-z0-9-]+)$")
+  if who ~= nil or rest:find("^/invites") ~= nil then
+    if box.kind ~= "desk" or it.guest then
+      return answer(403, { why = "only the owner of the store invites" })
+    end
+    if method == "PUT" then
+      assert(who ~= nil)
+      local replaced = it.invites[who] ~= nil
+      it.invites[who] = { hash = Json.string_of(assert(Json.decode_object(body))["hash"])!, size = nil }
+      return answer(201, { replaced = replaced })
+    end
+    local function about(whose: string): mut {string: Json.Value}
+      local size = it.invites[whose]!.size
+      return { name = whose, ["until"] = 7200000 + now, made = size ~= nil, desk = if size ~= nil then { size = size, at = now - 180000 } else Json.null end }
+    end
+    if who ~= nil then
+      if it.invites[who] == nil then return answer(404, { why = "no such invite" }) end
+      if method == "DELETE" then
+        it.invites[who] = nil
+        return answer(200, {})
+      end
+      local one = about(who)
+      one["now"] = now
+      return answer(200, one)
+    end
+    -- One at a time.
+    local after = rest:match("^/invites/(.+)$") or ""
+    local names: mut {string} = {}
+    for one in pairs(it.invites) do
+      if one > after then names[#names + 1] = one end
+    end
+    table.sort(names)
+    return answer(200, { now = now, more = #names > 0, invites = Json.array(if names[1] ~= nil then { about(names[1]!) } else {} end) })
+  end
   if method == "DELETE" then
     box.gone = true
     return answer(200, {})
@@ -364,7 +412,47 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     assert(run(phone, { "off" }, "no").text:find("Nothing was deleted", 1, true) ~= nil and phone:on())
     assert(run(phone, { "off" }, "yes").text:find("^Deleted") ~= nil and not phone:on())
     local got, why = StoreCommand.run(phone, { words = { "away" }, locked = false, stamp = "" }, "", false)
-    assert(got == nil and why.message:find("on, save, open or off", 1, true) ~= nil)
+    assert(got == nil and why.message:find("takes on, save, open, off", 1, true) ~= nil)
+  end)
+end
+
+local function test_the_owner_invites(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac = device(it, tmp, "mac")
+    local function run(words: {string}, typed?: string): (StoreCommand.Answer) | (nil, Failure)
+      return StoreCommand.run(mac, { words = words, typed = typed, locked = true, stamp = "" }, "", false)
+    end
+    local function refused(what: string, words: {string})
+      local got, why = run(words)
+      assert(got == nil and why.message:find(what, 1, true) ~= nil, why!.message)
+    end
+    refused("is not stored", { "invites" })
+    assert(Stored.begin(mac, INVITE, ONE))
+    assert(assert(run({ "invites" })).text:find("^Nobody") ~= nil)
+    -- The server has what the code's hash is, and not the code.
+    local link = assert(run({ "invite", "sam" })).text
+    local code = link:match("https://use%.cosmic%.as/#invite=([a-z2-9]+)\n$")
+    assert(code ~= nil and #code == 25 and it.invites["sam"]!.hash == Hash.hex_sha256(code))
+    for _, body in ipairs(it.seen) do
+      assert(body:find(code, 1, true) == nil)
+    end
+    assert(assert(run({ "invite", "kim-2" })).text ~= link)
+    assert(assert(run({ "invite", "kim-2" })).text:find("for kim-2 before does not work any more", 1, true) ~= nil and link:find("before", 1, true) == nil)
+    it.invites["sam"]!.size = 1250000
+    assert(assert(run({ "invites" })).text == "kim-2  not used yet, ends in 2 hours\nsam    1.2 MB, saved 3 minutes ago\n2 in all, 1.2 MB\n", assert(run({ "invites" })).text)
+    -- One that nobody used goes at once, and one with a desktop once the person says so.
+    assert(assert(run({ "invite", "--drop", "kim-2" })).question == nil and it.invites["kim-2"] == nil)
+    assert(assert(run({ "invite", "sam", "--drop" })).question == "Delete it? Type yes: ")
+    assert(assert(run({ "invite", "sam", "--drop" }, "no")).text:find("^Nothing") ~= nil and it.invites["sam"] ~= nil)
+    assert(assert(run({ "invite", "sam", "--drop" }, "yes")).text:find("is gone", 1, true) ~= nil and it.invites["sam"] == nil)
+    refused("no such invite", { "invite", "sam", "--drop" })
+    for _, words in ipairs({ { "invite" }, { "invite", "Sam" }, { "invite", "a/b" }, { "invite", ("a"):rep(41) } }) do
+      refused("takes a name", words)
+    end
+    refused("takes one name", { "invite", "sam", "kim" })
+    it.guest = true
+    refused("only the owner", { "invite", "sam" })
   end)
 end
 
@@ -926,6 +1014,13 @@ local function test_a_store_that_was_begun_can_be_ended(tmp: string)
     assert(not mac:on())
     assert(Stored.finish(mac))
     assert(desk(it).gone and mac:kept("store.key") == "")
+    -- One that was begun with one invite goes on with it, as the server gives a door only where that made the desk.
+    assert(Stored.prepare(mac, INVITE))
+    assert(Stored.begin(mac, SECOND, ONE))
+    for _, box in pairs(it.boxes) do
+      assert(box.invite == INVITE)
+    end
+    assert(Stored.finish(mac))
     -- A passkey that has a desktop leaves no second box.
     assert(Stored.begin(phone, INVITE, OTHER))
     assert(Stored.begin(mac, INVITE, OTHER) == nil)
