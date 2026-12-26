@@ -27,18 +27,18 @@ const taken = io => new Promise(done => {
   io.begun(one);
 });
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
-const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'search', 'terminal']);
+const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'pen', 'search', 'terminal']);
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {jobs: [], ends: null, terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
     while (!this.over) {
       const began = Date.now(), {terminal} = this, columns = Math.max(20, Math.floor(terminal.node.clientWidth / terminal.wide()) - 2);
       this.opened = new Set();
-      this.break = this.words = null; this.prompted = false;
+      this.break = this.words = this.ends = null; this.jobs = []; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), exec: (asked, run) => this.exec(asked, run), agent: this.agent, inside: !!this.agent,
         env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|mesg)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^(hint|LINE \| comment) .*\n/gm, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', WINDOWID: String(terminal.window), HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
@@ -79,8 +79,15 @@ export class Shell {
   /** Answers a stream that the shell opens: whether it is one of these. */
   serve(kind, rest, to, on) {
     // The shell opens these once, as it starts. A script that opens one later would speak for the shell.
-    if (/^(prompt|interrupt|complete)$/.test(kind)) { if (this.opened.has(kind)) return false; this.opened.add(kind); }
+    if (/^(prompt|interrupt|complete|jobs)$/.test(kind)) { if (this.opened.has(kind)) return false; this.opened.add(kind); }
     if (kind === 'interrupt') { this.break = bytes => to({bytes}); to({opened: true}); on(() => {}, () => {}); return true; }
+    // What runs beside its prompt, and a line that ends it all.
+    if (kind === 'jobs') {
+      const lines = new TextDecoder(); let text = '';
+      this.ends = () => to({bytes: encoder.encode('\n')}); to({opened: true});
+      on(bytes => { text += lines.decode(bytes, {stream: true}); for (let cut; (cut = text.indexOf('\n')) >= 0; text = text.slice(cut + 1)) this.jobs = JSON.parse(text.slice(0, cut)); }, () => {});
+      return true;
+    }
     // All that was printed before this has been drawn once it is answered.
     if (kind === 'drawn') { on(() => { setTimeout(() => to({bytes: encoder.encode('\n')})); }, () => {}); to({opened: true}); return true; }
     // Where a prompt begins, with the status of the last line, that a line is waited for, and what is to run, which may have been
@@ -136,7 +143,7 @@ export class Shell {
     switch (name) {
       case 'cosmic': return this.verbs.run(words, io);
       case 'open': {
-        if (!words[0]) throw new Error('open URL|FILE, or open agent|chat|files|guide|log|machines|terminal');
+        if (!words[0]) throw new Error('open URL|FILE, or open agent|chat|files|guide|log|machines|pen|terminal');
         if (words[0] === 'chat' && /^\d+$/.test(words[1] ?? '')) return void await tab.window('chat ' + words[1]);
         // An agent opens a window by its name, as `desk open` does.
         if (WINDOWS.has(words[0])) return void await tab.window(this.agent ? words[0] : words[0] === 'terminal' ? 'another' : words[0] === 'guide' && words[1] === 'home' ? 'home' : words[0]);

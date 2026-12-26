@@ -501,11 +501,7 @@ local function kill(shell: Shell, command: Command): integer
       elseif HARMLESS[called] == true then
         command:fail(word .. ": a job here takes only the signals that end it, not SIG" .. called)
       elseif signal ~= 0 then
-        job.signal = signal
-        for _, task in ipairs(job.tasks) do
-          task:cancel()
-        end
-        job.task:cancel()
+        shell:end_job(job, signal)
       end
     elseif word:sub(1, 1) == "%" then
       command:fail(word .. ": no such job")
