@@ -186,11 +186,10 @@ local record Types
     index: integer
   end
 
-  --- A type parameter of a function type or a declaration, and its bounds: nil for none, else each an interface used
-  --- with no arguments or a built-in bound, every one of which a type argument meets (`T is A & B`). A store holds
-  --- them sorted by how they display, each once ([`Types.bounds`]).
+  --- A type parameter of a function type or a declaration, and its bound, which a type argument meets: nil for none,
+  --- else an interface used with no arguments or a built-in bound.
   record TParam
-    bounds?: {Type}
+    bound?: Type
   end
 
   --- A parameter. `type` is as the checker reads it inside: where `omittable` (`name?: T`) it is
@@ -252,8 +251,8 @@ local record Types
   --- A type parameter of a declaration.
   record DeclParam
     name: string
-    --- As [`TParam.bounds`].
-    mut bounds?: {Type}
+    --- As [`TParam.bound`].
+    mut bound?: Type
   end
 
   --- What a declaration holds besides its path: the type parameters, the types it lists after
@@ -444,7 +443,7 @@ local record Types
 
   --- The types `t` is made of, in the order its text writes them: the arguments of a named type,
   --- the element, key and value of a collection, the members of a union, and for a function the
-  --- bounds, parameters, rest, and each alternative's items, tail and narrowing type. A variable
+  --- bounds, parameters, rest, and each alternative's items and tail. A variable
   --- and an atom have none. The list may be the type's own: it is not changed.
   parts: function(t: Type): {Type}
 
@@ -499,7 +498,7 @@ local record Types
 
   --- Whether a map may be keyed by `t`: `integer`, `string`, `boolean`, an enum, or a record, class, interface or
   --- userdata, each equal to a key only by one rule (the value, or the identity of the table or userdata). A type
-  --- parameter is read by its bounds, and so is not one here.
+  --- parameter is read by its bound, and so is not one here.
   keys_a_map: function(t: Type): boolean
 
   --- Whether `t` is a class that declares the method `name`, as a class declares a metamethod (`__lt`, `__le`).
@@ -537,11 +536,9 @@ local record Types
   --- What meets the built-in bound `tag`, for a message: "a number type, a string type, or a class that declares `__lt` and `__le`" for `Ordered`.
   bound_meets: function(tag: string): string
 
-  --- The bounds `list` as a store holds them: nil for none, else sorted by how they display (then by digest), each once.
-  bounds: function(list: {Type}?): {Type}?
-
-  --- The bounds `list` as written after `is`, `A & B`, with `show` writing each.
-  bounds_text: function(list: {Type}, show: function(Type): string): string
+  --- The fix of a type parameter shown as `name` that is to meet the bound shown as `wanted`. One that is `bounded`
+  --- otherwise has no place for a second bound.
+  bound_fix: function(name: string, wanted: string, bounded: boolean): string
 
   --- The names to keep for a generic function type, which `held` already has from another declaration, when a
   --- declaration gives it `names`: `held` where the two agree, none (`{}`, so display writes letters) where two
@@ -687,18 +684,8 @@ local function render(t: Type, sub: function(Type): string): string
   local f: Fn = t
   local parts: mut {string} = { "(fn (tp" }
   for _, tp in ipairs(f.tparams) do
-    local bounds = tp.bounds
-    if bounds == nil then
-      parts[#parts + 1] = " _"
-    elseif #bounds == 1 then
-      parts[#parts + 1] = " " .. sub(assert(bounds[1]))
-    else
-      local each: mut {string} = {}
-      for i, b in ipairs(bounds) do
-        each[i] = sub(b)
-      end
-      parts[#parts + 1] = " (and " .. table.concat(each, " ") .. ")"
-    end
+    local bound = tp.bound
+    parts[#parts + 1] = if bound ~= nil then " " .. sub(bound) else " _" end
   end
   parts[#parts + 1] = ") ("
   local params: mut {string} = {}
@@ -756,7 +743,8 @@ function Types.parts(t: Type): {Type}
     return t.members
   elseif (t.tag == "fn") then
     for _, tp in ipairs(t.tparams) do
-      for _, bound in ipairs(tp.bounds or {}) do
+      local bound = tp.bound
+      if bound ~= nil then
         parts[#parts + 1] = bound
       end
     end
@@ -893,28 +881,6 @@ function Types.keys_a_map(t: Type): boolean
   return false
 end
 
-function Types.bounds(list: {Type}?): {Type}?
-  if list == nil or #list == 0 then
-    return nil
-  end
-  local out: mut {Type} = {}
-  local seen: mut {integer: boolean} = {}
-  for _, b in ipairs(list) do
-    if seen[b.id] ~= true then
-      seen[b.id] = true
-      out[#out + 1] = b
-    end
-  end
-  table.sort(out, function(x: Type, y: Type): boolean
-    local a, b = Types.display(x), Types.display(y)
-    if a ~= b then
-      return a < b
-    end
-    return Types.digest(x) < Types.digest(y)
-  end)
-  return out
-end
-
 function Types.inferred_record(decl: Decl): boolean
   return decl.inferred == true
 end
@@ -994,12 +960,10 @@ function Types.declares_method(t: Type, name: string): boolean
   return false
 end
 
-function Types.bounds_text(list: {Type}, show: function(Type): string): string
-  local each: mut {string} = {}
-  for i, b in ipairs(list) do
-    each[i] = show(b)
-  end
-  return table.concat(each, " & ")
+function Types.bound_fix(name: string, wanted: string, bounded: boolean): string
+  return if bounded then "a type parameter has one bound: write the function over a type that is `" .. wanted .. "` in place of `" ..
+      name .. "`, or bound `" .. name .. "` by an interface that both take" else
+    "bound `" .. name .. "` by `" .. wanted .. "` where it is declared (`<" .. name .. " is " .. wanted .. ">`)" end
 end
 
 function Types.bound_meets(tag: string): string
@@ -1207,10 +1171,8 @@ local function show_fn(f: Fn, names: Names): string
     names.binders[#names.binders + 1] = own
     local declared: mut {string} = {}
     for i, tp in ipairs(f.tparams) do
-      local bounds = tp.bounds
-      declared[i] = assert(own[i]) .. (if bounds ~= nil then " is " .. Types.bounds_text(bounds, function(b: Type): string
-        return show(b, names, false)
-      end) else "" end)
+      local bound = tp.bound
+      declared[i] = assert(own[i]) .. (if bound ~= nil then " is " .. show(bound, names, false) else "" end)
     end
     header = header .. "<" .. table.concat(declared, ", ") .. ">"
   end
@@ -1931,18 +1893,16 @@ local function normal_body(store: Store, decl: Decl, body: Body): Body
   local made: Body = { tparams = {}, supers = {}, fields = {}, methods = {}, values = {} }
   local roots: mut {Type} = {}
   for _, tp in ipairs(body.tparams) do
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       bound_ok(store, bound)
-    end
-    local bounds = Types.bounds(tp.bounds)
-    for _, bound in ipairs(bounds or {}) do
       roots[#roots + 1] = bound
     end
     if not is_binding_name(tp.name) then
       error("types: a type parameter's name is a name the lexer reads and does not reserve, not " ..
           string.format("%q", tp.name), 3)
     end
-    made.tparams[#made.tparams + 1] = { name = tp.name, bounds = bounds }
+    made.tparams[#made.tparams + 1] = { name = tp.name, bound = bound }
   end
   for _, super in ipairs(body.supers) do
     owned(store, super)
@@ -2081,7 +2041,8 @@ local function declaration_text(decl: Decl, body: Body): string
   parts[#parts + 1] = " (tparams"
   for _, tp in ipairs(body.tparams) do
     parts[#parts + 1] = " (tparam " .. quote(tp.name)
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       parts[#parts + 1] = " " .. written(bound)
     end
     parts[#parts + 1] = ")"
@@ -2381,16 +2342,8 @@ local function read_fn(r: Reader): Type
     if r.text:match("^_%f[^%w_%.]", r.at) ~= nil then
       atom(r)
       tparams[#tparams + 1] = {}
-    elseif head(r) == "and" then
-      expect(r, "and")
-      local bounds: mut {Type} = {}
-      while peek(r) ~= ")" do
-        bounds[#bounds + 1] = read_type(r)
-      end
-      close(r)
-      tparams[#tparams + 1] = { bounds = bounds }
     else
-      tparams[#tparams + 1] = { bounds = { read_type(r) } }
+      tparams[#tparams + 1] = { bound = read_type(r) }
     end
   end
   close(r)
@@ -2482,11 +2435,9 @@ local function read_body(r: Reader, decl: Decl): Body
   while peek(r) ~= ")" do
     expect(r, "tparam")
     local param: DeclParam = { name = string_of(r) }
-    local bounds: mut {Type} = {}
-    while peek(r) ~= ")" do
-      bounds[#bounds + 1] = read_type(r)
+    if peek(r) ~= ")" then
+      param.bound = read_type(r)
     end
-    param.bounds = Types.bounds(bounds)
     close(r)
     body.tparams[#body.tparams + 1] = param
   end
@@ -2801,11 +2752,11 @@ local class Made is Types.Store
   function fn(self, spec: FnSpec): Type
     local tparams: mut {TParam} = {}
     for i, tp in ipairs(spec.tparams or {}) do
-      for _, bound in ipairs(tp.bounds or {}) do
+      local bound = tp.bound
+      if bound ~= nil then
         bound_ok(self, bound)
       end
-      local bounds = Types.bounds(tp.bounds)
-      tparams[i] = { bounds = bounds }
+      tparams[i] = { bound = bound }
     end
     local params: mut {Param} = {}
     for i, p in ipairs(spec.params or {}) do

@@ -41,7 +41,8 @@ local function called(ctx: Ctx, f: Fn): Fn?
   local given: mut {Type} = {}
   for i, tp in ipairs(f.tparams) do
     local held = Generics.value(solver, i) or ctx.invalid
-    for _, bound in ipairs(tp.bounds or {}) do
+    local bound = tp.bound
+    if bound ~= nil then
       if held.tag ~= "invalid" and not below(ctx, held, bound) then
         return nil
       end
