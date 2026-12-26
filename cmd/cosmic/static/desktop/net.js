@@ -28,7 +28,7 @@ export function netted(rest, hand, kernel, program, to, on) {
 }
 
 /** Listens on `port`, and has the stream be the connection of the first that calls. It is open before that, so whoever reads waits as for any input,
- *  and what is written waits for the call. */
+ *  and what is written waits for the call, as long as the program runs. */
 async function hears(port, hand, kernel, to, on) {
   const over = new AbortController(), fail = error => to({why: error.message});
   on(() => {}, () => over.abort());
@@ -36,11 +36,13 @@ async function hears(port, hand, kernel, to, on) {
   if (over.signal.aborted) return;
   // A listener is a connection that is not there yet, and has its number.
   const {conn} = await kernel.cosmic('listen', {port}), called = kernel.cosmic('called', {conn});
-  let turn = called;
-  const close = () => { kernel.conns.delete(conn); kernel.cosmic('send', {conn}).catch(() => {}); };
+  let turn = called, there = false;
+  const ends = () => { kernel.conns.delete(conn); kernel.cosmic('send', {conn}).catch(() => {}); };
+  // What was written to one that called goes there first, and a wait for the call ends at once.
+  const close = () => { if (there) turn.then(ends, ends); else ends(); };
   if (over.signal.aborted) return void called.catch(() => {}), close();
   kernel.conns.set(conn, (bytes, why) => to(bytes ? {bytes} : why ? {why} : {end: true}));
   on(bytes => { turn = turn.then(() => kernel.sends(conn, bytes)).then(() => to({done: true})); turn.catch(fail); }, close);
-  called.catch(error => { kernel.conns.delete(conn); fail(error); });
+  called.then(() => { there = true; }, error => { kernel.conns.delete(conn); fail(error); });
   to({opened: true});
 }

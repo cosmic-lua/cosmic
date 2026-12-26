@@ -1170,6 +1170,7 @@ export class Host {
     });
   }
   async wait(record) {
+    this.broken = false;
     const view = this.view, fds = view.getUint32(record, true), count = view.getUint32(record + 4, true);
     const timeout = view.getBigInt64(record + 8, true), list = [];
     for (let i = 0; i < count; i++) list.push([view.getInt32(fds + 8 * i, true), view.getInt16(fds + 8 * i + 4, true)]);
@@ -1198,14 +1199,15 @@ export class Host {
   /** Resolves once `ready()`, for one call that the program is paused in, whatever coroutine or C it is under. All of the
    *  program stands still meanwhile, its tasks too, until `breaks` has the call fail. */
   async paused(ready) {
-    this.broken = false;
+    this.pausing = true;
     while (!this.stopped && !this.broken && !ready()) await new Promise(resolve => { this.wake = resolve; });
-    this.wake = null;
+    this.wake = null; this.pausing = false;
     if (this.stopped) throw this.stopped;
     if (this.broken) refuse(E.CANCELED);
   }
-  /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then. */
-  breaks() { this.broken = true; this.wake?.(); }
+  /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then, and those
+   *  that it makes before it waits in `Poll` again, where it hears it. */
+  breaks() { if (!this.pausing) return; this.broken = true; this.wake?.(); }
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
    *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
    *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told

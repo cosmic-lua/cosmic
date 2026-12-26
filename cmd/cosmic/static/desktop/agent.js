@@ -171,13 +171,13 @@ export class Agent {
     const {hosts} = this.desk, {over, heard} = hosts, who = this.from ?? 'the agent', until = AbortSignal.any([this.over.signal, over.signal, signal]);
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     if (heard.has(port)) return;
-    if (!await this.leave(`Let ${who} listen on port ${port}?`, 'Any machine that your tailnet lets reach this one can then call it there, and what it sends goes to the program. A yes is for this port, for all programs here, until the page is loaded again.', undefined, until) || until.aborted) throw new Error(`the person did not let ${who} listen on port ${port}`);
+    if (!await this.leave(`Let ${who} listen on port ${port}?`, 'Any machine that your tailnet lets reach this one can then call it there, and what it sends goes to the program. A yes is for this port, for all programs here, until the page is loaded again.', undefined, until, `listen ${port}`) || until.aborted) throw new Error(`the person did not let ${who} listen on port ${port}`);
     heard.add(port);
   }
-  /** Asks for a page of this agent's, which may outlive it, as `Asker.ask` does. */
-  async leave(text, why, about, signal) {
+  /** Asks for a page of this agent's, which may outlive it, as `Asker.ask` does. A yes answers all that wait with the same `host`. */
+  async leave(text, why, about, signal, host) {
     if (this.noes >= NOES_MOST) return false;
-    const yes = await this.asker.ask(text, why, {about, by: this, signal: signal ?? (this.over.signal.aborted ? undefined : this.over.signal)});
+    const yes = await this.asker.ask(text, why, {about, by: this, host, signal: signal ?? (this.over.signal.aborted ? undefined : this.over.signal)});
     if (yes === false) this.noes++;
     return yes;
   }

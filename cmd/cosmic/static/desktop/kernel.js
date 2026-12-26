@@ -266,11 +266,11 @@ export class Kernel {
   }
 
   /** Has each program know the machines of the tailnet by their names, or null where the tab is on none, and looks again while it is on one. A machine
-   *  whose name another has too, or that has only digits for one, goes by its address. */
+   *  whose name another has too, or that has only digits for one, goes by its address, as a name that passes to another would mislead. */
   async meets() {
     clearTimeout(this.meeting);
-    const {joined, machines} = await this.cosmic('machines'), now = new Map();
-    if (joined) for (const {name, address} of machines) if (address) now.set(/^[\w-][\w.-]*$/.test(name) && !/^[\d.]+$/.test(name) && !now.has(name) ? name : address, address);
+    const {joined, machines} = await this.cosmic('machines'), now = new Map(), alone = name => machines.filter(one => one.name === name).length === 1;
+    if (joined) for (const {name, address} of machines) if (address) now.set(/^[\w-][\w.-]*$/.test(name) && !/^[\d.]+$/.test(name) && alone(name) ? name : address, address);
     if (joined) this.meeting = setTimeout(() => this.meets().catch(() => {}), MEETS_MS);
     this.peers = now;
     const names = joined ? [...now.keys()] : null;
@@ -313,7 +313,8 @@ export class Kernel {
     // Asked before the name is looked up, which may tell the name to others.
     if (program.guarded && !(kind === 'tls' && !inside && port === 443 && models(host))) {
       if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
-      await agent.reach(host, port, tls, {signal: gone.signal});
+      // A name may pass to another machine, so a yes is for the address that it has now.
+      await agent.reach(to_host ?? host, port, tls, {signal: gone.signal, ...(to_host ? {text: `Let ${agent.from ?? 'the agent'} connect to ${host}:${port}, which is ${to_host}?`} : {})});
     }
     const way = await this.route(to_host ?? host, program.guarded, program.git);
     if (close === null) return;
