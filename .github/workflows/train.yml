@@ -39,7 +39,7 @@
       # No deployment is recorded: the job runs every ten minutes.
       environment: {name: "train", deployment: false},
       # To read the checks and runs, re-run a train's failed jobs, and
-      # comment on and close its pull requests. It may set no status and no
+      # comment on its pull requests. It may set no status and no
       # check, which could stand in for the `ci` that main requires.
       permissions: {contents: "read", checks: "read", actions: "write", "pull-requests": "write", issues: "write"},
       steps: [
