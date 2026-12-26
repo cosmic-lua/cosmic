@@ -3,6 +3,7 @@
 local Disk = require("internal.build.disk_fixture")
 local Fs = require("cosmic.fs")
 local Rand = require("cosmic.rand")
+local testing = require("internal.cosmic.testing")
 local type Fuzz = require("cosmic.fuzz")
 
 --- A source of `rng`'s draws.
@@ -79,4 +80,23 @@ local function test_a_new_file_is_whole_or_not_there(tmp: string)
     end
   end
   same(left(disk, tmp, disk:count()), { "key" })
+end
+
+local function test_an_unsynced_disk_makes_no_sync_and_still_records_it(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/live"))
+  local real = 0
+  local fsync = testing.swap_call("fsync", function(_fd: integer): (true) | (false, string, integer)
+    real = real + 1
+    return true
+  end)
+  do
+    local _unsynced <close> = Disk.unsynced()
+    local disk <close> = Disk.record(tmp .. "/live")
+    assert(Fs.save(tmp .. "/live/f", "kept"))
+    same(left(disk, tmp, disk:count()), { "kept" })
+  end
+  assert(real == 0, tostring(real) .. " syncs were made")
+  assert(Fs.save(tmp .. "/live/f", "last"))
+  local _ = testing.swap_call("fsync", fsync)
+  assert(real > 0, "the system's own call is back")
 end

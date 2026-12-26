@@ -24,6 +24,7 @@ local runs = 0
 --- change drawn from `input`: `check` is given the directory left and how often `kept` was told by then.
 local function lose(tmp: string, input: string, before: function(string), work: function(string, function()),
                     check: function(string, integer): boolean, string): boolean, string
+  local _unsynced <close> = Disk.unsynced()
   runs = runs + 1
   local live, left = ("%s/live%d"):format(tmp, runs), ("%s/left%d"):format(tmp, runs)
   assert(Fs.mkdirs(live))
