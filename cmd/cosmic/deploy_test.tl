@@ -67,6 +67,8 @@ local class Account
   --- The Workers: the JSON of each one's tags, and of its bindings.
   mut tags: mut {string:string}
   mut bindings: mut {string:string}
+  --- The bindings of the newest version, where another runs.
+  mut newest: mut {string:string}
   mut files: mut {string:boolean}
   mut open: mut {string:boolean}
   --- The hash on what runs.
@@ -148,7 +150,9 @@ local class Account
       return took('{"result":{"jwt":"complete"}}')
     end
     local name = assert(path:match("^/workers/scripts/([^/]+)"))
-    if path:find("/deployments$") ~= nil then
+    if path:find("/settings$") ~= nil then
+      return took('{"result":{"bindings":' .. (self.newest[name] or self.bindings[name] or "[]") .. "}}")
+    elseif path:find("/deployments$") ~= nil then
       return took('{"result":{"deployments":[{"versions":[{"version_id":"v2"}]},{"versions":[{"version_id":"v1"}]}]}}')
     elseif path:find("/versions/v2$") ~= nil then
       local content = self.content[name]
@@ -177,7 +181,7 @@ end
 
 --- An account with nothing in it, but that it answers as `answers` say, by method and path.
 local function account(answers?: {string: Http.Reply}): Account
-  local new: Account = { tags = {}, bindings = {}, files = {}, open = {}, content = {}, stores = {}, lacks = {}, answers = answers or {}, requests = {} }
+  local new: Account = { tags = {}, bindings = {}, newest = {}, files = {}, open = {}, content = {}, stores = {}, lacks = {}, answers = answers or {}, requests = {} }
   return new
 end
 
@@ -503,6 +507,20 @@ local function test_the_last_worker_and_one_of_no_file_can_go_too()
   ran = run(at, { "--delete", "worker/hello" }, none)
   assert(ran.code == 5 and ran.err:find("where there is no cloudflare.tl", 1, true) ~= nil and at:changes() == before, ran.err)
   assert(run(at, { "--delete", "worker/hello" }).code == 0)
+end
+
+local function test_a_version_that_does_not_run_counts_too()
+  local at = account()
+  assert(run(at, {}, notes(), { KEY = "k" }).code == 0)
+  -- The newest version has another store and no secret, and somebody went back to the one before.
+  at.newest["api"] = '[{"type":"d1","name":"DB","database_id":"d1-other"}]'
+  at.stores["d1/other"] = "d1-other"
+  local before = at:changes()
+  local ran = run(at, { "--delete", "d1/other" }, notes())
+  assert(ran.code == 5 and ran.err:find("the Worker api still uses d1/other", 1, true) ~= nil and at:changes() == before, ran.err)
+  -- An upload would keep the secrets of the newest one, so this one's has to come again.
+  ran = run(at, {}, notes())
+  assert(ran.code == 5 and ran.err:find("KEY, a secret of api, is not set here", 1, true) ~= nil and at:changes() == before, ran.err)
 end
 
 local function test_a_list_is_read_to_its_end()

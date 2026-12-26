@@ -72,6 +72,13 @@ local SCRIPTS <const> = Shape.record_of("Scripts")
 local record Addressed
   result: api.Address
 end
+local record Settings
+  bindings?: {deploy_plan.Bound}
+end
+local record Set
+  result: Settings
+end
+local SET <const> = Shape.record_of("Set")
 local ADDRESSED <const> = Shape.record_of("Addressed")
 --- A version of a Worker, and how many of the requests it gets.
 local record Part
@@ -102,6 +109,7 @@ local VERSIONED <const> = Shape.record_of("Versioned")
 local record Running
   content: string
   bindings: {deploy_plan.Bound}
+  newest: {deploy_plan.Bound}
 end
 --- A database, which has `uuid` and `name`, or a namespace, which has `id` and `title`.
 local record Store
@@ -199,10 +207,17 @@ local function stores(send: api.Send, kind: deploy_plan.Kind): {string:string}?,
   end
 end
 
---- What runs as the Worker `name`: the hash that a deploy left on it, "" where there is none, and what it is given. Or nil and why
---- that is not known. The Worker's settings tell only of its newest version, and somebody may have gone back to another.
+--- What runs as the Worker `name`: the hash that a deploy left on it, "" where there is none, and what it is given; and what its
+--- newest version is given, which its settings tell, as somebody may have gone back to another. Or nil and why that is not known.
 local function running(send: api.Send, name: string): Running?, string
   local path = "/workers/scripts/" .. name
+  local asked = api.ask(send, { method = "GET", path = path .. "/settings" })
+  if asked.body == nil then return nil, asked.why end
+  local set, unset = SET:decode_into(asked.body)
+  if set == nil then
+    return nil, "Cloudflare's answer about the settings of " .. name .. ": " .. tostring(unset)
+  end
+  local last = set.result.bindings or {}
   local said = api.ask(send, { method = "GET", path = path .. "/deployments" })
   if said.body == nil then return nil, said.why end
   local read, unread = DEPLOYED:decode_into(said.body)
@@ -210,9 +225,7 @@ local function running(send: api.Send, name: string): Running?, string
     return nil, "Cloudflare's answer about the deployments of " .. name .. ": " .. tostring(unread)
   end
   local newest = read.result.deployments[1]
-  if newest == nil then
-    return nil, "Cloudflare says of no version of " .. name .. " that it runs"
-  end
+  if newest == nil then return { content = "", bindings = last, newest = last }, "" end
   local hash = ""
   local bindings: mut {deploy_plan.Bound} = {}
   for _, part in ipairs(newest.versions) do
@@ -228,7 +241,7 @@ local function running(send: api.Send, name: string): Running?, string
     -- Where two versions share the requests, neither is what is there.
     hash = if #newest.versions == 1 then (version.result.annotations or {})[api.CONTENT] or "" else "" end
   end
-  return { content = hash, bindings = bindings }, ""
+  return { content = hash, bindings = bindings, newest = last }, ""
 end
 
 --- What the account has that `app` is about: the bindings of each Worker of it, and the stores of a kind that it or one of them
@@ -252,25 +265,28 @@ function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind
   for _, script in ipairs(read.result) do
     local marks = deploy_plan.marks(script.tags or {})
     local bindings: {deploy_plan.Bound} = {}
+    local last: {deploy_plan.Bound} = {}
     local hash, open = "", false
     if kind ~= nil or wanted[script.id] == true or (app.name ~= "" and marks.app == app.name) then
       local ran, unknown = running(send, script.id)
       if ran == nil then return nil, unknown end
-      bindings, hash = ran.bindings, ran.content
+      bindings, last, hash = ran.bindings, ran.newest, ran.content
     end
     if wanted[script.id] == true then
       local address, unheard = api.address(send, "/workers/scripts/" .. script.id .. "/subdomain")
       if address == nil then return nil, unheard end
       open = address.enabled == true
     end
-    for _, bound in ipairs(bindings) do
-      if bound.type == "d1" then
-        needed["d1"] = true
-      elseif bound.type == "kv_namespace" then
-        needed["kv"] = true
+    for _, given in ipairs({ bindings, last }) do
+      for _, bound in ipairs(given) do
+        if bound.type == "d1" then
+          needed["d1"] = true
+        elseif bound.type == "kv_namespace" then
+          needed["kv"] = true
+        end
       end
     end
-    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings, content = hash, open = open }
+    workers[script.id] = { marks = marks, files = script.has_assets == true, bindings = bindings, newest = last, content = hash, open = open }
   end
   local held: mut {deploy_plan.Kind:{string:string}} = {}
   for _, one in ipairs(deploy_plan.KINDS) do

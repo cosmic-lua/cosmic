@@ -37,6 +37,8 @@ local record plan
     files: boolean
     --- The rest is read only of the Workers that the app is about.
     bindings: {Bound}
+    --- What its newest version is given, which need not be the one that runs. An upload keeps the secrets of this one.
+    newest: {Bound}
     --- The hash of what runs; "" where no deploy put that there.
     content: string
     --- Whether it answers at workers.dev.
@@ -199,12 +201,11 @@ local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There
   if there.content ~= content then changes[#changes + 1] = "its content" end
   local has: mut {string:string} = {}
   local secret: mut {string:boolean} = {}
+  for _, bound in ipairs(there.newest) do
+    if bound.type == "secret_text" then secret[bound.name] = true end
+  end
   for _, bound in ipairs(there.bindings) do
-    if bound.type == "secret_text" then
-      secret[bound.name] = true
-    else
-      has[bound.name] = gives(bound, stores)
-    end
+    if bound.type ~= "secret_text" then has[bound.name] = gives(bound, stores) end
   end
   local wants = wanted(worker)
   for _, name in ipairs(sorted(wants)) do
@@ -304,7 +305,7 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
           declared[secret] = true
         end
       end
-      for _, bound in ipairs(there.bindings) do
+      for _, bound in ipairs(there.newest) do
         local kind: plan.Kind? = if bound.type == "d1" then "d1" elseif bound.type == "kv_namespace" then "kv" else nil end
         if kind ~= nil then
           local store = actual.stores[kind]![bound.database_id or bound.namespace_id or ""]

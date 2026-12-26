@@ -280,9 +280,11 @@ local function delete(io: verb.Io, app: Cloudflare.App, what: string): string
   if id == nil then return "the account has no " .. what end
   -- Of any app, or of none.
   for worker, there in pairs(actual.workers) do
-    for _, bound in ipairs(there.bindings) do
-      if bound.database_id == id or bound.namespace_id == id then
-        return "the Worker " .. worker .. " still uses " .. what
+    for _, bindings in ipairs({ there.bindings, there.newest }) do
+      for _, bound in ipairs(bindings) do
+        if bound.database_id == id or bound.namespace_id == id then
+          return "the Worker " .. worker .. " still uses " .. what
+        end
       end
     end
   end
@@ -417,7 +419,9 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
     end
     if step.address and (step.open or step.first) then
       local why = set_address(io, name, step.open)
-      if why ~= "" then return undone(name .. " is in place, but " .. why) end
+      if why ~= "" then
+        return undone(name .. " is in place, but " .. why .. (if app.name == "" then "; open workers.dev in its settings there" else "; run it again" end))
+      end
     end
     if not step.open then
       if app.name == "" then
