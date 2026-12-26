@@ -92,6 +92,7 @@ end
 local function plain(more?: Json.Value): Object
   local out: mut {string: Json.Value} = {}
   for name, value in pairs(Json.object_of(more) or {}) do
+    if word(name) == nil then continue end
     local said = word(value)
     if value is number or value is boolean then
       out[name] = value

@@ -204,7 +204,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
         // The first is known as `app`.
         const sent = asked.shift();
-        if (began) Measure.felt('view', w.file, performance.now() - sent);
+        if (began && sent) Measure.felt('view', w.file, performance.now() - sent);
         if (!newest) began ||= performance.now();
         newest = line; one.owed--;
         // Each view may be passed over but for what it opens, once for a press, and no more than a few.
