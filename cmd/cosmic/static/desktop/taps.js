@@ -48,8 +48,7 @@ export function taps(desk, {front, offer}) {
     const w = front(), terminal = w?.terminal;
     if (!PHONE.matches || !terminal || w.agent) return row.remove();
     if (offered?.terminal !== terminal) { offered = null; mark(); }
-    const advised = terminal.advised.filter(line => whole(line, LONGEST));
-    const last = [...new Set([...advised, ...[...terminal.entered].reverse().filter(line => shown(line, LONG))])].slice(0, LINES_MOST);
+    const last = [...new Set([...(terminal.advised && whole(terminal.advised, LONGEST) ? [terminal.advised] : []), ...[...terminal.entered].reverse().filter(line => shown(line, LONG))])].slice(0, LINES_MOST);
     row.replaceChildren(...(offered
       ? [...offered.lines.map(line => button(line, () => enters(terminal, line))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : [])]
       : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line)))));
