@@ -15,6 +15,10 @@ const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTE
 const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
 const blocks_of = (content, type) => Array.isArray(content) ? content.filter(block => block?.type === type) : [];
 
+/** What stands before the answer to a question of the agent's, whose buttons and fields it wrote: they are not the person's word
+ *  for auto mode (`ANSWERED` in cmd/cosmic/agent_auto.tl). */
+const ANSWERED = '(What was pressed and filled in, in your question. You wrote its buttons, and what stood in its fields.)\n';
+
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program; `render(text)`, Markdown as nodes;
    *  `models()`; `key(name)`, which asks for one; `front(w)`; `answers(model)`, which says who does; `remember(id)`; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
@@ -89,7 +93,7 @@ export class Chat {
       // The agent must see no key: what looks like one goes with a second press alone.
       if (question.fields.length && bare(said) !== said && card.warned !== said) { card.warned = said; if (!card.querySelector('.bad')) card.append(el('p', 'bad', 'This may be a key or a password, which the agent would see and send to its model. It is not sent yet. If it is none, press again.')); return; }
       card.sends = true;
-      this.say(text).catch(error => this.note(error.message)).finally(() => { card.sends = false; });
+      this.say(text, false, false, true).catch(error => this.note(error.message)).finally(() => { card.sends = false; });
     };
     // Enter in a field picks no choice.
     card.onkeydown = event => { if (event.key === 'Enter' && event.target.localName === 'input' && question.choices.length > 1) event.preventDefault(); };
@@ -189,13 +193,13 @@ export class Chat {
   give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
 
   /** Sends `text`, of the person's, or of a page they clicked in, which takes back no No. `alone`: it goes without the words that
-   *  wait for the next message, and answers no question. */
-  async say(text, page = false, alone = page) {
+   *  wait for the next message, and answers no question. `answers`: a question's buttons and fields gave it. */
+  async say(text, page = false, alone = page, answers = false) {
     if (this.closed) throw new Error('that chat is closed');
     if (!text.trim()) return;
     // What it cannot take now stays, to be sent later: words that were spoken stand nowhere else.
     const no = this.stopped || this.page.elsewhere();
-    if (no && !page) this.keeps(text);
+    if (no && !page && !answers) this.keeps(text);
     if (this.stopped) return;
     if (no) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
@@ -204,9 +208,11 @@ export class Chat {
     if (this.closed) throw new Error('that chat is closed');
     let mine = this.epoch; clearTimeout(this.dozing);
     const signed = await this.page.models(), {length} = signed;
-    if (mine !== this.epoch) { if (!page) this.keeps(text); return; }
+    if (mine !== this.epoch) { if (!page && !answers) this.keeps(text); return; }
+    // The question stays, with what stands in its fields.
+    if (!length && answers) return void this.note('There is no key for a model any more: cosmic key openrouter');
     if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
-    if (this.page.elsewhere()) return this.say(text, page, alone);
+    if (this.page.elsewhere()) return this.say(text, page, alone, answers);
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
@@ -223,6 +229,7 @@ export class Chat {
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
     if (!page) { this.agent.forgive(); this.page.by_person(); }
+    text = (answers ? ANSWERED : '') + text;
     if (steers && this.busy) this.give({type: 'steer', text});
     else this.give({type: 'prompt', text, model: this.asked = this.picked ?? undefined});
   }
@@ -347,7 +354,7 @@ export class Chat {
       this.calls.get(id)?.after(node); this.calls.delete(id);
     }
     if (!text.trim()) return;
-    if (past) return void this.add(el('div', 'mine', text), at_end);
+    if (past) return void this.add(el('div', 'mine', text.replace(ANSWERED, '')), at_end);
     const at = this.sent.findIndex(one => text.includes(one.text));
     if (at >= 0) this.sent.splice(0, at + 1);
   }
