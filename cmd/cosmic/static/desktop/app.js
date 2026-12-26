@@ -225,7 +225,7 @@ const tab = {
   /** `cosmic store` with what was `given` for it so far. Another desktop comes with nothing at work beside it. */
   async store(given) {
     const ask = () => tab.command({...given, locked: tab.locked()});
-    if (given.words[1] !== 'open') return ask();
+    if (given.words[0] !== 'store' || given.words[1] !== 'open') return ask();
     if (!given.typed) { busy(); return ask(); }
     // What is typed as the other one comes would go with this one.
     return change(async () => {
@@ -539,6 +539,8 @@ async function desktop(make) {
   });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
+  // For the owner of the store alone. One that does not answer is no news.
+  cosmic('store', {what: 'feedback'}).then(({said}) => { if (said) shellWindow().terminal.say(said, 'hint'); }).catch(() => {});
   if (carried() && (await tab.secret('carried')).value !== carried()) {
     shellWindow().terminal.say('This cosmic carries another desktop than the one you see.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
     await tab.secret('carried', carried()).catch(error => note(error.message));
