@@ -1,4 +1,4 @@
-// What stands under a terminal on a phone while its keyboard is closed: the lines that were entered last, as buttons. A tap on a name, or on a line
+// What stands under a terminal on a phone while its keyboard is closed: what the last hint offers and the lines that were entered last, as buttons. A tap on a name, or on a line
 // that was entered, has the row offer what can be done with it (cmd/cosmic/tabos/tap.tl). A button shows the whole line that it enters, and
 // what a program printed is never offered as a line, however much it looks like one.
 import {PHONE} from './phone.js';
@@ -25,7 +25,7 @@ export function ran_in(node, offset) {
 /** The text around the place of `event`, in what a terminal printed or a window shows: {before, after, at, mark(left, right)}, or null where there
  *  is none. `at` is the directory where a terminal ran the line that printed it, and `mark` the range of what was met. */
 function spot_at({clientX: x, clientY: y, target}) {
-  if (target.matches?.('textarea')) {
+  if (target.matches?.('textarea:not(.entry)')) {
     const {value, selectionStart: here} = target;
     return {before: value.slice(value.lastIndexOf('\n', here - 1) + 1, here), after: value.slice(here).split('\n', 1)[0], mark: () => null};
   }
@@ -55,8 +55,8 @@ function word_at(event) {
 /** Has a click with Cmd, or with Ctrl where that is no Mac, do `go(node, spot)`: the name there is opened. */
 export function follow(desk, go) {
   desk.addEventListener('click', event => {
-    if (!(event.metaKey || event.ctrlKey) || event.target.closest('a, button, input')) return;
-    const spot = word_at(event) ?? (event.target.matches('textarea') ? spot_at(event) : null);
+    if (!(event.metaKey || event.ctrlKey) || event.target.closest('a, button, input, .entry')) return;
+    const spot = word_at(event) ?? (event.target.matches('textarea:not(.entry)') ? spot_at(event) : null);
     if (spot) go(event.target, {before: spot.before.slice(-LINE), after: spot.after.slice(0, LINE), at: spot.at});
   });
 }
@@ -81,7 +81,7 @@ export function taps(desk, {front, offer, ruled, remark}) {
     const w = front(), terminal = w?.terminal;
     if (!PHONE.matches || !terminal || w.agent) return row.remove();
     if (offered?.terminal !== terminal) { offered = null; mark(); }
-    const last = [...new Set([...terminal.entered].reverse())].filter(line => shown(line, LONG)).slice(0, LINES_MOST);
+    const last = [...new Set([...(terminal.advised && whole(terminal.advised, LONGEST) ? [terminal.advised] : []), ...[...terminal.entered].reverse().filter(line => shown(line, LONG))])].slice(0, LINES_MOST);
     row.replaceChildren(...(offered
       ? [...offered.lines.map(line => button(line, () => enters(terminal, line))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : []), ...(remark(w) ? [button('Comment', () => remark(w)(offered.met))] : [])]
       : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line)))));
@@ -90,6 +90,8 @@ export function taps(desk, {front, offer, ruled, remark}) {
   };
   // A line runs, or has ended, or another window is in front.
   desk.addEventListener('turn', event => { if (!event.target.closest('.window.front')) return; offered = null; mark(); draw(); });
+  // What a tap brought stays.
+  desk.addEventListener('advised', event => { if (event.target.closest('.window.front') && !offered) draw(); });
   PHONE.addEventListener('change', draw);
   desk.addEventListener('mouseup', event => {
     const w = front(), terminal = w?.terminal, mine = ++count;

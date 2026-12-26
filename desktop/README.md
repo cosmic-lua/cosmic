@@ -114,7 +114,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
-  changes its width. [`cmd/cosmic/tabos/marks.tl`] reads and writes the file, and gives each mark a title in
+  changes its width. In a terminal it lies in the text that scrolls, where the browser moves both as one and Cmd-F finds a note too.
+  [`cmd/cosmic/tabos/marks.tl`] reads and writes the file, and gives each mark a title in
   words, such as `a ring around "n4" in window 2 (a.tl), line 5`, so that a program or an agent with no eyes knows what is meant.
   While the pen is out, two fingers, or Ctrl and the wheel, show the desktop up to six times as large, and the pen draws finer.
   They may write the file too: the page draws a short list of shapes from it, and none of its markup. A new mark is added to the end of what
@@ -132,7 +133,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   what a question looks like, and at the address with `?plain`.
 - On a phone ([`phone.js`]) one window has the whole screen. Its title bar lies at the bottom, with a button that counts the windows. That
   button, or a tap on the bar, lists them, and a swipe along the bar goes to the next one. Under a terminal lies a row of buttons ([`taps.js`]):
-  the lines entered last, or, after a tap on a file, a site or a line, what can be done with it, as [`cmd/cosmic/tabos/tap.tl`] says.
+  what the last hint offers and the lines entered last, or, after a tap on a file, a site or a line, what can be done with it, as [`cmd/cosmic/tabos/tap.tl`] says.
   Each button shows the whole line that it enters. [`tests/phone.cjs`] and [`tests/taps.cjs`] test this.
 - [`cmd/cosmic/tabos/meant.tl`] alone says what a text names: a file or a folder that is there, `FILE:LINE:COLUMN`, a site, or an app.
   `open`, `edit`, the `open` of an agent, a tap on a phone, and a click with Cmd or Ctrl ([`taps.js`]) all ask it. A name is read first in
@@ -141,6 +142,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   press Send, and nowhere before. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
   iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it, and draws none that is there.
+- [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
+  they stand, and those that were closed, and brings them back.
 - [`sites.js`] is the windows of sites, of files and of drawn pages, each in a frame.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
@@ -156,6 +159,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
+  A desktop has an id of 4 letters, the same on each device. Each passkey is called by that id, when and on what it was made; the locked page
+  says which passkey it takes, and `cosmic store` which one opens the stored desktop.
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
   its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
@@ -233,6 +238,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`find.js`]: ../cmd/cosmic/static/desktop/find.js
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
+[`frames.js`]: ../cmd/cosmic/static/desktop/frames.js
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
@@ -245,6 +251,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
+[`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js

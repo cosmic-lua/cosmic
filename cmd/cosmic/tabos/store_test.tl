@@ -4,6 +4,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Feedback = require("cmd.cosmic.tabos.feedback")
+local Carry = require("cmd.cosmic.tabos.carry")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Home = require("cmd.cosmic.tabos.home")
@@ -444,9 +445,9 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     local it = server()
     local mac, phone = device(it, tmp, "mac"), device(it, tmp, "phone")
     local function run(on: Stored.Store, words: {string}, typed?: string, secret?: string, locked?: boolean): StoreCommand.Answer
-      return assert(StoreCommand.run(on, { words = words, typed = typed, secret = secret, locked = locked == true, stamp = "2026-01-02-0304" }, "", false))
+      return assert(StoreCommand.run(on, { words = words, typed = typed, secret = secret, locked = locked == true, title = "", stamp = "2026-01-02-0304" }, "", false))
     end
-    assert(run(mac, {}).text:find("this device alone", 1, true) ~= nil)
+    assert(run(mac, {}).text:find("on this device alone", 1, true) ~= nil)
     assert(run(mac, { "on", "--help" }).text:find("^usage: cosmic store") ~= nil)
     local first = run(mac, { "on" })
     assert(first.question == "Invite code: " and first.hidden == true)
@@ -454,14 +455,41 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     assert(run(mac, { "on" }, INVITE, ONE).text:find("^Stored") ~= nil)
     local stands = run(mac, {})
     assert(stands.text:find("{at}", 1, true) ~= nil and stands.at! > 0)
+    assert(stands.text:find("no name of its own", 1, true) ~= nil)
+    -- It names the passkey that has a door, not the one that locks this device; and only a title that the page made.
+    local title = "cosmic k7f2, 2026-01-02 03:04:05, Mac"
+    assert(Stored.called(mac, title))
+    assert(run(mac, {}).text:find('by your passkey "' .. title .. '". The last', 1, true) ~= nil)
+    assert(Stored.due(mac))
+    -- The next one gets no door yet, so the one before it is still the one to use.
+    it.only = 0
+    assert(Stored.door(mac, OTHER) == nil)
+    it.only = nil
+    local due = run(mac, {}).text
+    assert(due:find('"' .. title .. '"', 1, true) ~= nil and due:find("does not open the stored one yet", 1, true) ~= nil)
+    assert(StoreCommand.run(mac, { words = { "on" }, secret = OTHER, locked = true, title = "cosmic k7f2, 2026-01-02 03:04:06, Mac", stamp = "" }, "", false))
+    assert(run(mac, {}).text:find("03:04:06, Mac", 1, true) ~= nil)
+    for _, odd in ipairs({ "", "cosmic", title .. "\27[2J", "{at}", title .. "\n" }) do
+      assert(Stored.called(mac, odd))
+      assert(mac:kept("store.title") == "")
+    end
     assert(run(phone, { "open" }).passkey == "any")
     assert(run(phone, { "open" }, nil, ONE).question == "Open it here? Type yes: ")
     assert(run(phone, { "open" }, "no", ONE).text:find("Nothing was changed", 1, true) ~= nil and not phone:on())
     assert(run(phone, { "open" }, "yes", ONE).seal == true and not phone:on())
-    assert(run(phone, { "open" }, "yes", ONE, true).reload == true and phone:on())
+    assert(StoreCommand.run(phone, { words = { "open" }, typed = "yes", secret = ONE, locked = true, title = title, stamp = "" }, "", false)!.reload == true)
+    assert(phone:on() and phone:kept("store.title") == title)
+    -- A desktop has the same id on each device.
+    local id = assert(Carry.id(mac.keys))
+    assert(#id == 4 and assert(Carry.id(phone.keys)) == id and run(phone, {}).text:find("^Stored as desktop " .. id .. ",") ~= nil)
+    -- One that was stored before it had an id gets the same on both.
+    for _, one in ipairs({ mac, phone }) do
+      assert(one.keys:write("secret.id", ""))
+    end
+    assert(assert(Carry.id(mac.keys)) == assert(Carry.id(phone.keys)))
     assert(run(phone, { "off" }, "no").text:find("Nothing was deleted", 1, true) ~= nil and phone:on())
     assert(run(phone, { "off" }, "yes").text:find("^Deleted") ~= nil and not phone:on())
-    local got, why = StoreCommand.run(phone, { words = { "away" }, locked = false, stamp = "" }, "", false)
+    local got, why = StoreCommand.run(phone, { words = { "away" }, locked = false, title = "", stamp = "" }, "", false)
     assert(got == nil and why.message:find("takes ask, on, save, open, off", 1, true) ~= nil)
   end)
 end
@@ -471,7 +499,7 @@ local function test_the_owner_invites(tmp: string)
     local it = server()
     local mac = device(it, tmp, "mac")
     local function run(words: {string}, typed?: string): (StoreCommand.Answer) | (nil, Failure)
-      return StoreCommand.run(mac, { words = words, typed = typed, locked = true, stamp = "" }, "", false)
+      return StoreCommand.run(mac, { words = words, typed = typed, locked = true, title = "", stamp = "" }, "", false)
     end
     local function refused(what: string, words: {string})
       local got, why = run(words)
@@ -566,9 +594,9 @@ local function test_who_asks_is_invited(tmp: string)
     local it = server()
     local mac, sam = device(it, tmp, "mac"), device(it, tmp, "sam")
     local function run(on: Stored.Store, words: {string}, typed?: string, held?: string, secret?: string): StoreCommand.Answer
-      return assert(StoreCommand.run(on, { words = words, typed = typed, held = held, secret = secret, locked = true, stamp = "" }, "", false))
+      return assert(StoreCommand.run(on, { words = words, typed = typed, held = held, secret = secret, locked = true, title = "", stamp = "" }, "", false))
     end
-    assert(StoreCommand.run(sam, { words = { "ask" }, locked = true, stamp = "" }, "", false) == nil)
+    assert(StoreCommand.run(sam, { words = { "ask" }, locked = true, title = "", stamp = "" }, "", false) == nil)
     assert(Stored.begin(mac, INVITE, ONE))
     assert(Feedback.news(mac) == "")
     local first = run(sam, { "ask" })
@@ -603,7 +631,7 @@ local function test_who_asks_is_invited(tmp: string)
     assert(assert(Feedback.granted(sam)) ~= code)
     assert(run(sam, { "on" }).passkey == "own")
     assert(run(sam, { "on" }, nil, nil, OTHER).text:find("^Stored") ~= nil and sam:on() and Feedback.granted(sam) == "")
-    assert(StoreCommand.run(sam, { words = { "ask" }, locked = true, stamp = "" }, "", false) == nil)
+    assert(StoreCommand.run(sam, { words = { "ask" }, locked = true, title = "", stamp = "" }, "", false) == nil)
   end)
 end
 

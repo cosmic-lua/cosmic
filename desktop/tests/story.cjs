@@ -8,9 +8,9 @@ const one=()=>t.p.waitForFunction(()=>document.querySelectorAll('img.heaven').le
 assert.equal(await lit(),0,'it begins in the dark');
 await said('ls','One of these makes light');
 // The line is written at the prompt by a click, and entered by the visitor.
-await t.p.locator('.types',{hasText:'cosmic sky.tl'}).last().click();assert.equal(await t.p.locator('.live input').inputValue(),'cosmic sky.tl');
+await t.p.locator('.types',{hasText:'cosmic sky.tl'}).last().click();assert.equal(await t.p.locator('.live .entry').inputValue(),'cosmic sky.tl');
 await said('cosmic sky.tl','edit sky.tl');await t.p.waitForSelector('img.heaven');
-await t.type('edit sky.tl');const text=t.p.locator('textarea').first();await text.waitFor();const was=await text.inputValue(),before=await t.p.locator('img.heaven').last().getAttribute('src');
+await t.type('edit sky.tl');const text=t.p.locator('.editor textarea').first();await text.waitFor();const was=await text.inputValue(),before=await t.p.locator('img.heaven').last().getAttribute('src');
 const run=()=>t.p.getByRole('button',{name:'Run'}).dispatchEvent('click');
 await text.fill(was.replace('local STARS','lcal STARS'));await run();await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('The sky is as it was'));
 assert.equal(await t.p.locator('img.heaven').last().getAttribute('src'),before);
@@ -18,7 +18,7 @@ await text.fill(was.replace('dodgerblue','orange'));await run();await t.p.waitFo
 await said('cosmic lost.tl','One word in it is wrong');await said('cosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv','It has no name');
 assert(/degrees\s+11\.9\s+-49\.5\s+sql: 1 row/.test(await t.text()),'what is printed keeps its order');
 // The caret waits where the name goes, and what is saved leads on.
-await t.type('edit stars.csv');const table=t.p.locator('textarea').nth(1);await table.waitFor();await t.p.waitForFunction(()=>document.activeElement===document.querySelectorAll('textarea')[1]);
+await t.type('edit stars.csv');const table=t.p.locator('.editor textarea').nth(1);await table.waitFor();await t.p.waitForFunction(()=>document.activeElement===document.querySelectorAll('.editor textarea')[1]);
 await t.p.keyboard.type('Ada');assert(/\nAda,,11.90/.test(await table.inputValue()));await t.p.keyboard.press('Control+s');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('It has a name now'));
 // The windows go, the star comes near and to the middle, and they come back, all before the words.
 await t.type('cosmic sky.tl');await t.p.waitForSelector('.gazing');await t.p.waitForTimeout(3300);

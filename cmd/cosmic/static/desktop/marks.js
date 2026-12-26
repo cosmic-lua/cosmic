@@ -42,27 +42,35 @@ export function marking(page) {
   const of = w => marks.filter(mark => w ? mark.window === String(w.id) : mark.window === undefined);
   const shape = ({name, attributes, text}) => drawn(name, attributes, ...(text === undefined ? [] : [text]));
   const group = mark => drawn('g', {'data-mark': marks.indexOf(mark) + 1, ...(mark.window === undefined ? {transform: `translate(${mark.x} ${mark.y})`} : {})}, ...mark.shapes.map(shape));
-  /** Has the marks on the text of `w` be where the text is. */
+  /** Has the marks on the text of `w` be where the text is. In a terminal they lie in what scrolls, so the browser moves both as one; the text of
+   *  another window is made anew by others, or is a field, so there they lie over it, and are moved after it. */
   function place(w) {
-    const inner = w.node.querySelector(':scope > .marks > svg');
+    const inner = w.node.querySelector('.marks .on-text');
     if (!inner) return;
-    const at = scroller(w), box = at.getBoundingClientRect(), from = corner(w.node), x = (box.left - from.x) / zoom, y = (box.top - from.y) / zoom;
+    const at = scroller(w), box = at.getBoundingClientRect(), from = corner(w.node), x = (box.left - from.x) / zoom, y = (box.top - from.y) / zoom, layer = inner.parentNode;
+    if (layer.parentNode === at) {
+      // As high as the text, and no higher: a mark gives a terminal nothing more to scroll.
+      layer.style.height = 0; layer.style.height = at.scrollHeight + 'px';
+      for (const node of inner.children) node.setAttribute('transform', `translate(${node.scrolled.left - x} ${node.scrolled.top - y})`);
+      return;
+    }
     for (const [name, value] of Object.entries({x, y, width: box.width / zoom, height: box.height / zoom})) inner.setAttribute(name, value);
     for (const node of inner.children) node.setAttribute('transform', `translate(${node.scrolled.left - at.scrollLeft - x} ${node.scrolled.top - at.scrollTop - y})`);
   }
-  const sizes = new ResizeObserver(all => { for (const w of page.windows()) if (all.some(({target}) => target === w.node)) place(w); });
+  const sizes = new ResizeObserver(all => { for (const w of page.windows()) if (all.some(({target}) => w.node.contains(target))) place(w); });
   function draw() {
     over.replaceChildren(...of(null).map(group));
     for (const w of page.windows()) {
-      const mine = of(w), old = w.node.querySelector(':scope > .marks');
-      if (!mine.length) { old?.remove(); sizes.unobserve(w.node); continue; }
+      const mine = of(w), at = scroller(w), term = at.matches('.term');
+      for (const old of w.node.querySelectorAll('.marks')) old.remove();
+      if (!mine.length) { sizes.unobserve(w.node); if (term) sizes.unobserve(at.firstChild); continue; }
       const on_text = mine.filter(({left}) => left !== undefined).map(mark => Object.assign(group(mark), {scrolled: mark}));
-      const layer = drawn('svg', {class: 'marks', 'aria-hidden': 'true'}, ...mine.filter(({left}) => left === undefined).map(group), drawn('svg', {}, ...on_text));
-      if (old) old.replaceWith(layer); else w.node.append(layer);
+      const layer = (...parts) => drawn('svg', {class: 'marks', 'aria-hidden': 'true'}, ...parts), still = mine.filter(({left}) => left === undefined).map(group), text = drawn('svg', {class: 'on-text'}, ...on_text);
+      if (term) { w.node.append(layer(...still)); at.append(layer(text)); sizes.observe(at.firstChild); } else w.node.append(layer(...still, text));
       place(w); sizes.observe(w.node);
     }
   }
-  desk.addEventListener('scroll', event => { const w = marks.length && page.windows().find(w => w.node.contains(event.target)); if (w) place(w); }, {capture: true, passive: true});
+  desk.addEventListener('scroll', event => { const w = marks.length && !event.target.matches?.('.term') && page.windows().find(w => w.node.contains(event.target)); if (w) place(w); }, {capture: true, passive: true});
   new MutationObserver(() => { if (marks.length) draw(); }).observe(desk, {childList: true});
 
   /** Does `work` after what goes on, and says what fails. */
