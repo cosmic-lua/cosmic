@@ -75,7 +75,8 @@ export class Terminal {
     // Some keyboards enter a line with no key that says so.
     this.open.onbeforeinput = event => { if (/^insert(LineBreak|Paragraph)$/.test(event.inputType)) { event.preventDefault(); if (!this.pasting) this.send(); } };
     // A textarea takes a line's end, which nobody would see: lines that come in another way than a paste are one line, which the person enters.
-    this.open.addEventListener('input', event => { if (/[\r\n]/.test(this.open.value) && !event.isComposing) { const at = this.open.selectionEnd; this.open.value = this.open.value.replace(/[\r\n]/g, ' '); this.open.setSelectionRange(at, at); } }, true);
+    const joins = event => { if (/[\r\n]/.test(this.open.value) && !event.isComposing) { const at = this.open.selectionEnd; this.open.value = this.open.value.replace(/[\r\n]/g, ' '); this.open.setSelectionRange(at, at); } };
+    this.open.addEventListener('input', joins, true); this.open.addEventListener('compositionend', joins, true);
     this.open.onpaste = this.secret.onpaste = event => {
       const text = event.clipboardData.getData('text');
       if (!text.includes('\n')) return;
@@ -465,8 +466,10 @@ export class Terminal {
   /** Finishes the word before the end of the line: a command, or a file. */
   async complete() {
     const line = this.input.value, got = await this.shell.complete(line);
-    if (!got?.words.length || this.input.value !== line) return;
-    const {from, words: all} = got, word = line.slice(from);
+    if (!got || this.input.value !== line) return;
+    // One line shows no name that has a line's end in it.
+    const {from} = got, all = got.words.filter(one => !/[\r\n]/.test(one)), word = line.slice(from);
+    if (!all.length) return;
     let same = all[0];
     for (const one of all) while (!one.startsWith(same)) same = same.slice(0, -1);
     if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !/[/ ]$/.test(same) ? ' ' : '');
