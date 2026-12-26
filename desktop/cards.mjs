@@ -1,6 +1,6 @@
-// The previews of the addresses in chat apps: for each scene of cmd/cosmic/tabos/story.tl, and for the bare address, a picture of the
+// The previews of the addresses in chat apps: for each scene of cmd/cosmic/tabos/story.tl, for the bare address and for /invite, a picture of the
 // sky and a terminal with the scene's first line and command, and the tags that name it. `node cards.mjs DIR INDEX`
-// draws what DIR/cards lacks and writes DIR/your/NAME.html for each, and DIR/your-NAME.html for its older address, from the page INDEX.
+// draws what DIR/cards lacks and writes DIR/your/NAME.html for each, and DIR/your-NAME.html for its older address, from the page INDEX, and DIR/invite.html.
 //
 // Chat apps keep a picture by its address, so its name says what it shows. The page itself loads none. Playwright draws them.
 import {createHash} from 'crypto'; import fs from 'fs'; import {createRequire} from 'module'; import path from 'path';
@@ -30,7 +30,9 @@ const picture = ({name, line, types}) => `<!doctype html><meta charset="utf-8"><
 </style><canvas id="sky"></canvas><section><h1>${safe(new URL(name, SITE).href.replace('https://', '').replace(/\/$/, ''))}</h1><div><p>${safe(line)}</p><p><b>~ $</b> ${types.split(' ').map(word => `<u>${safe(word)}</u>`).join(' ')}<i></i></p></div></section>
 <script type="module">import {sky} from './stars.js'; sky(document.querySelector('canvas')).open(); await Promise.all(['400 20px "Plex Mono"', '600 20px Plex'].map(one => document.fonts.load(one))); document.title = 'drawn';</script>`;
 
-const all = [['', {title: said(plain, 'title'), motd: said(plain, 'motd')}], ...SCENES.map(([name, scene]) => ['your/' + name, scene])].map(card), looks = ['style.css', 'stars.js'].map(name => fs.readFileSync(web + name));
+/** The window that asks for an invite to the store (`ask_here` in app.js), which has no scene. */
+const INVITE = {name: 'invite', title: 'Ask for an invite', line: 'Keep your desktop for your other devices, sealed so that nobody else reads it. Ask for an invite.', types: 'cosmic store ask'};
+const all = [['', {title: said(plain, 'title'), motd: said(plain, 'motd')}], ...SCENES.map(([name, scene]) => ['your/' + name, scene])].map(card).concat(INVITE), looks = ['style.css', 'stars.js'].map(name => fs.readFileSync(web + name));
 for (const folder of ['cards', 'your']) fs.mkdirSync(path.join(to, folder), {recursive: true});
 for (const one of all) {
   const hash = createHash('sha256').update(picture(one)); for (const look of looks) hash.update(look);
@@ -38,7 +40,7 @@ for (const one of all) {
 }
 const lacking = all.filter(({file}) => !fs.existsSync(path.join(to, file)));
 if (lacking.length) {
-  const {chromium} = createRequire(import.meta.url)('playwright'), browser = await chromium.launch();
+  const {chromium} = createRequire(import.meta.url)('playwright'), browser = await chromium.launch({executablePath: process.env.CHROME});
   const tab = await browser.newPage({viewport: {width: WIDE / 2, height: TALL / 2}, deviceScaleFactor: 2, reducedMotion: 'reduce'});
   for (const one of lacking) {
     await tab.route('http://card/**', route => { const {pathname} = new URL(route.request().url()); return pathname === '/' ? route.fulfill({contentType: 'text/html', body: picture(one)}) : route.fulfill({path: path.join(web, path.normalize(pathname))}); });
