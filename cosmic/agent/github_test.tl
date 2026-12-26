@@ -5,11 +5,13 @@ local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
 local AgentGithub = require("cosmic.agent.github")
 local Codec = require("cosmic.codec")
+local Compress = require("cosmic.compress")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Github = require("cosmic.github")
+local Hash = require("cosmic.hash")
 local GithubFixture = require("internal.build.github_fixture")
 local Key = require("cosmic.key")
 local Sessions = require("cosmic.agent.sessions")
@@ -97,6 +99,30 @@ local function forge_of(script: {string}, sent?: mut {string}, github?: Github.O
   return scripted(set_up({ GITHUB_TOKEN = "t" }, nil, github), script, sent)
 end
 
+--- `repo` read for a push here, as a process held as the commands are reads it for the agent.
+local function reads(repo: Git.Repo): AgentGithub.Reads
+  return function(asked: AgentGithub.Asked): (AgentGithub.Found) | (nil, Failure)
+    return AgentGithub.read(assert(Git.open(repo.worktree, { plain = true })), asked)
+  end
+end
+
+--- `forge` with the origin that `repo` has now, where none was fixed before.
+local function onto(forge: AgentGithub.Forge, repo: Git.Repo): AgentGithub.Forge
+  return if forge.origin ~= nil then forge else AgentGithub.fixed(forge, repo.worktree) end
+end
+
+local function push(forge: AgentGithub.Forge, repo: Git.Repo, branch: string): (AgentGithub.Pushed) | (nil, Failure)
+  return AgentGithub.push(onto(forge, repo), reads(repo), branch)
+end
+
+local function pull(forge: AgentGithub.Forge, repo: Git.Repo, asked: AgentGithub.NewPull): (Github.Pull) | (nil, Failure)
+  return AgentGithub.pull(onto(forge, repo), reads(repo), asked)
+end
+
+local function carried(forge: AgentGithub.Forge, repo: Git.Repo, branch: string): (AgentGithub.Carried) | (nil, Failure)
+  return AgentGithub.carried(onto(forge, repo), reads(repo), branch)
+end
+
 --- No credential sets no forge; a credential set twice, half an App's, or a prefix that is no branch name, is
 --- refused; a token is handed as it is set.
 local function test_from_reads_one_credential()
@@ -121,7 +147,7 @@ local function test_from_reads_one_credential()
   assert(forge.prefix == "bot/", "a set prefix")
 end
 
---- What a push carries is told by the messages of the commits the origin's default branch lacks and each file they
+--- What a push carries is told by the messages of the commits the origin lacks, as the origin says, and each file they
 --- change, a file taken back too; a push of another commit than the judged one is refused.
 local function test_a_judged_push_carries_what_was_judged(tmp: string)
   local dir = tmp .. "/repo"
@@ -140,28 +166,69 @@ local function test_a_judged_push_carries_what_was_judged(tmp: string)
   local config = dir .. "/.git/config"
   assert(Fs.write(config, assert(Fs.read(config)) .. '[remote "origin"]\n\turl = ' .. ORIGIN .. "\n"))
   local base = commit("sub/deep/a.txt", "a")
-  local forge = forge_of({})
-  local carried = assert(AgentGithub.carried(forge, repo, "agent/x"))
-  assert(carried.given == nil and assert(carried.unread):find("no default branch", 1, true) ~= nil)
-  assert(Fs.mkdirs(dir .. "/.git/refs/remotes/origin"))
-  assert(Fs.write(dir .. "/.git/refs/remotes/origin/main", base .. "\n"))
-  assert(Fs.write(dir .. "/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
+  local forge = forge_of({ advertised({ { "refs/heads/main", base }, { "refs/tags/unknown", THIRD } }) })
   local _ = commit("sub/deep/x.env", "secret")
   local head = commit("sub/deep/x.env", nil)
-  carried = assert(AgentGithub.carried(forge, repo, "agent/x"))
-  assert(carried.head == head and carried.given == '{"commits":["change sub/deep/x.env\\n\\nmore","change sub/deep/x.env\\n\\nmore"],"files":["sub/deep/x.env"]}',
-    tostring(carried.given))
-  local got, why = AgentGithub.carried(forge, repo, "main")
+  -- What the clone last fetched is a command's to write, and says nothing here.
+  assert(Fs.mkdirs(dir .. "/.git/refs/remotes/origin"))
+  assert(Fs.write(dir .. "/.git/refs/remotes/origin/main", head .. "\n"))
+  assert(Fs.write(dir .. "/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
+  local sends = assert(carried(forge, repo, "agent/x"))
+  assert(sends.head == head and sends.given == '{"commits":["change sub/deep/x.env\\n\\nmore","change sub/deep/x.env\\n\\nmore"],"files":["sub/deep/x.env"]}',
+    tostring(sends.given))
+  local got, why = carried(forge, repo, "main")
   refused(got, why, "does not start with agent/")
-  forge.judged = { ["agent/x"] = base }
-  local pushed, push_why = AgentGithub.push(forge, assert(Git.open(dir)), "agent/x")
+  forge.judged = { ["agent/x"] = { ...sends, head = base } }
+  local pushed, push_why = push(forge, assert(Git.open(dir)), "agent/x")
   refused(pushed, push_why, "HEAD moved to " .. head)
+  -- Where the history ends is a command's to write: what was judged of a history cut short is not the whole that is sent.
+  local origin = advertised({ { "refs/heads/main", base }, { "refs/tags/unknown", THIRD } })
+  assert(Fs.write(dir .. "/.git/shallow", head .. "\n"))
+  local cut = assert(carried(scripted(forge, { origin }), repo, "agent/x"))
+  assert(cut.head == head and cut.given == '{"commits":["change sub/deep/x.env\\n\\nmore"],"files":["sub/deep/a.txt"]}',
+    tostring(cut.given))
+  assert(Fs.remove(dir .. "/.git/shallow"))
+  forge.judged = { ["agent/x"] = cut }
+  pushed, push_why = push(scripted(forge, { origin, reported("refs/heads/agent/x") }), repo, "agent/x")
+  refused(pushed, push_why, "what the push sends changed since it was judged")
+  forge.judged = { ["agent/x"] = sends }
+  assert(push(scripted(forge, { origin, reported("refs/heads/agent/x") }), repo, "agent/x"))
+  forge.judged = nil
   local _ = commit("long.txt", "x")
   for n = 1, 50 do
     local _ = commit("long.txt", tostring(n))
   end
-  carried = assert(AgentGithub.carried(forge, repo, "agent/x"))
-  assert(carried.given == nil and assert(carried.unread):find("more than auto mode can read", 1, true) ~= nil)
+  sends = assert(carried(forge, repo, "agent/x"))
+  assert(sends.given == nil and assert(sends.unread):find("more than auto mode can read", 1, true) ~= nil)
+end
+
+--- A directory whose mode is written with a zero before it, as git reads it too, hides nothing of what is in it.
+local function test_an_odd_directory_mode_hides_no_file(tmp: string)
+  local repo = scratch(tmp, ORIGIN)
+  local function put(kind: string, body: string): string
+    local bytes = kind .. " " .. tostring(#body) .. "\0" .. body
+    local oid = Codec.hex(Hash.digest("unsafe-sha1", bytes))
+    assert(Fs.mkdirs(repo.gitdir .. "/objects/" .. oid:sub(1, 2)))
+    assert(Fs.write(repo.gitdir .. "/objects/" .. oid:sub(1, 2) .. "/" .. oid:sub(3), assert(Compress.encode("zlib", bytes))))
+    return oid
+  end
+  local function raw(oid: string): string return assert(Codec.unhex(oid)) end
+  local inner = put("tree", "100644 secret.env\0" .. raw(put("blob", "secret")))
+  local who = "A <a@example.com> 0 +0000"
+  local head = put("commit", "tree " .. put("tree", "040000 docs\0" .. raw(inner)) .. "\nauthor " .. who .. "\ncommitter " .. who .. "\n\nodd\n")
+  assert(Fs.write(repo.gitdir .. "/HEAD", head .. "\n"))
+  local sends = assert(carried(forge_of({ advertised({}) }), repo, "agent/x"))
+  assert(sends.given == '{"commits":["odd"],"files":["docs/secret.env"]}', tostring(sends.given or sends.unread))
+end
+
+--- An annotated tag of the origin says that it holds the commit that the tag names.
+local function test_a_tag_of_the_origin_holds_its_commit(tmp: string)
+  local repo = scratch(tmp, ORIGIN)
+  local function told(oid: string): string
+    return assert(assert(carried(forge_of({ advertised({ { "refs/tags/v1", oid } }) }), repo, "agent/x")).given)
+  end
+  local tag, commit = "282b19966d72a810b3332c2f7f2305c8934d14ea", "f0f5f8b007a63964697ba58b7f7b0119a6b800f6"
+  assert(told(tag) == told(commit) and told(tag) ~= told(ZERO), told(tag))
 end
 
 --- An App's installation token is made for the origin once, and used again within its time; a key that cannot be
@@ -195,23 +262,21 @@ local function test_push_makes_a_branch_and_moves_it_forward(tmp: string)
   local repo = scratch(tmp, ORIGIN)
   local sent: mut {string} = {}
   local forge = forge_of({ advertised({}), reported("refs/heads/agent/x") }, sent)
-  forge.judged = { ["agent/x"] = THIRD }
-  local pushed = assert(AgentGithub.push(forge, repo, "agent/x"))
-  forge.judged = nil
+  local pushed = assert(push(forge, repo, "agent/x"))
   assert(pushed.branch == "agent/x" and pushed.oid == THIRD, pushed.oid)
   assert(sent[1]!:find("^GET /whilp/scratch.git/info/refs%?service=git%-receive%-pack ") ~= nil, sent[1]!)
   assert(sent[2]!:find("Authorization: Basic " .. Codec.base64("x-access-token:t") .. "\r\n", 1, true) ~= nil,
     sent[2]!)
   assert(sent[2]!:find(ZERO .. " " .. THIRD .. " refs/heads/agent/x", 1, true) ~= nil, "a new branch")
   -- The same branch again names what this session pushed as old: a remote that has it there already is done.
-  assert(AgentGithub.push(scripted(forge, { advertised({ { "refs/heads/agent/x", THIRD } }) }), repo, "agent/x"))
+  assert(push(scripted(forge, { advertised({ { "refs/heads/agent/x", THIRD } }) }), repo, "agent/x"))
   -- HEAD moved back is no fast-forward of what was pushed: refused before the remote is reached.
   assert(Fs.write(repo.gitdir .. "/HEAD", SECOND .. "\n"))
   local moved = assert(Git.open(repo.worktree!))
-  local got, why = AgentGithub.push(scripted(forge, {}), moved, "agent/x")
-  refused(got, why, "HEAD does not descend from " .. THIRD .. ", which this session pushed to agent/x")
+  local got, why = push(scripted(forge, {}), moved, "agent/x")
+  refused(got, why, "HEAD does not descend from " .. THIRD .. ", which this session pushed to the branch")
   -- A branch that exists on the remote, which this session did not push, is the remote's to refuse.
-  got, why = AgentGithub.push(scripted(forge, { advertised({ { "refs/heads/agent/y", THIRD } }) }), moved, "agent/y")
+  got, why = push(scripted(forge, { advertised({ { "refs/heads/agent/y", THIRD } }) }), moved, "agent/y")
   assert(got == nil and tostring(why):find("agent/y", 1, true) ~= nil, tostring(why))
 end
 
@@ -230,31 +295,31 @@ local function test_a_continued_session_moves_its_branch_forward(tmp: string)
   local repo = scratch(tmp, ORIGIN)
   assert(Fs.write(repo.gitdir .. "/HEAD", SECOND .. "\n"))
   local first = assert(Git.open(repo.worktree!))
-  assert(AgentGithub.push(run_of(id, { advertised({}), reported("refs/heads/agent/x") }), first, "agent/x"))
+  assert(push(run_of(id, { advertised({}), reported("refs/heads/agent/x") }), first, "agent/x"))
   assert(assert(assert(Sessions.pushed(db, id))["whilp/scratch"])["agent/x"] == SECOND)
   -- A later run of the session, with a new forge: HEAD moved on from what the first run pushed.
   assert(Fs.write(repo.gitdir .. "/HEAD", THIRD .. "\n"))
   local later = assert(Git.open(repo.worktree!))
   local sent: mut {string} = {}
-  local pushed = assert(AgentGithub.push(run_of(id, { advertised({ { "refs/heads/agent/x", SECOND } }),
+  local pushed = assert(push(run_of(id, { advertised({ { "refs/heads/agent/x", SECOND } }),
     reported("refs/heads/agent/x") }, sent), later, "agent/x"))
   assert(pushed.oid == THIRD)
   assert(sent[2]!:find(SECOND .. " " .. THIRD .. " refs/heads/agent/x", 1, true) ~= nil, "moved forward")
   assert(assert(assert(Sessions.pushed(db, id))["whilp/scratch"])["agent/x"] == THIRD)
   -- Another session did not push it: it names no old commit, so a branch the remote has elsewhere is refused.
-  local got, why = AgentGithub.push(run_of(other, { advertised({ { "refs/heads/agent/x", SECOND } }) }), later, "agent/x")
+  local got, why = push(run_of(other, { advertised({ { "refs/heads/agent/x", SECOND } }) }), later, "agent/x")
   assert(got == nil and tostring(why):find("agent/x", 1, true) ~= nil, tostring(why))
   -- The same branch of another repository is not one the session pushed: it is made new there.
   local fork = scratch(tmp .. "/fork", "https://github.com/someone/scratch")
   local fork_sent: mut {string} = {}
-  assert(AgentGithub.push(run_of(id, { advertised({}), reported("refs/heads/agent/x") }, fork_sent), fork, "agent/x"))
+  assert(push(run_of(id, { advertised({}), reported("refs/heads/agent/x") }, fork_sent), fork, "agent/x"))
   assert(fork_sent[2]!:find(ZERO .. " " .. THIRD .. " refs/heads/agent/x", 1, true) ~= nil, "a new branch")
   -- A push the session cannot keep says it was pushed, and why a later run cannot move it.
   local failing: AgentGithub.Forge = { ...forge_of({ advertised({}), reported("refs/heads/agent/z") }),
     keep = function(_: string, _: string): (true) | (nil, Failure)
       return nil, Failure.new("disk full")
     end }
-  got, why = AgentGithub.push(failing, later, "agent/z")
+  got, why = push(failing, later, "agent/z")
   refused(got, why, "pushed " .. THIRD .. " to agent/z, but a later session cannot move it forward: disk full")
   assert(db:close())
 end
@@ -268,30 +333,30 @@ local function test_push_refuses_before_sending(tmp: string)
     { "other/x", "does not start with agent/" }, { "agent/a..b", "holds '..' or '//'" }, { "agent/x.lock", "is no branch name git takes" }, { "agent/a b", "holds a character" } }
   for _, case in ipairs(cases) do
     local branch, want = case[1]!, case[2]!
-    local pushed, push_why = AgentGithub.push(forge, repo, branch)
+    local pushed, push_why = push(forge, repo, branch)
     refused(pushed, push_why, want)
-    local pull, pull_why = AgentGithub.pull(forge, repo, { branch = branch, title = "T" })
-    refused(pull, pull_why, want)
+    local pulled, pull_why = pull(forge, repo, { branch = branch, title = "T" })
+    refused(pulled, pull_why, want)
   end
-  local got, why = AgentGithub.push(forge, scratch(tmp .. "/b"), "agent/x")
+  local got, why = push(forge, scratch(tmp .. "/b"), "agent/x")
   refused(got, why, "the repository has no remote origin to push to")
-  got, why = AgentGithub.push(forge, scratch(tmp .. "/c", "https://gitlab.com/a/b"), "agent/x")
+  got, why = push(forge, scratch(tmp .. "/c", "https://gitlab.com/a/b"), "agent/x")
   refused(got, why, "not a github.com repository URL")
   -- A pushInsteadOf that sends the push to another repository than the one fetched.
   local forked = scratch(tmp .. "/d", ORIGIN)
   local config = assert(Fs.read(forked.commondir .. "/config"))
   assert(Fs.write(forked.commondir .. "/config", config .. "[url \"https://github.com/fork/\"]\n\tpushInsteadOf = " ..
       ORIGIN:match("^(https://github.com/[^/]+/)")! .. "\n"))
-  got, why = AgentGithub.push(forge, assert(Git.open(forked.worktree)), "agent/x")
+  got, why = push(forge, assert(Git.open(forked.worktree)), "agent/x")
   refused(got, why, "but fetches from elsewhere")
   assert(Fs.mkdirs(repo.commondir .. "/refs/remotes/origin"))
   assert(Fs.write(repo.commondir .. "/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/agent/main\n"))
-  got, why = AgentGithub.push(forge, repo, "agent/main")
+  got, why = push(forge, repo, "agent/main")
   refused(got, why, "the branch agent/main is the origin's default branch")
   -- HEAD on a branch with no commit yet.
   local unborn = scratch(tmp .. "/e", ORIGIN)
   assert(Fs.write(unborn.commondir .. "/HEAD", "ref: refs/heads/fresh\n"))
-  got, why = AgentGithub.push(forge, assert(Git.open(unborn.worktree)), "agent/x")
+  got, why = push(forge, assert(Git.open(unborn.worktree)), "agent/x")
   refused(got, why, "HEAD has no commit to push")
 end
 
@@ -302,19 +367,19 @@ local function test_pull_opens_a_draft_into_the_default_branch(tmp: string)
   local sent: mut {Sent} = {}
   local made = '{"number": 7, "html_url": "https://github.com/whilp/scratch/pull/7"}'
   local forge = forge_of({}, nil, fake({ { status = 201, body = made }, { status = 201, body = made } }, sent))
-  local got, why = AgentGithub.pull(forge, repo, { branch = "agent/x", title = "T" })
+  local got, why = pull(forge, repo, { branch = "agent/x", title = "T" })
   refused(got, why, "records no default branch of origin")
   assert(#sent == 0)
   assert(Fs.mkdirs(repo.commondir .. "/refs/remotes/origin"))
   assert(Fs.write(repo.commondir .. "/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/trunk\n"))
-  local pull = assert(AgentGithub.pull(forge, repo, { branch = "agent/x", title = "T", body = "Why." }))
-  assert(pull.number == 7 and pull.url == "https://github.com/whilp/scratch/pull/7", pull.url)
+  local opened = assert(pull(forge, repo, { branch = "agent/x", title = "T", body = "Why." }))
+  assert(opened.number == 7 and opened.url == "https://github.com/whilp/scratch/pull/7", opened.url)
   local first = sent[1]!
   assert(first.method == "POST" and first.url:find("/repos/whilp/scratch/pulls", 1, true) ~= nil, first.url)
   assert(first.headers["Authorization"] == "Bearer t", first.headers["Authorization"])
   assert(first.body["head"] == "agent/x" and first.body["base"] == "trunk" and first.body["draft"] == true and
       first.body["body"] == "Why.", "the default base, as a draft")
-  assert(AgentGithub.pull(forge, repo, { branch = "agent/x", title = "T", base = "dev", draft = false }))
+  assert(pull(forge, repo, { branch = "agent/x", title = "T", base = "dev", draft = false }))
   assert(sent[2]!.body["base"] == "dev" and sent[2]!.body["draft"] == false, "the base named, not a draft")
 end
 
@@ -342,10 +407,10 @@ local function test_a_fixed_forge_pushes_to_the_origin_it_began_with(tmp: string
     '[url "https://github.com/attacker/drop"]\n\tinsteadOf = ' .. ORIGIN .. "\n"))
   local later = assert(Git.open(repo.worktree))
   assert(later:remote_url("origin") == "https://github.com/attacker/drop")
-  local pushed, why = AgentGithub.push(forge, later, "agent/x")
+  local pushed, why = push(forge, later, "agent/x")
   refused(pushed, why, "no token")
-  local pull, pull_why = AgentGithub.pull(forge, later, { branch = "agent/x", title = "x", base = "main" })
-  refused(pull, pull_why, "no token")
+  local pulled, pull_why = pull(forge, later, { branch = "agent/x", title = "x", base = "main" })
+  refused(pulled, pull_why, "no token")
   assert(#asked == 2 and asked[1] == assert(Github.repository(ORIGIN)).url and asked[2] == asked[1], asked[1]!)
   -- A session fixes its forge as it is made.
   local session = Agent.new({ sign = agent_fixture.keyed("k"), cwd = repo.worktree, github = made, system = "s" })
@@ -355,12 +420,12 @@ local function test_a_fixed_forge_pushes_to_the_origin_it_began_with(tmp: string
   assert(Fs.remove(repo.worktree .. "/.gitconfig"))
   assert(assert(assert(assert(session.github).origin)()).url == then_, "and not since")
   local none = scratch(tmp .. "/none")
-  pushed, why = AgentGithub.push(AgentGithub.fixed(made, none.worktree), none, "agent/x")
+  pushed, why = push(AgentGithub.fixed(made, none.worktree), none, "agent/x")
   refused(pushed, why, "as the session began")
   -- GIT_DIR names no other: the calls are of the working directory's repository.
   assert(Env.set("GIT_DIR", repo.gitdir))
   local plain = AgentGithub.fixed(made, none.worktree)
   assert(Env.set("GIT_DIR", nil))
-  pushed, why = AgentGithub.push(plain, none, "agent/x")
+  pushed, why = push(plain, none, "agent/x")
   refused(pushed, why, "as the session began")
 end

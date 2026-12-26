@@ -732,7 +732,7 @@ let agent_count = 0;
 const look = async () => decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array());
 /** Lays the person's style over the desktop, where there is one. */
 async function dressed(css) {
-  return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node));
+  return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node).concat($('all')));
 }
 const desk = {
   hosts,
@@ -869,9 +869,11 @@ function el(name, text, more = {}) { const node = document.createElement(name); 
 function front(w) {
   w.node.style.zIndex = ++height;
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
-  // On a phone the others fold, so what is typed goes to this one, or nowhere.
+  // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
   if (!PHONE.matches || w.node.contains(document.activeElement)) return;
-  if (w.terminal) { w.terminal.down(); if (document.body.classList.contains('typing')) return w.terminal.input.focus(); }
+  // Who writes in a sheet or a question goes on there.
+  if (document.activeElement?.closest('[popover]')) return;
+  if (w.terminal && document.body.classList.contains('typing')) return w.terminal.input.focus();
   if (document.activeElement?.closest('.window')) document.activeElement.blur();
 }
 /** A terminal that makes room is no narrower than this, in pixels: about 60 letters. */
@@ -901,11 +903,10 @@ function show(key, title, wide, tall, right = false) {
     node.style.left = Math.max(8, Math.min(20 + (step % 2) * (room.width - wide - 40) + step * 14, room.width - wide - 10)) + 'px'; node.style.top = Math.max(8, Math.min(16 + step * (step % 2 ? 90 : 38), room.height - tall - 10)) + 'px';
     if (key === 'terminal 1' && desk.width > wide + 60) { node.style.left = Math.round((desk.width - wide) / 2) + 'px'; node.style.top = Math.round(Math.max(16, (desk.height - tall) * 0.4)) + 'px'; }
     if (right) { node.style.left = Math.max(8, room.width - wide - 20) + 'px'; node.style.top = '16px'; placed--; }
-    // On a phone a bar opens its window once the finger has left it: what lies there next is not touched as well.
     node.addEventListener('pointerdown', () => { if (!PHONE.matches) front(w); });
     head.onclick = event => {
       if (event.target.closest('button')) return;
-      if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true}); else if (!node.classList.contains('front')) front(w);
+      if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true});
     };
     head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     node.querySelector('.seek').onclick = () => seeks.open(w);
@@ -1162,7 +1163,7 @@ async function goes_on(path) {
   if (path !== 'stars.csv' || !w) return;
   const {touched} = hands, {say, named} = await story('saved'); if (!say) return;
   w.terminal.say(say, 'hint');
-  // On a phone the terminal is folded away, and the way on with it.
+  // On a phone the terminal may be out of sight, and the way on with it.
   if (PHONE.matches && named && hands.touched === touched) front(w);
 }
 const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;
@@ -1841,7 +1842,7 @@ async function arrive() {
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
-phone($('desk')); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

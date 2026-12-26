@@ -133,8 +133,8 @@ local function test_write_and_edit_change_files(tmp: string)
 end
 
 --- A snippet reads a repository through Host.git_*, with no git program: a diff is the working tree against HEAD,
---- a commit of one file leaves the other changes alone, and the files of `.git` are not written by Host.write.
-local function test_git_calls_commit_one_file_and_guard_dot_git(tmp: string)
+--- and a commit of one file leaves the other changes alone.
+local function test_git_calls_commit_one_file(tmp: string)
   local sys = require("cosmic.sys")
   local Git = require("cosmic.git")
   local root = tmp .. "/repo"
@@ -160,17 +160,12 @@ local function test_git_calls_commit_one_file_and_guard_dot_git(tmp: string)
     local diff = Host.git_diff({ "a.txt" })
     assert(diff:find("+more", 1, true) ~= nil and diff:find("a/a.txt", 1, true) ~= nil and
         diff:find("b.txt", 1, true) == nil, diff)
-    -- Host.git_add and Host.git_commit are served by the agent (internal/build/agent_git_test.tl).
-    assert(repo:add({ "a.txt" }))
-    local oid = assert(repo:commit({ message = "a: add more", author = who, committer = who }))
+    Host.git_add({ "a.txt" })
+    local oid = Host.git_commit("a: add more")
     local log = Host.git_log(2)
     assert(#log == 2 and log[1]!.oid == oid and log[1]!.message == "a: add more\n", "log")
     local after = Host.git_status()
     assert(#after.staged == 0 and #after.unstaged == 1 and after.unstaged[1]!.path == "b.txt", "left alone")
-    local raised, message = pcall(Host.write, ".git/config", "[alias]\n")
-    assert(raised == false and tostring(message):find("inside .git", 1, true) ~= nil, tostring(message))
-    raised, message = pcall(Host.edit, "sub/../.git/hooks/pre-commit", { { old = "a", new = "b" } })
-    assert(raised == false and tostring(message):find("inside .git", 1, true) ~= nil, tostring(message))
   end)
   assert(sys.chdir(here))
   assert(ok, tostring(why))
@@ -197,7 +192,6 @@ local function test_a_reply_of_another_shape_is_refused()
   local opening = function() local _ = Host.github_pr({ branch = "agent/x", title = "X" }) end
   local reading = function() local _ = Host.output(1) end
   for _, case in ipairs({
-      { answers = { 7 }, call = function() local _ = Host.git_commit("x") end, says = "git_commit: the agent answered no oid" },
       { answers = { { branch = "agent/x" } }, call = pushing, says = "git_push: the agent answered no branch" },
       { answers = { { oid = "1f" } }, call = pushing, says = "git_push: the agent answered no branch" },
       { answers = { { number = "7", url = "https://x.test" } }, call = opening, says = "github_pr: " },

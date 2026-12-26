@@ -950,33 +950,33 @@ function closure_store.address(basis: closure_store.Basis, names: {string},
   return Hash.hex_sha256(table.concat(lines, "\n"))
 end
 
---- Fills a closure store's fresh schema from the projection attached
---- as `whole`, for the modules `temp.wanted` names: their rows, the
---- edges among them, the names they bind, their docs, uses and links
---- (those they make), catalog, stubs, and the examples of the example
---- files among them; the declarations `temp.declared` names
---- (`declared`), the names they bind, their docs and links; and of both,
+--- The statements that fill a closure store's fresh schema from the projection attached
+--- as `whole`, but for its text-derived rows ([`closed_text`]): of the modules `temp.wanted` names, their rows, the
+--- edges among them and the names they bind; the declarations `temp.declared` names
+--- (`declared`) and the names they bind; of both,
 --- every edge the checker follows (`decl_imports`), which
 --- [`internal.build.plans`] reads of a standard-library module on a sealed
---- database ([`internal.build.test_key`]'s `closure_fill`); and the `meta` rows `closure_meta` keeps, and with `image`
---- the `gated_meta` row. The zones, CA
+--- database ([`internal.build.test_key`]'s `closure_fill`); the stubs of the modules `temp.kept` names; and the `meta`
+--- rows `closure_meta` keeps, and with `image` the `gated_meta` row. The zones, CA
 --- roots, components and notices are left out: the core, [`cosmic.time`]
 --- and [`internal.build.bom`] read those from the tool's own database alone.
---- Each table's rows go in by what the address digests of them
---- ([`closure_store.basis`]): the docs, catalog and examples by module
---- (and file) first, then in the projection's order within one, which
---- the address digests; the projection's order across modules, which
---- the projection's writer decides and no digest holds, sets no id.
-local function closed(uses_from: string, image: boolean, bare: boolean): {string}
-  local statements: {string} = {
+---
+--- A `pure` store has no source or source hash but of the modules `temp.sourced` names. The bytecode goes in as the
+--- projection has it; [`closure_store.write`] strips the debug information of all but the test's own and numbers it by
+--- instruction.
+local function closed(image: boolean, pure: boolean): {string}
+  local function long(column: string): string
+    return if pure then "CASE WHEN path IN temp.sourced THEN " .. column .. " ELSE X'' END" else column end
+  end
+  local statements: mut {string} = {
     meta_statement(image),
     -- Every column but the key, which holds the compiler's identity: no
     -- worker reads a store's keys, and its address holds what the
     -- compiler made instead ([`Basis`]).
     "INSERT INTO main.modules (path, file, kind, source_hash, key, bytecode, tests, source) " ..
-      "SELECT path, file, kind, source_hash, X'', bytecode, tests, source FROM whole.modules " ..
-      "WHERE path IN temp.wanted ORDER BY path",
-    -- The modules whose source it keeps ([`source_kept`]) beside the closure's, as the pure store keeps them: with
+      "SELECT path, file, kind, " .. long("source_hash") .. ", X'', bytecode, tests, " .. long("source") ..
+      " FROM whole.modules WHERE path IN temp.wanted ORDER BY path",
+    -- The modules whose source it keeps ([`source_kept`]) beside the closure's: with
     -- no bytecode, so that requiring one is refused as kept for its source alone and runs nothing, and a
     -- worker works out the identity of a walk ([`internal.build.code_identity`]) over the modules the program's does.
     "INSERT INTO main.modules (path, file, kind, source_hash, key, bytecode, tests, source) " ..
@@ -993,14 +993,30 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
     "INSERT INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.declared " ..
       "ORDER BY path",
     "INSERT OR IGNORE INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.sourced ORDER BY path",
+    -- The stubs (internal.build.syntax_stub) of its standard-library modules, which a
+    -- checker run in the worker ([`internal.build.standard_text`]) reads as a
+    -- project's does.
+    "INSERT INTO main.stubs SELECT * FROM whole.stubs WHERE path IN temp.kept ORDER BY path",
+  }
+  if not pure then
     -- Which of them a public source covers ([`internal.cosmic.symbols`]'s `public_only`): a worker that reads its
     -- store's docs as a project reads the binary's finds them.
-    "INSERT INTO main.public_modules SELECT path FROM whole.public_modules " ..
-      "WHERE path IN temp.wanted OR path IN temp.declared ORDER BY path",
-    -- The stubs (internal.build.syntax_stub) of its standard-library modules, which a
-    -- checker run in the worker (teal.standard_text) reads as a
-    -- project's does.
-    "INSERT INTO main.stubs SELECT * FROM whole.stubs WHERE path IN temp.wanted ORDER BY path",
+    statements[#statements + 1] = "INSERT INTO main.public_modules SELECT path FROM whole.public_modules " ..
+      "WHERE path IN temp.wanted OR path IN temp.declared ORDER BY path"
+  end
+  return statements
+end
+
+--- The statements that copy the text-derived rows, those of the tables [`withheld_tables`] takes out of any other
+--- store. `uses_from` names the table the uses come from: the projection's own, keyed by the referenced symbol first,
+--- or [`closure_store.extract`]'s, which a closure finds by source module without scanning the rest.
+--- Each table's rows go in by what the address digests of them
+--- ([`closure_store.basis`]): the docs, catalog and examples by module
+--- (and file) first, then in the projection's order within one, which
+--- the address digests; the projection's order across modules, which
+--- the projection's writer decides and no digest holds, sets no id.
+local function closed_text(uses_from: string): {string}
+  return {
     -- Where its modules declare their types and members (`cosmic lsp` reads
     -- them of a sealed database too).
     "INSERT INTO main.places SELECT * FROM whole.places WHERE module IN temp.wanted " ..
@@ -1009,9 +1025,6 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
       "text, file, line) SELECT module, symbol, source_symbol, exported, kind, signature, " ..
       "text, file, line FROM whole.docs WHERE module IN temp.wanted " ..
       "OR module IN temp.declared ORDER BY module, id",
-    -- `uses_from` names the table the rows come from: the projection's
-    -- own, keyed by the referenced symbol first, or [`closure_store.extract`]'s,
-    -- which a closure finds by source module without scanning the rest.
     "INSERT INTO main.uses SELECT * FROM " .. uses_from .. " WHERE from_module IN temp.wanted " ..
       "ORDER BY module, symbol, from_module, line",
     -- The links its modules and declarations make: one from
@@ -1027,52 +1040,6 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
     "INSERT INTO main.catalog (kind, module, symbol, message, text, file, line) " ..
       "SELECT kind, module, symbol, message, text, file, line FROM whole.catalog " ..
       "WHERE module IN temp.wanted ORDER BY module, id",
-  }
-  if not bare then return statements end
-  -- Without the text-derived rows: the tables [`withheld_tables`] then drops are left empty here.
-  local out: mut {string} = {}
-  for _, statement in ipairs(statements) do
-    local into = statement:match("^INSERT INTO main%.(%a+)[ (]")
-    if not (into == "places" or into == "docs" or into == "uses" or into == "links" or into == "examples" or
-        into == "catalog") then
-      out[#out + 1] = statement
-    end
-  end
-  return out
-end
-
---- What [`closed`] copies, less everything text-derived: a module's source
---- and source hash are left empty, and no doc, use, link, example, catalog
---- row, place or stub goes in, but for the stub of the modules in `temp.kept` ([`text_kept`]). The bytecode of the modules goes in as the
---- projection has it; [`closure_store.write`] strips the debug information
---- of all but the test's own and numbers it by instruction.
-local function closed_pure(image: boolean): {string}
-  return {
-    meta_statement(image),
-    "INSERT INTO main.modules (path, file, kind, source_hash, key, bytecode, tests, source) " ..
-      "SELECT path, file, kind, X'', X'', bytecode, tests, X'' FROM whole.modules " ..
-      "WHERE path IN temp.wanted ORDER BY path",
-    -- What the checker reads of a standard-library module ([`internal.build.standard_text`]).
-    "INSERT INTO main.stubs SELECT * FROM whole.stubs WHERE path IN temp.kept ORDER BY path",
-    -- The modules whose source it keeps ([`source_kept`]) beside the closure's, with no bytecode where the closure
-    -- leaves them out, so that requiring one is refused as kept for its source alone and runs nothing.
-    "INSERT INTO main.modules (path, file, kind, source_hash, key, bytecode, tests, source) " ..
-      "SELECT path, file, kind, source_hash, X'', X'', tests, source FROM whole.modules " ..
-      "WHERE path IN temp.sourced AND path NOT IN temp.wanted ORDER BY path",
-    "UPDATE main.modules SET source_hash = (SELECT w.source_hash FROM whole.modules w WHERE w.path = main.modules.path), " ..
-      "source = (SELECT w.source FROM whole.modules w WHERE w.path = main.modules.path) " ..
-      "WHERE path IN temp.sourced AND path IN temp.wanted",
-    "INSERT INTO main.imports SELECT * FROM whole.imports " ..
-      "WHERE (path IN temp.wanted OR path IN temp.sourced) AND (requires IN temp.wanted OR requires IN temp.sourced OR " ..
-      "requires NOT IN (SELECT path FROM whole.modules)) " ..
-      "ORDER BY path, requires",
-    "INSERT INTO main.decl_imports SELECT * FROM whole.decl_imports " ..
-      "WHERE path IN temp.wanted OR path IN temp.declared ORDER BY path, requires",
-    "INSERT INTO main.bound SELECT * FROM whole.bound " ..
-      "WHERE path IN temp.wanted OR path IN temp.declared ORDER BY path, name",
-    "INSERT INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.declared " ..
-      "ORDER BY path",
-    "INSERT OR IGNORE INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.sourced ORDER BY path",
   }
 end
 
@@ -1202,34 +1169,21 @@ function closure_store.write(whole: string, out: string, names: {string},
   local image = carries_image(names)
   local withheld = own ~= nil or bare == true
   local function fill(db: schema.Build): boolean, string
-    local statements: mut {string} = {}
-    statements[#statements + 1] = "CREATE TEMP TABLE wanted (path TEXT PRIMARY KEY)"
-    statements[#statements + 1] = "CREATE TEMP TABLE declared (path TEXT PRIMARY KEY)"
-    statements[#statements + 1] = "CREATE TEMP TABLE kept (path TEXT PRIMARY KEY)"
-    statements[#statements + 1] = "CREATE TEMP TABLE sourced (path TEXT PRIMARY KEY)"
-    for _, statement in ipairs(statements) do
-      local ok, failure = db:exec(statement)
+    local wanted = stored(basis, names)
+    local lists: {{table_name: string, names: {string}}} = {
+      { table_name = "wanted", names = wanted },
+      { table_name = "declared", names = declared(basis, names) },
+      { table_name = "sourced", names = source_kept(basis, names) },
+      { table_name = "kept",
+        names = if own ~= nil then text_kept(basis, names, basis.type_requires[own] or {}) else wanted end },
+    }
+    for _, list in ipairs(lists) do
+      local ok, failure = db:exec("CREATE TEMP TABLE " .. list.table_name .. " (path TEXT PRIMARY KEY)")
       if not ok then return false, tostring(failure) end
-    end
-    for _, name in ipairs(stored(basis, names)) do
-      local ok, failure = db:run("INSERT INTO temp.wanted (path) VALUES (?1)",
-        { text(name) })
-      if not ok then return false, tostring(failure) end
-    end
-    for _, name in ipairs(declared(basis, names)) do
-      local ok, failure = db:run("INSERT INTO temp.declared (path) VALUES (?1)",
-        { text(name) })
-      if not ok then return false, tostring(failure) end
-    end
-    if own ~= nil then
-      for _, name in ipairs(text_kept(basis, names, basis.type_requires[own] or {})) do
-        local ok, failure = db:run("INSERT INTO temp.kept (path) VALUES (?1)", { text(name) })
-        if not ok then return false, tostring(failure) end
+      for _, name in ipairs(list.names) do
+        local put, refused = db:run("INSERT INTO temp." .. list.table_name .. " (path) VALUES (?1)", { text(name) })
+        if not put then return false, tostring(refused) end
       end
-    end
-    for _, name in ipairs(source_kept(basis, names)) do
-      local ok, failure = db:run("INSERT INTO temp.sourced (path) VALUES (?1)", { text(name) })
-      if not ok then return false, tostring(failure) end
     end
     local attached, attach_trouble = db:run("ATTACH DATABASE ?1 AS whole",
       { text(whole) })
@@ -1247,9 +1201,15 @@ function closure_store.write(whole: string, out: string, names: {string},
     -- Deferred: the writes land in the memory database; an immediate begin would also take the write lock
     -- of the attached `whole` and `extracted` files, which forked copies (internal.build.test_key) share.
     local made, refused = db:transact(function(): (true) | (nil, Failure)
-      for _, statement in ipairs(if own ~= nil then closed_pure(image) else closed(uses_from, image, bare == true) end) do
+      for _, statement in ipairs(closed(image, own ~= nil)) do
         local ok, failure = db:exec(statement)
         if not ok then return nil, Failure.new(tostring(failure)) end
+      end
+      if not withheld then
+        for _, statement in ipairs(closed_text(uses_from)) do
+          local ok, failure = db:exec(statement)
+          if not ok then return nil, Failure.new(tostring(failure)) end
+        end
       end
       for _, statement in ipairs(schema.rebuild("main.")) do
         local ok, failure = db:exec(statement)

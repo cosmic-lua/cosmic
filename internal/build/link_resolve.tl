@@ -3,7 +3,7 @@
 --- the build indexes each link by ([`internal.build.link_index`]). Resolution
 --- reads only through its context, so each of them hands it a world of
 --- its own: `fix` the disk ([`on_disk`]) and the project's databases, the
---- build the disk and the projection it is writing. See [`internal.build.links`]
+--- build the files its stage found and the projection it is writing. See [`internal.build.links`]
 --- for the order a target is resolved in.
 
 local Fs = require("cosmic.fs")
@@ -83,9 +83,9 @@ local record link_resolve
     --- A digest of what `symbols` and `member` read, so that each answers a query as it did while the digest is the
     --- same; nil where the context cannot say, and asked of it again for each query.
     mut symbols_said?: function(): string?
-    --- Whether the caller reads only what a link names, not why it names nothing, so no question is asked for a hint
-    --- in that reason alone.
-    mut unexplained?: boolean
+    --- Whether the caller reads only what a link names, of links `cosmic check` finds the faults of: an anchor of a
+    --- Markdown file is taken as written, and no question is asked for a hint in why a link names nothing.
+    mut checked?: boolean
   end
 
   --- Resolves links, remembering what it looked up.
@@ -263,6 +263,7 @@ local function anchor_problem(resolver: link_resolve.Resolver, path: string, anc
     end
     return "only a Markdown file's headings take an anchor"
   end
+  if resolver.context.checked == true then return nil end
   local found = headings_of(resolver, path)
   if found[anchor:lower()] == true or found[anchor] == true then
     return nil
@@ -459,7 +460,7 @@ end
 --- does not hide the project's one. The link is left as written: only its writer knows whether that symbol is meant.
 local function moved(resolver: link_resolve.Resolver, dotted: string): string
   local last = dotted:match("%.([^.]+)$")
-  if last == nil or resolver.context.unexplained == true then return "" end
+  if last == nil or resolver.context.checked == true then return "" end
   local every: mut {link_resolve.Symbol} = {}
   local own: mut {link_resolve.Symbol} = {}
   for _, symbol in ipairs(symbols_named(resolver, last)) do

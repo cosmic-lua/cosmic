@@ -13,7 +13,6 @@
 // Every request says `Authorization: Cosmic TIME HASH SIGNATURE`: milliseconds since 1970, the SHA-256 of the body, and the Ed25519
 // signature by KEY of the text that `signed` makes. All but the time is in hex.
 import {DurableObject} from 'cloudflare:workers';
-import invites from './invites.json';
 
 const PIECE_MOST = 1 << 20, ASK_MOST = 64 << 10, DOOR_MOST = 4096, SKEW_MS = 300_000, DAY_MS = 86_400_000;
 /** The most pieces in one content. */
@@ -46,6 +45,16 @@ export default {
     return out;
   },
 };
+
+/** Every invite is a secret of the Worker, `INVITE_` and a name: {"hash", "desk", "door", "bytes"}. */
+const invites = env => Object.keys(env).filter(name => name.startsWith('INVITE_')).flatMap(name => {
+  try {
+    const {hash, ...most} = JSON.parse(env[name]);
+    if (/^[0-9a-f]{64}$/.test(hash) && ['desk', 'door', 'bytes'].every(what => Number.isSafeInteger(most[what]))) return [{hash, ...most}];
+  } catch { /* The error quotes the secret. */ }
+  console.error(`${name} is no invite`);
+  return [];
+});
 
 /** Lets through what the box's own key signed: nothing else reaches a box. The body is read here, as a box that waits for one costs. */
 async function ask(request, env) {
@@ -80,9 +89,9 @@ async function ask(request, env) {
   if (number) return box.hold(Number(number), said?.pieces);
   const {invite, kind} = said ?? {};
   if (typeof invite !== 'string' || (kind !== 'desk' && kind !== 'door')) return refuse(400, 'say the invite, and desk or door');
-  const by = await sha256(encoder.encode(invite)), allows = Object.hasOwn(invites, by) ? invites[by] : null;
+  const by = await sha256(encoder.encode(invite)), allows = invites(env).find(one => one.hash === by);
   if (!allows) return refuse(403, 'no such invite');
-  return box.make(key, kind, by, allows[kind] ?? 0, kind === 'door' ? DOOR_MOST : allows.bytes);
+  return box.make(key, kind, by, allows[kind], kind === 'door' ? DOOR_MOST : allows.bytes);
 }
 
 /** One box. What it checks and what it then writes are never apart: nothing is awaited between them. */

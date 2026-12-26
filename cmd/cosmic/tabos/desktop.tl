@@ -51,7 +51,7 @@ local record Desktop
   --- the desktop's size in pixels: a window is seen whole inside it
   width: integer
   height: integer
-  --- whether the screen is narrow, as a phone's is: the windows are bars in a stack, and the one in front alone is open
+  --- whether the screen is narrow, as a phone's is: the window in front has all of it, and the others are out of sight
   stacked: boolean
   --- the windows, the one in front first
   windows: {Window}
