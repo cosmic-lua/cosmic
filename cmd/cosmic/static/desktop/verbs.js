@@ -30,8 +30,11 @@ This tab goes on as it is, and the two do not follow each other.
 Your tailnet sees the other one as a new machine, once you join there.
 `,
   hosts: `usage: cosmic hosts [forget]
+       cosmic hosts auto [on|off]
 
-Lists the hosts that you let agents and apps reach. You are asked once for each, and a yes is for all of them.
+Lists the hosts that you let agents and apps reach. Where you are asked for one, a yes is for all of them.
+Auto mode asks you less: a small model of the company whose key you gave reads what you asked the agent for and the code that it runs.
+It lets a host by for that step alone, refuses it, or leaves it to you. It is on until \`cosmic hosts auto off\`. It never answers for a host that you said no to, and apps always ask you.
 \`cosmic hosts forget\` takes every yes back, and so does another network. What is connected stays so.
 \`plain\` stands before a host whose connection may not be encrypted.
 `,
@@ -63,7 +66,11 @@ export class Verbs {
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
-    if (verb === 'hosts' && rest.length === 1 && rest[0] === 'forget') { await tab.forget_hosts(); io.out('Agents and apps ask you for each host again.\n'); return; }
+    if (verb === 'hosts' && rest.length === 1 && rest[0] === 'forget') { await tab.forget_hosts(); io.out('No agent and no app has your yes for a host any more.\n'); return; }
+    if (verb === 'hosts' && rest[0] === 'auto' && rest[1] === 'on' && !this.terminal.by_hand(['hosts', ...rest])) throw new Error('no script turns auto mode on: type `cosmic hosts auto on` yourself');
+    if (verb === 'hosts' && rest[0] === 'auto' && (rest.length === 1 || (rest.length === 2 && /^(on|off)$/.test(rest[1])))) {
+      io.out(await tab.auto(rest[1]) ? 'Auto mode is on: it answers for an agent that wants to reach a host, and asks you where it is not sure.\n' : 'Auto mode is off: you are asked for each host.\n'); return;
+    }
     if (verb === 'hosts' && !rest.length) { io.out((await tab.hosts()).map(name => name + '\n').join('') || 'You let no agent and no app reach a host yet.\n'); return; }
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no such words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
     if (/^(store|feedback)$/.test(which ?? '')) return this.stored(verb === 'help' ? [which, '--help'] : words, io);
@@ -89,6 +96,8 @@ export class Verbs {
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
     if (works && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
+    // Auto mode believes what the person wrote: what a script says, or a file that is read in, is not that.
+    const by_person = works && io.terminal && this.terminal.by_hand(words);
     // An agent's sandbox here is the instance its snippets run in.
     if (works && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n');
@@ -103,7 +112,7 @@ export class Verbs {
       sessions = tab.beside(); io.err(`Another agent works, so this session is kept apart: XDG_DATA_HOME=${sessions} cosmic agent resume\n`);
     }
     const own = works ? tab.agent(this.terminal) : null;
-    if (own) Object.assign(own, {sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
+    if (own) Object.assign(own, {by_person, sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
     const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;

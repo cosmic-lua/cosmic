@@ -68,7 +68,8 @@ export function write(node, line) {
 /** Shows `text`, a file that nobody types in, in `node`, in the colors that `read` asks cosmic for. It is there at once, plain,
  *  and stays so where it is long, or where a part of it was selected meanwhile. */
 export async function colored(node, text, read) {
-  node.textContent = text;
+  const was = node.textContent;
+  if (was && text.startsWith(was)) node.append(text.slice(was.length)); else node.textContent = text;
   if (text.length > SHOWN_PLAIN_FROM) return;
   const spans = await read(text);
   const selected = getSelection();
