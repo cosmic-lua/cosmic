@@ -1,6 +1,6 @@
-// The desktop: what its windows show, the store and its lock. The tailnet and the files are cosmic's work, in worker.js; what the
+// The desktop: how it begins, and what its windows show. The tailnet and the files are cosmic's work, in worker.js; what the
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
-import {invitation, invitations, stores as invited_to_store, waiting as invited} from './invite.js';
+import {invitations, waiting as invited} from './invite.js';
 import {$, el} from './dom.js';
 import {Kernel, from64, to64} from './kernel.js';
 import {Events} from './events.js';
@@ -13,8 +13,10 @@ import {Talk} from './prompt.js';
 import {Terminal, bare} from './terminal.js';
 import {COSMIC, Unloaded, VERSION, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
+import {questions} from './questions.js';
+import {ELSEWHERE, LOCAL, clear, hold, runner, stores} from './store.js';
 import {frames} from './frames.js';
-import {DEVICE, home_of, sessions_of, shapes, too_long} from './shape.js';
+import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
 import {commenting, noted} from './comment.js';
 import {finding} from './find.js';
@@ -32,6 +34,7 @@ Measure.reached('page');
 
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
 
+/** The control server of Tailscale. */
 const TAILSCALE = 'https://controlplane.tailscale.com';
 // Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
@@ -49,45 +52,17 @@ const TRY = /^\/try\/([\w.-]+)$/.exec(location.pathname)?.[1];
 /** Where tabs of the desktop speak to the one that holds it. */
 const TABS = new BroadcastChannel('cosmic-desktop');
 if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history.state, '', `/your/${NAME}${location.search}${location.hash}`);
-/** The first store, and any later one: see `stores`. */
-const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 
 // --- cosmic, by requests and events -----------------------------------------------------------
-let worker, count = 0;
-const asked = new Map();
-function cosmic(what, more = {}) {
-  return new Promise((done, fail) => {
-    if (!worker) return fail(new Error('the tab is starting'));
-    asked.set(++count, [done, fail, what, performance.now()]);
-    worker.postMessage({...more, id: count, do: what});
-  });
-}
-/** Ends the tab's own program, and what waits for it. */
-function halt() {
-  worker?.terminate(); COSMIC.stop(worker); worker = null; joining = up = false;
-  waiting?.fail(new Error('the tab started again')); waiting = null;
-  for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
-  asked.clear(); kernel.cut(); kernel.keeps(null);
-}
-
-// The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null.
-/** Whether this is the loopback, where a test drives the page. */
-const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
-const keep = {pool: null, lock: null, key: undefined};
-/** The stores there are, the one to use first: the newest whole one. */
-async function stores() {
-  const root = await navigator.storage.getDirectory(), all = [];
-  // One that is there and cannot be read is no reason to take the store for less than it is.
-  const text = (at, name) => at.getFileHandle(name).then(file => file.getFile()).then(file => file.text(), error => { if (error.name === 'NotFoundError') return ''; throw error; });
-  // One half written is none: the other is there then.
-  const locked = async at => { try { return JSON.parse(await text(at, 'lock')); } catch (error) { if (error instanceof SyntaxError) return null; throw error; } };
-  for await (const [name, at] of root.entries()) {
-    const [, made] = STORE.exec(name) ?? [];
-    if (at.kind === 'directory' && (made || name === BASE)) all.push({name, made: Number(made ?? 0), whole: !made || await text(at, 'whole') === 'yes', lock: await locked(at), key: await text(at, 'key')});
-  }
-  return all.sort((a, b) => b.whole - a.whole || b.made - a.made);
-}
+const {cosmic, start, halt, keep, uses, erase_key, relock, lives} = runner({
+  hears: data => on[data.event]?.(data),
+  halts() {
+    joining = up = false;
+    waiting?.fail(new Error('the tab started again')); waiting = null;
+    kernel.cut(); kernel.keeps(null);
+  },
+});
 const lines = [];
 /** The window of the log is told of many lines at once, and not of its own, `by` 'log'. */
 let logged = null;
@@ -105,7 +80,7 @@ async function limited(answer) {
 }
 let looking = null;
 const on = {
-  ready() { Measure.reached('node'); started(); },
+  ready() { Measure.reached('node'); },
   login({url}) {
     link = url;
     if (waiting) return waiting.login(url);
@@ -146,7 +121,7 @@ const on = {
     }, 150);
   },
   log({text}) { note(text); },
-  broken({why}) { note(why); Measure.broken(); halt(); failed?.(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); },
+  broken({why}) { note(why); Measure.broken(); halt(); splash('The tab stopped', why, 'Load again', () => location.reload()); },
 };
 
 // --- the tailnet ------------------------------------------------------------------------------
@@ -366,36 +341,7 @@ kernel.hand = () => tab.hand();
 kernel.changed = (path, from) => { languages.made?.touched(path); if (path === RULES) rules = rule(); if (path === DEFAULTS) { offered = null; for (const w of windows.values()) { w.lists?.(); tagged(w).catch(error => note(error.message)); } } for (const w of [...running(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
-// --- the store, and the passkey that may lock it ------------------------------------------------
-const ELSEWHERE = 'This page is open in another tab. Close that tab, then load this one again.';
-let started, failed, held;
-/** Takes the store for this tab, until it closes: false where another tab has it. */
-function hold() {
-  return held ??= new Promise(done => navigator.locks.request(BASE, {ifAvailable: true}, lock => {
-    done(!!lock);
-    if (!lock) held = null;
-    return lock && new Promise(() => {});
-  }));
-}
-/** Opens the store in use, and resolves once cosmic runs. `make` has it made first. */
-function start(make) {
-  const mine = worker = new Worker(beside('worker.js'), {type: 'module'});
-  mine.onmessage = ({data}) => {
-    if (mine !== worker) return;
-    if (data.event) return on[data.event]?.(data);
-    const [done, fail, what, began] = asked.get(data.id) ?? [];
-    asked.delete(data.id);
-    if (what && what !== 'measured') Measure.time('ask', what, performance.now() - began, !data.ok);
-    if (data.ok) done?.(data.value); else fail?.(new Error(data.error));
-  };
-  mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
-  return new Promise((done, fail) => {
-    started = done; failed = fail;
-    COSMIC.start(mine, {pool: keep.pool, key: keep.key, make, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined, store: LOCAL ? localStorage['tab-os.test-store'] : undefined}).then(() => {
-      if (mine !== worker) COSMIC.stop(mine);
-    }, error => { if (mine === worker) halt(); fail(error); });
-  }).finally(() => { started = () => {}; failed = null; });
-}
+// --- the store, and another desktop that may take its place ------------------------------------------------
 let changing = null;
 function busy() {
   if (talks().some(w => w.chat.busy)) throw new Error('an agent works in a chat: stop it first');
@@ -412,28 +358,6 @@ async function change(work) {
   const apps = running().filter(w => w.rest); unready();
   // One whose window was closed may still write what it was to keep.
   try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest && !one.shell).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); ready_soon(); }
-}
-let turning = Promise.resolve();
-/** Has `lock` hold the store's key from now on, or null, for the key as it is. One change at a time. */
-const relock = lock => turning = turning.catch(() => {}).then(async () => {
-  if (!lock === !keep.lock) throw new Error('another terminal changed the lock');
-  const {left} = await cosmic('relock', {pool: keep.pool, ...(lock ? {name: 'lock', text: JSON.stringify(lock), other: 'key'} : {name: 'key', text: to64(keep.key), other: 'lock'})});
-  // What was asked for holds as soon as its file is written.
-  keep.lock = lock;
-  if (!lock && left) throw new Error(`the lock could not be erased (${left}): the next load of the page may still ask for your passkey`);
-  if (left) throw new Error(`this tab is locked now, but the open key could not be erased (${left}): load the page again, which tries it once more`);
-});
-/** Removes the stores but `but`, each whole or not at all, and what another version of the page kept, where nothing holds it. */
-async function clear(but) {
-  const root = await navigator.storage.getDirectory(), names = [];
-  for await (const [name] of root.entries()) if (name !== but) names.push(name);
-  for (const name of names) for (let left = 50; ; left--) {
-    try { await root.removeEntry(name, {recursive: true}); break; } catch (error) {
-      if (error.name === 'NotFoundError' || !STORE.test(name)) break;
-      if (left === 0) throw new Error('The files are in use and were not erased: ' + ELSEWHERE);
-      await new Promise(done => setTimeout(done, 100));
-    }
-  }
 }
 let leaving = false;
 async function erase() {
@@ -479,7 +403,7 @@ function elsewhere(news, begun = true) {
   return deciding ??= (async () => {
     const {choose} = await import('./carry.js');
     await choose(news, async theirs => {
-      if (begun && theirs && reporting?.()) throw new Error('Your words on auto mode are not sent yet: press Escape, and send or close them first.');
+      if (begun && theirs && reporting()) throw new Error('Your words on auto mode are not sent yet: press Escape, and send or close them first.');
       const reload = begun && theirs, settle = () => cosmic('store', {what: 'settle', theirs, reload, stamp: stamp()});
       if (!reload) { const {aside, said} = await settle(); if (aside.length) await kernel.next(() => kernel.told(aside)); return put_aside(said); }
       await change(async () => { await typed_kept(); await settle(); leaving = true; });
@@ -549,160 +473,12 @@ async function desktop(make) {
   // After the command line has loaded, so that nothing is loaded twice.
   all.then(() => { loaded = true; ready_soon(); ruled(); return kept(); }).catch(error => note(error.message));
 }
-/** Whether a link's question waits for its answer, or for the tailnet. */
-let asking = false;
-/** Asks whether to join the tailnet that a link brought a key for: whoever made the link may be anyone. */
-async function invite() {
-  // Whoever opened this page may change its address: the question on the screen stays the one that is answered.
-  if (asking) { try { invitation(); } catch { /* It is dropped all the same. */ } return note('A second link was not used: one is being answered.'); }
-  if (invited_to_store()) return keep_here();
-  const was = await cosmic('hello'), w = show('invitation', 'Join a tailnet?', 520, 360);
-  const say = (...words) => { w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))); };
-  let link;
-  try { link = invitation(); } catch (error) { return say(`The link that opened this page cannot be used: ${error.message}.`); }
-  if (!link) return;
-  if (joining && !was.control) return say('This tab is joining a tailnet already. The link that opened this page was not used.');
-  if (was.control) return say(`This tab is a machine of ${new URL(was.control).host} already. The link that opened this page was not used.`, 'To use it, type `cosmic tailscale logout`, then open the link again.');
-  const host = new URL(link.server ?? TAILSCALE).host;
-  say(`The link that opened this page wants to add this tab to the tailnet, a private network, that ${host} controls.`,
-    ...(link.server && link.server !== TAILSCALE ? [] : ['That is Tailscale itself. The link does not say whose tailnet it is.']),
-    'Its owner and its machines will see this tab as a machine named "cosmic", and the names you open there lead where its owner says. They do not see your files unless you serve them.',
-    'Join only if you know who gave you the link.', ...(tab.unsealed() ? ['A passkey seals what this tab keeps, the key of its machine first. A lost passkey means lost files.'] : []));
-  const no = el('button', 'Do not join', {className: 'main', onclick: () => { w.node.querySelector('.close').click(); }});
-  // Not at once: a click that was on its way when the page came to the front is no answer.
-  const bare = !tab.unsealed(), yes = el('button', bare ? `Join ${host}` : 'Join, sealed by a passkey', {disabled: true}), without = bare ? [] : [el('button', 'Join without one', {disabled: true})], tools = el('div', null, {className: 'answers'});
-  const over = new AbortController(), {signal} = over;
-  let timer;
-  const settle = () => { clearTimeout(timer); const both = [yes, ...without], set = off => { for (const one of both) one.disabled = off; }; set(true); if (!document.hidden && document.hasFocus()) timer = setTimeout(set, 1000, false); };
-  addEventListener('focus', settle, {signal}); addEventListener('blur', settle, {signal}); document.addEventListener('visibilitychange', settle, {signal});
-  asking = true; covered('invite', true); settle();
-  const go = async seal => {
-    // Without the passkey that was asked for, nobody joins.
-    if (seal && !tab.locked()) {
-      say('Your browser asks twice: to make a passkey, then to use it.');
-      try { await tab.lock(); } catch (error) {
-        if (link) { say(`This tab is not sealed, and has not joined: ${error.message}`); yes.textContent = 'Try the passkey again'; w.body.append(tools); settle(); }
-        return;
-      }
-    } else if (!bare && !seal) await tab.leave_open();
-    if (!link) return;
-    const {key, server = TAILSCALE, control} = link; link = null;
-    const clean = error => String(error.message).replaceAll(key, 'the key');
-    over.abort(); clearTimeout(timer);
-    let gone = false;
-    const close = 'To close this window gives it up.';
-    w.gone = () => { gone = true; asking = false; covered('invite', false); tab.down().catch(() => {}); };
-    say(`Joining ${host}… ${close}`);
-    try {
-      const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, let: true, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
-      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); if (windows.get('invitation') === w) open('machines');
-    } catch (error) { say(`The tab did not join: ${clean(error)}`); }
-    if (!gone) { asking = false; covered('invite', false); w.gone = undefined; }
-  };
-  w.gone = () => { link = null; asking = false; covered('invite', false); over.abort(); clearTimeout(timer); if (!bare) tab.unask(); };
-  yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
-  tools.append(no, yes, ...without); w.body.append(tools); no.focus();
-}
 /** Opens the example `name` of the pages to read in an editor. It is no file until the person saves or runs it, and one that they have stays theirs. */
 async function try_here(name) {
   const path = name.replace(/^cosmic\./, '').replaceAll('.', '_') + '.tl', got = /^[\w.-]+$/.test(name) && await fetch(`/try/${name}.txt`);
   if (!got?.ok) throw new Error(`there is no example ${name}`);
   const text = await got.text(), theirs = (await cosmic('files')).files.some(file => file.path === path);
   await edit(path, theirs ? undefined : text, true);
-}
-/** `cosmic store ask` in a window: words for the owner of the store, who alone can read them. */
-async function ask_here() {
-  const w = show('ask', 'Ask for an invite', 520, 460), say = text => w.body.replaceChildren(el('p', text, {className: 'empty'})), given = {words: ['store', 'ask']};
-  const first = await tab.store(given).catch(error => ({text: `You cannot ask now: ${error.message}`}));
-  if (!first.question) return say(first.text);
-  say('Your desktop can be kept for your other devices, sealed so that nobody else reads it. There is little room yet, so it takes an invite.');
-  const words = el('textarea', null, {className: 'words', rows: 5, maxLength: 4000, placeholder: first.question.trim()}), wrong = el('p', '', {className: 'empty'}), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
-  send.onclick = async () => {
-    send.disabled = true;
-    try {
-      let got = await tab.store({...given, typed: words.value});
-      if (got.question) got = await tab.store({...given, typed: 'yes', held: got.held});
-      say(got.text);
-    } catch (error) { wrong.textContent = `That did not work: ${error.message}`; send.disabled = false; }
-  };
-  tools.append(send); w.body.append(words, el('p', 'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', {className: 'empty'}), wrong, tools); words.focus();
-}
-/** Whether a report that is open has words of the person's that are not sent. */
-let reporting = null;
-/** The most bytes of one part of a report, which the store takes three of. */
-const REPORT_MOST = 30000;
-/** Has the person tell the owner of the store that auto mode was wrong, over all windows, where no agent reads, moves or styles it. All that goes
- *  stands in its field, where the person writes, and cuts what they keep to themselves: what it said of `does`, and, where they add them, their
- *  `request` and the agent's `code`. */
-function report_judge({does, answer, why, request, code}) {
-  const short = text => { const bytes = encoder.encode(text); return bytes.length > REPORT_MOST ? decoder.decode(bytes.slice(0, REPORT_MOST)).replace(/\uFFFD+$/, '') + '\n…' : text; };
-  // The host is what it is about, and stays though it may look like a key.
-  const host = /(?:connect to |:\/\/(?:[^/\s@]*@)?)(\[[^\]\s]*\]|[^/\s:]+)/.exec(does)?.[1], safe = text => host ? text.split(host).map(bare).join(host) : bare(text);
-  const begins = 'What should it have done?\n', first = short(`${begins}\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${safe(does)}.\nIts reason: ${safe(why)}`);
-  const box = el('dialog', undefined, {id: 'carry'}), words = el('textarea', first, {className: 'words', rows: 10, maxLength: REPORT_MOST}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
-  const send = el('button', 'Send, sealed', {className: 'main', disabled: true}), shut = el('button', 'Close', {onclick: () => leaves() && box.close()});
-  const more = [['Add what I asked for', 'I asked for', request], ["Add the agent's code", "The agent's code", code]].filter(([, , text]) => text).map(([says, head, text]) => {
-    const button = el('button', says, {onclick: () => { button.hidden = true; sure = false; words.value += `\n\n${head}:\n${safe(short(text))}`; words.scrollTop = words.scrollHeight; }});
-    return button;
-  });
-  let sure = false, sends = false, warned;
-  /** Whether it may close: words of theirs go at the second try alone. */
-  const leaves = () => {
-    if (sends) return false;
-    if (sure || !reporting?.()) return true;
-    sure = true; said.textContent = 'This is not sent. Close it again to drop it.';
-    return false;
-  };
-  const wait = is => { sends = is; sure = false; words.readOnly = is; for (const one of [send, shut, ...more]) one.disabled = is; };
-  send.onclick = async event => {
-    const held = words.value;
-    if (!event.isTrusted || event.detail > 1 || !held.trim()) return;
-    if (safe(held) !== held && warned !== held) { warned = held; said.textContent = 'This may hold a key or a password. It is not sent yet. If it holds none, press again.'; return; }
-    wait(true); said.textContent = 'One moment.';
-    let text;
-    try {
-      ({text} = await tab.store({words: ['feedback'], typed: 'short', held}));
-      words.remove(); send.remove(); for (const one of more) one.remove();
-    } catch (error) { text = `That did not work: ${error.message}`; }
-    wait(false); said.textContent = text;
-    // The browser may have closed it meanwhile.
-    if (!box.isConnected && box.contains(words)) shows();
-  };
-  words.oninput = () => { sure = false; };
-  box.addEventListener('cancel', event => { if (!leaves()) event.preventDefault(); });
-  const shows = () => { covered('report', true); reporting = () => box.contains(words) && words.value !== first; document.body.append(box); box.showModal(); };
-  box.addEventListener('close', () => { box.remove(); covered('report', false); reporting = null; });
-  tools.append(...more, shut, send);
-  box.append(el('h1', 'Was auto mode wrong?'), el('p', 'This goes to the owner of the store, and only they can read it. The server sees your invite, the time and the size. Change the text, or cut what you do not want to send.'), words, tools, said);
-  shows(); words.focus(); words.setSelectionRange(begins.length, begins.length); words.scrollTop = 0;
-  // A press that was on its way when it came up sends nothing.
-  setTimeout(() => { if (!sends) send.disabled = false; }, 1000);
-}
-/** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
-async function keep_here() {
-  asking = true;
-  const w = show('invitation', 'Keep your desktop?', 520, 340), say = (...words) => w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))), over = () => { asking = false; w.gone = undefined; };
-  let gone = false, link;
-  w.gone = () => { gone = true; asking = false; tab.unask(); };
-  try { link = invitation(); } catch (error) { over(); return say(`The link that opened this page cannot be used: ${error.message}.`); }
-  if ((await cosmic('store', {what: 'stands'})).on) { over(); return say('This desktop is stored already. The link that opened this page was not used.'); }
-  if (gone) return;
-  const given = {words: ['store', 'on'], typed: link.code}, no = el('button', 'Not now', {onclick: () => { w.node.querySelector('.close').click(); }}), yes = el('button', 'Keep it, with a passkey', {className: 'main', disabled: true}), tools = el('div', null, {className: 'answers'});
-  yes.onclick = async () => {
-    say('One moment…');
-    try {
-      let got = await tab.store(given);
-      if (got.passkey && !gone) { say(got.text); const {secret, title} = await tab.passkey(got.passkey); Object.assign(given, {secret: to64(secret), title}); if (!gone) got = await tab.store(given); }
-      // What was closed half way goes no further, and what ended then is told all the same.
-      if (gone) return given.secret && !got.passkey ? note(got.text) : undefined;
-      say(got.text); over();
-    } catch (error) { if (gone) return given.secret ? note(`Your desktop may not open elsewhere yet: ${error.message}. \`cosmic store\` says how it stands.`) : undefined; delete given.secret; yes.textContent = 'Try again'; say(`That did not work: ${error.message}`); w.body.append(tools); }
-  };
-  say('You are invited to keep this desktop: its files, keys and windows are saved as you work, and your passkey opens it on your other devices.',
-    'It is sealed on this device, so nobody else can read it, not even the server. A lost passkey means lost files.',
-    'If you have a stored desktop on another device already, type `cosmic store open` in the terminal instead.');
-  // Not at once, as an answer that was on its way is none.
-  tools.append(no, yes); w.body.append(tools); no.focus(); setTimeout(() => { yes.disabled = false; }, 1000);
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
@@ -741,7 +517,7 @@ async function kept() {
 
 // --- the windows, and what a reload brings back -------------------------------------------------
 const frame = frames({
-  events, loses: w => w.unsaved && (w.unkept?.() === undefined || too_long(w)),
+  events, loses,
   opens(w) {
     w.node.querySelector('.seek').onclick = () => seeks.open(w);
     w.node.querySelector('header > .stop').onclick = () => stops(w); w.node.addEventListener('turn', () => run_shown(w));
@@ -752,7 +528,7 @@ const frame = frames({
   closes(w) { seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(w.node); if (OWN[w.key]) ready_soon(300); },
 }), {windows, stack, in_front, front, ahead, framed, show, marked, shown} = frame;
 const {closed, closed_read, contents, reopened, removes, puts_by, keep_shape, reopen, leave_sites, free, comes, placing, tries} = shapes({
-  cosmic, kernel, tab, note, name: NAME, frames: frame, tagged, shows, over: () => leaving || !worker,
+  cosmic, kernel, tab, note, name: NAME, frames: frame, tagged, shows, over: () => leaving || !lives(),
   opens: {own: open, app: opened, view, edit, chat, chat_key: () => chat_key(free_chat()), terminal: was => shellWindow(true, was), site: (...what) => browse(...what)},
 });
 /** Closes the windows of sites, and has each host asked for anew: the next network may be another's. */
@@ -766,6 +542,8 @@ async function back() {
   front(top); ((!top.terminal && top.chat?.text) || (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
 }
 const seeks = finding(in_front, text => search(text));
+
+const {invite, ask_here, report_judge, reporting} = questions({cosmic, tab, note, show, windows, opens: open, joining: () => joining, TAILSCALE});
 
 // --- the agents of the terminals ----------------------------------------------------------------
 const agents = new Map(), asker = new Asker($('ask'));
@@ -864,7 +642,7 @@ const desk = {
     const wrong = [], text = new TextDecoder(), status = await kernel.start(['agent', 'show', '--json'], {inside: true, env: {HOME: '/home/tab', XDG_DATA_HOME: sessions_of(id)}, out: (bytes, fd) => fd === 2 ? void wrong.push(decoder.decode(bytes)) : out(text.decode(bytes, {stream: true}))}).done;
     if (status) throw new Error(wrong.join('').trim() || 'its session could not be read');
   },
-  settings, view: visit, meant: tab.meant, closed, contents, reopened, removes,
+  settings, view: visit, meant: tab.meant, closed, contents, reopened, removes, loses,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -933,7 +711,7 @@ const running = () => [...windows.values()].flatMap(w => w.shown ? [w, w.shown] 
 const {browse, browse_out, piece} = sites({cosmic, kernel, tab, hosts, asker, windows, shows: (key, url, agent, id) => marked(show(key, url, 780, 560, {id}), agent), finds: w => seeks.open(w), offers: (...got) => offered_at(...got)});
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (!leaving && (reporting?.() || document.querySelector('#remark:not([hidden]) textarea')?.value.trim() || [...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
+  if (!leaving && (reporting() || document.querySelector('#remark:not([hidden]) textarea')?.value.trim() || [...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
 const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log: () => own('log'), guide, pen: () => pen.starts(), chat: last_chat, agent: () => { another_chat(talk()?.next); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
@@ -1373,7 +1151,7 @@ function talked(w, {number, titled}) {
       // What the person did not write says so: `Auto.serve` in cmd/cosmic/agent_auto.tl.
       agent.by_person = true;
       // What happened while no program of it ran is news to the next.
-      agent.seen = seen.heard ??= agent.seen; agent.heard = seen.read ??= agent.heard;
+      agent.heard = seen.heard ??= agent.heard;
       const program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', XDG_DATA_HOME: w.sessions}});
       agent.begin(program);
       return {agent, program};
@@ -1498,7 +1276,7 @@ function teal(w) {
     async follows(path, hand, gives) {
       const [, window] = /^\/dev\/windows\/(\w+)\/session$/.exec(path) ?? [];
       if (!window) throw new Error(`${path} is not to be followed: want /dev/windows/ID/session`);
-      return hand.act('session', {window, gives, over() {}, all: window === w.id && !!w.chat});
+      return hand.does('session', {window, gives, over() {}, all: window === w.id && !!w.chat});
     },
     async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; if (w.chat) named_files(page, new Set((await tab.files()).map(({path}) => path))); const all = [...page.childNodes]; for (const node of all) node.markup = node.outerHTML ?? node.data; linked(page, go); return all; }},
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
@@ -1639,36 +1417,28 @@ async function land() {
   const [first] = await stores(), store = first?.whole ? first : null;
   // What was left where a store was made, or erased, and that was cut off.
   await clear(store?.name);
-  if (!store) {
-    Object.assign(keep, {pool: `${BASE}-${Date.now()}`, key: crypto.getRandomValues(new Uint8Array(32))});
-    return desktop(true);
-  }
+  if (!store) { uses(null); return desktop(true); }
   // One from before a store had a key.
   if (!store.lock && !store.key) {
     await lingered;
     return splash('A new version', 'The files in this tab are from an older version of the desktop, which this one does not open. Start over erases them, and gives you a new desktop.', '', null, true);
   }
-  Object.assign(keep, {pool: store.name, lock: store.lock});
+  uses(store);
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
     let wrong = '';
     // Which passkey to look for, by the desktop that it was made for: an older one has no name of its own.
     const {title = ''} = keep.lock, called = title && `Its passkey is "${title}".`;
-    if (store.key) await new Promise((done, fail) => {
-      const one = new Worker(beside('worker.js'), {type: 'module'}), ends = error => { one.terminate(); if (error) fail(new Error(error)); else done(); };
-      one.onmessage = ({data}) => ends(data.error ?? data.value.left); one.onerror = event => ends(event.message || 'the worker did not start');
-      one.postMessage({do: 'relock', pool: keep.pool, other: 'key'});
-    }).catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
+    if (store.key) await erase_key().catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
     await lingered;
     return splash('This tab is locked', wrong || called, 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
       try { keep.key = await Lock.open(keep.lock); $('note').textContent = 'Opening…'; await desktop(); } catch (error) {
-        if (worker) return note(error.message);
+        if (lives()) return note(error.message);
         $('note').textContent = `${error.name === 'NotAllowedError' ? 'No passkey came. That was cancelled, or the password app did not open, or does not have it any more: it may be among the items deleted there.' : error.message || 'This passkey does not open the store.'} ${called}`;
       } finally { $('act').disabled = false; }
     }, true);
   }
-  keep.key = from64(store.key);
   await desktop();
 }
 /** What names the desktop in the cosmic that serves this page, or undefined. */

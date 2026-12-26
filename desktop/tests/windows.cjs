@@ -52,8 +52,8 @@ await run(`(echo '<h1>Sums</h1>'; echo '<p>two</p>') > /dev/windows/${drawn}/bod
 // Both ways at once is refused, and leaves the shell be; a page is read as its text.
 assert.match(await run(`cat <> /dev/windows/${two}/ctl || echo failed`),/not both[^]*failed$/);
 await run(`echo '<h1>Orders</h1><p>17 are <b>open</b></p>' > page.html`);await run('open page.html');const page=(await ids()).at(-1);assert.match(await run(`cat /dev/windows/${page}/body`),/# Orders\s+17 are \*\*open\*\*/);await run(`echo close > /dev/windows/${page}/ctl`);
-// A text of the person's that is not saved holds its window open.
-await p.locator('textarea[data-path="one.txt"]').fill('new words');assert.equal(await run(`cat /dev/windows/${one}/body`),'new words');assert.match(await run(`echo close > /dev/windows/${one}/ctl`),/one\.txt, holds a text of the person.s that is not saved/);
+// A text that is not saved stays with its window when that closes, and is there when it opens again.
+await p.locator('textarea[data-path="one.txt"]').fill('new words');assert.equal(await run(`cat /dev/windows/${one}/body`),'new words');assert.equal(await run(`echo close > /dev/windows/${one}/ctl && cat /dev/windows/${one}/body`),'new words');await run(`open ${one}`);await p.waitForFunction(()=>document.querySelector('textarea[data-path="one.txt"]')?.value==='new words');
 assert.equal(await run(`echo close > /dev/windows/${two}/ctl && echo closed`),'closed');assert.deepEqual(await ids(),[main,one]);assert.deepEqual(await lists(),[main,one]);
 // What happens comes as lines, while the shell goes on: the rest of a pipe works, and Ctrl-C ends it.
 await t.type(`cat /dev/events | grep opened | tr a-z A-Z`);await p.waitForTimeout(300);await p.evaluate(()=>tab.edit('three.txt'));await p.waitForFunction(()=>/"WHAT":"OPENED".*THREE.TXT/.test(document.querySelector('.term').innerText));
@@ -61,21 +61,23 @@ await p.locator('.live .entry').first().focus();await p.keyboard.press('Control+
 // An agent reads the person's terminal by it, with no key in what it reads.
 await run('echo sk-or-v1-0123456789abcdef0123456789abcdef');
 const said=await p.evaluate(async line=>{const agent=tab.kernel.hand();try{return await agent.act('shell',{line});}finally{agent.end();}},`cat /dev/windows/${main}/body`);
-const heard=await p.evaluate(async()=>{const agent=tab.kernel.hand();agent.typed=false;try{await tab.kernel.write('news.txt',new TextEncoder().encode('x'));return await agent.act('shell',{line:'grep -m1 news.txt /dev/events'});}finally{agent.end();}});assert.match(heard.output,/"what":"file","path":"news.txt"/);
+const heard=await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await tab.kernel.write('news.txt',new TextEncoder().encode('x'));return await agent.act('shell',{line:'grep -m1 news.txt /dev/events'});}finally{agent.end();}});assert.match(heard.output,/"what":"file","path":"news.txt"/);
 assert.equal(said.status,0);assert.match(said.output,/hello from one/);assert(!/0123456789abcdef/.test(said.output),said.output);
-// What an agent saves leaves the old text, and what it reads of the events is still there for `wait`.
+// What an agent saves leaves the old text.
 const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const {window}=await agent.act('open',{what:'two.txt'});await tab.edit('two.txt');const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;
   document.activeElement.blur();await line(`echo agents > /dev/windows/${id}/body; echo save > /dev/windows/${id}/ctl`);const free=document.activeElement===document.body;
   const reads=line('grep -m1 nothing-like-it /dev/events > /dev/null');await new Promise(done=>setTimeout(done,500));tab.desk.events.tell('file',{path:'nothing-like-it'});await reads;
-  return {free,old:(await line('cat .old/two.txt')).output,now:(await line('cat two.txt')).output,ended:(await agent.act('wait',{what:['ended'],seconds:1})).events.length>0};}finally{agent.end();}});
+  // What comes while nobody reads is told to the next that does.
+  tab.desk.events.tell('file',{path:'between-two'});await line('grep -m1 between-two /dev/events');
+  return {free,old:(await line('cat .old/two.txt')).output,now:(await line('cat two.txt')).output};}finally{agent.end();}});
 // What the person typed in it is theirs, so an agent that writes the file next leaves it in .old/.
 await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
-assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&kept.ended,JSON.stringify(kept));
+assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free,JSON.stringify(kept));
 // What runs in a window is told there, and ended there: a line of a terminal, and what was left behind its prompt.
 const other=await p.evaluate(async()=>{await tab.open('another');return tab.desk.windows().find(w=>w.terminal&&!w.main).id;}),second=p.locator('.window.front .live .entry');await second.waitFor();
 for(const [line,runs] of [['sleep 600','sleep 600'],[`cosmic -e 'while true do end' &`,`cosmic -e 'while true`],['sleep 600 & sleep 500','sleep 600 & sleep 500, sleep 600'],['(sleep 600; echo no) &','(']]){
   await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill(line);await second.press('Enter');await p.waitForFunction(([id,runs])=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(', ').startsWith(runs),[other,runs]);
-  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));const read=async()=>JSON.parse(await p.evaluate(async id=>{const agent=tab.kernel.hand();try{return JSON.stringify(agent.look().windows.find(w=>w.window===id));}finally{agent.end();}},other));
+  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));const read=async()=>JSON.parse(await p.evaluate(async id=>{const agent=tab.kernel.hand();try{return JSON.stringify(agent.rows().find(w=>w.window===id));}finally{agent.end();}},other));
   const told=await read();assert(told.runs?.startsWith(runs),JSON.stringify(told));await p.evaluate(async id=>{const agent=tab.kernel.hand();try{await agent.act('shell',{line:`echo stop > /dev/windows/${id}/ctl`});}finally{agent.end();}},other);
   await p.waitForFunction(id=>!tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).length,other);assert.equal((await read()).runs,undefined);
 }
@@ -97,7 +99,7 @@ const were=await ids();await p.evaluate(async()=>{const agent=tab.kernel.hand();
 await p.evaluate(async()=>{const write=text=>tab.kernel.write('both.txt',new TextEncoder().encode(text));await write('first');await tab.desk.view('both.txt');await tab.edit('both.txt');tab.desk.front(tab.desk.windows().find(w=>w.main));await write('second');});
 await p.waitForFunction(()=>[...document.querySelectorAll('.window pre.text')].some(one=>/second/.test(one.textContent)),null,{timeout:5000});assert(await p.evaluate(()=>tab.desk.windows()[0].main===true));
 // The label of a window comes back with it.
-await p.evaluate(async window=>{const agent=tab.kernel.hand();try{await agent.act('label',{window,label:'build'});}finally{agent.end();}},main);
+await p.evaluate(async window=>{const agent=tab.kernel.hand();try{await agent.does('label',{window,label:'build'});}finally{agent.end();}},main);
 const held=()=>p.evaluate(()=>tab.desk.windows().filter(w=>!w.agent||w.app).map(w=>`${w.id} ${w.app?w.file:w.page?.url??w.key.replace(/ \d+$/,'')}`).sort());
 await p.evaluate(async()=>{for(const [name,text] of [['page.html','<title>Page</title>hi'],['apps/plain.tl','return {}']])await tab.kernel.write(name,new TextEncoder().encode(text));tab.desk.open('files');await tab.desk.view('page.html');await tab.desk.view('apps/plain.tl');tab.desk.front(tab.desk.windows().find(w=>w.main));});;const stood=await held();
 await p.waitForTimeout(6500);await p.reload();await p.waitForFunction(()=>document.querySelector('.window.first h2')?.textContent==='Terminal (build)',null,{timeout:30000});
