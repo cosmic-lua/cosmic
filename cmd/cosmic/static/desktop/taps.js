@@ -66,7 +66,7 @@ const TOUCHED = IOS || (/Macintosh/.test(navigator.userAgent) && navigator.maxTo
 /** Lets text of a terminal be selected on an iPhone while its prompt has the focus. iOS takes a long press beside a field that is typed in for a tap,
  *  and shows no selection there: so the word is selected here, and the field gives up the focus, and with it the keyboard. */
 function selects(desk) {
-  const typed_in = () => PHONE.matches && document.activeElement?.closest('.live') ? document.activeElement : null, beside = node => node?.closest?.('.term') && !node.closest('.live, a, button, .types');
+  const typed_in = () => (PHONE.matches || TOUCHED) && document.activeElement?.closest('.live') ? document.activeElement : null, beside = node => node?.closest?.('.term') && !node.closest('.live, a, button, .types');
   let waits, from = null, chose = false;
   const ends = () => { clearTimeout(waits); from = null; };
   desk.addEventListener('touchstart', event => {
