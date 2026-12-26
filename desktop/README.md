@@ -3,7 +3,7 @@
 The page at https://use.cosmic.as: a desktop in a browser tab whose terminal runs cosmic. `cosmic desktop` serves it from
 the cosmic's own file; here is what publishes it for a server of plain files, and what tests it.
 
-- `../cmd/cosmic/static/desktop/` is the page, which a cosmic carries. Its `host.mjs` is a link to that of `core/wasm`.
+- `../cmd/cosmic/static/desktop/` is the page, which a cosmic carries. Its `host.mjs` and its `worker_http.mjs` are links to those of `core/wasm`.
 - `programs.sh` makes its program in `out/`, which is not kept here: cosmic, as `core.wasm` and its database in parts of 256 KB. The pages a start reads lie in the first parts,
   so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
   fetches it. Any server of plain files will do: no part of a file is ever asked for.

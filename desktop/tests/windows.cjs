@@ -61,7 +61,7 @@ for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such lin
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
 await run(`echo 'local Fs, Proc, Child = require("cosmic.fs"), require("cosmic.proc"), require("cosmic.child") local word = ... if word == "in" then local f = Fs.open_write("/dev/windows/${two}/ctl")! f:write("place 60 70 400 300")! f:close()! print(Fs.read("/dev/windows/${two}/body")!) else local argv, env, fds = Proc.relaunch_command({ "in" }) local ran = Child.run(argv!, { env = env, fds = fds, timeout_ns = 9000000000 })! print(ran.code) end' > child.tl`);
-const childs=await run('cosmic run child.tl');assert.match(childs,/^hello from two[^]*\n0$/,childs);assert.equal((await row(two)).x,60);
+const childs=await run('cosmic child.tl');assert.match(childs,/^hello from two[^]*\n0$/,childs);assert.equal((await row(two)).x,60);
 // The text of an editor is another, in parts as they are written, kept by `save`, and Undo brings the old one back.
 const area=p.locator('textarea[data-path="two.txt"]');
 await run(`(echo 'né w'; echo more) > /dev/windows/${two}/body`);assert.equal(await area.inputValue(),'né w\nmore\n');assert.equal(await run('cat two.txt'),'hello from two.txt');

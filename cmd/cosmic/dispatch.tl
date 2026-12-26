@@ -526,39 +526,16 @@ function Dispatch.main(argv: {string}): integer
   if word == "--profile" then
     return profiled(argv, Dispatch.main)
   end
-  -- Read as `help run` and `help eval` before a lean tool is built again below, which this call does itself.
+  -- Read as `help eval` before a lean tool is built again below, which this call does itself.
   local second_word = argv[2]
-  if (word == "run" or word == "eval" or word == "-e") and (second_word == "--help" or second_word == "-h") then
-    return Dispatch.main({ "help", if word == "run" then "run" else "eval" end })
+  if word == "-e" and (second_word == "--help" or second_word == "-h") then
+    return Dispatch.main({ "help", "eval" })
   end
   -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version`, or an editor's
   -- session it was handed, runs on it. Where it cannot be built, it still says what its commands are.
   if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
     local lean = require("internal.build.reboot").lean_exit(argv)
     if lean ~= nil and not asks_help(argv) then return lean end
-  end
-  -- `run`, `eval` and `version` name the pages `cosmic help run`, `help eval` and `help version`, so each word is
-  -- taken as its page's short form: `eval` as `-e`, `version` as `--version` and `run <file>` as `<file>`.
-  if word == "eval" or word == "version" then
-    local spelled: mut {string} = { if word == "eval" then "-e" else "--version" end }
-    for slot = 2, #argv do
-      spelled[#spelled + 1] = argv[slot]
-    end
-    argv, word = spelled, spelled[1]
-  elseif word == "run" then
-    -- Any other word goes on as a file run, whose own messages name a missing file, a Lua file or a directory.
-    local file = argv[2]
-    if file == nil or file == "help" or (file:sub(1, 1) == "-" and file ~= "--standalone" and file ~= "-") or
-        (file ~= "--standalone" and file:sub(-3) ~= ".tl" and spec_of(file) ~= nil) then
-      log:complain("run takes a file to run, `cosmic run <file.tl> [args]`, `cosmic run -` for standard input, or `cosmic run --standalone " ..
-          "<file.tl>`, not " .. (if file ~= nil then file else "nothing" end) .. "; see `cosmic help run`")
-      return 2
-    end
-    local shifted: mut {string} = {}
-    for slot = 2, #argv do
-      shifted[#shifted + 1] = argv[slot]
-    end
-    argv, word = shifted, file
   end
   -- Before `-e` and `-` too, which check their chunk as a file is checked: a withheld global's refusal there says what
   -- to use instead, as a file's does.
@@ -824,9 +801,8 @@ function Dispatch.main(argv: {string}): integer
     local exists_status, _ = Fs.status(verb)
     local exists = exists_status ~= nil and exists_status.exists
     if exists ~= true then
-      -- The verbs typed by their names: all but `standalone`, which is typed `--standalone` (or
-      -- `run --standalone`).
-      local untyped: {string:boolean} = { standalone = true }
+      -- The verbs typed by their names: all but those `cosmic help` names a page of and a file or an option runs.
+      local untyped: {string:boolean} = { run = true, standalone = true, eval = true, version = true }
       local typed: mut {string} = {}
       for _, known in ipairs(require("cmd.cosmic.cli").order) do
         if untyped[known] == nil then typed[#typed + 1] = known end
