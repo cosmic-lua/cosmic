@@ -16,7 +16,7 @@ import {dropping, raster} from './drop.js';
 import {commenting, quoted} from './comment.js';
 import {finder, finding} from './find.js';
 import {colored, editor} from './highlight.js';
-import {runs_app} from './views.js';
+import {HOLD_MS, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 import {taps} from './taps.js';
 
@@ -1475,7 +1475,10 @@ function browse(url, from, {agent, title, html} = {}) {
   const tools = el('div', null, {className: 'tools'}), back = el('button', '←', {ariaLabel: 'Back'}), again = el('button', '↻', {ariaLabel: 'Load again'});
   const where = el('input', null, {ariaLabel: 'Address', spellcheck: false, autocapitalize: 'off'}), keep = el('button', 'Keep');
   tools.append(back, again, where, keep);
-  let frame, now, turn = 0;
+  let frame, now, turn = 0, holds_on;
+  // The page and, below it, the one before, which is only seen, until the page is painted: the window is never blank between them.
+  const frames = el('div', null, {className: 'frames'});
+  const appears = () => { clearTimeout(holds_on); holds_on = undefined; frame.classList.remove('unseen'); for (const one of [...frames.children]) if (one !== frame) one.remove(); };
   w.kind = () => { const at = now?.url ?? url; return is_drawn && at === DRAWN ? 'drawing' : plain.test(at) ? 'file' : 'site'; };
   w.site = () => { const at = now?.url ?? url; return plain.test(at) ? '' : URL.canParse(at) ? new URL(at).origin : at; };
   w.says = async () => { await settled; return {type: now?.type ?? '', body: to64(now?.bytes ?? new Uint8Array())}; };
@@ -1537,7 +1540,7 @@ function browse(url, from, {agent, title, html} = {}) {
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
     const mine = ++turn; rests();
-    where.value = next; w.title('Loading ' + unsigned(next)); keep.textContent = 'Keep';
+    where.value = next; if (!plain.test(next)) w.title('Loading ' + unsigned(next)); keep.textContent = 'Keep';
     let page;
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
     else try {
@@ -1567,7 +1570,7 @@ function browse(url, from, {agent, title, html} = {}) {
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
     now?.over.abort();
-    page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
+    const was = w.site(); page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
@@ -1586,6 +1589,7 @@ function browse(url, from, {agent, title, html} = {}) {
         // Each is said once: a page that found its way to the port says no more by it.
         if ((data.ready || data.still) && heard.has(data.ready ? 'ready' : 'still')) return;
         if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
+        if (data.painted) return appears();
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
         if (data.ready) { port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
@@ -1659,7 +1663,11 @@ function browse(url, from, {agent, title, html} = {}) {
       };
       fresh.contentWindow.postMessage('open', '*', [port2]);
     };
-    w.body.querySelector('.still')?.remove(); frame?.over(); frame?.remove(); frame = fresh; port_now = null; w.body.append(fresh);
+    w.body.querySelector('.still')?.remove(); frame?.over(); frame = fresh; port_now = null;
+    // Nothing of one site stands under the address of another.
+    if (was !== w.site()) frames.replaceChildren();
+    for (const one of [...frames.children]) if (one.classList.contains('unseen')) one.remove(); else one.inert = true;
+    fresh.className = 'unseen'; frames.append(fresh); holds_on ??= setTimeout(appears, HOLD_MS);
   }
   back.onclick = () => { if (past.length > 1) { past.pop(); const {url: to, from} = past.at(-1); go(to, {from}, false); } };
   again.onclick = () => { rests(); noes = 0; go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false); };
@@ -1671,7 +1679,7 @@ function browse(url, from, {agent, title, html} = {}) {
     try { await tab.write(leaf + end, now.bytes); keep.textContent = 'Kept'; } catch (error) { w.title(error.message); }
   };
   w.gone = () => { turn++; frame?.over(); rests(); };
-  w.body.append(tools);
+  w.body.append(tools, frames);
   if (is_drawn) w.draws(title, html); else go(url, {from});
   return w;
 }
