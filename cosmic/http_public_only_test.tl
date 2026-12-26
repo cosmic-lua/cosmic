@@ -5,7 +5,6 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fetch = require("cosmic.fetch")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
@@ -47,7 +46,7 @@ local function test_a_url_that_leads_to_this_machine_is_refused_before_a_connect
         assert(got == nil and tostring(why):find(said, 1, true) ~= nil, host .. ": " .. tostring(why))
       end
     end
-    local got, why = Fetch.request("http://127.0.0.1:" .. port .. "/", { public_only = true })
+    local got, why = Http.fetch("http://127.0.0.1:" .. port .. "/", { public_only = true })
     assert(got == nil and tostring(why):find("refused by public_only", 1, true) ~= nil, tostring(why))
     assert(had() == 0, tostring(had()))
     assert(Http.get("http://127.0.0.1:" .. port .. "/", { timeout_ns = Clock.seconds(20) }))
