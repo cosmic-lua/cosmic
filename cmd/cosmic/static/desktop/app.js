@@ -6,7 +6,7 @@ import {Kernel, from64, to64} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
-import {about, desks, fresh, hold, named as addressed, names as address, remove, tidy} from './desks.js';
+import {about, desks, first, fresh, hold, named as addressed, names as address, remove, tidy} from './desks.js';
 import {Agent, Asker, Hosts, named, plainly} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
@@ -371,7 +371,8 @@ async function erase() {
   if (!keep.pool || !await hold(keep.pool)) throw new Error(ELSEWHERE);
   halt();
   await remove(keep.pool);
-  if (!(await desks()).length) { Measure.forget(); localStorage.clear(); }
+  Measure.forget();
+  if (!(await desks()).length) localStorage.clear();
   leaving = true; address(''); location.reload();
 }
 /** Goes on as the tab was left: on its tailnet, where it was on one. */
@@ -642,7 +643,7 @@ async function keep_here() {
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
-  $('over').dataset.sure = 'yes'; $('over').textContent = 'Erase the keys and files?';
+  $('over').dataset.sure = 'yes'; $('over').textContent = 'Erase the keys and files of this desktop?';
 };
 
 // --- as an app --------------------------------------------------------------------------------
@@ -666,6 +667,8 @@ async function install() {
 /** Keeps this version for a start with no network: see sw.js. Only a published page has versions. */
 async function kept() {
   if (!navigator.serviceWorker || !VERSION) return;
+  // Held as long as the page is there: see sw.js.
+  navigator.locks.request('version ' + VERSION, {mode: 'shared'}, () => new Promise(() => {}));
   const registered = await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), {updateViaCache: 'none'});
   // Asked for on each start, so that one that is to end does so then.
   await registered.update().catch(() => {});
@@ -1802,36 +1805,40 @@ async function called() {
   await cosmic('called', {pool: keep.pool, name: id});
   if (addressed() || (await desks()).length > 1) address(id);
 }
-/** The desktop that the person picked of several. */
+/** Has the buttons of the gate do nothing while it works, so that no other desktop comes meanwhile, or gives them back. */
+const works = on => { for (const one of $('gate').querySelectorAll('button')) one.disabled = on; };
+/** The desktop that the person picked: its directory, and whether it is yet to be made. */
 let picked = null;
 /** Has the person pick one of the desktops `all`. */
 async function pick(all) {
   picked = null; await lingered;
   splash('Your desktops', 'Which one do you want to open?', '', null, false, [
-    ...all.map(one => [one.id || 'A desktop with no id yet', () => { picked = one.name; address(one.id); begin(); }, about(one)]),
-    ['A new desktop', () => { picked = fresh(); address(''); begin(); }], ['One that you stored', () => { address('open'); begin(); }]]);
+    ...all.map(one => [one.id || 'A desktop with no id yet', () => { picked = {name: one.name}; address(one.id); begin(); }, about(one)]),
+    ['A new desktop', () => { picked = {name: fresh(), anew: true}; address(''); begin(); }], ['One that you stored', () => { address('open'); begin(); }]]);
 }
 /** Brings the stored desktop that the person's passkey opens: `id`, where the address says which. */
 async function bring(id, all) {
   await lingered;
   const others = all.length ? [['Your desktops', () => { address(''); pick(all); }]] : [['Begin with a new one', () => { address(''); begin(); }]];
-  splash(id ? `Desktop ${id}` : 'Your stored desktop', `${id ? 'It is not in this browser. ' : ''}If you stored it, its passkey brings it here.`, 'Use its passkey', async () => {
-    const pool = fresh(), buttons = [...$('gate').querySelectorAll('button')], say = text => { $('note').textContent = text; };
-    for (const one of buttons) one.disabled = true;
+  splash(id ? `Desktop ${id}` : 'Your stored desktop', `${!id ? '' : all.some(one => !one.id) ? 'It is not in this browser, or it is one of those that have no id yet. ' : 'It is not in this browser. '}If you stored it, its passkey brings it here.`, 'Use its passkey', async () => {
+    const pool = fresh(), say = text => { $('note').textContent = text; };
+    works(true);
     try {
       const passkey = await Lock.ask(), given = {words: ['store', 'open', '--here'], secret: to64(passkey.secret), title: passkey.title, typed: 'yes'};
       say('Opening…');
-      await hold(pool);
+      if (!await hold(pool)) throw new Error(ELSEWHERE);
       Object.assign(keep, {pool, lock: null, key: crypto.getRandomValues(new Uint8Array(32))});
-      await start(true);
+      await start('to come');
       await tab.command({...given, locked: false}); await tab.sealed_by(passkey); await tab.command({...given, locked: true});
       const came = (await cosmic('store', {what: 'id'})).id, there = all.find(one => one.id === came);
-      if (there) { halt(); await remove(pool); picked = there.name; address(came); return begin(); }
+      if (there) { halt(); await remove(pool); picked = {name: there.name}; address(came); return begin(); }
+      await cosmic('called', {pool, name: came});
       address(came); halt();
+      if (id && came !== id) untold += `That passkey opens desktop ${came}, not ${id}.\n`;
     } catch (error) {
       if (keep.pool === pool) { halt(); keep.pool = null; await remove(pool).catch(error => note(error.message)); }
       say(error.name === 'NotAllowedError' ? NO_PASSKEY : error.message);
-      for (const one of buttons) one.disabled = false;
+      works(false);
       return;
     }
     // Its program starts anew, on what is there now.
@@ -1842,19 +1849,22 @@ const NO_PASSKEY = 'No passkey came. That was cancelled, or the password app did
 async function land() {
   // The site answers an address that it has no page for with this one.
   if (NAME === null) return splash('Nothing is here', 'No page has this address.', 'To the desktop', () => location.assign('/'));
+  Object.assign(keep, {pool: null, lock: null, key: undefined});
   const found = await desks(), all = found.filter(one => one.whole), id = addressed();
   await tidy(found);
-  let store = all.find(one => one.name === picked || (!picked && id && one.id === id)) ?? null;
+  let store = all.find(one => picked ? one.name === picked.name : id && one.id === id) ?? null;
+  // One that was picked and is gone was erased in another tab.
+  if (!store && picked && !picked.anew) return all.length ? pick(all) : (picked = null, address(''), land());
   if (!store && !picked && id !== 'new') {
     if (id) return bring(id === 'open' ? '' : id, all);
     // An example goes to a desktop that is open.
     if (all.length > 1) { store = TRY && !invited() ? all.find(one => one.open) ?? null : null; if (!store) return pick(all); }
     store ??= all[0] ?? null;
   }
-  const pool = store?.name ?? picked ?? fresh(), others = all.length > 1 ? [['Your desktops', () => { address(''); pick(all); }]] : [['Another desktop', () => pick(all)]];
+  const makes = !store && (picked || id === 'new'), pool = store?.name ?? (makes ? picked?.name ?? fresh() : await first()), others = all.length > 1 ? [['Your desktops', () => { address(''); pick(all); }]] : [['Another desktop', () => pick(all)]];
   // Loaded again, since the other tab may have another version of the page, or another store; but a link's key, which is held in
   // this page alone, would be lost.
-  if (!await hold(pool)) {
+  if (!pool || !await hold(pool)) {
     const taken = TRY && !invited() && await handed(TRY, pool), back = () => history.length > 1 ? history.back() : close();
     if (taken) return taken.why ? splash('The link did not work', `The desktop in your other tab says: ${taken.why}.`, 'Back', back)
       : splash('It is in your other tab', 'The desktop is open there, and the example is in a window of it.', 'Back', back);
@@ -1863,7 +1873,10 @@ async function land() {
   early();
   // Loaded again, it makes no other.
   if (id === 'new') address('');
-  Object.assign(keep, {pool, lock: store?.lock ?? null, key: undefined});
+  // Another tab may have changed its lock before it let go.
+  if (store) store = (await desks()).find(one => one.name === pool);
+  Object.assign(keep, {pool, lock: store?.lock ?? null});
+  if (store?.broken) throw new Error(store.broken);
   if (!store) {
     keep.key = crypto.getRandomValues(new Uint8Array(32));
     return desktop(true);
@@ -1885,11 +1898,11 @@ async function land() {
     }).catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
     await lingered;
     return splash(store.id ? `Desktop ${store.id} is locked` : 'This tab is locked', wrong || passkey, 'Unlock with your passkey', async () => {
-      $('note').textContent = ''; $('act').disabled = true;
+      $('note').textContent = ''; works(true);
       try { keep.key = await Lock.open(keep.lock); $('note').textContent = 'Opening…'; await desktop(); } catch (error) {
         if (worker) return note(error.message);
         $('note').textContent = `${error.name === 'NotAllowedError' ? NO_PASSKEY : error.message || 'This passkey does not open the store.'} ${passkey}`;
-      } finally { $('act').disabled = false; }
+      } finally { works(false); }
     }, true, others);
   }
   keep.key = from64(store.key);
@@ -1908,7 +1921,7 @@ async function arrive() {
   await cosmic('empty');
 }
 let landing = null;
-const stopped = error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !!keep.pool && !(error instanceof Unloaded));
+const stopped = error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !!keep.pool && !(error instanceof Unloaded), [['Your desktops', async () => { address(''); pick((await desks()).filter(one => one.whole)); }]]);
 function begin() { landing ??= land().catch(stopped).finally(() => { landing = null; }); }
 // Another desktop comes with a page of its own. What the page writes in the address itself is no such event.
 addEventListener('hashchange', () => { if (addressed()) location.reload(); });

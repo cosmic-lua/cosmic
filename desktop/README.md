@@ -233,6 +233,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
+[`desks.js`]: ../cmd/cosmic/static/desktop/desks.js
 [`desktop.yml`]: ../.github/workflows/desktop.yml
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
@@ -240,8 +241,6 @@ token: those go by the browser. The config and the token lie with the node's key
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
-[`desks.js`]: ../cmd/cosmic/static/desktop/desks.js
-[`tests/desks.cjs`]: tests/desks.cjs
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
@@ -259,6 +258,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs

@@ -10,31 +10,53 @@ export const names = id => history.replaceState(history.state, '', location.path
 /** The name of a desktop that is yet to be made. */
 export const fresh = () => `${BASE}-${Date.now()}`;
 
-let mine = null, release = null;
-/** Has this tab alone use the desktop in the directory `name`, and no other any more: whether it can. */
-export function hold(name) {
-  if (mine === name) return Promise.resolve(true);
-  release?.(); mine = release = null;
-  return new Promise((done, fail) => navigator.locks.request(name, {ifAvailable: true}, lock => {
-    if (!lock) return void done(false);
-    mine = name; done(true);
-    return new Promise(over => { release = over; });
-  }).catch(fail));
-}
+/** The lock that whoever has the desktop in the directory `name` holds. */
+const lock_of = name => 'desk ' + name;
+/** Whether a lock was given, which is held until its `release`, or as long as the page is there. */
+const locked = (name, mode, release = () => {}) => new Promise((done, fail) => navigator.locks.request(name, {mode, ifAvailable: true}, lock => {
+  done(!!lock);
+  return lock && new Promise(release);
+}).catch(fail));
 
-/** The desktops there are, those that were used last first. Each says whether it is `whole`, and `open` in another tab; `key` and `lock` open it. */
+let alone = null, mine = null, release = null;
+/** Has this tab alone use the desktop in the directory `name`, and no other any more: whether it can. */
+export async function hold(name) {
+  // A page from before a browser could have several takes this lock for itself, and erases every desktop but its own: never beside one.
+  if (!await (alone ??= locked(BASE, 'shared'))) { alone = null; return false; }
+  if (mine === name) return true;
+  release?.(); mine = release = null;
+  if (!await locked(lock_of(name), 'exclusive', over => { release = over; })) return false;
+  mine = name;
+  return true;
+}
+/** The directories of the desktops that tabs have now, this one's too. */
+const used = async () => new Set((await navigator.locks.query()).held.map(({name}) => name).filter(name => name.startsWith(lock_of(''))).map(name => name.slice(lock_of('').length)));
+/** Holds a desktop that is yet to be made, where there is none and no other tab makes one: its name, or null. */
+export const first = () => navigator.locks.request('desks', async () => {
+  if ((await used()).size || (await desks()).some(one => one.whole)) return null;
+  const name = fresh();
+  return await hold(name) ? name : null;
+});
+
+/** The desktops there are, those that were used last first. Each says whether it is `whole`, and `open` in another tab; `key` and `lock` open it.
+ *  One that cannot be read says why in `broken`. */
 export async function desks() {
-  const root = await navigator.storage.getDirectory(), all = [], used = new Set((await navigator.locks.query()).held.map(({name}) => name));
-  // One that is there and cannot be read is no reason to take it for less than it is.
+  const root = await navigator.storage.getDirectory(), all = [], others = await used();
+  others.delete(mine);
   const file = (at, name) => at.getFileHandle(name).then(file => file.getFile()).catch(error => { if (error.name === 'NotFoundError') return null; throw error; });
   const text = async (at, name) => await (await file(at, name))?.text() ?? '';
   // One half written is none: the other is there then.
-  const locked = async at => { try { return JSON.parse(await text(at, 'lock')); } catch (error) { if (error instanceof SyntaxError) return null; throw error; } };
+  const sealed = async at => { try { return JSON.parse(await text(at, 'lock')); } catch (error) { if (error instanceof SyntaxError) return null; throw error; } };
   for await (const [name, at] of root.entries()) {
     const [, made] = STORE.exec(name) ?? [];
     if (at.kind !== 'directory' || !(made || name === BASE)) continue;
-    const called = await file(at, 'id');
-    all.push({name, id: await called?.text() ?? '', at: called?.lastModified ?? Number(made ?? 0), whole: !made || await text(at, 'whole') === 'yes', open: used.has(name) && name !== mine, lock: await locked(at), key: await text(at, 'key')});
+    const one = {name, id: '', at: Number(made ?? 0), whole: true, open: others.has(name), lock: null, key: ''};
+    all.push(one);
+    try {
+      const called = await file(at, 'id'), lock = await sealed(at);
+      // One that was not opened since desktops have an address says its id in its passkey's name, where that is not older still.
+      Object.assign(one, {id: await called?.text() || /^cosmic (\w{4}),/.exec(lock?.title)?.[1] || '', at: called?.lastModified ?? one.at, whole: !made || await text(at, 'whole') === 'yes', lock, key: await text(at, 'key')});
+    } catch (error) { one.broken = `It cannot be read now: ${error.message}`; }
   }
   return all.sort((a, b) => b.at - a.at);
 }
@@ -55,11 +77,11 @@ export async function tidy(all) {
   const root = await navigator.storage.getDirectory(), whole = new Set(all.filter(one => one.whole).map(one => one.name)), names = [];
   for await (const [name] of root.entries()) if (!whole.has(name)) names.push(name);
   // One that another tab makes just now is held by it, or was whole meanwhile.
-  for (const name of names) await navigator.locks.request(name, {ifAvailable: true}, async lock => {
+  for (const name of names) await navigator.locks.request(lock_of(name), {ifAvailable: true}, async lock => {
     if (!lock) return;
     if (STORE.test(name)) { if (!(await desks()).find(one => one.name === name)?.whole) await remove(name); } else await root.removeEntry(name, {recursive: true}).catch(() => {});
   });
 }
 
 /** What a desktop is, in words. */
-export const about = ({at, lock, open}) => [open ? 'open in another tab' : `used ${new Date(at).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}`, ...(lock ? ['locked'] : [])].join(', ');
+export const about = ({at, lock, open, broken}) => broken ?? [open ? 'open in another tab' : `used ${new Date(at).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}`, ...(lock ? ['locked'] : [])].join(', ');

@@ -44,12 +44,17 @@ const put = (at, name, text) => written(at, name, handle => { handle.truncate(0)
 const blank = (at, name) => written(at, name, handle => { handle.write(new Uint8Array(handle.getSize()), {at: 0}); handle.flush(); handle.truncate(0); });
 const pooled = async (pool, create = false) => (await navigator.storage.getDirectory()).getDirectoryHandle(pool, {create});
 
-/** Makes the pool `pool`, whose files `key` opens. */
-async function make(pool, key) {
+/** Makes the pool `pool`, whose files `key` opens. One that is for a desktop to come is not `whole` before that is there: see `called`. */
+async function make(pool, key, whole) {
   // Its key lies beside it, with the file that is to hold the lock, and then the word that it is whole: a page that does not
   // find that word erases this and makes another.
   const at = await pooled(pool, true);
-  await put(at, 'key', to64(key)); await put(at, 'lock', ''); await put(at, 'whole', 'yes');
+  await put(at, 'key', to64(key)); await put(at, 'lock', ''); if (whole) await put(at, 'whole', 'yes');
+}
+/** Notes the id of the desktop in the pool, which is whole. */
+async function called({pool, name}) {
+  const at = await pooled(pool);
+  await put(at, 'id', name); await put(at, 'whole', 'yes');
 }
 /** Writes `text` in the file `name` of the pool, where that is given, and then empties the file `other`: these are `key`, which holds the
  *  key as it is, and `lock`, which holds it sealed. One of them is whole at every moment. Gives why the other has not been emptied. */
@@ -93,7 +98,7 @@ const begun = new Promise(done => { begin = done; });
 self.onmessage = ({data}) => {
   if (data.module) return begin(data);
   if (data.do === 'relock') return void relock(data).then(left => say({id: data.id, ok: true, value: {left}}), error => say({id: data.id, error: String(error?.message ?? error)}));
-  if (data.do === 'called') return void pooled(data.pool).then(at => put(at, 'id', data.name)).then(() => say({id: data.id, ok: true}), error => say({id: data.id, error: String(error?.message ?? error)}));
+  if (data.do === 'called') return void called(data).then(() => say({id: data.id, ok: true}), error => say({id: data.id, error: String(error?.message ?? error)}));
   if (data.blob) return database?.take(data.part, data.blob);
   const {give: files, ...ask} = data;
   try { for (const [path, bytes] of loaded(Object.entries(files ?? {}))) give(path, bytes); } catch (error) { return say({id: data.id, error: String(error?.message ?? error)}); }
@@ -106,7 +111,7 @@ self.onmessage = ({data}) => {
 async function main() {
   const {pool, key, ca, store, make: first, module, database: {index, parts}} = await begun;
   database = new PartedBytes(index, parts, text => say({event: 'log', text}));
-  if (first) await make(pool, key);
+  if (first) await make(pool, key, first !== 'to come');
   // This page has the lock, so who has the files yet is the page before it, on its way out.
   const files = await PrivateFiles.open(pool, {key, module, wait: 10_000});
   host = new Host({args: ['cosmic', '--database', '/cosmic.db', 'desktop', '--node'], files: {'/cosmic.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {}), ...(store ? {TAB_STORE: store} : {})}, schemes: {page},
