@@ -4,10 +4,11 @@
 // its window needs no wall as a drawn page does.
 import {plainly} from './agent.js';
 import {told} from './look.js';
+import {ends as follows} from './sight.js';
 import {editor} from './highlight.js';
 import * as Measure from './measure.js';
 
-const LINE_MOST = 8 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000;
+const LINE_MOST = 8 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000, END_PX = 40, SAME_MOST = 1000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
@@ -40,6 +41,48 @@ const field = tag => ({
 function shown(node, soon, take, fails = error => { node.textContent = error.message; }) {
   if (!soon) return;
   const mine = node.ready = Promise.resolve(soon).then(got => { if (node.ready === mine) take(got); }).catch(error => { if (node.ready === mine) fails(error); });
+}
+/** Does `draw`, which has `node` show `now` in place of `was`. Whoever was at the end of a text that grew is at its end again. */
+function grows(node, was, now, draw) {
+  // A feed follows its end by itself.
+  const room = node.closest('.app'); if (!room || node.closest('.ui-feed')) return draw();
+  const ends = was === undefined ? node.at_end : !!was && grew(was, now) && (room.ends ?? gap(room) < END_PX);
+  draw(); if (ends) room.scrollTop = room.scrollHeight; else room.ends = undefined;
+}
+/** Whether `now` is `was` with more at its end, and maybe less at its start. */
+function grew(was, now) {
+  if (now.startsWith(was)) return true;
+  const at = was.length < SAME_MOST ? -1 : was.indexOf(now.slice(0, SAME_MOST));
+  return at > 0 && now.startsWith(was.slice(at));
+}
+/** How far the end of what `room` holds is below what is seen. */
+const gap = room => room.scrollHeight - room.scrollTop - room.clientHeight;
+/** Has `room` know whether its reader is at its end, by where they went last: whoever goes up leaves it at once. */
+function ends_known(room) {
+  let last = 0;
+  room.addEventListener('scroll', () => { const up = room.scrollTop < last; last = room.scrollTop; room.ends = gap(room) < (up ? 2 : END_PX); });
+  // Who unfolds something at the end reads that.
+  room.addEventListener('toggle', () => { room.ends = undefined; }, true);
+}
+/** Whether `now` shows what `was` does, by the `markup` that cosmic made of each: a time in it may say another "ago" since. What the person
+ *  folded or unfolded there stays so. */
+function alike(was, now) {
+  const folds = node => node.nodeType === 1 ? [...(node.matches('details') ? [node] : []), ...node.querySelectorAll('details')] : [], all = folds(was);
+  folds(now).forEach((fold, i) => { if (all[i]) fold.open = all[i].open; });
+  return was.markup === now.markup;
+}
+/** Draws the Markdown that `node` holds, one text at a time, and the last one at the end. What is as it was before the first change stays, with
+ *  what is selected in it. `node.ready` is the text that is drawn now. */
+async function pages(node) {
+  const draws = async text => {
+    const all = await node.tell.brings.markdown(text, to => node.tell(node.does, 'press', to)), old = [...node.childNodes];
+    let same = 0; while (same < old.length && same < all.length && alike(old[same], all[same])) same++;
+    grows(node, node.shows, text, () => { for (const one of old.slice(same)) one.remove(); node.append(...all.slice(same)); });
+  };
+  for (let text; text !== node.was;) {
+    text = node.was;
+    await (node.ready = draws(text).then(() => { node.shows = text; }, error => { if (node.was === text) { node.textContent = error.message; node.shows = undefined; } }));
+  }
 }
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
@@ -83,10 +126,10 @@ const PARTS = {
     },
     set: (node, {text, value}) => { const img = node.firstChild; img.alt = words(text); shown(node, node.tell.brings?.image(words(value)), src => { if (img.src !== src) img.src = src; }); },
   },
-  code: {make: () => Object.assign(el('pre'), {className: 'text', tabIndex: 0}), set: (node, {text, value}) => { if (node.textContent !== words(value) || !node.tell.brings) shown(node, node.tell.brings?.code(node, words(value), words(text)), () => {}, () => { node.textContent = words(value); }); }},
+  code: {make: () => Object.assign(el('pre'), {className: 'text', tabIndex: 0}), set: (node, {text, value, at}) => { node.at_end = at < 0; if (node.textContent !== words(value) || !node.tell.brings) shown(node, node.tell.brings && new Promise((done, fails) => grows(node, node.firstChild ? node.textContent : undefined, words(value), () => node.tell.brings.code(node, words(value), words(text)).then(done, fails))), () => {}, () => { node.textContent = words(value); }); }},
   markdown: {
     make: () => Object.assign(el('div'), {className: 'page'}),
-    set: (node, {value}) => { const {brings} = node.tell; if (brings && node.was !== words(value)) { node.was = words(value); shown(node, brings.markdown(node.was, to => node.tell(node.does, 'press', to)), all => node.replaceChildren(...all)); } },
+    set: (node, {value, at}) => { node.at_end = at < 0; if (!node.tell.brings || node.was === words(value)) return; node.was = words(value); if (!node.draws) node.draws = pages(node).finally(() => { node.draws = null; }); },
   },
   // The app is told the text once the keys rest, and before it is told of anything else.
   editor: {
@@ -158,7 +201,7 @@ const PARTS = {
     },
   },
   head: {make: () => el('th'), set: (node, {text}) => { node.textContent = words(text); }},
-  row: box('div'), column: box('div'), card: box('section'), table: box('table'), line: box('tr'), cell: box('td'),
+  row: box('div'), column: box('div'), feed: box('div'), card: box('section'), table: box('table'), line: box('tr'), cell: box('td'),
 };
 
 /** Has `at` hold `parts`: an element stays where its part does, which its key or its place tells. `room` counts how many more there may be. */
@@ -195,8 +238,10 @@ function fill(at, parts, tell, heard, room) {
 export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, chose}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
   const made = performance.now();
-  let live = null, next = null, turn = 0, first, title = w.name, settings = [];
+  let live = null, next = null, turn = 0, first, title = w.name, settings = [], held = null, end_of;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
+  ends_known(top);
+  const has_feed = () => !!top.querySelector('.ui-feed');
   const say = (text, ...more) => { keeps(); top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
   /** The text of the editor that is not saved, `{label, value, from, to, top}`: it outlives the program, and the next one is told of it. An app
    *  has one editor at most that keeps its text so, and says by `unsaved` that it is to be kept. */
@@ -247,7 +292,13 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       }
       // What was typed in the version before is told to this one, whose parts are where they were.
       const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
+      const had = has_feed();
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
+      if (has_feed()) {
+        end_of ??= follows(top, has_feed);
+        if (held !== top.firstElementChild) end_of.watch(held = top.firstElementChild);
+        if (!had) end_of.down();
+      }
       if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) w.unsaved = now.unsaved === true;
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
       if (!w.unsaved) w.sure = false;

@@ -34,6 +34,18 @@ const fs=require('fs'),{start}=require('./agent.cjs');
 
   await p.evaluate(()=>tab.kernel.saving);await wait(2600);await p.reload();ok('it is there after a reload, with no question',/img/.test(await shows(app('Tasks'),'.ui-check',x=>/img/.test(x)))&&!await t.ask(),await t.ask());
 
+  // A feed shows its end, and a reader who is there stays there as more comes. One who went up stays where they read.
+  await put('apps/talk.tl',`local Fs = require("cosmic.fs")\nlocal Ui = require("cosmic.ui")\nUi.run({ title = "Talk", draw = function(): Ui.Node\n  local parts: mut {Ui.Node} = {}\n  local text, _ = Fs.read("talk.txt")\n  for line in (text or ""):gmatch("[^\\n]+") do\n    local part = Ui.keyed(tostring(#parts), Ui.markdown(line))\n    parts[#parts + 1] = part\n  end\n  return Ui.feed(parts)\nend })\n`);
+  const lines=k=>[...Array(k)].map((_,i)=>'Line **'+i+'**').join('\n');await put('talk.txt',lines(60));await open('talk');const talk=app('Talk').locator('.app'),left=()=>talk.evaluate(x=>Math.round(x.scrollHeight-x.scrollTop-x.clientHeight));
+  const has=k=>until(()=>talk.locator('.ui-markdown strong').count().catch(()=>0),k);await has(60);ok('a feed shows its end',await until(left,x=>x<2)<2&&await talk.evaluate(x=>x.scrollTop>200),await left());
+  await talk.evaluate(x=>{x.querySelector('.ui-markdown').mine=1;});await put('talk.txt',lines(80));await has(80);ok('it follows its end, and draws what is new alone',await until(left,x=>x<2)<2&&await talk.evaluate(x=>x.querySelector('.ui-markdown').mine===1),await left());
+  await talk.evaluate(x=>{x.scrollTop=100;});await wait(100);await put('talk.txt',lines(100));await has(100);await wait(200);ok('who reads above stays there',await talk.evaluate(x=>x.scrollTop)===100,await talk.evaluate(x=>x.scrollTop));
+
+  await talk.evaluate(x=>{x.scrollTop=x.scrollHeight;});await wait(100);await talk.evaluate(x=>{x.scrollTop-=20;});await wait(100);await put('talk.txt',lines(101));await has(101);await put('talk.txt',lines(102));await has(102);await wait(200);const up=await left();ok('also who went up by a line',up>30,up);
+  // Up by a line in the frame in which more came: the browser has not told of the scroll to the end yet.
+  await talk.evaluate(x=>{x.scrollTop=x.scrollHeight;});await wait(100);await talk.evaluate(x=>new Promise(done=>{const more=document.createElement('div'),from=x.scrollTop;more.style.cssText='height:200px;flex:none';x.firstElementChild.append(more);const look=()=>{if(x.scrollTop>from){x.scrollTop-=20;done();}else requestAnimationFrame(look);};look();}));
+  await wait(100);await talk.evaluate(x=>{x.firstElementChild.lastChild.style.height='300px';});await wait(200);const still=await left();ok('and in the frame that brought more',still>=100,still);
+
   // An app that fails says so, and one that is mended starts anew.
   await put('apps/bad.tl','local Ui = require("cosmic.ui")\nUi.run({ title = "Bad", draw = function(): Ui.Node error("no luck") end })\n');await open('bad');
   ok('what is wrong shows',/no luck/.test(await shows(app('Bad'),'.body',x=>/no luck/.test(x))),await app('Bad').innerText());
