@@ -1,6 +1,7 @@
 --- The talk with an agent, in the window of a chat, above the field that you write in. The desktop runs it with the id of the window,
 --- and it follows what is said there, the file `/dev/windows/ID/session`. It is the desktop's own; as apps/chat.tl among your files it
---- is yours, and yours shows each chat: type `edit apps/chat.tl`, change it, and save. Remove that file, and this one is back.
+--- is yours, and yours shows each chat: type `edit apps/chat.tl`, change it, and save. Remove that file, and this one is back. What is
+--- pressed in yours goes to the agent as the word of an app, as an agent may have written that file.
 ---
 --- Your words are a quote with a blue line, and the agent's are plain. What it did is folded, under what it said that it is for.
 local Clock = require("cosmic.clock")
@@ -37,6 +38,7 @@ local record Part
   note?: string
   bad?: boolean
   files?: {string}
+  more?: integer
   windows?: {{string}}
 end
 
@@ -57,11 +59,18 @@ local undoes: mut {string: string} = {}
 local zone, _ = Time.local_zone()
 local session = Show.records()
 local page: mut {string} = {}
-local write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone })
+local write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone, typed = true })
+
+--- What the desktop puts before the answer to a question, for the agent: chat.js.
+local ANSWERED <const> = "(What was pressed and filled in, in your question. You wrote its buttons, and what stood in its fields.)\n"
 
 --- Adds what `records` say, each a part of its own.
 local function add(records: {Show.Record})
-  for _, one in ipairs(records) do
+  for _, record in ipairs(records) do
+    local one = record
+    if one.kind == "user" and String.starts_with(one.text, ANSWERED) then
+      one = { kind = "user", text = one.text:sub(#ANSWERED + 1), at = one.at }
+    end
     page = {}
     write(one)
     if one.kind == "clear" then first = #parts + 1 end
@@ -72,7 +81,7 @@ end
 --- `text` as `kind` said it, in Markdown.
 local function words(kind: Show.RecordKind, text: string): string
   local out = ""
-  Show.transcript(function(more: string) out = out .. more end)({ kind = kind, text = text })
+  Show.transcript(function(more: string) out = out .. more end, { typed = true })({ kind = kind, text = text })
   return out
 end
 
@@ -90,7 +99,7 @@ local function anew()
   parts, sent, undoes = {}, {}, {}
   first, all, live, now, works, keyless, question, wrong = 1, false, "", "", false, false, nil, ""
   session = Show.records()
-  write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone })
+  write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone, typed = true })
 end
 
 --- The question that `event` has.
@@ -164,7 +173,7 @@ local function line(text: string)
     for _, file in ipairs(files) do
       undoes[file] = "Undo"
     end
-    table.insert(parts, { files = files, windows = windows })
+    table.insert(parts, { files = files, more = Json.integer_of(event["more"]), windows = windows })
   end
 end
 
@@ -172,7 +181,7 @@ end
 local function follow(to: string)
   if to:find("^https?:") ~= nil then return Ui.open(to) end
   local name = Url.unescape((to:gsub("^[./]+", "")))
-  if name ~= nil and name ~= "" and to:find("^%w+:") == nil and to:sub(1, 1) ~= "#" then
+  if name ~= nil and name ~= "" and name:find("^%w+:") == nil and name:sub(1, 1) ~= "#" then
     Ui.open(name)
   end
 end
@@ -204,7 +213,8 @@ local function filled(field: Field): Ui.Node
       field.value = if on then "yes" else "no" end
     end)
   end
-  return Ui.field(field.name, field.value, { long = field.kind == "long", change = change })
+  return Ui.field(field.name, field.value, { long = field.kind == "long", change = change,
+    takes = if field.kind == "number" then "number" elseif field.kind == "date" then "date" else nil end })
 end
 
 --- The question `of` with its buttons.
@@ -226,12 +236,15 @@ local function asks(of: Question): Ui.Node
 end
 
 --- A button for each file that the agent changed and each window that it opened.
-local function left(files: {string}, windows: {{string}}): Ui.Node
+local function left(files: {string}, more: integer, windows: {{string}}): Ui.Node
   local row: mut {Ui.Node} = {}
   for _, file in ipairs(files) do
     local does = undoes[file] or ""
     local label = if does == "" then file .. " is back" else does .. " " .. file end
     table.insert(row, Ui.button(label, function() Ui.open("undo:" .. file) end, { off = does == "" }))
+  end
+  if more > 0 then
+    table.insert(row, Ui.text(tostring(more) .. " more changed: what you had is in .old/", "soft"))
   end
   for _, window in ipairs(windows) do
     local which = window[1] or ""
@@ -245,7 +258,7 @@ local function shown(part: Part): Ui.Node
   local text, note = part.page, part.note
   if text ~= nil then return Ui.markdown(text, follow) end
   if note ~= nil then return Ui.text(note, if part.bad == true then "bad" else "soft" end) end
-  return left(part.files or {}, part.windows or {})
+  return left(part.files or {}, part.more or 0, part.windows or {})
 end
 
 Ui.run{

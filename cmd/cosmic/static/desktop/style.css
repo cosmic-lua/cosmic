@@ -112,7 +112,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 /* What is looked for in a window, below its body, so that it covers no match. Its marks are the browser's own, and lie over the colors of the text. */
 .find { flex: none; display: flex; align-items: center; gap: 2px; padding: 5px 16px 5px 8px; background: var(--bar); border-top: 1px solid var(--line); font-size: 14px; }
 .find input { flex: 1; min-width: 0; padding: 4px 9px; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; } .find .count { padding: 0 6px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; } .find button { padding: 4px 9px; } .find button:disabled { color: var(--edge); background: none; cursor: default; }
-::highlight(found) { background: #6b4a00; color: #fff; } ::highlight(found-now) { background: #ffde80; color: #111; }
+::highlight(wrong) { text-decoration: underline wavy var(--bad); text-decoration-skip-ink: none; } ::highlight(found) { background: #6b4a00; color: #fff; } ::highlight(found-now) { background: #ffde80; color: #111; }
 .window .close { padding: 3px 9px; font-size: 18px; line-height: 1.2; color: var(--soft); }
 .window .body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .window.wide { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; resize: none; }
@@ -141,12 +141,12 @@ iframe { grid-area: 1 / 1; width: 100%; height: 100%; border: 0; background: #ff
 
 .guide { padding: 6px 24px 26px; }
 /* The talk with the agent: the app that draws it, above the field. */
-.told { flex: 1; min-height: 0; display: flex; flex-direction: column; } .told .app { padding: 14px 18px; } .told .page { padding: 0; font-size: 15px; } .told .page > blockquote p { white-space: pre-line; } .told .page > :first-child { margin-top: 0; } .told .page > :last-child { margin-bottom: 0; }
+.told { flex: 1; min-height: 0; display: flex; flex-direction: column; } .told .app { padding: 14px 18px; } .told .page { padding: 0; font-size: 15px; } .told .page > blockquote p { white-space: pre-wrap; } .told .page > :first-child { margin-top: 0; } .told .page > :last-child { margin-bottom: 0; }
 /* What cannot be read whole in the bar is so in the open list. */
 .window .model { flex: 0 1 auto; min-width: 5em; max-width: 12em; padding: 3px 4px; font: 13px var(--sans); color: var(--soft); background: transparent; border: 1px solid transparent; border-radius: 6px; text-overflow: ellipsis; }
 .window .model:is(:hover, :focus-visible) { border-color: var(--line); } .window .model option, .window .model optgroup { color: var(--ink); background: var(--paper); }
 .window .fresh { padding: 2px 9px; font-size: 13px; color: var(--soft); }
-.talk > * { flex: none; margin: 0; } 
+.talk > * { flex: none; margin: 0; }
 .talk .mine { align-self: end; max-width: 85%; padding: 7px 13px; border-radius: 15px 15px 4px 15px; background: var(--pick); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; } .talk .unsaid { opacity: .5; }
 .talk .theirs { align-self: start; max-width: 92%; padding: 7px 13px; border-radius: 15px 15px 15px 4px; background: var(--field); overflow-wrap: anywhere; } .talk .live { white-space: pre-wrap; }
 .window .talk .theirs > :first-child { margin-top: 0; } .window .talk .theirs > :last-child { margin-bottom: 0; } .window .talk .theirs :is(h1, h2, h3) { font-size: 15px; white-space: normal; }
@@ -189,11 +189,16 @@ body.asking #comment { display: none; } #comment { position: fixed; z-index: 214
 .strong { font-weight: 600; } .dim { opacity: .7; }
 .app:has(.ui-editor) { display: flex; padding: 0; } .app:has(.ui-editor) > .ui-column { flex: 1; gap: 0; } .app:has(.ui-editor) .ui-row { padding: 5px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .editor { position: relative; flex: 1; min-height: 0; }
-.editor > * { position: absolute; inset: 0; width: 100%; height: 100%; overflow-y: scroll; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+.editor > :is(textarea, .colors) { position: absolute; inset: 0; width: 100%; height: calc(100% - var(--low, 0px)); overflow-y: scroll; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 .colors { padding: 13px 16px; font: 14px/1.4 var(--mono); font-variant-ligatures: none; color: var(--ink); pointer-events: none; scrollbar-color: transparent transparent; }
 /* Each line of the text is a block of its own behind the field, and carries its number. */
-.editor.long > * { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
-.numbered > * { padding-left: 46px; } .numbered .colors { counter-reset: line; } .numbered .colors > div { position: relative; } .numbered .colors > div::before { counter-increment: line; content: counter(line); position: absolute; top: 0; right: 100%; margin-right: 12px; white-space: pre; color: var(--faint); opacity: .7; }
+.editor.long > :is(textarea, .colors) { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.problems { position: absolute; inset: auto 0 0; max-height: 30%; overflow: auto; border-top: 1px solid var(--line); font: 13px/1.5 var(--mono); } .problems:empty { display: none; }
+.problems button { display: block; width: 100%; padding: 4px 16px; border: 0; background: none; color: var(--bad); font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; } .problems .at { margin-right: 1em; color: var(--faint); }
+.hints { position: absolute; z-index: 1; display: flex; max-width: min(640px, 100%); overflow: hidden; border: 1px solid var(--edge); border-radius: 6px; background: var(--bar); font: 13px/1.5 var(--mono); }
+.names { flex: none; min-width: 120px; max-width: 45%; overflow-y: auto; } .names button { display: block; width: 100%; padding: 2px 12px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; cursor: pointer; } .names [aria-current] { background: var(--pick); color: var(--ink); }
+.about { min-width: 0; padding: 6px 12px; overflow-y: auto; color: var(--soft); overflow-wrap: anywhere; } .names + .about { width: 360px; border-left: 1px solid var(--line); } .about:empty { display: none; } .about :is(p, pre) { margin: 6px 0; font: inherit; } .about pre { white-space: pre-wrap; }
+.numbered > :is(textarea, .colors) { padding-left: 46px; } .numbered .colors { counter-reset: line; } .numbered .colors > div { position: relative; } .numbered .colors > div::before { counter-increment: line; content: counter(line); position: absolute; top: 0; right: 100%; margin-right: 12px; white-space: pre; color: var(--faint); opacity: .7; }
 .editor .colored, .line .colored { color: transparent; }
 .h-comment { color: #8a8a8a; } .h-string { color: #97c4ff; } .h-number { color: #96d9f6; } .h-constant { color: #ffcc81; } .h-keyword { color: #b969f3; } .h-function { color: #ba8ffd; } .h-type { color: #e290f0; }
 .h-property { color: #ffa359; } .h-operator { color: #08c0ef; } .h-link { color: #ba8ffd; }

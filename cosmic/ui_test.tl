@@ -273,6 +273,14 @@ local function test_a_file_that_goes_on_comes_by_lines()
   assert(heard(window, '{"lines": ["c"]}').root.text == 'a|{"b": 1}|c')
 end
 
+--- A field for a number says so to the desktop.
+local function test_a_field_says_what_it_takes()
+  local window = drawing(function(): Ui.Node
+    return Ui.field("Guests", "2", { takes = "number" })
+  end)
+  assert(Ui.hear(window, "{}")!:find('"takes":"number"', 1, true) ~= nil)
+end
+
 --- What an app opens goes with the next view, once.
 local function test_what_is_opened_goes_with_the_next_view()
   local window = Ui.window({

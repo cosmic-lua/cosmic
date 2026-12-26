@@ -8,6 +8,7 @@ const D='local d = require("mcp.desktop")\n';
   const busy=()=>p.evaluate(()=>!document.querySelector('.say .stop').hidden),rest=async()=>{await p.waitForTimeout(150);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy: '+await talk());await p.waitForTimeout(100);}await p.waitForTimeout(300);};
   const say=async(text,code)=>{if(code)snippets.push(D+code);await p.fill('.say textarea',text);await p.keyboard.press('Enter');await p.waitForTimeout(100);};
   const asked=async()=>{await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:20000});return p.evaluate(()=>({text:document.querySelector('#ask .text').textContent,within:!!document.querySelector('.told #ask')}));};
+  const until=async(f,want)=>{for(let i=0;i<50&&await f().catch(()=>0)!==want;i++)await p.waitForTimeout(100);};
   const last=()=>said.at(-1),kinds=()=>p.evaluate(()=>[...document.querySelectorAll('.window')].map(w=>w.querySelector('h2').textContent));
 
   await t.type('open chat');await p.waitForSelector('.say textarea');await p.waitForTimeout(1500);
@@ -17,6 +18,9 @@ const D='local d = require("mcp.desktop")\n';
   ok('goes on with the newest session, and shows a message once',(await all('.mine')).join()==='one'||(await all('.mine')).join()==='first,one',await talk());
   ok('an answer',(await all('.theirs')).at(-1)==='done',await talk());
   ok('one line for what ran, which opens',(await all('.did summary')).at(-1)==='Ran a program'&&/print\("x"\)/.test(await p.evaluate(()=>[...document.querySelectorAll('.told details')].at(-1).textContent)),await talk());
+  // What the person wrote stands as they typed it, and a long word costs nothing.
+  const typed='look at __init__.py and   a*b*c, <b>x</b>\n    indented\n# Title';await say(typed);await rest();ok('my words are no Markdown',(await all('.mine')).at(-1).replace('\u00a0',' ')===typed,(await all('.mine')).at(-1));
+  await say('x'.repeat(60000));const long=Date.now();await rest();ok('a long word holds nothing up',Date.now()-long<4000,Date.now()-long);
   play.reply='See `clock.html`, [out](https://example.com/x) and <b onclick=x>no</b>';
   await say('draw','local w = d.draw({title="Clock", html="<h1 id=a>12:00</h1>"})\nprint(w.file, w.window)');await rest();
   ok('a drawing is a file',/^clock\.html\s+[a-z]\w{3}/.test(last()),last());
@@ -62,7 +66,9 @@ const D='local d = require("mcp.desktop")\n';
   await undo.click();await p.waitForTimeout(500);ok('and again',await file('list.txt')==='agent'&&await undo.textContent()==='Undo list.txt',await file('list.txt'));
   await p.evaluate(()=>tab.open('files'));await p.locator('.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details)) .name').last().click();
   ok('a file that the answer names comes to the front',await p.evaluate(()=>document.querySelector('.window.front h2').textContent)==='Clock');
-  await p.locator('.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details)) .link').last().click();
+  await p.evaluate(()=>tab.desk.windows().find(w=>w.chat&&!w.terminal).chat.session.add({type:'message',message:{role:'assistant',content:'[k](./key:openrouter)'}}));const link=p.locator('.told .link');await until(()=>link.last().innerText(),'k');await link.last().click();await p.waitForTimeout(400);
+  ok('a link of the agent presses nothing',!/cosmic key/.test((await t.text()).slice(-200)),(await t.text()).slice(-200));
+  await p.locator('.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details)) .link').filter({hasText:'out'}).last().click();
   let q=await asked();ok('a link asks',/example\.com/.test(q.text),q);await p.click('#ask .no');
   play.reply='done';
 

@@ -35,7 +35,7 @@ const field = tag => ({
     if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); if (event.repeat) return; node.typed = false; does('enter', text.value); } };
     return node;
   },
-  set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
+  set: (node, {text, hint, value, takes}, heard) => { const [label, field] = node.children; if (tag === 'input') { field.type = ['number', 'date'].includes(takes) ? takes : 'text'; field.step = 'any'; } label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
 });
 /** Has `node` take what `soon` gives, unless it is told of another meanwhile. */
 function shown(node, soon, take, fails = error => { node.textContent = error.message; }) {
@@ -134,16 +134,17 @@ const PARTS = {
   // The app is told the text once the keys rest, and before it is told of anything else.
   editor: {
     make: does => {
-      const {node, text, draw, reveal, finds} = editor('', text => node.tell.brings?.colors(text, node.named)); let late;
-      Object.assign(node, {text, draw, finds, sends() { clearTimeout(late); if (node.waits) { node.waits = false; does('typed', text.value); } }}); text.maxLength = TEXT_MOST;
+      const {node, text, colors, draw, reveal, finds} = editor('', text => node.tell.brings?.colors(text, node.named)); let late, checks, watched;
+      Object.assign(node, {text, draw() { draw(); checks?.tell(node.named); }, moves() { checks?.tell(node.named); }, finds, sends() { clearTimeout(late); if (node.waits) { node.waits = false; does('typed', text.value); } }}); text.maxLength = TEXT_MOST;
       text.addEventListener('input', () => { node.waits = node.typed = true; node.given = undefined; node.tell.typed?.(); clearTimeout(late); late = setTimeout(node.sends, REST_MS); });
+      for (const what of ['input', 'pointermove']) text.addEventListener(what, event => { if (checks) return checks[what](node.named, event); watched ??= node.tell.brings?.checks({node, text, colors, reveal}).then(made => { checks = made; if (what === 'input') checks.tell(node.named); }, () => { watched = undefined; }); });
       text.onkeydown = event => { const does_what = event.metaKey || event.ctrlKey ? {s: 'save', Enter: 'run'}[event.key] : null; if (!does_what) return; event.preventDefault(); if (!event.repeat) does(does_what, '', event.isTrusted); };
       text.addEventListener('paste', event => { if (text.value.length + (event.clipboardData?.getData('text/plain').length ?? 0) > TEXT_MOST) { event.preventDefault(); node.tell.says?.('that is too much text for an editor'); } });
       node.addEventListener('fit', reveal);
       return node;
     },
     set: (node, {text, value, on, off, at}, heard) => {
-      const field = node.text, first = node.named === undefined; node.named = field.dataset.path = field.ariaLabel = words(text); node.classList.toggle('numbered', on === true); node.classList.toggle('long', off === true); node.classList.toggle('prose', /\.(md|markdown)$/i.test(node.named));
+      const field = node.text, first = node.named === undefined, other = !first && node.named !== words(text); node.named = field.dataset.path = field.ariaLabel = words(text); if (other) node.moves(); node.classList.toggle('numbered', on === true); node.classList.toggle('long', off === true); node.classList.toggle('prose', /\.(md|markdown)$/i.test(node.named));
       if (value === undefined || !heard || node.waits || value === node.given) return;
       node.given = words(value); if (field.value === node.given.replaceAll('\r\n', '\n')) return;
       node.typed = false;
@@ -316,10 +317,10 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
       one.keys = now.keys === true;
       const answered = one.waits.filter(ask => ask.left <= 0); one.waits = one.waits.filter(ask => ask.left > 0);
-      const had = settings; settings = Array.isArray(now.settings) ? now.settings : [];
+      const were = settings; settings = Array.isArray(now.settings) ? now.settings : [];
       // It begins with what it had, or with the person's defaults. What is another later, also by a button of its own, is kept.
       const begun = fresh && settings.length ? begins(settings).then(all => one === live && Promise.all(all.map(({name, value}) => one.sets(name, value)))).catch(error => note(`${title}: ${error.message}`)) : null;
-      if (!fresh) for (const {name, value} of settings) if (had.some(one => one.name === name && one.value !== value)) chose(name, value);
+      if (!fresh) for (const {name, value} of settings) if (were.some(one => one.name === name && one.value !== value)) chose(name, value);
       for (const {done} of answered) done();
       Measure.felt('draw', w.file, performance.now() - last);
       if (fresh) Measure.event('app', w.file, w.ms = Math.round(one.waited));

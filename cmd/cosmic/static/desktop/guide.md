@@ -200,13 +200,22 @@ cosmic tailscale up
 A machine of your tailnet that offers itself as an exit node, `home` say, takes this tab to any site, also those that a
 browser keeps from other pages: `cosmic tailscale up --exit-node home`
 
+The machines are files, and to open one of their ports is to connect to it. This lists those that are there, talks to a port of `home`, and waits
+for the next machine that calls this one:
+
+```sh
+grep -l '"online":true' /net/peers/*/status
+{ echo hello >&3; cat; } 3<> /net/peers/home/tcp/9000 <&3
+cat /net/listen/8000
+```
+
 Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a model with cosmic as its tool: `cosmic agent ask`:
 
 ```sh
 cosmic key openrouter
 ```
 
-The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. It asks you before it opens a site or reaches a host. The rest of the desktop is free to it, but for a window with a text that you have not saved, and what was in a file before it changed it stays in `.old/`:
+The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. Before it opens a site or reaches a host, a small model weighs that by what you asked for (auto mode), and you are asked where it is not sure; `cosmic hosts auto off` has you asked each time. The rest of the desktop is free to it, but for a window with a text that you have not saved, and what was in a file before it changed it stays in `.old/`:
 
 ```sh
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
@@ -242,6 +251,21 @@ file in an editor, where Save sets them. What new editors and apps begin with is
 ```sh
 echo '*.md: wrap off' >> ~/.config/cosmic/settings
 ```
+
+You also say what a text opens. Put rules in the file `open.tl`, and a click with Cmd or Ctrl, a tap on a phone, and `open` go by them first:
+
+```teal
+local Open = require("cosmic.open")
+Open.run({
+  { match = [[#(\d+)]], site = "https://github.com/cosmic-lua/cosmic/pull/$1" },
+  { match = [[note:(\w+)]], file = "notes/$1.md" },
+  { match = [[commit ([0-9a-f]{7,})]], command = "git show $1" },
+  { match = [[ask: (.+)]], comment = "Look into this: $1" },
+})
+```
+
+A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits in the message box, with the line.
+`cosmic docs cosmic.open` tells more.
 
 A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that
 is not saved. `grep -il heron /dev/windows/*/body` finds an old talk, `open k7f2` brings that window back, and `rm -r /dev/windows/k7f2`

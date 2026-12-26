@@ -1,4 +1,4 @@
-// What is out of sight in a terminal, with a talk in it is not laid out (`content-visibility` in style.css). Two things follow.
+// What is out of sight in a terminal, or in a talk in one, is not laid out (`content-visibility` in style.css). Two things follow.
 
 const SCROLLS = '.term';
 /** The words of `node`, or of `parts` of it, as they are laid out, all of them: the browser tells nothing of what it has not laid out. */

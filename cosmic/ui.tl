@@ -141,6 +141,12 @@ local record Ui
     "done"
   end
 
+  --- What a field takes that is no text of any kind: a number, or a day as `2026-12-26`.
+  enum Takes
+    "number"
+    "date"
+  end
+
   --- A part of a window, made by the functions of this module.
   record Node
     --- what it is, as the desktop knows it
@@ -155,6 +161,8 @@ local record Ui
     value?: string
     --- what stands in a field while it is empty
     hint?: string
+    --- what a field takes, where that is no text of any kind
+    takes?: Takes
     --- what a choice is of
     options?: {string}
     --- whether a box has its tick, or a button stands out
@@ -211,6 +219,8 @@ local record Ui
     hint?: string
     --- whether it takes several lines
     long?: boolean
+    --- what it takes, for the keyboard of a phone and a picker of days. The text may be empty still
+    takes?: Takes
     --- called with the text at each change
     change?: function(text: string)
     --- called with the text as Enter is pressed; a `long` one has a new line instead
@@ -269,7 +279,7 @@ local record Ui
     changed?: function(path: string)
     --- a file that goes on, whose lines `line` is called with: `/dev/windows/ID/session`, the talk with the agent in a window. The desktop
     --- reads it for the app, in every browser. The app in the window of a chat hears what else happens there as well: apps/chat.tl
-    --- says what
+    --- says what. That of another window's talk ends once it is read anew, as after a terminal went on with it
     follows?: string
     --- called with each line of `follows`, those that are there and then each as it comes, before `draw`
     line?: function(text: string)
@@ -356,6 +366,7 @@ function Ui.field(label: string, value: string, opts: Ui.FieldOptions): Ui.Node
     kind = if opts.long == true then "long" else "field" end,
     text = label,
     hint = opts.hint,
+    takes = opts.takes,
     value = value,
     does = function(event: string, text: string)
       if event == "change" and change ~= nil then change(text) end
@@ -526,6 +537,7 @@ local record Drawn
   tone?: Ui.Tone
   value?: string
   hint?: string
+  takes?: string
   options?: {string}
   on?: boolean
   off?: boolean
@@ -629,6 +641,7 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfac
     -- A long text that has just come from there does not go back.
     value = if node.kind == "editor" and node.value == told then nil else words(node.value) end,
     hint = words(node.hint),
+    takes = node.takes,
     options = if options ~= nil then mapped(options, String.as_utf8) else nil end,
     on = node.on,
     off = node.off,

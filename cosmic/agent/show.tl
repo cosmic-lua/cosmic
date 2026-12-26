@@ -38,6 +38,9 @@ local record Show
     most_lines?: integer
     --- The zone of the times in a transcript; nil for UTC.
     zone?: Time.Zone
+    --- Whether the user's words stand as they were typed, with a mark before each sign that Markdown reads. A reader keeps their spaces
+    --- and lines only where it shows white space as it is.
+    typed?: boolean
   end
 
   --- What a record of a session is: the user's words, the agent's, what it thought, a call of a tool with its result, the mark that
@@ -474,6 +477,16 @@ local function quoted(text: string): string
   return "> " .. text:gsub("\n", "\n> "):gsub("> \n", ">\n")
 end
 
+--- `text` as Markdown that shows it as it was typed. A line that begins with a space has one there that Markdown does not take for its own.
+local function typed(text: string): string
+  local lines: mut {string} = {}
+  for line in String.lines(text) do
+    local room, rest = line:match("^([ \t]*)(.*)$")
+    table.insert(lines, (if room == nil or room == "" then "" else "\u{00A0}" .. room:sub(2) end) .. ((rest or ""):gsub("%s+$", ""):gsub("%p", "\\%0")))
+  end
+  return table.concat(lines, "\n")
+end
+
 --- A call as a record. Its `result` is nil where there is none yet.
 local function called(asked: Asked?, result: Sessions.Part?, at: integer?): Show.Record
   local call = asked and asked.part
@@ -596,7 +609,7 @@ function Show.transcript(out: function(text: string), options?: Show.TranscriptO
       by = model
     end
     if one.kind == "user" then
-      put(quoted(one.text))
+      put(quoted(if options ~= nil and options.typed == true then typed(one.text) else one.text end))
     elseif one.kind == "agent" then
       put(said(one.text))
     elseif one.kind == "thought" then

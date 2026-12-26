@@ -1,6 +1,7 @@
 --- Holds [`cmd.cosmic.tabos.meant`]: what a text names, whole and around a place.
 
 local Meant = require("cmd.cosmic.tabos.meant")
+local Open = require("cosmic.open")
 
 local PATHS <const> = { "main.tl", "notes.md", "my notes.md", "my notes.md.old", "Makefile", "sub/a.md", "sub/notes.md", "apps/clock.tl", "apps/sky.tl", "a:1", "[id].html", "clock/x.md" }
 
@@ -104,4 +105,36 @@ local function test_a_whole_text_is_one_name()
   assert(named("", "~", true) == "none")
   assert(named("/dev/windows/k7f2/settings", "~/sub", false) == "file /dev/windows/k7f2/settings")
   assert(named("/dev/windows/k7f2/ctl", "~", true) == "none")
+end
+
+local function test_the_persons_rules()
+  local Tap = require("cmd.cosmic.tabos.tap")
+  local rules: {Open.Rule} = {
+    { match = [[lost:(\w+)]], file = "$1.md" },
+    { match = [[(?:lost|note):(\w+)]], file = "sub/$1.md" },
+    { match = [[old:(\S+)]], site = "javascript:$1" },
+    { match = [[#(\d+)]], site = "https://a.example/$1" },
+    { match = [[^error: (.+)$]], command = "grep -rn $1 ." },
+    { match = [[ask (.+)]], comment = "Why $1" },
+  }
+  local function ruled(text: string, whole?: boolean): string
+    local before, after = text:match("^(.-)%^(.*)$")
+    return told(Meant.ruled(rules, before!, after!, whole == true, PATHS))
+  end
+  assert(ruled("lost:n^otes") == "file notes.md")
+  assert(ruled("lost:^a") == "file sub/a.md", "the file of the first rule is not there")
+  assert(ruled("lost:^b") == "none")
+  assert(ruled("old:^x") == "none", "an address is one of the web")
+  assert(ruled("see #^12") == "site https://a.example/12")
+  assert(ruled("^#12", true) == "site https://a.example/12")
+  assert(ruled("^see #12", true) == "none")
+  assert(ruled("error: ^it's") == "command grep -rn 'it'\\''s' .")
+  local function offered(before: string): string
+    local got = Tap.offer({ spot = { before = before, after = "", at = "~" }, line = "", at = "~" }, PATHS, Meant.ruled(rules, before, "", false, PATHS))
+    return if got == nil then "none" else got.word .. "|" .. got.lines[1]! end
+  end
+  assert(offered("error: x") == "|grep -rn x .")
+  assert(offered("see #12") == "'#12'|open '#12'", offered("see #12"))
+  assert(offered("ask me") == "|✦ Why me")
+  assert(offered("note:a") == "~/sub/a.md|open ~/sub/a.md", offered("note:a"))
 end

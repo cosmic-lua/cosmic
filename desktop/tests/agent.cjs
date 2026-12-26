@@ -5,7 +5,7 @@ const sse=(...parts)=>parts.map(x=>'data: '+JSON.stringify({id:'g',model:'x/y',c
 const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*'};
 exports.start=async(dir,opt)=>{
  fs.rmSync(dir,{recursive:true,force:true});
- const t=await L.open(dir,{viewport:{width:1360,height:860},...opt}),snippets=[],said=[],reached=[];let system='';const play={reply:'done',wait:0};
+ const t=await L.open(dir,{viewport:{width:1360,height:860},...opt}),snippets=[],said=[],reached=[];let system='';const play={reply:'done',wait:0,judged:[],judge:null};
  await t.ctx.route(u=>!/^(localhost|127\.0\.0\.1)$/.test(u.hostname),async r=>{
   const q=r.request(),u=new URL(q.url());
   if(q.method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
@@ -21,7 +21,13 @@ exports.start=async(dir,opt)=>{
   if(u.pathname==='/api/v1/models')return r.fulfill({status:200,headers:{...cors,'content-type':'application/json'},body:'{"data":[]}'});
   assert(q.headers().authorization==='Bearer sk-or-v1-0123456789abcdef');
   if(!/completions/.test(u.pathname))return r.fulfill({status:200,headers:{...cors,'content-type':'application/json'},body:'{"data":{"id":"x/y","endpoints":[{"context_length":200000}]}}'});
-  const m=JSON.parse(q.postData()).messages;let last=m.at(-1);system=typeof m[0].content==='string'?m[0].content:m[0].content.map(c=>c.text).join('');
+  const m=JSON.parse(q.postData()).messages;let last=m.at(-1);const told=typeof m[0].content==='string'?m[0].content:m[0].content.map(c=>c.text).join('');
+  // The judge of auto mode, which leaves all to the person unless a test says else.
+  if(told.startsWith('You decide whether an act')){
+   const record=(typeof last.content==='string'?last.content:last.content.map(c=>c.text).join('')).split('\n').map(line=>JSON.parse(line));play.judged.push(record);
+   return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',content:JSON.stringify(await play.judge?.(record)??{why:'JUDGE',answer:'ask'})}},{delta:{},finish_reason:'stop'})});
+  }
+  system=told;
   play.messages=m;if(last.role==='user')play.heard=typeof last.content==='string'?last.content:last.content.map(c=>c.text).join('');
   if(play.wait)await new Promise(done=>setTimeout(done,play.wait));
   // What a result shows goes in a message after it.

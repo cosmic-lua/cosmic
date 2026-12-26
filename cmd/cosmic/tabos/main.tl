@@ -34,6 +34,7 @@ local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Url = require("cosmic.url")
 local Ways = require("cmd.cosmic.tabos.ways")
+local Open = require("cosmic.open")
 local Settings = require("cosmic.settings")
 local Shape = require("cosmic.shape")
 
@@ -104,6 +105,8 @@ local class Desk
   mut site?: Net.Acceptor
   --- The connections the terminal's programs dialed, by number.
   conns: mut {integer: Net.Conn}
+  --- What waits for a call from the tailnet for a program, by the number that its connection will have.
+  listeners: mut {integer: Net.Acceptor}
   mut dialed: integer
   --- The desktop's server of each agent that runs, by the page's number for it.
   agents: mut {integer: McpServer.Instance}
@@ -122,6 +125,8 @@ local class Desk
   --- What the tab measured, once something is kept of it, and what this did since the last time.
   mut measured?: Measure.Measures
   mut took: mut {Measure.Took}
+  --- What the person's open.tl gave.
+  mut rules: {Open.Rule}
 
   --- A string that the store holds by `name`, "" for none.
   function kept(self, name: string): string
@@ -261,7 +266,7 @@ local class Desk
     local Meant = require("cmd.cosmic.tabos.meant")
     local got: Meant.Target? = nil
     if text is string then
-      got = Meant.named(text, at, paths, ask["home"] == true)
+      got = Meant.ruled(self.rules, "", text, true, paths) or Meant.named(text, at, paths, ask["home"] == true)
     else
       local before, after = ask["before"], ask["after"]
       if not (before is string) or not (after is string) then
@@ -273,17 +278,18 @@ local class Desk
         if not (line is string) or not (now is string) then
           return nil, Failure.new("tap takes a line and the directory of the prompt")
         end
-        local offer = require("cmd.cosmic.tabos.tap").offer({ spot = spot, line = line, at = now }, paths)
+        local offer = require("cmd.cosmic.tabos.tap").offer({ spot = spot, line = line, at = now }, paths, Meant.ruled(self.rules, before, after, false, paths))
         if offer == nil then return { lines = Json.array({}) } end
         return { word = offer.word, lines = Json.array(offer.lines), left = offer.left, right = offer.right }
       end
-      got = Meant.find(spot, paths)
+      got = Meant.ruled(self.rules, before, after, false, paths) or Meant.find(spot, paths)
     end
     if got == nil then return {} end
     local told: mut {string: Json.Value} = { kind = got.kind, to = got.to, left = got.left, right = got.right }
     local line, column = got.line, got.column
     if line ~= nil then told["line"] = line end
     if column ~= nil then told["column"] = column end
+    if got.ruled == true then told["ruled"] = true end
     return told
   end
 
@@ -430,7 +436,9 @@ local class Desk
       local got, why = TunnelCommand.run(self.tunnel, { words = table.move(typed, 2, #typed, 1, {}), origin = Json.string_of(ask["origin"]) or "",
         token = if again then said else nil end,
         file = function(name: string): (string) | (nil, Failure)
-          local body, _ = self.files:read(TunnelCommand.path(name, cwd))
+          local real, unread = self.files:real(TunnelCommand.path(name, cwd))
+          if real == nil then return nil, unread end
+          local body, _ = self.files:read(real)
           if body == nil then return nil, Failure.new("no such file: " .. name) end
           return body
         end })
@@ -763,7 +771,10 @@ local class Desk
       body = "<!doctype html><meta name=viewport content='width=device-width'><title>a browser tab</title><h1>Files in a browser tab</h1><ul>" .. table.concat(rows) .. "</ul>"
     else
       local name, _ = Url.unescape(path)
-      local data, type_or_why = self.files:read(if name ~= nil and not hidden(name) then plain(name) else "" end)
+      local real: string? = nil
+      if name ~= nil and not hidden(name) then real = self.files:real(plain(name)) end
+      -- A link may lead to a file that is not shown.
+      local data, type_or_why = self.files:read(if real ~= nil and not hidden(real) then real else "" end)
       if data ~= nil then
         body, kind = data, type_or_why
       else
@@ -831,6 +842,12 @@ local class Desk
     end
     self.dialed = self.dialed + 1
     local number = self.dialed
+    self:holds(number, conn)
+    return { conn = number }
+  end
+
+  --- Keeps `conn` for a program, by `number`. What it sends arrives in events.
+  function holds(self, number: integer, conn: Net.Conn)
     self.conns[number] = conn
     Poll.spawn(function()
       while self.conns[number] == conn do
@@ -846,11 +863,43 @@ local class Desk
         self:event("conn", { conn = number, body = Codec.base64(data) })
       end
     end)
-    return { conn = number }
+  end
+
+  --- Listens on `port` of this machine of the tailnet: the number of the connection that [`called`] makes of it.
+  function listen(self, port: integer): (Ask) | (nil, Failure)
+    local node, why = self:online()
+    if node == nil then return nil, why end
+    local listener, why2 = node:listen(port)
+    if listener == nil then return nil, why2 end
+    self.dialed = self.dialed + 1
+    self.listeners[self.dialed] = listener
+    return { conn = self.dialed }
+  end
+
+  --- Has the connection `number` be that of the first machine that calls, and listens no more.
+  function called(self, number: integer): (Ask) | (nil, Failure)
+    local listener = self.listeners[number]
+    if listener == nil then return nil, Failure.new("nothing listens") end
+    local conn, why = listener:accept()
+    local waited = self.listeners[number] == listener
+    self.listeners[number] = nil
+    if waited then local _, _ = listener:close() end
+    if conn == nil then return nil, why end
+    if not waited then
+      local _, _ = conn:close()
+      return nil, Failure.new("it is closed")
+    end
+    self:holds(number, conn)
+    return {}
   end
 
   --- Writes `body` to a program's connection, or closes it where there is none.
   function send_on(self, number: integer, body?: string): (Ask) | (nil, Failure)
+    local listener = self.listeners[number]
+    if listener ~= nil and body == nil then
+      self.listeners[number] = nil
+      local _, _ = listener:close()
+    end
     local conn = self.conns[number]
     if conn == nil then return {} end
     if body == nil then
@@ -1042,6 +1091,14 @@ local class Desk
         return nil, Failure.new("dial takes a host and a port")
       end
       return self:dial(host, port, ask["tls"] == true, ask["agent"] == true, ask["git"] == true)
+    elseif what == "listen" then
+      local port = ask["port"]
+      if not (port is integer) then return nil, Failure.new("listen takes a port") end
+      return self:listen(port)
+    elseif what == "called" then
+      local number = ask["conn"]
+      if not (number is integer) then return nil, Failure.new("called takes a connection") end
+      return self:called(number)
     elseif what == "send" then
       local number, body = ask["conn"], ask["body"]
       if not (number is integer) then return nil, Failure.new("send takes a connection") end
@@ -1275,6 +1332,24 @@ local class Desk
       return self:meant("tap", ask)
     elseif what == "meant" then
       return self:meant("meant", ask)
+    elseif what == "rules" then
+      -- What open.tl printed, or "" where there is none: the rules of the person's from now on.
+      local rules: mut {Open.Rule} = {}
+      for line in (Json.string_of(ask["text"]) or ""):gmatch("[^\n]+") do
+        if line:sub(1, 1) == "{" then
+          local said, why = Json.decode_object(line)
+          if said == nil then return nil, why end
+          for _, row in ipairs(Json.array_of(said["rules"]) or {}) do
+            local rule, wrong = Shape.record_of("cosmic.open.Rule"):into(row)
+            if rule == nil then return nil, wrong end
+            rules[#rules + 1] = rule
+          end
+        end
+      end
+      local good, bad = Open.check(rules)
+      if good == nil then return nil, bad end
+      self.rules = rules
+      return {}
     elseif what == "components" then
       -- Those that the pages of agents have, and with `html`, a page that is made whole.
       local Components = require("cmd.cosmic.tabos.components")
@@ -1286,7 +1361,8 @@ local class Desk
         if name ~= nil then names[#names + 1] = name end
       end
       local function file(name: string): string?
-        local body, _ = self.files:read("components/" .. name)
+        local real, _ = self.files:real("components/" .. name)
+        local body, _ = self.files:read(real or "")
         return body
       end
       local html = ask["html"]
@@ -1300,13 +1376,19 @@ local class Desk
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end
+      -- With `raw`, a link itself.
+      if ask["raw"] ~= true then
+        local real, unread = self.files:real(path)
+        if real == nil then return nil, unread end
+        path = real
+      end
       local body, kind, mode, at, ino = self.files:read(path)
       if body == nil then return nil, kind end
       -- The page takes it from there as a Blob (worker.js).
       local file = "/tmp/read." .. tostring(ask["id"])
       local wrote, why = Fs.write(file, body)
       if wrote == nil then return nil, why end
-      local got: mut {string: Json.Value} = { file = file, type = kind, at = at, ino = ino }
+      local got: mut {string: Json.Value} = { file = file, path = path, type = kind, at = at, ino = ino }
       if mode ~= nil then got["mode"] = mode end
       return got
     elseif what == "save" then
@@ -1321,6 +1403,12 @@ local class Desk
         local path, file, mode, at, ino = change["path"], change["file"], change["mode"], change["at"], change["ino"]
         if not (path is string) or not (file is string) then
           return nil, Failure.new("save takes files, each with its path")
+        end
+        -- A program has followed the links itself, and writes one as a link.
+        if ask["raw"] ~= true then
+          local real, unread = self.files:real(path)
+          if real == nil then return nil, unread end
+          path = real
         end
         put[i] = { path = path, mode = if mode is integer then mode else nil end,
           at = if at is integer then at else nil end, ino = if ino is integer then ino else nil end, body = function(): (string) | (nil, Failure)
@@ -1387,8 +1475,8 @@ return function(_argv: {string}): integer
       local say = tell
       if say ~= nil then say("tunnel", {}) end
     end)
-    local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, dialed = 0,
-      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {} }
+    local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, listeners = {}, dialed = 0,
+      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {}, rules = {} }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then

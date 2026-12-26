@@ -10,11 +10,15 @@ import {bare} from './terminal.js';
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, QUOTES_MOST = 6;
+const STOP_MS = 1200, QUOTES_MOST = 6, LINKS_MOST = 6;
 
 /** The words of a message, as the model's API takes one. */
 export const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
 export const blocks_of = (content, type) => Array.isArray(content) ? content.filter(block => block?.type === type) : [];
+
+/** What stands before the answer to a question of the agent's, whose buttons and fields it wrote: they are not the person's word
+ *  for auto mode (`ANSWERED` in cmd/cosmic/agent_auto.tl). */
+const ANSWERED = '(What was pressed and filled in, in your question. You wrote its buttons, and what stood in its fields.)\n';
 
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program;
@@ -62,7 +66,7 @@ export class Chat {
    *    turn   on, late, stopped       a turn begins; or it has ended, and what was `sent` meanwhile is lost, or, where it is `late`, begins the next
    *    did    text                    what the agent does on the desktop now
    *    stops                          the turn is told to end
-   *    left   files, windows          what the turn changed of the person's, and the windows it opened, each `{window, title}`
+   *    left   files, more, windows    what the turn changed of the person's, how many files besides, and the windows it opened last, each `{window, title}`
    *    undone path, to                a press of Undo on that file does `to` now: Undo, Redo, or nothing any more
    *    ask    text, choices, fields   a question whose answer is said as the person's; `asked` takes it away
    *    note   text, bad               words of the desktop's own
@@ -154,13 +158,13 @@ export class Chat {
   give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
 
   /** Sends `text`, of the person's, or of a page they clicked in, which takes back no No. `alone`: it goes without the words that
-   *  wait for the next message, and answers no question. */
-  async say(text, page = false, alone = page) {
+   *  wait for the next message, and answers no question. `answers`: a question's buttons and fields gave it. */
+  async say(text, page = false, alone = page, answers = false) {
     if (this.closed) throw new Error('that chat is closed');
     if (!text.trim()) return;
     // What it cannot take now stays, to be sent later: words that were spoken stand nowhere else.
     const no = this.stopped || this.page.elsewhere();
-    if (no && !page) this.keeps(text);
+    if (no && !page && !answers) this.keeps(text);
     if (this.stopped) return;
     if (no) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
@@ -168,10 +172,12 @@ export class Chat {
     if (this.closed) throw new Error('that chat is closed');
     let mine = this.epoch; clearTimeout(this.dozing);
     const signed = await this.page.models(), {length} = signed;
-    if (mine !== this.epoch) { if (!page) this.keeps(text); return; }
+    if (mine !== this.epoch) { if (!page && !answers) this.keeps(text); return; }
+    // The question stays, with what stands in its fields.
+    if (!length && answers) return void this.note('There is no key for a model any more: cosmic key openrouter');
     if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
-    if (this.page.elsewhere()) return this.say(text, page, alone);
-    if (!page && text.trim() === '/clear') return this.clears();
+    if (this.page.elsewhere()) return this.say(text, page, alone, answers);
+    if (!page && !answers && text.trim() === '/clear') return this.clears();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
     const steers = this.busy; if (!alone) this.unsaid = [];
@@ -187,6 +193,7 @@ export class Chat {
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
     if (!page) { this.agent.forgive(); this.page.by_person(); }
+    text = (answers ? ANSWERED : '') + text;
     if (steers && this.busy) this.give({type: 'steer', text});
     else this.give({type: 'prompt', text, model: this.asked = this.picked ?? undefined});
   }
@@ -210,7 +217,8 @@ export class Chat {
     if (this.turn.last !== said) this.tells({type: 'did', text: this.turn.last = said});
   }
   /** The files that were there before, which the agent changed. */
-  changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else this.tells({type: 'left', files: [...names], windows: []}); }
+  changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else this.left([...names]); }
+  left(files, windows = []) { this.tells({type: 'left', files: files.slice(0, LINKS_MOST), more: Math.max(0, files.length - LINKS_MOST), windows: windows.slice(-LINKS_MOST)}); }
   /** Gives back what the person had in the file `path`, or, once more, what the agent wrote there. */
   async undo(path) { const agents = await this.page.undo(path); this.tells({type: 'undone', path, to: agents === null ? '' : agents ? 'Undo' : 'Redo'}); }
   rest(late = false, ok = false) {
@@ -223,7 +231,7 @@ export class Chat {
     if (!late) for (const {text, page} of this.sent.splice(0)) if (!page) this.unsaid.push(text);
     this.tells({type: 'turn', on: false, late, stopped});
     const windows = [...turn.windows].filter(w => w.node.isConnected).map(w => ({window: w.id, title: w.name ?? w.heading()}));
-    if (windows.length || turn.files.size) this.tells({type: 'left', files: [...turn.files], windows});
+    if (windows.length || turn.files.size) this.left([...turn.files], windows);
   }
   /** What the person wrote that the agent has not heard, with the words it is about. */
   unsent() { return [...this.unsaid, ...this.quotes.map(quoted), this.text.value].filter(Boolean).join('\n'); }
