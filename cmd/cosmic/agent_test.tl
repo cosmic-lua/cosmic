@@ -389,6 +389,28 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0, r.err)
   local kept_apart, _ = Json.to_array(sent(a, 1)["messages"])
   assert(kept_apart ~= nil and #kept_apart == 9, "the fork's turn stays out of the session it copied")
+  -- --transcript has the session as Markdown, from its start where it goes on, and replaces what was in the file.
+  local talk = home .. "/talk.md"
+  assert(Fs.write(talk, "old"))
+  r = cli({ "ask", "--continue", "--transcript", talk, "eighth" }, KEYED, { text_reply("eight") })
+  local wrote = assert(Fs.read(talk))
+  assert(r.code == 0 and wrote:find("^> first\n") ~= nil, r.err .. wrote)
+  assert(wrote:find("\n\n> eighth\n\neight\n$") ~= nil, wrote)
+  r = cli({ "chat", "--transcript", talk }, KEYED, { text_reply("a"), text_reply("b") }, { "x", "y" })
+  wrote = assert(Fs.read(talk))
+  assert(wrote == "> x\n\na\n\n> y\n\nb\n", wrote)
+  -- A session that does not start leaves the file; a link is not followed; and the file is its owner's alone.
+  assert(cli({ "ask", "--transcript", talk, "--session", "999", "x" }, KEYED, {}).code == 5 and Fs.read(talk) == wrote)
+  assert(Fs.chmod(talk, 0x1a4))
+  r = cli({ "ask", "--transcript", talk, "z" }, KEYED, { text_reply("c") })
+  assert(r.code == 0 and (assert(Fs.lstat(talk)).mode & 0x1ff) == 0x180, r.err)
+  assert(Fs.write(home .. "/other", "kept"))
+  assert(Fs.remove(talk))
+  assert(Fs.symlink("other", talk))
+  r = cli({ "ask", "--transcript", talk, "z" }, KEYED, { text_reply("c") })
+  assert(r.code == 5 and r.err:find("it is a link", 1, true) ~= nil and Fs.read(home .. "/other") == "kept", r.err)
+  r = cli({ "ask", "--transcript", home .. "/no/talk.md", "x" }, KEYED, {})
+  assert(r.code == 5 and r.err:find("ask: --transcript: ", 1, true) ~= nil, r.err)
   -- The refusal of --new says what a run does without it.
   for _, sub in ipairs({ "ask", "chat", "rpc", "serve" }) do
     local gone = cli({ sub, "--new" }, KEYED, {})
