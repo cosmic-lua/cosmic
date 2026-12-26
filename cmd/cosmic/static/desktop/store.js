@@ -1,5 +1,5 @@
 // The worker of cosmic (worker.js), and the store that it has open: a folder of the browser's private files, which desks.js finds.
-import {from64, to64} from './kernel.js';
+import {from64, to64} from './bytes.js';
 import {COSMIC, beside} from './parts.js';
 import * as Measure from './measure.js';
 

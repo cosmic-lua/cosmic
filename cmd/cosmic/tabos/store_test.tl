@@ -1,5 +1,5 @@
 --- Holds [`cmd.cosmic.tabos.store`] and [`cmd.cosmic.tabos.store_command`]: a desktop that goes from device to device by way of a server
---- that does here what desktop/store/server.js does, or that lies.
+--- that does here what desktop/store/boxes.tl does, or that lies.
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")

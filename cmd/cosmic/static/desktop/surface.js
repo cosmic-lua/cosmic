@@ -1,5 +1,6 @@
 // What an app in Teal draws on (Ui.surface of cosmic/ui.tl), in the worker of its program: a line of the program's says what to draw, from a closed
 // list, and goes to the canvas here, never by the page. It names no address, so nothing is fetched for it.
+import {from64} from './bytes.js';
 import {Shaders} from './shader.js';
 
 const LINE_MOST = 64 << 20, MARKS = '{"marks":', WORKS = -1, encoder = new TextEncoder();
@@ -16,7 +17,7 @@ const DRAWS = {
   text: (pen, one, x, y, text, color, size, align) => { fills(pen, one, color); pen.font = `${number(size)}px system-ui, sans-serif`; pen.textAlign = align; pen.fillText(text, x, y); },
   shade: (pen, one, code, values, data) => {
     // "=" stands for the bytes that the card has.
-    if (data !== '=') { one.held?.destroy(); one.held = null; if (data) one.held = one.shaders.keep(bytes_of(data)); }
+    if (data !== '=') { one.held?.destroy(); one.held = null; if (data) one.held = one.shaders.keep(from64(data)); }
     // The card lost them meanwhile, and the app is asked again.
     else if (!one.held) return;
     const from = one.shaders.draw(one, code, values);
@@ -24,13 +25,12 @@ const DRAWS = {
   },
   pixels: (pen, one, x, y, wide, tall, bytes) => {
     const from = new OffscreenCanvas(wide, tall);
-    from.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes_of(bytes).buffer), wide, tall), 0, 0);
+    from.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(from64(bytes).buffer), wide, tall), 0, 0);
     pen.imageSmoothingEnabled = false; pen.drawImage(from, x, y);
   },
 };
 /** A color that is none draws nothing. */
 function fills(pen, {colors}, color) { pen.fillStyle = '#0000'; pen.fillStyle = Object.hasOwn(colors, color) ? colors[color] : String(color); }
-const bytes_of = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), one => one.charCodeAt(0));
 function trace(pen, points) { pen.beginPath(); for (let i = 0; i + 1 < points.length; i += 2) pen.lineTo(points[i], points[i + 1]); }
 
 export class Surfaces {
