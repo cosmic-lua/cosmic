@@ -1,6 +1,6 @@
 # The store of sealed desktops
 
-[`boxes.tl`] is a web server that keeps [desktops](../README.md) which their owners sealed. `cosmic deploy` puts it at Cloudflare as the Worker `cosmic-boxes`, and it runs anywhere else as well. It holds boxes, each named by a
+[`boxes.tl`] is a web server that keeps [desktops](../README.md) which their owners sealed. [`../../cmd/deploy/main.tl`] puts it at Cloudflare as the Worker `cosmic-boxes`, and it runs anywhere else as well. It holds boxes, each named by a
 public key, and lets in only what that key signed. It has no mail addresses and no passwords, no names but those that its owner gave the invites, and no key that opens what it holds.
 
 - A `desk` box holds a desktop, and a `door` box holds, sealed by a passkey, the key of one.
@@ -38,12 +38,13 @@ The workflow "desktop" puts it at Cloudflare with the page, just before it, wher
 `OWNER`, a person puts it there, with an API token of Cloudflare's as [web-deploy.md] says:
 
     sh desktop/store/lay.sh /tmp/store && cd /tmp/store
-    OWNER=... cosmic deploy --name cosmic-boxes --secret OWNER cmd/boxes
+    OWNER=... cosmic cmd/deploy/main.tl --secret OWNER
 
 On a machine of one's own, `cosmic build cmd/boxes` there makes a program that listens at PORT of the loopback and keeps its files where it is
 started. [`boxes_test.tl`] tests it, and [`../tests/store.cjs`] with two browsers, in
 Cloudflare's own runtime where WRANGLER names that program.
 
+[`../../cmd/deploy/main.tl`]: ../../cmd/deploy/main.tl
 [`../tests/store.cjs`]: ../tests/store.cjs
 [`boxes.tl`]: boxes.tl
 [`boxes_test.tl`]: boxes_test.tl

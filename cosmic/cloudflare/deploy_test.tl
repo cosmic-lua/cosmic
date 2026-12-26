@@ -1,14 +1,12 @@
---- `cosmic deploy` against a stand-in for Cloudflare and for the build. core/wasm/worker_check.mjs runs what goes up.
+--- A deploy against a stand-in for Cloudflare and for the build. core/wasm/worker_check.mjs runs what goes up.
 
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
-local bare_fixture = require("internal.build.bare_fixture")
-local command = require("cmd.cosmic.help.deploy")
-local api = require("cmd.cosmic.deploy_api")
-local deploy = require("cmd.cosmic.deploy")
-local verb_spec = require("cmd.cosmic.verb_spec")
+local definition = require("cosmic.cloudflare.definition")
+local remote = require("cosmic.cloudflare.remote")
+local deploy = require("cosmic.cloudflare.deploy")
 
 Test.policy{}
 
@@ -44,6 +42,18 @@ local record Metadata
   assets?: Assets
 end
 local METADATA <const> = Shape.record_of("Metadata")
+--- An app, which the tests write as JSON.
+local record Written
+  app: definition.App
+end
+local WRITTEN <const> = Shape.record_of("Written")
+
+--- How a run ended.
+local record Ran
+  code: integer
+  out: string
+  err: string
+end
 
 --- What Cloudflare answers where it does what it is asked.
 local function took(body: string): Http.Reply
@@ -56,7 +66,7 @@ local function refusal(status: integer, body: string): Http.Reply
 end
 
 --- The metadata of an upload.
-local function metadata_of(request: api.Request): Metadata
+local function metadata_of(request: remote.Request): Metadata
   return assert(METADATA:decode_into((assert(assert(request.body):match('name="metadata"\r\nContent%-Type: application/json\r\n\r\n(.-)\r\n%-%-cosmic%-')))))
 end
 
@@ -79,7 +89,7 @@ local class Account
   mut lacks: {string}
   --- What it answers else, by method and path.
   mut answers: {string: Http.Reply}
-  mut requests: mut {api.Request}
+  mut requests: mut {remote.Request}
 
   --- Has the Worker `name`, as an upload with `metadata` left it.
   function put(self, name: string, metadata: Metadata)
@@ -108,7 +118,7 @@ local class Account
     self.bindings[name] = "[" .. table.concat(out, ",") .. "]"
   end
 
-  function answer(self, request: api.Request): Http.Reply
+  function answer(self, request: remote.Request): Http.Reply
     self.requests[#self.requests + 1] = request
     local given = self.answers[request.method .. " " .. request.path]
     if given ~= nil then return given end
@@ -185,31 +195,28 @@ local function account(answers?: {string: Http.Reply}): Account
   return new
 end
 
---- Runs `words` at `at`, in a project whose cloudflare.tl returns `file`, or that has none. The build gives `code` where that is no 0.
-local function run(at: Account, words: {string}, file?: string, env?: {string:string}, code?: integer): bare_fixture.Ran
+--- Runs `words` at `at` for the app that `json` says. No program builds where `broken` is true.
+local function run(at: Account, words: {string}, json: string, env?: {string:string}, broken?: boolean): Ran
   local variables: mut {string:string} = { CLOUDFLARE_ACCOUNT_ID = "0a1b", CLOUDFLARE_API_TOKEN = "the-token" }
   for name, value in pairs(env or {}) do
     variables[name] = value
   end
-  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
-    local function parsed(read: verb_spec.Read): integer
-      return deploy.run(read, { out = io.out, err = io.err, env = variables,
-        send = function(request: api.Request): Http.Reply?, string return at:answer(request), "" end,
-        file = function(): deploy.File return { there = file ~= nil, text = file, code = 0 } end,
-        build = function(_: {string}, path: string, name: string): deploy.Built
-          if code ~= nil then return { code = code } end
-          return { bytes = "\0asm " .. path .. " " .. name, code = 0 }
-        end,
-        script = function(name: string): string?, string return "// " .. name, "" end })
-    end
-    return verb_spec.run("deploy", command, bare_fixture.argv("deploy", words), parsed, function(text: string)
-      local _, _ = io.out(text)
-    end, io.err)
-  end)
+  local app = assert(definition.check(assert(WRITTEN:strict():decode_into('{"app":' .. json .. "}")).app))
+  local out, err = "", ""
+  local code = deploy.run(app, words, { env = variables,
+    out = function(line: string) out = out .. line .. "\n" end,
+    err = function(line: string) err = err .. line .. "\n" end,
+    send = function(request: remote.Request): Http.Reply?, string return at:answer(request), "" end,
+    build = function(path: string, name: string): string?, string
+      if broken == true then return nil, path .. " does not build" end
+      return "\0asm " .. path .. " " .. name, ""
+    end,
+    script = function(name: string): string?, string return "// " .. name, "" end })
+  return { code = code, out = out, err = err }
 end
 
 --- The last upload, and its metadata.
-local function upload(at: Account): (api.Request, Metadata)
+local function upload(at: Account): (remote.Request, Metadata)
   for i = #at.requests, 1, -1 do
     local request = at.requests[i]!
     if request.method == "PUT" then return request, metadata_of(request) end
@@ -224,10 +231,13 @@ local function metadata_at(at: Account): Metadata
 end
 
 --- That `ran` was refused with `code`, saying `why`, and that nothing at `at` was changed.
-local function refused(at: Account, ran: bare_fixture.Ran, code: integer, why: string)
+local function refused(at: Account, ran: Ran, code: integer, why: string)
   assert(ran.code == code and ran.err:find(why, 1, true) ~= nil and ran.out == "", tostring(ran.code) .. ": " .. ran.err .. ran.out)
   assert(at:changes() == "", at:changes())
 end
+
+--- An app of one program.
+local HELLO <const> = '{"name":"hello","workers":[{"name":"hello","program":"cmd/hello"}]}'
 
 --- An app with every kind of thing.
 local function notes(more?: string): string
@@ -237,12 +247,12 @@ end
 
 local function test_a_first_deploy_makes_the_class_and_opens_the_address()
   local at = account()
-  local ran = run(at, { "cmd/hello" })
+  local ran = run(at, {}, HELLO)
   assert(ran.code == 0 and ran.err == "+ worker/hello: new\n", ran.err)
   assert(ran.out == "https://hello.mine.workers.dev\n", ran.out)
   assert(at:changes() == "PUT /workers/scripts/hello\nPOST /workers/scripts/hello/subdomain", at:changes())
   local request, metadata = upload(at)
-  assert(metadata.main_module == "worker.mjs" and assert(request.body):find('"tags":[]', 1, true) ~= nil, "a line with no file is of no app")
+  assert(metadata.main_module == "worker.mjs" and metadata.tags[1] == "cosmic-app=hello")
   local made = assert(metadata.migrations)
   assert(#made.new_sqlite_classes == 1 and made.new_sqlite_classes[1] == "Program")
   local bindings = assert(metadata.bindings)
@@ -262,7 +272,7 @@ local function test_an_app_is_made_whole_and_then_left_as_it_is()
   local new = "+ d1/notes: new\n+ kv/cache: new\n+ worker/api: new\n"
   assert(plan.code == 0 and plan.out == new and at:changes() == "", plan.out .. plan.err)
   local ran = run(at, {}, notes(), { KEY = "a \"b\"" })
-  assert(ran.code == 0 and ran.err == new and ran.out == "https://api.mine.workers.dev\n", ran.err)
+  assert(ran.code == 0 and ran.err == new and ran.out == "https://remote.mine.workers.dev\n", ran.err)
   local bindings = assert(metadata_at(at).bindings)
   local said: mut {string} = {}
   for _, bound in ipairs(bindings) do
@@ -274,7 +284,7 @@ local function test_an_app_is_made_whole_and_then_left_as_it_is()
   local before = at:changes()
   -- The secret is there, so nobody has to have it.
   ran = run(at, {}, notes())
-  assert(ran.code == 0 and ran.err == "= worker/api: as it is\n" and ran.out == "https://api.mine.workers.dev\n", ran.err)
+  assert(ran.code == 0 and ran.err == "= worker/api: as it is\n" and ran.out == "https://remote.mine.workers.dev\n", ran.err)
   assert(at:changes() == before, at:changes())
 end
 
@@ -290,10 +300,10 @@ local function test_only_what_differs_is_told_and_put()
   differs(notes():gsub("cmd/api", "cmd/other"), "~ worker/api: its content\n")
   differs(notes(), "~ worker/api: the secret KEY\n", { "--plan", "--secret", "KEY" }, { KEY = "new" })
   differs(notes():gsub('"DB":"notes"', '"DB":"other"'), "+ d1/other: new\n~ worker/api: DB\n" ..
-      "? d1/notes: `cosmic deploy --delete d1/notes` deletes it, with all that it holds\n")
+      "? d1/notes: `--delete d1/notes` deletes it, with all that it holds\n")
   differs((notes():gsub('"kv":{"CACHE":"cache"}', '"kv":{}'):gsub('%["KEY"%]', "[]")), "~ worker/api: no more CACHE\n" ..
       "? the secret KEY of api, which the Worker keeps: Cloudflare's dashboard deletes it\n" ..
-      "? kv/cache: `cosmic deploy --delete kv/cache` deletes it, with all that it holds\n")
+      "? kv/cache: `--delete kv/cache` deletes it, with all that it holds\n")
   differs(notes():gsub('"secrets":%["KEY"%],"variables":{', '"variables":{"KEY":"plain",'), "~ worker/api: KEY in place of the secret\n")
   differs(notes(',{"name":"api2","program":"cmd/api","workers_dev":false}'), "= worker/api: as it is\n+ worker/api2: new\n")
   -- Another version than the deploy's, and what somebody took away by hand, come back.
@@ -319,7 +329,7 @@ local function test_the_address_is_as_the_file_says()
   at.answers = {}
   local from = #at.requests
   ran = run(at, {}, notes())
-  assert(ran.code == 0 and ran.err == "~ worker/api: its address on workers.dev, open\n" and ran.out == "https://api.mine.workers.dev\n", ran.err)
+  assert(ran.code == 0 and ran.err == "~ worker/api: its address on workers.dev, open\n" and ran.out == "https://remote.mine.workers.dev\n", ran.err)
   assert(at.open["api"] == true)
   local closed = notes():gsub('"copies"', '"workers_dev":false,"copies"')
   ran = run(at, {}, closed)
@@ -331,36 +341,27 @@ local function test_the_address_is_as_the_file_says()
   assert(run(at, { "--plan" }, closed).out == "= worker/api: as it is\n")
 end
 
-local function test_an_address_that_a_line_does_not_speak_of_stays()
+local function test_an_address_is_closed_before_new_content_goes_up()
+  -- And it needs no address of the account's.
   local at = account()
-  assert(run(at, { "cmd/hello" }).code == 0)
-  at.open["hello"] = false
-  local ran = run(at, { "cmd/hello" })
-  assert(ran.code == 0 and ran.out == "" and ran.err:find("its address is closed", 1, true) ~= nil and at.open["hello"] == false, ran.err)
-  -- What is to be closed is closed before new content goes up, and needs no address of the account's.
-  at = account()
   assert(run(at, {}, notes(), { KEY = "k" }).code == 0)
   at.answers = { ["GET /workers/subdomain"] = refusal(404, NONE) }
   at.requests = {}
-  ran = run(at, {}, (notes():gsub('"copies"', '"workers_dev":false,"copies"'):gsub("there", "you")))
+  local ran = run(at, {}, (notes():gsub('"copies"', '"workers_dev":false,"copies"'):gsub("there", "you")))
   assert(ran.code == 0 and at:changes() == "POST /workers/scripts/api/subdomain\nPUT /workers/scripts/api", at:changes() .. ran.err)
 end
 
-local function test_a_program_put_there_by_a_line_can_move_into_a_file()
+local function test_a_worker_of_no_app_is_taken_over_and_one_of_another_is_not()
   local at = account()
-  assert(run(at, { "--secret", "OLD", "cmd/api" }, nil, { OLD = "o" }).code == 0)
-  -- The line says nothing of what it does not name.
-  local again = run(at, { "cmd/api" })
-  assert(again.err == "= worker/api: as it is\n", again.err)
-  local file = '{"name":"notes","workers":[{"name":"api","program":"cmd/api","secrets":["OLD"]}]}'
-  local ran = run(at, {}, file)
+  assert(run(at, {}, notes(), { KEY = "k" }).code == 0)
+  -- An older cosmic left no tag.
+  at.tags["api"] = "null"
+  local ran = run(at, {}, notes())
   assert(ran.code == 0 and ran.err == "~ worker/api: of the app notes from now on\n", ran.err)
-  assert(run(at, {}, file).err == "= worker/api: as it is\n")
-  -- And then the line may not, nor another app.
-  ran = run(at, { "cmd/api" })
-  assert(ran.code == 5 and ran.err:find("is of the app notes: deploy it from there", 1, true) ~= nil, ran.err)
-  ran = run(at, {}, (file:gsub("notes", "other")))
-  assert(ran.code == 5 and ran.err:find("is of the app notes", 1, true) ~= nil, ran.err)
+  assert(run(at, {}, notes()).err == "= worker/api: as it is\n")
+  local before = at:changes()
+  ran = run(at, {}, (notes():gsub('"name":"notes","workers"', '"name":"other","workers"')))
+  assert(ran.code == 5 and ran.err:find("is of the app notes", 1, true) ~= nil and at:changes() == before, ran.err)
 end
 
 local function test_another_worker_is_never_written_over()
@@ -369,21 +370,21 @@ local function test_another_worker_is_never_written_over()
       ['[{"type":"kv_namespace","name":"PROGRAM"}]'] = '["mine"]' }) do
     local at = account()
     at.tags["site"], at.bindings["site"] = tags, bindings
-    refused(at, run(at, { "--name", "site", "cmd/hello" }), 5, "did not make")
+    refused(at, run(at, {}, (HELLO:gsub('"name":"hello","program', '"name":"site","program'))), 5, "no app of cosmic made")
   end
   local at = account()
   at.tags["hello"], at.bindings["hello"] = '["cosmic-app=other"]', ours
-  refused(at, run(at, { "cmd/hello" }), 5, "of the app other")
+  refused(at, run(at, {}, HELLO), 5, "of the app other")
   -- One from before there were tags is taken over, and the tags of others stay.
   at.tags["hello"] = '["mine"]'
-  assert(run(at, { "cmd/hello" }).code == 0)
-  assert(table.concat(metadata_at(at).tags, " "):find("^mine$") ~= nil)
+  assert(run(at, {}, HELLO).code == 0)
+  assert(table.concat(metadata_at(at).tags, " "):find("^cosmic%-app=hello mine$") ~= nil)
   -- Nor where Cloudflare does not say what is there.
   for path, answer in pairs({ ["GET /workers/scripts/hello/deployments"] = refusal(500, "no"),
       ["GET /workers/scripts/hello/subdomain"] = refusal(500, "no"), ["GET /workers/scripts"] = refusal(500, "no"), ["GET /workers/scripts/hello/versions/v2"] = took("{}") }) do
     local unsure = account({ [path] = answer })
     unsure.tags["hello"], unsure.bindings["hello"] = "[]", ours
-    refused(unsure, run(unsure, { "cmd/hello" }), 5, if answer.status == 500 then "HTTP 500" else "the version of hello" end)
+    refused(unsure, run(unsure, {}, HELLO), 5, if answer.status == 500 then "HTTP 500" else "the version of hello" end)
   end
 end
 
@@ -407,7 +408,7 @@ local function test_files_go_up_where_cloudflare_lacks_them()
   assert(ran.code == 0 and ran.out == "https://site.mine.workers.dev\n", ran.err)
   assert(at:changes() == "POST /workers/scripts/site/assets-upload-session\nPOST /workers/assets/upload?base64=true\n" ..
       "POST /workers/assets/upload?base64=true\nPUT /workers/scripts/site\nPOST /workers/scripts/site/subdomain", at:changes())
-  local sent: mut {api.Request} = {}
+  local sent: mut {remote.Request} = {}
   for _, request in ipairs(at.requests) do
     if request.method == "POST" then sent[#sent + 1] = request end
   end
@@ -433,7 +434,7 @@ local function test_files_go_up_where_cloudflare_lacks_them()
   ran = run(at, {}, '{"name":"app","workers":[{"name":"site","program":"cmd/site"}]}')
   assert(ran.code == 5 and ran.err:find("has files there", 1, true) ~= nil and at:changes() == before, ran.err)
   local other = account()
-  assert(run(other, { "cmd/hello" }).code == 0)
+  assert(run(other, {}, HELLO).code == 0)
   before = other:changes()
   ran = run(other, {}, '{"name":"hello","workers":[{"name":"hello","files":"' .. dir .. '"}]}')
   assert(ran.code == 5 and ran.err:find("would be lost", 1, true) ~= nil and other:changes() == before, ran.err)
@@ -477,10 +478,10 @@ local function test_only_what_nothing_uses_is_deleted()
   kept({ "--delete", "kv/none" }, "no kv/none")
   kept({ "--delete", "worker/none" }, "no Worker none")
   local ran = run(at, {}, notes())
-  assert(ran.err == "= worker/api: as it is\n? worker/old: `cosmic deploy --delete worker/old` deletes it, with all that it holds\n" ..
-      "? d1/old: `cosmic deploy --delete d1/old` deletes it, with all that it holds\n", ran.err)
+  assert(ran.err == "= worker/api: as it is\n? worker/old: `--delete worker/old` deletes it, with all that it holds\n" ..
+      "? d1/old: `--delete d1/old` deletes it, with all that it holds\n", ran.err)
   at.tags["other"], at.bindings["other"] = '["cosmic-app=other"]', "[]"
-  kept({ "--delete", "worker/other" }, "is of the app other: delete it from there")
+  kept({ "--delete", "worker/other" }, "is of the app other, not of notes")
   ran = run(at, { "--delete", "worker/old" }, notes())
   assert(ran.code == 0 and ran.out == "- worker/old: deleted\n" and at.requests[#at.requests]!.path == "/workers/scripts/old", ran.err)
   at.tags["old"] = nil
@@ -488,25 +489,21 @@ local function test_only_what_nothing_uses_is_deleted()
   assert(ran.code == 0 and at.requests[#at.requests]!.method .. at.requests[#at.requests]!.path == "DELETE/d1/database/d1-old", ran.err)
 end
 
-local function test_the_last_worker_and_one_of_no_file_can_go_too()
+local function test_the_last_worker_can_go_too()
   local at = account()
   assert(run(at, {}, notes(), { KEY = "k" }).code == 0)
   local none = '{"name":"notes","workers":[]}'
   at.stores["kv/cache"] = nil
   at.stores["kv/my cache"] = "kv-cache"
   local ran = run(at, {}, none)
-  assert(ran.code == 0 and ran.err:find("? kv/my cache: `cosmic deploy --delete 'kv/my cache'` deletes it", 1, true) ~= nil, ran.err)
+  assert(ran.code == 0 and ran.err:find("? kv/my cache: `--delete 'kv/my cache'` deletes it", 1, true) ~= nil, ran.err)
   assert(run(at, { "--delete", "worker/api" }, none).code == 0)
   at.tags["api"] = nil
   assert(run(at, { "--delete", "kv/my cache" }, none).code == 0)
-  assert(run(at, { "cmd/hello" }).code == 0)
   at.tags["site"], at.bindings["site"] = "null", "[]"
   local before = at:changes()
-  ran = run(at, { "--delete", "worker/site" })
-  assert(ran.code == 5 and ran.err:find("did not make", 1, true) ~= nil and at:changes() == before, ran.err)
-  ran = run(at, { "--delete", "worker/hello" }, none)
-  assert(ran.code == 5 and ran.err:find("where there is no cloudflare.tl", 1, true) ~= nil and at:changes() == before, ran.err)
-  assert(run(at, { "--delete", "worker/hello" }).code == 0)
+  ran = run(at, { "--delete", "worker/site" }, none)
+  assert(ran.code == 5 and ran.err:find("is of no app, not of notes", 1, true) ~= nil and at:changes() == before, ran.err)
 end
 
 local function test_a_version_that_does_not_run_counts_too()
@@ -538,42 +535,30 @@ end
 local function test_a_secret_comes_from_the_environment()
   local at = account()
   refused(at, run(at, {}, notes()), 5, "KEY, a secret of api, is not set here, and the Worker has none")
-  refused(at, run(at, { "--secret", "OTHER" }, notes(), { OTHER = "x" }), 5, "has no such secret")
-  refused(at, run(at, { "--secret", "KEY", "cmd/hello" }), 5, "KEY, a secret of hello, is not set here")
-  local ran = run(at, { "--secret", "KEY=hidden", "cmd/hello" })
-  refused(at, ran, 2, "the name of a variable")
+  refused(at, run(at, { "--secret", "KEY" }, notes(), { KEY = "" }), 5, "is not set here")
+  refused(at, run(at, { "--secret", "OTHER" }, notes(), { OTHER = "x" }), 2, "the name of a secret of the app")
+  local ran = run(at, { "--secret", "KEY=hidden" }, notes())
+  refused(at, ran, 2, "the name of a secret of the app")
   assert(ran.err:find("hidden", 1, true) == nil, ran.err)
-  refused(at, run(at, { "--secret", "KEY", "cmd/hello" }, nil, { KEY = "" }), 5, "is not set here")
-  assert(run(at, { "--secret", "KEY", "cmd/hello" }, nil, { KEY = "k" }).code == 0)
-  local secret = assert(metadata_at(at).bindings)[3]!
-  assert(secret.type == "secret_text" and secret.name == "KEY" and secret.text == "k")
 end
 
 local function test_a_line_it_cannot_do_is_refused()
   local at = account()
-  refused(at, run(at, {}), 2, "there is no cloudflare.tl here")
-  refused(at, run(at, { "cmd/a" }, notes()), 2, "with no program")
-  refused(at, run(at, {}, "hello\n" .. notes()), 5, "print nothing")
-  refused(at, run(at, { "cmd/a", "cmd/b" }), 2, "one program")
-  refused(at, run(at, { "hello" }), 2, "not hello")
-  refused(at, run(at, { "cmd/two_words" }), 2, "give another with --name")
-  refused(at, run(at, { "--name", "a" }, notes()), 2, "--name is for one program")
+  refused(at, run(at, { "cmd/a" }, notes()), 2, "it takes no words")
+  refused(at, run(at, { "--near" }, notes()), 2, "no such option: --near")
   refused(at, run(at, { "--delete", "d1/a", "--plan" }, notes()), 2, "--delete goes alone")
   for _, what in ipairs({ "d1", "d1/", "r2/a", "worker/A" }) do
     refused(at, run(at, { "--delete", what }, notes()), 2, "--delete takes")
   end
-  for _, name in ipairs({ "", "Hello", "a/b", "-a", "a-", ("a"):rep(64), "PROGRAM" }) do
-    refused(at, run(at, { "--name=" .. name, "cmd/hello" }), 2, "at most 63")
-  end
-  refused(at, run(at, { "--secret", "COPIES", "cmd/hello" }, nil, { COPIES = "x" }), 2, "gives the program COPIES")
-  refused(at, run(at, { "cmd/hello" }, nil, { CLOUDFLARE_API_TOKEN = "" }), 5, "CLOUDFLARE_API_TOKEN is not set")
-  refused(at, run(at, { "cmd/hello" }, nil, { CLOUDFLARE_ACCOUNT_ID = "../x" }), 5, "no account's id")
-  assert(run(at, { "--name", "two-words", "/tree/cmd/two_words/" }).code == 0)
+  local helped = run(at, { "--help" }, notes())
+  assert(helped.code == 0 and helped.out:find("--plan", 1, true) ~= nil and #at.requests == 0, helped.out)
+  refused(at, run(at, {}, HELLO, { CLOUDFLARE_API_TOKEN = "" }), 5, "CLOUDFLARE_API_TOKEN is not set")
+  refused(at, run(at, {}, HELLO, { CLOUDFLARE_ACCOUNT_ID = "../x" }), 5, "no account's id")
 end
 
 local function test_a_failure_says_what_failed()
   local at = account()
-  refused(at, run(at, { "cmd/hello" }, nil, nil, 4), 4, "")
+  refused(at, run(at, {}, HELLO, nil, true), 5, "hello: cmd/hello does not build")
   for path, asked in pairs({ ["/workers/scripts"] = "Workers Scripts", ["/d1/database?per_page=100&page=1"] = "D1", ["/storage/kv/namespaces?per_page=100&page=1"] = "Workers KV Storage" }) do
     local shut = account({ ["GET " .. path] = refusal(403, '{"errors":[{"code":10000,"message":"Authentication error"}]}') })
     refused(shut, run(shut, {}, notes(), { KEY = "k" }), 5, "Authentication error (10000); CLOUDFLARE_API_TOKEN must be a token that may edit " .. asked .. " ")
@@ -581,12 +566,12 @@ local function test_a_failure_says_what_failed()
   local homeless = "account's workers.dev subdomain: Cloudflare refused"
   for i, answer in ipairs({ refusal(404, NONE), took('{"result":{}}'), refusal(500, "") }) do
     local none = account({ ["GET /workers/subdomain"] = answer })
-    refused(none, run(none, { "cmd/hello" }), 5, if i == 3 then homeless else "no workers.dev subdomain: choose one" end)
+    refused(none, run(none, {}, HELLO), 5, if i == 3 then homeless else "no workers.dev subdomain: choose one" end)
   end
   local large = account({ ["PUT /workers/scripts/hello"] = refusal(413, '{"errors":[{"code":10027,"message":"too large"}]}') })
-  local ran = run(large, { "cmd/hello" })
+  local ran = run(large, {}, HELLO)
   assert(ran.code == 5 and ran.err:find("too large", 1, true) ~= nil and ran.out == "", ran.err)
   local shut = account({ ["POST /workers/scripts/hello/subdomain"] = refusal(500, "") })
-  ran = run(shut, { "cmd/hello" })
+  ran = run(shut, {}, HELLO)
   assert(ran.code == 5 and ran.err:find("is in place, but the address of hello is not open", 1, true) ~= nil, ran.err)
 end

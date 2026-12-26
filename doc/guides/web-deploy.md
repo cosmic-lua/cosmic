@@ -274,12 +274,12 @@ service manager keeps a service's environment. It needs no `cosmic` and no sourc
 
 ## at Cloudflare
 
-`cosmic deploy` puts the program at Cloudflare as a Worker, built for wasm, with
-no server to look after. The file `cloudflare.tl` at the project's root says
-what is to be there ([`cosmic.cloudflare`]):
+A program of the project's own, [`cmd/deploy/main.tl`], puts it at Cloudflare as
+a Worker, built for wasm, with no server to look after. It says what is to be
+there, and [`cosmic.cloudflare`] does the work:
 
 ```text
-local type Cloudflare = require("cosmic.cloudflare")
+local Cloudflare = require("cosmic.cloudflare")
 
 local app: Cloudflare.App = {
   name = "hello",
@@ -288,7 +288,8 @@ local app: Cloudflare.App = {
       variables = { HELLO_PROXIES = "loopback", HELLO_HTTPS = "1" } },
   },
 }
-return app
+
+return function(argv: {string}): integer return Cloudflare.main(app, argv) end
 ```
 
 It needs the account's id and a token that may edit Workers Scripts, and the
@@ -297,11 +298,11 @@ value of a secret the first time. It prints the address:
 ```text
 export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
 export HELLO_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())')
-cosmic deploy
+cosmic cmd/deploy/main.tl
 ```
 
-After a change of the program or of the file, `cosmic deploy` again makes what
-differs, and keeps the secrets and the program's files; `cosmic deploy --plan`
+After a change, the same line makes what differs, and keeps the secrets and the
+program's files; `cosmic cmd/deploy/main.tl --plan`
 only says what it would do. A program that is to run there as well as on a
 server keeps to this:
 
@@ -327,8 +328,8 @@ Worker names them, and the deploy makes those that are not there:
 
 `D1.named("DB")` and `Kv.named("CACHE")` open them. Both modules also work on
 a server: there `DB` holds the store's address at Cloudflare's API. A deploy
-deletes no store and no Worker: it says what the file no longer names, and
-`cosmic deploy --delete d1/hello` deletes that one.
+deletes no store and no Worker: it says what the app no longer has, and
+`--delete d1/hello` deletes that one.
 
 ## the tests
 
@@ -420,6 +421,7 @@ test: 5 tests passed
 [`Assets.directory`]: ../../cosmic/web/assets.tl
 [`Assets.embedded`]: ../../cosmic/web/assets.tl
 [`Assets.memory`]: ../../cosmic/web/assets.tl
+[`cmd/deploy/main.tl`]: ../../cmd/deploy/main.tl
 [`cosmic.cloudflare.d1`]: ../../cosmic/cloudflare/d1.tl
 [`cosmic.cloudflare.kv`]: ../../cosmic/cloudflare/kv.tl
 [`cosmic.cloudflare`]: ../../cosmic/cloudflare/init.tl

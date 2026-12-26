@@ -3,7 +3,7 @@
 set -eu
 # It keeps its files there, and its secret OWNER. The cosmic is main's own, of the job `site`.
 chmod +x "$STORE/cosmic"
-(cd "$STORE/project" && ../cosmic deploy --name cosmic-boxes cmd/boxes)
+(cd "$STORE/project" && ../cosmic cmd/deploy/main.tl)
 # The site goes up only beside a store that refuses who does not sign, as it may ask what only the newer one knows.
 code=
 for _ in 1 2 3 4 5 6; do
