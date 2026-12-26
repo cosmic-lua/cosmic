@@ -61,6 +61,8 @@ export function follow(desk, go) {
   });
 }
 
+/** Whether iOS runs this page. An iPad says that it is a Mac, and no Mac has a screen to touch. */
+const TOUCHED = IOS || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 /** Lets text of a terminal be selected on an iPhone while its prompt has the focus. iOS takes a long press beside a field that is typed in for a tap,
  *  and shows no selection there: so the word is selected here, and the field gives up the focus, and with it the keyboard. */
 function selects(desk) {
@@ -68,8 +70,10 @@ function selects(desk) {
   let waits, from = null, chose = false;
   const ends = () => { clearTimeout(waits); from = null; };
   desk.addEventListener('touchstart', event => {
-    ends(); chose = false;
-    if (!IOS || event.touches.length > 1 || !typed_in() || !beside(event.target)) return;
+    ends();
+    if (event.touches.length > 1) return;
+    chose = false;
+    if (!TOUCHED || !typed_in() || !beside(event.target)) return;
     const {clientX, clientY} = event.touches[0], {target} = event; from = {clientX, clientY};
     waits = setTimeout(() => {
       const spot = word_at({clientX, clientY, target}), range = spot?.mark(spot.left, spot.right);
