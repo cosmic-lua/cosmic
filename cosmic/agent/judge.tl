@@ -64,6 +64,8 @@ local record Judge
     send?: Agent.Send
     --- How hard it thinks; low by default.
     effort?: string
+    --- What the model is told; [`Judge.RULES`] by default.
+    rules?: string
   end
 
   --- The model that judges, by the provider's name.
@@ -295,7 +297,7 @@ function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Ac
   if said == nil then return unsure("the judge could not be asked: " .. tostring(said_why)) end
   local provider = options.provider
   local body, body_why = Json.encode(provider.body({ model = options.model, effort = options.effort or "low",
-    system = Judge.RULES, where = "", tools = Json.array({}), messages = { { role = "user", content = said } },
+    system = options.rules or Judge.RULES, where = "", tools = Json.array({}), messages = { { role = "user", content = said } },
     max_tokens = 4000, stream = true }))
   if body == nil then return unsure("the judge could not be asked: " .. tostring(body_why)) end
   local signed, sign_why = options.sign()

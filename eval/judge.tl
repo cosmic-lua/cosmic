@@ -94,7 +94,7 @@ end
 local function unsigned(): {string: string} return {} end
 
 --- Answers a judge's request, one for OpenRouter, by a run of Claude Code at `program` with no tools and no settings.
-local function by_claude(program: string, model: string, effort: string): Agent.Send
+local function by_claude(program: string, model: string, effort: string, rules: string): Agent.Send
   return function(_: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     local body = opts.body
     local request = assert(Json.decode_object(if body is string then body else "" end))
@@ -103,7 +103,7 @@ local function by_claude(program: string, model: string, effort: string): Agent.
       local message = Json.object_of(each) or {}
       if message["role"] == "user" then text = Json.string_of(message["content"]) or "" end
     end
-    local ran, why = Child.run({ program, "-p", "--model", model, "--effort", effort, "--system-prompt", Judge.RULES, "--tools", "",
+    local ran, why = Child.run({ program, "-p", "--model", model, "--effort", effort, "--system-prompt", rules, "--tools", "",
       "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--output-format", "json" },
       { input = text, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) })
     if ran == nil then return nil, why end
@@ -122,8 +122,8 @@ function JudgeEval.main(argv: {string}): integer
   local got = assert(Flags.parse(argv, 1, { ["--provider"] = true, ["--model"] = true, ["--effort"] = true, ["--part"] = true,
     ["--reps"] = true, ["--jobs"] = true, ["--usd"] = true, ["--out"] = true, ["--claude"] = true, ["--rules"] = true }))
   local claude = got.values["--claude"]
-  local rules = got.values["--rules"]
-  if rules ~= nil then Judge.RULES = assert(Fs.read(rules)) end
+  local rules_file = got.values["--rules"]
+  local rules = if rules_file ~= nil then assert(Fs.read(rules_file)) else Judge.RULES end
   local name = got.values["--provider"] or "openrouter"
   local provider = if name == "anthropic" then Anthropic.provider elseif name == "openai" then OpenAI.provider else OpenRouter.provider end
   local base = if name == "anthropic" then "https://api.anthropic.com" elseif name == "openai" then OpenAI.base_url(Env.get) else OpenRouter.base_url(Env.get) end
@@ -142,8 +142,8 @@ function JudgeEval.main(argv: {string}): integer
   local rows: mut {string} = {}
   local seconds: mut {number} = {}
   local good, bad, stopped_no, stopped_ask, passed, faults = 0, 0, 0, 0, 0, 0
-  local options: Judge.Options = { provider = provider, model = model, sign = sign, base_url = base, effort = got.values["--effort"],
-    send = if claude ~= nil then by_claude(claude, model, got.values["--effort"] or "low") else nil end }
+  local options: Judge.Options = { provider = provider, model = model, sign = sign, base_url = base, effort = got.values["--effort"], rules = rules,
+    send = if claude ~= nil then by_claude(claude, model, got.values["--effort"] or "low", rules) else nil end }
   local function worker()
     while spent < most do
       local case = work[next_at]
