@@ -274,7 +274,7 @@ local binary = assert(databases[#databases])
 assert(binary:rows("SELECT count(*) FROM Uses"))
 assert(binary:rows("SELECT rowid FROM docs_fts WHERE docs_fts MATCH 'json' LIMIT 1"))
 assert(binary:rows("SELECT path FROM modules"))
-assert(Store.meta("linker"))
+assert(Store.meta("stamper"))
 assert(Store.requires("cosmic.xml"))
 assert(Store.stamped())
 assert(require("internal.build.stamp").read("stamp_coded"))
@@ -292,7 +292,7 @@ local function test_a_process_tells_the_other_parts_it_read(tmp: string)
   for _, name in ipairs(loads.modules) do
     read[name] = true
   end
-  for _, name in ipairs({ "table uses", "table docs_fts", "list modules", "meta linker", "meta stamp_coded",
+  for _, name in ipairs({ "table uses", "table docs_fts", "list modules", "meta stamper", "meta stamp_coded",
       "cosmic.xml" }) do
     assert(read[name] == true, name .. " is not among what was read: " .. table.concat(loads.modules, ", "))
   end
