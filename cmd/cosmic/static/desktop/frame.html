@@ -394,10 +394,12 @@
   }
 
   /** Tells the window once the browser has painted the page, so that the one before may go. The page may hinder this: the window waits for a while alone. */
-  const paints = requestAnimationFrame.bind(self);
+  const paints = requestAnimationFrame.bind(self), later = setTimeout.bind(self);
+  // What was painted comes to the screen a little later, and the browser tells when, but not of a page with no text and no image.
+  const seen = new Promise(done => { try { new PerformanceObserver(list => { if (list.getEntriesByName('first-contentful-paint').length) done(); }).observe({type: 'paint', buffered: true}); } catch { done(); } });
   async function painted() {
     if (document.readyState !== 'complete') await new Promise(done => addEventListener('load', done, {once: true}));
-    paints(() => paints(() => say({painted: true})));
+    paints(() => paints(() => { const tell = () => say({painted: true}); seen.then(tell); later(tell, 100); }));
   }
 
   let drawn = Promise.resolve();
