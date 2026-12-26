@@ -19,6 +19,7 @@ import {colored, editor} from './highlight.js';
 import {HOLD_MS, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 import {taps} from './taps.js';
+import {timed} from './times.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -1072,6 +1073,7 @@ async function view(path, agent) {
   }
   const page = el('div', null, {className: 'page'});
   page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
+  timed(page);
   linked(page, to => {
     // An agent may have written it: the address may tell the site what the agent read.
     const fails = error => w.title(error.message);
@@ -1390,6 +1392,7 @@ function linked(page, go) {
 /** What an agent said, from `html` that cosmic made of it: the names of files open them. */
 function page_of(html, files, agent) {
   const page = new DOMParser().parseFromString(html, 'text/html').body;
+  timed(page);
   const walk = document.createTreeWalker(page, NodeFilter.SHOW_TEXT), texts = [];
   while (walk.nextNode()) if (!walk.currentNode.parentElement.closest('a, pre')) texts.push(walk.currentNode);
   for (const node of texts) {

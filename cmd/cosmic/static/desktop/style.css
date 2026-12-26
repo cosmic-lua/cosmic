@@ -117,6 +117,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 /* A block quote stands out at the margin: in the transcript of an agent it is what the person said. One whose whole text is a quote, as the agent's own are there, is plain. */
 .page blockquote { max-width: 40em; margin: 1em 0; padding: 1px 0 1px 14px; border-left: 3px solid var(--edge); } .page blockquote > :first-child { margin-top: .3em; } .page blockquote > :last-child { margin-bottom: .3em; }
 .page > blockquote { border-color: var(--blue); color: var(--ink); } .page > blockquote:has(> blockquote:only-child) { padding: 0; border: 0; color: inherit; }
+.page hr { max-width: 40em; margin: 1.8em 0 1em; border: 0; border-top: 1px solid var(--line); } .when { display: inline; padding: 0; font: inherit; color: var(--faint); cursor: pointer; }
 .page td, .page th { padding: 3px 14px 3px 0; text-align: left; }
 .picture { flex: 1; min-height: 0; object-fit: contain; }
 .drag #desk { outline: 2px solid var(--blue); outline-offset: -2px; } .drag iframe { pointer-events: none; }

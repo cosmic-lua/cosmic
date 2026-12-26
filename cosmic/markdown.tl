@@ -34,6 +34,9 @@
 --- - Inline: code spans, `*`/`_` emphasis, `**`/`__` strong, `~~` strike,
 ---   backslash escapes, hard breaks, `[text](url "title")` links and
 ---   `<https://...>` autolinks.
+--- - A time as RFC 3339 writes it, with its zone (`2026-12-25T18:11:05-08:00`),
+---   is a `<time>`, for a page to show in its own way. Not so in code or in a
+---   link's text.
 --- - Left out: link reference definitions, other raw HTML, entities, bare URLs
 ---   and e-mail addresses turned into links, task-list boxes, footnotes,
 ---   and "lazy" lines (a line of a quote or an item needs its `>` or its
@@ -291,6 +294,30 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
   return { label = label, dest = unescape(dest), title = unescape(title), stop = after + 1 }
 end
 
+--- `text`, in which nothing is markup, as HTML with each time in it a `<time>`.
+local function timed(text: string): string
+  if text:find("%dT%d") == nil then return esc(text) end
+  local out: mut {string} = {}
+  local pos, from = 1, 1
+  while true do
+    local first, last = text:find("%f[%w]%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d", from)
+    if first == nil or last == nil then break end
+    local _, fraction = text:find("^%.%d+", last + 1)
+    local whole = fraction or last
+    local _, zone = text:find("^Z%f[^%w]", whole + 1)
+    if zone == nil then
+      _, zone = text:find("^[+-]%d%d:%d%d%f[^%w]", whole + 1)
+    end
+    if zone ~= nil then
+      local time = text:sub(first, zone)
+      table.insert(out, esc(text:sub(pos, first - 1)) .. '<time datetime="' .. time .. '">' .. time .. "</time>")
+      pos = zone + 1
+    end
+    from = (zone or whole) + 1
+  end
+  return table.concat(out) .. esc(text:sub(pos))
+end
+
 --- The HTML of one run of inline text (no block structure in it). `in_link` is true inside a link's text,
 --- where another link may not open and an image is only its text. `depth` is how many links' texts hold it: at
 --- `MAX_DEPTH` a `[` is text.
@@ -300,6 +327,7 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   local len = #text
   local fails = 0
   local runs = runs_of(text)
+  local words = if in_link then esc else timed end
 
   local function skip_spaces(from: integer): integer
     local _, e = text:find("^ *", from)
@@ -309,7 +337,7 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   while pos <= len do
     local hit = text:find("[`\\*_~%[!<\n]", pos)
     if hit == nil then
-      nodes[#nodes + 1] = esc(text:sub(pos))
+      nodes[#nodes + 1] = words(text:sub(pos))
       break
     end
     local c = text:sub(hit, hit)
@@ -318,10 +346,10 @@ local function inline(text: string, in_link: boolean, depth: integer): string
     if c == "\n" then
       local k = #seg
       while k > 0 and seg:byte(k) == 32 do k = k - 1 end
-      nodes[#nodes + 1] = esc(seg:sub(1, k)) .. (if #seg - k >= 2 then "<br>\n" else "\n" end)
+      nodes[#nodes + 1] = words(seg:sub(1, k)) .. (if #seg - k >= 2 then "<br>\n" else "\n" end)
       pos = skip_spaces(pos)
     else
-      if seg ~= "" then nodes[#nodes + 1] = esc(seg) end
+      if seg ~= "" then nodes[#nodes + 1] = words(seg) end
       if c == "\\" then
         local nx = text:sub(pos, pos)
         if nx == "\n" then
