@@ -9,8 +9,9 @@
 --- a plain string cannot stand in for it. It is safe by construction, not
 --- by a filter run afterwards:
 ---
---- - Raw HTML in the text is text. `<script>` shows as `&lt;script&gt;`;
----   an entity such as `&lt;` is shown as typed, not decoded.
+--- - Raw HTML in the text is text, but for `<details>` (below). `<script>`
+---   shows as `&lt;script&gt;`; an entity such as `&lt;` is shown as typed,
+---   not decoded.
 --- - Every URL goes through [`Html.href`]: `http`, `https`, `mailto` and
 ---   relative URLs pass, and anything else (`javascript:`, `data:`) becomes
 ---   `about:invalid`.
@@ -26,10 +27,14 @@
 --- - Blocks: paragraphs, ATX and setext headings, fenced and indented code,
 ---   block quotes, bullet and numbered lists (nested by indent), thematic
 ---   breaks and tables with alignment.
+--- - A part that is folded: a line `<details>` or `<details open>`, then
+---   `<summary>text</summary>` on that line or the next, blocks, and a line
+---   `</details>`. The summary is no Markdown, and its `&lt;`, `&gt;` and
+---   `&amp;` are read. A part that does not close is text.
 --- - Inline: code spans, `*`/`_` emphasis, `**`/`__` strong, `~~` strike,
 ---   backslash escapes, hard breaks, `[text](url "title")` links and
 ---   `<https://...>` autolinks.
---- - Left out: link reference definitions, raw HTML, entities, bare URLs
+--- - Left out: link reference definitions, other raw HTML, entities, bare URLs
 ---   and e-mail addresses turned into links, task-list boxes, footnotes,
 ---   and "lazy" lines (a line of a quote or an item needs its `>` or its
 ---   indent).
@@ -670,6 +675,39 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
   return table.concat(out), i
 end
 
+--- `text` of a summary, with the entities in it that a writer needs for any text.
+local function plain(text: string): string
+  return (text:gsub("&(%a+);", { lt = "<", gt = ">", amp = "&" }))
+end
+
+--- What stands behind the `<details>` that `l` begins with, and whether it is open; nil where `l` begins no folded part.
+local function folds(l: string): string?, boolean
+  local how, rest = l:match("^ ? ? ?<details( ?[a-z]*)>[ \t]*(.-)[ \t]*$")
+  if rest == nil or (how ~= "" and how ~= " open") then return nil, false end
+  if rest ~= "" and rest:find("^<summary>.*</summary>$") == nil then return nil, false end
+  return rest, how ~= ""
+end
+
+--- The line of the `</details>` for each line that begins a folded part, where it has one. A line in a fence is neither.
+local function folded(lines: {string}): {integer: integer}
+  local ends: mut {integer: integer} = {}
+  local open: mut {integer} = {}
+  local fence: Fence? = nil
+  for i, l in ipairs(lines) do
+    if fence ~= nil then
+      if closes_fence(l, fence) then fence = nil end
+    elseif l:find("^ ? ? ?</details>[ \t]*$") ~= nil then
+      local start = table.remove(open)
+      if start ~= nil then ends[start] = i end
+    elseif folds(l) ~= nil then
+      open[#open + 1] = i
+    else
+      fence = open_fence(l)
+    end
+  end
+  return ends
+end
+
 --- The HTML of `blocks`, those of a tight list's item or others.
 function Walk.html(blocks: {string | Paragraph}, tight: boolean): string
   local out: mut {string} = {}
@@ -690,15 +728,33 @@ function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string
   local apart = false
   local i = 1
   local n = #lines
+  local ends: {integer: integer} = if depth < MAX_DEPTH then folded(lines) else {} end
   while i <= n do
     local l = at(lines, i)
     local fence = open_fence(l)
+    local stop = ends[i]
     local heading = atx(l)
     local quoted = quote_body(l)
     local m = if depth < MAX_DEPTH and quoted == nil and not is_thematic(l) then marker(l) else nil end
     if not is_blank(l) and #out > 0 and is_blank(at(lines, i - 1)) then apart = true end
     if is_blank(l) then
       i = i + 1
+    elseif stop ~= nil then
+      local summary, open = folds(l)
+      i = i + 1
+      if summary == "" and i < stop then
+        summary = at(lines, i):match("^[ \t]*(<summary>.*</summary>)[ \t]*$")
+        if summary ~= nil then i = i + 1 end
+      end
+      local head = (summary or ""):match("^<summary>(.*)</summary>$")
+      local body: mut {string} = {}
+      for j = i, stop - 1 do
+        table.insert(body, at(lines, j))
+      end
+      out[#out + 1] = (if open then "<details open>\n" else "<details>\n" end) ..
+        (if head ~= nil then "<summary>" .. esc(plain(trim(head))) .. "</summary>\n" else "" end) ..
+        Walk.html(Walk.blocks(body, depth + 1, padding), false) .. "</details>\n"
+      i = stop + 1
     elseif fence ~= nil then
       local body: mut {string} = {}
       i = i + 1
@@ -784,7 +840,7 @@ function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string
             setext = 2
             i = i + 1
             break
-          elseif interrupts(nx) then
+          elseif ends[i] ~= nil or interrupts(nx) then
             break
           end
           para[#para + 1] = (nx:gsub("^ +", ""))
