@@ -629,12 +629,23 @@ local record Patched
 end
 
 --- The files a patch works on, held until the whole of it is read: a name that is refused then leaves every file as it was,
---- and a copy is of a file as it was before the patch, as git means it. False is a file that is not there.
+--- and a copy is of a file as it was before the patch, as git means it (so of a series that copies what an earlier patch of
+--- it changed, each patch is to be applied by itself). False is a file that is not there.
 local record Patching
   command: Command
   first: mut {string: Patched | false}
   now: mut {string: Patched | false}
   order: mut {string}
+  --- What is written or gone on the disk so far.
+  changed: mut {string: boolean}
+end
+
+--- A copy that `-R` is to remove: where it is, the file there, what it is a copy of, and the text that makes it one.
+local record Uncopied
+  path: string
+  file: Patched
+  source: string
+  text: string
 end
 
 --- The file at `path` as the patch has it so far. Nil, having said why, where it cannot be read or is no file.
@@ -658,33 +669,78 @@ local function held(run: Patching, path: string): (Patched | false)?
   return found
 end
 
---- Writes what the patch made of the files, and only where all are written removes those it moved or deleted.
+--- Writes `file` to `path`. New bytes get a set-user bit only once they belong to the user it is of.
+local function write_patched(command: Command, path: string, file: Patched): boolean
+  local mode = file.mode
+  local ok, trouble = Fs.write(command:path(path), file.text, if mode ~= nil then mode & 0x1ff else nil end)
+  if not command:did(path, ok, trouble) then return false end
+  local at = file.at
+  if at ~= nil and mode ~= nil then
+    command:give(path, { ...at, mode = mode })
+    local now = command:stat(path)
+    if now ~= nil and now.uid == at.uid and now.gid == at.gid and (now.mode & 0xfff) ~= mode then
+      local _, _, _ = sys.chmod(command:path(path), mode)
+    end
+  end
+  return true
+end
+
+--- Makes the directories above `path`, where a file that the patch takes away gives way to one.
+local function room_for(run: Patching, path: string): boolean
+  local command = run.command
+  local dir = path:match("^(.*)/[^/]*$")
+  if dir == nil or dir == "" then return true end
+  local above = ""
+  for part in (dir .. "/"):gmatch("([^/]*)/") do
+    above = above .. part
+    if run.now[above] == false and run.first[above] ~= false and command:stat(above, true) ~= nil then
+      local gone, left = Fs.remove(command:path(above))
+      if not command:did(above, gone, left) then return false end
+      run.changed[above] = true
+    end
+    above = above .. "/"
+  end
+  local ok, trouble = Fs.mkdirs(command:path(dir))
+  return command:did(dir, ok, trouble)
+end
+
+--- Writes what the patch made of the files, and then removes those it moved or deleted. Where one cannot be written, each
+--- file is put back as it was: the text that was on its way there may be nowhere else.
 local function put_patched(run: Patching)
   local command = run.command
   local whole = true
   for _, path in ipairs(run.order) do
     local made = run.now[path]
-    if made is Patched and made ~= run.first[path] then
-      local dir = path:match("^(.*)/[^/]*$")
-      if dir ~= nil and dir ~= "" then
-        local ok, trouble = Fs.mkdirs(command:path(dir))
-        command:did(dir, ok, trouble)
-      end
-      local ok, trouble = Fs.write(command:path(path), made.text, made.mode)
-      if not command:did(path, ok, trouble) then
-        whole = false
-      elseif made.at ~= nil then
-        command:give(path, { ...made.at!, mode = made.mode or 0x1a4 })
-      end
+    if whole and made is Patched and made ~= run.first[path] then
+      whole = room_for(run, path) and write_patched(command, path, made)
+      if whole then run.changed[path] = true end
     end
   end
-  if not whole then return end
+  if whole then
+    for _, path in ipairs(run.order) do
+      if run.now[path] == false and run.first[path] ~= false and run.changed[path] ~= true then
+        local ok, trouble = Fs.remove(command:path(path))
+        command:did(path, ok, trouble)
+      end
+    end
+    return
+  end
   for _, path in ipairs(run.order) do
-    if run.now[path] == false and run.first[path] ~= false then
+    if run.changed[path] == true and run.first[path] == false then
       local ok, trouble = Fs.remove(command:path(path))
       command:did(path, ok, trouble)
     end
   end
+  for _, path in ipairs(run.order) do
+    local was = run.first[path]
+    if run.changed[path] == true and was is Patched then
+      local now = command:stat(path, true)
+      -- The directory it gave way to, which held nothing else.
+      if now ~= nil and now.kind == "dir" then local _, _ = Fs.remove_tree(command:path(path)) end
+      local _ = write_patched(command, path, was)
+    end
+  end
+  command:say("no file is changed")
 end
 
 local function patch(command: Command): integer
@@ -699,7 +755,7 @@ local function patch(command: Command): integer
   local fuzz = if options:has("F") then command:size(options.values["F"] or "2") else 2 end
   local above = options.values["d"] or ""
   local given = options.words[1]
-  local run: Patching = { command = command, first = {}, now = {}, order = {} }
+  local run: Patching = { command = command, first = {}, now = {}, order = {}, changed = {} }
   local status = 0
 
   -- The name of an entry before it, or after it, where `-R` makes one the other.
@@ -726,7 +782,7 @@ local function patch(command: Command): integer
     end
   end
   -- The copies that `-R` removes, each with what it is a copy of and the text that makes it one.
-  local copies: mut {{string}} = {}
+  local copies: mut {Uncopied} = {}
 
   for _, entry in ipairs(entries) do
     local old, new = named(entry, false), named(entry, true)
@@ -793,14 +849,16 @@ local function patch(command: Command): integer
       continue
     end
     if uncopies then
-      copies[#copies + 1] = { path, result, after }
+      if now is Patched then
+        copies[#copies + 1] = { path = path, file = now, source = result, text = after }
+      end
       continue
     end
-    if after ~= "" and new == nil and given == nil then
+    if after ~= "" and new == nil then
       command:say(path .. " has more in it than the patch deletes, and is kept")
       status = 1
     end
-    if after == "" and (new == nil or options:has("E")) then
+    if after == "" and (new == nil or (options:has("E") and not moves)) then
       run.now[result] = false
     else
       -- A mode from a patch says who may read, write and run the file, and nothing more; and new text runs as no other user.
@@ -818,12 +876,11 @@ local function patch(command: Command): integer
     end
   end
   for _, copy in ipairs(copies) do
-    local path, source, after = copy[1]!, copy[2]!, copy[3]!
-    local of = held(run, source)
-    if of is Patched and of.text == after then
-      run.now[path] = false
+    local of = held(run, copy.source)
+    if of is Patched and of.text == copy.text and run.now[copy.path] == copy.file then
+      run.now[copy.path] = false
     else
-      command:say(path .. " is no longer a copy of " .. source .. ", and is kept")
+      command:say(copy.path .. " is no longer a copy of " .. copy.source .. ", and is kept")
       status = 1
     end
   end

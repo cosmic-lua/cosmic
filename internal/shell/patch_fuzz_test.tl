@@ -20,7 +20,7 @@ local SAMPLES <const> = {
   "diff --git a/f b/f\nold mode 100644\nnew mode 100755\n",
   "diff --git a/f b/h\ncopy from f\ncopy to h\n--- a/f\n+++ b/h\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
   "diff --git a/f b/sub/g\nrename from f\nrename to sub/g\ndiff --git a/sub/g b/f\nrename from sub/g\nrename to f\n",
-  "diff --git a/f b/sub/set\ncopy from sub/set\ncopy to h\n--- a/sub/set\n+++ b/sub/set\n@@ -1 +1 @@\n-u\n+v\n",
+  "diff --git a/f b/sub/set\ncopy from sub/set\ncopy to h\n--- a/sub/set\n+++ b/h\n@@ -1 +1 @@\n-u\n+v\n",
   "diff --git a/f b/f\nold mode 100644\nnew mode 104755\n",
   "diff --git a/out b/out\nnew file mode 120000\n--- /dev/null\n+++ b/out\n@@ -0,0 +1 @@\n+/etc/passwd\n",
   "--- a/out/secret\n+++ b/out/secret\n@@ -1 +1 @@\n-s\n+pwned\n",

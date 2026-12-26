@@ -442,6 +442,41 @@ one two
 
 ==> n <==
 b 2
+$ printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/a/x\nrename from n\nrename to a/x\n' | patch -p1; head -1 n a/x; cd d; : > e; printf 'diff --git a/e b/f\nrename from e\nrename to f\ndiff --git a/f b/h\nrename from f\nrename to h\n' | patch -E -p1; wc -c f h; ls
+patching file n (renamed from a)
+patching file a/x (renamed from n)
+==> n <==
+one two
+
+==> a/x <==
+b 2
+patching file f (renamed from e)
+patching file h (renamed from f)
+0 f
+3 h
+3 total
+f
+g.txt
+h
+$ mkfifo d/x; printf 'diff --git a/a b/n\nrename from a\nrename to n\ndiff --git a/n b/a/x\nrename from n\nrename to a/x\ndiff --git a/c b/d/x/y\nrename from c\nrename to d/x/y\n' > p; patch -s -p1 < p; echo $?; head -1 a n c; ls d; printf -- '--- a/n\n+++ /dev/null\n@@ -1 +0,0 @@\n-b 2\n' | patch n; echo $?; head -1 n
+patch: d/x: File exists
+patch: no file is changed
+1
+==> a <==
+one two
+
+==> n <==
+b 2
+
+==> c <==
+x:y:z
+f
+g.txt
+x
+patching file n
+patch: n has more in it than the patch deletes, and is kept
+1
+a 10
 $ printf -- '--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\n--- a/../x\n+++ b/../x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; head -1 a; printf 'diff --git a/a b/d/../../q\nrename from a\nrename to d/../../q\n' | patch -p1; ln -s d l; printf 'diff --git a/a b/l/q\ncopy from a\ncopy to l/q\n' | patch -p1; printf 'diff --git a/d b/e\nrename from d\nrename to e\n' | patch -p1; echo $?; printf 'diff --git a/a b/a\ndeleted file mode 100644\n' | patch -p1; echo $?; ls d; head -1 a
 patching file a
 patch: the patch names `../x`, which is outside of this directory
