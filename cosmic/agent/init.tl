@@ -502,7 +502,8 @@ local record Agent
     mut no_images?: boolean
     --- The provider and model `context` is of; nil until it was asked, and where `context` is a guess.
     mut context_of?: string
-    --- The last of `messages` that a compaction block heads: a summary of what came before. Nil where none is. The
+    --- The last of `messages` that a compaction block heads, a summary of what came before, or that is the mark of
+    --- `clear`, which sends nothing of it. Nil where none is. The
     --- message holds nothing else (or, in a session an older cosmic kept, the reply after it), and its `carried` is how
     --- many messages before it the summary leaves out, which are sent after the summary.
     mut compacted_at?: integer
@@ -555,6 +556,9 @@ local record Agent
     --- `sent_ns`: true, or nil and why. Nothing is sent, and true
     --- comes back, where `sent_ns` is nil.
     warm: function(Session): (true) | (nil, Failure)
+    --- Begins anew between turns: the model reads nothing of what was said so far, which stays in `messages` and where
+    --- the session is kept. An unfinished turn is not to be resumed. The files, the model and the settings stay.
+    clear: function(Session): (true) | (nil, Failure)
     --- Ends the worker and the MCP servers. The database is the caller's to
     --- close. Safe to call more than once; the agent is not to be
     --- prompted after.
@@ -737,14 +741,17 @@ local function afterward(s: Agent.Session, call: Agent.Call, result: Tools.Resul
   return made or result
 end
 
---- Whether `message` begins anew from a compaction block, which stands for what came before it.
+--- Whether `block` stands for all that came before it: a summary of it, or the mark of [`Agent.Session.clear`], which leaves nothing.
+local function stands_for(block: {string: Json.Value}?): boolean
+  if block == nil then return false end
+  return block["type"] == "clear" or (block["type"] == "compaction" and block["content"] is string)
+end
+
+--- Whether `message` begins anew from a block that stands for what came before it.
 local function begins_anew(message: {string: Json.Value}): boolean
   if message["role"] ~= "assistant" then return false end
   for _, item in ipairs(Json.array_of(message["content"]) or {}) do
-    local block = Json.object_of(item)
-    if block ~= nil and block["type"] == "compaction" and block["content"] is string then
-      return true
-    end
+    if stands_for(Json.object_of(item)) then return true end
   end
   return false
 end
@@ -894,7 +901,7 @@ local function standing(s: Agent.Session): integer
   return tokens_of(#s.system + #s.where + #(tools or ""))
 end
 
---- `message` less the compaction block that heads it: nil where it holds nothing else.
+--- `message` less the compaction block or the mark of a clear that heads it: nil where it holds nothing else.
 local function without_summary(message: {string: Json.Value}): Json.Value?
   local out: mut {string: Json.Value} = {}
   for k, v in pairs(message) do
@@ -903,7 +910,9 @@ local function without_summary(message: {string: Json.Value}): Json.Value?
   local blocks: mut {Json.Value} = {}
   for _, item in ipairs(Json.array_of(message["content"]) or {}) do
     local block = Json.object_of(item)
-    if block == nil or block["type"] ~= "compaction" then blocks[#blocks + 1] = item end
+    if block == nil or (block["type"] ~= "compaction" and block["type"] ~= "clear") then
+      blocks[#blocks + 1] = item
+    end
   end
   if #blocks == 0 then return nil end
   out["content"] = Json.array(blocks)
@@ -920,7 +929,7 @@ end
 --- The first `upto` messages of `s` as a request sends them: the last summary, as a message of its own, then what it does
 --- not cover. That is as many messages before the one that holds it as that says in `carried` (none, where the server of
 --- an older cosmic put it at the head of a reply), what else that one holds, and what came since. An older summary among
---- them is left out: the last covers it.
+--- them is left out: the last covers it. After [`Agent.Session.clear`] it is what came since, alone.
 local function sent_of(s: Agent.Session, upto: integer): {Json.Value}
   local at = s.compacted_at or 0
   local message = Json.object_of(s.messages[at]) or {}
@@ -996,10 +1005,17 @@ local function reply_tokens(s: Agent.Session, most: integer, reads: integer): in
   return math.min(most, share, math.max(context - reads, least))
 end
 
---- The last message of `s` that is not a summary alone: the user's, or the model's.
+--- Whether `m`, a message, is the mark of [`Agent.Session.clear`].
+local function cleared(m?: Json.Value): boolean
+  local message = Json.object_of(m)
+  local first = Json.object_of((Json.array_of(message and message["content"]) or {})[1])
+  return first ~= nil and first["type"] == "clear"
+end
+
+--- The last message of `s` that is not a summary alone: the user's, the model's, or the mark of a clear.
 local function last_said(s: Agent.Session): integer
   local last = #s.messages
-  while last > 0 and less_summary(s.messages[last]) == nil do
+  while last > 0 and less_summary(s.messages[last]) == nil and not cleared(s.messages[last]) do
     last = last - 1
   end
   return last
@@ -2235,6 +2251,17 @@ local function resume(s: Agent.Session): (true) | (nil, Failure)
   return loop(s)
 end
 
+--- Has the next request of `s` send nothing of what was said so far, which stays kept.
+local function clear(s: Agent.Session): (true) | (nil, Failure)
+  if #s.messages == 0 or cleared(s.messages[#s.messages]) then return true end
+  local added, why = add(s, { role = "assistant", content = Json.array({ { type = "clear" } }) })
+  if not added then return nil, why end
+  -- What the last requests told of the conversation, which none sends again.
+  s.read, s.read_to, s.sent_ns, s.last_reply = nil, nil, nil, ""
+  s.summary_failures, s.refused, s.holds_audio = 0, false, false
+  return mark(s, 0, true)
+end
+
 --- Ends what the tools of `s` started.
 local function close(s: Agent.Session)
   local worker = s.worker
@@ -2260,6 +2287,10 @@ local class AgentSession is Agent.Session
 
   function settle(self): (true) | (nil, Failure)
     return settle(self)
+  end
+
+  function clear(self): (true) | (nil, Failure)
+    return clear(self)
   end
 
   function warm(self): (true) | (nil, Failure)
@@ -2293,12 +2324,12 @@ function Agent.new(options: Agent.Options): Agent.Session
     held[#held + 1] = m
   end
   local compacted_at: integer? = nil
-  for i = #held, 1, -1 do
-    local message = Json.object_of(held[i])
-    if message ~= nil and begins_anew(message) then
-      compacted_at = i
-      break
-    end
+  local sounds = false
+  for i, m in ipairs(held) do
+    local message = Json.object_of(m)
+    if message ~= nil and begins_anew(message) then compacted_at = i end
+    -- No request sends a sound from before a clear.
+    sounds = not cleared(m) and (sounds or Attachment.holds_audio({ m }))
   end
   local tools: mut {Tools.Tool} = {}
   for _, t in ipairs(options.tools or Tools.all()) do
@@ -2320,7 +2351,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = nil,
     sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, no_images = nil, context_of = nil,
-    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
+    compacted_at = compacted_at, holds_audio = sounds, summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,
   }
   return agent

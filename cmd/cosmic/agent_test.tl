@@ -693,6 +693,20 @@ local function test_a_chat_changes_its_model()
   assert(r.out:find('"model":"claude-haiku-5-5","type":"session"', 1, true) ~= nil, r.out)
 end
 
+--- `/clear` in a chat, and clear by rpc, begin anew in the same session, which still tells all.
+local function test_a_chat_begins_anew()
+  home = scratch()
+  local r, a = cli({ "chat" }, KEYED, { text_reply("one"), text_reply("two") }, { "first", "/clear", "second", "/exit" })
+  assert(r.code == 0 and #a.sent == 2 and r.err:find("begins anew", 1, true) ~= nil, r.err)
+  assert(said(a, 2):find("first", 1, true) == nil and said(a, 2):find("second", 1, true) ~= nil, said(a, 2))
+  r, a = cli({ "rpc", "--continue" }, KEYED, { text_reply("three") },
+    { '{"type":"clear"}', '{"type":"prompt","text":"third"}', '{"type":"history"}' })
+  assert(#a.sent == 1 and said(a, 1):find("second", 1, true) == nil, said(a, 1))
+  assert(select(2, r.out:gsub('"type":"clear"', "")) == 3 and r.out:find('"past":true,"type":"clear"', 1, true) ~= nil, r.out)
+  r = cli({ "show" }, KEYED, {})
+  assert(r.out:find("> first\n\none\n\n---\n\n*The agent begins anew here.*\n\n> second\n", 1, true) ~= nil, r.out)
+end
+
 --- What `key github` keeps is the token of a run whose environment names no credential of GitHub.
 local function test_a_kept_sign_in_to_github_is_a_runs_token()
   home = scratch()

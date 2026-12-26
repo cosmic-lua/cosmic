@@ -513,6 +513,34 @@ local function test_a_summary_the_api_did_not_sign_goes_as_words()
       '"role":"user"},{"content":[{"text":"so","type":"text"}],"role":"assistant"},{"content":"next","role":"user"}]', head)
 end
 
+--- After a clear a request sends only what came since, also from a session gone on with; what was said stays.
+local function test_a_cleared_session_begins_anew()
+  local s, a, db = kept({ text_reply("one"), text_reply("two") })
+  assert(s:clear() == true and #s.messages == 0)
+  assert(s:prompt("first"))
+  assert(s:clear() == true and s:clear() == true)
+  assert(#s.messages == 3 and not s:unfinished())
+  assert(s:settle() == true and s:warm() == true and #s.messages == 3 and #a.sent == 1)
+  assert(s:prompt("second"))
+  assert(said(a, 2) == '[{"content":"second","role":"user"}]', said(a, 2))
+  local held = assert(Sessions.load(db, assert(s.id)))
+  assert(#held.messages == 5 and held.ended)
+  local again, sent_again = kept({ text_reply("three") }, held.messages)
+  assert(again:prompt("third"))
+  assert(said(sent_again, 1):find("first", 1, true) == nil and said(sent_again, 1):find('"second"', 1, true) ~= nil and
+      said(sent_again, 1):find("clear", 1, true) == nil, said(sent_again, 1))
+end
+
+--- A clear ends an unfinished turn, whose calls get no results after it.
+local function test_a_clear_ends_an_unfinished_turn()
+  local s, a = kept({ text_reply("ok") }, { { role = "user", content = "old" }, { role = "assistant", content = {
+    { type = "tool_use", id = "c", name = "run", input = { code = "x" } } } } })
+  assert(s:clear() == true)
+  assert(s:settle() == true and not s:unfinished() and #s.messages == 3)
+  assert(s:prompt("new"))
+  assert(said(a, 1) == '[{"content":"new","role":"user"}]', said(a, 1))
+end
+
 --- At the efforts that think longest, a summary may be as long as the API asks for at the least.
 local function test_a_summary_at_the_highest_efforts_has_room_to_think()
   local Anthropic = require("cosmic.agent.anthropic")
