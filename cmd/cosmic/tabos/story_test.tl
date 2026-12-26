@@ -244,6 +244,17 @@ local function test_nothing_is_said_before_the_tour_is_asked_for()
   has(after(story, "cosmic lost.tl", 4), "It never began")
 end
 
+local function test_the_tour_begins_at_its_beginning()
+  local dir = Fs.mkdtemp("story")!
+  local keys, files = Home.open(dir)
+  if keys == nil then error(files.message) end
+  local story = Story.open(keys, files)
+  assert(story:act({ about = "arrive", name = "" }))
+  -- A later step that is done before `hint` does not say where the visitor stands.
+  assert(after(story, "cosmic sql 'SELECT name, magnitude FROM stars' stars.csv") == "")
+  has(hint(story), ":\7ls\27")
+end
+
 local function test_a_picture_of_the_visitor_is_left_alone()
   local story, files = sequel("", NAMED)
   local mine = '<svg viewBox="0 0 10 10"></svg>'

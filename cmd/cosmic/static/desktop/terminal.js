@@ -234,10 +234,9 @@ export class Terminal {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
     this.past = past.map(String); this.entered = entered.map(String); this.advised = String(advised); this.at = this.past.length; this.down();
   }
-  /** The shell is to prompt, after a line that ended with `status`, or for the rest of one in which `quote` is open. */
-  rest(status, quote) {
-    // `quote` is there, though it may be empty, where the line goes on.
-    this.goes_on = quote !== undefined;
+  /** The shell is to prompt, after a line that ended with `status`, or for the rest of a line where `more`. */
+  rest(status, more) {
+    this.goes_on = more;
     this.shown = false;
     this.colors = []; this.drawing = null; this.named?.('');
     this.status = status; this.tap = null;
@@ -265,8 +264,6 @@ export class Terminal {
     if (!this.shown) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '', this.ran_line = whole;
     this.idle = false; this.whole = whole; this.turns();
   }
-  /** How wide a character is, in pixels. */
-  wide() { const probe = el('span', ''); probe.textContent = '0'.repeat(50); this.out.append(probe); const wide = probe.getBoundingClientRect().width / 50; probe.remove(); return wide || 8; }
   link(url) {
     if (!/^https?:\/\//.test(url)) return;
     this.put(this.tail, ''); this.tail = ''; this.prompt.textContent = '';

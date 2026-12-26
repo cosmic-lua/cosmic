@@ -306,9 +306,9 @@ local SCENES <const>: {string: Scene} = {
   ["tailnet-client"] = { title = "cosmic as your tailnet client", first = "tailnet",
     motd = "This tab can join your tailnet as a machine.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
   ["wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
-    motd = "This tab can join a WireGuard network.\n\nDrop its config here, such as home.conf. On a machine that reaches its Endpoint, run:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\n" },
+    motd = "This tab can join a WireGuard network.\n\nDrop its config here, such as home.conf. On a machine that reaches its Endpoint, run:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
   ["prompt"] = { title = "cosmic as your prompt", first = "agent",
-    motd = "This prompt takes commands, and plain words for an agent.\n\nThe agent needs a key first: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
+    motd = "This prompt takes commands, and plain words for an agent.\n\nThe agent needs a key first: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
   ["agent"] = { title = "cosmic as your agent", first = "agent",
     motd = "An AI agent works here, with a key of yours.\n\nType: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
 }
@@ -408,14 +408,13 @@ local class Story
     return '\nYou wrote: "' .. note .. '" ' .. (if asks then "That is a question for a lamp, and not for paper." else "I read it twice." end) .. "\n"
   end
 
-  --- The number of the first step after `from` that is still to be done and can be, or 0. `unsaid`: that no message has
-  --- told of either.
-  function next(self, now: Now, from: integer, unsaid: boolean): integer
+  --- The number of the first step after `from` that is still to be done and can be, or 0.
+  function next(self, now: Now, from: integer): integer
     for i = 1, #STEPS do
       local at = ((from + i - 1) % #STEPS) + 1
       local step = STEPS[at]!
       local when = step.when
-      if not (self.seen[step.name] == true) and not (unsaid and self.seen["said-" .. step.name] == true) and (when == nil or when(now)) then
+      if not (self.seen[step.name] == true) and (when == nil or when(now)) then
         return at
       end
     end
@@ -491,7 +490,7 @@ local class Story
             self.seen["told-notes"], now.told = true, true
           end
           -- The first half goes on for whoever is in it. What comes later leads on where it was the one that was offered.
-          if (at == self.offered and at ~= STORY) or at <= NAME then
+          if self:touring() and ((at == self.offered and at ~= STORY) or at <= NAME) then
             follows = true
             self.offered = at
           end
@@ -537,10 +536,10 @@ local class Story
       self.shows = ""
       return ""
     end
-    local at = if follows then self:next(now, self.offered, false) else 0 end
+    local at = if follows then self:next(now, self.offered) else 0 end
     -- Behind a door the story goes on, for whoever is in the midst of it.
     if at > STORY and self.seen["name"] == true then
-      local story = self:next(now, 0, false)
+      local story = self:next(now, 0)
       if story <= STORY and story ~= self.offered then at = story end
     end
     if at ~= 0 then
@@ -590,9 +589,9 @@ local class Story
   function hint(self, now: Now): string
     self.seen["tour"] = true
     local before = math.max(self.offered, 1)
-    local at = self:next(now, if self.hinted then before else before - 1 end, false)
+    local at = self:next(now, if self.hinted then before else before - 1 end)
     -- Whoever stands at a door hears of the story first, where it goes on.
-    local story = if before > STORY and not self.hinted then self:next(now, 0, false) else 0 end
+    local story = if before > STORY and not self.hinted then self:next(now, 0) else 0 end
     if story ~= 0 and story <= STORY then at = story end
     local dark = self:dark()
     if at == 0 then return "Every star that can be lit is lit.\n" end
@@ -601,7 +600,7 @@ local class Story
     return ("%s\nEach thing you find lights a star: %d of %d.\n"):format(words, STARS - dark, STARS)
   end
 
-  --- What the page shows first: the words of its address `name`, the help, and the stars that are lit. A first visit gets
+  --- What the page shows first: the words of its address `name`, and the stars that are lit. A first visit gets
   --- the files, and so does the first at an address of its own, whose words speak of them. What cannot be kept is no
   --- reason to show nothing: `why` tells the log.
   function arrive(self, name: string): Ask

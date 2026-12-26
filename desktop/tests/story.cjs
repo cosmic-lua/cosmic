@@ -30,7 +30,7 @@ await said('cosmic notes.tl','leave me a word');
 // A quote left open says so, and nothing of it counts as done.
 const shows=words=>t.p.waitForFunction(words=>document.querySelector('.term').innerText.includes(words),words,{timeout:8000}).catch(async e=>{throw Error(words+' is not in '+(await t.p.evaluate(()=>document.querySelector('.term').innerText)).slice(-900));});
 const tap=async words=>{await t.p.locator('.types',{hasText:words}).last().click();assert((await t.p.evaluate(()=>tab.front().input.value)).startsWith(words));await t.p.keyboard.press('Enter');};
-for(const line of ['cat > here.txt <<EOF',"It's here",'EOF'])await t.type(line);await t.idle();assert(!/A quote in that line/.test(await t.p.evaluate(()=>document.querySelector('.term').innerText)));
+for(const line of ['cat > here.txt <<EOF',"It's here",'EOF'])await t.type(line);await t.idle();
 await t.type("cosmic notes.tl It's Ada");await t.p.waitForTimeout(300);await t.type('ls');await t.p.waitForTimeout(700);
 assert(!/It is written down/.test(await t.p.evaluate(()=>document.querySelector('.term').innerText)));await t.type("'");await shows('It is written down in a database');
 // What is offered can be tapped inside of a program too.

@@ -40,12 +40,12 @@ export class Shell {
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
     while (!this.over) {
-      const began = Date.now(), {terminal} = this, columns = Math.max(20, Math.floor(terminal.node.clientWidth / terminal.wide()) - 2);
+      const began = Date.now(), {terminal} = this, {columns, rows} = terminal.cells();
       this.opened = new Set();
       this.break = this.words = this.ends = null; this.jobs = []; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), exec: (asked, run) => this.exec(asked, run), agent: this.agent, inside: !!this.agent,
-        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|send)$/.test(name)) : PAGE).join(' '), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', WINDOWID: String(terminal.window), HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
+        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|send)$/.test(name)) : PAGE).join(' '), COLUMNS: String(Math.max(20, columns)), LINES: String(rows), TERM: 'xterm-256color', WINDOWID: String(terminal.window), HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
       });
       terminal.attach(program);
       const late = setTimeout(() => { waits = terminal.wait('Loading cosmic, once…'); }, 1000);
@@ -104,7 +104,7 @@ export class Shell {
         text += lines.decode(bytes, {stream: true});
         for (let cut; (cut = text.indexOf('\n')) >= 0;) {
           const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
-          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else this.terminal.runs(rest.replaceAll('\r', '\n').trim());
+          if (mark === 'A') this.terminal.rest(parseInt(rest), rest.endsWith(' more')); else if (mark === 'B') this.terminal.ready(); else this.terminal.runs(rest.replaceAll('\r', '\n').trim());
         }
       }, () => {});
       return true;
