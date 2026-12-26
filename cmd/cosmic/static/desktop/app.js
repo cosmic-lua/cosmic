@@ -1761,8 +1761,8 @@ const lingered = new Promise(done => {
 });
 /** What the desktop in another tab made of the example `name`: `why` says why it did not open. False where none answers. */
 const handed = name => new Promise(done => {
-  const none = setTimeout(done, 1500, false);
-  TABS.addEventListener('message', ({data}) => { if (data?.takes === name) { clearTimeout(none); if (data.done) done(data); } });
+  let none = setTimeout(done, 1500, false);
+  TABS.addEventListener('message', ({data}) => { if (data?.takes === name) { clearTimeout(none); if (data.done) done(data); else none = setTimeout(done, 30_000, false); } });
   TABS.postMessage({try: name});
 });
 async function land() {

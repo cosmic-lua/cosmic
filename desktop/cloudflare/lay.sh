@@ -31,7 +31,7 @@ END
   done
 } > _headers
 mkdir text; mv try text/
-for kind in docs errors guides help; do mkdir text/$kind; mv $kind/*.md text/$kind/; done
+for kind in docs errors guides help; do mkdir text/$kind; mv $kind/*.md text/$kind/; cp $kind/404.html text/$kind/; done
 # A folder's page and an address without .html, as GitHub Pages answers them. `/your/:name` is for a name that has no page of its
 # own, and would take the pages that lie there too.
 {
