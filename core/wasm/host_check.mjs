@@ -580,9 +580,9 @@ async function offered() {
   };
   const host = new Host({args: ['page', 'offered'], schemes: {late}, out: (fd, bytes) => (fd === 1 ? said : told).push(bytes)});
   for (const name of ['word', 'gone']) host.offer(`/offered/${name}`, `late:${name}`);
-  host.offer('/offered/news', 'late:news', true);
+  host.offer('/offered/news', 'late:news', true); host.offer_numbers('/offered/ports', 'late:ports');
   assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(told).toString());
-  assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\nlingers as a fifo\nnothing yet true\nnews came\nothers ran true\n');
+  assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\nport late twice, 0 listed, none past the last: true\nlingers as a fifo\nnothing yet true\nnews came\nothers ran true\n');
   assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
 }
 

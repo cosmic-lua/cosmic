@@ -1186,7 +1186,7 @@ async function search(text) {
   if ((!PHONE.matches || !text) && w.node.classList.contains('front') && document.activeElement === document.body) field?.focus();
 }
 /** Has the window of machines show how the tailnet stands now. */
-function looks() { windows.get('machines')?.ticks?.(); }
+function looks() { kernel.meets().catch(error => note(error.message)); windows.get('machines')?.ticks?.(); }
 function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
   if (there) { front(there); there.ticks?.(); return there; }
@@ -1940,7 +1940,7 @@ function browse(url, from, {agent, title, html, id} = {}) {
             if (leaving) return;
             leaving = true;
             const text = `Go to ${to.href.slice(0, 1000)} ?`, why = `The page ${named(w)} wants to leave for it.`;
-            const yes = await (w.agent ? w.agent.leave(text, why, w.node, to) : asker.ask(text, why, {about: w.node}));
+            const yes = await (w.agent ? w.agent.leave(text, why, w.node, {to}) : asker.ask(text, why, {about: w.node}));
             // A page that was told no is not heard again.
             leaving = yes === false;
             if (!yes) return;

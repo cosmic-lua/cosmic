@@ -200,6 +200,15 @@ cosmic tailscale up
 A machine of your tailnet that offers itself as an exit node, `home` say, takes this tab to any site, also those that a
 browser keeps from other pages: `cosmic tailscale up --exit-node home`
 
+The machines are files, and to open one of their ports is to connect to it. This lists those that are there, talks to a port of `home`, and waits
+for the next machine that calls this one:
+
+```sh
+grep -l '"online":true' /net/peers/*/status
+{ echo hello >&3; cat; } 3<> /net/peers/home/tcp/9000 <&3
+cat /net/listen/8000
+```
+
 Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a model with cosmic as its tool: `cosmic agent ask`:
 
 ```sh

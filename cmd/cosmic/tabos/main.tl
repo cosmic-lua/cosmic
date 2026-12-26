@@ -105,6 +105,8 @@ local class Desk
   mut site?: Net.Acceptor
   --- The connections the terminal's programs dialed, by number.
   conns: mut {integer: Net.Conn}
+  --- What waits for a call from the tailnet for a program, by the number that its connection will have.
+  listeners: mut {integer: Net.Acceptor}
   mut dialed: integer
   --- The desktop's server of each agent that runs, by the page's number for it.
   agents: mut {integer: McpServer.Instance}
@@ -840,6 +842,12 @@ local class Desk
     end
     self.dialed = self.dialed + 1
     local number = self.dialed
+    self:holds(number, conn)
+    return { conn = number }
+  end
+
+  --- Keeps `conn` for a program, by `number`. What it sends arrives in events.
+  function holds(self, number: integer, conn: Net.Conn)
     self.conns[number] = conn
     Poll.spawn(function()
       while self.conns[number] == conn do
@@ -855,11 +863,43 @@ local class Desk
         self:event("conn", { conn = number, body = Codec.base64(data) })
       end
     end)
-    return { conn = number }
+  end
+
+  --- Listens on `port` of this machine of the tailnet: the number of the connection that [`called`] makes of it.
+  function listen(self, port: integer): (Ask) | (nil, Failure)
+    local node, why = self:online()
+    if node == nil then return nil, why end
+    local listener, why2 = node:listen(port)
+    if listener == nil then return nil, why2 end
+    self.dialed = self.dialed + 1
+    self.listeners[self.dialed] = listener
+    return { conn = self.dialed }
+  end
+
+  --- Has the connection `number` be that of the first machine that calls, and listens no more.
+  function called(self, number: integer): (Ask) | (nil, Failure)
+    local listener = self.listeners[number]
+    if listener == nil then return nil, Failure.new("nothing listens") end
+    local conn, why = listener:accept()
+    local waited = self.listeners[number] == listener
+    self.listeners[number] = nil
+    if waited then local _, _ = listener:close() end
+    if conn == nil then return nil, why end
+    if not waited then
+      local _, _ = conn:close()
+      return nil, Failure.new("it is closed")
+    end
+    self:holds(number, conn)
+    return {}
   end
 
   --- Writes `body` to a program's connection, or closes it where there is none.
   function send_on(self, number: integer, body?: string): (Ask) | (nil, Failure)
+    local listener = self.listeners[number]
+    if listener ~= nil and body == nil then
+      self.listeners[number] = nil
+      local _, _ = listener:close()
+    end
     local conn = self.conns[number]
     if conn == nil then return {} end
     if body == nil then
@@ -1051,6 +1091,14 @@ local class Desk
         return nil, Failure.new("dial takes a host and a port")
       end
       return self:dial(host, port, ask["tls"] == true, ask["agent"] == true, ask["git"] == true)
+    elseif what == "listen" then
+      local port = ask["port"]
+      if not (port is integer) then return nil, Failure.new("listen takes a port") end
+      return self:listen(port)
+    elseif what == "called" then
+      local number = ask["conn"]
+      if not (number is integer) then return nil, Failure.new("called takes a connection") end
+      return self:called(number)
     elseif what == "send" then
       local number, body = ask["conn"], ask["body"]
       if not (number is integer) then return nil, Failure.new("send takes a connection") end
@@ -1425,7 +1473,7 @@ return function(_argv: {string}): integer
       local say = tell
       if say ~= nil then say("tunnel", {}) end
     end)
-    local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, dialed = 0,
+    local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, listeners = {}, dialed = 0,
       agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {}, rules = {} }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})

@@ -27,7 +27,7 @@ export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]
  *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. The secret `noes`
  *  has those that they said no to: auto mode answers for no port of such a host, until each no has become a yes. */
 export class Hosts {
-  constructor(secret) { Object.assign(this, {secret, all: null, nos: null, over: new AbortController()}); }
+  constructor(secret) { Object.assign(this, {secret, all: null, over: new AbortController(), nos: null, listened: new Set()}); }
   list() { return this.all ??= this.secret('hosts').then(({value}) => new Set(JSON.parse(value || '[]')), error => { this.all = null; throw error; }); }
   name(host, port, tls) { return `${tls ? '' : 'plain '}${place(host.toLowerCase().replace(/\.$/, ''), port)}`; }
   async has(...at) { return (await this.list()).has(this.name(...at)); }
@@ -37,7 +37,7 @@ export class Hosts {
   async heard(yes, host, name) { const nos = await this.noes(); nos.delete(`${host} ${name}`); if (!yes) nos.add(`${host} ${name}`); await this.secret('noes', JSON.stringify([...nos].slice(-NOES_KEPT))); if (yes) await this.add(name); }
   async refused(host) { return [...await this.noes()].some(one => one.startsWith(host + ' ')); }
   /** Asks for each anew: also for what is asked now, and by who was let through before. A no stays. */
-  forget() { this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
+  forget() { this.listened.clear(); this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
 }
 
 /** What takes all clicks while it stands: the page's own modal dialog, and a sheet of a phone (phone.js). A question waits under it. */
@@ -215,11 +215,21 @@ export class Agent {
   }
   /** Tells the person which files of theirs it changed. */
   changed(names) { this.desk.did(this, `changed ${names.slice(0, 3).map(plainly).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`); this.talk?.changed(names); }
-  /** Asks for a page of this agent's, which may outlive it and wants to go `to` a URL, as `Asker.ask` does. */
-  async leave(text, why, about, to) {
+  /** Has the person let whoever is behind this listen on `port` for the machines of the tailnet: once for each port, until the page is loaded again. */
+  async hears(port, signal) {
+    const {hosts} = this.desk, {over, listened} = hosts, who = this.from ?? 'the agent', until = AbortSignal.any([this.over.signal, over.signal, signal]);
+    if (this.over.signal.aborted) throw new Error('the agent has ended');
+    if (listened.has(port)) return;
+    if (!await this.leave(`Let ${who} listen on port ${port}?`, 'Any machine that your tailnet lets reach this one can then call it there, and what it sends goes to the program. A yes is for this port, for all programs here, until the page is loaded again.', undefined, {signal: until, host: `listen ${port}`}) || until.aborted) throw new Error(`the person did not let ${who} listen on port ${port}`);
+    listened.add(port);
+  }
+  /** Asks for a page of this agent's, which may outlive it, as `Asker.ask` does. `to` is the URL that it wants to go to. A yes answers all that wait with the
+   *  same `host`. */
+  async leave(text, why, about, {to, signal, host} = {}) {
     if (this.noes >= NOES_MOST) return false;
-    const yes = await this.asker.ask(text, why, {about, by: this, signal: this.over.signal.aborted ? undefined : this.over.signal});
-    if (yes === false) { this.noes++; const [host, port, tls] = reached(to), {hosts} = this.desk; await hosts.heard(false, host.toLowerCase().replace(/\.$/, ''), hosts.name(host, port, tls)); }
+    const yes = await this.asker.ask(text, why, {about, by: this, host, signal: signal ?? (this.over.signal.aborted ? undefined : this.over.signal)});
+    if (yes === false) this.noes++;
+    if (yes === false && to) { const [at, port, tls] = reached(to), {hosts} = this.desk; await hosts.heard(false, at.toLowerCase().replace(/\.$/, ''), hosts.name(at, port, tls)); }
     return yes;
   }
   /** What the model is told of the desktop before it asks. `files` are the names of all. A session that `goes_on` is told what
