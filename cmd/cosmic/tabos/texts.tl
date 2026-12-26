@@ -1,4 +1,5 @@
---- What the page asks of texts and numbers alone: how a line is typed, how a text looks, where windows stand. Nothing here is kept.
+--- How a line is typed, how a text looks, where windows stand, what a page of an agent is made of: what the page asks that changes nothing. A few read a
+--- file of the desktop for it, such as the person's defaults.
 
 local Failure = require("cosmic.failure")
 local Highlight = require("cosmic.highlight")
@@ -15,8 +16,12 @@ local type Ask = {string: Json.Value}
 --- What new windows begin with, and the model of `cosmic agent`: the lines of [`cosmic.settings`].
 local DEFAULTS <const> = ".config/cosmic/settings"
 
---- What it answers the page, by the request's name.
-local DOES <const>: {string: function(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)} = {
+local record Texts
+  --- What it answers the page, by the request's name.
+  DOES: {string: function(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)}
+end
+
+Texts.DOES = {
   talked = function(_files, ask): (Ask) | (nil, Failure)
     return { text = require("cmd.cosmic.tabos.desktop").talked(Json.array_of(ask["lines"]) or {}) }
   end,
@@ -161,11 +166,5 @@ local DOES <const>: {string: function(files: Home.Files, ask: Ask): (Ask) | (nil
     return { html = whole.html, problems = Json.array(problems) }
   end,
 }
-
-local record Texts
-  DOES: {string: function(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)}
-end
-
-Texts.DOES = DOES
 
 return Texts

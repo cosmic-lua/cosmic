@@ -8,7 +8,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Home = require("cmd.cosmic.tabos.home")
-local HttpClient = require("cosmic.http")
+local type HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Oauth = require("cosmic.oauth")
 local type McpServer = require("cosmic.mcp.server")
@@ -310,6 +310,7 @@ local class Desk
     if what == "answer" then
       return self.page:answered(ask)
     elseif what == "leave" then
+      self.browsing.sites:clear()
       local left, why = self.network:leave()
       self.browsing:anew()
       if left == nil then return nil, why end

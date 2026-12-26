@@ -21,7 +21,7 @@ local class Network
   keys: Home.Keys
   --- The WireGuard tunnel, where the tab has one.
   tunnel: Tunnels.Tunnel
-  --- The tab's own site, there while the node is.
+  --- The tab's own site, which listens only while the node is up and the person has it on.
   site: OwnSite.OwnSite
   mut node?: Tailnet.Node
   mut up: boolean
@@ -265,9 +265,10 @@ local class Network
 
   --- Begins or ends the tab's own site, now and at the next join.
   function serve(self, on: boolean): (true) | (nil, Failure)
+    if on and self.site.listener ~= nil then return true end
     if not on then
       self.site:close()
-    elseif self.site.listener == nil then
+    else
       local node, why = self:online()
       if node == nil then return nil, why end
       local ok, why2 = self.site:open(node)
@@ -278,8 +279,13 @@ local class Network
   end
 end
 
---- What it answers the page, by the request's name.
-local DOES <const>: {string: function(self: Network, ask: Ask): (Ask) | (nil, Failure)} = {
+local record Module
+  type Network = Network
+  --- What it answers the page, by the request's name.
+  DOES: {string: function(self: Network, ask: Ask): (Ask) | (nil, Failure)}
+end
+
+Module.DOES = {
   join = function(self, ask): (Ask) | (nil, Failure)
     return self:join(ask)
   end,
@@ -313,13 +319,6 @@ local DOES <const>: {string: function(self: Network, ask: Ask): (Ask) | (nil, Fa
     return { way = way }
   end,
 }
-
-local record Module
-  type Network = Network
-  DOES: {string: function(self: Network, ask: Ask): (Ask) | (nil, Failure)}
-end
-
-Module.DOES = DOES
 
 --- The network of the tab with these `keys`, on no tailnet yet.
 function Module.new(page: Page.Page, keys: Home.Keys, files: Home.Files): Network

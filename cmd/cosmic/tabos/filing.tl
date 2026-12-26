@@ -30,8 +30,13 @@ local class Filing
   end
 end
 
---- What it answers the page, by the request's name.
-local DOES <const>: {string: function(self: Filing, ask: Ask): (Ask) | (nil, Failure)} = {
+local record Module
+  type Filing = Filing
+  --- What it answers the page, by the request's name.
+  DOES: {string: function(self: Filing, ask: Ask): (Ask) | (nil, Failure)}
+end
+
+Module.DOES = {
   files = function(self, _ask): (Ask) | (nil, Failure)
     local list, why = self.files:list()
     if list == nil then return nil, why end
@@ -104,13 +109,6 @@ local DOES <const>: {string: function(self: Filing, ask: Ask): (Ask) | (nil, Fai
     return self:told(saved)
   end,
 }
-
-local record Module
-  type Filing = Filing
-  DOES: {string: function(self: Filing, ask: Ask): (Ask) | (nil, Failure)}
-end
-
-Module.DOES = DOES
 
 --- What does the page's work with `files`.
 function Module.new(page: Page.Page, files: Home.Files): Filing

@@ -73,15 +73,19 @@ local class Browsing
     return { status = res.status, type = res.headers["content-type"] or "", stream = number }
   end
 
-  --- Forgets every site, as the next tailnet has its own.
+  --- Begins with no site, once the keys are forgotten.
   function anew(self)
-    self.sites:clear()
     self.sites = Sites.open(self.keys, self.sites.ca)
   end
 end
 
---- What it answers the page, by the request's name.
-local DOES <const>: {string: function(self: Browsing, ask: Ask): (Ask) | (nil, Failure)} = {
+local record Module
+  type Browsing = Browsing
+  --- What it answers the page, by the request's name.
+  DOES: {string: function(self: Browsing, ask: Ask): (Ask) | (nil, Failure)}
+end
+
+Module.DOES = {
   fetch = function(self, ask): (Ask) | (nil, Failure)
     local ways, why = self.network:ways()
     if ways == nil then return nil, why end
@@ -122,14 +126,7 @@ local DOES <const>: {string: function(self: Browsing, ask: Ask): (Ask) | (nil, F
   end,
 }
 
-local record Module
-  type Browsing = Browsing
-  DOES: {string: function(self: Browsing, ask: Ask): (Ask) | (nil, Failure)}
-end
-
-Module.DOES = DOES
-
---- What reads sites by `network`, trusting the certificates `ca`, or the usual ones for "".
+--- What reads sites by `network`, which trusts the certificates `ca` besides the public ones, "" for none.
 function Module.new(page: Page.Page, network: Network.Network, keys: Home.Keys, ca: string): Browsing
   local browsing: Browsing = { page = page, network = network, keys = keys, sites = Sites.open(keys, ca), streams = {}, streamed = 0 }
   return browsing

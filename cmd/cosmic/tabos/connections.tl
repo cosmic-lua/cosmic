@@ -17,7 +17,7 @@ local WAIT <const> = Clock.seconds(20)
 local class Connections
   page: Page.Page
   network: Network.Network
-  --- The certificates to trust in place of the usual ones, "" for those.
+  --- Certificates to trust besides the public ones, "" for none.
   ca: string
   --- What is open, by number.
   conns: mut {integer: Net.Conn}
@@ -55,6 +55,7 @@ local class Connections
   end
 
   --- Keeps `conn` for a program, by `number`. What it sends arrives in events.
+  --- Whoever calls this answers with the number before it waits for anything: the page drops what comes before that.
   function holds(self, number: integer, conn: Net.Conn)
     self.conns[number] = conn
     Poll.spawn(function()
@@ -121,8 +122,13 @@ local class Connections
   end
 end
 
---- What it answers the page, by the request's name.
-local DOES <const>: {string: function(self: Connections, ask: Ask): (Ask) | (nil, Failure)} = {
+local record Module
+  type Connections = Connections
+  --- What it answers the page, by the request's name.
+  DOES: {string: function(self: Connections, ask: Ask): (Ask) | (nil, Failure)}
+end
+
+Module.DOES = {
   dial = function(self, ask): (Ask) | (nil, Failure)
     local host, port = ask["host"], ask["port"]
     if not (host is string) or not (port is integer) then
@@ -146,13 +152,6 @@ local DOES <const>: {string: function(self: Connections, ask: Ask): (Ask) | (nil
     return self:send_on(number, if body is string then Codec.unbase64(body) else nil end)
   end,
 }
-
-local record Module
-  type Connections = Connections
-  DOES: {string: function(self: Connections, ask: Ask): (Ask) | (nil, Failure)}
-end
-
-Module.DOES = DOES
 
 --- The connections by `network`, none yet.
 function Module.new(page: Page.Page, network: Network.Network, ca: string): Connections

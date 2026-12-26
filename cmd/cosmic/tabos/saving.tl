@@ -1,4 +1,5 @@
 --- The desktop as a whole, kept elsewhere: at the server of `cosmic store`, saved as it changes, and in a cosmic that carries it.
+--- The story is here too, as another desktop that comes in place of this one has its own.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -227,8 +228,13 @@ local class Saving
   end
 end
 
---- What it answers the page, by the request's name.
-local DOES <const>: {string: function(self: Saving, ask: Ask): (Ask) | (nil, Failure)} = {
+local record Module
+  type Saving = Saving
+  --- What it answers the page, by the request's name.
+  DOES: {string: function(self: Saving, ask: Ask): (Ask) | (nil, Failure)}
+end
+
+Module.DOES = {
   store = function(self, ask): (Ask) | (nil, Failure)
     return self:keep(ask)
   end,
@@ -253,13 +259,6 @@ local DOES <const>: {string: function(self: Saving, ask: Ask): (Ask) | (nil, Fai
     return self:unpack(work, key, name)
   end,
 }
-
-local record Module
-  type Saving = Saving
-  DOES: {string: function(self: Saving, ask: Ask): (Ask) | (nil, Failure)}
-end
-
-Module.DOES = DOES
 
 --- What saves the desktop of `keys` and `files`, which are in the directory `data`.
 function Module.new(page: Page.Page, data: string, keys: Home.Keys, files: Home.Files): Saving
