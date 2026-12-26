@@ -34,6 +34,7 @@ local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Url = require("cosmic.url")
 local Ways = require("cmd.cosmic.tabos.ways")
+local Open = require("cosmic.open")
 local Settings = require("cosmic.settings")
 local Shape = require("cosmic.shape")
 
@@ -122,6 +123,8 @@ local class Desk
   --- What the tab measured, once something is kept of it, and what this did since the last time.
   mut measured?: Measure.Measures
   mut took: mut {Measure.Took}
+  --- What the person's open.tl gave.
+  mut rules: {Open.Rule}
 
   --- A string that the store holds by `name`, "" for none.
   function kept(self, name: string): string
@@ -261,7 +264,7 @@ local class Desk
     local Meant = require("cmd.cosmic.tabos.meant")
     local got: Meant.Target? = nil
     if text is string then
-      got = Meant.named(text, at, paths, ask["home"] == true)
+      got = Meant.ruled(self.rules, "", text, true, paths) or Meant.named(text, at, paths, ask["home"] == true)
     else
       local before, after = ask["before"], ask["after"]
       if not (before is string) or not (after is string) then
@@ -273,17 +276,18 @@ local class Desk
         if not (line is string) or not (now is string) then
           return nil, Failure.new("tap takes a line and the directory of the prompt")
         end
-        local offer = require("cmd.cosmic.tabos.tap").offer({ spot = spot, line = line, at = now }, paths)
+        local offer = require("cmd.cosmic.tabos.tap").offer({ spot = spot, line = line, at = now }, paths, Meant.ruled(self.rules, before, after, false, paths))
         if offer == nil then return { lines = Json.array({}) } end
         return { word = offer.word, lines = Json.array(offer.lines), left = offer.left, right = offer.right }
       end
-      got = Meant.find(spot, paths)
+      got = Meant.ruled(self.rules, before, after, false, paths) or Meant.find(spot, paths)
     end
     if got == nil then return {} end
     local told: mut {string: Json.Value} = { kind = got.kind, to = got.to, left = got.left, right = got.right }
     local line, column = got.line, got.column
     if line ~= nil then told["line"] = line end
     if column ~= nil then told["column"] = column end
+    if got.ruled == true then told["ruled"] = true end
     return told
   end
 
@@ -1278,6 +1282,24 @@ local class Desk
       return self:meant("tap", ask)
     elseif what == "meant" then
       return self:meant("meant", ask)
+    elseif what == "rules" then
+      -- What open.tl printed, or "" where there is none: the rules of the person's from now on.
+      local rules: mut {Open.Rule} = {}
+      for line in (Json.string_of(ask["text"]) or ""):gmatch("[^\n]+") do
+        if line:sub(1, 1) == "{" then
+          local said, why = Json.decode_object(line)
+          if said == nil then return nil, why end
+          for _, row in ipairs(Json.array_of(said["rules"]) or {}) do
+            local rule, wrong = Shape.record_of("cosmic.open.Rule"):into(row)
+            if rule == nil then return nil, wrong end
+            rules[#rules + 1] = rule
+          end
+        end
+      end
+      local good, bad = Open.check(rules)
+      if good == nil then return nil, bad end
+      self.rules = rules
+      return {}
     elseif what == "components" then
       -- Those that the pages of agents have, and with `html`, a page that is made whole.
       local Components = require("cmd.cosmic.tabos.components")
@@ -1404,7 +1426,7 @@ return function(_argv: {string}): integer
       if say ~= nil then say("tunnel", {}) end
     end)
     local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, dialed = 0,
-      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {} }
+      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {}, rules = {} }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then

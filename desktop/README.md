@@ -50,6 +50,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `w.settings()`, and an app by [`cosmic/ui.tl`]'s `settings`: an editor has `wrap` and `numbers`, a chat has `model`. What a new window begins with
   is in `~/.config/cosmic/settings`, as `editor: wrap off`, `*.md: numbers on` or `NAME: size 20` for the app `NAME`; `agent: model haiku` there is what
   `cosmic agent model` keeps. What was set of an editor or an app stays with its window. [`tests/settings.cjs`] tests this.
+- `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
+  change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
+  for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
 - A window keeps what is its own in `.local/share/windows/ID`: the sessions of its agent, and, once it is closed, what it showed. So a closed
   chat or terminal, or a text that was not saved, is still in `/dev/windows`, with `"open":false` in its `ctl`, until `rm -r /dev/windows/ID`
   removes it with that folder; an agent asks first. `open ID` opens it again. A window that only shows a file leaves nothing.
@@ -204,6 +207,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic.measure`]: ../cosmic/measure.tl
+[`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
 [`desktop.yml`]: ../.github/workflows/desktop.yml
@@ -234,6 +238,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
 [`tests/models.cjs`]: tests/models.cjs
+[`tests/open.cjs`]: tests/open.cjs
 [`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
