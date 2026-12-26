@@ -36,8 +36,9 @@ export const Lock = {
   /** What a new passkey is called where its keeper lists it, so that the person can tell one from another: when it was made, and on what. */
   title() {
     const at = new Date(), two = n => String(n).padStart(2, '0');
-    const [on] = /iPhone|iPad|Android|Mac|Windows|CrOS|Linux/.exec(navigator.userAgent) ?? ['a browser'];
-    return `cosmic ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}, ${on}`;
+    // Android says that it is Linux too, and an iPad that it is a Mac.
+    const on = ['iPhone', 'iPad', 'Android', 'Mac', 'Windows', 'CrOS', 'Linux'].find(name => navigator.userAgent.includes(name)) ?? 'browser';
+    return `cosmic ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${[at.getHours(), at.getMinutes(), at.getSeconds()].map(two).join(':')}, ${on === 'Mac' && navigator.maxTouchPoints > 1 ? 'iPad' : on}`;
   },
   /** What the passkey `id` gives, or with none, the one that the person chooses: that, which one it was, and its title, '' where it says none. */
   async ask(id, signal = this.over.signal) {
@@ -50,7 +51,7 @@ export const Lock = {
     // The title is the end of what names its user, so another device learns it too.
     return {id: id ?? FORM.bytes(got.rawId) ?? FORM.bytes(got.id), secret, title: new TextDecoder().decode(FORM.bytes(got.response?.userHandle)?.slice(16))};
   },
-  /** A new passkey: which one it is, its secret, and the lock of `key`, the store's, that it opens. */
+  /** A new passkey: which one it is, its secret, its title, and the lock of `key`, the store's, that it opens. */
   async make(signal, key) {
     const title = this.title(), user = new Uint8Array([...crypto.getRandomValues(new Uint8Array(16)), ...encoder.encode(title)]);
     const made = await navigator.credentials.create({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -64,7 +65,7 @@ export const Lock = {
       if (!id) throw new Error(`The new passkey's name has a form that this page does not know (${FORM.name(made.rawId)}).`);
       // Asked the way an unlock will ask, not taken from the answer above: what is locked with it can then be opened.
       const secret = await this.secret(id, signal);
-      return {id, secret, lock: await this.seal({id, secret, title}, key)};
+      return {id, secret, title, lock: await this.seal(id, secret, key)};
     } catch (error) {
       // Nothing uses the passkey: its keeper may drop it.
       if (id) PublicKeyCredential.signalUnknownCredential?.({rpId: location.hostname, credentialId: to64(id).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')}).catch(() => {});
@@ -72,10 +73,10 @@ export const Lock = {
     }
   },
   /** `key`, the store's, as the lock that `secret`, of the passkey `id`, opens. */
-  async seal({id, secret, title}, key) {
+  async seal(id, secret, key) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const sealed = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, await this.wrap(secret, 'encrypt'), key);
-    return {id: to64(id), title, iv: to64(iv), sealed: to64(new Uint8Array(sealed))};
+    return {id: to64(id), iv: to64(iv), sealed: to64(new Uint8Array(sealed))};
   },
   /** The store's key, which lies in `lock`. */
   async open({id, iv, sealed}) {

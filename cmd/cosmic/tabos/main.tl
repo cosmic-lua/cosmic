@@ -366,6 +366,8 @@ local class Desk
       end
       local ok, why = Store.door(self:store(), secret)
       if ok == nil then return nil, why end
+      ok, why = Store.called(self:store(), Json.string_of(ask["title"]) or "")
+      if ok == nil then return nil, why end
       return { on = true }
     end
     if what == "stay" then

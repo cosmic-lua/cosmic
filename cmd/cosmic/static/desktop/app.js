@@ -216,17 +216,17 @@ const tab = {
   async lock() {
     if (tab.locked()) throw new Error('this tab is locked with a passkey already');
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
-    const {signal} = Lock.over, {id, secret, lock} = await Lock.make(signal, keep.key);
+    const {signal} = Lock.over, {id, secret, title, lock} = await Lock.make(signal, keep.key);
     signal.throwIfAborted();
     // The new passkey opens the stored desktop too, where there is one.
     await cosmic('store', {what: 'due'});
     await relock(lock);
-    await cosmic('store', {what: 'door', secret: to64(secret)}).catch(error => note(error.message));
-    return {id, secret};
+    await cosmic('store', {what: 'door', secret: to64(secret), title}).catch(error => note(error.message));
+    return {id, secret, title};
   },
   /** `cosmic store` with what was `given` for it so far. Another desktop comes with nothing at work beside it. */
   async store(given) {
-    const ask = () => tab.command({...given, locked: tab.locked(), title: keep.lock?.title ?? ''});
+    const ask = () => tab.command({...given, locked: tab.locked()});
     if (given.words[0] !== 'store' || given.words[1] !== 'open') return ask();
     if (!given.typed) { busy(); return ask(); }
     // What is typed as the other one comes would go with this one.
@@ -240,7 +240,7 @@ const tab = {
   /** Asks for an invite to the store, in a window. */
   ask_for_invite: () => ask_here(),
   /** Locks this tab with a passkey that was given. */
-  sealed_by: async passkey => relock(await Lock.seal(passkey, keep.key)),
+  sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret, keep.key)),
   again: () => { leaving = true; location.reload(); },
   /** What runs in each window, but for the line in the terminal `but`. */
   runs: but => [...windows.values()].flatMap(w => doing(w, but).map(runs => ({window: named(w), runs}))),
@@ -581,7 +581,7 @@ async function keep_here() {
     say('One moment…');
     try {
       let got = await tab.store(given);
-      if (got.passkey && !gone) { say(got.text); given.secret = to64((await tab.passkey(got.passkey)).secret); if (!gone) got = await tab.store(given); }
+      if (got.passkey && !gone) { say(got.text); const {secret, title} = await tab.passkey(got.passkey); Object.assign(given, {secret: to64(secret), title}); if (!gone) got = await tab.store(given); }
       // What was closed half way goes no further, and what ended then is told all the same.
       if (gone) return given.secret && !got.passkey ? note(got.text) : undefined;
       say(got.text); over();
