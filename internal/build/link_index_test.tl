@@ -38,9 +38,8 @@ local same = StringListFixture.check_same
 --- a file and to a heading of one, beside links that name
 --- nothing, a URL and a parameter, which are left out.
 local function linking_tree(dir: string): Sqlite.Handle
-  assert(Fs.mkdirs(dir .. "/doc"))
-  assert(Fs.write(dir .. "/doc/meta.md", source("# Meta", "", "## Every example runs", "")))
   return fixture.database(dir, {
+    ["doc/meta.md"] = source("# Meta", "", "## Every example runs", ""),
     ["cosmic/fs.tl"] = source(
       "--- Files and directories.",
       "",
@@ -211,7 +210,7 @@ local function build_links(handle: work.Handle, out: string): {string}
 end
 
 --- A row follows what it is a function of: a comment's link edited, a
---- file it names coming to be and changing, and the symbol it names
+--- file it names coming to be and going, and the symbol it names
 --- renamed in another module, each move the projection's rows at the
 --- next build, though no module's key moves for the file.
 local function test_a_row_follows_its_link_and_its_file(tmp: string)
@@ -226,7 +225,7 @@ local function test_a_row_follows_its_link_and_its_file(tmp: string)
   write_project(root, "greet.bye", "bye")
   same(build_links(handle, out), { "greet.tl:1 symbol bye #", "greet.tl:1 anchor  notes.md#usage",
     "wave.tl:2 symbol bye #" })
-  assert(Fs.write(root .. "/notes.md", source("# Other")))
+  assert(Fs.remove(root .. "/notes.md"))
   same(build_links(handle, out), { "greet.tl:1 symbol bye #", "wave.tl:2 symbol bye #" })
   -- `bye` renamed: wave.tl, unedited, names nothing any more.
   write_project(root, "greet.hello", "farewell")
@@ -404,10 +403,9 @@ end
 --- A file's links are read once for each text it holds: a stage that
 --- finds every file as it was reads none of them again, and the
 --- projection's signature stands. What signs it is what the index
---- holds of a file: an edit to its prose that moves no link and no
---- heading a link names leaves the signature, and one that moves a
---- link, or a heading a link names, moves it.
-local function test_a_files_links_and_headings_sign_the_projection(tmp: string)
+--- holds of a file: an edit to its prose that moves no link leaves the
+--- signature, and one that moves a link moves it.
+local function test_a_files_links_sign_the_projection(tmp: string)
   local root = assert(Fs.absolute(tmp)) .. "/project"
   write_project(root, "greet.hello", "bye")
   local function readme(...: string)
@@ -448,317 +446,125 @@ local function test_a_files_links_and_headings_sign_the_projection(tmp: string)
   settle(root, 2, { "README.md", "notes.md" })
   assert(staged().read == 2)
   assert(signed() == first)
-  -- A heading a link names moved.
-  notes("Using", "Greet, then wave.")
-  settle(root, 3, { "notes.md" })
-  assert(staged().read == 1)
-  local renamed = signed()
-  assert(renamed ~= first)
   -- A link moved.
   assert(Fs.write(root .. "/README.md", source("# Greet", "", "Say it with [`greet.bye`].")))
-  settle(root, 4, { "README.md" })
+  settle(root, 3, { "README.md" })
   assert(staged().read == 1)
-  assert(signed() ~= renamed)
+  assert(signed() ~= first)
   local out = support.build_dir(root) .. "/cosmic.db"
   build_links(handle, out)
   same(file_links(out), { "README.md:3:13 text symbol bye #" })
   assert(work.close(handle))
 end
 
---- The disk's results a resolution kept are asked again before a later
---- call serves them: a file that comes, changes its headings, goes or
---- becomes a directory is resolved again, to what a resolution that kept
---- nothing gives, and so is a call by other code. Only what nothing moved is
---- served, which is what makes a call after an edit elsewhere cheap.
-local function test_a_kept_answer_the_disk_no_longer_gives_is_not_served(tmp: string)
+--- A write takes the links of what stands from the projection it replaces: after an edit to a body, or one that moves
+--- lines, those of the module edited alone are resolved, and after a symbol is renamed, or a file comes or goes, every one
+--- is. Each write holds the rows a write of the whole would. (The rows of the projection are poisoned to tell one taken
+--- from one resolved.)
+local function test_links_are_taken_from_the_projection_only_where_nothing_they_follow_moved(tmp: string)
   local root = assert(Fs.absolute(tmp)) .. "/project"
   write_project(root, "greet.hello", "bye")
-  local handle = assert(work.open(root))
-  assert(work.stage(handle, { own = false }))
-  assert(importer.compile(handle, "link-index-test"))
-  local function pending(code: string): link_index.Pending
-    return (assert(link_index.pending(handle.db, root, link_index.none, code)))
-  end
-  --- What a resolution that kept nothing gives now.
-  local function fresh(): string
-    assert(handle.db:exec("DELETE FROM link_answers"))
-    return pending("one").digest
-  end
-  local first = pending("one")
-  assert(not first.remembered, "nothing was kept yet")
-  local again = pending("one")
-  assert(again.remembered and again.digest == first.digest, "a call nothing moved resolves again")
-  assert(not pending("two").remembered, "another code's resolution was served")
-  local last = pending("one")
-  assert(not last.remembered and last.digest == first.digest)
-
-  local function moved(what: string, change: function())
-    local before = pending("one")
-    assert(before.remembered, what .. ": the call before it was not served")
-    change()
-    local after = pending("one")
-    assert(not after.remembered, what .. ": a kept answer was served after the disk moved")
-    assert(after.digest ~= before.digest, what .. ": the digest did not move")
-    assert(after.digest == fresh(), what .. ": the digest is not a fresh resolution's")
-  end
-  moved("a file came", function() assert(Fs.write(root .. "/notes.md", source("# Usage"))) end)
-  moved("a heading was renamed", function()
-    assert(Fs.write(root .. "/notes.md", source("# Using")))
-  end)
-  moved("a file went", function() assert(Fs.remove(root .. "/notes.md")) end)
-  moved("a directory came", function() assert(Fs.mkdirs(root .. "/notes.md")) end)
-  assert(work.close(handle))
-end
-
---- A digest asked without code is the one the last call that named code kept, while the rows and the disk's results
---- are the same, and is worked out again, without keeping anything, once the disk moves.
-local function test_a_digest_is_the_kept_one_while_the_disk_says_the_same(tmp: string)
-  local root = assert(Fs.absolute(tmp)) .. "/project"
-  write_project(root, "greet.hello", "bye")
-  local handle = assert(work.open(root))
-  assert(work.stage(handle, { own = false }))
-  assert(importer.compile(handle, "link-index-test"))
-  local function kept_rows(): integer
-    local row = assert(handle.db:one("SELECT count(*) FROM link_answers"))
-    return row:integer(1)
-  end
-  assert(link_index.digest(handle.db, root, link_index.none) ==
-      assert(link_index.pending(handle.db, root, link_index.none)).digest, "nothing kept: a fresh resolution's")
-  assert(kept_rows() == 0, "a call without code kept its answers")
-  local first = assert(link_index.pending(handle.db, root, link_index.none, "one"))
-  local kept = kept_rows()
-  assert(link_index.digest(handle.db, root, link_index.none) == first.digest)
-  assert(Fs.write(root .. "/notes.md", source("# Usage")))
-  local moved = assert(link_index.digest(handle.db, root, link_index.none))
-  assert(moved ~= first.digest, "a kept digest was served after the disk moved")
-  assert(moved == assert(link_index.pending(handle.db, root, link_index.none)).digest)
-  assert(kept_rows() == kept, "a call without code changed what was kept")
-  assert(work.close(handle))
-end
-
---- What an earlier call found nothing at is asked again by a listing of its directory, so a file that comes there is
---- seen whatever case its name is spelled in, one beside it that no link asked for moves nothing, and neither does a
---- name a listing cannot answer for. A directory that comes where there was none is seen with what it holds.
-local function test_a_file_that_comes_where_nothing_was_is_seen(tmp: string)
-  local root = assert(Fs.absolute(tmp)) .. "/project"
-  write_project(root, "greet.hello", "bye")
-  assert(Fs.write(root .. "/doc.md", source("# Doc\n\nSee [a](sub/late.md), [b](sub/./none.md) and [c](\xc3\xa9.md).")))
-  local handle = assert(work.open(root))
-  assert(work.stage(handle, { own = false }))
-  assert(importer.compile(handle, "link-index-test"))
-  local first = assert(link_index.pending(handle.db, root, link_index.none, "one"))
-  local function recalls(what: string)
-    local again = assert(link_index.pending(handle.db, root, link_index.none, "one"))
-    assert(again.remembered and again.digest == first.digest, what .. " was not recalled")
-    assert(link_index.digest(handle.db, root, link_index.none) == first.digest, what)
-    for path, kind in pairs(first.memo.kinds) do
-      assert(again.memo.kinds[path] == kind, what .. ": the recalled memo lacks " .. path)
-    end
-  end
-  -- The root's listing is kept, since it holds none of the names; a directory that is not there has none to keep.
-  local listings = assert(handle.db:one("SELECT group_concat(path, ' ') FROM link_answers WHERE kind = 'a listing'"))
-  assert(listings:text(1) == root, listings:text(1))
-  -- While it stands, the names are not compared with it: one that is there, put among them, is not asked for.
-  assert(handle.db:exec("UPDATE link_answers SET value = value || char(10) || 'greet.tl' WHERE kind = 'absent' AND path = '" ..
-      root .. "'"))
-  assert(assert(link_index.pending(handle.db, root, link_index.none, "one")).remembered, "a standing listing was not taken")
-  assert(handle.db:exec("UPDATE link_answers SET value = substr(value, 1, length(value) - 9) WHERE kind = 'absent' " ..
-      "AND path = '" .. root .. "'"))
-  recalls("an unmoved tree")
-  assert(Fs.write(root .. "/unasked.bin", ""))
-  recalls("a file no link asked for")
-  -- A name that is not ASCII keeps the listing from answering, and a stat of each path does.
-  assert(Fs.write(root .. "/\xc3\xb1.bin", ""))
-  recalls("a directory whose listing cannot answer")
-  assert(Fs.mkdirs(root .. "/sub"))
-  recalls("an empty directory")
-  assert(Fs.write(root .. "/sub/late.md", "# Late\n"))
-  assert(link_index.digest(handle.db, root, link_index.none) ~= first.digest, "a file that came was not seen")
-  assert(not assert(link_index.pending(handle.db, root, link_index.none, "two")).remembered)
-  assert(work.close(handle))
-end
-
---- A directory that holds an absent name in another case keeps no listing: a disk may find the one by the other, so
---- each name is asked for again.
-local function test_a_listing_with_a_name_in_another_case_is_not_kept(tmp: string)
-  local root = assert(Fs.absolute(tmp)) .. "/project"
-  write_project(root, "greet.hello", "bye")
-  assert(Fs.write(root .. "/doc.md", source("# Doc\n\nSee [a](GREET.tl).")))
-  if assert(Fs.status(root .. "/GREET.tl")).exists then
-    Test.skip("the disk folds case, so the name is not absent")
-  end
-  local handle = assert(work.open(root))
-  assert(work.stage(handle, { own = false }))
-  assert(importer.compile(handle, "link-index-test"))
-  assert(link_index.pending(handle.db, root, link_index.none, "one"))
-  local kept = assert(handle.db:one("SELECT count(*) FROM link_answers WHERE kind = 'a listing'"))
-  assert(kept:integer(1) == 0)
-  assert(work.close(handle))
-end
-
---- A digest asked without code is served from what was kept only for the root and the rows it was kept for: once a row of
---- the links or the kept root differs, it is worked out again. (The kept digest is poisoned to tell a served one from a
---- resolution.)
-local function test_a_kept_digest_holds_only_for_its_root_and_its_rows(tmp: string)
-  local root = assert(Fs.absolute(tmp)) .. "/project"
-  write_project(root, "greet.hello", "bye")
-  local handle = assert(work.open(root))
-  assert(work.stage(handle, { own = false }))
-  assert(importer.compile(handle, "link-index-test"))
-  local function poison()
-    assert(handle.db:exec("DELETE FROM link_answers"))
-    assert(link_index.pending(handle.db, root, link_index.none, "one"))
-    assert(handle.db:exec("UPDATE link_answers SET value = 'poisoned' WHERE kind = 'digest'"))
-    assert(link_index.digest(handle.db, root, link_index.none) == "poisoned", "the kept digest was not served")
-  end
-  poison()
-  assert(handle.db:exec("UPDATE link_answers SET value = '/elsewhere' WHERE kind = 'root'"))
-  assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for another root was served")
-  -- What the rows are a function of, each part moved in turn: the code that parsed them, the code that found those of
-  -- a file that is no module, the sources, which of them are parsed, the plan and the files that are no module.
-  for _, moved in ipairs({
-      "UPDATE meta SET value = value || ' moved' WHERE key = 'analyzer'",
-      "INSERT OR REPLACE INTO meta (key, value) VALUES ('links_by', 'moved')",
-      "UPDATE files SET sha256 = upper(sha256) WHERE path GLOB '*.tl'",
-      "INSERT INTO derived (file, path, kind, origin, from_hash, source, source_hash) " ..
-        "VALUES ('moved.tl', 'moved', 'module', 'template', 'x', '', 'x')",
-      "DELETE FROM parsed",
-      "DELETE FROM plan",
-      "INSERT INTO linked (path, size, ino, dev, sha256, kind) VALUES ('moved.md', 1, 1, 1, 'moved', 'markdown')",
-  }) do
-    poison()
-    assert(handle.db:exec("SAVEPOINT moved"))
-    assert(handle.db:exec(moved))
-    assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "the kept digest was served after " .. moved)
-    assert(handle.db:exec("ROLLBACK TO moved"))
-    assert(handle.db:exec("RELEASE moved"))
-  end
-  -- With no analyzer named, nothing says the rows are the same.
-  poison()
-  assert(handle.db:exec("SAVEPOINT moved"))
-  assert(handle.db:exec("DELETE FROM meta WHERE key = 'analyzer'"))
-  assert(link_index.pending(handle.db, root, link_index.none, "one"))
-  assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest of rows no analyzer made was served")
-  assert(handle.db:exec("ROLLBACK TO moved"))
-  assert(handle.db:exec("RELEASE moved"))
-  -- A module's link that only moves lines recalls the memo, and the rows it records move with it: the kept digest is
-  -- served again, not worked out at each later call.
-  poison()
-  assert(handle.db:exec("UPDATE links SET line = line + 2"))
-  assert(handle.db:exec("UPDATE meta SET value = value || ' moved' WHERE key = 'analyzer'"))
-  assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for other rows was served")
-  local recalled = assert(link_index.pending(handle.db, root, link_index.none, "one"))
-  assert(recalled.remembered, "a line move was not recalled")
-  assert(link_index.digest(handle.db, root, link_index.none) == "poisoned",
-    "the rows a recall read were not recorded: the kept digest was not served")
-  assert(work.close(handle))
-end
-
---- A link that names nothing, though a symbol elsewhere has its last name, keeps the answers of a fill as any other
---- does: the hint `cosmic fix` gives for it asks the disk for that symbol's file, and a fill makes no hint.
-local function test_a_link_that_would_get_a_hint_keeps_the_answers(tmp: string)
-  local root = assert(Fs.absolute(tmp)) .. "/project"
-  write_project(root, "greet.hello", "bye")
-  assert(Fs.write(root .. "/far.tl", source("local record far", "end", "", "function far.distant(): integer", "  return 1",
-    "end", "", "return far")))
-  assert(Fs.write(root .. "/lost.tl", source("-- Waves as [`gone.distant`] did.", "local record lost", "end", "return lost")))
-  local handle = assert(work.open(root))
-  build_links(handle, support.build_dir(root) .. "/cosmic.db")
-  same(rows(handle.db, "SELECT count(*) FROM link_fill"), { "1" })
-  same(rows(handle.db, "SELECT count(*) > 1 FROM link_fill_answers"), { "1" })
-  assert(work.close(handle))
-end
-
---- What each link of a projection named is kept, and taken by a
---- projection whose code, disk results and symbols are the same: an edit
---- to a body, or one that moves lines, resolves no link, and its rows
---- stand at their new lines. A link that changes, an edit that renames
---- a symbol and a file that goes resolve every link again, to what a resolution that kept nothing makes. (The kept answers
---- are poisoned to tell a kept one from a resolution.)
-local function test_the_answers_kept_are_taken_only_where_nothing_they_follow_moved(tmp: string)
-  local root = assert(Fs.absolute(tmp)) .. "/project"
-  write_project(root, "greet.hello", "bye")
-  assert(Fs.write(root .. "/notes.md", source("# Usage")))
+  assert(Fs.write(root .. "/notes.md", source("See [`greet.hello`].")))
+  assert(Fs.write(root .. "/raw.d.tl", source("--- Raw, as [`greet.hello`] is not.", "--- @kind binding", "local record raw", "end", "return raw")))
   local handle = assert(work.open(root))
   local out = support.build_dir(root) .. "/cosmic.db"
-  local function anchors(): string
-    local db = assert(Sqlite.open(out))
-    local found = rows(db, "SELECT DISTINCT anchor FROM links ORDER BY anchor")
+  --- The files whose links the next write takes as they are.
+  local function taken(what: string): {string}
+    local db = assert(Sqlite.open(out, { writable = true }))
+    assert(db:exec("UPDATE links SET text = 'poison'"))
     assert(db:close())
-    return table.concat(found, "|")
-  end
-  --- Marks the answers kept, as there must be some.
-  local function poison(where: string)
-    local kept = assert(rows(handle.db, "SELECT count(*) FROM link_fill")[1])
-    assert(kept == "1", where .. ": nothing was kept to poison, " .. kept)
-    assert(handle.db:exec("UPDATE link_fill_answers SET anchor = 'poison'"))
-  end
-  --- The rows a resolution that kept nothing makes now: the projection is
-  --- written again, since one the same as the file's is not.
-  local function fresh(): {string}
-    assert(handle.db:exec("DELETE FROM link_fill"))
+    build_links(handle, out)
+    db = assert(Sqlite.open(out))
+    local found = rows(db, "SELECT DISTINCT from_file FROM links WHERE text = 'poison' ORDER BY 1")
+    local quoted = "SELECT module, symbol, path, anchor, from_file, line, column, from_module, kind, form, source FROM links"
+    local written = rows(db, quoted)
+    assert(db:close())
     assert(Fs.remove(out))
-    return build_links(handle, out)
+    build_links(handle, out)
+    db = assert(Sqlite.open(out))
+    local whole = rows(db, quoted)
+    assert(db:close())
+    assert(#whole > 0, what)
+    same(written, whole)
+    return found
   end
-  local first = build_links(handle, out)
-  assert(anchors() ~= "poison")
-  poison("first")
-
-  -- A body edit moves no symbol and no link.
+  build_links(handle, out)
+  -- A body.
   local greet = assert(Fs.read(root .. "/greet.tl"))
   assert(Fs.write(root .. "/greet.tl", (greet:gsub('return "hello"', 'return "hello, there"'))))
-  build_links(handle, out)
-  assert(anchors() == "poison", "the links were resolved again where nothing moved: " .. anchors())
-
-  -- Lines added above the links move them, and resolve none: each row stands at its new line.
-  assert(Fs.write(root .. "/greet.tl", "\n\n" .. assert(Fs.read(root .. "/greet.tl"))))
-  same(build_links(handle, out), { "greet.tl:3 symbol hello #poison", "greet.tl:3 anchor  notes.md#poison",
-    "wave.tl:2 symbol bye #poison" })
-  write_project(root, "greet.hello", "bye")
-  same(build_links(handle, out), { "greet.tl:1 symbol hello #poison", "greet.tl:1 anchor  notes.md#poison",
-    "wave.tl:2 symbol bye #poison" })
-  same(fresh(), first)
-
-  -- A symbol is renamed under a link that still names the old: nothing
-  -- else moved, and the link names nothing.
-  poison("again")
-  write_project(root, "greet.hello", "ciao")
-  local broken = build_links(handle, out)
-  assert(anchors() ~= "poison", "kept answers were taken after a symbol moved")
-  same(broken, { "greet.tl:1 symbol hello #", "greet.tl:1 anchor  notes.md#usage" })
-
-  -- A symbol is renamed, and the link that names it with it.
-  write_project(root, "greet.hello", "ciao")
-  assert(Fs.write(root .. "/wave.tl", source(
-    "local greet = require(\"greet\")",
-    "-- Waves as [`greet.ciao`] does.",
-    "local wave: function(): string = greet.hello",
-    "return wave")))
-  local renamed = build_links(handle, out)
-  assert(anchors() ~= "poison", "kept answers were taken after a symbol moved")
-  same(renamed, { "greet.tl:1 symbol hello #", "greet.tl:1 anchor  notes.md#usage", "wave.tl:2 symbol ciao #" })
-  same(fresh(), renamed)
-  poison("renamed")
-
-  -- A link changes: what it asks of the disk moves the digest, so every link is resolved again.
-  assert(Fs.write(root .. "/wave.tl", source(
-    "local greet = require(\"greet\")",
-    "-- Waves as [`greet.hello`] does.",
-    "local wave: function(): string = greet.hello",
-    "return wave")))
-  local moved = build_links(handle, out)
-  assert(anchors() ~= "poison", "kept answers were taken after a link changed")
-  same(moved, { "greet.tl:1 symbol hello #", "greet.tl:1 anchor  notes.md#usage", "wave.tl:2 symbol hello #" })
-  same(fresh(), moved)
-  poison("moved")
-
-  -- A file a link names goes: its link is no row.
-  assert(Fs.remove(root .. "/notes.md"))
-  local gone = build_links(handle, out)
-  assert(anchors() ~= "poison", "kept answers were taken after the disk moved")
-  assert(#gone < #moved)
-  same(fresh(), gone)
+  same(taken("a body"), { "notes.md", "raw.d.tl", "wave.tl" })
+  -- Lines, in the module others name.
+  assert(Fs.write(root .. "/greet.tl", "\n\n" .. greet))
+  same(taken("lines"), { "notes.md", "raw.d.tl", "wave.tl" })
+  -- A declaration's comment.
+  assert(Fs.write(root .. "/raw.d.tl", source("--- Raw: not [`greet.hello`].", "--- @kind binding", "local record raw", "end", "return raw")))
+  same(taken("a declaration"), { "greet.tl", "notes.md", "wave.tl" })
+  -- A symbol, which wave.tl names and which only greet.tl declares.
+  assert(Fs.write(root .. "/greet.tl", (greet:gsub("greet%.bye", "greet.ciao"))))
+  same(taken("a symbol"), {})
+  -- A file that comes, a link in one that is no module, and a file that goes.
+  assert(Fs.write(root .. "/usage.md", source("# Usage")))
+  same(taken("a file came"), {})
+  assert(Fs.write(root .. "/notes.md", source("See", "[`greet.hello`].")))
+  same(taken("a Markdown link moved"), {})
+  assert(Fs.remove(root .. "/usage.md"))
+  same(taken("a file went"), {})
+  -- A module that comes.
+  assert(Fs.write(root .. "/more.tl", source("-- As [`greet.hello`].", "local record more", "end", "return more")))
+  same(taken("a module came"), {})
   assert(work.close(handle))
+end
+
+--- An edit to a body leaves the digest; a Markdown file that comes, and one renamed, move it though no link asked for it.
+local function test_the_digest_follows_the_files_and_not_their_text(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  write_project(root, "greet.hello", "bye")
+  local handle = assert(work.open(root))
+  local function digest(): string
+    assert(work.stage(handle, { own = false }))
+    local found = assert(link_index.digest(handle.db, link_index.none))
+    assert(assert(link_index.pending(handle.db, link_index.none)).digest == found, "a write signs another digest")
+    return found
+  end
+  local first = digest()
+  local greet = assert(Fs.read(root .. "/greet.tl"))
+  assert(Fs.write(root .. "/greet.tl", (greet:gsub('return "hello"', 'return "hello, there"'))))
+  assert(digest() == first, "an edit to a body moved it")
+  assert(Fs.write(root .. "/notes.md", source("# Usage")))
+  local came = digest()
+  assert(came ~= first, "a file that came did not move it")
+  assert(Fs.rename(root .. "/notes.md", root .. "/other.md"))
+  assert(digest() ~= came, "a file renamed did not move it")
+  assert(Fs.remove(root .. "/other.md"))
+  assert(digest() == first, "the tree as it was gives another")
+  -- A file that nothing but its TODOs is read of counts where a link ends in its name.
+  assert(Fs.write(root .. "/day.csv", "a,b\n"))
+  assert(digest() == first, "a file of data that no link names moved it")
+  assert(Fs.write(root .. "/notes.md", source("See [the night](night.csv).")))
+  local linked = digest()
+  assert(Fs.write(root .. "/night.csv", "a,b\n"))
+  assert(digest() ~= linked, "a file of data that a link names did not move it")
+  assert(work.close(handle))
+end
+
+--- A link to a directory above a staged file is a row, and one to a file no stage finds is none.
+local function test_a_directory_is_a_row_and_an_unstaged_file_is_none(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  write_project(root, "greet.hello", "bye")
+  assert(Fs.mkdirs(root .. "/doc/deep"))
+  assert(Fs.mkdirs(root .. "/vendor/lib"))
+  assert(Fs.write(root .. "/doc/deep/a.md", source("# A")))
+  assert(Fs.write(root .. "/vendor/lib/README.md", source("# Lib")))
+  assert(Fs.mkdirs(root .. "/data/day"))
+  assert(Fs.write(root .. "/data/day/a.csv", "a,b\n"))
+  assert(Fs.write(root .. "/README.md", source("See [docs](doc), [deep](doc/deep/) and [lib](vendor/lib/README.md).",
+    "See [data](data/), [day](data/day?plain=1) and [a](./data/day/a.csv).")))
+  local handle = assert(work.open(root))
+  local out = support.build_dir(root) .. "/cosmic.db"
+  build_links(handle, out)
+  assert(work.close(handle))
+  same(file_links(out), { "README.md:1:5 text file  doc#", "README.md:1:18 text file  doc/deep#",
+    "README.md:2:5 text file  data#", "README.md:2:20 text file  data/day#", "README.md:2:48 text file  data/day/a.csv#" })
 end
 
 --- A file that goes, or is renamed, takes its rows with it, and moves
@@ -966,7 +772,7 @@ end
 --- binary carrying the same writes nothing again, and one carrying
 --- other docs writes the projection again, its rows resolved against
 --- them. A project none of whose links asks for a symbol reads nothing
---- of the library, and is not signed by it.
+--- of the library.
 local function test_the_librarys_docs_sign_a_projects_projection(tmp: string)
   local root = assert(Fs.absolute(tmp)) .. "/project"
   write_linking_project(root)
@@ -995,7 +801,7 @@ local function test_the_librarys_docs_sign_a_projects_projection(tmp: string)
   assert(db:close())
   same(written(again), { "README.md:1 read", "greet.tl:1 read", "greet.tl:1 write", "kept yes" })
   same(written(two), { "README.md:1 read", "greet.tl:1 read" })
-  -- No link asks for a symbol: the library is neither read nor signed.
+  -- No link asks for a symbol: the library is not read.
   assert(Fs.write(root .. "/greet.tl", source("--- Greets.", "return {}")))
   assert(Fs.remove(root .. "/README.md"))
   assert(Fs.remove(root .. "/wave.tl"))
@@ -1003,8 +809,6 @@ local function test_the_librarys_docs_sign_a_projects_projection(tmp: string)
   local plain = assert(importer.compile(handle, "link-index-test"))
   local refusing: link_index.Library = { identity = "docs three",
     databases = function(): {Sqlite.Handle}?, string return nil, "not read" end }
-  assert(writer.signature(handle, plain, "a writer", refusing) ==
-      writer.signature(handle, plain, "a writer", one))
   assert(writer.write_result(handle, out, plain, nil, refusing))
   assert(work.close(handle))
 end

@@ -10,7 +10,6 @@ local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
-local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Child = require("cosmic.child")
@@ -2221,46 +2220,29 @@ local function bench_rev_deep_in_packed_history(b: Bench.B)
   end
 end
 
---- What config files name: each include, its own includes too, whatever an `includeIf` asks, there or not; and each
---- hooks directory. A device is passed over, a cycle ends, and what cannot be read as git reads it is refused.
-local function test_config_paths_names_includes_and_hooks(tmp: string)
-  assert(Fs.mkdirs(tmp))
-  local function write(name: string, text: string)
-    assert(Fs.write(tmp .. "/" .. name, text))
+--- A FIFO or a device that a repository holds or its config names, and a file past 1 MiB, do not hold or fill the
+--- process that opens it.
+local function test_open_waits_for_no_fifo(tmp: string)
+  local dir = tmp .. "/r"
+  assert(Git.init(dir))
+  local config = assert(Fs.read(dir .. "/.git/config"))
+  assert(sys.mkfifo(tmp .. "/fifo", 0x180))
+  assert(Fs.write(dir .. "/.git/config", config .. "[include]\n\tpath = " .. tmp .. "/fifo\n\tpath = /dev/zero\n"))
+  assert(Git.open(dir, { plain = true }))
+  for _, name in ipairs({ "commondir", "objects/info/alternates", "config" }) do
+    local file = dir .. "/.git/" .. name
+    assert(Fs.mkdirs(Fs.dirname(file)))
+    local _, _ = Fs.remove(file)
+    assert(sys.mkfifo(file, 0x180))
+    local repo, why = Git.open(dir, { plain = true })
+    if name == "config" then
+      assert(repo == nil and tostring(why):find("not a regular file", 1, true) ~= nil, tostring(why))
+    else
+      assert(repo ~= nil, tostring(why))
+    end
+    assert(Fs.remove(file))
   end
-  write("a", "[core]\n\thooksPath = .githooks\n[include]\n\tpath = b\n\tpath = gone\n\tpath = /dev/zero\n" ..
-      "[includeIf \"onbranch:never\"]\n\tpath = c\n")
-  write("b", "[include]\n\tpath = a\n")
-  write("c", "[core]\n\thooksPath = :(optional)/srv/hooks\n\thooksPath =\n\tworktree = ../..\n")
-  local paths = assert(Git.config_paths({ tmp .. "/a", tmp .. "/none" }))
-  local want = { tmp .. "/a", tmp .. "/b", tmp .. "/gone", "/dev/zero", tmp .. "/c", tmp .. "/none" }
-  assert(table.concat(paths.files, "\n") == table.concat(want, "\n"), table.concat(paths.files, "\n"))
-  assert(table.concat(paths.hooks, " ") == ".githooks /srv/hooks", table.concat(paths.hooks, " "))
-  assert(#paths.worktrees == 1 and paths.worktrees[1] == "../..")
-  local refusals: {string: string} = { ["[include]\npath = ~cosmic-test-absent/x\n"] = "not found",
-    ["[core]\nhooksPath = ~cosmic-test-absent/x\n"] = "not found", [("#"):rep(1024 * 1024 + 1)] = "larger than 1 MiB" }
-  for text, want_why in pairs(refusals) do
-    write("bad", text)
-    local got, why = Git.config_paths({ tmp .. "/bad" })
-    assert(got == nil and tostring(why):find(want_why, 1, true) ~= nil, text:sub(1, 40) .. ": " .. tostring(why))
-  end
-  -- `~name/` is the home the account service gives the account, whatever HOME says; the rest is as written.
-  local kept = assert(assert(Proc.user("root")).home)
-  write("home", "[include]\npath = ~root/x\n[core]\nhooksPath = ~root\n")
-  local homed = assert(Git.config_paths({ tmp .. "/home" }))
-  assert(homed.files[2] == kept .. "/x" and homed.hooks[1] == kept, tostring(homed.files[2]))
-  -- A subsection may hold a bracket, a quote or a backslash, and a line several headers.
-  write("odd", '[branch "a]b"] remote = x\n[branch "a\\"[\\\\"]\n\tremote = y\n[x] [core] hooksPath = odd\n')
-  assert(assert(Git.config_paths({ tmp .. "/odd" })).hooks[1] == "odd")
-  -- A line git refuses, or that this reader alone does, hides nothing below it.
-  write("bad", 'x\n[ "y"]\nz = 1\n[core\n[core]\n?\nhooksPath = odd\0x\n')
-  assert(assert(Git.config_paths({ tmp .. "/bad" })).hooks[1] == "odd")
-  -- Conditional includes past git's depth are not read, but where one is met again less deep, what it includes is.
-  for i = 1, 14 do
-    write("n" .. tostring(i), "[includeIf \"onbranch:x\"]\n\tpath = n" .. tostring(i + 1) .. "\n")
-  end
-  assert(#assert(Git.config_paths({ tmp .. "/n1" })).files == 11)
-  write("again", "[include]\n\tpath = n1\n\tpath = n9\n")
-  local again = assert(Git.config_paths({ tmp .. "/again" })).files
-  assert(again[#again] == tmp .. "/n15", table.concat(again, "\n"))
+  assert(Fs.write(dir .. "/.git/config", ("#"):rep(1024 * 1024 + 1)))
+  local large, large_why = Git.open(dir, { plain = true })
+  assert(large == nil and tostring(large_why):find("larger than 1 MiB", 1, true) ~= nil, tostring(large_why))
 end

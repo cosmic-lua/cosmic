@@ -97,7 +97,6 @@ local Doc = require("cosmic.doc")
 local link_resolve = require("internal.build.link_resolve")
 local link_text = require("internal.cosmic.link_text")
 local symbol_index = require("internal.build.symbol_index")
-local symbols = require("internal.cosmic.symbols")
 local String = require("cosmic.string")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the docs, examples, uses or links of the database it is handed.
 local _ = require("internal.build.reads.all")
@@ -493,67 +492,11 @@ end
 --- module: a file's few links name a few modules of the library's
 --- hundreds.
 local function index_of(view: Doc.View): symbol_index.Index?, string
-  -- The databases that hold docs, by place, and how each says a row is shown.
-  local shown: mut {integer: string} = {}
-  local holding: mut {integer} = {}
+  local held: mut {symbol_index.Held} = {}
   for index, db in ipairs(view.databases) do
-    local tables, tables_trouble = db:rows(
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs'")
-    if tables == nil then return nil, tostring(tables_trouble) end
-    if #tables > 0 then
-      holding[#holding + 1] = index
-      shown[index] = symbols.shown_in(db, "d", view.public[index] == true)
-    end
+    held[index] = { db = db, qualifier = "", public = view.public[index] == true }
   end
-  local loaded: mut {string: boolean} = {}
-  local function module(into: symbol_index.Index, name: string): string?
-    if loaded[name] == true then return nil end
-    loaded[name] = true
-    for _, index in ipairs(holding) do
-      -- Every row, as [`cosmic.doc`] reads a type an alias stands for
-      -- in any; only those shown, of the database that owns the
-      -- module, resolve a name.
-      local rows, trouble = assert(view.databases[index]):rows(
-        "SELECT d.symbol, d.source_symbol, d.file, d.kind, d.signature, d.exported, d.id, " ..
-          assert(shown[index]) .. " FROM docs d WHERE d.module = ?1 ORDER BY d.id", { { text = name } })
-      if rows == nil then return tostring(trouble) end
-      for _, row in ipairs(rows) do
-        symbol_index.add(into, { module = name, symbol = row:text(1), source_symbol = row:text(2),
-          file = row:text(3), kind = row:text(4), signature = row:text(5), exported = row:integer(6) == 1,
-          shown = row:as_text(8) == "1" and view.owners[name] == index, database = index, id = row:integer(7) })
-      end
-    end
-    return nil
-  end
-  local asked: mut {string: boolean} = {}
-  local function named(into: symbol_index.Index, query: string): string?
-    if asked[query] == true then return nil end
-    asked[query] = true
-    local dotted = query:gsub(":", ".")
-    for _, index in ipairs(holding) do
-      -- By the last name first, which has an index ([`internal.build.schema`]).
-      local rows, trouble = assert(view.databases[index]):rows(
-        "SELECT module FROM docs WHERE " .. symbols.last_name("symbol") .. " = ?1 AND " ..
-          "substr('.' || replace(symbol, ':', '.'), -length(?2) - 1) = '.' || ?2 " ..
-          "UNION SELECT module FROM docs WHERE source_symbol = ?3",
-        { { text = dotted:match("[^.]*$") or dotted }, { text = dotted }, { text = query } })
-      if rows == nil then return tostring(trouble) end
-      for _, row in ipairs(rows) do
-        local unread = module(into, row:text(1))
-        if unread ~= nil then return unread end
-      end
-    end
-    return nil
-  end
-  local index = symbol_index.new({ module = module, named = named })
-  for name in pairs(view.owners) do
-    symbol_index.module(index, name)
-  end
-  for _, db in ipairs(view.databases) do
-    local bound, bound_trouble = symbol_index.add_bound(index, db, "")
-    if not bound then return nil, tostring(bound_trouble) end
-  end
-  return index, ""
+  return symbol_index.over(held)
 end
 
 --- A context over the project at `root` as it is on disk, with symbols
@@ -563,45 +506,12 @@ end
 --- looked up in the view's rows held in memory ([`internal.build.symbol_index`]).
 function links.context(root: string, open: function(): Doc.View?, string,
                        unbuilt: function(): string?): link_resolve.Context
-  -- The index once built, or why it could not be; neither until asked.
-  local ready_index: mut {symbol_index.Index} = {}
-  local failure: mut {string} = {}
-  local function ready(): symbol_index.Index?, string
-    if ready_index[1] ~= nil then return ready_index[1], "" end
-    local failed = failure[1]
-    if failed ~= nil then return nil, failed end
+  local asked = symbol_index.asked(function(): symbol_index.Index?, string
     local opened, why = open()
-    if opened == nil then
-      failure[1] = why
-      return nil, why
-    end
-    local indexed, index_trouble = index_of(opened)
-    if indexed == nil then
-      failure[1] = index_trouble
-      return nil, index_trouble
-    end
-    ready_index[1] = indexed
-    return indexed, ""
-  end
-  -- `found` in `index`, or why the rows it was looked up in could not be read.
-  local function read_whole(index: symbol_index.Index, found: {link_resolve.Symbol}): {link_resolve.Symbol}?, string
-    local trouble = index.trouble
-    if trouble ~= nil then return nil, trouble end
-    return found, ""
-  end
-  local function named(query: string): {link_resolve.Symbol}?, string
-    local index, why = ready()
-    if index == nil then return nil, why end
-    local found = symbol_index.named(index, query)
-    return read_whole(index, found)
-  end
-  local function member(module: string, name: string): {link_resolve.Symbol}?, string
-    local index, why = ready()
-    if index == nil then return nil, why end
-    local found = symbol_index.member(index, module, name)
-    return read_whole(index, found)
-  end
-  return link_resolve.on_disk(root, named, member, unbuilt)
+    if opened == nil then return nil, why end
+    return index_of(opened)
+  end)
+  return link_resolve.on_disk(root, asked.symbols, asked.member, unbuilt)
 end
 
 return links

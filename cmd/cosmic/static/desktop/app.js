@@ -730,7 +730,7 @@ let agent_count = 0;
 const look = async () => decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array());
 /** Lays the person's style over the desktop, where there is one. */
 async function dressed(css) {
-  return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node));
+  return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node).concat($('all')));
 }
 const desk = {
   hosts,
@@ -867,9 +867,11 @@ function el(name, text, more = {}) { const node = document.createElement(name); 
 function front(w) {
   w.node.style.zIndex = ++height;
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
-  // On a phone the others fold, so what is typed goes to this one, or nowhere.
+  // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
   if (!PHONE.matches || w.node.contains(document.activeElement)) return;
-  if (w.terminal) { w.terminal.down(); if (document.body.classList.contains('typing')) return w.terminal.input.focus(); }
+  // Who writes in a sheet or a question goes on there.
+  if (document.activeElement?.closest('[popover]')) return;
+  if (w.terminal && document.body.classList.contains('typing')) return w.terminal.input.focus();
   if (document.activeElement?.closest('.window')) document.activeElement.blur();
 }
 /** A terminal that makes room is no narrower than this, in pixels: about 60 letters. */
@@ -896,11 +898,10 @@ function show(key, title, wide, tall, right = false) {
     node.style.left = Math.max(8, Math.min(20 + (step % 2) * (room.width - wide - 40) + step * 14, room.width - wide - 10)) + 'px'; node.style.top = Math.max(8, Math.min(16 + step * (step % 2 ? 90 : 38), room.height - tall - 10)) + 'px';
     if (key === 'terminal 1' && desk.width > wide + 60) { node.style.left = Math.round((desk.width - wide) / 2) + 'px'; node.style.top = Math.round(Math.max(16, (desk.height - tall) * 0.4)) + 'px'; }
     if (right) { node.style.left = Math.max(8, room.width - wide - 20) + 'px'; node.style.top = '16px'; placed--; }
-    // On a phone a bar opens its window once the finger has left it: what lies there next is not touched as well.
     node.addEventListener('pointerdown', () => { if (!PHONE.matches) front(w); });
     head.onclick = event => {
       if (event.target.closest('button')) return;
-      if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true}); else if (!node.classList.contains('front')) front(w);
+      if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true});
     };
     head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     node.querySelector('.seek').onclick = () => seeks.open(w);
@@ -1058,19 +1059,36 @@ async function edit(path, draft, typing = false) {
   const {node, text, draw, reveal, finds} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
+  // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it.
+  let wrote = null, typed = false;
+  const keeps = async value => {
+    const by = wrote, theirs = typed; wrote = null; typed = false;
+    if (by && await kernel.drawn(path, encoder.encode(value))) by.changed([path]);
+    if (!by || theirs) await tab.write(path, encoder.encode(value));
+  };
   // A press on Save where nothing changed does not make an agent's text the person's.
-  const saved = save.onclick = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
+  const saved = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await keeps(value); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
+  save.onclick = saved;
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
   run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
   text.addEventListener('keydown', event => {
     if (!event.metaKey && !event.ctrlKey) return;
     if (event.key === 's') { event.preventDefault(); saved(); } else if (event.key === 'Enter' && run.isConnected) { event.preventDefault(); run.click(); }
   });
-  text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
+  text.oninput = () => { typed = true; save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
   if (draft !== undefined) w.unsaved = true;
   // What another window or a program writes shows here, unless it would drop a change.
   w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
-  w.says = async () => ({text: text.value}); w.finds = finds;
+  w.says = async () => ({text: text.value}); w.finds = finds; w.saves = saved;
+  // As if it were typed, where the field can take the focus, so that Undo brings back what was there.
+  w.writes = (value, more, by) => {
+    const was = more && typed;
+    const had = document.activeElement, from = more ? text.value.length : 0;
+    text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
+    if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input')); }
+    wrote = by ?? (more ? wrote : null); typed = !by || was;
+    if (had !== text) { text.blur(); had?.focus({preventScroll: true}); }
+  };
   tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
   // The caret waits where a line of a table lacks its first word, or at the start.
   const lacks = /\.csv$/.test(path) ? text.value.indexOf('\n,') + 1 : 0;
@@ -1134,7 +1152,7 @@ async function goes_on(path) {
   if (path !== 'stars.csv' || !w) return;
   const {touched} = hands, {say, named} = await story('saved'); if (!say) return;
   w.terminal.say(say, 'hint');
-  // On a phone the terminal is folded away, and the way on with it.
+  // On a phone the terminal may be out of sight, and the way on with it.
   if (PHONE.matches && named && hands.touched === touched) front(w);
 }
 const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;
@@ -1258,7 +1276,7 @@ function talked(w, {number, held, titled}) {
     start(words, out) {
       const agent = tab.agent(null, seen);
       // What happened while no program of it ran is news to the next.
-      agent.seen = seen.heard ??= agent.seen;
+      agent.seen = seen.heard ??= agent.seen; agent.heard = seen.read ??= agent.heard;
       const program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', ...(number === 1 ? {} : {XDG_DATA_HOME: w.sessions})}});
       agent.begin(program);
       return {agent, program};
@@ -1821,7 +1839,7 @@ async function arrive() {
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
-phone($('desk')); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

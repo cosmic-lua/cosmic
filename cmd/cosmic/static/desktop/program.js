@@ -25,7 +25,7 @@ function remote(url, stream, held = false, named = true) {
  *  directory, which holds what programs keep for themselves. */
 const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
-const WINDOWS = '/dev/windows/';
+const WINDOWS = '/dev/windows/', EVENTS = '/dev/events';
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
 
 /** Where a build of cosmic's own tree keeps what it compiled. The page gives what is there at first (`builds` in kernel.js). */
@@ -60,10 +60,11 @@ function take(name, blob, mode) {
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
 }
 
-/** Offers the files of the windows that the desktop has now, and takes back those of the others. */
+/** Offers the events of the desktop, and the files of the windows that it has now, and takes back those of the others. */
 function windows(ids) {
   if (!Host.PAUSES) return;
   host.parents(WINDOWS);
+  if (!host.nodes.has(EVENTS)) host.offer(EVENTS, 'window:events', true);
   for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !ids.includes(Number(path.slice(WINDOWS.length).split('/')[0]))) host.nodes.delete(path);
   for (const id of ids) for (const name of ['ctl', 'body']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
 }

@@ -2206,10 +2206,10 @@ end
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
   local tool, database = assert(ctx.tool), assert(ctx.database)
-  local root, own = assert(ctx.root), ctx.own_tree == true
+  local own = ctx.own_tree == true
   local result: importer.Result? = nil
   if ctx.checks ~= true then
-    local key = run_stamp.key(handle.db, root, own, tool, run_stamp.whole)
+    local key = run_stamp.key(handle.db, own, tool, run_stamp.whole)
     if key ~= nil and run_stamp.holds(handle.dir, key, run_stamp.whole, database) then
       result = importer.last_build(handle.db, tool)
     end
