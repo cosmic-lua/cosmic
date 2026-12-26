@@ -60,6 +60,15 @@ local function test_source_prints_declarations_by_name(tmp: string)
   assert(Host.source("add", { tmp .. "/gone.tl" }):find("host: source: ", 1, true) == 1)
 end
 
+--- Host.write writes a device itself, and a program stays one that runs.
+local function test_write_is_as_a_redirection(tmp: string)
+  Host.write("/dev/null", "gone")
+  assert(Fs.stat("/dev/null")!.kind == "char")
+  Fs.write(tmp .. "/run.sh", "", 0x1ed)!
+  Host.write(tmp .. "/run.sh", "echo\n")
+  assert((Fs.stat(tmp .. "/run.sh")!.mode & 0x1ff) == 0x1ed)
+end
+
 --- Host.check reads a data file by its type, as its module reads it, and raises naming where it does not read; a
 --- type it has no check for is refused by name. These need no checker, so they run outside a worker.
 local function test_check_reads_a_data_file_by_its_type(tmp: string)
