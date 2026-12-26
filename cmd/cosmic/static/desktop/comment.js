@@ -1,5 +1,6 @@
 // What can be done with words that are selected, in a talk, a file, a page or a terminal, by buttons beside them: to open what they name, to run
 // them, and to remark on them, which puts the words above the message that the person writes, with the place where they stand. `LINE | comment WORDS` in a terminal does so with what the line prints.
+import {PHONE} from './phone.js';
 import {ran_in} from './taps.js';
 
 const WORDS_MOST = 1500, NAME_MOST = 120, NAMED_MOST = 500;
@@ -70,7 +71,8 @@ export function commenting(page) {
   const soon = () => { clearTimeout(late); late = setTimeout(look, 200); };
   document.addEventListener('selectionchange', () => { hide(); soon(); });
   addEventListener('pointerup', event => { pointer = {x: event.clientX, y: event.clientY}; if (!row.contains(event.target)) soon(); }, true);
-  addEventListener('scroll', hide, true);
+  // On a phone the page scrolls as the keyboard goes, and the row stands at the bottom, beside no text.
+  addEventListener('scroll', () => { if (PHONE.matches) soon(); else hide(); }, true);
   // The selection stays while one is pressed.
   row.onpointerdown = row.onmousedown = event => event.preventDefault();
   const does = go => () => { const it = now; hide(); if (it) go(it); };
