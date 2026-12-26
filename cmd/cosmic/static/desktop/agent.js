@@ -207,8 +207,8 @@ export class Agent {
     return w;
   }
   row(w) {
-    const {node} = w, file = shows_file(w);
-    return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(), ...(w.label ? {label: w.label} : {}),
+    const {node} = w, file = shows_file(w), runs = this.desk.runs(w).join(', ');
+    return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(), ...(w.label ? {label: w.label} : {}), ...(runs ? {runs} : {}),
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w === this.talk?.w ? {here: true} : {}), ...(file ? {file} : {}), problems: [...w.problems ?? []]};
   }
 
@@ -217,7 +217,7 @@ export class Agent {
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, label: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, label: 1, stops: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
     if (!does) throw new Error('no such request');
     return timed('call', what, async () => this[what](args));
   }
@@ -242,6 +242,8 @@ export class Agent {
     w.writes(text, more, this.typed || this.from ? null : this);
     if (!more) this.desk.did(this, `wrote in “${w.heading()}”`, w);
   }
+  /** Ends what runs in a window, as Ctrl-C or its Stop does. */
+  stops({window}) { const w = this.window(window); this.desk.stop(w); this.desk.did(this, `stopped what ran in “${w.heading()}”`, w); }
   /** Keeps the text of an editor in its file. */
   async save({window}) {
     const w = this.window(window);

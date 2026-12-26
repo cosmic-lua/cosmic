@@ -254,7 +254,7 @@ Lock what this tab keeps with a passkey:
 cosmic lock
 ```
 
-See the version, and whether the lock and your networks are on. `cosmic update` loads a newer version when there is one:
+See the version, whether the lock and your networks are on, and what runs in your windows. `cosmic update` loads a newer version when there is one:
 
 ```sh
 cosmic status
