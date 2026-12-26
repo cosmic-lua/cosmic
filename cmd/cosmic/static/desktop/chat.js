@@ -10,7 +10,7 @@ import {bare} from './terminal.js';
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, QUOTES_MOST = 6, LINKS_MOST = 6;
+const STOP_MS = 1200, QUOTES_MOST = 6, LINKS_MOST = 6, JUDGED_MOST = 12;
 
 /** The words of a message, as the model's API takes one. */
 export const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
@@ -25,7 +25,7 @@ export class Chat {
    *  `models()`; `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page) {
-    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], turn: null, spoken: false, mine: '', question: null, starting: null, epoch: 0, picked: null, session: new Session()});
+    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], wanted: [], verdicts: [], turn: null, spoken: false, mine: '', question: null, starting: null, epoch: 0, picked: null, session: new Session()});
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
     this.text.dataset.path = 'chat.txt';
@@ -67,6 +67,7 @@ export class Chat {
    *    did    text                    what the agent does on the desktop now
    *    stops                          the turn is told to end
    *    left   files, more, windows    what the turn changed of the person's, how many files besides, and the windows it opened last, each `{window, title}`
+   *    judged which, text, refused      what auto mode said, which `reports(which)` tells the owner of the store was wrong
    *    undone path, to                a press of Undo on that file does `to` now: Undo, Redo, or nothing any more
    *    ask    text, choices, fields   a question whose answer is said as the person's; `asked` takes it away
    *    note   text, bad               words of the desktop's own
@@ -180,11 +181,12 @@ export class Chat {
     if (!page && !answers && text.trim() === '/clear') return this.clears();
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
-    const steers = this.busy; if (!alone) this.unsaid = [];
+    const steers = this.busy, own = !page && !answers; if (!alone) this.unsaid = [];
     // A program has the keys that there were when it began.
     if (this.picked && !steers && this.program && this.signed !== String(signed)) { this.drop(); mine = this.epoch; }
     if (!this.program) this.signed = String(signed);
-    this.spoken = true; this.mine = text; this.sent.push({text, steers, page}); this.tells({type: 'sent', text});
+    if (steers && own) this.wanted.push(text);
+    this.spoken = true; this.mine = text; this.sent.push({text, steers, page, own, answers}); this.tells({type: 'sent', text});
     // What a page or another agent says answers no question of the person's.
     this.keeps_question();
     if (!steers) this.work();
@@ -205,8 +207,11 @@ export class Chat {
   }
   /** The turn begins. */
   work() {
+    // An answer to its question goes on with what they asked for before.
+    const own = this.sent.filter(one => one.own).map(one => one.text);
+    if (own.length || !this.sent.at(-1)?.answers) this.wanted = own;
     this.busy = true; this.halt.hidden = false; this.stopped = false;
-    this.turn = {last: '', windows: new Set(), files: new Set(), ran: 0, began: performance.now()};
+    this.turn = {last: '', windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), asked: this.wanted, code: ''};
     this.tells({type: 'turn', on: true}); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -216,6 +221,17 @@ export class Chat {
     if (w) this.turn.windows.add(w);
     if (this.turn.last !== said) this.tells({type: 'did', text: this.turn.last = said});
   }
+  /** What auto mode said, {does, answer, why}. The person can tell the owner of the store that it was wrong (`reports`). */
+  judged({does, answer, why}) {
+    const {turn} = this, text = `Auto mode ${{yes: 'let it', no: 'refused to'}[answer] ?? 'asked you before it could'} ${does}: ${why}`, key = `${answer} ${text}`;
+    // A program may try the same again and again, and what was let by takes no room from what was refused.
+    if (!turn || turn.judged.has(key) || [...turn.judged].filter(one => one.startsWith(answer)).length >= JUDGED_MOST) return;
+    turn.judged.add(key);
+    const verdict = {does, answer, why, request: turn.asked.join('\n\n'), code: turn.code};
+    this.page.reports().then(may => { if (may) this.tells({type: 'judged', which: this.verdicts.push(verdict), text, refused: answer === 'no'}); }, () => {});
+  }
+  /** Has the person report the verdict `which`, once they pressed its button. */
+  reports(which) { const verdict = this.verdicts[which - 1]; if (verdict) this.page.report(verdict); }
   /** The files that were there before, which the agent changed. */
   changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else this.left([...names]); }
   left(files, windows = []) { this.tells({type: 'left', files: files.slice(0, LINKS_MOST), more: Math.max(0, files.length - LINKS_MOST), windows: windows.slice(-LINKS_MOST)}); }
@@ -277,7 +293,11 @@ export class Chat {
   message(event) {
     const {message: {role, content}, past} = event, text = words_of(content);
     if (text.trim()) this.spoken = true;
-    if (role === 'assistant') { if (text.trim()) this.said = text; if (this.turn && !past) this.turn.ran += blocks_of(content, 'tool_use').length; }
+    if (role === 'assistant') {
+      const uses = blocks_of(content, 'tool_use');
+      if (text.trim()) this.said = text;
+      if (this.turn && !past && uses.length) { this.turn.ran += uses.length; this.turn.code = uses.map(({input}) => typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2)).join('\n\n'); }
+    }
     else if (text.trim()) {
       if (past) { if (!this.sent.length) this.mine = text; } else { const at = this.sent.findIndex(one => text.includes(one.text)); if (at >= 0) { this.sent.splice(0, at + 1); this.tells({type: 'heard', count: at + 1}); } }
     }

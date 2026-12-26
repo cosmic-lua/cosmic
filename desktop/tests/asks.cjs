@@ -17,7 +17,7 @@ const D='local d = require("mcp.desktop")\n';
   if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/ask.png'});
   // The page goes, and comes back.
   await wait(500);await p.reload();await p.waitForSelector('.told .ui-card button',{timeout:40000}).catch(()=>{});ok('the question is there after a reload',(await all('.told .ui-card button')).join()==='Amber,Deep blue',await all('.told'));
-  await p.evaluate(()=>document.querySelector('.told .ui-card button').click());ok('no script presses',await p.locator('.told .ui-card').count()===1);
+  await wait(700);await p.evaluate(()=>document.querySelector('.told .ui-card button').click());await wait(300);ok('no script presses',await p.locator('.told .ui-card').count()===1);
   await wait(800);snippets.push('print("heard")');await p.locator('.told .ui-card button').nth(1).click();await rest();
   ok('the answer is my message',await mine()==='Deep blue'&&/heard/.test(last()),[await mine(),last()]);
   ok('the buttons go, the words stay',await p.locator('.told .ui-card').count()===0&&(await all('.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details))')).includes('Which color?'),await all('.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details))'));

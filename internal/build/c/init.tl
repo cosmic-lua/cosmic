@@ -28,7 +28,8 @@
 ---   name the one zig it runs, and the bootstrap cosmic that runs
 ---   internal/build/zig.tl;
 --- - that zig's own install, its library unpatched: patch/zig-lib/'s
----   records touch only `zig build`;
+---   records touch only `zig build` and the allocator of the wasm core,
+---   which is zig's code and no C;
 --- - the include directories and each file's own;
 --- - a directory of the check's own for caches (the cores the bootstrap
 ---   cosmic's launcher extracts among them, [`c.own_caches`]) and

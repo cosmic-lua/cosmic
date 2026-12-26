@@ -32,6 +32,12 @@ local record Question
   fields: {Field}
 end
 
+--- What auto mode said, and by which number the desktop knows it.
+local record Verdict
+  which: integer
+  text: string
+end
+
 --- Something that was said or done: Markdown, words of the desktop's own, or what a turn left.
 local record Part
   page?: string
@@ -40,6 +46,9 @@ local record Part
   files?: {string}
   more?: integer
   windows?: {{string}}
+  --- What auto mode refused, or what else it said in one turn.
+  verdicts?: {Verdict}
+  refused?: boolean
 end
 
 local parts: mut {Part} = {}
@@ -53,6 +62,9 @@ local works, keyless = false, false
 local question: Question? = nil
 local asked_at = 0
 local wrong = ""
+--- What auto mode let by in this turn, and the parts with such that you opened.
+local passed: mut {Verdict} = {}
+local opened: mut {integer: boolean} = {}
 --- What a press of Undo does now for a file: "Undo", "Redo", or "" where it is done.
 local undoes: mut {string: string} = {}
 
@@ -96,7 +108,7 @@ end
 
 --- Begins with nothing.
 local function anew()
-  parts, sent, undoes = {}, {}, {}
+  parts, sent, undoes, opened, passed = {}, {}, {}, {}, {}
   first, all, live, now, works, keyless, question, wrong = 1, false, "", "", false, false, nil, ""
   session = Show.records()
   write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone, typed = true })
@@ -142,7 +154,7 @@ local function line(text: string)
       table.remove(sent, 1)
     end
   elseif kind == "turn" then
-    works, live = event["on"] == true, ""
+    works, live, passed = event["on"] == true, "", {}
     now = if works then "Thinking" else "" end
     if not works and event["late"] ~= true then
       add(session.waiting())
@@ -155,6 +167,14 @@ local function line(text: string)
     end
   elseif kind == "did" or kind == "stops" then
     now = if kind == "did" then said else "Stopping" end
+  elseif kind == "judged" then
+    local one: Verdict = { which = Json.integer_of(event["which"]) or 0, text = said }
+    if event["refused"] == true then
+      table.insert(parts, { verdicts = { one }, refused = true })
+    else
+      table.insert(passed, one)
+      if #passed == 1 then table.insert(parts, { verdicts = passed }) end
+    end
   elseif kind == "note" then
     table.insert(parts, { note = said, bad = event["bad"] == true })
   elseif kind == "keyless" then
@@ -257,11 +277,33 @@ local function left(files: {string}, more: integer, windows: {{string}}): Ui.Nod
   return Ui.row(row)
 end
 
---- `part` as it is shown.
-local function shown(part: Part): Ui.Node
+--- What auto mode said, each with a button that tells the owner of the store that it was wrong. What was not refused is folded.
+local function judged(verdicts: {Verdict}, refused: boolean, i: integer): Ui.Node
+  local open = refused or opened[i] == true
+  local rows: mut {Ui.Node} = {}
+  if not refused then
+    local count = tostring(#verdicts) .. if #verdicts == 1 then " time" else " times" end
+    table.insert(rows, Ui.row{ Ui.button("Auto mode was asked " .. count, function()
+      opened[i] = not open
+    end) })
+  end
+  if not open then return Ui.column(rows) end
+  for _, one in ipairs(verdicts) do
+    table.insert(rows, Ui.text(one.text, "soft"))
+    table.insert(rows, Ui.row{ Ui.button("Was this wrong?", function()
+      Ui.open("judged:" .. tostring(one.which))
+    end) })
+  end
+  return Ui.column(rows)
+end
+
+--- The part `i` as it is shown.
+local function shown(part: Part, i: integer): Ui.Node
   local text, note = part.page, part.note
   if text ~= nil then return Ui.markdown(text, follow) end
   if note ~= nil then return Ui.text(note, if part.bad == true then "bad" else "soft" end) end
+  local verdicts = part.verdicts
+  if verdicts ~= nil then return judged(verdicts, part.refused == true, i) end
   return left(part.files or {}, part.more or 0, part.windows or {})
 end
 
@@ -279,7 +321,7 @@ Ui.run{
     end
     for i = from, #parts do
       local part = parts[i]
-      if part ~= nil then table.insert(rows, Ui.keyed(tostring(i), shown(part))) end
+      if part ~= nil then table.insert(rows, Ui.keyed(tostring(i), shown(part, i))) end
     end
     if works then
       if live ~= "" then

@@ -61,6 +61,7 @@ export class Talk extends Chat {
     else if (type === 'delta') { this.live ??= this.add(el('div', 'theirs live'), this.line?.node); this.live.textContent += text; if (this.near_end()) this.down(); }
     else if (type === 'left') this.links(event);
     else if (type === 'undone') { for (const one of this.log.querySelectorAll('.undo')) if (one.dataset.path === event.path) { one.textContent = event.to ? `${event.to} ${event.path}` : `${event.path} is back`; if (!event.to) { one.dataset.path = ''; one.disabled = true; } } }
+    else if (type === 'judged') this.verdict(event);
     else if (type === 'ask') this.offers(event);
     // The question goes, and its words stay.
     else if (type === 'asked') { this.card?.replaceWith(el('div', 'theirs', this.card.firstChild.textContent)); this.card = null; }
@@ -117,6 +118,12 @@ export class Talk extends Chat {
     for (const {window, title} of windows) { const button = el('button', '', title); button.onclick = () => this.page.front(window); row.append(button); }
     this.add(row); this.down();
   }
+  /** What auto mode said: a refusal in sight, and the others in the turn's line. */
+  verdict({which, text, refused}) {
+    const row = el('p', 'judged', `${text} `), button = el('button', '', 'Was this wrong?');
+    button.onclick = event => { if (event.isTrusted) this.reports(which); };
+    row.append(button); if (refused || !this.line) this.add(row); else this.line.node.append(row);
+  }
   offers({text, choices, fields}) {
     const card = el('form', 'theirs asks'), values = [], since = performance.now(), buttons = el('p', 'choices');
     card.append(el('p', '', text));
@@ -132,6 +139,8 @@ export class Talk extends Chat {
     }
     for (const choice of choices.length ? choices : ['Send']) { const button = el('button', choices.length ? '' : 'main', choice); button.value = choice; buttons.append(button); }
     card.append(buttons);
+    // A script's click makes a submit event that counts as trusted, so it ends here. Enter in a field is a trusted click.
+    buttons.onclick = event => { if (!event.isTrusted) event.preventDefault(); };
     card.onsubmit = event => {
       event.preventDefault();
       // It may have come up under a finger that meant something else.
