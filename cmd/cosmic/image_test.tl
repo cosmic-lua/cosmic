@@ -65,17 +65,20 @@ end
 local function on_a_terminal(tmp: string, env: {string: string}): string
   assert(Fs.write(tmp .. "/red.png", assert(Image.encode({ width = 160, height = 16, rgba = string.rep(RED.rgba, 10) }))))
   local program = Test.cosmic({ "image", "red.png" }, { cwd = tmp, env = env, timeout_ns = Child.FOREVER })
-  local started = assert(Child.start_on_pty(program.argv, program.options, { streams = { 1 }, rows = 30, columns = 10 }))
-  local parts: mut {string} = {}
-  while true do
-    -- Linux ends a terminal whose program is gone with EIO.
-    local chunk, _ = sys.read(started.master, 65536)
-    if chunk == nil or chunk == "" then break end
-    parts[#parts + 1] = chunk
-  end
-  assert(sys.close(started.master))
+  local started = assert(Child.start_on_pty(program.argv, program.options,
+    { streams = { 1 }, keep_slave = true, rows = 30, columns = 10 }))
+  -- The slave stays open until all is read, since macOS drops what the master has not read when the last slave
+  -- closes. So an end mark, not the end of the terminal, says that the program wrote no more. What it writes is
+  -- small enough for the terminal to hold.
   assert(started.child:wait())
-  return table.concat(parts)
+  assert(sys.write(started.slave, "\4end") == 4)
+  local said = ""
+  while said:sub(-4) ~= "\4end" do
+    said = said .. assert(sys.read(started.master, 65536))
+  end
+  assert(sys.close(started.slave))
+  assert(sys.close(started.master))
+  return said:sub(1, -5)
 end
 
 local function test_the_program_draws_in_the_terminals_that_can(tmp: string)
