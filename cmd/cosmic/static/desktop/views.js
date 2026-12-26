@@ -91,10 +91,10 @@ const PARTS = {
   // The app is told the text once the keys rest, and before it is told of anything else.
   editor: {
     make: does => {
-      const {node, text, colors, draw, reveal, finds} = editor('', text => node.tell.brings?.colors(text, node.named)); let late, checks;
+      const {node, text, colors, draw, reveal, finds} = editor('', text => node.tell.brings?.colors(text, node.named)); let late, checks, watched;
       Object.assign(node, {text, draw() { draw(); checks?.tell(node.named); }, moves() { checks?.tell(node.named); }, finds, sends() { clearTimeout(late); if (node.waits) { node.waits = false; does('typed', text.value); } }}); text.maxLength = TEXT_MOST;
       text.addEventListener('input', () => { node.waits = node.typed = true; node.given = undefined; node.tell.typed?.(); clearTimeout(late); late = setTimeout(node.sends, REST_MS); });
-      for (const what of ['input', 'pointermove']) text.addEventListener(what, event => { checks ??= node.tell.brings?.checks({node, text, colors, reveal}); checks?.[what](node.named, event); });
+      for (const what of ['input', 'pointermove']) text.addEventListener(what, event => { if (checks) return checks[what](node.named, event); watched ??= node.tell.brings?.checks({node, text, colors, reveal}).then(made => { checks = made; if (what === 'input') checks.tell(node.named); }, () => { watched = undefined; }); });
       text.onkeydown = event => { const does_what = event.metaKey || event.ctrlKey ? {s: 'save', Enter: 'run'}[event.key] : null; if (!does_what) return; event.preventDefault(); if (!event.repeat) does(does_what, '', event.isTrusted); };
       text.addEventListener('paste', event => { if (text.value.length + (event.clipboardData?.getData('text/plain').length ?? 0) > TEXT_MOST) { event.preventDefault(); node.tell.says?.('that is too much text for an editor'); } });
       node.addEventListener('fit', reveal);
