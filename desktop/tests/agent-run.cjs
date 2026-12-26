@@ -28,9 +28,15 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('runs a line','local r = d.shell({line="echo one two"})\nprint(r.status, r.output)\nprint(d.read({window=r.window}).text)',[],/^0\s+one two[\s\S]*echo one two/);
   await is('opens windows from its terminal','for _, what in ipairs({"terminal", "guide home", "files"}) do print(d.shell({line="open " .. what}).status) end',[],/^0\s+0\s+0\s*$/);
   await is('sees a failed line','local r = d.shell({line="cosmic nosuchverb"})\nprint(r.status ~= 0, r.ended)',[],/true\s+true/);
-  for(const verb of['tailscale status','cosmic tailscale down','cosmic lock','cosmic unlock','cosmic erase','cosmic key openrouter','cosmic key github','cosmic agent ask hi','cosmic hosts','cosmic hosts forget','env cosmic lock'])
+  for(const verb of['tailscale status','cosmic key openrouter','cosmic key github','cosmic agent ask hi','cosmic hosts','cosmic hosts forget','cosmic erase','cosmic store on','cosmic store off','cosmic feedback','cosmic download','cosmic wireguard up','env cosmic erase'])
    await is('refused in its terminal: '+verb,`local r = d.shell({line="${verb}", seconds=5})\nprint(r.status, r.output)`,[],/^[1-9]\d*\s/);
-  await is('pings no machine','local r = d.shell({line="cosmic tailscale ping 100.64.0.1", seconds=20})\nprint(r.status, r.output)',[],/^[1-9]\d*\s/);
+  for(const verb of['tailscale down','lock','unlock','update','wireguard down','agent model one/haiku','tailscale ping 100.64.0.1'])
+   await is('asks for: '+verb,`local r = d.shell({line="env cosmic ${verb}", seconds=20})\nprint(r.status, r.output)`,[false],/^[1-9]\d*\s[^]*did not say yes/,[new RegExp('Let the agent run .cosmic '+verb)]);
+  await is('and runs it after a yes','local r = d.shell({line="cosmic unlock", seconds=20})\nprint(r.status, r.output)',[true],/this tab has no lock/,[/cosmic unlock/]);
+  await is('sees how the desktop stands','print(d.shell({line="cosmic status"}).output, d.shell({line="cosmic store"}).status, d.shell({line="cosmic store --help"}).status)',[],/tailnet +off[^]*\s0\s+0\s*$/);
+  await is('sees the models','print(d.shell({line="cosmic agent model"}).output)',[],/haiku/);
+  await is('chooses one after a yes','print(d.shell({line="cosmic agent model one/haiku", seconds=20}).status, d.shell({line="cosmic agent model"}).output)',[true],/^0\s[^]*\*[^\n]*haiku/,[/cosmic agent model one.haiku/]);
+  await run(D+'d.shell({line="cosmic agent model --clear", seconds=20})',[true]);
   await is('nor by the node itself',`d.shell({line="echo 'print(require(\\"cosmic.tailscale\\").connect()!:ping(\\"100.64.0.1\\"))' > ping.tl"})\nlocal r = d.shell({line="cosmic ping.tl", seconds=20})\nprint(r.status, r.output)`,[],/an agent's program reaches one/);
   await is('sees how the tailnet stands','local r = d.shell({line="cosmic tailscale status", seconds=20})\nprint(r.status, r.output)',[],/^1\s+Stopped[\s\S]*not on a tailnet yet/);
   await p.evaluate(()=>tab.front().print('BEGIN '+'line of text 12345\n'.repeat(15000)+'export X_KEY=hunter2\n'));
