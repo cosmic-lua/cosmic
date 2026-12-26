@@ -80,9 +80,9 @@ async function stores() {
   return all.sort((a, b) => b.whole - a.whole || b.made - a.made);
 }
 const lines = [];
-/** An app that shows the log may log a line itself, so it is told of many at once. */
+/** The window of the log is told of many lines at once, and not of its own, `by` 'log'. */
 let logged = null;
-function note(text) { lines.push({at: new Date().toLocaleTimeString(), text: String(text)}); if (lines.length > 500) lines.shift(); logged ??= setTimeout(() => { logged = null; windows.get('log')?.ticks?.(); }, 300); }
+function note(text, by) { lines.push({at: new Date().toLocaleTimeString(), text: String(text)}); if (lines.length > 500) lines.shift(); if (by !== 'log') logged ??= setTimeout(() => { logged = null; windows.get('log')?.ticks?.(); }, 300); }
 /** The bytes of `answer`, which are more than its sender may give where they are over 2 MiB. */
 async function limited(answer) {
   const parts = []; let size = 0;
@@ -464,7 +464,7 @@ function splash(title, text, act, does, more = false) {
 }
 /** Keeps what is typed in the editors before another desktop comes, or fails where one has too much for that. */
 async function typed_kept() {
-  for (const w of windows.values()) if (w.unkept?.()?.length > 1 << 20) throw new Error(`${named(w)} has text that is not saved: save it first`);
+  for (const w of windows.values()) if (w.unkept?.()?.length > (w.path === undefined ? 0 : 1 << 20)) throw new Error(`${named(w)} has text that is not saved: save it first`);
   await keepShape();
 }
 /** The time here, as the end of a folder's name. */
@@ -998,7 +998,7 @@ async function view(path, agent) {
 }
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'agent'); else open_out(to); }
-const NOTHING_TO_FIND = {finds: () => ({look() {}, go() {}, drop() {}})};
+const TEXTS_MOST = 4, NOTHING_TO_FIND = {finds: () => ({look() {}, go() {}, drop() {}})};
 /** Opens `path` in the app `edit`. `typing`: the person asked for it, and types in it next. */
 async function edit(path, draft, typing = false) {
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
@@ -1013,28 +1013,30 @@ async function edit(path, draft, typing = false) {
     const field = () => area() ?? (() => { throw new Error(`the editor of ${path} does not run`); })();
     // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it. Where nothing
     // changed, an agent's text does not become the person's.
-    let wrote = null, typed = false, before = null, failed = '';
+    let wrote = null, typed = false, failed = '';
+    // Who wrote the last texts that the app was told, as one may be kept while the next is typed.
+    const sent = [], plain = text => text.replaceAll('\r\n', '\n');
+    w.sends = text => { const last = sent.at(-1); if (last?.text !== text) { if (sent.push({text, by: wrote, theirs: typed}) > TEXTS_MOST) sent.shift(); } else Object.assign(last, {by: wrote, theirs: typed}); };
     w.body.addEventListener('input', () => { typed = true; });
     w.keeps = async text => {
-      // It may have been sent before an agent wrote here. What was never in the field is the app's own.
-      const bytes = encoder.encode(text), now = area()?.value === text.replaceAll('\r\n', '\n'), {by, theirs} = now ? {by: wrote, theirs: typed} : before?.text === text ? before : {by: null, theirs: false}, own = !now && before?.text !== text;
-      if (now) { wrote = null; typed = false; }
+      // What it was never told is the app's own.
+      const bytes = encoder.encode(text), of = sent.findLast(one => one.text === plain(text)), {by, theirs} = of ?? {by: null, theirs: false};
       try {
         if (await tab.read(path).then(was => decoder.decode(was), () => null) !== text) {
-          if ((by || own) && await kernel.drawn(path, bytes)) by?.changed([path]);
-          if (!own && (!by || theirs)) await tab.write(path, bytes);
+          if ((by || !of) && await kernel.drawn(path, bytes)) by?.changed([path]);
+          if (of && (!by || theirs)) await tab.write(path, bytes);
         }
       } catch (error) { failed = error.message; throw error; }
+      if (wrote === by) { wrote = null; if (area()?.value === of?.text) typed = false; }
       goes_on(path).catch(() => {});
     };
     w.saves = async () => {
       failed = ''; field().dispatchEvent(new KeyboardEvent('keydown', {key: 's', ctrlKey: true, cancelable: true})); await w.settles();
-      if (w.unsaved) throw new Error(failed || `${path} is not saved`);
+      if (failed || w.unsaved) throw new Error(failed || `${path} is not saved`);
     };
     // As if it were typed, where the field can take the focus, so that Undo brings back what was there.
     w.writes = (value, more, by) => {
       const text = field(); if (value.length + (more ? text.value.length : 0) > text.maxLength) throw new Error('the text is too large for an editor');
-      before = {text: text.value, by: wrote, theirs: typed};
       const was = more && typed, had = document.activeElement, from = more ? text.value.length : 0;
       text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
       if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input', {bubbles: true})); }
@@ -1278,7 +1280,7 @@ const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
-  runs_app(w, kernel, {note, brings: {colors: (text, name) => tab.colors(text, name),
+  runs_app(w, kernel, {note: text => note(text, w.key), brings: {colors: (text, name) => tab.colors(text, name),
     async image(path) { await kernel.saving; const bytes = await kernel.bytes(path) ?? new Uint8Array(); return `data:${raster(bytes) ?? 'image/svg+xml'};base64,${to64(bytes)}`; },
     code: (node, text, name) => colored(node, text, said => tab.colors(said, name)),
     async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; linked(page, go); return [...page.childNodes]; }},
@@ -1337,7 +1339,7 @@ function page_of(html, files, agent) {
 }
 /** Brings the file `path` to the front: the drawing that it is, or a window that shows it. */
 async function shown_file(path) {
-  const w = [...windows.values()].find(w => w.app && w.file === path);
+  const w = [...windows.values()].find(w => w.file === path && w.path === undefined);
   if (w) return front(w);
   await kernel.saving;
   const wrote = (await cosmic('files')).files.find(file => file.path === path)?.agent;

@@ -246,8 +246,10 @@ local function test_an_editor_is_not_given_what_it_just_told()
   assert(typed.unsaved == true and typed.root.value == nil and text == "ab")
   assert(heard(window, '{"view": 2, "node": 1, "event": "save", "value": "", "count": 2}').root.value == "ab" and saves == 1)
   assert(heard(window, '{"view": 3, "node": 1, "event": "run", "value": "", "count": 3}').root.value == "ab", "one that it does not hear")
+  text = ""
+  assert(heard(window, '{"view": 4, "node": 1, "event": "press", "value": ""}').root.value == "", "a button may empty it")
   text = "c"
-  assert(heard(window, '{"view": 4, "tick": true}').root.value == "c")
+  assert(heard(window, '{"view": 5, "tick": true}').root.value == "c")
 end
 
 local function test_bytes_that_are_no_text_are_shown_all_the_same()

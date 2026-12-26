@@ -12,8 +12,10 @@ local MOST <const> = 1 << 20
 
 local path = ... or ""
 
---- Where a program finds it: what lies in `.root/` on the desktop is in its home.
-local place = path:gsub("^%.root/", "/root/")
+--- Where a program finds the file `name`: what lies in `.root/` on the desktop is in its home.
+local function place(name: string): string
+  return (name:gsub("^%.root/", "/root/"))
+end
 
 --- What became of the last link, where it led nowhere.
 local lost = ""
@@ -34,15 +36,16 @@ local function follow(to: string)
   if parts == nil then return end
   local file = Url.unescape(parts.path)
   if file == nil then return end
-  lost = if Fs.stat("." .. file) == nil then "There is no file " .. file:sub(2) .. "." else "" end
-  if lost == "" then Ui.open("." .. file) end
+  local name = file:sub(2)
+  lost = if Fs.stat(place(name)) == nil then "There is no file " .. name .. "." else "" end
+  if lost == "" then Ui.open(name) end
 end
 
 Ui.run{
   title = path,
   draw = function(): Ui.Node
     if path == "" then return Ui.text("This shows a file: open one in Files.", "soft") end
-    local bytes, why = Fs.read(place)
+    local bytes, why = Fs.read(place(path))
     if bytes == nil then return Ui.text(why.message, "bad") end
     if pictured(bytes) then
       local info = Image.info(bytes)

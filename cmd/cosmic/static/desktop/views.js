@@ -10,7 +10,6 @@ const LINE_MOST = 8 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 40
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
-const PARTED = /\bui-(\w+)/;
 /** The keys that an app hears, and when the last of all was pressed. */
 const HEARD = /^(.|Arrow\w+|Enter|Escape|Backspace|Delete|Home|End|Page\w+)$/u;
 let typed_at = 0;
@@ -93,6 +92,7 @@ const PARTS = {
       Object.assign(node, {text, draw, finds, sends() { clearTimeout(late); if (node.waits) { node.waits = false; does('typed', text.value); } }}); text.maxLength = TEXT_MOST;
       text.addEventListener('input', () => { node.waits = node.typed = true; node.given = undefined; node.tell.typed?.(); clearTimeout(late); late = setTimeout(node.sends, REST_MS); });
       text.onkeydown = event => { const does_what = event.metaKey || event.ctrlKey ? {s: 'save', Enter: 'run'}[event.key] : null; if (!does_what) return; event.preventDefault(); if (!event.repeat) does(does_what, '', event.isTrusted); };
+      text.addEventListener('paste', event => { if (text.value.length + (event.clipboardData?.getData('text/plain').length ?? 0) > TEXT_MOST) { event.preventDefault(); node.tell.says?.('that is too much text for an editor'); } });
       node.addEventListener('fit', reveal);
       return node;
     },
@@ -188,14 +188,16 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
   let live = null, next = null, turn = 0, first, title = w.name;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   const say = (text, ...more) => { keeps(); top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
-  /** What was typed and no program has yet: `{kind, label, value}`. It outlives the program, and the next one is told of it. */
-  let typed = w.draft === undefined ? [] : [{kind: 'editor', label: w.path, value: w.draft}];
-  const fields = at => [...at.querySelectorAll('.ui-field, .ui-long, .ui-editor')].map(node => ({node, kind: PARTED.exec(node.className)[1], label: node.lastChild.ariaLabel}));
-  /** The one of `all` that `one` was typed in: an editor may have another name now, where there is no other. */
-  const same = (all, one) => all.find(({kind, label}) => kind === one.kind && label === one.label) ?? (one.kind === 'editor' ? all.find(({kind}) => kind === 'editor') : undefined);
-  const keeps = () => { if (top.isConnected) typed = [...fields(top).filter(({node}) => node.typed && (w.unsaved || !node.matches('.ui-editor'))).map(({node, kind, label}) => ({kind, label, value: node.lastChild.value})), ...typed.filter(one => one.kind === 'editor' && !same(fields(top), one))]; };
-  /** The text in the editor that is not saved, also where no program shows it now. */
-  w.unkept = () => { const text = top.isConnected && top.querySelector('.ui-editor textarea'); return text ? w.unsaved ? text.value : undefined : typed.find(({kind}) => kind === 'editor')?.value; };
+  /** The text of the editor that is not saved, `{value, from, to, top}`: it outlives the program, and the next one is told of it. An app has one
+   *  editor at most that keeps its text so. `tells`: whether the app says what is not saved. */
+  let kept = w.draft === undefined ? null : {value: w.draft, from: 0, to: 0, top: 0}, tells = true;
+  const area = (at = top) => at.querySelector('.ui-editor textarea');
+  const keeps = () => {
+    const text = top.isConnected && area(); if (!text) return kept;
+    return kept = w.unsaved || (!tells && text.parentNode.typed) ? {value: text.value, from: text.selectionStart, to: text.selectionEnd, top: text.scrollTop} : null;
+  };
+  /** That text, also where no program shows it now. */
+  w.unkept = () => keeps()?.value;
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
   const end = run => { if (!run) return; clearInterval(run.timer); run.over = true; run.program.end(); setTimeout(() => run.program.kill(), END_MS); };
   /** Resolves once no program of this window's runs, also of one that was closed, but for those of this window where `others`. */
@@ -214,8 +216,8 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value, trusted = true) => { if (one !== live || node === undefined) return; if (event !== 'typed') for (const text of top.querySelectorAll('.ui-editor')) text.sends(); one.send({node, event, value, count: ++count}); if (/^(press|enter|save|run)$/.test(event)) { pressed.push(count); if (trusted) its.pressed = Date.now(); } };
-    Object.assign(tell, {brings, typed() { w.unsaved = true; w.sure = false; }, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
+    const tell = (node, event, value, trusted = true) => { if (one !== live || node === undefined) return; if (event !== 'typed') for (const text of top.querySelectorAll('.ui-editor')) text.sends(); const text = area(); if (text) w.sends?.(text.value); one.send({node, event, value, count: ++count}); if (/^(press|enter|save|run)$/.test(event)) { pressed.push(count); if (trusted) its.pressed = Date.now(); } };
+    Object.assign(tell, {brings, typed() { w.unsaved = true; w.sure = false; }, says(what) { note(`${title}: ${what}`); w.title(`${title}: ${what}`); }, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
@@ -226,19 +228,20 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
       if (fresh) {
         if (mine !== turn) return;
         const tried = el('div'); fill(tried, [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); keeps();
-        if (typed.some(one => one.kind === 'editor' && !same(fields(tried), one))) throw new Error('It shows no editor for the text that is not saved.');
+        if (kept && !area(tried)) throw new Error('It shows no editor for the text that is not saved.');
         end(live); live = one; next = null; w.html = code; w.problems = problems;
       }
+      // What was typed in the version before is told to this one, whose parts are where they were.
+      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
-      if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) w.unsaved = now.unsaved === true;
+      if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) { w.unsaved = now.unsaved === true; tells = typeof now.unsaved === 'boolean'; }
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
       if (!w.unsaved) w.sure = false;
-      // What was typed in the version before is told to this one.
-      if (fresh) for (const one of typed.splice(0)) {
-        const node = same(fields(top), one)?.node, text = node?.lastChild; if (!node) continue;
-        node.typed = true; if (one.kind === 'editor') tell.typed();
-        if (text.value !== one.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = one.value; text.setSelectionRange(selectionStart, selectionEnd); node.draw?.(); text.scrollTop = scrollTop; }
-        tell(node.does, one.kind === 'editor' ? 'typed' : 'change', one.value);
+      for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
+      if (fresh && kept) {
+        const {value, from, to, top: scrolled} = kept, text = area(), node = text.parentNode; kept = null;
+        if (text.value !== value) { text.value = value; text.setSelectionRange(from, to); node.typed = true; node.given = undefined; node.draw(); tell.typed(); tell(node.does, 'typed', value); }
+        text.scrollTop = scrolled;
       }
       title = w.name = plainly(words(now.title)).slice(0, 100) || title;
       // It says there that a change is not saved, until it is.
@@ -292,7 +295,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
   /** Says why there is no app, or, above the one that there is, why it is not the one that its file has now. */
   const over = (text, more = '') => {
     w.problems = [text, ...(more ? [more] : [])];
-    if (!live) return say(text, Object.assign(el('pre', more), {className: 'wrong'}), Object.assign(el('button', 'Start again'), {className: 'main', onclick: () => start()}));
+    if (!live) { say(text, Object.assign(el('pre', more), {className: 'wrong'}), Object.assign(el('button', 'Start again'), {className: 'main', onclick: () => start()})); if (kept) w.body.append(Object.assign(el('textarea', kept.value), {readOnly: true, ariaLabel: 'What is not saved'})); return; }
     bar.replaceChildren(el('p', `${w.file} has changed, but this is still the app as it was before. ${text}`), Object.assign(el('pre', more), {className: 'wrong'})); w.body.prepend(bar);
   };
   const start = async () => {

@@ -17,7 +17,10 @@ local file = path:gsub("^%.root/", "/root/")
 --- that cannot be read.
 local function read(): (string) | (nil, string)
   local bytes, why = Fs.read(file)
-  if bytes ~= nil then return bytes end
+  if bytes ~= nil then
+    if #bytes > MOST then return nil, "This file is too large to be edited here." end
+    return bytes
+  end
   if Fs.stat(file) ~= nil then return nil, why.message end
   local name = path:match("^apps/([%w_-]+)%.tl$")
   local own = if name ~= nil then Ui.desk("app", { name = name }) else nil end
@@ -29,6 +32,9 @@ local first, unread = read()
 local text = first or ""
 local kept, trouble, saved = text, "", false
 
+--- Whether the file was removed since: its text is here alone.
+local gone = false
+
 --- Keeps the text in the file.
 local function save()
   local done, why = Ui.desk("keep", { path = path, text = text })
@@ -36,7 +42,7 @@ local function save()
     trouble = why.message
     return
   end
-  kept, trouble, saved = text, "", true
+  kept, trouble, saved, gone = text, "", true, false
 end
 
 local function change(now: string)
@@ -56,14 +62,19 @@ local caret = if path:find("%.csv$") ~= nil then text:find("\n,", 1, true) or 0 
 
 Ui.run{
   title = path,
-  unsaved = function(): boolean return text ~= kept end,
+  unsaved = function(): boolean return gone or text ~= kept end,
   -- What another window or a program writes shows here, unless it would drop a change.
   -- One that is removed stays here as it was, and can be saved again.
   changed = function(name: string)
     if name ~= path or text ~= kept then return end
-    local now = Fs.read(file)
-    if now == nil or now == kept then return end
-    text, kept, saved, unread = now, now, false, nil
+    if Fs.stat(file) == nil then
+      gone, saved = true, false
+      return
+    end
+    gone = false
+    local now, why = read()
+    if now == kept then return end
+    text, kept, saved, unread = now or "", now or "", false, why
   end,
   draw = function(): Ui.Node
     if path == "" then
@@ -71,7 +82,6 @@ Ui.run{
     end
     local why = unread
     if why ~= nil then return Ui.text(why, "bad") end
-    if #kept > MOST then return Ui.text("This file is too large to be edited here.", "soft") end
     local tools: mut {Ui.Node} = { Ui.button(if saved then "Saved" else "Save" end, save) }
     if runs then tools[#tools + 1] = Ui.button("Run", run) end
     if trouble ~= "" then tools[#tools + 1] = Ui.text(trouble, "bad") end

@@ -262,7 +262,7 @@ local record Ui
   --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
   --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, `"key": "a"`, or
   --- `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
-  --- "press", "change", "enter", "save" or "run", and `count` numbers what they did. On a surface it is "pointer", with a value such as
+  --- "press", "change", "enter", and "typed", "save" or "run" of an editor, and `count` numbers what they did. On a surface it is "pointer", with a value such as
   --- "10.5 20 1 0": [`Ui.Pointer`]'s x, y, whether it is down, and wheel. `{}` has it draw.
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
