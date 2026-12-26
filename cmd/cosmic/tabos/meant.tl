@@ -179,11 +179,9 @@ function Meant.named(text: string, at: string, paths: {string}, home: boolean): 
   local from_home = lined(text, "~", all, true) or lined(text:gsub("^/+", "", 1), "~", all, true)
   if from_home ~= nil and from_home.kind == "file" then return from_home end
   -- A folder can only be listed: an app of its name comes before it.
-  for _, kind in ipairs({ "html", "tl" }) do
-    local file = "apps/" .. text .. "." .. kind
-    if all.files[file] == true then
-      return { kind = "app", to = file, name = text, home = true, left = "", right = "" }
-    end
+  local file = "apps/" .. text .. ".tl"
+  if all.files[file] == true then
+    return { kind = "app", to = file, name = text, home = true, left = "", right = "" }
   end
   return found or from_home
 end

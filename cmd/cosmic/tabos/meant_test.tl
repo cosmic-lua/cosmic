@@ -2,7 +2,7 @@
 
 local Meant = require("cmd.cosmic.tabos.meant")
 
-local PATHS <const> = { "main.tl", "notes.md", "my notes.md", "my notes.md.old", "Makefile", "sub/a.md", "sub/notes.md", "apps/clock.html", "apps/sky.tl", "a:1", "[id].html", "clock/x.md" }
+local PATHS <const> = { "main.tl", "notes.md", "my notes.md", "my notes.md.old", "Makefile", "sub/a.md", "sub/notes.md", "apps/clock.tl", "apps/sky.tl", "a:1", "[id].html", "clock/x.md" }
 
 local function told(got: Meant.Target?): string
   if got == nil then return "none" end
@@ -94,7 +94,7 @@ local function test_a_whole_text_is_one_name()
   assert(named("my notes.md", "~", true) == "file my notes.md")
   assert(named("main.tl:3", "~/sub", true) == "file main.tl line 3")
   assert(named("main.tl:3", "~/sub", false) == "none")
-  assert(named("clock", "~", true) == "app apps/clock.html")
+  assert(named("clock", "~", true) == "app apps/clock.tl")
   assert(named("sky", "~", true) == "app apps/sky.tl")
   assert(named("clock", "~", false) == "folder clock", "an app comes before a folder of its name, which is there all the same")
   assert(named("sky", "~", false) == "none")
