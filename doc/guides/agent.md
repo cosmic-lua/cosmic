@@ -109,6 +109,8 @@ $ cosmic agent model
 
 `cosmic agent model --clear` forgets the choice. In a `chat`, `/model sonnet` goes on
 with another model from the next prompt on, and `/model` says which one answers.
+`/clear` begins anew: the model reads nothing of what was said so far, and
+`cosmic agent show` still prints it.
 
 A model of OpenRouter must support tools. `cosmic docs cosmic.agent.openrouter` lists
 what differs: the cache is not kept warm, and the cost is the one

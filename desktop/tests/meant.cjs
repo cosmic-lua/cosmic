@@ -22,7 +22,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await t.run('cd sub');await t.run('ls');await t.run('cd ..');await click('.term','other.txt');await until(async()=>(await keys()).includes('sub/other.txt'),true);await close();
  await t.run("mkdir -p 'my dir' && echo z > 'my dir/other.txt' && cd 'my dir'");await t.run('ls');await t.run('cd ..');await click('.term','other.txt');await until(async()=>(await keys()).includes('my dir/other.txt'),true);await close();
  // In a window: the folder of its file comes first, and then the home directory.
- await t.run('open sub/here.txt');await until(async()=>(await keys()).includes('sub/here.txt'),true);await click('pre.text','other.txt');await until(async()=>(await keys()).includes('sub/other.txt'),true);
+ await t.run('open sub/here.txt');await until(async()=>(await keys()).includes('sub/here.txt'),true);await p.waitForSelector('pre.text');await click('pre.text','other.txt');await until(async()=>(await keys()).includes('sub/other.txt'),true);
  await click('pre.text','long.tl:3');await until(()=>picked('long.tl'),'local a3 = 3');await close();
  // In an editor.
  await t.run('edit sub/here.txt');await area('sub/here.txt').focus();const box=await area('sub/here.txt').boundingBox();await p.keyboard.down('Control');await p.mouse.click(box.x+70,box.y+14);await p.keyboard.up('Control');await until(()=>picked('long.tl'),'local a3 = 3');await close();
