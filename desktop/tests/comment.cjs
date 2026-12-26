@@ -27,7 +27,7 @@ const {start}=require('./agent.cjs');
  ok('of a text that is edited',(await p.locator('.quotes p span').innerText())==='two');
  await p.click('.quotes button');ok('one is left out again',!await p.locator('.quotes:not([hidden])').count());
  await t.type('echo sk-or-v1-0123456789abcdef hello');await t.idle();await select('.term','sk-or-v1-0123456789abcdef hello');await comment('what is this');
- ok('a key in a terminal does not go along',/hello/.test(await mine())&&!/0123456789/.test(await mine())&&/in the terminal of window \d+/.test(await mine()),await mine());
+ ok('a key in a terminal does not go along',/hello/.test(await mine())&&!/0123456789/.test(await mine())&&/in the terminal of window \w+/.test(await mine()),await mine());
  const sent=async line=>{await t.type(line);await t.idle();for(let i=0;i<60&&(await p.evaluate(()=>!document.querySelector('.say .stop').hidden)||i<5);i++)await wait(100);await wait(300);return mine();};
  let got=await sent("printf 'one\\ntwo sk-or-v1-0123456789abcdef\\n' | comment why is this");ok('a line of the shell comments on what it prints',/^> one\n> two .*\n\(what went into comment by the line `printf .*\)\n\nwhy is this$/.test(got)&&!/0123456789/.test(got),got);
  got=await sent('comment shorter, please < plan.md');ok('and on a file',/^> # Plan\n[^]*shorter, please$/.test(got),got);
@@ -36,7 +36,20 @@ const {start}=require('./agent.cjs');
  await select('.window .page h1 ~ ul','that');await comment();got=await sent('seq 1 90000 | comment how many');ok('a long text in part, alone',/^> 1\n[^]* … [^]*> 90000\n/.test(got)&&got.length<20000&&!/plan\.md/.test(got),got.slice(0,200)+got.length);
  ok('the words that waited still wait',await p.locator('.quotes p span').innerText()==='that');ok('the caret stays in the terminal',await p.evaluate(()=>!!document.activeElement.closest('.term')));await p.click('.quotes button');
  await t.type('open files');await p.waitForSelector('.window .ui-rows, .window[class*=apps], .window .body');await wait(1500);
- if(await select('.window:last-of-type .body','plan.md')){await comment('this one');ok('words of an app',/in window \d+, "Files"/.test(await mine()),await mine());}else ok('words of an app',false);
+ if(await select('.window:last-of-type .body','plan.md')){await comment('this one');ok('words of an app',/in window \w+, "Files"/.test(await mine()),await mine());}else ok('words of an app',false);
  const model=await p.evaluate(()=>getSelection().isCollapsed);ok('the selection is gone',model);
+ // Run enters one line, in the folder of its file, and leaves several at the prompt. Open is there for what names something.
+ const there=async()=>{await wait(500);return p.evaluate(()=>[...document.querySelectorAll('#selected:not([hidden]) button:not([hidden])')].map(one=>one.textContent).join());};
+ await p.evaluate(()=>{const w=(name,text)=>tab.kernel.write(name,new TextEncoder().encode(text));return Promise.all([w('my dir/how.txt','wc -w how.txt\nls\n'),w('page.html','<p>the grebe dives</p>')]);});
+ await p.evaluate(()=>tab.desk.view('my dir/how.txt'));const how='.window:has(h2[title^="my dir"]) pre.text, .window.front pre.text';await p.waitForSelector(how);
+ await select(how,'wc -w how.txt');ok('a line can run',await there()==='Run,Comment',await there());await p.click('#run');await wait(700);await t.idle();ok('and does so beside its file',/\(cd ~\/'my dir' && wc -w how\.txt\)\s+4 how\.txt/.test(await t.text()),(await t.text()).slice(-300));
+ await p.evaluate(how=>{const w=tab.desk.windows().find(w=>w.path==='my dir/how.txt');tab.desk.front(w);const e=w.body.querySelector('pre.text');getSelection().selectAllChildren(e);},how);await there();await p.click('#run');await wait(500);
+ ok('two lines wait at the prompt',await p.locator('.window.first .live input').inputValue()==="(cd ~/'my dir' || exit; wc -w how.txt; ls)",await p.locator('.window.first .live input').inputValue());await p.locator('.window.first .live input').fill('');
+ await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.path==='my dir/how.txt')));await select(how,'how.txt');ok('a name can be opened',/^Open/.test(await there()),await there());
+ await p.evaluate(()=>tab.kernel.write('my dir/b.txt',new TextEncoder().encode('the bittern')));await p.evaluate(()=>tab.kernel.write('my dir/how.txt',new TextEncoder().encode('b.txt')));await wait(500);await select(how,'b.txt');await there();await p.click('#open');await wait(700);ok('and is',await p.evaluate(()=>tab.desk.windows().some(w=>w.path==='my dir/b.txt')),await p.evaluate(()=>tab.desk.windows().map(w=>w.path)));
+ // A page in a frame tells what is selected there. It cannot have it run.
+ await p.evaluate(()=>tab.desk.view('page.html'));let inner;for(let i=0;i<100&&!inner;i++){await wait(100);for(const f of p.frames())if(f!==p.mainFrame()&&await f.evaluate(()=>/grebe/.test(document.body?.innerText)&&!document.querySelector('iframe')).catch(()=>false))inner=f;}
+ await inner.locator('p').click();await inner.evaluate(()=>getSelection().selectAllChildren(document.querySelector('p')));ok('words of a page in a frame',await there()==='Comment',await there());await p.click('#comment');await wait(300);
+ ok('and where they are from',await p.locator('.quotes p span').innerText()==='the grebe dives');
  await t.ctx.close();
 })().catch(e=>{console.log('FAIL',e);process.exit(1);});

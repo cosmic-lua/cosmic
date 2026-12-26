@@ -57,11 +57,26 @@ end
 
 local runs = path:find("%.tl$") ~= nil
 
+--- What can be set of this window: whether each line has its number, and whether a long line goes on below.
+local numbers, wrap = runs, true
+
+local function setting(name: string, on: boolean, sets: function(on: boolean)): Ui.Setting
+  return { name = name, value = if on then "on" else "off" end, choices = { "on", "off" }, change = function(value: string)
+    sets(value == "on")
+  end }
+end
+
 --- Where the caret is at first: where a line of a table lacks its first word.
 local caret = if path:find("%.csv$") ~= nil then text:find("\n,", 1, true) or 0 else 0 end
 
 Ui.run{
   title = path,
+  settings = function(): {Ui.Setting}
+    return {
+      setting("wrap", wrap, function(on: boolean) wrap = on end),
+      setting("numbers", numbers, function(on: boolean) numbers = on end),
+    }
+  end,
   unsaved = function(): boolean return gone or text ~= kept end,
   -- What another window or a program writes shows here, unless it would drop a change.
   -- One that is removed stays here as it was, and can be saved again.
@@ -87,7 +102,7 @@ Ui.run{
     if trouble ~= "" then tools[#tools + 1] = Ui.text(trouble, "bad") end
     return Ui.column{
       Ui.row(tools),
-      Ui.editor(path, text, { change = change, save = save, run = if runs then run else nil end, numbers = runs, caret = caret }),
+      Ui.editor(path, text, { change = change, save = save, run = if runs then run else nil end, numbers = numbers, wrap = wrap, caret = caret }),
     }
   end,
 }

@@ -38,5 +38,5 @@ const churn=await p.evaluate(async()=>{let over=false;const e=new TextEncoder(),
  for(let i=0;i<10;i++){let said='';const status=await tab.kernel.start(['--version'],{out:b=>said+=new TextDecoder().decode(b)}).done;if(status)bad.push(said);}over=true;await busy;return bad;});assert.deepEqual(churn,[]);
 // An editor that is not saved closes by a line of the person's.
 await runs('edit n.txt');await p.locator('.window textarea').last().fill('unsaved');const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.unsaved).id);await p.evaluate(()=>tab.front().input.focus());
-await runs(`desk close windows=[${id}]`);assert.equal(await p.evaluate(()=>tab.desk.windows().filter(w=>w.unsaved).length),0);
+await runs(`desk close windows=${id}`);assert.equal(await p.evaluate(()=>tab.desk.windows().filter(w=>w.unsaved).length),0);
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});
