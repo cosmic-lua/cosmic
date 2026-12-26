@@ -564,10 +564,12 @@ async function desktop(make) {
   // Loaded again, this is the desktop. What a link brings is answered in place of the window.
   if (ASKS || TRY) history.replaceState(history.state, '', '/' + location.search + location.hash);
   if (ASKS && !invited()) ask_here().catch(error => note(error.message));
-  if (TRY) try_here(TRY);
+  if (TRY && !invited()) try_here(TRY).catch(error => shellWindow().terminal.say(`The link did not work: ${error.message}\n`, 'hint'));
   TABS.addEventListener('message', ({data}) => {
-    if (typeof data?.try !== 'string') return;
-    TABS.postMessage({takes: data.try}); try_here(data.try);
+    // A desktop that has stopped, or asks for its key, takes nothing.
+    if (typeof data?.try !== 'string' || !$('gate').hidden) return;
+    const takes = data.try, says = (more = {}) => TABS.postMessage({takes, ...more});
+    says(); try_here(takes).then(() => says({done: true}), error => says({done: true, why: error.message}));
   });
   invitations(() => invite().catch(error => note(error.message)));
   // For the owner of the store, and for who asked for an invite. One that does not answer is no news.
@@ -635,13 +637,10 @@ async function invite() {
 }
 /** Opens the example `name` of the pages to read in an editor. It is no file until the person saves or runs it, and one that they have stays theirs. */
 async function try_here(name) {
-  const path = name.replace(/^cosmic\./, '').replaceAll('.', '_') + '.tl';
-  try {
-    if (await tab.read(path).then(() => true, () => false)) return await edit(path, undefined, true);
-    const got = /^[\w.-]+$/.test(name) && await fetch(`/try/${name}.txt`);
-    if (!got?.ok) throw new Error(`there is no example ${name}`);
-    await edit(path, await got.text(), true);
-  } catch (error) { shellWindow().terminal.say(`The link did not work: ${error.message}\n`, 'hint'); }
+  const path = name.replace(/^cosmic\./, '').replaceAll('.', '_') + '.tl', got = /^[\w.-]+$/.test(name) && await fetch(`/try/${name}.txt`);
+  if (!got?.ok) throw new Error(`there is no example ${name}`);
+  const text = await got.text(), theirs = (await cosmic('files')).files.some(file => file.path === path);
+  await edit(path, theirs ? undefined : text, true);
 }
 /** `cosmic store ask` in a window: words for the owner of the store, who alone can read them. */
 async function ask_here() {
@@ -1754,18 +1753,23 @@ const lingered = new Promise(done => {
   setTimeout(done, (hurry ? LINGER_AGAIN : LINGER) - performance.now());
   for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { if (!heaven.opened()) hurry = true; done(); }, {once: true, capture: true});
 });
-/** Whether the desktop in another tab takes the example `name`. */
+/** What the desktop in another tab made of the example `name`: `why` says why it did not open. False where none answers. */
 const handed = name => new Promise(done => {
-  TABS.addEventListener('message', ({data}) => { if (data?.takes === name) done(true); });
-  TABS.postMessage({try: name}); setTimeout(done, 1500, false);
+  const none = setTimeout(done, 1500, false);
+  TABS.addEventListener('message', ({data}) => { if (data?.takes === name) { clearTimeout(none); if (data.done) done(data); } });
+  TABS.postMessage({try: name});
 });
 async function land() {
   // The site answers an address that it has no page for with this one.
   if (NAME === null) return splash('Nothing is here', 'No page has this address.', 'To the desktop', () => location.assign('/'));
   // Loaded again, since the other tab may have another version of the page, or another store; but a link's key, which is held in
   // this page alone, would be lost.
-  if (!await hold()) return TRY && await handed(TRY) ? splash('It is in your other tab', 'The desktop is open there, and the example is in a window of it.', 'Back', () => history.length > 1 ? history.back() : close())
-    : splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
+  if (!await hold()) {
+    const taken = TRY && !invited() && await handed(TRY), back = () => history.length > 1 ? history.back() : close();
+    if (taken) return taken.why ? splash('The link did not work', `The desktop in your other tab says: ${taken.why}.`, 'Back', back)
+      : splash('It is in your other tab', 'The desktop is open there, and the example is in a window of it.', 'Back', back);
+    return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
+  }
   early();
   const [first] = await stores(), store = first?.whole ? first : null;
   // What was left where a store was made, or erased, and that was cut off.

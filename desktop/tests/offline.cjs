@@ -36,7 +36,7 @@ await at('/nothing',404);await t.p.getByText('Nothing is here').waitFor();await 
 const heads=()=>t.p.locator('.window h2').allInnerTexts(),asks=async on=>{await t.idle();if(on)await t.p.locator('.window h2',{hasText:'Ask for an invite'}).waitFor();else assert(!(await heads()).includes('Ask for an invite'));assert.equal(t.p.url(),'http://localhost:8092/');};
 await at('/invite',200);await asks(true);await t.p.waitForTimeout(2500);await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await asks(false);
 await at('/invite#invite='+'a'.repeat(25),200);await t.p.locator('.window h2',{hasText:'Keep your desktop'}).waitFor();await asks(false);
-server.kill();for(const path of ['/invite','/invite.html']){assert((await t.p.goto('http://localhost:8092'+path)).ok(),path);await asks(true);}await up();
+server.kill();await t.p.goto('http://localhost:8092/try/cosmic.csv.decode');await t.p.getByText('The link did not work').first().waitFor();await t.idle();for(const path of ['/invite','/invite.html']){assert((await t.p.goto('http://localhost:8092'+path)).ok(),path);await asks(true);}await up();
 await t.p.goto(process.env.URL);await t.idle();
 // The end of it.
 fs.copyFileSync(tree+page+'/sw-off.js',site+'/sw.js');await t.p.reload();await t.idle();await t.p.waitForFunction(async()=>!(await caches.keys()).length&&!(await navigator.serviceWorker.getRegistrations()).length,null,{polling:200});
