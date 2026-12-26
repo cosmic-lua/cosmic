@@ -1,11 +1,11 @@
 // The pen: what the person draws or writes over a window, or over the whole desktop. A mark on a window goes where it goes, and one
 // on its text scrolls with that. All are one file, marks.svg, which says in words what each is on (cmd/cosmic/tabos/marks.tl): an
 // agent reads it, and what it or a program writes there shows here. Without the file there are no marks.
-import {barred} from './terminal.js';
+import {bare, barred} from './terminal.js';
 
 export const FILE = 'marks.svg';
 /** A point of the pen is this far from the last, a word this far from a mark may be what it is about, a line beside a text is about so much of it, a finger is so wide, and a line ends so little outside of its window, in pixels. */
-const STEP = 2, AROUND = 70, LINE = 600, FINGER = 9, EDGE = 20, SAMPLES = 60, ZOOM_MOST = 6, WORDS_MOST = 400, UNDO_MOST = 50;
+const STEP = 2, AROUND = 70, LINE = 600, FINGER = 9, EDGE = 20, SAMPLES = 60, ZOOM_MOST = 6, WORDS_MOST = 400, UNDO_MOST = 50, TRIES = 5;
 const SCROLLS = '.term, .text, .page, .talk, .guide, .app, .out, textarea';
 const drawn = (name, attributes = {}, ...parts) => { const node = document.createElementNS('http://www.w3.org/2000/svg', name); for (const key in attributes) node.setAttribute(key, attributes[key]); node.append(...parts); return node; };
 const made = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
@@ -41,7 +41,7 @@ export function marking(page) {
   // --- what is seen -----------------------------------------------------------------------------
   const of = w => marks.filter(mark => w ? mark.window === String(w.id) : mark.window === undefined);
   const shape = ({name, attributes, text}) => drawn(name, attributes, ...(text === undefined ? [] : [text]));
-  const group = mark => drawn('g', {'data-mark': marks.indexOf(mark) + 1}, ...mark.shapes.map(shape));
+  const group = mark => drawn('g', {'data-mark': marks.indexOf(mark) + 1, ...(mark.window === undefined ? {transform: `translate(${mark.x} ${mark.y})`} : {})}, ...mark.shapes.map(shape));
   /** Has the marks on the text of `w` be where the text is. */
   function place(w) {
     const inner = w.node.querySelector(':scope > .marks > svg');
@@ -66,16 +66,22 @@ export function marking(page) {
   new MutationObserver(() => { if (marks.length) draw(); }).observe(desk, {childList: true});
 
   /** Does `work` after what goes on, and says what fails. */
-  const next = work => turn = turn.then(work).then(() => { wrong.textContent = ''; }, error => page.note(wrong.textContent = `${FILE}: ${error.message}`));
+  const next = work => turn = turn.then(work).then(() => { wrong.textContent = ''; }, error => page.note(wrong.textContent = `${FILE}: ${error.message}. Clear starts it anew.`));
   const shows = async now => { ({marks} = await page.cosmic({text: now})); text = now; draw(); };
   /** The file may be another now: what was drawn before that is not undone. */
   const fresh = () => next(async () => { const now = await page.read(); if (now !== text) { undo = []; await shows(now); } });
   const keeps = async now => { undo.push(text); undo.splice(0, undo.length - UNDO_MOST); await page.write(now); await shows(now); };
-  const change = more => next(async () => {
-    const now = await page.read();
-    if (now !== text) undo = [];
-    text = now;
-    await keeps((await page.cosmic({text: now, ...more})).text);
+  /** Changes the file by what `of(now)` asks for, and anew where another wrote it meanwhile. */
+  const change = of => next(async () => {
+    for (let i = 0; i < TRIES; i++) {
+      const now = await page.read();
+      if (now !== text) { undo = []; await shows(now); }
+      const ask = of();
+      if (!ask) return;
+      const got = await page.cosmic({text: now, ...ask});
+      if (await page.read() === now) return keeps(got.text);
+    }
+    throw new Error('another program writes it all the time');
   });
 
   // --- what a mark is on ------------------------------------------------------------------------
@@ -107,28 +113,28 @@ export function marking(page) {
     }
     return out;
   }
-  /** Keeps the line of the pen, or the `note` that begins there. */
-  function mark(line, note) {
+  /** What to add for the line of the pen, or with `high`, that of its letters, for a note that begins there. */
+  function placed(line, high) {
     const xs = line.map(([x]) => x), ys = line.map(([, y]) => y), box = {left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys)}, middle = [(box.left + box.right) / 2, (box.top + box.bottom) / 2], edge = EDGE * zoom, around = AROUND * zoom, long = LINE * zoom, on_file = value => Math.round(value / zoom * 10) / 10;
     // It is on a window that nearly all of it is seen on, with both ends, and on its text where its middle is.
     const first = under(...middle) ?? under(...line[0]), near_by = first?.node.getBoundingClientRect(), on = ([x, y]) => under(x, y) === first;
     const ends = [line[0], line.at(-1)].every(([x, y]) => on([x, y]) || (first && !under(x, y) && holds({left: near_by.left - edge, right: near_by.right + edge, top: near_by.top - edge, bottom: near_by.bottom + edge}, x, y)));
     const w = first && ends && evenly(line).filter(on).length > .85 * SAMPLES ? first : null;
-    const from = corner(w?.node ?? desk), base = corner(desk), at = w && scroller(w), wide = note !== undefined || box.bottom - box.top > 4 * (box.right - box.left), near = {left: box.left - (note === undefined ? around : long), right: box.right + (wide ? long : around), top: box.top - around, bottom: box.bottom + around};
-    return change({add: {
-      ...(w ? {window: String(w.id), title: page.title(w)} : {}), x: on_file(from.x - base.x), y: on_file(from.y - base.y), size: note === undefined ? thick() : high(), ...(note === undefined ? {} : {note}),
+    const from = corner(w?.node ?? desk), base = corner(desk), at = w && scroller(w), wide = high || box.bottom - box.top > 4 * (box.right - box.left), near = {left: box.left - (high ? long : around), right: box.right + (wide ? long : around), top: box.top - around, bottom: box.bottom + around};
+    return {
+      ...(w ? {window: String(w.id), title: page.title(w)} : {}), x: on_file(from.x - base.x), y: on_file(from.y - base.y), size: high ?? thick(),
       ...(at && holds(at.getBoundingClientRect(), ...middle) ? {left: Math.round(at.scrollLeft), top: Math.round(at.scrollTop)} : {}),
       points: line.flatMap(([x, y]) => [on_file(x - from.x), on_file(y - from.y)]), words: words(near, w ? [w] : page.windows(), from),
-    }});
+    };
   }
 
   // --- the sheet that the person draws on, and its buttons --------------------------------------
-  let tool = 'Pen', line = null;
+  let tool = 'Pen', line = null, hand = null;
   const live = drawn('path', {stroke: '#ffde80', fill: 'none', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}), sheet = drawn('svg', {}, live);
   const tools = ['Pen', 'Text', 'Erase'].map(name => made('button', {textContent: name, onclick: () => pick(name)}));
   const ask = async () => {
     await turn;
-    const open = page.windows().map(w => String(w.id)), said = marks.filter(({window}) => window === undefined || open.includes(window)).map(({says}) => `- ${says ?? 'a drawing'}`);
+    const open = page.windows().map(w => String(w.id)), said = marks.filter(({window}) => window === undefined || open.includes(window)).map(({says}) => `- ${bare(says ?? 'a drawing')}`);
     if (!said.length) return;
     ends(); page.ask(said.join('\n'));
   };
@@ -164,16 +170,19 @@ export function marking(page) {
       if (!node) continue;
       erased.add(node);
       // Its number may be another once those before are gone.
-      const which = marks[node.dataset.mark - 1];
-      next(() => { const drop = marks.findIndex(one => JSON.stringify(one) === JSON.stringify(which)) + 1; return drop ? page.cosmic({text, drop}).then(got => keeps(got.text)) : undefined; });
+      const which = JSON.stringify(marks[node.dataset.mark - 1]);
+      change(() => { const drop = marks.findIndex(one => JSON.stringify(one) === which) + 1; return drop ? {drop} : null; });
       return;
     }
   }
-  function write(x, y) {
-    const field = made('input', {ariaLabel: 'Note', maxLength: 300, autocomplete: 'off'});
-    Object.assign(field.style, {left: Math.min(x, innerWidth - 160) + 'px', top: y - high() * zoom * .78 + 'px'});
+  function write(at_x, y) {
+    // Before the field opens: a phone's keyboard moves the windows.
+    const x = Math.min(at_x, innerWidth - 160), add = placed([[x + 4, y + high() * zoom * .28]], high());
+    const field = made('input', {ariaLabel: 'Note', maxLength: 300, autocomplete: 'off'}), seen = window.visualViewport, line_high = high() * zoom;
+    const sets = () => { field.style.top = Math.min(y - line_high * .78, seen.offsetTop + seen.height - line_high * 1.4 - 8) + 'px'; };
+    field.style.left = x + 'px'; sets(); seen.addEventListener('resize', sets);
     field.onkeydown = event => { event.stopPropagation(); if (event.isComposing) return; if (event.key === 'Escape') field.value = ''; if (event.key === 'Enter' || event.key === 'Escape') field.blur(); };
-    field.onblur = () => { field.remove(); const note = field.value.trim(); if (note) mark([[Math.min(x, innerWidth - 160) + 4, y + high() * zoom * .28]], note); };
+    field.onblur = () => { seen.removeEventListener('resize', sets); field.remove(); const note = bare(field.value.trim()); if (note) change(() => ({add: {...add, note}})); };
     top.append(field); field.focus();
   }
   // Two fingers make it larger, and move it.
@@ -184,13 +193,15 @@ export function marking(page) {
   // As it ends, since it may be the first of two fingers.
   sheet.addEventListener('click', event => { if (tool === 'Text' && !typed) write(event.clientX, event.clientY); });
   sheet.addEventListener('pointerdown', event => {
+    // The palm that rests beside a pen.
+    if (event.pointerType === 'touch' && line && hand.pointerType === 'pen') return;
     if (event.pointerType === 'touch') { if (event.isPrimary) fingers.clear(); fingers.set(event.pointerId, {x: event.clientX, y: event.clientY}); }
     if (fingers.size > 1) { line = null; live.removeAttribute('d'); top.querySelector('input')?.blur(); }
     if (!event.isPrimary || event.button) return;
     const {clientX: x, clientY: y} = event;
     // A field that is open is done first, by this press.
     if (tool === 'Text') { typed = top.querySelector('input'); typed?.blur(); return; }
-    sheet.setPointerCapture(event.pointerId); line = [[x, y]];
+    sheet.setPointerCapture(event.pointerId); line = [[x, y]]; hand = event;
     if (tool === 'Erase') erase(x, y);
   });
   sheet.addEventListener('pointermove', event => {
@@ -198,7 +209,7 @@ export function marking(page) {
       const was = between(); fingers.set(event.pointerId, {x: event.clientX, y: event.clientY}); const now = between();
       return fingers.size === 2 ? nearer(zoom * now.far / was.far, was.x, was.y, now.x, now.y) : undefined;
     }
-    if (!line || !event.isPrimary) return;
+    if (!line || event.pointerId !== hand.pointerId) return;
     if (tool === 'Erase') return erase(event.clientX, event.clientY);
     const parts = event.getCoalescedEvents?.() ?? [];
     for (const {clientX: x, clientY: y} of parts.length ? parts : [event]) { const [was_x, was_y] = line.at(-1); if (Math.hypot(x - was_x, y - was_y) >= STEP) line.push([x, y]); }
@@ -206,11 +217,11 @@ export function marking(page) {
   });
   sheet.addEventListener('pointerup', event => {
     lifts(event);
-    if (!line || !event.isPrimary) return;
+    if (!line || event.pointerId !== hand.pointerId) return;
     const whole = line; line = null;
-    if (tool === 'Pen') mark(whole).then(() => { if (!line) live.removeAttribute('d'); });
+    if (tool === 'Pen') { const add = placed(whole); change(() => ({add})).then(() => { if (!line && !wrong.textContent) live.removeAttribute('d'); }); }
   });
-  sheet.addEventListener('pointercancel', event => { lifts(event); line = null; live.removeAttribute('d'); });
+  sheet.addEventListener('pointercancel', event => { lifts(event); if (line && event.pointerId !== hand.pointerId) return; line = null; live.removeAttribute('d'); });
   sheet.addEventListener('wheel', event => {
     event.preventDefault();
     if (line) return;
@@ -218,7 +229,9 @@ export function marking(page) {
     // A trackpad tells of two fingers that go apart as of a wheel with Ctrl.
     if (event.ctrlKey || event.metaKey) nearer(zoom * Math.exp(-Math.max(-50, Math.min(50, deltaY * by)) / 100), x, y); else if (zoom > 1) nearer(zoom, x, y, x - deltaX * by, y - deltaY * by);
   }, {passive: false});
-  top.addEventListener('keydown', event => {
+  addEventListener('keydown', event => {
+    // A question of the page's has the keys while it stands.
+    if (top.hidden || document.body.classList.contains('asking')) return;
     if (event.key === 'Escape') ends();
     else if (event.key.toLowerCase() === 'z' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); bar.querySelectorAll('button')[3].click(); }
     else if ((event.metaKey || event.ctrlKey) && /^[-+=0]$/.test(event.key)) { event.preventDefault(); if (event.key === '0') nearer(1, 0, 0); else step(event.key === '-' ? 1 / 1.5 : 1.5); }

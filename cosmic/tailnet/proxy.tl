@@ -29,11 +29,13 @@
 local Clock = require("cosmic.clock")
 local HostName = require("internal.cosmic.host_name")
 local Html = require("cosmic.html")
+local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local NetProxy = require("cosmic.net.proxy")
 local Poll = require("cosmic.poll")
 local type Tailnet = require("cosmic.tailnet")
 local type TsNode = require("cosmic.tailscale.node")
+local type Wireguard = require("cosmic.wireguard")
 
 local record Proxy
 end
@@ -91,6 +93,32 @@ function Proxy.names(node: Tailnet.Node): {string}
   return out
 end
 
+--- The line of a PAC file that sends to `proxy` the names of `domain`.
+local function names_line(domain: string, proxy: string): string
+  local quoted = HostName.bare(domain):gsub("[^%w._-]", "")
+  return ("  if (host === %q || dnsDomainIs(host, %q)) return %q;"):format(quoted, "." .. quoted, "PROXY " .. proxy)
+end
+
+--- Adds to `lines`, a PAC file's, those that send to `proxy` what `tunnel`
+--- claims: the names under its domains, and the IPv4 addresses of its peers.
+local function add_tunnel(lines: mut {string}, proxy: string, tunnel: Wireguard.Config)
+  for _, domain in ipairs(tunnel.search) do
+    local line = names_line(domain, proxy)
+    lines[#lines + 1] = line
+  end
+  for _, peer in ipairs(tunnel.peers) do
+    for _, text in ipairs(peer.allowed_ips) do
+      local prefix = Ip.prefix(text)
+      if prefix ~= nil and #prefix.bytes == 4 then
+        -- Asked of a number alone, `isInNet` looks nothing up.
+        local line = ('  if (/^([0-9]+\\.){3}[0-9]+$/.test(host) && isInNet(host, %q, %q)) return %q;'):format(
+          Ip.text({ prefix.bytes:byte(1, 4) }), Ip.text({ Ip.mask(("\255"):rep(4), prefix.bits):byte(1, 4) }), "PROXY " .. proxy)
+        lines[#lines + 1] = line
+      end
+    end
+  end
+end
+
 --- A PAC file that sends to the proxy at `proxy` (`127.0.0.1:1080`) a
 --- request to a name under `suffix` (`example.ts.net`; none where ""),
 --- to a name of one label (`hub`, which the proxy looks up under the
@@ -98,17 +126,20 @@ end
 --- written as a number, and every other request direct. A name of one
 --- label the tailnet lacks, an intranet's, so reaches the proxy, which
 --- refuses it; `localhost` goes direct. It never resolves a name: a browser's
---- `isInNet` would look up every host it is asked of.
-function Proxy.pac(proxy: string, suffix: string): string
+--- `isInNet` would look up every host it is asked of. With `tunnel`, the
+--- config of a WireGuard tunnel that the proxy goes through too, so does a
+--- name under the domains of its `DNS`, or an IPv4 address of its
+--- `AllowedIPs`; an IPv6 one does not.
+function Proxy.pac(proxy: string, suffix: string, tunnel?: Wireguard.Config): string
   local lines: mut {string} = {
     "function FindProxyForURL(url, host) {",
     "  host = host.toLowerCase().replace(/\\.$/, \"\");",
   }
-  if suffix ~= "" then
-    local quoted = suffix:lower():gsub("[^%w.-]", "")
-    lines[#lines + 1] = ("  if (host === %q || dnsDomainIs(host, %q)) return %q;"):format(quoted, "." .. quoted,
-      "PROXY " .. proxy)
+  -- One of a single label would be a whole part of the public's names, such as com.
+  if suffix:find(".", 1, true) ~= nil then
+    lines[#lines + 1] = names_line(suffix, proxy)
   end
+  if tunnel ~= nil then add_tunnel(lines, proxy, tunnel) end
   -- Neither `localhost` nor an IPv6 address, which has no dot either.
   lines[#lines + 1] = ("  if (isPlainHostName(host) && host !== \"localhost\" && host.indexOf(\":\") < 0) return %q;")
     :format("PROXY " .. proxy)
@@ -120,19 +151,27 @@ function Proxy.pac(proxy: string, suffix: string): string
   return table.concat(lines, "\n") .. "\n"
 end
 
---- A PAC file for the proxy at `proxy` of a node that has an exit node:
+--- A PAC file for the proxy at `proxy` that reaches public hosts, by an
+--- exit node or by `tunnel`, whose own hosts are as in [`Proxy.pac`]:
 --- every request goes to the proxy but those to `localhost`, to names
 --- under it or `local`, and to a loopback, link-local or private address
 --- written as a number.
-function Proxy.pac_all(proxy: string): string
-  return table.concat({
+function Proxy.pac_all(proxy: string, tunnel?: Wireguard.Config): string
+  local lines: mut {string} = {
     "function FindProxyForURL(url, host) {",
     "  host = host.toLowerCase().replace(/\\.$/, \"\");",
-    "  if (/(^|\\.)localhost$|\\.local$/.test(host) || /^(127|10|169\\.254|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9.]+$/.test(host) ||",
-    "    /^\\[?(::1\\]?$|fe[89ab][0-9a-f]:|(?!fd7a:115c:a1e0:)f[cd][0-9a-f]{2}:)/.test(host)) return \"DIRECT\";",
-    ("  return %q;"):format("PROXY " .. proxy),
-    "}",
-  }, "\n") .. "\n"
+    "  if (/(^|\\.)localhost$/.test(host) || /^(127|169\\.254)\\.[0-9.]+$/.test(host) || /^\\[?(::1\\]?$|fe[89ab][0-9a-f]:)/.test(host)) return \"DIRECT\";",
+  }
+  if tunnel ~= nil then add_tunnel(lines, proxy, tunnel) end
+  for _, line in ipairs({
+      "  if (/\\.local$/.test(host) || /^(10|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9.]+$/.test(host) ||",
+      "    /^\\[?(?!fd7a:115c:a1e0:)f[cd][0-9a-f]{2}:/.test(host)) return \"DIRECT\";",
+      ("  return %q;"):format("PROXY " .. proxy),
+      "}",
+  }) do
+    lines[#lines + 1] = line
+  end
+  return table.concat(lines, "\n") .. "\n"
 end
 
 --- `text` with HTML's special characters escaped.

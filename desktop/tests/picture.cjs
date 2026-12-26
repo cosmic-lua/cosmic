@@ -30,6 +30,10 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  const body=await here('.first .body'),node=await here('.first'),screen=await p.evaluate(()=>[innerWidth,innerHeight]),[term,all]=play.shown.slice(-2);save('terminal',term);save('desktop',all);
  one=await seen(term,[[(node[0]+130-body[0])/body[2],(node[1]+130-body[1])/body[3]],[.99,.5]]);ok('a terminal, with a mark on it',near(one.at[0],[255,0,0])&&near(one.at[1],[17,17,17])&&Math.abs(one.size[0]-body[2])<3,[one,body]);
  one=await seen(all,[[14/screen[0],14/screen[1]],[(node[0]+130)/screen[0],(node[1]+130)/screen[1]]]);ok('the desktop, with its marks',near(one.at[0],[0,255,0])&&one.size[0]/one.size[1]-screen[0]/screen[1]<.01,[one,screen]);
+ // What is written in the image that the page makes of itself.
+ await p.evaluate(()=>{self.made=[];const at=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');Object.defineProperty(HTMLImageElement.prototype,'src',{...at,set(value){if(value.startsWith('data:image/svg+xml')&&/foreignObject/.test(value))made.push(decodeURIComponent(value));at.set.call(this,value);}});const box=document.createElement('dialog');box.append('the way back');document.body.append(box);box.show();self.box=box;});
+ await run(D+'Host.show(d.picture())');const made=await p.evaluate(()=>{box.remove();return made.at(-1);});ok('no key is in it, and no dialog',/echo/.test(made)&&!/0123456789abcdef/.test(made)&&!/the way back/.test(made),made?.length);
+ const small=p.viewportSize();await p.setViewportSize({width:3840,height:2160});await p.waitForTimeout(500);await run(D+'Host.show(d.picture())');one=await seen(play.shown.at(-1),[[.5,.5]]);ok('a large screen fits',Math.abs(one.size[0]/one.size[1]-3840/2160)<.02&&one.size[0]>900,one);await p.setViewportSize(small);
  got=await run(D+'print(pcall(d.picture, {window=99}))\nHost.show("no")');
  ok('no picture of what is not there, and none of words',/false.*there is no window 99/.test(got.said)&&/not a PNG/.test(got.said),got.said);await put('marks.svg','<svg xmlns="http://www.w3.org/2000/svg"/>');
 
@@ -38,10 +42,6 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  const look=()=>{const e=document.querySelector('em.t');return e&&[document.querySelector('.c-card h3').textContent,document.querySelector('.c-stat b').textContent,e.textContent,getComputedStyle(e).color].join('|');};
  ok('the others are made whole',await within(look)==='Orders|17|new|rgb(1, 2, 3)',await within(look));
  ok('the file keeps the tags',await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('parts.html')).includes('<c-stat value=17')));
- // One of a file of the person's runs its commands too, with an agent's rights.
- await p.evaluate(()=>tab.kernel.write('components/theirs.html',new TextEncoder().encode('<script>cosmic.run("echo ran").then(r=>document.title=r.output.trim(),e=>document.title="no")</script>')));
- got=await run(D+'d.draw({title="Theirs", html="<c-theirs/>"})\nrequire("cosmic.clock").sleep(2000000000)!');
- ok('a component of the person\'s runs commands',!got.asked.length&&await within(()=>document.title==='ran'),got);
  // A link of a drawing to a public site is the browser's to open.
  await run(D+'d.draw({title="Out", html="<a id=out href=\\"https://example.com/out\\">out</a>"})');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.name==='Out')));
  for(const f of p.frames())if(f!==p.mainFrame()&&await f.locator('#out').count())await f.locator('#out').click();

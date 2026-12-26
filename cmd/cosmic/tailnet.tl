@@ -17,9 +17,9 @@
 --- (`~/.local/share/...`), on macOS as on Linux.
 ---
 --- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
---- node that could not join, a port that could not be listened at, or a
---- password file that could not be read, that holds none, or that its
---- group or others may read; for `browse`, also no browser found, or a managed policy that
+--- node that could not join, a tunnel that did not come up, a port that
+--- could not be listened at, or a password file or a WireGuard config that
+--- could not be read, that holds none, or that its group or others may read; for `browse`, also no browser found, or a managed policy that
 --- sets its proxy.
 --- Complaints go to standard error as `cosmic: tailscale: ...`.
 
@@ -41,6 +41,7 @@ local Router = require("cosmic.net.router")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Rand = require("cosmic.rand")
 local TerminalText = require("internal.build.terminal_text")
+local Wireguard = require("cosmic.wireguard")
 local bare = require("internal.build.bare")
 local shared = require("cmd.cosmic.tailnet_run")
 local sys = require("cosmic.sys")
@@ -66,6 +67,8 @@ local record verb
     control_url?: string
     --- The exit node the proxy carries public hosts through; nil for none.
     exit_node?: string
+    --- For `proxy`: the config of a WireGuard tunnel that the proxy goes through too; nil for none.
+    wireguard?: Wireguard.Config
     --- For `browse`: the browser's command line up to its own flags
     --- (`open -na "Google Chrome" --args` on macOS); nil for `proxy`.
     browser?: {string}
@@ -333,11 +336,12 @@ function verb.doors(plan: verb.Plan, listener: Net.Acceptor, err: function(line:
 end
 
 --- Serves a client of the proxy: one at the node's own socket, its
---- user's alone, is asked for no password.
-function verb.answer(conn: Net.Conn, opts: NetProxy.Options)
+--- user's alone, is asked for no password, and `own` dials for it, or
+--- `opts.dial` where nil.
+function verb.answer(conn: Net.Conn, opts: NetProxy.Options, own?: NetProxy.Dial)
   if shared.is_own(conn) then
     -- It is told why a dial fails, so the log is not.
-    NetProxy.serve(conn, { dial = opts.dial, stats = opts.stats, timeouts = { idle_ns = shared.idle_ns } })
+    NetProxy.serve(conn, { dial = own or opts.dial, stats = opts.stats, timeouts = { idle_ns = shared.idle_ns } })
   else
     NetProxy.serve(conn, opts)
   end
@@ -351,11 +355,36 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     exit_node = plan.exit_node,
   }, err)
   local out = plan.exit_node ~= nil
+  local config = plan.wireguard
+  local tunnel: Wireguard.Tunnel? = nil
+  -- Whether the tunnel is for public hosts too.
+  local whole = false
+  local networks: mut {Router.Network} = { Router.tailnet{ node = node, exit = out } }
+  if config ~= nil then
+    local made, bad = Wireguard.new(config, { log = say })
+    if made == nil then
+      node:close()
+      say(tostring(bad))
+      return bare.undone
+    end
+    tunnel = made
+    local network = Router.wireguard{ config = config, tunnel = made }
+    whole = network:carries_rest()
+    networks[#networks + 1] = network
+  end
+  --- Ends what the proxy goes through.
+  local function close()
+    if tunnel ~= nil then tunnel:close() end
+    node:close()
+  end
   local password = plan.password
   local pac = function(): string
-    return if out then Proxy.pac_all(plan.shown) else Proxy.pac(plan.shown, node:suffix()) end
+    return if out or whole then Proxy.pac_all(plan.shown, config) else Proxy.pac(plan.shown, node:suffix(), config) end
   end
-  local dial = Router.new({ Router.tailnet{ node = node, exit = out } }):dialer()
+  local dial = Router.new(networks):dialer()
+  -- A `run` that shares the node may outlive this proxy and start a node of its own. Its hosts would then go another way
+  -- than by the tunnel, so it has none from the start.
+  local tailnet = Router.new({ networks[1]! }):dialer()
   local stats: NetProxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   -- A peer's name is its owner's to choose, and `curl` may show it to a terminal.
   local function shown(page: string): string
@@ -367,7 +396,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   -- Listened at before the node is up, so a port in use is found before a sign-in.
   local listener, refused = Net.listen(plan.listen)
   if listener == nil then
-    node:close()
+    close()
     if plan.browser ~= nil and verb.serves(plan) then
       if out then
         err("cosmic: tailscale: a proxy already serves at " .. plan.shown ..
@@ -383,7 +412,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   end
   local listening = verb.doors(plan, listener, err)
   if listening == nil then
-    node:close()
+    close()
     return bare.undone
   end
   local browser: Poll.Task? = nil
@@ -392,12 +421,23 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     listening = listening,
     limits = { connections = CONNECTIONS },
     on_start = function(): (true) | (nil, Failure)
-      return node:up()
+      -- Before the node, which may wait for a sign-in.
+      if tunnel ~= nil then
+        local risen, why = tunnel:up()
+        if risen == nil then return nil, why end
+      end
+      local up, lost = node:up()
+      -- What the tunnel runs would keep the program from its end.
+      if up == nil then
+        close()
+        return nil, lost
+      end
+      return true
     end,
     on_end = function()
       local task = browser
       if task ~= nil then task:cancel() end
-      node:close()
+      close()
     end,
     on_ready = function(_: {Net.Address}, _: Net.Server)
       local pac_line = "; PAC file at http://" .. plan.shown .. "/proxy.pac, status at http://" .. plan.shown ..
@@ -411,6 +451,10 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
         err("cosmic: tailscale: " .. (if found ~= nil then "public hosts go through the exit node " .. plan.exit_node .. ", which sees each one"
           else "public hosts are out of reach until this is mended: " .. bare.escape(unfound.message, { strict_utf8 = true }) end))
       end
+      if config ~= nil then
+        say("the WireGuard tunnel is up as " .. table.concat(config.addresses, " ") ..
+            (if whole then ": public hosts go through it" else "" end))
+      end
       if plan.kept == true then shared.remember(plan.hostname) end
       if plan.browser ~= nil then
         local url = "http://" .. Proxy.own_name(node, plan.hostname) .. "/"
@@ -421,7 +465,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
       verb.answer(conn, {
         dial = dial, password = password, pac = pac, status = status, home = home, own = own,
         stats = stats, log = say,
-      })
+      }, tailnet)
     end,
     grace_ns = 0,
     -- A failure's stack is many lines.
@@ -646,6 +690,24 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   if exit_node == "" then
     return nil, { why = "--exit-node takes a node's name or address", code = bare.refused }
   end
+  local config: Wireguard.Config? = nil
+  local tunnel_file = parsed.values["--wireguard"]
+  if tunnel_file == "" then
+    return nil, { why = "--wireguard: an empty file name", code = bare.refused }
+  end
+  if tunnel_file ~= nil then
+    local text, unread = io.read(tunnel_file)
+    if text == nil then return nil, { why = "--wireguard: " .. unread, code = bare.undone } end
+    local read, bad = Wireguard.decode(text)
+    if read == nil then
+      return nil, { why = "--wireguard: " .. tunnel_file .. ": " .. tostring(bad):gsub("^wireguard: ", ""), code = bare.undone }
+    end
+    config = read
+    if exit_node ~= nil and Router.wireguard{ config = read }:carries_rest() then
+      return nil, { why = "public hosts go through one of the two: --exit-node " .. exit_node .. ", or the tunnel of --wireguard " .. tunnel_file ..
+          ", whose AllowedIPs take most addresses", code = bare.refused }
+    end
+  end
   local file = parsed.values["--password-file"]
   if file == "" then
     return nil, { why = "--password-file: an empty file name", code = bare.refused }
@@ -668,7 +730,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   return {
     listen = at.address, shown = at.shown, hostname = hostname,
     state = state, ephemeral = ephemeral, password = password, control_url = parsed.values["--control-url"],
-    kept = node.kept, browser = browser, profile = profile, exit_node = exit_node,
+    kept = node.kept, browser = browser, profile = profile, exit_node = exit_node, wireguard = config,
   }, { why = "", code = bare.ok }
 end
 

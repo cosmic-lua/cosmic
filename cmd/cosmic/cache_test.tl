@@ -81,7 +81,9 @@ end
 local function test_verdicts_keep_unreached_then_trim_all_supported_tables(tmp: string)
   local path = tmp .. "/verdicts.db"
   local db = database(path, formats.verdicts)
-  assert(db:exec(formats.legacy_verdicts))
+  for _, sql in ipairs(formats.legacy_verdicts) do
+    assert(db:exec(sql))
+  end
   assert(db:exec("INSERT INTO declared_v1 VALUES ('d','test',x'',0,1,'origin','')"))
   assert(db:exec("INSERT INTO stores_v1 VALUES ('address','digest',1)"))
   assert(db:exec("INSERT INTO observed_v1 VALUES ('rest',x'','digest','d',1)"))
@@ -100,7 +102,7 @@ end
 local function test_whole_verdicts_never_vacuum_or_delete_active_rows(tmp: string)
   local path = tmp .. "/verdicts.db"
   local db = database(path, formats.verdicts)
-  assert(db:exec("INSERT INTO stores_v1 VALUES ('address','digest',1)"))
+  assert(db:exec("INSERT INTO observed_v1 VALUES ('rest',x'','digest','d',1)"))
   assert(db:close())
   local before = assert(Fs.read(path))
   local result = trim(path, "verdicts")
@@ -431,12 +433,12 @@ end
 local function test_one_failed_verdict_file_suppresses_the_aggregate_save(tmp: string)
   local healthy, broken = tmp .. "/healthy.db", tmp .. "/broken.db"
   local db = database(healthy, formats.verdicts)
-  assert(db:exec("INSERT INTO stores_v1 VALUES ('a','d',1)"))
+  assert(db:exec("INSERT INTO observed_v1 VALUES ('rest',x'','digest','d',1)"))
   assert(db:close())
   assert(Fs.write(broken, "unreadable active cache"))
   local result = maintenance.run({ family = "verdicts", paths = { healthy, broken }, whole = true })
   assert(not result.complete and result.report.digest == nil)
   assert(#result.report.files == 2 and support.nth(result.report.files, 1).state == "kept" and
       support.nth(result.report.files, 1).kept == 1 and support.nth(result.report.files, 2).state == "failed")
-  assert(count(healthy, "stores_v1") == 1 and assert(Fs.read(broken)) == "unreadable active cache")
+  assert(count(healthy, "observed_v1") == 1 and assert(Fs.read(broken)) == "unreadable active cache")
 end

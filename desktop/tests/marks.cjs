@@ -59,6 +59,14 @@ const desk=async()=>{
  await put('marks.svg','<svg');await t.type('open pen');await p.waitForSelector('#pen:not([hidden])');await stroke([[600,700],[700,700]]);
  ok('a file that is no picture is told of, and kept',/^marks\.svg: \S/.test(await p.locator('#pen > p').textContent())&&await file()==='<svg',await p.locator('#pen > p').textContent());await press('Done');
  await t.type('rm marks.svg');await t.idle();await wait(400);ok('rm marks.svg takes them away',!(await seen('')).length);
+ // Another program writes the file while a stroke is kept.
+ await put('marks.svg','<svg xmlns="http://www.w3.org/2000/svg"/>');await wait(300);await p.evaluate(()=>{const k=tab.kernel,read=k.bytes.bind(k);let late=true;k.bytes=async path=>{const got=await read(path);if(path==='marks.svg'&&late){late=false;await k.write(path,new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><g transform="translate(300 40)"><circle id="other" r="9"/></g></svg>'));}return got;};});
+ await t.type('open pen');await p.waitForSelector('#pen:not([hidden])');await stroke([[600,700],[700,700]]);await wait(300);
+ ok('a stroke loses nothing that another wrote meanwhile',/id="other"/.test(await file())&&(await seen('#marks')).length===2,await file());ok('whose place is by its translate',(await seen('#marks')).some(at=>near(at,{x:300,y:40})),await seen('#marks'));
+ // A palm beside a pen.
+ await p.evaluate(()=>{const sheet=document.querySelector('#pen > svg'),tell=(type,pointerId,pointerType,clientX,clientY)=>sheet.dispatchEvent(new PointerEvent(type,{pointerId,pointerType,clientX,clientY,isPrimary:true,bubbles:true}));sheet.setPointerCapture=()=>{};tell('pointerdown',71,'pen',100,690);tell('pointermove',71,'pen',150,690);tell('pointerdown',72,'touch',900,800);tell('pointermove',72,'touch',905,800);tell('pointermove',71,'pen',200,690);tell('pointerup',72,'touch',905,800);tell('pointerup',71,'pen',200,690);delete sheet.setPointerCapture;});await wait(400);
+ ok('a palm changes no stroke',/M100 690L150 690L200 690"/.test(await file()),(await file()).slice(-400));
+ await press('Text');await p.mouse.click(300,720);await p.keyboard.type('sk-or-v1-0123456789abcdef no');await p.keyboard.press('Enter');await wait(300);ok('nor does a key that is typed as a note',/ no<\/text>/.test(await file())&&!/0123456789/.test(await file()),(await file()).slice(-300));await press('Done');await t.type('rm marks.svg');await t.idle();await wait(300);
  // No key goes into the file.
  await t.type('echo sk-or-v1-0123456789abcdef hello');await t.idle();await t.type('open pen');await p.waitForSelector('#pen:not([hidden])');const key=await word('.first .term > :last-child, .first .term','hello');
  await stroke([[key.x-240,key.y+key.height+1],[key.x+key.width,key.y+key.height+1]]);ok('no key goes into the file',/hello/.test(await file())&&!/0123456789/.test(await file()),await file());
@@ -77,7 +85,14 @@ const phone=async()=>{
  ok('phone: a finger draws',/ring around "n4"/.test(await h.file()),await h.file());await p.screenshot({path:L.dir+'/marks-phone.png'});
  await p.locator('.pens').getByRole('button',{name:'Text',exact:true}).tap();await p.touchscreen.tap(300,300);await p.keyboard.type('here');await p.keyboard.press('Enter');await h.wait(300);
  const was=await h.word('.window.front .colors','n4'),kept=await h.file(),two=far=>[[200-far,300],[200+far,300]];await at('touchStart',two(40)[0]);await at('touchStart',...two(40));for(const far of [50,70,90,120])await at('touchMove',...two(far));await at('touchEnd');await h.wait(200);const large=await h.word('.window.front .colors','n4');
- ok('phone: two fingers zoom, and draw nothing',large.width>was.width*2.5&&await h.file()===kept,[was,large]);await p.screenshot({path:L.dir+'/marks-phone-large.png'});ok('phone: and writes',/the note "here"/.test((await h.titles())[1]),await h.titles());
+ ok('phone: two fingers zoom, and draw nothing',large.width>was.width*2.5&&await h.file()===kept,[was,large]);await p.screenshot({path:L.dir+'/marks-phone-large.png'});ok('phone: and writes',/the note "here"/.test((await h.titles())[1]),await h.titles());await h.press('Done');
+ // The keyboard takes half of the screen, played as in phone.cjs.
+ await t.ctx.addInitScript(SEEN);await p.reload();await t.idle();await h.wait(1200);await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.node.querySelector('.editor'))));await h.wait(300);const low=await h.word('.window.front .colors','n24');
+ await h.begin();await p.locator('.pens').getByRole('button',{name:'Text',exact:true}).tap();await p.touchscreen.tap(low.x+90,low.y+8);await p.evaluate(()=>keyboard(450));await h.wait(300);
+ const field=await p.locator('#pen > input').boundingBox();await p.keyboard.type('low');await p.keyboard.press('Enter');await p.evaluate(()=>keyboard(0));await h.wait(400);
+ ok('phone: a note below the keyboard is seen',field.y+field.height<=450,field);ok('phone: and is on its line',/the note "low" beside .*line 25$/.test((await h.titles()).at(-1)),await h.titles());
  await t.ctx.close();
 };
+const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let kept=null;self.keyboard=height=>{kept=height?{height,offsetTop:0}:null;to.dispatchEvent(new Event('resize'));};
+ for(const name of ['height','offsetTop','scale'])Object.defineProperty(to,name,{get:()=>kept?.[name]??real[name]});Object.defineProperty(self,'visualViewport',{value:to,configurable:true});})()`};
 desk().then(phone).catch(error=>{console.log('FAIL',error);process.exit(1);});

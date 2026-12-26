@@ -4,7 +4,7 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": false,
-  "durable_objects": {"bindings": [{"name": "BOX", "class_name": "Box"}, {"name": "INVITE", "class_name": "Invite"}]},
-  "migrations": [{"tag": "1", "new_sqlite_classes": ["Box", "Invite"]}],
+  "durable_objects": {"bindings": [{"name": "BOX", "class_name": "Box"}, {"name": "INVITES", "class_name": "Invites"}]},
+  "migrations": [{"tag": "1", "new_sqlite_classes": ["Box", "Invite"]}, {"tag": "2", "new_sqlite_classes": ["Invites"], "deleted_classes": ["Invite"]}],
   "ratelimits": [{"name": "LIMIT", "namespace_id": "6801", "simple": {"limit": 600, "period": 60}}]
 }

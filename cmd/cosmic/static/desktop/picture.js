@@ -37,7 +37,7 @@ export async function imaged({change = () => {}, cut} = {}) {
   image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${markup}</foreignObject></svg>`);
   await image.decode();
   const {x, y, width: wide, height: high} = cut ?? {x: 0, y: 0, width, height};
-  for (const scale of [1, .75, .5]) {
+  for (let scale = 1; scale > .1; scale *= .75) {
     const canvas = document.createElement('canvas'), sheet = canvas.getContext('2d');
     canvas.width = Math.max(1, wide * scale); canvas.height = Math.max(1, high * scale);
     sheet.fillStyle = [document.body, root].map(node => node ? of(node) : none).find(one => one !== none) ?? '#fff';
@@ -69,7 +69,7 @@ function masked(copy) {
   for (const node of copy.querySelectorAll('input[value]')) node.setAttribute('value', node.type === 'password' ? '' : bare(node.getAttribute('value')));
 }
 
-/** A picture of the window `w` of `all`, without its title bar, or of the whole desktop. A question of the page's, the pen and a key that is typed are in none. */
+/** A picture of the window `w` of `all`, without its title bar, or of the whole desktop. No dialog is in one, as it may show a key, nor the pen. What looks like a key is left out of all but a drawing, which an agent wrote. */
 export async function pictured(all, w) {
   // A drawing gives its own picture, and no other frame lets one be made.
   const seen = w ? [w] : all, inner = new Map(await Promise.all(seen.flatMap(one => [...one.node.querySelectorAll('iframe')].filter(frame => frame.checkVisibility()).map(async frame => {
@@ -80,7 +80,7 @@ export async function pictured(all, w) {
   const at = desk.getBoundingClientRect(), of = w?.body.getBoundingClientRect(), zoom = at.width / desk.offsetWidth;
   const box = w && {x: desk.offsetLeft + (of.x - at.x) / zoom, y: desk.offsetTop + (of.y - at.y) / zoom, width: w.body.clientWidth, height: w.body.clientHeight};
   const url = await imaged({cut: box, change: (copy, twin) => {
-    for (const gone of copy.querySelectorAll('link, title, meta, #ask, #pen, #gate, #loading, #comment')) gone.remove();
+    for (const gone of copy.querySelectorAll('link, title, meta, dialog, [popover], #ask, #pen, #gate, #loading, #comment')) gone.remove();
     twin(desk).style.transform = '';
     if (w) { for (const one of all) if (one !== w) twin(one.node)?.remove(); copy.querySelector('#working')?.remove(); twin(w.node).classList.add('front'); }
     for (const frame of copy.querySelectorAll('iframe')) {

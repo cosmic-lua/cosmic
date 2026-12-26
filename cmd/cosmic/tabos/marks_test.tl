@@ -84,6 +84,17 @@ local function test_marks_are_added_and_taken_away()
   assert(answer(two)["text"] == nil, "nothing changed")
 end
 
+local function test_what_another_wrote_stays()
+  local theirs = '<svg xmlns="http://www.w3.org/2000/svg"><g id="a" transform="translate(300 400)"><circle r="20"/><image href="x"/></g></svg>'
+  local dot: Json.Value = { x = 0, y = 0, points = Json.array({ 5, 6 }), words = Json.array({}) }
+  local text = assert(Json.string_of(answer(theirs, { add = dot })["text"]))
+  assert(text:find('<g id="a" transform="translate(300 400)"><circle r="20"/><image href="x"/></g>', 1, true) ~= nil, text)
+  local marks = assert(Marks.read(text))
+  assert(#marks == 2 and assert(marks[1]).x == 300 and assert(marks[1]).y == 400, text)
+  local many, why = Marks.read("<svg>" .. ("<circle/>"):rep(2001) .. "</svg>")
+  assert(many == nil and tostring(why):find("more than", 1, true) ~= nil)
+end
+
 local function test_only_known_shapes_are_drawn()
   local marks = assert(Marks.read('<svg xmlns="http://www.w3.org/2000/svg"><script>x</script><image href="http://a"/>' ..
       '<g stroke="red" data-window="3"><circle cx="5" cy="6" r="7" onload="x" fill="url(#a)" style="x"/><foreignObject><p/></foreignObject></g><text x="1" y="2">hi</text></svg>'))
