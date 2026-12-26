@@ -12,7 +12,8 @@
 ---   on the loopback, as from a proxy (`trusted_proxy = { "loopback" }`). A WebSocket does not.
 --- - One copy of it runs for the whole world. It keeps its files in /data, its working directory and HOME,
 ---   and a SQLite database works there. All else is gone at the next start.
---- - With `--near`, each place where people come in at Cloudflare has a copy of its own close by, so an answer has a short way.
+--- - With `--near`, each place where people come in at Cloudflare has a copy of its own, as near as
+---   Cloudflare hosts them, so an answer has a short way.
 ---   No file is kept, in /data neither: what is to stay goes to a store that the copies share, by https. Every deploy says
 ---   which it is: one with no `--near` after it is one copy again, with the files that it had.
 --- - It is stopped with no signal soon after its last request, and starts again with the next. So work that waits for a time

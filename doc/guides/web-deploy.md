@@ -297,8 +297,8 @@ keeps to this:
   WebSocket does not reach it.
 
 One copy runs for the whole world, as it holds the files. With `--near` each
-of Cloudflare's locations where people come in has a copy of its own, close to them. These
-keep no file, so what is to stay goes to a store that they share.
+of Cloudflare's locations where people come in has a copy of its own, as near to them as
+it hosts them. These keep no file, so what is to stay goes to a store that they share.
 
 ## the tests
 
