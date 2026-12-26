@@ -31,8 +31,9 @@ async function selected(page) {
   const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = from => ({words: page.bare(words), from, w, at});
   if (within.matches('.talk *') && !within.closest('.term')) return said(within.matches('.mine') ? (/^(“[^]*?” says: |From [^]*?:\n\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that') : 'you wrote that');
   if (within.closest('.term')) return said(`in the terminal of window ${w.id}`);
-  if (within.matches('.body')) return said(`in window ${w.id}, ${JSON.stringify(w.name ?? w.heading())}`);
-  const path = JSON.stringify(w.key.replace(/^text /, ''));
+  // An app has no file of its own to name.
+  if (within.matches('.body') || !w.path) return said(`in window ${w.id}, ${JSON.stringify(w.name ?? w.heading())}`);
+  const path = JSON.stringify(w.path);
   if (within.matches('.text')) { const before = range.cloneRange(); before.selectNodeContents(within); before.setEnd(range.startContainer, range.startOffset); const start = before.toString().length; return said(`${path}, ${lines(within.textContent, start, start + words.length)}`); }
   // Rendered: its line is known where the file has the words once.
   const {text} = await w.says(), first = words.trim().split('\n')[0].slice(0, 60), found = text.indexOf(first);

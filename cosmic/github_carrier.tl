@@ -12,8 +12,9 @@
 --- field by field, their bytes are made again here, and each is refused
 --- unless its hash is the one asked for. A file's bytes come from
 --- raw.githubusercontent.com where the repository is public, which
---- counts against no limit of the API, and else, or where those are not
---- the file's, from the API.
+--- counts against no limit of the API. The texts of a private one come
+--- from the GraphQL API, many in one request. What neither gives, or
+--- gives wrong, comes from the REST API, a file in each request.
 ---
 --- A push makes the same objects on GitHub, holds each to the same hash,
 --- and moves the branch last and only forward, so a push that stops half
@@ -64,8 +65,10 @@ local REPLY_MOST <const> = 150 * 1024 * 1024
 local FILES_MOST <const> = 1 << 30
 --- The longest commit message to try with two zones that differ, some 7000 hashes of it.
 local MESSAGE_MOST <const> = 64 * 1024
---- How many files are asked for at once.
-local AT_ONCE <const> = 16
+--- How many files are asked for at once: of the host of public files, and of the API, which slows who asks for many.
+local RAW_AT_ONCE <const>, API_AT_ONCE <const> = 64, 16
+--- How many files one request for texts names, how long one of them and all of them are at most, and how many such requests go at once.
+local TEXTS_MOST <const>, TEXT_MOST <const>, TEXTS_BYTES <const>, TEXTS_AT_ONCE <const> = 100, 256 * 1024, 1024 * 1024, 8
 --- The most branches read, 100 to a page.
 local REF_PAGES <const> = 50
 --- Where the files of public repositories are.
@@ -166,6 +169,8 @@ local record Entry
   mode: string
   kind: string
   oid: string
+  --- How long a file is.
+  size: integer
 end
 
 --- A file to bring, and one commit and path it is at.
@@ -173,6 +178,7 @@ local record File
   oid: string
   commit: string
   path: string
+  size: integer
 end
 
 --- The bytes of the tree whose entries are `entries`, `path` their name alone.
@@ -204,7 +210,7 @@ local function entries_of(reply: Json.Value): ({Entry}, boolean) | (nil, Failure
     if path == nil or mode == nil or kind == nil or oid == nil or not is_oid(oid) then
       return refuse("a tree's reply has an entry with no path, mode, type or sha")
     end
-    out[#out + 1] = { path = path, mode = mode, kind = kind, oid = oid }
+    out[#out + 1] = { path = path, mode = mode, kind = kind, oid = oid, size = Json.integer_of(e["size"]) or 0 }
   end
   return out, Json.boolean_of(object["truncated"]) == true
 end
@@ -307,11 +313,11 @@ local class Carrier is Git.Carrier
     return true
   end
 
-  --- Adds each tree under the tree `oid` the store lacks to `objects`, and
+  --- Hands on each tree under the tree `oid` the store lacks, and
   --- each file it lacks to `files`. `at` is the commit's oid and the path
   --- of the tree in it, with a `/` at its end where there is one.
   function trees(self, oid: string, commit: string, at: string, wanted: Git.Wanted, seen: mut {string:boolean},
-                 objects: mut {Git.Carried.Item}, files: mut {File}, depth: integer): (true) | (nil, Failure)
+                 files: mut {File}, depth: integer): (true) | (nil, Failure)
     if seen[oid] == true or wanted.has(oid) then return true end
     if depth > 128 then return refuse("a tree is more than 128 lists deep") end
     local got, why = self:get("git/trees/" .. oid .. "?recursive=1")
@@ -341,12 +347,12 @@ local class Carrier is Git.Carrier
       if into == nil then
         return refuse("tree " .. oid .. " lists " .. e.path .. " and not its directory")
       end
-      into[#into + 1] = { path = leaf or e.path, mode = e.mode, kind = e.kind, oid = e.oid }
+      into[#into + 1] = { path = leaf or e.path, mode = e.mode, kind = e.kind, oid = e.oid, size = e.size }
       if e.kind == "blob" and seen[e.oid] == nil and not wanted.has(e.oid) then
         seen[e.oid] = true
-        files[#files + 1] = { oid = e.oid, commit = commit, path = at .. e.path }
+        files[#files + 1] = { oid = e.oid, commit = commit, path = at .. e.path, size = e.size }
       elseif not whole and e.kind == "tree" then
-        local ok, trouble = self:trees(e.oid, commit, at .. e.path .. "/", wanted, seen, objects, files, depth + 1)
+        local ok, trouble = self:trees(e.oid, commit, at .. e.path .. "/", wanted, seen, files, depth + 1)
         if not ok then return nil, trouble end
       end
     end
@@ -358,26 +364,28 @@ local class Carrier is Git.Carrier
           return refuse("what GitHub lists for tree " .. name .. " is not that tree")
         end
         seen[name] = true
-        objects[#objects + 1] = { kind = "tree", data = data }
+        wanted.take("tree", data)
       end
     end
     return true
   end
 
-  --- The bytes of `file`: refused unless they are what its oid names.
-  function file(self, file: File): (string) | (nil, Failure)
-    if self.public == true and self.repo.host == "github.com" then
-      local path = file.path:gsub("[^/]+", function(part: string): string
-        return Url.escape(part)
-      end)
-      local got, _ = JsonApi.send({
-        module = "github", method = "GET", label = file.path, token = "", accept = "*/*",
-        url = RAW .. "/" .. self.repo.owner .. "/" .. self.repo.name .. "/" .. file.commit .. "/" .. path,
-        timeout_ns = self.opts.timeout_ns, request = self.opts.request, classical = true, max_bytes = REPLY_MOST,
-        want = { 200 },
-      })
-      if got ~= nil and name_of("blob", got.body) == file.oid then return got.body end
-    end
+  --- The bytes of `file` from the host of public files, or nil where they are not what its oid names.
+  function raw_file(self, file: File): string?
+    local path = file.path:gsub("[^/]+", function(part: string): string
+      return Url.escape(part)
+    end)
+    local got, _ = JsonApi.send({
+      module = "github", method = "GET", label = file.path, token = "", accept = "*/*",
+      url = RAW .. "/" .. self.repo.owner .. "/" .. self.repo.name .. "/" .. file.commit .. "/" .. path,
+      timeout_ns = self.opts.timeout_ns, request = self.opts.request, classical = true, max_bytes = REPLY_MOST,
+      want = { 200 },
+    })
+    return if got ~= nil and name_of("blob", got.body) == file.oid then got.body else nil end
+  end
+
+  --- The bytes of `file` from the API: refused unless they are what its oid names.
+  function api_file(self, file: File): (string) | (nil, Failure)
     local got, why = self:get("git/blobs/" .. file.oid)
     if got == nil then return nil, why end
     local content = Json.string_of((Json.object_of(got) or {})["content"])
@@ -390,40 +398,132 @@ local class Carrier is Git.Carrier
     return data
   end
 
-  --- Brings `files`, [`AT_ONCE`] at a time, into `objects`.
-  function all_files(self, files: {File}, objects: mut {Git.Carried.Item}): (true) | (nil, Failure)
-    local next_one, done, bytes = 1, 0, 0
+  --- What GitHub's GraphQL API tells of the texts of `files`, by their place in the list, in one request; nil where it tells none.
+  --- A binary file has none there, and a long one is cut.
+  function texts(self, files: {File}): {integer: string}?
+    local asked: mut {string} = {}
+    for i, file in ipairs(files) do
+      asked[i] = ('b%d:object(oid:"%s"){...on Blob{text}}'):format(i, file.oid)
+    end
+    local body, _ = Json.encode({ query = ('query{repository(owner:"%s",name:"%s"){%s}}'):format(self.repo.owner, self.repo.name,
+      table.concat(asked, " ")) })
+    if body == nil then return nil end
+    local got, _ = JsonApi.send({
+      module = "github", method = "POST", label = "/graphql", token = self.token, accept = "application/json", body = body,
+      url = self.repo.api .. "/graphql", timeout_ns = self.opts.timeout_ns, request = self.opts.request, classical = true,
+      max_bytes = REPLY_MOST, want = { 200 },
+    })
+    if got == nil then return nil end
+    local reply, _ = Json.decode_object(got.body)
+    local repository = Json.object_of((Json.object_of((reply or {})["data"]) or {})["repository"])
+    if repository == nil then return nil end
+    local out: mut {integer: string} = {}
+    for i, file in ipairs(files) do
+      local text = Json.string_of((Json.object_of(repository["b" .. tostring(i)]) or {})["text"])
+      if text ~= nil and name_of("blob", text) == file.oid then out[i] = text end
+    end
+    return out
+  end
+
+  --- Brings `files`, by the way that brings most at once and then what it left by the next: many texts in one
+  --- request, which takes a token; one file in each of the host of public files; and one in each of the API.
+  function all_files(self, files: {File}, wanted: Git.Wanted): (true) | (nil, Failure)
+    local done, bytes = 0, 0
     local failed: Failure? = nil
     local progress = self.opts.progress
-    Poll.within(function()
-      local tasks: mut {Poll.Task} = {}
-      for _ = 1, math.min(AT_ONCE, #files) do
-        local task = Poll.spawn(function()
-          while failed == nil do
-            local file = files[next_one]
-            if file == nil then return end
-            next_one = next_one + 1
-            local data, why = self:file(file)
-            if data == nil then
-              failed = failed or why
-              return
+    local function keep(data: string)
+      bytes = bytes + #data
+      if bytes > FILES_MOST then
+        failed = failed or Failure.new("github: the files to bring hold more than 1 GiB")
+        return
+      end
+      wanted.take("blob", data)
+      done = done + 1
+      if progress ~= nil then progress(done, #files) end
+    end
+    --- Does `work` for each number up to `count`, `at_once` of them at a time, until one fails.
+    local function each(count: integer, at_once: integer, work: function(i: integer))
+      local next_one = 1
+      Poll.within(function()
+        local tasks: mut {Poll.Task} = {}
+        for _ = 1, math.min(at_once, count) do
+          local task = Poll.spawn(function()
+            while failed == nil and next_one <= count do
+              local i = next_one
+              next_one = next_one + 1
+              work(i)
             end
-            bytes = bytes + #data
-            if bytes > FILES_MOST then
-              failed = failed or Failure.new("github: the files to bring hold more than 1 GiB")
-              return
-            end
-            objects[#objects + 1] = { kind = "blob", data = data }
-            done = done + 1
-            if progress ~= nil then progress(done, #files) end
+          end)
+          tasks[#tasks + 1] = task
+        end
+        for _, task in ipairs(tasks) do
+          local ended, why = task:join()
+          if not ended then failed = failed or why end
+        end
+      end)
+    end
+
+    local left = files
+    -- Measured on 6,000 files: one in each request of the file host is as fast as this for public ones.
+    if self.public ~= true and self.token ~= "" and self.repo.host == "github.com" then
+      local missed: mut {File} = {}
+      local lists: mut {mut {File}} = {}
+      local list: mut {File} = {}
+      local size = 0
+      for _, file in ipairs(files) do
+        if file.size > TEXT_MOST then
+          missed[#missed + 1] = file
+          continue
+        end
+        if #list == TEXTS_MOST or size + file.size > TEXTS_BYTES then
+          lists[#lists + 1] = list
+          list, size = {}, 0
+        end
+        list[#list + 1] = file
+        size = size + file.size
+      end
+      lists[#lists + 1] = list
+      -- One that fails is asked once more, and after some in a row that failed twice the others are not asked.
+      local refused = 0
+      each(#lists, TEXTS_AT_ONCE, function(i: integer)
+        local some = lists[i]!
+        local texts: {integer: string}? = nil
+        for _ = 1, 2 do
+          if texts == nil and #some > 0 and refused < TEXTS_AT_ONCE then
+            texts = self:texts(some)
+          end
+        end
+        refused = if texts == nil then refused + 1 else 0 end
+        for at, file in ipairs(some) do
+          local text = if texts ~= nil then texts[at] else nil end
+          if text ~= nil then keep(text) else missed[#missed + 1] = file end
+        end
+      end)
+      left = missed
+    end
+    if self.public == true and self.repo.host == "github.com" then
+      -- Twice, as a connection that breaks takes with it all that were asked for, and without a token the API answers few.
+      for _, at_once in ipairs({ RAW_AT_ONCE, API_AT_ONCE }) do
+        local missed: mut {File} = {}
+        -- How many it did not give, one after the other: a host that gives none is not asked for all.
+        local refused = 0
+        each(#left, at_once, function(i: integer)
+          local file = left[i]!
+          local data = if refused < at_once then self:raw_file(file) else nil end
+          if data ~= nil then
+            refused = 0
+            keep(data)
+          else
+            refused = refused + 1
+            missed[#missed + 1] = file
           end
         end)
-        tasks[#tasks + 1] = task
+        left = missed
       end
-      for _, task in ipairs(tasks) do
-        local ended, why = task:join()
-        if not ended then failed = failed or why end
-      end
+    end
+    each(#left, API_AT_ONCE, function(i: integer)
+      local data, why = self:api_file(left[i]!)
+      if data == nil then failed = failed or why else keep(data) end
     end)
     local why = failed
     if why ~= nil then return nil, why end
@@ -433,7 +533,6 @@ local class Carrier is Git.Carrier
   function bring(self, wanted: Git.Wanted): (Git.Carried) | (nil, Failure)
     local known, ktrouble = self:about()
     if not known then return nil, ktrouble end
-    local objects: mut {Git.Carried.Item} = {}
     local files: mut {File} = {}
     local seen: mut {string:boolean} = {}
     local cut: mut {string} = {}
@@ -472,13 +571,13 @@ local class Carrier is Git.Carrier
         if data == nil then
           return refuse("commit " .. oid .. " cannot be made again from what GitHub's API tells of it")
         end
-        objects[#objects + 1] = { kind = "commit", data = data }
+        wanted.take("commit", data)
       end
       local tree = Json.string_of((Json.object_of(fields["tree"]) or {})["sha"])
       if tree == nil or not is_oid(tree) then
         return refuse("the reply for commit " .. oid .. " names no tree")
       end
-      local ok, ttrouble = self:trees(tree, oid, "", wanted, seen, objects, files, 1)
+      local ok, ttrouble = self:trees(tree, oid, "", wanted, seen, files, 1)
       if not ok then return nil, ttrouble end
       local parents = Json.array_of(fields["parents"]) or {}
       if depth ~= nil and level >= depth then
@@ -497,9 +596,9 @@ local class Carrier is Git.Carrier
         end
       end
     end
-    local came, ftrouble = self:all_files(files, objects)
+    local came, ftrouble = self:all_files(files, wanted)
     if not came then return nil, ftrouble end
-    return { objects = objects, cut = cut, uncut = uncut }
+    return { cut = cut, uncut = uncut }
   end
 
   --- Sends `body` to `path` of the repository, and refuses an answer that

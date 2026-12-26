@@ -60,7 +60,8 @@
 ---                   block, and `carried`: from then on a request sends
 ---                   the summary, the `carried` messages before that one,
 ---                   and what follows, and the request for a summary what
----                   came before those
+---                   came before those. A message that holds a `clear`
+---                   block marks that a request sends only what follows
 ---
 --- A database of an older version is brought up to date as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
@@ -286,6 +287,9 @@ UPDATE messages SET
 DROP TABLE replied;
 ]]
 
+--- Version 8 adds no table: a message may be the mark of a clear, which a cosmic that does not know it would send.
+local CLEARS <const> = "SELECT 1"
+
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -367,7 +371,7 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -457,6 +461,13 @@ end
 function Sessions.keep_allowed(db: Sqlite.Handle, id: integer, does: string, given: string): (true) | (nil, Failure)
   local ok, why = db:run([[INSERT INTO allowed (session, does, given) VALUES (?1, ?2, ?3)
     ON CONFLICT (session, does, given) DO UPDATE SET times = times + 1]], { { integer = id }, { text = does }, { text = given } })
+  if not ok then return nil, why end
+  return true
+end
+
+--- Forgets what auto mode let by in session `id`, as the talk that asked for it is over.
+function Sessions.forget_allowed(db: Sqlite.Handle, id: integer): (true) | (nil, Failure)
+  local ok, why = db:run("DELETE FROM allowed WHERE session = ?1", { { integer = id } })
   if not ok then return nil, why end
   return true
 end

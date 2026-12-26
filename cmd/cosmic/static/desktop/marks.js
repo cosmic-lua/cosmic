@@ -6,7 +6,7 @@ import {bare, barred} from './terminal.js';
 export const FILE = 'marks.svg';
 /** A point of the pen is this far from the last, a word this far from a mark may be what it is about, a line beside a text is about so much of it, a finger is so wide, and a line ends so little outside of its window, in pixels. */
 const STEP = 2, AROUND = 70, LINE = 600, FINGER = 9, EDGE = 20, SAMPLES = 60, ZOOM_MOST = 6, WORDS_MOST = 400, UNDO_MOST = 50, TRIES = 5;
-const SCROLLS = '.term, .text, .page, .talk, .guide, .app, .out, textarea';
+const SCROLLS = '.term, .text, .page, .talk, .guide, .app:not(:has(.ui-editor)), .out, textarea';
 const drawn = (name, attributes = {}, ...parts) => { const node = document.createElementNS('http://www.w3.org/2000/svg', name); for (const key in attributes) node.setAttribute(key, attributes[key]); node.append(...parts); return node; };
 const made = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
 const holds = (box, x, y) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;

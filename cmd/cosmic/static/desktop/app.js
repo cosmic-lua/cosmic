@@ -4,7 +4,7 @@ import {invitation, invitations, stores as invited_to_store, waiting as invited}
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, told, variables} from './look.js';
-import {Agent, Asker, Hosts, named, plainly, reached, shows_file} from './agent.js';
+import {Agent, Asker, Hosts, named, plainly, reached} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
@@ -16,7 +16,8 @@ import {dropping, raster} from './drop.js';
 import {commenting, quoted} from './comment.js';
 import {finder, finding} from './find.js';
 import {FILE as MARKS, marking} from './marks.js';
-import {colored, editor} from './highlight.js';
+import {imaged, pictured} from './picture.js';
+import {colored} from './highlight.js';
 import {HOLD_MS, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 import {follow, taps} from './taps.js';
@@ -87,7 +88,9 @@ async function stores() {
   return all.sort((a, b) => b.whole - a.whole || b.made - a.made);
 }
 const lines = [];
-function note(text) { lines.push(`${new Date().toLocaleTimeString()}  ${text}`); if (lines.length > 500) lines.shift(); windows.get('log')?.draw(); }
+/** The window of the log is told of many lines at once, and not of its own, `by` 'log'. */
+let logged = null;
+function note(text, by) { lines.push({at: new Date().toLocaleTimeString(), text: String(text)}); if (lines.length > 500) lines.shift(); if (by !== 'log') logged ??= setTimeout(() => { logged = null; windows.get('log')?.ticks?.(); }, 300); }
 /** The bytes of `answer`, which are more than its sender may give where they are over 2 MiB. */
 async function limited(answer) {
   const parts = []; let size = 0;
@@ -138,7 +141,6 @@ const on = {
   files() {
     looking ??= setTimeout(() => {
       looking = null;
-      for (const w of windows.values()) if (w.fresh && !w.unsaved) w.fresh().catch(error => note(error.message));
       painted().catch(error => note(error.message));
     }, 150);
   },
@@ -313,7 +315,7 @@ events.heard = event => { if (event.what === 'opened' || event.what === 'closed'
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of [...windows.values(), ...ahead.values()]) w.follows?.(path, from); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { for (const w of [...windows.values(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -479,7 +481,7 @@ function splash(title, text, act, does, more = false) {
 }
 /** Keeps what is typed in the editors before another desktop comes, or fails where one has too much for that. */
 async function typed_kept() {
-  for (const w of windows.values()) if (w.unsaved && w.body.querySelector('textarea').value.length > 1 << 20) throw new Error(`${named(w)} has text that is not saved: save it first`);
+  for (const w of windows.values()) if (w.unkept?.()?.length > (w.path === undefined ? 0 : 1 << 20)) throw new Error(`${named(w)} has text that is not saved: save it first`);
   await keepShape();
 }
 /** The time here, as the end of a folder's name. */
@@ -704,7 +706,7 @@ function shape() {
     if (w.chat && !w.terminal && w.chat.unsent()) one.draft = w.chat.unsent();
     if (w.label) one.label = w.label;
     // A part of one would be saved over the whole.
-    if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= 1 << 20) one.draft = value; }
+    const draft = w.unkept?.(); if (w.path !== undefined && draft?.length <= 1 << 20) one.draft = draft;
     return one;
   });
   return JSON.stringify({name: NAME, all: [...later, ...skipped.filter(one => !all.some(({key, app, page}) => one.app ? app === one.app : one.page ? page?.url === one.page.url : key === one.key)), ...all]});
@@ -739,7 +741,7 @@ function anew(one) {
   if (one.app) { opened(one.app).then(w => placedAs(w, one)).catch(error => note(error.message)); return null; }
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
-  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
+  if (one.key.startsWith('view ')) { view(one.key.slice(5)).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
   else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) { const {text} = chat(Number(one.key.slice(5) || 1), one.name).chat; if (one.draft) { text.value = one.draft; text.dispatchEvent(new Event('input')); } } else return null;
   return placedAs(windows.get(one.key), one);
@@ -807,7 +809,7 @@ async function dressed(css) {
   return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node).concat($('all'), $('speak') ?? []));
 }
 const desk = {
-  hosts, runs: doing, stop: stops,
+  hosts, runs: doing, stop: stops, drawn: (path, text) => kernel.drawn(path, encoder.encode(text)),
   /** The look of the desktop, or with `css` another one, which is a file of the person's. */
   async style(css) {
     if (css === undefined) return {css: await look(), variables: variables(), base: base(), problems: []};
@@ -819,7 +821,7 @@ const desk = {
   windows: stack,
   /** What the query `sql` finds in what the desktop measured of itself, up to now. */
   async measure(sql) { await Measure.flush(); return cosmic('measure', {sql}); },
-  size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front,
+  size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front, picture: w => pictured(stack(), w),
   open: name => { open(name); return windows.get(name); },
   browse: (url, agent) => browse(url, 'agent', {agent}),
   /** Shows the page `html`, which is kept as a file too: whoever changes the file sees the page change. */
@@ -874,7 +876,7 @@ const desk = {
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
-  machines: () => cosmic('machines'),
+  machines: () => cosmic('machines'), log: () => lines,
   /** The source of the app `name`: the person's, or the desktop's own. */
   async app(name) {
     const file = app_file(name), bytes = file && await kernel.bytes(file);
@@ -1028,11 +1030,11 @@ document.addEventListener('fullscreenchange', () => { if (document.fullscreenEle
 addEventListener('beforeunload', event => {
   if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log, guide, pen: () => pen.starts(), chat: () => chat(), agent: async () => { if (!talk()) return void chat(); const number = await unused_chat(); try { chat(number, undefined, talk()?.model); } finally { choosing.delete(number); } }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
+const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log: () => own('log'), guide, pen: () => pen.starts(), chat: () => chat(), agent: async () => { if (!talk()) return void chat(); const number = await unused_chat(); try { chat(number, undefined, talk()?.model); } finally { choosing.delete(number); } }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { if (/^chat \d+$/.test(name)) return void chat(Math.max(1, Number(name.slice(5)))); apps[name]()?.catch?.(error => note(error.message)); }
 /** The windows of the desktop's own that are apps (apps/ beside this file), each with its title and size. The person's file of the same name,
  *  apps/NAME.tl, takes its place. */
-const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
+const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340], log: ['Log', 560, 260], view: ['View', 640, 520], edit: ['Editor', 480, 560]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
 const own_text = file => fetch(new URL(file, import.meta.url)).then(got => { if (!got.ok) throw new Error(`${file} did not load: ${got.status}`); return got.text(); });
 /** The search over all windows and files, for `text` where there is one: it is typed there. */
 async function search(text) {
@@ -1073,101 +1075,79 @@ async function visit(path, agent, at) {
     if (typed_in && typed_in.node.contains(document.activeElement)) { front(typed_in); return typed_in; }
     return shown(await edit(path, undefined, false, at), agent);
   }
-  const edited = !/\.(md|svg|html?)$/i.test(path) && !is_app(path) && !windows.has('text ' + path) ? windows.get('edit ' + path) : null;
+  const edited = !/\.(md|svg|html?)$/i.test(path) && !is_app(path) && !windows.has('view ' + path) ? windows.get('edit ' + path) : null;
   if (!edited) return view(path, agent);
   front(edited); return edited;
 }
-/** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
- *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
+/** Shows the file `path` in a window, by the app `view`. What is no text and no picture, and a page of HTML, whose scripts run, goes in a frame of its own. */
 async function view(path, agent) {
   if (is_app(path)) return opened(path);
-  const {blob, type: kind} = await cosmic('read', {path}), bytes = new Uint8Array(await blob.arrayBuffer()), type = raster(bytes) ?? (/^image\/svg/.test(kind) ? 'image/svg+xml' : null);
-  if (type) {
-    const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${to64(bytes)}`});
-    const good = await image.decode().then(() => true, () => false);
-    const desk = $('desk'), most = Math.min(1, desk.clientWidth * .55 / image.naturalWidth, desk.clientHeight * .6 / image.naturalHeight);
-    const w = show('picture ' + path, good ? `${path}  ${image.naturalWidth} × ${image.naturalHeight}` : path, Math.max(280, image.naturalWidth * most + 2), Math.max(160, image.naturalHeight * most + 39));
-    w.body.replaceChildren(good ? image : el('p', 'This picture is damaged, or too large to show.', {className: 'empty'}));
-    w.says = async () => ({text: `(a picture, ${type}, ${image.naturalWidth} × ${image.naturalHeight}, the file ${path})`});
-    return shown(w, agent);
-  }
-  const text = /^text|json|javascript|xml/.test(kind) || !bytes.subarray(0, 4096).includes(0);
-  if (/html/.test(kind) || !text) return browse('tab:/' + encodeURIComponent(path), undefined, {agent});
-  const w = shown(show('text ' + path, path, 640, 520), agent);
-  w.says = async () => ({text: decoder.decode(bytes)});
-  if (!/\.md$/i.test(path)) {
-    const text = el('pre', null, {className: 'text', tabIndex: 0});
-    colored(text, decoder.decode(bytes), said => tab.colors(said, path)).catch(error => note(error.message)); w.body.replaceChildren(text);
-    return w;
-  }
-  const page = el('div', null, {className: 'page'});
-  page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
-  linked(page, to => {
-    // An agent may have written it: the address may tell the site what the agent read.
-    const fails = error => w.title(error.message);
-    if (/^https?:/.test(to)) asker.ask(`Go to ${to.slice(0, 1000)} ?`, `The page ${named(w)} has this link.`, {about: w.node}).then(yes => { if (yes) return browseOut(to); }).catch(fails);
-    else if (!/^(\w+:|#)/.test(to)) visit(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent).catch(fails);
-  });
-  w.body.replaceChildren(page);
+  const {blob, type} = await cosmic('read', {path}), head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer()), picture = !!raster(head) || /^image\/svg/.test(type);
+  if (!picture && (/html/.test(type) || (!/^text|json|javascript|xml/.test(type) && head.includes(0)))) return browse('tab:/' + encodeURIComponent(path), undefined, {agent});
+  const key = 'view ' + path, is_new = !windows.has(key), w = shown(show(key, path, 640, 520), agent);
+  if (!is_new) return w;
+  w.kind = () => picture ? 'picture' : 'text';
+  teal(Object.assign(w, {file: 'apps/view.tl', path, name: path}));
+  if (!picture) w.says = async () => ({text: decoder.decode(await tab.read(path))});
   return w;
 }
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'agent'); else open_out(to); }
-/** Opens `path` in an editor. `typing`: the person asked for it, and types in it next. */
+const TEXTS_MOST = 8 << 20, NOTHING_TO_FIND = {finds: () => ({look() {}, go() {}, drop() {}})};
+/** Opens `path` in the app `edit`. `typing`: the person asked for it, and types in it next. `at`: the line and column to show. */
 async function edit(path, draft, typing = false, at = null) {
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
-  if (is_new && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
-  if (w.unsaved) { w.goes(at); return w; }
-  // Where the person has none, one of the desktop's own is there to begin with.
-  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : own_name(path) ? encoder.encode(await own_text(path)) : new Uint8Array();
-  // The bar of a search is for the editor that goes.
-  seeks.gone(w);
-  const {node, text, draw, reveal, finds} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
-  text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
-  const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
-  // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it.
-  let wrote = null, typed = false;
-  const keeps = async value => {
-    const by = wrote, theirs = typed; wrote = null; typed = false;
-    if (by && await kernel.drawn(path, encoder.encode(value))) by.changed([path]);
-    if (!by || theirs) await tab.write(path, encoder.encode(value));
-  };
-  // A press on Save where nothing changed does not make an agent's text the person's.
-  const saved = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await keeps(value); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
-  save.onclick = saved;
-  // Saves it, and types the line that runs it, so that its words have a terminal to go to.
-  run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
-  text.addEventListener('keydown', event => {
-    if (!event.metaKey && !event.ctrlKey) return;
-    if (event.key === 's') { event.preventDefault(); saved(); } else if (event.key === 'Enter' && run.isConnected) { event.preventDefault(); run.click(); }
-  });
-  text.oninput = () => { typed = true; save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
-  if (draft !== undefined) w.unsaved = true;
-  // What another window or a program writes shows here, unless it would drop a change.
-  w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
-  w.says = async () => ({text: text.value}); w.finds = finds; w.saves = saved;
-  // As if it were typed, where the field can take the focus, so that Undo brings back what was there.
-  w.writes = (value, more, by) => {
-    const was = more && typed;
-    const had = document.activeElement, from = more ? text.value.length : 0;
-    text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
-    if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input')); }
-    wrote = by ?? (more ? wrote : null); typed = !by || was;
-    if (had !== text) { text.blur(); had?.focus({preventScroll: true}); }
-  };
-  tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
-  // The caret waits where a line of a table lacks its first word, or at the start.
-  const lacks = /\.csv$/.test(path) ? text.value.indexOf('\n,') + 1 : 0;
-  text.setSelectionRange(lacks, lacks);
-  // Brings a line in sight, which is then selected, or the place before a column of it, which cosmic counts in bytes.
-  w.goes = at => {
-    if (!at?.line) return;
-    const all = text.value.split('\n'), line = Math.min(at.line, all.length) - 1, from = all.slice(0, line).join('\n').length + (line > 0), {length} = all[line], column = decoder.decode(encoder.encode(all[line]).subarray(0, (at.column || 1) - 1)).length;
-    text.setSelectionRange(from + column, from + (at.column ? column : length)); reveal();
-  };
-  w.goes(at);
-  if (typing && !PHONE.matches) text.focus();
+  const area = () => w.body.querySelector('.ui-editor textarea');
+  if (is_new) {
+    if (!PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
+    teal(Object.assign(w, {file: 'apps/edit.tl', path, name: path, draft, unsaved: draft !== undefined}));
+    const says = w.says;
+    w.says = async () => area() ? {text: area().value} : says();
+    w.finds = done => (area()?.parentNode ?? NOTHING_TO_FIND).finds(done);
+    const field = () => area() ?? (() => { throw new Error(`the editor of ${path} does not run`); })();
+    // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it. Where nothing
+    // changed, an agent's text does not become the person's.
+    let wrote = null, typed = false, failed = '', writes = 0;
+    // Who wrote the last texts that the app was told, as one may be kept while the next is typed.
+    const sent = [], plain = text => text.replaceAll('\r\n', '\n');
+    w.sends = text => { const last = sent.at(-1); if (last?.text !== text) { sent.push({text, by: wrote, theirs: typed}); while (sent.length > 1 && sent.reduce((all, one) => all + one.text.length + 1000, 0) > TEXTS_MOST) sent.shift(); } else Object.assign(last, {by: wrote, theirs: typed}); };
+    w.body.addEventListener('input', () => { typed = true; });
+    w.keeps = async text => {
+      // What it was never told is the app's own.
+      const bytes = encoder.encode(text), of = sent.findLast(one => one.text === plain(text)), count = writes, {by, theirs} = of ?? {by: null, theirs: false};
+      try {
+        if (await tab.read(path).then(was => decoder.decode(was), () => null) !== text) {
+          if ((by || !of) && await kernel.drawn(path, bytes)) by?.changed([path]);
+          if (of && (!by || theirs)) await tab.write(path, bytes);
+        }
+      } catch (error) { failed = error.message; throw error; }
+      if (count === writes) { wrote = null; if (area()?.value === of?.text) typed = false; }
+      goes_on(path).catch(() => {});
+    };
+    w.saves = async () => {
+      failed = ''; field().dispatchEvent(new KeyboardEvent('keydown', {key: 's', ctrlKey: true, cancelable: true})); await w.settles();
+      if (failed || w.unsaved) throw new Error(failed || `${path} is not saved`);
+    };
+    // As if it were typed, where the field can take the focus, so that Undo brings back what was there.
+    w.writes = (value, more, by) => {
+      const text = field(); if (value.length + (more ? text.value.length : 0) > text.maxLength) throw new Error('the text is too large for an editor');
+      const was = more && typed, had = document.activeElement, from = more ? text.value.length : 0;
+      text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
+      if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input', {bubbles: true})); }
+      writes++; wrote = by ?? (more ? wrote : null); typed = !by || was;
+      if (had !== text) { text.blur(); had?.focus({preventScroll: true}); }
+    };
+    // Brings a line in sight, which is then selected, or the place before a column of it, which cosmic counts in bytes.
+    w.goes = at => {
+      const text = area(); if (!at?.line || !text) return;
+      const all = text.value.split('\n'), line = Math.min(at.line, all.length) - 1, from = all.slice(0, line).join('\n').length + (line > 0), {length} = all[line], column = decoder.decode(encoder.encode(all[line]).subarray(0, (at.column || 1) - 1)).length;
+      text.setSelectionRange(from + column, from + (at.column ? column : length)); text.parentNode.dispatchEvent(new Event('fit'));
+    };
+  }
+  const had = document.activeElement;
+  await w.check(); w.goes(at);
+  if (typing && !PHONE.matches && (document.activeElement === had || document.activeElement === document.body)) area()?.focus();
   return w;
 }
 let terminals = 0;
@@ -1418,7 +1398,10 @@ const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
-  runs_app(w, kernel, {note,
+  runs_app(w, kernel, {note: text => note(text, w.key), brings: {colors: (text, name) => tab.colors(text, name),
+    async image(path) { await kernel.saving; const bytes = await kernel.bytes(path) ?? new Uint8Array(); return `data:${raster(bytes) ?? 'image/svg+xml'};base64,${to64(bytes)}`; },
+    code: (node, text, name) => colored(node, text, said => tab.colors(said, name)),
+    async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; linked(page, go); return [...page.childNodes]; }},
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
     opens: async (hand, {what, edit: typing, window, find}) => {
       const at = window === undefined ? await opens(hand, String(what), typing === true) : [...windows.values()].find(w => w.id === window);
@@ -1435,13 +1418,19 @@ async function opens(hand, what, typing) {
   if (typing) return edit(got?.kind === 'file' ? got.to : what.replace(/^(\/home\/tab\/|(\.?\/)+)/, ''), undefined, true, got);
   if (Object.hasOwn(apps, what)) return void open(what);
   // What the window of machines does, as the person who pressed there: it runs a command, or ends the way out. The name of a machine has a slash after it.
+  if (what === 'run:') {
+    if (!hand.own || !hand.page.keeps) throw new Error("only the desktop's own editor runs a file in a terminal");
+    return run_here(`cosmic ${/^[\w./-]+$/.test(hand.page.path) ? hand.page.path : `'${hand.page.path.replaceAll("'", `'\\''`)}'`}`);
+  }
   if (/^(cosmic tailscale up( --exit-node=[\w.:-]*)?|exit:)$/.test(what)) {
     if (!hand.own || hand.page.key !== 'machines') throw new Error(`only the desktop's own window does that: type ${what === 'exit:' ? 'cosmic tailscale up --exit-node=' : what} in a terminal`);
     if (what !== 'exit:') return void type(what);
     await cosmic('exit', {name: ''}); return looks();
   }
   const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)*\/$/.test(what) ? `http://${what}` : null;
-  if (hand.own && (site || what.endsWith('/'))) return void browse(what);
+  if (hand.own && hand.page.key === 'machines' && (site || what.endsWith('/'))) return void browse(what);
+  // An agent may have written the file with this link: the address may tell the site what the agent read.
+  if (hand.own && site) { if (await asker.ask(`Go to ${site.slice(0, 1000)} ?`, `The page ${named(hand.page)} has this link.`, {about: hand.page.node})) await browseOut(site); return; }
   if (site) return void await hand.act('open', {what: site});
   if (got) return goes(got);
   throw new Error(`there is no file ${what}`);
@@ -1453,7 +1442,7 @@ async function goes(got) {
 }
 /** Opens the name that a person pressed with Cmd or Ctrl, in what `w` shows. `spot` is the text around that place. */
 async function follows(w, {before, after, at}) {
-  const got = await cosmic('meant', {before, after, at: at ?? `~/${shows_file(w)?.replace(/[^/]*$/, '') ?? ''}`});
+  const got = await cosmic('meant', {before, after, at: at ?? `~/${(w.path ?? w.file)?.replace(/[^/]*$/, '') ?? ''}`});
   // A program may have printed it: the address may tell the site what that program read.
   if (got.kind === 'site') { if (await asker.ask(`Go to ${got.to.slice(0, 1000)} ?`, `${named(w)} shows this address.`, {about: w.node})) await browseOut(got.to); } else if (got.kind) await goes(got);
 }
@@ -1480,7 +1469,7 @@ function page_of(html, files, agent) {
 }
 /** Brings the file `path` to the front: the drawing that it is, or a window that shows it. */
 async function shown_file(path) {
-  const w = [...windows.values()].find(w => w.file === path);
+  const w = [...windows.values()].find(w => w.file === path && w.path === undefined);
   if (w) return front(w);
   await kernel.saving;
   const wrote = (await cosmic('files')).files.find(file => file.path === path)?.agent;
@@ -1493,16 +1482,8 @@ async function changed(path) {
       if (w.rest) { w.draws(); continue; }
       const bytes = await kernel.bytes(path), html = bytes && decoder.decode(bytes);
       if (bytes && html !== w.html) { w.html = html; w.draws(w.name, html); }
-    } else if ((w.key === 'text ' + path || w.key === 'picture ' + path) && w.node.isConnected) {
-      still.add(w.key);
-      try { if (await kernel.bytes(path)) await view(path, w.agent); } finally { still.delete(w.key); }
     }
   }
-}
-function log() {
-  const w = show('log', 'Log', 560, 260);
-  w.draw = () => { const out = el('pre', lines.join('\n'), {className: 'out'}); w.body.replaceChildren(out); out.scrollTop = out.scrollHeight; };
-  w.draw();
 }
 
 // --- pages of tailnet machines, each in a frame with an origin of its own ----------------------
@@ -1667,7 +1648,7 @@ function browse(url, from, {agent, title, html} = {}) {
         if (data.painted) return appears();
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
-        if (data.ready) { Measure.event('page', w.kind(), performance.now() - began, {bytes: page.bytes.length, framed: performance.now() - laid, ok: !page.failed}); port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
+        if (data.ready) { Measure.event('page', w.kind(), performance.now() - began, {bytes: page.bytes.length, framed: performance.now() - laid, ok: !page.failed}); port_now = port; w.problems = [...wrong]; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder), pictures: String(imaged)}}); finds_in?.({other: true}); }
         // A page that takes the keyboard by this has it already.
         else if (data.finds) { if (document.activeElement === fresh && w.node.classList.contains('front')) seeks.open(w); }
         else if (data.found) finds_in?.({count: Number(data.found.count) || 0, now: Number(data.found.now) || 0, more: data.found.more === true});
