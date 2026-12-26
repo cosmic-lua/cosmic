@@ -17,7 +17,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   const in_front = () => [...windows.values()].find(w => w.node.classList.contains('front'));
   let height = 1, placed = 0, shutting = false, told;
   /** Tells that `w` stands elsewhere or has another size, where it does once it rests: `by` the "person", a "program" or the "layout". What the layout
-   *  makes of a move of the others' is still theirs. */
+   *  makes of a move of the others' meanwhile is still theirs. */
   function placed_by(w, by) {
     if (by !== 'layout' || !w.by) w.by = by;
     clearTimeout(w.rests); w.rests = setTimeout(() => {
@@ -33,7 +33,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   addEventListener('pointerdown', event => { pressed = event.target; }, true);
   const sizes = new ResizeObserver(all => {
     const seen = new Set(all.map(({target}) => target)), desk = seen.has($('desk'));
-    for (const w of windows.values()) if (seen.has(w.node)) placed_by(w, !desk && pressed === w.node ? 'person' : 'layout');
+    for (const w of windows.values()) if (seen.has(w.node)) placed_by(w, w.by ?? (!desk && pressed === w.node ? 'person' : 'layout'));
     if (!desk) return;
     clearTimeout(rests); rests = setTimeout(() => {
       const {clientWidth: width, clientHeight: height} = $('desk'), was = room;
@@ -57,7 +57,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     const was = w.node.classList.contains('front') && stack()[0] === w;
     w.node.style.zIndex = ++height;
     for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
-    // One that comes up and goes behind another at once was not in use.
+    // One that comes up and goes behind another in the same moment was not in use.
     queueMicrotask(() => { const w = in_front(); if (!w || told === w.id) return; told = w.id; events.tell('front', {window: w.id, title: w.name ?? w.heading()}); });
     w.node.dispatchEvent(new Event('turn', {bubbles: true})); if (!was) turned();
     // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.

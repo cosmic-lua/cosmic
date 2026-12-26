@@ -29,6 +29,7 @@ assert.deepEqual(await told(async()=>{await p.mouse.move(title.x+5,title.y+5);aw
 const box=await p.locator('.window.front').boundingBox();
 const [sized,...more]=await told(async()=>{await p.mouse.move(box.x+box.width-4,box.y+box.height-4);await p.mouse.down();await p.mouse.move(box.x+box.width+36,box.y+box.height+16,{steps:4});await p.mouse.up();});
 assert.deepEqual([sized,more],[{what:'placed',window:one,x:80,y:80,width:540,height:320,by:'person'},[]],'a corner');
+assert.deepEqual(await told(()=>p.evaluate(async id=>{const hand=tab.kernel.hand();try{await hand.does('place',{window:id,x:80,y:80,width:600,height:360});}finally{hand.end();}},one)),[{what:'placed',window:one,x:80,y:80,width:600,height:360,by:'program'}],'a program after a corner');
 const size=p.viewportSize(),was=await p.evaluate(()=>tab.desk.size());
 await p.locator('.window.front h2').dblclick();await p.waitForTimeout(400);
 assert.deepEqual(await told(()=>p.setViewportSize({width:size.width-100,height:size.height})),[{what:'placed',window:one,x:0,y:0,width:was.width-100,height:was.height,by:'layout'},{what:'resized',width:was.width-100,height:was.height}]);
