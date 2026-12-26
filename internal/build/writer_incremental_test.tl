@@ -414,6 +414,23 @@ local function test_an_edit_to_one_module_takes_the_unrelated_from_the_base(tmp:
   assert(work.close(handle))
 end
 
+--- The docs of a declaration that took another file beside an edit name that file, though its text stands.
+local function test_a_declaration_that_took_another_file_is_no_base_s(tmp: string)
+  local tree = added(initial, with_part(plain("zz", "-"), "declared", 1))
+  write_tree(tmp .. "/t", tree, "")
+  local handle = assert(work.open(tmp .. "/t"))
+  write_both(handle, tmp .. "/out.db", tmp .. "/whole.db", "writer-test")
+  assert(Fs.mkdirs(tmp .. "/t/zz"))
+  assert(Fs.rename(tmp .. "/t/zz.d.tl", tmp .. "/t/zz/init.d.tl"))
+  assert(Fs.write(tmp .. "/t/c3.tl", module_source(with_body(plain("c3", "b2"), 2))))
+  assert(write_both(handle, tmp .. "/out.db", tmp .. "/whole.db", "writer-test") > 0, "no module stood")
+  same_bytes(tmp .. "/out.db", tmp .. "/whole.db", "declaration moved")
+  local db = assert(Sqlite.open(tmp .. "/out.db"))
+  assert(assert(db:one("SELECT DISTINCT file FROM docs WHERE module = 'zz'")):text(1) == "zz/init.d.tl")
+  assert(db:close())
+  assert(work.close(handle))
+end
+
 --- A guide's uses are at its own lines in a write from a base too, for a guide that moved and for one that stands.
 local function test_a_guide_s_uses_are_at_its_lines_in_a_write_from_a_base(tmp: string)
   write_tree(tmp .. "/t", initial, "")
