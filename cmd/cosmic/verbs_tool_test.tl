@@ -161,7 +161,7 @@ end
 --- A word another tool names a job by is refused with the verb that does it, where a directory has the name too, and
 --- `help` of it says the same; a file of the name is run as a file is.
 local function test_a_word_of_another_tool_names_the_verb(tmp: string)
-  local wanted <const>: {string: string} = { fmt = "`cosmic fix`", bench = "`cosmic test --bench`", uuid = "`cosmic rand uuid`",
+  local wanted <const>: {string: string} = { fmt = "`cosmic fix`", bench = "`cosmic test --bench`", uuid = "Rand.uuid()",
     lint = "`cosmic check`", ["-v"] = "`cosmic --version`", ["--check"] = "`cosmic check`" }
   for word, verb in pairs(wanted) do
     local said = verbs_fixture.expect(tmp, word, { word }, 2).stderr

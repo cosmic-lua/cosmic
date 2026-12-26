@@ -48,6 +48,9 @@ verb_list.removed = {
     "with no tree",
   eval = "`cosmic -e '<chunk>' [args]` runs a chunk",
   version = "`cosmic --version` names this build",
+  hash = "`cosmic sh -c 'sha512sum <file>'` prints a digest and `sha512sum -c <sums>` checks a list, as sha256sum does; a program " ..
+    "calls Hash.hex_file, and Hash.hmac for a keyed digest",
+  rand = "`cosmic -e 'print(Rand.uuid())'` prints a UUID, and `cosmic -e 'print(Codec.base64url(Rand.entropy(32)!))'` a token; Rand has the rest",
   tailnet = "`cosmic tailscale proxy` and `cosmic tailscale browse` do the same, with the same options",
 }
 
@@ -66,7 +69,7 @@ verb_list.hints = {
   bench = "`cosmic test --bench` times a tree's benches",
   base64 = CODEC, hex = CODEC,
   tar = ARCHIVE, zip = ARCHIVE,
-  uuid = "`cosmic rand uuid` prints one",
+  uuid = "`cosmic -e 'print(Rand.uuid())'` prints one",
   curl = FETCH, get = FETCH,
   init = PROJECT, new = PROJECT,
   update = RELEASE, upgrade = RELEASE,
@@ -88,12 +91,10 @@ verb_list.loads = {
   lsp = function(): verb_spec.Spec return require("cmd.cosmic.lsp").spec end,
   sql = function(): verb_spec.Spec return require("cmd.cosmic.sql").spec end,
   json = function(): verb_spec.Spec return require("cmd.cosmic.json").spec end,
-  hash = function(): verb_spec.Spec return require("cmd.cosmic.hash").spec end,
   codec = function(): verb_spec.Spec return require("cmd.cosmic.codec").spec end,
   archive = function(): verb_spec.Spec return require("cmd.cosmic.archive").spec end,
   fetch = function(): verb_spec.Spec return require("cmd.cosmic.fetch").spec end,
   time = function(): verb_spec.Spec return require("cmd.cosmic.time").spec end,
-  rand = function(): verb_spec.Spec return require("cmd.cosmic.rand").spec end,
   qr = function(): verb_spec.Spec return require("cmd.cosmic.qr").spec end,
   image = function(): verb_spec.Spec return require("cmd.cosmic.image").spec end,
   profile = function(): verb_spec.Spec return require("cmd.cosmic.profile").spec end,
