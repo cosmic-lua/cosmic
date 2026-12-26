@@ -112,7 +112,11 @@ local function test_a_first_deploy_makes_the_class_and_opens_the_address()
   assert(metadata.main_module == "worker.mjs")
   local made = assert(metadata.migrations)
   assert(#made.new_sqlite_classes == 1 and made.new_sqlite_classes[1] == "Program")
-  assert(#metadata.bindings == 1 and metadata.bindings[1]!.name == "PROGRAM")
+  assert(#metadata.bindings == 2 and metadata.bindings[1]!.name == "PROGRAM")
+  local copies = metadata.bindings[2]!
+  assert(copies.type == "plain_text" and copies.name == "COPIES" and copies.text == "one")
+  local _, near = upload(run({ "--near", "cmd/hello" }))
+  assert(near.bindings[2]!.text == "near")
   local body = assert(request.body)
   for _, name in ipairs({ "worker.mjs", "worker_files.mjs", "worker_http.mjs", "host.mjs" }) do
     assert(body:find('name="' .. name .. '"; filename="' .. name .. '"\r\nContent-Type: application/javascript+module\r\n\r\n// ' .. name .. "\r\n", 1, true) ~= nil, name)
@@ -152,11 +156,13 @@ end
 
 local function test_a_variable_goes_up_as_a_secret()
   local _, metadata = upload(run({ "--env", "KEY", "--env=EMPTY", "cmd/hello" }, nil, { KEY = "a \"b\"", EMPTY = "" }))
-  assert(#metadata.bindings == 3)
-  local key = metadata.bindings[2]!
+  assert(#metadata.bindings == 4)
+  local key = metadata.bindings[3]!
   assert(key.type == "secret_text" and key.name == "KEY" and key.text == "a \"b\"")
   refused(run({ "--env", "KEY", "cmd/hello" }), 5, "not set")
-  refused(run({ "--env", "PROGRAM", "cmd/hello" }, nil, { PROGRAM = "x" }), 2, "itself")
+  for _, name in ipairs({ "PROGRAM", "COPIES" }) do
+    refused(run({ "--env", name, "cmd/hello" }, nil, { [name] = "x" }), 2, "itself")
+  end
   local came = run({ "--env", "KEY=hidden", "cmd/hello" })
   refused(came, 2, "the name of a variable")
   assert(came.ran.err:find("hidden", 1, true) == nil, came.ran.err)
