@@ -53,7 +53,7 @@ local record Pair<K, V is Ordered> is Base<K>
   type Alias = {K: V}
   type Shape = {k: K, v?: V}
   array: {integer}
-  fn: function<A>(self: Pair, n?: integer, ...: any): (true, A) | (false, nil), asserts n is integer
+  fn: function<A>(self: Pair, n?: integer, ...: any): (true, A) | (false, nil)
   m: function(): string?, mut {string}
   bad: {{K}}
   boo: boolean
@@ -72,9 +72,10 @@ end
 local enum Mode "r" "w" end
 local type Key<T> = Types.Key<T>
 local type sqlite = require("internal.cosmic.sqlite")
-local function g(v: any): v is Reader end
+local function g(v: any): boolean end
 local u: A | B? = true
 local oops: = false
+local lost =
 ]]
 
 --- The values of `values`, in order.
@@ -150,7 +151,7 @@ local function test_each_record_with_a_kind_has_one_value_of_its_own()
     assert(owner[value] == nil, record .. " and " .. tostring(owner[value]) .. " both have the kind " .. value)
     owner[value] = record
   end
-  assert(count > 70, "only " .. tostring(count) .. " records have a kind")
+  assert(count > 69, "only " .. tostring(count) .. " records have a kind")
 end
 
 local function test_the_kinds_of_the_records_are_the_values_of_kind()

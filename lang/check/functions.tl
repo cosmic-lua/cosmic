@@ -8,30 +8,21 @@ local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local Names = require("lang.check.names")
 local Returned = require("lang.check.returned")
-local Tests = require("lang.check.tests")
 local Unfilled = require("lang.check.unfilled")
 local type Type = Types.Type
 local type Fn = Types.Fn
 local type Alt = Types.Alt
 local type Ctx = Context.Ctx
-local below = Context.below
-local id_key = Context.id_key
 local lists_text = Returned.lists_text
 local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
-local subject = Context.subject
 local text_of = Context.text_of
 local tq = Context.tq
 local unknown_lists = Names.unknown_lists
 
 local record Functions
 end
-
-function Functions.rtype_base(item: Ast.RType): Ast.Base
-  return item
-end
-local rtype_base = Functions.rtype_base
 
 --- The return alternatives a written return list stands for, from the types the lowering gave its items.
 function Functions.alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
@@ -41,10 +32,7 @@ function Functions.alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
     local variadic = rets.variadic[l] == true
     local never = false
     for i, item in ipairs(list) do
-      local t = ctx.store.boolean
-      if not ((item.kind == "Narrows")) then
-        t = ctx.lowered.types[rtype_base(item).id] or ctx.invalid
-      end
+      local t = ctx.lowered.types[item.id] or ctx.invalid
       if t.tag == "never" then
         never = true
       elseif variadic and i == #list then
@@ -156,62 +144,6 @@ local function left_out(ctx: Ctx, at: Ast.Node): string?, Type?
   return place, left
 end
 
---- The type of the place `key` in `f`: what it was narrowed to, else `declared`.
-local function fact_type(f: Flow.State, key: string, declared: Type): Type
-  local fact = Flow.fact(f, key)
-  if fact ~= nil then
-    return fact.type
-  end
-  return declared
-end
-
---- Checks that the function being checked makes good the narrowing it declares at `node`, a `return` or its end. A
---- function declared `v is T` returns true only where `v` is a `T` and false only where it is not: the edges of the
---- value returned say so. One declared `asserts v is T` returns only where `v` is a `T`.
-function Functions.narrows_proved(ctx: Ctx, node: Ast.Node, value: Ast.Exp?)
-  local frame = ctx.frames[#ctx.frames]
-  local nr = frame.narrows -- checked: nil_not_allowed
-  local declared = frame.narrowed_type -- checked: nil_not_allowed
-  if nr == nil or declared == nil or ctx.quiet > 0 or not ctx.flow.live then
-    return
-  end
-  local key = id_key(ctx, frame.narrowed_id) -- checked: nil_not_allowed
-  local want = nr.to
-  local name = frame.narrowed_name -- checked: nil_not_allowed
-  if nr.asserts then
-    local got = fact_type(ctx.flow, key, declared)
-    if not below(ctx, got, want) then
-      report(ctx, "narrows_unproved", node, "this function is declared `asserts " .. name .. " is " .. show(ctx, want) ..
-          "`, and here it returns with " .. quoted(name) .. " still " .. tq(ctx, got),
-        "test the parameter and stop where it is not " .. tq(ctx, want) .. " (`if not (v is T) then error(...) end`), or " ..
-          "declare the narrowing the test proves", { show(ctx, got), show(ctx, want) })
-    end
-    return
-  end
-  if value == nil then
-    return
-  end
-  local yes, no = ctx.walk.edges(ctx, ctx.flow, value)
-  local got = fact_type(yes, key, declared)
-  if yes.live and not below(ctx, got, want) then
-    report(ctx, "narrows_unproved", node, "this function is declared `" .. name .. " is " .. show(ctx, want) ..
-        "`, and " .. subject(ctx, value) .. " does not show it when true: " .. quoted(name) .. " is then " .. tq(ctx, got),
-      "return a test that decides " .. tq(ctx, want) .. " (`return v is T`, `return v.kind == \"...\"`), or declare the " ..
-        "function `boolean`", { show(ctx, got), show(ctx, want) })
-    return
-  end
-  local rest = Tests.drop_is(ctx, declared, want)
-  local left = fact_type(no, key, declared)
-  if no.live and not below(ctx, left, rest) then
-    report(ctx, "narrows_unproved", node, "this function is declared `" .. name .. " is " .. show(ctx, want) ..
-        "`, and " .. subject(ctx, value) .. " does not show it is not " .. tq(ctx, want) .. " when false: " ..
-        quoted(name) .. " is then " .. tq(ctx, left),
-      "return a test that decides " .. tq(ctx, want) .. " both ways (`return v is T`), or declare the function " ..
-        "`boolean`", { show(ctx, left), show(ctx, rest) })
-  end
-end
-local narrows_proved = Functions.narrows_proved
-
 --- The fix for the local `name` of type `t` that is read before it is assigned. A function declared ahead for a
 --- function that calls it before it is defined is the functions of a record, which one body may call before another is
 --- defined.
@@ -264,14 +196,7 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
     ctx.bounds[#ctx.bounds + 1] = f.tparams
   end
   local j = 0
-  local narrows: Types.Narrows? = nil
   local alts: {Alt} = if f ~= nil then f.rets else unknown_lists(ctx) end
-  if #alts == 1 and alts[1].narrows ~= nil then
-    narrows = alts[1].narrows
-  end
-  local narrowed_id = 0
-  local narrowed_name = ""
-  local narrowed_type: Type? = nil
   for _, p in ipairs(params) do
     if not p.variadic then
       j = j + 1
@@ -293,15 +218,6 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
             y = Lexer.y(ctx.tokens, whole.first),
           }
         end
-        if narrows ~= nil and narrows.param == j then
-          narrowed_id, narrowed_name, narrowed_type = binding.id, binding.name, ctx.vars[binding.id]
-          local assigned = ctx.scoped.vars[binding.id]
-          if assigned ~= nil and assigned.assigned then
-            report(ctx, "narrows_unproved", whole, "this function assigns " .. quoted(binding.name) .. ", the parameter it narrows, so " ..
-                "what its body shows is about the new value and not the argument",
-              "do not assign the parameter: copy it to a local and assign that")
-          end
-        end
       end
     end
   end
@@ -310,8 +226,7 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
     rest = f.rest
   end
   ctx.frames[#ctx.frames + 1] = {
-    alts = alts, rest = rest, chunk = false, declared = declared, owner = owner, narrows = narrows, narrowed_id = narrowed_id,
-    narrowed_name = narrowed_name, narrowed_type = narrowed_type, unsure = false,
+    alts = alts, rest = rest, chunk = false, declared = declared, owner = owner, unsure = false,
     returned = {}, miscounted = {},
   }
   local errors, body_errors = #ctx.errors, ctx.body_errors
@@ -353,8 +268,6 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
           (if place ~= nil and left ~= nil then "return where " .. quoted(place) .. " is " .. tq(ctx, left) .. ", or " else "" end) .. "end every path with a `return` of " .. lists .. " (or `error(...)`), or declare the function without a return list",
           { lists })
       end
-    elseif narrows ~= nil then
-      narrows_proved(ctx, at, nil)
     end
   end
   ctx.flow, ctx.loops, ctx.ranges, ctx.lost_ranges = outer, outer_loops, outer_ranges, outer_lost

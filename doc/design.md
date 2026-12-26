@@ -1632,8 +1632,7 @@ first value is never nil or false, where every other list's is `nil` or
 `false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
-guard: `is` of a class or a tagged union, a narrowing declaration, or
-a validator ([`cosmic.shape`]). `any` is legal only where untrusted
+guard: `is` of a class or a tagged union, or a validator ([`cosmic.shape`]). `any` is legal only where untrusted
 data enters.
 
 two uses of a generic declaration are related by how its body uses
@@ -1677,8 +1676,7 @@ the rules the checker holds, each with its own codes, are these.
   declared one (exactly, and `mut`, for a `mut` one). each field it
   lacks is fixed and optional or nilable. it is also below a map
   `{string: V}` that is not `mut`.
-- a type parameter is bounded by one of these, or by several
-  (`T is A & B`), and its argument meets each of them:
+- a type parameter has at most one bound, which its argument meets:
   - an interface.
   - `Ordered`: a number type, a string type, or a class that declares
     `__lt` and `__le`. `<` compares its values.

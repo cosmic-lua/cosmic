@@ -204,12 +204,6 @@ local record Loop
   mut scoped?: boolean
 end
 
---- A call that tests a value: the argument it narrows, and the type it takes it to ([`Types.Narrows`]).
-local record Guarded
-  arg: Ast.Exp
-  to: Type
-end
-
 --- The edges of an `and` or an `or`: the state after it, and the states where it is true and false.
 local record Edges
   post: Flow.State
@@ -249,12 +243,6 @@ end
 local record Frame
   --- What it may return: a set of lists. Empty, it never returns.
   alts: {Alt}
-  --- The narrowing declaration it makes good, the id of the parameter it names and the type that parameter was
-  --- declared with, or nil.
-  narrows: Types.Narrows?
-  narrowed_id: integer
-  narrowed_name: string
-  narrowed_type: Type?
   --- The type of each value `...` stands for, or nil where it has no rest parameter.
   rest: Type?
   --- Whether it is the module's own chunk, whose `return` is what `require` returns.
@@ -455,8 +443,6 @@ local record Ctx
   keys: mut {integer: string}
   --- The edges of the `and`s and `or`s evaluated, by the id of the node.
   edges: mut {integer: Edges}
-  --- The calls that narrow an argument, by the id of the node.
-  guards: mut {integer: Guarded}
   --- The ties each local has been in ([`Tie`]), by its id. The one it is in at a place is the one whose fact stands there.
   ties: mut {integer: mut {Tie}}
   --- By the id of a function: the locals it reads from outside (named where it is made), and those an assignment may
@@ -571,7 +557,6 @@ local record Context
   type Grow = Grow
   type Loop = Loop
   type Lost = Lost
-  type Guarded = Guarded
   type Edges = Edges
   type Tie = Tie
   type Ranged = Ranged
