@@ -1,5 +1,6 @@
 // Find in the window in front: Cmd-F, or Ctrl-F, or the button in its title bar. The matches are marked by the browser's own highlight
-// API, so nothing in the window is another for it, and what is out of sight (`content-visibility`) is found as well.
+// API, so nothing in the window is another for it, and what is out of sight (`content-visibility`) is found as well, and so are the notes
+// of the pen on the text of a terminal (marks.js).
 import {PHONE} from './phone.js';
 
 const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
@@ -8,8 +9,8 @@ const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
  *  It stands on nothing outside of it, as its text also goes into the frame of a page (frame.html), which has no other code of ours.
  *  `moved()` is called once it has scrolled. */
 export function finder(root, says, moved = () => {}) {
-  const MOST = 50_000, AGAIN_MS = 200, BLOCK = /^(address|article|aside|blockquote|br|button|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|td|th|tr|ul)$/;
-  const NOT = 'script, style, template, noscript, textarea, select, option, iframe, svg, #ask, [hidden]', APART = '\0';
+  const MOST = 50_000, AGAIN_MS = 200, BLOCK = /^(address|article|aside|blockquote|br|button|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|td|text|th|tr|ul)$/;
+  const NOT = 'script, style, template, noscript, textarea, select, option, iframe, svg:not(.marks, .marks *), #ask, [hidden]', APART = '\0';
   let query = '', marks = [], places = [], now = -1, waits = null;
   const paint = (name, ranges) => { if (self.CSS?.highlights) { if (ranges.length) CSS.highlights.set(name, new Highlight(...ranges)); else CSS.highlights.delete(name); } };
   /** Whether the person could come to see what is in `node`, by a scroll or by a press on a summary. */
