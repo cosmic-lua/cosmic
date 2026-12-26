@@ -1,0 +1,74 @@
+--- What edits a file: `edit NAME` opens it with the path of the file. It is the desktop's own; as apps/edit.tl among your files it is
+--- yours, and yours edits each file that you open so: type `edit apps/edit.tl`, change it, and save. Remove that file, and this one is
+--- back.
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Ui = require("cosmic.ui")
+
+--- The most bytes that a window takes: it hears the text as it changes.
+local MOST <const> = 2 << 20
+
+local path = ... or ""
+
+--- What the file holds now. Where there is none, an app of the desktop's own is there to begin with.
+local function read(): string
+  local bytes = Fs.read(path)
+  if bytes ~= nil then return bytes end
+  local name = path:match("^apps/([%w_-]+)%.tl$")
+  local own = if name ~= nil then Ui.desk("app", { name = name }) else nil end
+  return if own ~= nil then Json.string_of(own["text"]) or "" else "" end
+end
+
+--- The text here, the one that is kept in the file, why the last try to keep it failed, and whether it was kept here.
+local text = read()
+local kept, trouble, saved = text, "", false
+
+--- Keeps the text in the file.
+local function save()
+  local done, why = Ui.desk("keep", { path = path, text = text })
+  if done == nil then
+    trouble = why.message
+    return
+  end
+  kept, trouble, saved = text, "", true
+end
+
+local function change(now: string)
+  text, saved = now, false
+end
+
+--- Saves it, and has a terminal run it, so that its words have a place to go to.
+local function run()
+  save()
+  if text == kept then Ui.open("run:") end
+end
+
+local runs = path:find("%.tl$") ~= nil
+
+--- Where the caret is at first: where a line of a table lacks its first word.
+local caret = if path:find("%.csv$") ~= nil then text:find("\n,", 1, true) or 0 else 0 end
+
+Ui.run{
+  title = path,
+  unsaved = function(): boolean return text ~= kept end,
+  -- What another window or a program writes shows here, unless it would drop a change.
+  changed = function(file: string)
+    if file == path and text == kept then
+      text = read()
+      kept = text
+    end
+  end,
+  draw = function(): Ui.Node
+    if path == "" then
+      return Ui.text("This edits a file: type `edit NAME` in a terminal.", "soft")
+    end
+    if #kept > MOST then return Ui.text("This file is too large to be edited here.", "soft") end
+    local tools: mut {Ui.Node} = { Ui.button(if saved then "Saved" else "Save" end, save) }
+    if runs then tools[#tools + 1] = Ui.button("Run", run) end
+    if trouble ~= "" then tools[#tools + 1] = Ui.text(trouble, "bad") end
+    return Ui.column{
+      Ui.row(tools),
+      Ui.editor(path, text, { change = change, save = save, run = if runs then run else nil end, numbers = runs, caret = caret }),
+    }
+  end,
+}

@@ -98,10 +98,5 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   await p.evaluate(()=>{tab.open('log');});const l=window(/^Log$/);await shows(l,/in a terminal/);const at=Date.now();await p.evaluate(()=>tab.kernel.hand().act('app',{name:'log'}));
   const top=await until(()=>l.locator('.ui-text').first().textContent(),x=>/read the app log/.test(x));ok('a new line of the log shows at once',/read the app log/.test(top)&&Date.now()-at<3000,[top,Date.now()-at]);
   const logged=await p.evaluate(async()=>(await tab.kernel.hand().act('log',{})).lines.at(-1));ok('an agent reads the log',/\d/.test(logged.at)&&/read the app log/.test(logged.text),logged);await shot('log');
-  // A file is shown by an app as well, two at once, and as it is now. A link leads to the file beside it.
-  await put('d/a b.md','# One\n\n[to the other](c%20d.txt)\n');await put('d/c d.txt','first');await p.evaluate(()=>tab.desk.view('d/a b.md'));const md=window(/^d\/a b\.md$/),txt=window(/^d\/c d\.txt$/);
-  await shows(md,/to the other/);await md.locator('.link').click();ok('a link opens the file beside it',/first/.test(await shows(txt,/first/)));
-  await put('d/c d.txt','second');ok('a file that changes is shown anew',/second/.test(await shows(txt,/second/)));await put('d/a b.md','# Two');ok('and Markdown too',/Two/.test(await shows(md,/Two/)));
-  await put('long.txt','x'.repeat(3<<20));await p.evaluate(()=>tab.desk.view('long.txt'));const cut=await shows(window(/^long\.txt$/),/The rest is not shown: the file has 3145728 bytes/);ok('a long file is cut, and says so',/The rest/.test(cut),cut.slice(-200));
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

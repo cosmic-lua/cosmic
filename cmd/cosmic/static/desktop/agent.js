@@ -214,7 +214,7 @@ export class Agent {
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, keep: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args);
   }
@@ -243,6 +243,13 @@ export class Agent {
     if (!w.saves) throw new Error('only an editor is saved');
     if (!await w.saves()) throw new Error(w.heading());
     this.desk.did(this, `saved “${w.heading()}”`, w);
+  }
+  /** Writes the file `path`, and answers once it is kept: for a window that edits it, as its text is. */
+  async keep({path, text}) {
+    path = path.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
+    if (this.page?.keeps && this.page.path === path) await this.page.keeps(text);
+    else if (await this.desk.drawn(path, text)) this.changed([path]);
+    return {path};
   }
   /** The source of an app. */
   app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }

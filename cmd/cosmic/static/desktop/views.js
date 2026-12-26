@@ -4,8 +4,9 @@
 // its window needs no wall as a drawn page does.
 import {plainly} from './agent.js';
 import {told} from './look.js';
+import {editor} from './highlight.js';
 
-const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
+const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
@@ -83,6 +84,26 @@ const PARTS = {
   markdown: {
     make: () => Object.assign(el('div'), {className: 'page'}),
     set: (node, {value}) => { const {brings} = node.tell; if (brings && node.was !== words(value)) { node.was = words(value); shown(node, brings.markdown(node.was, to => node.tell(node.does, 'press', to)), all => node.replaceChildren(...all)); } },
+  },
+  // The app is told the text once the keys rest, and before it is told of anything else.
+  editor: {
+    make: does => {
+      const {node, text, draw, reveal, finds} = editor('', text => node.tell.brings?.colors(text, node.named)); let late;
+      Object.assign(node, {text, draw, finds, sends() { clearTimeout(late); if (node.waits) { node.waits = false; does('change', text.value); } }});
+      text.addEventListener('input', () => { node.waits = node.typed = true; node.given = undefined; node.tell.typed?.(); clearTimeout(late); late = setTimeout(node.sends, REST_MS); });
+      text.onkeydown = event => { const does_what = event.metaKey || event.ctrlKey ? {s: 'save', Enter: 'run'}[event.key] : null; if (!does_what) return; event.preventDefault(); if (!event.repeat) does(does_what, ''); };
+      node.addEventListener('fit', reveal);
+      return node;
+    },
+    set: (node, {text, value, on, at}, heard) => {
+      const field = node.text, first = node.named === undefined; node.named = field.dataset.path = field.ariaLabel = words(text); node.classList.toggle('numbered', on === true);
+      if (value === undefined || !heard || node.waits || value === node.given) return;
+      node.given = words(value); if (field.value === node.given) return;
+      node.typed = false;
+      const {selectionStart, selectionEnd, scrollTop} = field; field.value = node.given;
+      const from = first && Number(at) ? new TextDecoder().decode(encoder.encode(field.value).subarray(0, Number(at))).length : selectionStart;
+      field.setSelectionRange(first ? from : selectionStart, first ? from : selectionEnd); field.scrollTop = scrollTop; node.draw();
+    },
   },
   // The program draws on it by itself (surface.js), so another program gets another canvas.
   surface: {
@@ -172,6 +193,8 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
   /** Ends what runs here, and resolves once that is so, also for a window of this file that was closed. */
   const rest = async () => { turn++; end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
 
+  /** Resolves once the app has done all that it was told, and its window shows that. */
+  w.settles = async () => { while (live?.owed || live?.draws()) await new Promise(done => setTimeout(done, FRAME_MS)); };
   /** Has the app look now at what it looks at every few seconds. */
   w.ticks = () => { if (live && live.timer !== null) { if (live.owed) live.again = true; else live.send({tick: true}); } };
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
@@ -181,8 +204,8 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') { pressed.push(count); its.pressed = Date.now(); } };
-    Object.assign(tell, {brings, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
+    const tell = (node, event, value) => { if (one !== live || node === undefined) return; if (event !== 'change') for (const text of top.querySelectorAll('.ui-editor')) text.sends(); one.send({node, event, value, count: ++count}); if (/^(press|enter|save|run)$/.test(event)) { pressed.push(count); its.pressed = Date.now(); } };
+    Object.assign(tell, {brings, typed() { w.unsaved = true; w.sure = false; }, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
@@ -192,8 +215,9 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
       // One that shows what no window can has no turn.
       if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
       // What was typed in the version before is told to this one, whose parts are where they were.
-      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
+      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long, .ui-editor')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
+      if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) w.unsaved = now.unsaved === true;
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
       for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
@@ -228,6 +252,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
       } else if (line) note(`${title}: ${line.slice(0, 500)}`);
       if (newest && drawing === null) { const soon = FRAME_MS - (performance.now() - last); if (soon <= 0) shows(); else drawing = setTimeout(shows, soon); }
     }});
+    one.draws = () => newest !== null;
     one.send({});
     // Where cosmic itself is still to load, a first view takes its time.
     if (live) setTimeout(() => { if (one === next) { next = null; end(one); over('It showed nothing in 20 seconds.'); done(); } }, FIRST_MS);

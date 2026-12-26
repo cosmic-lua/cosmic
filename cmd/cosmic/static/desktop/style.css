@@ -170,6 +170,7 @@ body.asking #comment { display: none; } #comment { position: fixed; z-index: 214
 .live input { position: relative; flex: 1; min-width: 4ch; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; outline: none; caret-color: var(--blue); }
 .c0 { color: #737373; } .c1 { color: #ffa359; } .c2 { color: #69b1ff; } .c3 { color: #ffd452; } .c4 { color: #009fff; } .c5 { color: #b969f3; } .c6 { color: #68cdf2; } .c7 { color: #fafafa; }
 .strong { font-weight: 600; } .dim { opacity: .7; }
+.app:has(.ui-editor) { display: flex; padding: 0; } .app:has(.ui-editor) > .ui-column { flex: 1; gap: 0; } .app:has(.ui-editor) .ui-row { padding: 5px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .editor { position: relative; flex: 1; min-height: 0; }
 .editor > * { position: absolute; inset: 0; width: 100%; height: 100%; overflow-y: scroll; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 .colors { padding: 13px 16px; font: 14px/1.4 var(--mono); font-variant-ligatures: none; color: var(--ink); pointer-events: none; scrollbar-color: transparent transparent; }

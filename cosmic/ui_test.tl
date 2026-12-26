@@ -16,6 +16,7 @@ local record Part
   on?: boolean
   off?: boolean
   part?: number
+  at?: integer
   kids: {Part}
   id?: integer
 end
@@ -26,6 +27,7 @@ local record View
   title: string
   keys?: boolean
   every?: integer
+  unsaved?: boolean
   root: Part
 end
 
@@ -51,6 +53,7 @@ local function part_of(value?: Json.Value): Part
     on = Json.boolean_of(fields["on"]),
     off = Json.boolean_of(fields["off"]),
     part = Json.number_of(fields["part"]),
+    at = Json.integer_of(fields["at"]),
     id = Json.integer_of(fields["id"]),
     kids = own,
   }
@@ -64,6 +67,7 @@ local function heard(window: Ui.Window, line: string): View
     count = Json.integer_of(fields["count"])!,
     title = Json.string_of(fields["title"])!,
     every = Json.integer_of(fields["every"]),
+    unsaved = Json.boolean_of(fields["unsaved"]),
     keys = Json.boolean_of(fields["keys"]),
     root = part_of(fields["root"]),
   }
@@ -223,6 +227,27 @@ local function test_files_are_shown_and_a_link_is_the_apps()
   assert(parts[3]!.id == 1 and parts[4]!.id == nil)
   heard(window, '{"view": 1, "node": 1, "event": "press", "value": "b", "count": 1}')
   assert(went == "b")
+end
+
+local function test_an_editor_is_not_given_what_it_just_told()
+  local text, saves = "a", 0
+  local window = Ui.window({
+    title = "Text",
+    unsaved = function(): boolean return text ~= "a" end,
+    draw = function(): Ui.Node
+      return Ui.editor("a.tl", text, { change = function(now: string) text = now end, save = function()
+        saves = saves + 1
+      end, numbers = true, caret = 1 })
+    end,
+  })
+  local first = heard(window, "{}")
+  assert(first.unsaved == false and first.root.value == "a" and first.root.at == 1 and first.root.on == true)
+  local typed = heard(window, '{"view": 1, "node": 1, "event": "change", "value": "ab", "count": 1}')
+  assert(typed.unsaved == true and typed.root.value == nil and text == "ab")
+  assert(heard(window, '{"view": 2, "node": 1, "event": "save", "value": "", "count": 2}').root.value == "ab" and saves == 1)
+  assert(heard(window, '{"view": 3, "node": 1, "event": "run", "value": "", "count": 3}').root.value == "ab", "one that it does not hear")
+  text = "c"
+  assert(heard(window, '{"view": 4, "tick": true}').root.value == "c")
 end
 
 local function test_bytes_that_are_no_text_are_shown_all_the_same()

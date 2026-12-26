@@ -15,7 +15,7 @@ import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting, quoted} from './comment.js';
 import {finder, finding} from './find.js';
-import {colored, editor} from './highlight.js';
+import {colored} from './highlight.js';
 import {runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 
@@ -132,7 +132,6 @@ const on = {
   files() {
     looking ??= setTimeout(() => {
       looking = null;
-      for (const w of windows.values()) if (w.fresh && !w.unsaved) w.fresh().catch(error => note(error.message));
       painted().catch(error => note(error.message));
     }, 150);
   },
@@ -744,7 +743,7 @@ async function dressed(css) {
   return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node).concat($('all')));
 }
 const desk = {
-  hosts,
+  hosts, drawn: (path, text) => kernel.drawn(path, encoder.encode(text)),
   /** The look of the desktop, or with `css` another one, which is a file of the person's. */
   async style(css) {
     if (css === undefined) return {css: await look(), variables: variables(), base: base(), problems: []};
@@ -950,7 +949,7 @@ const apps = {machines: () => own('machines'), files: () => own('files'), search
 function open(name) { if (/^chat \d+$/.test(name)) return void chat(Math.max(1, Number(name.slice(5)))); apps[name]()?.catch?.(error => note(error.message)); }
 /** The windows of the desktop's own that are apps (apps/ beside this file), each with its title and size. The person's file of the same name,
  *  apps/NAME.tl, takes its place. */
-const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340], log: ['Log', 560, 260], view: ['View', 640, 520]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
+const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340], log: ['Log', 560, 260], view: ['View', 640, 520], edit: ['Editor', 480, 560]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
 const own_text = file => fetch(new URL(file, import.meta.url)).then(got => { if (!got.ok) throw new Error(`${file} did not load: ${got.status}`); return got.text(); });
 /** The search over all windows and files, for `text` where there is one: it is typed there. */
 async function search(text) {
@@ -997,54 +996,43 @@ async function view(path, agent) {
 }
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'agent'); else open_out(to); }
-/** Opens `path` in an editor. `typing`: the person asked for it, and types in it next. */
+/** Opens `path` in the app `edit`. `typing`: the person asked for it, and types in it next. */
 async function edit(path, draft, typing = false) {
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
-  if (is_new && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
-  if (w.unsaved) return;
-  // Where the person has none, one of the desktop's own is there to begin with.
-  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : own_name(path) ? encoder.encode(await own_text(path)) : new Uint8Array();
-  // The bar of a search is for the editor that goes.
-  seeks.gone(w);
-  const {node, text, draw, reveal, finds} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
-  text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
-  const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
-  // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it.
-  let wrote = null, typed = false;
-  const keeps = async value => {
-    const by = wrote, theirs = typed; wrote = null; typed = false;
-    if (by && await kernel.drawn(path, encoder.encode(value))) by.changed([path]);
-    if (!by || theirs) await tab.write(path, encoder.encode(value));
-  };
-  // A press on Save where nothing changed does not make an agent's text the person's.
-  const saved = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await keeps(value); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
-  save.onclick = saved;
-  // Saves it, and types the line that runs it, so that its words have a terminal to go to.
-  run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
-  text.addEventListener('keydown', event => {
-    if (!event.metaKey && !event.ctrlKey) return;
-    if (event.key === 's') { event.preventDefault(); saved(); } else if (event.key === 'Enter' && run.isConnected) { event.preventDefault(); run.click(); }
-  });
-  text.oninput = () => { typed = true; save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
-  if (draft !== undefined) w.unsaved = true;
-  // What another window or a program writes shows here, unless it would drop a change.
-  w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
-  w.says = async () => ({text: text.value}); w.finds = finds; w.saves = saved;
-  // As if it were typed, where the field can take the focus, so that Undo brings back what was there.
-  w.writes = (value, more, by) => {
-    const was = more && typed;
-    const had = document.activeElement, from = more ? text.value.length : 0;
-    text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
-    if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input')); }
-    wrote = by ?? (more ? wrote : null); typed = !by || was;
-    if (had !== text) { text.blur(); had?.focus({preventScroll: true}); }
-  };
-  tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
-  // The caret waits where a line of a table lacks its first word, or at the start.
-  const lacks = /\.csv$/.test(path) ? text.value.indexOf('\n,') + 1 : 0;
-  text.setSelectionRange(lacks, lacks);
-  if (typing && !PHONE.matches) text.focus();
+  const area = () => w.body.querySelector('.editor textarea');
+  if (is_new) {
+    if (!PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
+    teal(Object.assign(w, {file: 'apps/edit.tl', path, name: path}));
+    const says = w.says;
+    w.says = async () => area() ? {text: area().value} : says();
+    w.finds = done => area().parentNode.finds(done);
+    // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it. Where nothing
+    // changed, an agent's text does not become the person's.
+    let wrote = null, typed = false;
+    w.body.addEventListener('input', () => { typed = true; });
+    w.keeps = async text => {
+      const by = wrote, theirs = typed, bytes = encoder.encode(text); wrote = null; typed = false;
+      if (await tab.read(path).then(was => decoder.decode(was), () => null) !== text) {
+        if (by && await kernel.drawn(path, bytes)) by.changed([path]);
+        if (!by || theirs) await tab.write(path, bytes);
+      }
+      goes_on(path).catch(() => {});
+    };
+    w.saves = async () => { area()?.dispatchEvent(new KeyboardEvent('keydown', {key: 's', ctrlKey: true, cancelable: true})); await w.settles(); return !w.unsaved; };
+    // As if it were typed, where the field can take the focus, so that Undo brings back what was there.
+    w.writes = (value, more, by) => {
+      const text = area(), was = more && typed, had = document.activeElement, from = more ? text.value.length : 0;
+      text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
+      if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input', {bubbles: true})); }
+      wrote = by ?? (more ? wrote : null); typed = !by || was;
+      if (had !== text) { text.blur(); had?.focus({preventScroll: true}); }
+    };
+  }
+  const at = document.activeElement;
+  await w.check();
+  if (draft !== undefined && area()) { area().value = draft; area().dispatchEvent(new Event('input', {bubbles: true})); }
+  if (typing && !PHONE.matches && (document.activeElement === at || document.activeElement === document.body)) area()?.focus();
 }
 let terminals = 0;
 /** The person's terminal in front, or a new one where there is none, or where `another` is asked for: `agent`'s own, with one. */
@@ -1278,7 +1266,7 @@ const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
-  runs_app(w, kernel, {note, brings: {
+  runs_app(w, kernel, {note, brings: {colors: (text, name) => tab.colors(text, name),
     async image(path) { const bytes = await kernel.bytes(path) ?? new Uint8Array(); return `data:${raster(bytes) ?? 'image/svg+xml'};base64,${to64(bytes)}`; },
     code: (node, text, name) => colored(node, text, said => tab.colors(said, name)),
     async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; linked(page, go); return [...page.childNodes]; }},
@@ -1298,6 +1286,10 @@ async function opens(hand, what, typing) {
   if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
   if (Object.hasOwn(apps, what)) return void open(what);
   // What the window of machines does, as the person who pressed there: it runs a command, or ends the way out. The name of a machine has a slash after it.
+  if (what === 'run:') {
+    if (!hand.own || !hand.page.keeps) throw new Error("only the desktop's own editor runs a file in a terminal");
+    return run_here(`cosmic ${/^[\w./-]+$/.test(hand.page.path) ? hand.page.path : `'${hand.page.path.replaceAll("'", `'\\''`)}'`}`);
+  }
   if (/^(cosmic tailscale up( --exit-node=[\w.:-]*)?|exit:)$/.test(what)) {
     if (!hand.own || hand.page.key !== 'machines') throw new Error(`only the desktop's own window does that: type ${what === 'exit:' ? 'cosmic tailscale up --exit-node=' : what} in a terminal`);
     if (what !== 'exit:') return void type(what);

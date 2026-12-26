@@ -266,6 +266,15 @@ local record Start
   model?: string
 end
 
+local record Keep
+  path: string
+  text: string
+end
+
+local record Kept
+  path: string
+end
+
 local record Tell
   --- the window of its chat
   window: integer
@@ -438,6 +447,8 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
     asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
       "Opens a window, or brings the one there is to the front: what is \"terminal\", \"files\", \"machines\", \"guide\", \"log\", the name of an app, the path of a file " ..
         "or the address of a site. For a site the person is asked first. " .. APPS),
+    asks(ask, "keep", Shape.record_of("Keep"), Shape.record_of("Kept"),
+      "Writes a file and answers once it is stored, or why it is not: a program that writes one itself only hears of that in the log."),
     asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
       "The source of an app, also of a window that is one of the desktop's own, such as \"files\". Write it changed to its file, and that takes its place."),
     asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
