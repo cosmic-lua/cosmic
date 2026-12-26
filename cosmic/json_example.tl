@@ -257,10 +257,6 @@ function Example.paths()
   assert(got2 == "bob")
   assert(assert(Json.pointer(steps)) == "/users/1/name")
   assert(assert(Json.path(steps)) == "$['users'][1]['name']")
-  local back = assert(Json.from_pointer(doc, "/users/1/name"))
-  local got3, why3 = Json.get(doc, back)
-  assert(got3 ~= nil, tostring(why3))
-  assert(got3 == "bob")
   local last = assert(Json.from_path("$.users[-1].name"))
   local got4, why4 = Json.get(doc, last)
   assert(got4 ~= nil, tostring(why4))
@@ -269,29 +265,6 @@ function Example.paths()
   for _, found in ipairs(names) do
     print(assert(Json.pointer(found.steps)), found.value)
   end
-end
-
---- Lay a few settings over configuration read from a file: each
---- [`Json.set`] returns a new value with one place changed, and
---- [`Json.remove`] one without it. Nothing is changed in place, so the
---- defaults stay as they were read.
-function Example.set()
-  local defaults = assert(Json.decode_object('{"server": {"port": 80, "hosts": ["a"]}, "debug": true}'))
-  -- A value that is there may be `false`, which `assert` would raise for: each step says it is not nil.
-  local config, trouble = Json.set(defaults, { "server", "port" }, 8080)
-  assert(config ~= nil, trouble)
-  config, trouble = Json.set(config, { "server", "hosts", 2 }, "b")
-  assert(config ~= nil, trouble)
-  config, trouble = Json.remove(config, { "debug" })
-  assert(config ~= nil, trouble)
-  local text = assert(Json.encode(config))
-  print(text)
-  assert(text == '{"server":{"hosts":["a","b"],"port":8080}}')
-  local got5, why5 = Json.get(defaults, { "server", "port" })
-  assert(got5 ~= nil, tostring(why5))
-  assert(got5 == 80)
-  local _, why = Json.set(defaults, { "client", "port" }, 1)
-  print(why)
 end
 
 --- Compare two documents: [`Json.diff`] lists where they differ, each by

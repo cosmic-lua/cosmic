@@ -3545,13 +3545,6 @@ static int json_is_array (lua_State *L) {
   return 1;
 }
 
-/* holey(v): whether `v` is a table carrying the mark of an array that
- * may have holes, which `with_holes` sets. */
-static int json_holey (lua_State *L) {
-  lua_pushboolean(L, lua_type(L, 1) == LUA_TTABLE && array_mark(L, 1) == 2);
-  return 1;
-}
-
 /* number(text): a big number whose text is `text`, which encode writes
  * as it is; nil and a message when `text` is not a JSON number
  * (RFC 8259: no `+`, no leading zero, digits around a point). */
@@ -3623,7 +3616,6 @@ static const luaL_Reg module[] = {
   {"encode", json_encode},
   {"check", json_check},       {"format", json_format},
   {"array", json_array},       {"is_array", json_is_array},
-  {"holey", json_holey},
   {"with_holes", json_with_holes}, {"classify", json_classify},
   {"same", json_same},
   {"number", json_number},     {"as_number", json_as_number},
