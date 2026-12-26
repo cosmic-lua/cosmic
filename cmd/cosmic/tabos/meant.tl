@@ -124,37 +124,45 @@ local function site(text: string): boolean
   return text:find("^https?://[!-&(-~]+$") ~= nil
 end
 
---- How often `sign`, a pattern, is in `text`.
-local function count(text: string, sign: string): integer
-  local _, times = text:gsub(sign, "")
-  return times
+--- How much of `text`, which begins with an address, the address is: up to a bracket that closes what began before it, or to
+--- the quote `quote` that stands before it, and without what ends a sentence.
+local function address(text: string, quote: string): string
+  local opened: mut {string} = {}
+  local closes <const>: {string: string} = { ["("] = ")", ["["] = "]", ["{"] = "}" }
+  local url = text
+  for at = 1, #text do
+    local sign = text:sub(at, at)
+    local close = closes[sign]
+    if close ~= nil then
+      opened[#opened + 1] = close
+    elseif sign == ")" or sign == "]" or sign == "}" then
+      if opened[#opened] ~= sign then
+        url = text:sub(1, at - 1)
+        break
+      end
+      opened[#opened] = nil
+    elseif sign == quote then
+      url = text:sub(1, at - 1)
+      break
+    end
+  end
+  local inside = url:gsub("[.,;:!?'*]+$", "")
+  return inside
 end
 
 --- The site whose address a word is, or holds around the place between `left` and `right`, as `[x](https://a.example/?b=1)` does.
 local function site_in(left: string, right: string): Meant.Target?
   local word, from = left .. right, 1
   while true do
-    local first, last = word:find("https?://[^\"<>`]+", from)
+    local first, last = word:find("https?://[^\"<>`|]+", from)
     if first == nil or last == nil or first > #left + 1 then return nil end
-    if last >= #left then
-      local url = word:sub(first, last)
-      -- A sentence ends after it, or a bracket that began before it.
-      while true do
-        local ends = url:sub(-1)
-        local opens = if ends == ")" then "%(" elseif ends == "]" then "%[" elseif ends == "}" then "{" else nil end
-        if ends:find("[.,;:!?']") ~= nil then
-          url = url:sub(1, -2)
-        elseif opens ~= nil and count(url, opens) < count(url, "%" .. ends) then
-          url = url:sub(1, -2)
-        else
-          break
-        end
-      end
-      if not site(url) then return nil end
-      last = first + #url - 1
+    local quote = if first > 1 and word:sub(first - 1, first - 1) == "'" then "'" else "" end
+    local url = address(word:sub(first, last), quote)
+    last = first + #url - 1
+    if last >= #left and site(url) then
       return { kind = "site", to = url, name = url, home = false, left = word:sub(first, #left), right = word:sub(#left + 1, last) }
     end
-    from = last + 1
+    from = math.max(last, first) + 1
   end
 end
 

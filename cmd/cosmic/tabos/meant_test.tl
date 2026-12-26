@@ -72,6 +72,13 @@ local function test_a_site_has_printable_signs_alone()
   assert(found("https://a.ex^ample/Foo_(bar)") == "site https://a.example/Foo_(bar)")
   assert(found("(https://a.ex^ample/Foo_(bar)).") == "site https://a.example/Foo_(bar)")
   assert(found("main^.tl=https://a.example/") == "file main.tl")
+  assert(found("[x](https://a.ex^ample/)[y](https://b.example/)") == "site https://a.example/")
+  assert(found("[x](https://a.example/),[y](https://b.ex^ample/)") == "site https://b.example/")
+  assert(found("[https://a.ex^ample/](https://b.example/)") == "site https://a.example/")
+  assert(found("[main.tl](https://a.example/):no^tes.md") == "file notes.md")
+  assert(found("['https://a.example/','https://b.ex^ample/']") == "site https://b.example/")
+  assert(found("|https://a.ex^ample/|x|") == "site https://a.example/")
+  assert(found("**https://a.ex^ample/**") == "site https://a.example/")
 end
 
 local function test_the_part_of_the_text_that_was_meant()

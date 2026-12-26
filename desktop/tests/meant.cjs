@@ -33,7 +33,8 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await t.run('mkdir -p new && cd new && edit other.txt');await until(()=>area('new/other.txt').count(),1);await close();
  // An agent opens a line too.
  const row=await p.evaluate(async()=>{const agent=tab.kernel.hand();try{return await agent.act('open',{what:'long.tl:9'});}finally{agent.end();}});assert.equal(row.file,'long.tl');await until(()=>picked('long.tl'),'local a9 = 9');
- // Not where the person types: the next letter stays where it was going.
+ // Not where the person types: the next letter stays where it was going, saved or not.
+ await area('long.tl').evaluate(node=>{node.focus();node.setSelectionRange(0,0);});await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'long.tl:12'});}finally{agent.end();}});await p.keyboard.type('x');assert((await area('long.tl').inputValue()).startsWith('xlocal a1 = 1\n'));await p.keyboard.press('Backspace');
  await area('long.tl').evaluate(node=>{node.focus();node.setSelectionRange(0,0);});await p.keyboard.type('-');await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'long.tl:12'});}finally{agent.end();}});await p.keyboard.type('- x\n');assert((await area('long.tl').inputValue()).startsWith('-- x\nlocal a1 = 1\n'));
  assert.match(await t.run('open sub'),/sub is a folder/);
  console.log('meant ok');await t.ctx.close();
