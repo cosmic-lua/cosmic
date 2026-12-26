@@ -17,7 +17,7 @@
 ---       text(e)
 ---     end
 
-local type Agent = require("cosmic.agent")
+local Agent = require("cosmic.agent")
 local type AgentEdit = require("cosmic.edit")
 local Diff = require("cosmic.diff")
 local Json = require("cosmic.json")
@@ -393,31 +393,42 @@ function Show.session(history: Sessions.History, options?: Show.SessionOptions):
   return table.concat(out, "\n\n") .. "\n"
 end
 
+--- The column after `text`, in which a tab goes on to the next fourth one.
+local function column(text: string): integer
+  local at = 0
+  for c in text:gmatch(".") do
+    at = at + (if c == "\t" then 4 - at % 4 else 1 end)
+  end
+  return at
+end
+
 --- The agent's `text`, for a transcript. A code block that it leaves open is closed, or all that comes after it would be code; a
 --- fence in a list ends with its item. A block quote gets one more level, as one level is the user's words. One in a list stays.
 local function said(text: string): string
   local lines: mut {string} = {}
   local open: string? = nil
-  -- How far the text of the list item is indented that the lines are in, or 0.
+  -- The column at which the text of the list item starts that the lines are in, or 0.
   local item = 0
   for line in (text .. "\n"):gmatch("(.-)\n") do
-    local indent = #(line:match("^ *") or "")
-    local mark, gap = line:match("^( ? ? ?[-*+])(%s+)")
-    if mark == nil then mark, gap = line:match("^( ? ? ?%d+[.)])(%s+)") end
+    local indent = column(line:match("^%s*") or "")
+    local mark, gap = line:match("^( ? ? ?[-*+])(%s*)")
+    if mark == nil then mark, gap = line:match("^( ? ? ?%d+[.)])(%s*)") end
+    local bare = line:gsub("%s", "")
+    local rule = #bare > 2 and (bare:find("^%-+$") ~= nil or bare:find("^%*+$") ~= nil)
     local made = line
     if open ~= nil then
       local run = line:match("^ ? ? ?(```+)%s*$") or line:match("^ ? ? ?(~~~+)%s*$")
       if run ~= nil and run:sub(1, #open) == open then open = nil end
-    elseif item > 0 and (indent >= item or line:find("%S") == nil) then
-      made = line
-    elseif mark ~= nil and gap ~= nil then
-      item = #mark + (if #gap > 4 then 1 else #gap end)
-    elseif line:find("^ ? ? ?>") ~= nil then
+    elseif bare ~= "" and (item == 0 or indent < item) then
       item = 0
-      made = "> " .. line:sub(indent + 1)
-    elseif item == 0 or indent == 0 then
-      item = 0
-      open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
+      if mark ~= nil and gap ~= nil and not rule and (gap ~= "" or bare == mark:gsub("%s", "")) then
+        local at = column(mark .. gap)
+        item = if gap == "" or at - #mark > 4 then #mark + 1 else at end
+      elseif line:find("^ ? ? ?>") ~= nil then
+        made = "> " .. line:sub(indent + 1)
+      else
+        open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
+      end
     end
     table.insert(lines, made)
   end
@@ -452,9 +463,13 @@ function Show.transcript(out: function(text: string), options?: Show.SessionOpti
   return function(message: Json.Value)
     for _, m in ipairs(Sessions.messages({ message })) do
       for _, p in ipairs(m.parts) do
-        local words = String.trim(safe(p.text))
+        -- The first line keeps its indent, which may be that of code.
+        local words = ("\n" .. safe(p.text)):gsub("^%s*\n", ""):gsub("%s+$", "")
         if p.kind == "text" then
-          if words ~= "" then put(if m.role == "user" then quoted(words) else said(words) end) end
+          -- A note on the budget has the user's role and is not the user's.
+          if words ~= "" and not (m.role == "user" and Agent.is_budget_note(p.text)) then
+            put(if m.role == "user" then quoted(words) else said(words) end)
+          end
         elseif p.kind == "thinking" then
           if words ~= "" then fold("Thought", { quoted(words) }) end
         elseif p.kind == "tool_use" then

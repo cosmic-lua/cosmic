@@ -254,10 +254,21 @@ local function test_transcript_keeps_the_agents_quotes_apart()
       ["- ```\n  > a\n  ```\n > b"] = "- ```\n  > a\n  ```\n> > b",
       ["1. x\n\n   > a\n> b"] = "1. x\n\n   > a\n> > b",
       ["x\n\n    > a"] = "x\n\n    > a",
+      ["1. x\n  ```sh\n> a\n  ```\n\ny"] = "1. x\n  ```sh\n> a\n  ```\n\ny",
+      ["10. x\n  ```sh\n# h"] = "10. x\n  ```sh\n# h\n```",
+      ["* * *\n\n  > a"] = "* * *\n\n> > a",
+      ["-\n  ```"] = "-\n  ```",
+      ["-\ta\n  ```"] = "-\ta\n  ```\n```",
+      ["**a** b\n> c"] = "**a** b\n> > c",
   }) do
     local wrote = ""
     local write = Show.transcript(function(part: string) wrote = wrote .. part end)
     write({ role = "assistant", content = { { type = "text", text = "x\n\n" .. text } } })
     assert(wrote == "x\n\n" .. want .. "\n", wrote)
   end
+  -- The user's first line may be code; and the budget's notes, which the harness adds, are not the user's words.
+  local wrote = ""
+  local write = Show.transcript(function(part: string) wrote = wrote .. part end)
+  write({ role = "user", content = { { type = "text", text = "\n    a\n    b\n" }, { type = "text", text = "This turn's budget: 5 requests. The turn ends when the first of these is spent, so plan to finish within it." } } })
+  assert(wrote == ">     a\n>     b\n", wrote)
 end
