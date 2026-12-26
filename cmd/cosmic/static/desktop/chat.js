@@ -303,10 +303,10 @@ export class Chat {
       for (const w of open) { const button = el('button', '', w.name ?? w.heading()); button.onclick = () => this.page.front(w); row.append(button); }
       this.add(row);
     }
-    if (!late) for (const {node, text, page} of this.sent.splice(0)) { node.classList.add('unsaid'); if (!page) this.unsaid.push(text); }
+    if (!late) for (const {node, text, own} of this.sent.splice(0)) { node.classList.add('unsaid'); if (own) this.unsaid.push(text); }
   }
-  /** What the person wrote that the agent has not heard, with the words it is about. */
-  unsent() { return [...this.unsaid, ...this.quotes.map(quoted), this.text.value].filter(Boolean).join('\n'); }
+  /** What the person wrote that the agent has not heard, with the words it is about. An answer that they pressed is none: the agent wrote it. */
+  unsent() { return [...this.sent.filter(one => one.own).map(one => one.text), ...this.unsaid, ...this.quotes.map(quoted), this.text.value].filter(Boolean).join('\n'); }
   bad(text) { this.add(el('p', 'aside bad', text)); }
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
@@ -375,8 +375,14 @@ export class Chat {
     }
     if (!text.trim()) return;
     if (past) return void this.add(el('div', 'mine', text.replace(ANSWERED, '')), at_end);
-    const at = this.sent.findIndex(one => text.includes(one.text));
-    if (at >= 0) this.sent.splice(0, at + 1);
+    // Several that were sent while it worked are heard as one text.
+    for (let rest = text; ;) {
+      const at = this.sent.findIndex(one => rest.includes(one.text));
+      if (at < 0) return;
+      const {text: heard} = this.sent[at];
+      rest = rest.slice(rest.indexOf(heard) + heard.length);
+      this.sent.splice(0, at + 1);
+    }
   }
   /** What the agent said, laid out by cosmic: its place is kept while that is done. */
   theirs(text, before) {

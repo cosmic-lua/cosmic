@@ -1,6 +1,6 @@
-// The windows as files, for whatever reads and writes files: /dev/windows/ID, with the id that `look` gives, as k7f2, holds
+// The windows as files, for whatever reads and writes files: /dev/windows/ID, with its id, as k7f2, holds
 //
-//   ctl    read: a line of JSON, as `look` gives for the window (agent.js); write: front, save, stop, close, label NAME, or
+//   ctl    read: a line of JSON, by `row` in agent.js; write: front, save, stop, close, label NAME, or
 //          place X Y WIDTH HEIGHT, in pixels or in percent of the desktop, as 50%, but 280 by 160 pixels at least; whole lines at a time
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
@@ -17,7 +17,7 @@
 //
 // and /dev/events has a line of JSON for each thing that happens (events.js), as it comes. It has no end, so it is not among them.
 //
-// They have no more rights than the calls of the same names, which do the work.
+// They have no more rights than an agent's calls (agent.js), which does the work.
 import {HTML_MOST} from './agent.js';
 import {KINDS} from './events.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder(), LOADS_MOST_MS = 3000, SAID_MOST = 65536;
@@ -30,22 +30,22 @@ function pixels(word, room) {
 /** Does what the line `line` says to `window`, by `hand`, the agent that acts for whoever wrote it. */
 async function does(hand, window, line) {
   const [word, ...rest] = line.trim().split(/\s+/);
-  if (word === 'front' && !rest.length) await hand.act('arrange', {windows: [{window, front: true}]});
-  else if (word === 'save' && !rest.length) await hand.act('save', {window});
-  else if (word === 'stop' && !rest.length) await hand.act('stops', {window});
-  else if (word === 'close' && !rest.length) await hand.act('close', {windows: [window]});
-  else if (word === 'label') await hand.act('label', {window, label: rest.join(' ')});
-  else if (word === 'place' && rest.length === 4) { const room = hand.desk.size(), [x, y, width, height] = rest.map((word, i) => pixels(word, i % 2 ? room.height : room.width)); await hand.act('arrange', {windows: [{window, x, y, width, height}]}); }
+  if (word === 'front' && !rest.length) await hand.does('front', {window});
+  else if (word === 'save' && !rest.length) await hand.does('save', {window});
+  else if (word === 'stop' && !rest.length) await hand.does('stops', {window});
+  else if (word === 'close' && !rest.length) await hand.does('close', {window});
+  else if (word === 'label') await hand.does('label', {window, label: rest.join(' ')});
+  else if (word === 'place' && rest.length === 4) { const room = hand.desk.size(), [x, y, width, height] = rest.map((word, i) => pixels(word, i % 2 ? room.height : room.width)); await hand.does('place', {window, x, y, width, height}); }
   else throw new Error(`no such line, "${line.slice(0, 100)}": want front, save, stop, close, label NAME or place X Y WIDTH HEIGHT`);
 }
 
 async function reads(hand, cosmic, window, name) {
-  if (name === 'settings') return hand.act('settings', {window});
+  if (name === 'settings') return hand.does('settings', {window});
   if (name === 'body') {
-    const {text, type, body} = await hand.act('read', {window});
+    const {text, type, body} = await hand.does('read', {window});
     return text ?? (await cosmic('said', {type, body})).text;
   }
-  const row = (await hand.act('look')).windows.find(row => row.window === window), shut = hand.desk.closed.get(window);
+  const row = hand.rows().find(row => row.window === window), shut = hand.desk.closed.get(window);
   if (row) return JSON.stringify({...row, open: true}) + '\n';
   if (!shut) throw new Error('the window is closed');
   const {kind, title, label, closed} = shut;
@@ -65,7 +65,7 @@ function after(window, work) {
 function takes(hand, window, kind) {
   const page = kind === 'drawing', words = new TextDecoder('utf-8', {ignoreBOM: true});
   let text = '', wrote = false;
-  const put = part => { const more = wrote; wrote = true; return hand.act('write', {window, text: part, more}); };
+  const put = part => { const more = wrote; wrote = true; return hand.does('write', {window, text: part, more}); };
   return {
     async write(bytes) { const part = words.decode(bytes, {stream: true}); if (!page) { if (part) await put(part); } else if ((text += part).length > HTML_MOST) throw new Error('a drawing holds 4 MB at most'); },
     // A page is drawn whole. An editor into which nothing went is empty now, as a file is.
@@ -77,7 +77,7 @@ function takes(hand, window, kind) {
 function hears(hand, window, to, on, say) {
   const words = new TextDecoder(); let text = '';
   on(bytes => { text += words.decode(bytes, {stream: true}); to(text.length > SAID_MOST ? {why: 'a message has 65536 characters at most'} : {done: true}); },
-    () => { text += words.decode(); if (text.trim() && text.length <= SAID_MOST) after(window, () => hand.act('tell', {window, say: text.replace(/\n$/, '')})).catch(error => say(`/dev/windows/${window}/in: ${error.message}\n`)); });
+    () => { text += words.decode(); if (text.trim() && text.length <= SAID_MOST) after(window, () => hand.does('tell', {window, say: text.replace(/\n$/, '')})).catch(error => say(`/dev/windows/${window}/in: ${error.message}\n`)); });
   Promise.resolve().then(() => { hand.talk_in(window); to({opened: true}); }).catch(error => to({why: error.message}));
 }
 
@@ -95,11 +95,11 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'events?r') return tells(hand.desk.events, agent, to, on);
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
-  if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.act('remove', {window: gone})).then(() => to({opened: true}), fail); }
+  if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.does('remove', {window: gone})).then(() => to({opened: true}), fail); }
   const [, window, name, how] = /^(\w+)\/(ctl|body|settings|session|in)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (name === (how === 'r' ? 'in' : 'session')) return fail(new Error(`it is only ${how === 'r' ? 'written' : 'read'}`));
-  if (name === 'session') return void after(window, () => {}).then(() => hand.act('session', {window, to, on})).catch(fail);
+  if (name === 'session') return void after(window, () => {}).then(() => hand.does('session', {window, to, on})).catch(fail);
   if (how === 'r') {
     on(() => {}, () => {});
     // The program stands still until this ends, and a site may load for long.
@@ -107,15 +107,15 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
     return void after(window, () => {}).then(() => reads(hand, cosmic, window, name)).then(said => { to({opened: true}); to({bytes: encoder.encode(said)}); to({end: true}); }, fail).finally(() => clearTimeout(late));
   }
   if (name === 'in') return hears(hand, window, to, on, say);
-  const kind = hand.act('look').then(({windows}) => windows.find(row => row.window === window)?.kind);
+  const kind = hand.desk.windows().find(w => w.id === window)?.kind();
   let body, failed = false;
   on(bytes => {
     after(window, async () => {
-      if (body) await body.write(bytes); else if (name === 'settings') await hand.act('settings', {window, text: decoder.decode(bytes)}); else for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
+      if (body) await body.write(bytes); else if (name === 'settings') await hand.does('settings', {window, text: decoder.decode(bytes)}); else for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
       to({done: true});
     }).catch(error => { failed = true; fail(error); });
   }, () => { if (body && !failed) after(window, () => body.close()).catch(error => say(`/dev/windows/${window}/body: ${error.message}\n`)); });
-  kind.then(kind => {
+  Promise.resolve().then(() => {
     if (!kind) hand.window(window);
     if (name === 'body') { if (!/^(editor|drawing)$/.test(kind)) throw new Error(`the text of a ${kind} is only read here`); body = takes(hand, window, kind); }
     to({opened: true});
