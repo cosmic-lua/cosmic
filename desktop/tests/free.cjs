@@ -33,6 +33,8 @@ await t.ctx.route('https://leads.example/**',route=>route.fulfill({status:302,he
 await t.type('cosmic fetch https://leads.example/');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]');assert.match(await p.innerText('#ask .text'),/^leads\.example leads a program, .* to another address\. Follow it\?/);await p.click('#ask .no');await t.idle();assert.match(await t.text(),/did not let a program, .* follow leads\.example/);assert.equal(hits.length,0);
 // A script that opens a site asks, and the person who types it does not.
 await runs('cosmic hosts forget');await runs("echo 'open https://evil.example/script' > o.sh");await t.type('sh o.sh');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]');assert.match(await p.innerText('#ask .text'),/Let a script open https:\/\/evil\.example\/script/);await p.click('#ask .no');await t.idle();assert.equal(hits.length,0);
+await runs("echo 'open nas/x?leak' > o.sh");assert.match(await t.run('sh o.sh'),/a site is named http/);
+await runs("echo 'open HTTPS://evil.example/up' > o.sh");await t.type('sh o.sh');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]');await p.click('#ask .no');await t.idle();assert.equal(hits.length,0);
 // Many programs at once share one question for one host.
 await t.type('for n in 1 2 3 4 5 6; do cosmic fetch https://many.example/ & done; wait');await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]');await p.waitForTimeout(3000);await p.click('#ask .yes');await t.idle();assert(await shut());assert.doesNotMatch((await t.text()).slice(-2000),/nobody answered/);
 // The way of an agent's connection is asked for as an agent's.

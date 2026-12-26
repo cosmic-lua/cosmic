@@ -151,10 +151,15 @@ export class Shell {
         if (got?.kind === 'folder') throw new Error(`${words[0]} is a folder`);
         if (got?.kind === 'command') throw new Error(`a rule of open.tl makes this line of it: ${got.to}`);
         // The person types where they go. A script of theirs asks, as any program does.
-        const to = got?.kind === 'site' ? got.to : got ? '' : words[0], url = /^https?:/.test(to) && URL.canParse(to) ? new URL(to) : null;
-        if (url && !this.agent && !this.terminal.by_hand([name, ...words])) {
-          const hand = tab.hand();
-          try { await this.verbs.held(hand.reach(...reached(url), {text: `Let a script open ${url.href} ?`}), () => hand.end()); } finally { hand.end(); }
+        if (!this.agent && (!got || (got.kind === 'site' && !got.ruled)) && !this.terminal.by_hand([name, ...words])) {
+          const hand = tab.hand(), {desk} = hand, to = got?.to ?? words[0];
+          try {
+            if (got || !(desk.closed.has(to) || desk.windows().some(w => w.id === to))) {
+              const url = URL.canParse(to) ? new URL(to) : null;
+              if (!url || !/^https?:$/.test(url.protocol)) throw new Error(`there is no file ${to}; a site is named http://… in a script`);
+              await this.verbs.held(hand.reach(...reached(url), {text: `Let a script open ${url.href} ?`}), () => hand.end());
+            }
+          } finally { hand.end(); }
         }
         return void await tab.open(!this.agent || !got || got.ruled ? words[0] : [got.to, got.line, got.column].filter(Boolean).join(':'), got);
       }

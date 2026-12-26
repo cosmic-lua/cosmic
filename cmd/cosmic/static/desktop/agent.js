@@ -194,7 +194,7 @@ export class Agent {
     const mine = signal ?? this.turn.signal, ends = AbortSignal.any([this.over.signal, hosts.over.signal, mine]);
     let doubt = '';
     if (!this.said.has(key) && !this.asking.has(key) && !await hosts.refused(host)) {
-      const told = await this.weighed(does ?? `${leads ? 'follow a redirect of' : 'connect to'} ${host.includes(':') ? `[${host}]` : host}:${port}` + (leads ? ', which leads to a host that nobody is told' : '') + (tls ? '' : ', maybe without encryption') + (await this.desk.own(host) ? ', a machine of the network of the person, which takes the agent for them' : ''), ends);
+      const told = await this.weighed((does ?? `${leads ? 'follow a redirect of' : 'connect to'} ${host.includes(':') ? `[${host}]` : host}:${port}${leads ? ', which leads to a host that nobody is told' : ''}`) + (tls ? '' : ', maybe without encryption') + (await this.desk.own(host) ? ', a machine of the network of the person, which takes the agent for them' : ''), ends);
       if (ends.aborted) throw new Error('stopped');
       // The person may have said no to the host meanwhile.
       if (told?.answer === 'yes' && !await hosts.refused(host)) return;
@@ -211,11 +211,10 @@ export class Agent {
       one.yes = this.asker.ask(text ?? (leads ? `${site} leads ${who} to another address. Follow it?` : `Let ${who} connect to ${site}?`),
         `${doubt}${leads ? 'The browser does not say where, and what is asked may hold what was read here.' : 'It can send there what it has read, and a machine of your tailnet takes it for you.'}${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by every program here, until \`cosmic hosts forget\`.`,
         {about, by: this, host: key, signal: AbortSignal.any([this.over.signal, over.signal, gone.signal])}).then(async yes => {
-        this.asking.delete(key);
         if (yes === false) { this.said.set(key, false); this.noes++; }
         if (yes !== null && !over.signal.aborted) await hosts.heard(yes, host, key);
         return yes;
-      });
+      }).finally(() => this.asking.delete(key));
     }
     // Several connections wait for one answer: the question goes once the last of them is gone.
     one.wait++;
