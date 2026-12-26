@@ -96,7 +96,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - The microphone in a phone's bar ([`speak.js`]) shows what is heard on a sheet, where the person corrects it. It goes to the agent when they
   press Send, and nowhere before. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
   iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
-- `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it.
+- `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it, and draws none that is there.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
   what comes along. Files, windows and the keys of models and of GitHub do; the keys of the
@@ -113,10 +113,12 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand; `cosmic update`
   loads the newer one. A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
   person's to run ([`cmd/cosmic/tabos/commands.tl`]).
-- `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
+- `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the site. The workflow [`desktop.yml`] does both on main, and puts
+  the site at use.cosmic.as where the tests pass ([`cloudflare/`](cloudflare/README.md)); no one publishes by hand.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
-- `tests/` drive the page with Playwright: `node desktop/tests/run.mjs`, after a boot with `-Dboot-cores=all` and `programs.sh`.
+- `tests/` drive the page with Playwright: `node desktop/tests/run.mjs`, after a boot with `-Dboot-cores=all` and `programs.sh`. The workflow
+  runs them on each pull request that changes the desktop, and a train waits for them. A test that fails beside others runs once more alone.
 
 A link can bring the key to join a tailnet with ([`invite.js`]):
 `https://use.cosmic.as/#auth-key=KEY`, and for a control server of your own `&login-server=https://headscale.example.com`,
@@ -165,6 +167,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
+[`desktop.yml`]: ../.github/workflows/desktop.yml
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js

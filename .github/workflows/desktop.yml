@@ -1,0 +1,309 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "desktop",
+
+  # The desktop (desktop/README.md). A pull request that changes it runs its browser tests, and a train
+  # boards none whose newest check here did not pass (ci/train.tl's `waits`). On main the
+  # same tests run, and where they pass the desktop goes to use.cosmic.as: when a
+  # change to it lands, once a day for what else of cosmic it carries, and by hand.
+  "on": {
+    pull_request: {
+      types: ["opened", "synchronize", "reopened"],
+      paths: [
+        ".github/workflows/desktop.yml",
+        "cmd/cosmic/static/desktop/**",
+        "cmd/cosmic/tabos/**",
+        "core/wasm/**",
+        "desktop/**",
+      ],
+    },
+    push: {
+      branches: ["main"],
+      paths: [
+        ".github/workflows/desktop.yml",
+        "cmd/cosmic/static/desktop/**",
+        "cmd/cosmic/tabos/**",
+        "core/wasm/**",
+        "desktop/**",
+      ],
+    },
+    schedule: [{cron: "23 10 * * *"}],
+    workflow_dispatch: {},
+  },
+
+  permissions: {contents: "read"},
+
+  # On main one run at a time, so that none puts back an older desktop. Of those that wait GitHub keeps the newest.
+  concurrency: {
+    group: "desktop-${{ github.ref }}",
+    "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
+  },
+
+  jobs: {
+    # It holds no secret and saves no cache: npm and the browser that it fetches could not reach either. The
+    # desktop that goes up is made in a job that runs neither (`site`).
+    desktop: {
+      name: "desktop",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 40,
+      env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl", COSMIC_CI_EVENT: "pull_request"},
+      outputs: {digest: "${{ steps.programs.outputs.digest }}"},
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        # A leg's boot with every core, on the runner itself: its node lays the program out and runs the browsers.
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "linux-x86_64", shell: "sh"},
+        },
+        {
+          name: "restore compiles and parses",
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/build-cache",
+            key: "compiles-linux-x86_64-",
+            "restore-keys": "compiles-linux-x86_64-\n",
+          },
+        },
+        {name: "build and boot", "working-directory": "ci", run: "cosmic-ci platform boot"},
+        {
+          name: "make the page's program",
+          id: "programs",
+          # reads: desktop/programs.sh
+          run: "sh desktop/programs.sh && echo \"digest=$(cat desktop/out/core.wasm desktop/out/launcher.bin desktop/out/cosmic/index.json | sha256sum | cut -c1-64)\" >> \"$GITHUB_OUTPUT\"",
+        },
+        # Playwright by the digests of its lock file, and the browser that it names.
+        {
+          name: "fetch Playwright and its browser",
+          run: "mkdir \"$RUNNER_TEMP/playwright\" && cp desktop/tests/package.json desktop/tests/package-lock.json \"$RUNNER_TEMP/playwright\" && cd \"$RUNNER_TEMP/playwright\" && npm ci --ignore-scripts --no-audit --no-fund && npx --no-install playwright install chromium && echo \"NODE_PATH=$RUNNER_TEMP/playwright/node_modules\" >> \"$GITHUB_ENV\"",
+        },
+        {
+          name: "run the browser tests",
+          run: "node desktop/tests/run.mjs",
+        },
+        {
+          name: "draw the previews of the addresses",
+          if: "github.ref == 'refs/heads/main'",
+          run: "mkdir \"$RUNNER_TEMP/previews\" && node desktop/cards.mjs \"$RUNNER_TEMP/previews\" cmd/cosmic/static/desktop/index.html",
+        },
+        {
+          if: "github.ref == 'refs/heads/main'",
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "previews",
+            path: "${{ runner.temp }}/previews/cards",
+            "retention-days": 1,
+            "if-no-files-found": "error",
+            overwrite: true,
+          },
+        },
+      ],
+    },
+    # The program as it goes up, beside the tests, with the cache that `cosmic test` starts with in the page.
+    site: {
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 40,
+      env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl", COSMIC_CI_EVENT: "pull_request"},
+      outputs: {digest: "${{ steps.programs.outputs.digest }}"},
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        # A leg's boot with every core, on the runner itself: its node lays the program out and runs the browsers.
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "linux-x86_64", shell: "sh"},
+        },
+        {
+          name: "restore compiles and parses",
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/build-cache",
+            key: "compiles-linux-x86_64-",
+            "restore-keys": "compiles-linux-x86_64-\n",
+          },
+        },
+        {name: "build and boot", "working-directory": "ci", run: "cosmic-ci platform boot"},
+        {
+          name: "make the page's program",
+          id: "programs",
+          # reads: desktop/programs.sh
+          run: "sh desktop/programs.sh && echo \"digest=$(cat desktop/out/core.wasm desktop/out/launcher.bin desktop/out/cosmic/index.json | sha256sum | cut -c1-64)\" >> \"$GITHUB_OUTPUT\"",
+        },
+        {
+          name: "make the cache of `cosmic test`",
+          # reads: core/wasm/test_cache.mjs
+          run: "mkdir \"$RUNNER_TEMP/parts\" && cp -R desktop/out/cosmic \"$RUNNER_TEMP/parts/\" && cp desktop/out/core.wasm \"$RUNNER_TEMP/parts/cosmic.core.wasm\" && git clone -q . \"$RUNNER_TEMP/tree\" && node --max-old-space-size=8000 core/wasm/test_cache.mjs \"$RUNNER_TEMP/parts/cosmic\" \"$RUNNER_TEMP/tree\" \"$RUNNER_TEMP/builds.db\" && mv \"$RUNNER_TEMP/builds.db\" desktop/out/",
+        },
+        {
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "programs",
+            path: "desktop/out",
+            "retention-days": 1,
+            "if-no-files-found": "error",
+            overwrite: true,
+          },
+        },
+      ],
+    },
+    # Apart from the job with the token.
+    lay: {
+      needs: ["desktop", "site"],
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      env: {TESTED: "${{ needs.desktop.outputs.digest }}", MADE: "${{ needs.site.outputs.digest }}"},
+      steps: [
+        {
+          name: "hold what goes up to what was tested",
+          run: "[ -n \"$TESTED\" ] && [ \"$TESTED\" = \"$MADE\" ]",
+        },
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        # A trial of speech that is on that branch alone.
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {
+            ref: "gh-pages",
+            path: "pages",
+            "sparse-checkout": "/voice/\n",
+            "sparse-checkout-cone-mode": false,
+            "persist-credentials": false,
+          },
+        },
+        {
+          name: "download the program",
+          id: "programs-download",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "programs", path: "desktop/out"},
+        },
+        {
+          name: "download the program: wait before the second try",
+          if: "steps.programs-download.outcome == 'failure'",
+          shell: "sh",
+          run: "rm -rf \"desktop/out\"; sleep 30",
+        },
+        {
+          name: "download the program: second try",
+          if: "steps.programs-download.outcome == 'failure'",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "programs", path: "desktop/out"},
+        },
+        {
+          name: "download the previews",
+          id: "previews-download",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "previews", path: "site/cards"},
+        },
+        {
+          name: "download the previews: wait before the second try",
+          if: "steps.previews-download.outcome == 'failure'",
+          shell: "sh",
+          run: "rm -rf \"site/cards\"; sleep 30",
+        },
+        {
+          name: "download the previews: second try",
+          if: "steps.previews-download.outcome == 'failure'",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "previews", path: "site/cards"},
+        },
+        {
+          name: "lay out the site",
+          # reads: desktop/publish.sh
+          run: "sh desktop/publish.sh site && mv pages/voice site/",
+        },
+        # Without it, who has the page of that version open starts anew: no reason to hold a mend back.
+        {
+          name: "keep the version that is up now beside it",
+          "continue-on-error": true,
+          # reads: desktop/before.mjs
+          run: "node desktop/before.mjs site https://use.cosmic.as/",
+        },
+        {
+          name: "add the rules for Cloudflare",
+          # reads: desktop/cloudflare/lay.sh
+          run: "sh desktop/cloudflare/lay.sh site",
+        },
+        {
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "cloudflare-site",
+            path: "desktop/cloudflare/wrangler.json\ndesktop/cloudflare/out\n",
+            "retention-days": 1,
+            "if-no-files-found": "error",
+            overwrite: true,
+          },
+        },
+      ],
+    },
+    deploy: {
+      needs: "lay",
+      # Main's copy alone gets the token, which the environment gives to no
+      # other branch either.
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
+      environment: {name: "cloudflare", deployment: false},
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {
+            "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+            "sparse-checkout-cone-mode": false,
+            "persist-credentials": false,
+          },
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        {
+          name: "download the site",
+          id: "site-download",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "cloudflare-site", path: "${{ runner.temp }}/site"},
+        },
+        {
+          name: "download the site: wait before the second try",
+          if: "steps.site-download.outcome == 'failure'",
+          shell: "sh",
+          run: "rm -rf \"${{ runner.temp }}/site\"; sleep 30",
+        },
+        {
+          name: "download the site: second try",
+          if: "steps.site-download.outcome == 'failure'",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "cloudflare-site", path: "${{ runner.temp }}/site"},
+        },
+        {
+          name: "put it at Cloudflare",
+          "working-directory": "ci",
+          env: {
+            CLOUDFLARE_ACCOUNT_ID: "${{ vars.CLOUDFLARE_ACCOUNT_ID }}",
+            CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}",
+            CONFIG: "${{ runner.temp }}/site/wrangler.json",
+          },
+          run: "cosmic-ci cloudflare-deploy",
+        },
+        {
+          name: "see it at its address",
+          env: {SITE: "${{ runner.temp }}/site/out/index.html"},
+          run: "version=$(grep -o '[0-9a-f]\\{10\\}/app.js' \"$SITE\"); for try in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -s \"https://use.cosmic.as/?$GITHUB_RUN_ID-$try\" | grep -q \"$version\" && echo \"$version is up\" && exit 0; sleep 10; done; echo \"use.cosmic.as does not show $version\"; exit 1",
+        },
+      ],
+    },
+  },
+}
