@@ -22,7 +22,7 @@ cd out
 https://cosmic-desktop.cosmic-as.workers.dev/*
   X-Robots-Tag: noindex
 END
-  for page in / /index.html /invite /invite.html '/your/*' '/your-*' /voice/ '/docs*' '/errors*' '/guides*' '/help*'; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
+  for page in / /index.html /invite /invite.html '/your/*' '/your-*' /voice/ '/try/*' '/docs*' '/errors*' '/guides*' '/help*'; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
   for old in ??????????; do
     [ -f "$old/app.js" ] || continue
     printf '/%s/*\n  Cache-Control: public, max-age=31536000, immutable\n' "$old"
@@ -38,6 +38,7 @@ END
   [ ! -f voice/index.html ] || echo '/voice /voice/ 301'
   for page in your/*.html; do echo "/$page /$page 200"; done
   echo '/your/:name /index.html 200'
+  printf '/try/:name.txt /try/:name.txt 200\n/try/:name /index.html 200\n'
   # The pages to read are too many for a line each. A name that has none is answered with 404.html of its folder, as 404.
   for kind in docs errors guides help; do printf '/%s/ /%s 301\n/%s/:name.md /%s/:name.md 200\n/%s/:name /%s/:name.html 200\n' $kind $kind $kind $kind $kind $kind; done
 } > _redirects

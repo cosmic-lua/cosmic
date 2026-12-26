@@ -34,13 +34,17 @@ const TAILSCALE = 'https://controlplane.tailscale.com';
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
 /** What the page's address names, such as `database`: see cmd/cosmic/tabos/story.tl. */
 const NAME = spoken(location.pathname);
-/** The name in the path `at`: `database` in /your/database and in the older /your-database, none in the plain address and in /invite, null where nothing is. */
+/** The name in the path `at`: `database` in /your/database and in the older /your-database, none in the plain address, in /invite and in /try/NAME, null where nothing is. */
 function spoken(at) {
-  const found = /^\/(?:index|invite|your(?:[-/](.*?)\/?)?)?$/.exec(at.replace(/\.html$/, ''));
+  const found = /^\/(?:index|invite|try\/[\w.-]+|your(?:[-/](.*?)\/?)?)?$/.exec(at.replace(/\.html$/, ''));
   return found && (found[1] ?? '').toLowerCase();
 }
 /** Whether the address is /invite, which opens the window that asks for an invite. */
 const ASKS = /^\/invite(\.html)?$/.test(location.pathname);
+/** The example that the address names, such as `cosmic.csv.decode` in /try/cosmic.csv.decode: see `try_here`. */
+const TRY = /^\/try\/([\w.-]+)$/.exec(location.pathname)?.[1];
+/** Where tabs of the desktop speak to the one that holds it. */
+const TABS = new BroadcastChannel('cosmic-desktop');
 if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history.state, '', `/your/${NAME}${location.search}${location.hash}`);
 /** The first store, and any later one: see `stores`. */
 const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
@@ -547,7 +551,7 @@ async function desktop(make) {
   document.title = scene.title; if (scene.why) note(scene.why); heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); if (!ASKS) localStorage['galaxy.seen'] = 'yes';
+  Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); if (!ASKS && !TRY) localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
   if (untold) { [...windows.values()].find(w => w.main)?.terminal.say(untold, 'hint'); untold = ''; }
@@ -558,8 +562,13 @@ async function desktop(make) {
   });
   await resume();
   // Loaded again, this is the desktop. What a link brings is answered in place of the window.
-  if (ASKS) history.replaceState(history.state, '', '/' + location.search + location.hash);
+  if (ASKS || TRY) history.replaceState(history.state, '', '/' + location.search + location.hash);
   if (ASKS && !invited()) ask_here().catch(error => note(error.message));
+  if (TRY) try_here(TRY);
+  TABS.addEventListener('message', ({data}) => {
+    if (typeof data?.try !== 'string') return;
+    TABS.postMessage({takes: data.try}); try_here(data.try);
+  });
   invitations(() => invite().catch(error => note(error.message)));
   // For the owner of the store, and for who asked for an invite. One that does not answer is no news.
   cosmic('store', {what: 'feedback'}).then(({said}) => { if (said) shellWindow().terminal.say(said, 'hint'); }).catch(() => {});
@@ -623,6 +632,16 @@ async function invite() {
   w.gone = () => { link = null; asking = false; covered('invite', false); over.abort(); clearTimeout(timer); if (!bare) tab.unask(); };
   yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
   tools.append(no, yes, ...without); w.body.append(tools); no.focus();
+}
+/** Opens the example `name` of the pages to read in an editor. It is no file until the person saves or runs it, and one that they have stays theirs. */
+async function try_here(name) {
+  const path = name.replace(/^cosmic\./, '').replaceAll('.', '_') + '.tl';
+  try {
+    if (await tab.read(path).then(() => true, () => false)) return await edit(path, undefined, true);
+    const got = /^[\w.-]+$/.test(name) && await fetch(`/try/${name}.txt`);
+    if (!got?.ok) throw new Error(`there is no example ${name}`);
+    await edit(path, await got.text(), true);
+  } catch (error) { shellWindow().terminal.say(`The link did not work: ${error.message}\n`, 'hint'); }
 }
 /** `cosmic store ask` in a window: words for the owner of the store, who alone can read them. */
 async function ask_here() {
@@ -1727,7 +1746,7 @@ function browse(url, from, {agent, title, html} = {}) {
 /** How long the galaxy turns before the desktop is there, in milliseconds: on a first visit, and for whoever has seen it or comes to ask for an invite. */
 const LINGER = 6600, LINGER_AGAIN = 900;
 const seen_before = localStorage['galaxy.seen'] === 'yes';
-let hurry = seen_before || ASKS;
+let hurry = seen_before || ASKS || !!TRY;
 if (!seen_before) $('loading').classList.add('first');
 /** Over once the galaxy has turned for a while, however fast the page loads: at once for whoever presses a key or taps, and where nothing moves. */
 const lingered = new Promise(done => {
@@ -1735,12 +1754,18 @@ const lingered = new Promise(done => {
   setTimeout(done, (hurry ? LINGER_AGAIN : LINGER) - performance.now());
   for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { if (!heaven.opened()) hurry = true; done(); }, {once: true, capture: true});
 });
+/** Whether the desktop in another tab takes the example `name`. */
+const handed = name => new Promise(done => {
+  TABS.addEventListener('message', ({data}) => { if (data?.takes === name) done(true); });
+  TABS.postMessage({try: name}); setTimeout(done, 1500, false);
+});
 async function land() {
   // The site answers an address that it has no page for with this one.
   if (NAME === null) return splash('Nothing is here', 'No page has this address.', 'To the desktop', () => location.assign('/'));
   // Loaded again, since the other tab may have another version of the page, or another store; but a link's key, which is held in
   // this page alone, would be lost.
-  if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
+  if (!await hold()) return TRY && await handed(TRY) ? splash('It is in your other tab', 'The desktop is open there, and the example is in a window of it.', 'Back', () => history.length > 1 ? history.back() : close())
+    : splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
   early();
   const [first] = await stores(), store = first?.whole ? first : null;
   // What was left where a store was made, or erased, and that was cut off.

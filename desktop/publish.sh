@@ -25,7 +25,7 @@ sed "s|href=\"/style.css\"|href=\"/$version/style.css\"|; s|src=\"/app.js\"|src=
 # What the host answers any other address with: the page itself, which knows what to say to it (`spoken` in app.js).
 cp index.html 404.html
 # The pages to read (cmd/cosmic/pages.tl), which name the version's files.
-cp -r "$out/pages/." .; chmod -R a+rX docs errors guides help
+cp -r "$out/pages/." .; chmod -R a+rX docs errors guides help try
 find docs errors guides help docs.html errors.html guides.html help.html -name '*.html' -exec sed -i -E "s@(href|src)=\"/(style\.css|pages\.css|pages\.js)\"@\1=\"/$version/\2\"@" {} +
 # The addresses of cmd/cosmic/tabos/story.tl: use.cosmic.as/your/database is your/database.html, the same page with a preview of its own.
 node "$here/cards.mjs" . index.html
