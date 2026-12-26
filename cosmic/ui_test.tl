@@ -307,6 +307,23 @@ local function test_a_slider_stands_between_its_ends()
   assert(stood == 0.25)
 end
 
+local function test_a_window_has_settings()
+  local size = 14
+  local window = Ui.window({
+    title = "Test",
+    draw = function(): Ui.Node return Ui.text(tostring(size)) end,
+    settings = function(): {Ui.Setting}
+      return { { name = "size", value = tostring(size), least = 10, most = 30, change = function(value: string)
+        size = math.tointeger(tonumber(value)) or 0
+      end } }
+    end,
+  })
+  local first = Ui.hear(window, "{}")!
+  assert(first:find('"settings":[{"least":10,"most":30,"name":"size","value":"14"}]', 1, true) ~= nil, first)
+  assert(heard(window, '{"setting": "size", "value": "16"}').root.text == "16")
+  assert(heard(window, '{"setting": "other", "value": "18"}').root.text == "16")
+end
+
 local function test_two_surfaces_have_two_names()
   local function none(_: Ui.Pen, _: number) end
   local window = drawing(function(): Ui.Node

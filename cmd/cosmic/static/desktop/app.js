@@ -676,6 +676,7 @@ function record(w) {
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
     if (w.chat && !w.terminal) one.name = w.name;
     if (w.label) one.label = w.label;
+    if (w.chosen) one.chosen = w.chosen;
     // A part of one would be saved over the whole.
     if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= DRAFT_MOST) one.draft = value; } else if (w.draft !== undefined) one.draft = w.draft;
     return one;
@@ -748,7 +749,7 @@ async function comes_back(one) {
   const {id} = one, key = one.kind === 'chat' ? chat_key(free_chat()) : one.key;
   if (one.kind !== 'terminal') expected.set(key, id);
   if (one.kind !== 'editor') return void again({...one, key});
-  await edit(key.slice('edit '.length), one.draft); placedAs(windows.get(key), one);
+  await edit(key.slice('edit '.length), one.draft, false, null, one.chosen); placedAs(windows.get(key), one);
 }
 /** The window `id`, in front: one that is closed opens again. Null where there is none. */
 async function reopened(id) {
@@ -807,7 +808,7 @@ function anew(one) {
   if (one.page) return placedAs(browse(one.page.url, one.page.from, {id: one.id}), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
   if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
-  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
+  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft, false, null, one.chosen).catch(error => note(error.message)); if (DEVICE.test(one.key.slice(5)) && !windows.has(one.key)) return null; }
   else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
   return placedAs(windows.get(one.key), one);
 }
@@ -946,7 +947,7 @@ const desk = {
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
-  view: visit, meant: tab.meant, closed, contents, reopened, removes,
+  settings, view: visit, meant: tab.meant, closed, contents, reopened, removes,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -1142,8 +1143,19 @@ let readying, loaded = false;
 const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTimeout(() => readies().catch(error => note(error.message)), ms); };
 /** Ends those that nobody has opened. */
 const unready = () => { for (const w of ahead.values()) w.gone(); ahead.clear(); };
+/** The file of the settings of a window, which an editor shows as it does any other. */
+const DEVICE = /^\/dev\/windows\/(\w+)\/settings$/;
+/** The settings of the window `w` as a text, or, with a `text`, sets those that it names, and gives what it set. Each kind of window says
+ *  what it has by `w.settings()`: rows of cosmic/settings.tl with `change(value)`. */
+async function settings(w, text) {
+  const all = await w.settings?.() ?? [], list = all.map(({change, ...one}) => one), got = await cosmic('settings', {list, text});
+  if (text === undefined) return got.text || '# This window has no settings.\n';
+  for (const {name, value} of got.changes) await all.find(one => one.name === name).change(value);
+  return got.changes;
+}
 /** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
 async function visit(path, agent, at) {
+  if (DEVICE.test(path)) return shown(await edit(path), agent);
   // Where the person types, an agent moves nothing. What is no text has no lines.
   if (at?.line && !(await tab.read(path)).subarray(0, 4096).includes(0)) {
     const typed_in = agent && windows.get('edit ' + path);
@@ -1191,29 +1203,37 @@ async function view(path, agent) {
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'agent'); else open_out(to); }
 /** Opens `path` in an editor. `typing`: the person asked for it, and types in it next. */
-async function edit(path, draft, typing = false, at = null) {
+async function edit(path, draft, typing = false, at = null, chosen) {
+  const [, device] = DEVICE.exec(path) ?? [], whose = () => { const w = [...windows.values()].find(w => w.id === device); if (!w) throw new Error('that window is closed'); return w; };
+  if (device) whose();
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
   // Kept with the window until the editor holds it.
   if (is_new) w.draft = draft;
+  if (chosen) w.chosen = {...chosen};
   if (is_new && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
   if (w.unsaved) { w.goes(at); return w; }
   // Where the person has none, one of the desktop's own is there to begin with.
-  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : own_name(path) ? encoder.encode(await own_text(path)) : new Uint8Array();
+  const read = async () => device ? encoder.encode(await settings(whose())) : tab.read(path);
+  const got = device || (await cosmic('files')).files.some(file => file.path === path) ? await read() : own_name(path) ? encoder.encode(await own_text(path)) : new Uint8Array();
   // The bar of a search is for the editor that goes.
   seeks.gone(w);
   const {node, text, draw, reveal, finds} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
-  text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
+  text.dataset.path = path; node.addEventListener('fit', reveal);
+  const sets = () => { node.classList.toggle('numbered', of('numbers', /\.tl$/.test(path) ? 'on' : 'off') === 'on'); node.classList.toggle('long', of('wrap', 'on') === 'off'); };
+  const of = (name, is) => w.chosen?.[name] ?? is, onoff = (name, is) => ({name, value: of(name, is), choices: ['on', 'off'], change: value => { w.chosen = {...w.chosen, [name]: value}; sets(); }});
+  w.settings = () => [onoff('wrap', 'on'), onoff('numbers', /\.tl$/.test(path) ? 'on' : 'off')]; sets();
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
   // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it.
   let wrote = null, typed = false;
   const keeps = async value => {
     const by = wrote, theirs = typed; wrote = null; typed = false;
+    if (device) return void await settings(whose(), value);
     if (by && await kernel.drawn(path, encoder.encode(value))) by.changed([path]);
     if (!by || theirs) await tab.write(path, encoder.encode(value));
   };
   // A press on Save where nothing changed does not make an agent's text the person's.
-  const saved = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await keeps(value); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
+  const saved = async () => { const {value} = text; try { const is = await read().then(bytes => decoder.decode(bytes), () => null); if (is !== value) await keeps(value); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); if (device) await w.fresh(); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
   save.onclick = saved;
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
   run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
@@ -1225,7 +1245,7 @@ async function edit(path, draft, typing = false, at = null) {
   if (draft !== undefined) w.unsaved = true;
   w.draft = undefined;
   // What another window or a program writes shows here, unless it would drop a change.
-  w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
+  w.fresh = async () => { const now = decoder.decode(await read().catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
   w.says = async () => ({text: text.value}); w.finds = finds; w.saves = saved;
   // As if it were typed, where the field can take the focus, so that Undo brings back what was there.
   w.writes = (value, more, by) => {
@@ -1482,9 +1502,10 @@ function picker(w) {
   };
   w.lists = () => offers().then(got => { if (got === rows) return; rows = got; draws(); }).catch(error => note(`The list of models: ${error.message}`));
   w.answers = name => { if (name !== model) { model = name; draws(); } };
+  const picks = name => { model = rows.find(row => row.name === name)?.model ?? name; w.chat.picks(name); draws(); };
+  w.settings = async () => { const names = (await offers()).map(({name}) => name), {value} = list; return names.length ? [{name: 'model', value, choices: names, lists: 'cosmic agent model', change: picks}] : []; };
   list.onchange = () => {
-    const {value} = list; model = rows.find(row => row.name === value)?.model ?? value;
-    w.chat.picks(value);
+    const {value} = list; picks(value);
     keeping = keeping.then(() => agent_model([value])).then(() => chosen(value)).catch(error => note(error.message));
   };
   return list;

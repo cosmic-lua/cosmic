@@ -151,7 +151,7 @@ function fill(at, parts, tell, heard, room) {
 export function runs_app(w, kernel, {text, hand, opens, note}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
   const made = performance.now();
-  let live = null, next = null, turn = 0, first, title = w.name;
+  let live = null, next = null, turn = 0, first, title = w.name, settings = [];
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
@@ -188,6 +188,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
       one.keys = now.keys === true;
+      settings = Array.isArray(now.settings) ? now.settings : [];
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
@@ -250,6 +251,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     } catch (error) { if (mine === turn) over(error.message); } finally { done?.(); }
   };
   if (w.app) w.kind = () => 'app';
+  w.settings = () => live ? settings.map(({name, value, choices, least, most}) => ({name, value, choices, least, most, change: value => { settings.find(one => one.name === name).value = value; live.send({setting: name, value}); }})) : [];
   // One that is folded away on a phone has no text as it is seen.
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
   /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */

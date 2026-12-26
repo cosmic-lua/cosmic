@@ -31,6 +31,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Settings = require("cosmic.settings")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -219,12 +220,31 @@ local record Ui
     find?: string
   end
 
+  --- A setting of the window, which the person and any program find beside those that each window has, in the file
+  --- `/dev/windows/ID/settings`: [`cosmic.settings`]. The desktop checks a value before the app has it.
+  record Setting
+    --- a word
+    name: string
+    --- what it is now
+    value: string
+    --- what it may be, where that is one of some words
+    choices?: {string}
+    --- where it is a whole number, no less than this
+    least?: integer
+    --- and no more than this
+    most?: integer
+    --- called with what it is to be, before `draw`
+    change: function(value: string)
+  end
+
   --- What [`Ui.run`] takes.
   record App
     --- the window's title
     title: string
     --- what the window shows now
     draw: function(): Node
+    --- what can be set of it, asked for with each view
+    settings?: function(): {Ui.Setting}
     --- called with the path of a file of the desktop that something else changed, made or removed, before `draw`
     changed?: function(path: string)
     --- called each `every` seconds, before `draw`, while the desktop is seen
@@ -243,13 +263,13 @@ local record Ui
   ---
   --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
   --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, `"key": "a"`, or
-  --- `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
+  --- `"setting": "size", "value": "14"` for one of its settings, or `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
   --- "press", "change" or "enter", and `count` numbers what they did. On a surface it is "pointer", with a value such as
   --- "10.5 20 1 0": [`Ui.Pointer`]'s x, y, whether it is down, and wheel. `{}` has it draw.
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
   --- tree of parts with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it
-  --- heard, `every` is there where the app has a `tick`, and `keys` where it has a `key`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
+  --- heard, `every` is there where the app has a `tick`, `keys` where it has a `key`, and `settings` where it has some. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
   --- called with since the view before.
   ---
   --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200, "gpu": true, "held": false}` asks for what a surface shows, and the answer is no view:
@@ -458,6 +478,7 @@ local record View
   title: string
   every?: integer
   keys?: boolean
+  settings?: {Settings.Setting}
   open?: {Opened}
   root: Drawn
 end
@@ -490,6 +511,7 @@ local record Heard
   node?: integer
   event?: string
   value?: string
+  setting?: string
   count?: integer
   surface?: string
   question?: integer
@@ -584,6 +606,12 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   local pressed, key = heard.key, app.key
   if pressed ~= nil and key ~= nil then key(pressed) end
   window.count = heard.count or window.count
+  local settings = app.settings
+  if heard.setting ~= nil and settings ~= nil then
+    for _, one in ipairs(settings()) do
+      if one.name == heard.setting then one.change(heard.value or "") end
+    end
+  end
   local view, node, event = heard.view, heard.node, heard.event
   if view ~= nil and node ~= nil and event ~= nil then
     -- A part of a view from long ago is there no more.
@@ -603,6 +631,9 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     title = String.as_utf8(app.title),
     every = if tick ~= nil then math.max(1, app.every or 60) else nil end,
     keys = if key ~= nil then true else nil end,
+    settings = if settings ~= nil then mapped(settings(), function(one: Ui.Setting): Settings.Setting
+      return { name = String.as_utf8(one.name), value = String.as_utf8(one.value), choices = one.choices, least = one.least, most = one.most }
+    end) else nil end,
     open = if #opened > 0 then opened else nil end,
     root = root,
   }

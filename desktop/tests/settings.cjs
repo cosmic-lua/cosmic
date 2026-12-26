@@ -1,0 +1,36 @@
+// The settings of a window as a file: an editor, an app and a chat, over a reload and a close.
+const L=require('./lib.cjs'),assert=require('assert'),{start}=require('./agent.cjs');(async()=>{
+const t=await start(L.dir+'/settings'),{p}=t,wait=ms=>p.waitForTimeout(ms);
+await t.ctx.route(u=>u.hostname==='openrouter.ai'&&u.pathname==='/api/v1/models',r=>r.fulfill({status:200,headers:{'access-control-allow-origin':'*','content-type':'application/json'},body:JSON.stringify({data:['one/big','two/small','three/other'].map(id=>({id}))})}));
+const id=key=>p.evaluate(key=>tab.desk.windows().find(w=>w.key===key)?.id,key),run=async line=>{await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await p.locator('.window.first .live input').focus();const was=(await t.text()).length;await t.type(line);await wait(150);await t.idle();return (await t.text()).slice(was).replace(/^.*\n/,'').replace(/\s*~ \S $/,'');};
+await p.evaluate(()=>tab.kernel.write('a.tl',new TextEncoder().encode('local x = 1\n')));await p.evaluate(()=>tab.edit('a.tl'));
+const a=await id('edit a.tl'),long=()=>p.evaluate(()=>{const e=document.querySelector('[data-path="a.tl"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];});
+assert.match(await run(`ls /dev/windows/${a}`),/settings/);assert.match(await run(`cat /dev/windows/${a}/settings`),/^wrap on +# on, off\nnumbers on +# on, off$/);
+await run(`echo wrap off > /dev/windows/${a}/settings`);assert.deepEqual(await long(),[true,true]);
+// A line that is wrong sets nothing, also none of the others.
+assert.match(await run(`printf 'numbers off\\nwrap maybe\\n' > /dev/windows/${a}/settings`),/wrap is one of on, off at line 2/);assert.deepEqual(await long(),[true,true]);
+assert.match(await run(`echo wrapp on > /dev/windows/${a}/settings`),/there is wrap and numbers/);
+// The editor has the file as any other, and shows what holds once it is saved.
+await run(`open /dev/windows/${a}/settings`);const file=p.locator(`textarea[data-path="/dev/windows/${a}/settings"]`);await file.waitFor();assert.match(await file.inputValue(),/^wrap off/);
+await file.fill('numbers off');await p.keyboard.press('Control+s');await wait(500);assert.deepEqual(await long(),[true,false]);assert.match(await file.inputValue(),/^wrap off .*\nnumbers off /);
+await file.fill('numbers maybe');await p.keyboard.press('Control+s');await wait(500);assert.match(await p.locator('.window',{has:file}).locator('header').innerText(),/numbers is one of on, off/);await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings')).shut());await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings'))?.shut());
+assert.match(await run('open /dev/windows/zzzz/settings'),/that window is closed/);
+// A window with none says so.
+assert.match(await run('cat /dev/windows/$WINDOWID/settings'),/no settings/);assert.match(await run('echo wrap on > /dev/windows/$WINDOWID/settings'),/there are none/);
+// It lasts over a reload, and with a text that is closed and not saved.
+await wait(3000);await p.reload();await t.idle();await wait(1000);assert.deepEqual(await long(),[true,false]);
+await p.locator('textarea[data-path="a.tl"]').fill('local y = 2');await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='edit a.tl').shut());await wait(500);await run(`open ${a}`);await wait(1000);assert.deepEqual(await long(),[true,false]);
+// An app says what it has.
+await p.evaluate(()=>tab.kernel.write('apps/dial.tl',new TextEncoder().encode(`local Ui = require("cosmic.ui")
+local size = 14
+Ui.run({ title = "Dial", draw = function(): Ui.Node return Ui.text("size " .. tostring(size)) end,
+  settings = function(): {Ui.Setting}
+    return { { name = "size", value = tostring(size), least = 10, most = 30, change = function(value: string) size = math.tointeger(tonumber(value)) or 0 end } }
+  end })
+`)));await run('open dial');await p.getByText('size 14',{exact:true}).waitFor();const dial=await p.evaluate(()=>tab.desk.windows().find(w=>w.app).id);
+await run(`echo size 20 > /dev/windows/${dial}/settings`);await p.getByText('size 20',{exact:true}).waitFor();assert.match(await run(`echo size 40 > /dev/windows/${dial}/settings`),/10 to 30/);assert.match(await run(`cat /dev/windows/${dial}/settings`),/^size 20 +# 10 to 30$/);
+// And a chat has its model, as its bar shows it.
+await run('open chat');await p.waitForSelector('.say textarea');await wait(1500);const chat=await id('chat');assert.match(await run(`cat /dev/windows/${chat}/settings`),/^model anthropic\/claude-sonnet-5.6 +# .*two\/small/);
+await run(`echo model two/small > /dev/windows/${chat}/settings`);assert.equal(await p.locator('header select.model').inputValue(),'two/small');assert.equal(await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').chat.next),'two/small');
+assert.match(await run(`echo model four > /dev/windows/${chat}/settings`),/model is one of/);
+console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

@@ -66,7 +66,7 @@ function windows(ids) {
   host.parents(WINDOWS);
   if (!host.nodes.has(EVENTS)) host.offer(EVENTS, 'window:events', true);
   for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !ids.includes(path.slice(WINDOWS.length).split('/')[0])) host.nodes.delete(path);
-  for (const id of ids) for (const name of ['ctl', 'body']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
+  for (const id of ids) for (const name of ['ctl', 'body', 'settings']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
   for (const id of ids) host.offer_removal(WINDOWS + id, `window:${id}`);
 }
 

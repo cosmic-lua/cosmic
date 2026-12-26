@@ -4,6 +4,8 @@
 //          place X Y WIDTH HEIGHT, in pixels or in percent of the desktop, as 50%, but 280 by 160 pixels at least; whole lines at a time
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
+//   settings  read: a line for each setting of the window, with its name, its value and what it may be; write: such lines, each of
+//          which sets one (cosmic/settings.tl). None is set where one line is wrong.
 //
 // A closed window that held something of its own, as a chat, is there as well, with "open":false in its ctl. It is only read;
 // `open k7f2` brings it back, and `rm -r /dev/windows/k7f2` removes a window, open or closed, with all that it held.
@@ -32,6 +34,7 @@ async function does(hand, window, line) {
 }
 
 async function reads(hand, cosmic, window, name) {
+  if (name === 'settings') return hand.act('settings', {window});
   if (name === 'body') {
     const {text, type, body} = await hand.act('read', {window});
     return text ?? (await cosmic('said', {type, body})).text;
@@ -79,7 +82,7 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
   if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.act('remove', {window: gone})).then(() => to({opened: true}), fail); }
-  const [, window, name, how] = /^(\w+)\/(ctl|body)\?(r?w?)$/.exec(rest);
+  const [, window, name, how] = /^(\w+)\/(ctl|body|settings)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (how === 'r') {
     on(() => {}, () => {});
@@ -91,7 +94,7 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   let body, failed = false;
   on(bytes => {
     after(window, async () => {
-      if (body) await body.write(bytes); else for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
+      if (body) await body.write(bytes); else if (name === 'settings') await hand.act('settings', {window, text: decoder.decode(bytes)}); else for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
       to({done: true});
     }).catch(error => { failed = true; fail(error); });
   }, () => { if (body && !failed) after(window, () => body.close()).catch(error => say(`/dev/windows/${window}/body: ${error.message}\n`)); });

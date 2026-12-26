@@ -33,6 +33,8 @@ local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Url = require("cosmic.url")
 local Ways = require("cmd.cosmic.tabos.ways")
+local Settings = require("cosmic.settings")
+local Shape = require("cosmic.shape")
 
 local type Ask = {string: Json.Value}
 
@@ -1005,6 +1007,24 @@ local class Desk
       local text, why = require("cmd.cosmic.tabos.desktop").said(kind, body)
       if text == nil then return nil, why end
       return { text = text }
+    elseif what == "settings" then
+      -- The text of the settings `list`, or with a `text`, what that sets among them.
+      local list: mut {Settings.Setting} = {}
+      for _, row in ipairs(Json.array_of(ask["list"]) or {}) do
+        local one, wrong = Shape.record_of("cosmic.settings.Setting"):into(row)
+        if one == nil then return nil, wrong end
+        list[#list + 1] = one
+      end
+      local text = Json.string_of(ask["text"])
+      if text == nil then return { text = Settings.text(list) } end
+      local changes, why = Settings.changes(list, text)
+      -- The page tells the message alone, so the line goes in it.
+      if changes == nil then return nil, Failure.new(tostring(why)) end
+      local out: mut {Json.Value} = {}
+      for i, one in ipairs(changes) do
+        out[i] = { name = one.name, value = one.value }
+      end
+      return { changes = Json.array(out) }
     elseif what == "calls" then
       return { text = require("cmd.cosmic.tabos.desktop").calls() }
     elseif what == "answer" then
