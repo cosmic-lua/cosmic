@@ -265,7 +265,7 @@ const tab = {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
     const app = [app_file(path)].find(file => there.has(file));
-    if (there.has(path)) await view(path); else if (app) await opened(app); else browse(what);
+    if (there.has(path)) await visit(path); else if (app) await opened(app); else browse(what);
   },
   /** Whether messages may come to the terminals; `on` sets it. */
   messages: async on => !await word('mute', on === undefined ? undefined : !on),
@@ -669,6 +669,7 @@ function shape() {
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
     if (w.chat && !w.terminal) one.name = w.name;
+    if (w.label) one.label = w.label;
     // A part of one would be saved over the whole.
     if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= 1 << 20) one.draft = value; }
     return one;
@@ -687,10 +688,11 @@ async function keepShape() {
   await tab.secret('desk', now);
   shaped = now;
 }
-function placedAs(w, {at, wide}) {
+function placedAs(w, {at, wide, label}) {
   const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
   Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
   w.node.classList.toggle('wide', wide);
+  if (label) w.labels(label);
   return w;
 }
 /** Opens one window as it was. */
@@ -846,7 +848,7 @@ const desk = {
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
-  view,
+  view: visit,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -917,8 +919,11 @@ const still = new Set();
 /** The window `key`, which nobody sees yet. */
 function framed(key) {
   const node = $('window').content.firstElementChild.cloneNode(true), head = node.firstElementChild;
-  const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => head.firstElementChild.textContent,
-    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { head.firstElementChild.textContent = text; }};
+  let says = '';
+  const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => says,
+    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; head.firstElementChild.textContent = w.label ? `${text} (${w.label})` : text; },
+    // What someone called it, by /dev/windows/N/ctl. No question to the person names it so.
+    labels: label => { w.label = label; w.title(says); }};
   return w;
 }
 /** The window `key`, made where there is none, `right` at the right edge. */
@@ -1036,6 +1041,12 @@ let readying, loaded = false;
 const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTimeout(() => readies().catch(error => note(error.message)), ms); };
 /** Ends those that nobody has opened. */
 const unready = () => { for (const w of ahead.values()) w.gone(); ahead.clear(); };
+/** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
+async function visit(path, agent) {
+  const edited = !/\.(md|svg|html?)$/i.test(path) && !is_app(path) && !windows.has('text ' + path) ? windows.get('edit ' + path) : null;
+  if (!edited) return view(path, agent);
+  front(edited); return edited;
+}
 /** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
  *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
 async function view(path, agent) {
@@ -1065,7 +1076,7 @@ async function view(path, agent) {
     // An agent may have written it: the address may tell the site what the agent read.
     const fails = error => w.title(error.message);
     if (/^https?:/.test(to)) asker.ask(`Go to ${to.slice(0, 1000)} ?`, `The page ${named(w)} has this link.`, {about: w.node}).then(yes => { if (yes) return browseOut(to); }).catch(fails);
-    else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent).catch(fails);
+    else if (!/^(\w+:|#)/.test(to)) visit(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent).catch(fails);
   });
   w.body.replaceChildren(page);
   return w;
@@ -1369,7 +1380,7 @@ async function opens(hand, what, typing) {
   const path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
   if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
   if (Object.hasOwn(apps, what)) return void open(what);
-  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return view(file); }
+  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return visit(file); }
   await hand.act('open', {what});
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
@@ -1399,7 +1410,7 @@ async function shown_file(path) {
   if (w) return front(w);
   await kernel.saving;
   const wrote = (await cosmic('files')).files.find(file => file.path === path)?.agent;
-  await view(path, wrote ? talk()?.agent ?? undefined : undefined);
+  await visit(path, wrote ? talk()?.agent ?? undefined : undefined);
 }
 /** Shows a file that changed anew in the windows where it is. */
 async function changed(path) {
