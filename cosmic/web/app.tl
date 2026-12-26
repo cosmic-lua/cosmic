@@ -1,7 +1,6 @@
 --- An app: the routes compiled, the middleware folded around the router, the
---- handler that responds to a server's request, and [`App.serve`], which
+--- handler that responds to a server's request, and [`Web.serve`], which
 --- runs it over [`cosmic.http.server`] with its lifespan and graceful stop.
---- @public
 
 local Clock = require("cosmic.clock")
 local Errors = require("cosmic.web.errors")
@@ -93,7 +92,7 @@ end
 --- How long requests in flight have to finish once the server stops.
 local GRACE_NS <const> = Clock.seconds(10)
 
---- How [`App.serve`]'s server ended: why it failed, nil while it has not.
+--- How [`Web.serve`]'s server ended: why it failed, nil while it has not.
 local record Served
   mut failure: Failure?
   --- What the lifespan returned to clean up with, once it has run.
@@ -171,7 +170,7 @@ local class Noted is Net.Acceptor
   end
 end
 
---- What [`App.new`] makes.
+--- What [`Web.app`] makes.
 local class Built is Types.App
   function url_for(self, name: string, params?: {string: string | integer},
                    query?: {string:string}): (string) | (nil, Failure)
@@ -187,13 +186,12 @@ local class Built is Types.App
   end
 end
 
---- The handler of an app [`App.new`] has not finished making.
+--- The handler of an app [`Web.app`] has not finished making.
 local function unbuilt(_: Server.Request): Types.Response
   error("web: the app is not built yet", 2)
 end
 
---- Compiles `spec` into an app. Raises, naming it, for a route that cannot
---- be registered ([`Web.router`]).
+--- See [`Web.app`].
 function App.new(spec: Types.AppSpec): Types.App
   local sink: Types.Sink = spec.sink or Middleware.stderr_sink()
   local hubs: {Types.Closable} = spec.hubs or {}
@@ -340,28 +338,7 @@ end
 local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " ..
   "or drop `enabled = true` from Dev.app's options, to serve as in production"
 
---- Runs `app` over [`Server.serve`]: its lifespan first, in a task of
---- the server's run before it listens, then the server until it stops,
---- then the lifespan's cleanup. [`Web.serve`] is this function.
----
---- It returns once the server stops: SIGHUP, SIGINT or SIGTERM stops it, as
---- `server:stop()` does. It returns nil and a [`Failure`] when:
----
---- - the lifespan returns nil and a Failure;
---- - an address cannot be listened at, or the first load of the
----   certificate fails for good;
---- - the app is in development mode ([`Dev.app`]) and a listener is beyond
----   the loopback, a socket file or a stack's, or the app has a
----   `trusted_proxy`;
---- - `tailnet` is given and the machine's tailscaled cannot be asked or
----   refuses, or its node cannot serve: it is not running, or has no
----   address or certificate name to serve at.
----
---- It raises for more than one of `acme`, `tls` and `tailnet`, for an
---- option of the wrong shape, and when called in a task of a [`Poll.run`], as
---- [`Server.serve`] does. What the lifespan, `on_ready` or `on_listen` raises,
---- it raises, once the server has closed. Returns true once the server has
---- stopped cleanly, or nil and why it did not serve, or did not stop cleanly.
+--- See [`Web.serve`].
 function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
   local given: Server.Options = opts.server or {}
   local sink = assert(app.spec.sink)

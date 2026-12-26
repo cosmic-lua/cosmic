@@ -1,8 +1,7 @@
---- Test clients for an app: [`Testing.test_client`] calls the app's handler
+--- Test clients for an app: [`Web.test_client`] calls the app's handler
 --- in-process, with a cookie jar and the server's own checks of the reply,
---- and [`Testing.with_server`] serves the app on the loopback for a client
+--- and [`Web.with_server`] serves the app on the loopback for a client
 --- that speaks HTTP/1.1 over a socket.
---- @public
 
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
@@ -201,7 +200,7 @@ local function lines_of(reply: Reply): mut {HeaderLine}
   return out
 end
 
---- An app driven in-process: see [`Testing.test_client`].
+--- An app driven in-process: see [`Web.test_client`].
 local class Client
   --- The app.
   app: Types.App
@@ -459,18 +458,18 @@ local record Testing
   --- What the jar remembers about a cookie besides its value.
   type JarEntry = JarEntry
 
-  --- An app driven in-process: see [`Testing.test_client`]. Hold it in a `<close>` variable to run the app's cleanup
+  --- An app driven in-process: see [`Web.test_client`]. Hold it in a `<close>` variable to run the app's cleanup
   --- at the end of the block.
   type Client = Client
 
-  --- What [`Testing.with_server`] gives [`Web.serve`] besides the
+  --- What [`Web.with_server`] gives [`Web.serve`] besides the
   --- listener and `on_ready`, which are its own.
   record ServerOptions
     --- As [`Server.Transport.compress`].
     compress?: boolean | Server.Compression
   end
 
-  --- A client of an app served on the loopback: see [`Testing.with_server`].
+  --- A client of an app served on the loopback: see [`Web.with_server`].
   record Loopback
     --- The connection, kept alive between requests.
     mut conn: Net.Conn
@@ -507,20 +506,13 @@ local record Testing
   end
 end
 
---- A client that calls `app` in-process: it builds a [`Server.Request`] and
---- calls `app.handle`, so the middleware and the router are the served
---- ones. It keeps a cookie jar across calls, runs the app's lifespan at
---- its first request (and its cleanup when closed), runs each call in a
---- [`Poll.run`] unless the caller is in one, and fails a call whose reply
---- the server would refuse with a 500.
+--- See [`Web.test_client`].
 function Testing.test_client(app: Types.App): Testing.Client
   local client: Client = { app = app, jar = {}, attrs = {}, scheme = "http", started = false, shutdown = nil }
   return client
 end
 
---- Runs `fn` with a client of `app` in one [`Poll.run`], the lifespan
---- started before it and cleaned up after it, so a handler that waits and
---- a resource the lifespan opens both work for every call `fn` makes.
+--- See [`Web.with_client`].
 function Testing.with_client(app: Types.App, fn: function(client: Testing.Client))
   local client <close> = Testing.test_client(app)
   -- In the run, as Web.serve runs it: the lifespan may wait on Poll.
@@ -720,15 +712,7 @@ local function loopback_set_timeout(self: Testing.Loopback, wait_ns: integer?)
   self.timeout_ns = wait_ns
 end
 
---- Serves `app` through [`Web.serve`] on 127.0.0.1 at a port the kernel
---- chooses, calls `fn` with a client of it over one kept-alive connection,
---- and stops the server when `fn` returns. What `fn` raises is raised
---- again once the server has stopped. It is for what the in-process client
---- cannot see: real framing, `Connection: close`, the responses the server
---- makes itself, and graceful stop. It runs a [`Poll.run`] of its own, so
---- it cannot be called in a task, and a test using it declares
---- `Test.policy{ loopback = { "127.0.0.1" } }`. `opts` is what else
---- [`Web.serve`] is given.
+--- See [`Web.with_server`].
 function Testing.with_server(app: Types.App, fn: function(client: Testing.Loopback), opts?: Testing.ServerOptions)
   -- Why the test or its connection failed, if either did.
   local failures: mut {string} = {}

@@ -154,32 +154,57 @@ local record Web
   --- it owns; two keys of one name are two keys.
   key: function<T>(name: string): Types.Key<T>
 
-  --- Makes `body`, only [`Html.SafeHtml`] (a string does not type-check), a page
-  --- or a fragment of `text/html`: see [`Response.html`].
+  --- `body` as an HTML page or fragment, `text/html; charset=utf-8`. Only
+  --- [`Html.SafeHtml`] is taken: a string is a type error, and
+  --- [`Html.trust`] is the greppable way to vouch for one. The status is
+  --- 200 unless `opts` says another.
   html: function(body: Html.SafeHtml, opts?: Types.ResponseOptions): Types.Response
-  --- Makes `value` a JSON body, `nosniff`; a value that cannot be encoded raises,
-  --- and the exception layer responds 500: see [`Response.json`].
+  --- `value` encoded by [`Json.encode`], `application/json` with
+  --- `X-Content-Type-Options: nosniff`. A value that cannot be encoded (a
+  --- cycle, a function) is the program's fault: this raises, and the
+  --- exception layer responds 500. `value` is a [`Json.Value`], so a literal
+  --- like `{ id = 1, tags = { "a" } }` is checked as it is written; for a
+  --- record of your own, write the body with [`Json.encode_any`] and
+  --- [`Web.text`]'s headers by hand, or build the map. The status is
+  --- 200 unless `opts` says another.
   json: function(value: Json.Value, opts?: Types.ResponseOptions): Types.Response
-  --- Makes `body` a plain-text body: see [`Response.text`].
+  --- `body` as `text/plain; charset=utf-8`, with `X-Content-Type-Options:
+  --- nosniff`. The status is 200 unless `opts` says another.
   text: function(body: string, opts?: Types.ResponseOptions): Types.Response
-  --- Redirects, 303 unless told, to a local path; any other target, an
-  --- absolute URL too, raises, which keeps a client-sent `next` from an open
-  --- redirect: see [`Response.redirect`].
+  --- A redirect to the local path `location` ([`Web.local_path`]), 303 See
+  --- Other by default, which a browser follows with a GET after a POST;
+  --- `opts.status` may be 301, 302, 303, 307 or 308. Any other target
+  --- raises, an absolute URL too: so a client-sent `next` (`next=//evil.com`,
+  --- `next=https://evil.com`) cannot make an open redirect through this
+  --- function. A target to another origin goes through
+  --- [`Web.redirect_external`]; a target a client sent goes through
+  --- [`Web.safe_next`] first. The status is 303 unless `opts` says another.
   redirect: function(location: string, opts?: Types.ResponseOptions): Types.Response
-  --- Redirects, 303 unless told, to an absolute http(s) URL the program chose
-  --- (never a client-sent one): see [`Response.redirect_external`].
+  --- A redirect to an absolute http or https URL, to any host: for a target
+  --- the program chose, such as an identity provider. Never pass it a
+  --- target a client sent: that is an open redirect. Any other target
+  --- raises. Status as in [`Web.redirect`]. `location` is where to, an
+  --- absolute http(s) URL. The status is 303 unless `opts` says another.
   redirect_external: function(location: string, opts?: Types.ResponseOptions): Types.Response
-  --- Takes a redirect target a client sent where it is a local path, else a default: see [`Response.safe_next`].
+  --- `input` where it is a local path, else `default`: for a redirect target
+  --- a client sent, such as a login's `next`. `default` is where to go
+  --- otherwise, a local path.
   safe_next: function(input: string?, default: string): string
-  --- Whether a text is a path on this origin: see [`Response.local_path`].
+  --- Whether `target` is a path on this origin: it starts with exactly one
+  --- "/" (`//host` and `/\host` are read by a browser as another origin)
+  --- and holds no control byte.
   local_path: function(target: string): boolean
-  --- Returns a response with no body, 204 unless told: see [`Response.empty`].
+  --- An empty reply, 204 No Content by default. `status = 200` gives an
+  --- empty 200 with `Content-Length: 0`.
   empty: function(status?: integer, opts?: Types.ResponseOptions): Types.Response
   --- What [`Web.file`] takes: see [`StaticFiles.FileOptions`].
   type FileOptions = StaticFiles.FileOptions
   --- Returns the reply for one file, with ETag, 304 and Range: see [`StaticFiles.file`].
   file: function(req: Types.Request, path: string, opts?: StaticFiles.FileOptions): Types.Response
-  --- Returns a response with a Reader body read as it is sent: see [`Response.stream`].
+  --- A reply whose body is a Reader the server reads as it writes: chunked
+  --- unless `opts.length` says its size, and closed by the server when sent
+  --- or abandoned. `X-Content-Type-Options: nosniff` is set, as for the
+  --- other constructors. The status is 200 unless `opts` says another.
   stream: function(body: Stream.Reader, content_type: string,
       opts?: Types.ResponseOptions): Types.Response
   --- Answers a request that asks for a WebSocket, which `serve` then holds:
@@ -194,39 +219,79 @@ local record Web
   ---     end)
   websocket: function(req: Types.Request, serve: function(WebSocket.Socket),
       opts?: WebSocket.AcceptOptions): Types.Response
-  --- Returns a response with an RFC 9457 problem body: see [`Response.problem`].
+  --- An RFC 9457 `application/problem+json` reply:
+  --- `{type:"about:blank", title:<reason>, status, detail, ...extra}`. A
+  --- member of `extra` named `status` is ignored; the others, `type` and
+  --- `title` included, replace the defaults. `detail` is what the client
+  --- may be told.
   problem: function(status: integer, detail?: string, extra?: {string: Json.Value}): Types.Response
-  --- Ends the request with an error status from anywhere, with a detail the
-  --- error page shows; it returns a response only to type-check
-  --- `return Web.abort(404)`: see [`Response.abort`].
+  --- Ends the request with `status`: raises, and the exception layer responds
+  --- with the app's error page for it, negotiated by Accept, with `detail`
+  --- (and `extra` in a problem body), and `headers` set on it. It is declared
+  --- to return a response so `return Web.abort(404)` type-checks. `detail` is
+  --- what the client may be told.
   abort: function(status: integer, detail?: string, extra?: {string: Json.Value},
     headers?: {string: string}): Types.Response
-  --- Reads the first value of a response header, in any case: see [`Response.header`].
+  --- The first value of header `name` of `res`, matched in any case; nil
+  --- when it has none.
   header: function(res: Types.Response, name: string): string?
-  --- Replaces a response header, whatever case it was set in; raises for
-  --- `Set-Cookie`, which [`Web.add_header`] appends to: see [`Response.set_header`].
+  --- Sets header `name` to `value`, replacing the header in every case of
+  --- its name. Raises for Set-Cookie, whose every line this would drop:
+  --- append one with [`Web.add_header`].
   set_header: function(res: Types.Response, name: string, value: string)
-  --- Appends a line to a response header: a second `Set-Cookie` keeps the first,
-  --- and a `Vary` token is merged into the line instead of repeated: see
-  --- [`Response.add_header`].
+  --- A copy of `res` with headers of its own, which a middleware may add to
+  --- without touching the original: a handler may return a response it shares
+  --- (a module-level `Web.text("not found")`), and a `Set-Cookie` or a CSP
+  --- added to that one would go to every later request. The body is shared (a
+  --- Reader is not copied), and the copy holds every field of a reply, as the
+  --- server refuses one it does not know.
+  copy: function(res: Types.Response): Types.Response
+  --- Appends `value` to header `name`, which keeps the lines it has: a
+  --- string value becomes a list. `Vary` is merged instead of repeated: a
+  --- token already listed (in any case) is not added again, and `*` absorbs
+  --- every other. This is how a `Set-Cookie` line or a `Vary` token is added.
+  --- It changes `res` in place, headers and all: a response shared between
+  --- requests (a module-level `Web.text("not found")`) gets the line for every
+  --- later request too, so a middleware that adds to a response it did not
+  --- make copies it first with [`Web.copy`], as [`cosmic.web.session`]'s
+  --- does.
   add_header: function(res: Types.Response, name: string, value: string)
 
-  --- A route for some methods at a pattern: see [`Route.route`].
+  --- A route for `methods` at `pattern`. Patterns are written without
+  --- a trailing slash (but for "/"): `/items/:id` matches one segment, named
+  --- `id`; `/static/*path` matches the rest, possibly nothing. A segment is
+  --- all literal or all parameter. Registration errors are raised when the
+  --- routes are compiled, naming the pattern. `methods` is a method, or several, in capitals. `handler`: handles
+  --- a request: a plain handler, or a typed one ([`Web.typed`]), whose input the route reads before it runs.
   route: function(methods: string | {string}, pattern: string, handler: Types.Handles,
       opts?: Types.RouteOptions): Types.Route
-  --- A route for GET: see [`Route.get`].
+  --- A route for GET, and HEAD with the same handler: for a page or a
+  --- read. See [`Web.route`] for the patterns.
   get: function(pattern: string, handler: Types.Handles, opts?: Types.RouteOptions): Types.Route
-  --- A route for POST: see [`Route.post`].
+  --- A route for POST: for what a form submits and for an action that
+  --- creates.
   post: function(pattern: string, handler: Types.Handles, opts?: Types.RouteOptions): Types.Route
-  --- A route for PUT: see [`Route.put`].
+  --- A route for PUT: it replaces the thing at the URL whole.
   put: function(pattern: string, handler: Types.Handles, opts?: Types.RouteOptions): Types.Route
-  --- A route for PATCH: see [`Route.patch`].
+  --- A route for PATCH: it changes part of the thing at the URL.
   patch: function(pattern: string, handler: Types.Handles, opts?: Types.RouteOptions): Types.Route
-  --- A route for DELETE: see [`Route.delete`].
+  --- A route for DELETE: it removes the thing at the URL.
   delete: function(pattern: string, handler: Types.Handles, opts?: Types.RouteOptions): Types.Route
-  --- A prefix with routes below it: see [`Route.mount`].
+  --- Everything under `prefix` goes to the router made of `routes`, which sees
+  --- the rest of the path. The prefix is literal segments. Once it matches,
+  --- the mount's router responds, 404 included: nothing falls through to a
+  --- route beside the mount, and registering one there raises. The mount's
+  --- middleware wraps its whole router. A named mount prefixes its routes'
+  --- names with "name:"; an unnamed one leaves them as they are. An app is not
+  --- mounted, because its lifespan, trusted hosts and exception layer belong to
+  --- the app that is served: a part that two apps serve is a module that returns
+  --- its routes and middleware, which each app mounts, and what each app's
+  --- lifespan must start and stop for it.
   mount: function(prefix: string, routes: {Types.Route}, opts?: Types.MountOptions): Types.Route
-  --- A prefix whose every request goes to one handler: see [`Route.mount_handler`].
+  --- Everything under `prefix` goes to `handler`, which reads the rest of the
+  --- path from `req.segments`, after those of `req.mount_path`. `opts.reverse`
+  --- resolves `url_for` of the mount's name. `handler`: handles every request
+  --- below the prefix. `opts` is its name, middleware and resolver.
   mount_handler: function(prefix: string, handler: Types.Handler,
       opts?: Types.MountOptions): Types.Route
 
@@ -234,22 +299,62 @@ local record Web
   NONE: Shape.Typed<Types.None>
   --- The body slot of a typed route that reads none.
   no_body: Types.Body<Types.None>
-  --- A JSON body slot: see [`Typed.json_body`].
+  --- A body slot for a JSON body: the Content-Type must be `application/json`
+  --- (or `application/*+json`), and a failure gets a problem body by
+  --- default. `t` is the body's record and spec.
   json_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
-  --- An urlencoded form body slot: see [`Typed.form_body`].
+  --- A body slot for an urlencoded form: bound by the rules of
+  --- cosmic.web.input. `t` is the body's record and spec.
   form_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
-  --- A multipart/form-data body slot: see [`Typed.multipart_body`].
+  --- A body slot for a `multipart/form-data` body: the text parts are bound
+  --- to the record as a form's fields are, and the Content-Type must be
+  --- multipart (a urlencoded body is a 415). The files are the handler's to
+  --- take from [`Input.multipart`]; they are removed when it returns. Raise
+  --- `input_options.max_bytes` (16 MiB by default here) and the file caps for
+  --- a route that takes large uploads, and give the route a `body_limit`
+  --- ([`Web.RouteOptions`]) as high: the server refuses a body over it, or
+  --- over [`Web.serve`]'s `limits.body_bytes` (1 MiB) for a route without
+  --- one, with 413 before the route runs, whatever `max_bytes` is. `t` is the
+  --- body's record and spec, of the text fields.
   multipart_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
-  --- The path, query and body specs of a typed route: see [`Typed.input`].
+  --- The three slots of a typed route, in the order the handler receives
+  --- them; [`Web.NONE`] and [`Web.no_body`] fill one the route does not read.
   input: function<P is Some, Q is Some, B is Some>(path: Shape.Typed<P>, query: Shape.Typed<Q>,
       body: Types.Body<B>): Types.Input<P,Q,B>
-  --- A handler that reads typed input before it runs, for a route to take: see [`Typed.typed`].
+  --- A handler whose input is bound to the specs of `input` before `fn`
+  --- runs, in order: the path, the query, the body. A route takes it where it
+  --- takes a plain [`Web.Handler`] ([`Web.get`], [`Web.post`], [`Web.route`],
+  --- ...). `fn` is given the request and the three records, each an empty
+  --- [`Web.None`], which has no field to read, where the slot is absent:
+  ---
+  ---     Web.post("/items", Web.typed(Web.input(Web.NONE, Web.NONE, Web.json_body(NEW)),
+  ---       function(req: Web.Request, _: Web.None, _: Web.None, b: NewItem): Web.Response
+  ---         return Web.json({ id = db:insert(b.title, b.qty) }, { status = 201 })
+  ---       end))
+  ---
+  --- Teal does not infer the handler's parameters from `input`: a parameter
+  --- left unannotated is `any`, and one annotated is checked against the
+  --- slot (`p: NewItem` for an `ItemPath` slot is a type error). The first
+  --- slot that fails ends the request, with every error of that source
+  --- collected in an [`Input.Invalid`], which the route's `opts.on_invalid`
+  --- responds to if given; without it the response is a problem body for a
+  --- client that prefers JSON and the app's error page otherwise.
+  ---
+  --- The route that takes it raises, naming the pattern, when a path
+  --- parameter and a field of the path spec do not match one to one, when a
+  --- spec is one its source cannot carry ([`Input.check_spec`]), and when a
+  --- body is declared for a method that takes none, as GET. [`Web.typed`]
+  --- itself raises when the body is not json, form, multipart or none.
   typed: function<P is Some, Q is Some, B is Some>(input: Types.Input<P,Q,B>,
       fn: function(Types.Request, P, Q, B): Types.Response): Types.TypedHandler
 
-  --- Middleware writing one line per request: see [`Stack.access_log`].
+  --- Writes one line per request once its response is made:
+  --- `GET /items/42 200 3ms 1.2KB client=127.0.0.1`. The query string is
+  --- left out unless `log_query` asks for it. It sits where the app puts it,
+  --- first to time and see everything, including the router's 404s.
   access_log: function(opts?: Stack.AccessLogOptions): Types.Middleware
-  --- A sink writing lines to standard error: see [`Stack.stderr_sink`].
+  --- A sink that writes each line to standard error under `name`. `name`
+  --- is the program's name ("web" by default).
   stderr_sink: function(name?: string): Types.Sink
 
   --- Who a request comes from, by each way there is: see [`Identity.Who`].
@@ -271,8 +376,13 @@ local record Web
   --- Middleware that refuses a request without a tailnet capability:
   --- see [`Tailnet.require_cap`].
   require_cap: function(name: string): Types.Middleware
-  --- Middleware that refuses a request without a verified client
-  --- certificate, or one `accept` refuses: see [`ClientCert.require`].
+  --- Middleware that responds 403 to a request whose client presented no
+  --- verified certificate, or one `accept` (when given) refuses: put it on
+  --- the app, a mount or a route.
+  --- A certificate that the handshake did not verify, or that has expired
+  --- since on a connection kept open, counts as none. Behind a proxy that
+  --- ends TLS itself (`trusted_proxy`) no request has one, so each is
+  --- refused. [`Web.who`] gives a handler the certificate.
   require_client_cert: function(accept?: function(peer: Tls.Peer): boolean): Types.Middleware
 
   --- Who logged in with an OpenID Connect provider: see [`Oidc.Identity`].
@@ -316,21 +426,53 @@ local record Web
   --- A store of passkeys in SQLite: see [`Passkeys.sqlite_store`].
   passkey_store: function(db: Sqlite.Handle, opts?: Passkeys.StoreOptions): (Passkeys.Store) | (nil, Failure)
 
-  --- Compiles routes and middleware into an app: see [`App.new`].
+  --- Compiles `spec` into an app. Raises, naming it, for a route that cannot
+  --- be registered ([`Web.router`]).
   app: function(spec: Types.AppSpec): Types.App
-  --- Serves an app until the server stops: at a SIGHUP, SIGINT or
-  --- SIGTERM, or a call of its `stop`. Then true, or nil and a [`Failure`]
-  --- when the lifespan, a listener or the tailnet refuses, or the app is in
-  --- development mode and has a `trusted_proxy` or a listener beyond the
-  --- loopback. Raises for more than one of `acme`, `tls` and `tailnet`.
-  --- [`App.serve`] lists every case.
+  --- Runs `app` over [`Server.serve`]: its lifespan first, in a task of
+  --- the server's run before it listens, then the server until it stops,
+  --- then the lifespan's cleanup. [`Web.serve`] is this function.
+  ---
+  --- It returns once the server stops: SIGHUP, SIGINT or SIGTERM stops it, as
+  --- `server:stop()` does. It returns nil and a [`Failure`] when:
+  ---
+  --- - the lifespan returns nil and a Failure;
+  --- - an address cannot be listened at, or the first load of the
+  ---   certificate fails for good;
+  --- - the app is in development mode ([`Dev.app`]) and a listener is beyond
+  ---   the loopback, a socket file or a stack's, or the app has a
+  ---   `trusted_proxy`;
+  --- - `tailnet` is given and the machine's tailscaled cannot be asked or
+  ---   refuses, or its node cannot serve: it is not running, or has no
+  ---   address or certificate name to serve at.
+  ---
+  --- It raises for more than one of `acme`, `tls` and `tailnet`, for an
+  --- option of the wrong shape, and when called in a task of a [`Poll.run`], as
+  --- [`Server.serve`] does. What the lifespan, `on_ready` or `on_listen` raises,
+  --- it raises, once the server has closed. Returns true once the server has
+  --- stopped cleanly, or nil and why it did not serve, or did not stop cleanly.
   serve: function(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
 
-  --- A client calling an app in-process: see [`Testing.test_client`].
+  --- A client that calls `app` in-process: it builds a [`Server.Request`] and
+  --- calls `app.handle`, so the middleware and the router are the served
+  --- ones. It keeps a cookie jar across calls, runs the app's lifespan at
+  --- its first request (and its cleanup when closed), runs each call in a
+  --- [`Poll.run`] unless the caller is in one, and fails a call whose reply
+  --- the server would refuse with a 500.
   test_client: function(app: Types.App): Testing.Client
-  --- Runs a test with a client in one event loop, the lifespan around it: see [`Testing.with_client`].
+  --- Runs `fn` with a client of `app` in one [`Poll.run`], the lifespan
+  --- started before it and cleaned up after it, so a handler that waits and
+  --- a resource the lifespan opens both work for every call `fn` makes.
   with_client: function(app: Types.App, fn: function(client: Testing.Client))
-  --- Runs a test with a client of the app served on the loopback: see [`Testing.with_server`].
+  --- Serves `app` through [`Web.serve`] on 127.0.0.1 at a port the kernel
+  --- chooses, calls `fn` with a client of it over one kept-alive connection,
+  --- and stops the server when `fn` returns. What `fn` raises is raised
+  --- again once the server has stopped. It is for what the in-process client
+  --- cannot see: real framing, `Connection: close`, the responses the server
+  --- makes itself, and graceful stop. It runs a [`Poll.run`] of its own, so
+  --- it cannot be called in a task, and a test using it declares
+  --- `Test.policy{ loopback = { "127.0.0.1" } }`. `opts` is what else
+  --- [`Web.serve`] is given.
   with_server: function(app: Types.App, fn: function(client: Testing.Loopback), opts?: Testing.ServerOptions)
 end
 
@@ -357,6 +499,7 @@ Web.problem = Response.problem
 Web.abort = Response.abort
 Web.header = Response.header
 Web.set_header = Response.set_header
+Web.copy = Response.copy
 Web.add_header = Response.add_header
 Web.route = Route.route
 Web.get = Route.get
