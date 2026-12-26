@@ -202,6 +202,16 @@
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   }
 
+  /** What the person selected here, as the desktop does not see that: its buttons stand beside it. */
+  function selects() {
+    let late;
+    const tell = () => {
+      const chosen = getSelection(), all = chosen.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0).getClientRects() : [], last = all[all.length - 1];
+      say({selected: {words: last ? String(chosen).slice(0, 4000) : '', x: last?.right ?? 0, y: last?.bottom ?? 0}});
+    };
+    document.addEventListener('selectionchange', () => { clearTimeout(late); late = setTimeout(tell, 200); });
+  }
+
   async function draw({url, type, bytes, cookies, tools, look, stands, finder, pictures}) {
     [looks_in, imaged] = [finder, pictures].map(code => new Function('"use strict"; return ' + code)());
     if (stands) return still(new TextDecoder().decode(bytes), look);
@@ -234,7 +244,7 @@
     if (tools) { html = plain(html); document.head.append(Object.assign(document.createElement('meta'), {httpEquiv: 'Content-Security-Policy', content: "script-src-elem blob:; script-src-attr 'unsafe-inline'; script-src 'unsafe-eval' blob:"})); }
     document.open();
     if (tools) fenced();
-    alone(); finds();
+    alone(); finds(); selects();
     if (site) { move(url); listen(cookies ?? ''); }
     if (tools) tool();
     write.call(document, html);

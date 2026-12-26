@@ -283,15 +283,14 @@ end
 
 --- The digest of the rows of `from`, the table of a projection `db`
 --- holds, by each value of its column `of`: of each row's `columns`,
---- each quoted (`quote`) so no two rows spell one line, in `order`. A
---- text is quoted as a blob of its bytes, since quote() ends a text at
---- its first NUL, which a blob's hex does not.
+--- each after its length in bytes (`-` for none), so no two rows spell one line, in `order`. The type of a value is not
+--- in it: its column's affinity gives it one, but for a text and a blob of the same bytes, which one writer never puts
+--- in one column. `quote` would say it, at twice the time: a run digests some 400,000 rows of cosmic's own tree.
 local function grouped(db: Sqlite.Handle, of: string, columns: {string}, from: string,
                        order: string): {string:string}?, string
   local quoted: mut {string} = {}
   for i, column in ipairs(columns) do
-    quoted[i] = "typeof(" .. column .. ") || ':' || quote(CASE WHEN typeof(" .. column ..
-      ") = 'text' THEN CAST(" .. column .. " AS BLOB) ELSE " .. column .. " END)"
+    quoted[i] = "coalesce(octet_length(" .. column .. ") || ':' || " .. column .. ", '-')"
   end
   local rows, trouble = db:rows(
     "SELECT " .. of .. ", lower(hex(sha256(group_concat(" ..
