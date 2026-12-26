@@ -508,15 +508,14 @@ Declarations.catalog = {
     fix = "declare a record for the part that reaches itself, or reach it through an array or a map",
   },
   {
-    code = "bound_not_interface", rule = "a constraint is interfaces and built-in bounds",
-    why = "a type parameter ranges over all types unless it has bounds, and each bound is an interface used with " ..
-      "no arguments, or `Ordered`, `Numeric`, `Key` or `Some` (several are written `T is A & B`), which the operations of the " ..
-      "body are checked against",
+    code = "bound_not_interface", rule = "a type parameter has one bound, an interface or a built-in one",
+    why = "a type parameter ranges over all types unless it has a bound, an interface used with no arguments, or " ..
+      "`Ordered`, `Numeric`, `Key` or `Some`, which the operations of the body are checked against",
     fix = "bound <parameter> by an interface with no type parameters, by `Ordered`, `Numeric`, `Key` or `Some`, or leave it " ..
       "unbounded",
   },
   {
-    code = "bound_as_type", rule = "a constraint is interfaces and built-in bounds",
+    code = "bound_as_type", rule = "a type parameter has one bound, an interface or a built-in one",
     why = "`Ordered`, `Numeric`, `Key` and `Some` say what a type parameter's values take part in; a value of `Ordered` could be " ..
       "a number or a string, and `<` of the two raises, so none is the type of a value",
     fix = "bound a type parameter by it (`<T is Ordered>`) and declare the value `T`",
@@ -530,7 +529,7 @@ Declarations.catalog = {
       "one and never nil in the other, as `(R) | (nil, E)` does",
   },
   {
-    code = "bound_not_met", rule = "a constraint is interfaces and built-in bounds",
+    code = "bound_not_met", rule = "a type parameter has one bound, an interface or a built-in one",
     why = "a type argument takes the place of a type parameter that the body treats as the interface it is bounded by, " ..
       "and a type conforms to an interface by listing it or by having each of its fields as it declares them, so an " ..
       "argument that does neither breaks the body",
@@ -695,8 +694,8 @@ local record Frame
   --- The index from 0 of each type parameter, by the id of its binding.
   ids: {integer: integer}
   names: {string}
-  --- The bounds of each type parameter, by its index from 0, once they are lowered.
-  bounds: mut {integer: {Type}}
+  --- The bound of each type parameter that has one, by its index from 0, once it is lowered.
+  bounds: mut {integer: Type}
 end
 
 --- A declaration whose body is being gathered.
@@ -732,8 +731,8 @@ local record Use
   alias: AliasInfo?
   args: {Type}
   names: {{string}}
-  --- The bounds of each argument that is a type parameter of the code around, by the argument's index from 1.
-  held: {integer: {Type}}
+  --- The bound of each argument that is a type parameter of the code around, by the argument's index from 1.
+  held: {integer: Type}
 end
 
 local type AliasInfo = Declarations.AliasInfo
@@ -772,9 +771,9 @@ local record Ctx
   lowering: boolean
   --- The checks that wait for every declaration of the module to be defined.
   checks: mut {function(): boolean}
-  --- The bounds of each type parameter that has any, and the parameters a bound of which was refused, by the
-  --- id of the binding.
-  bounds: mut {integer: {Type}}
+  --- The bound of each type parameter that has one, and the parameters whose bound was refused, by the id of the
+  --- binding.
+  bounds: mut {integer: Type}
   unbounded: mut {integer: boolean}
   --- The `function R.m` statements of the module's top level, by the declaration `R` names, and the ids of
   --- those whose signature was lowered with the declaration.
@@ -826,7 +825,7 @@ end
 local function push_frame(ctx: Ctx, barrier: boolean, params: {Ast.TypeParam})
   local ids: mut {integer: integer} = {}
   -- A signature may be lowered before the body, each in a frame of its own: the body's takes the bounds the signature gave.
-  local bounds: mut {integer: {Type}} = {}
+  local bounds: mut {integer: Type} = {}
   for i, p in ipairs(params) do
     ids[p.name.id] = i - 1
     local known = ctx.bounds[p.name.id]
@@ -884,13 +883,13 @@ local function frame_of(ctx: Ctx, v: Types.Var): Frame?
   return nil
 end
 
---- The bounds of the type variable `v` of a binder in `ctx.frames`, or nil where it has none.
-local function variable_bound(ctx: Ctx, v: Types.Var): {Type}?
+--- The bound of the type variable `v` of a binder in `ctx.frames`, or nil where it has none.
+local function variable_bound(ctx: Ctx, v: Types.Var): Type?
   local f = frame_of(ctx, v)
   return if f ~= nil then f.bounds[v.index] else nil end
 end
 
---- Whether a bound of the type variable `v` of a binder in `ctx.frames` was refused.
+--- Whether the bound of the type variable `v` of a binder in `ctx.frames` was refused.
 local function bound_refused(ctx: Ctx, v: Types.Var): boolean
   local f = frame_of(ctx, v)
   if f ~= nil then
@@ -903,9 +902,9 @@ local function bound_refused(ctx: Ctx, v: Types.Var): boolean
   return false
 end
 
---- The bounds of each of `args` that is a type variable of a binder in `ctx.frames`, by its index from 1.
-local function held_bounds(ctx: Ctx, args: {Type}): {integer: {Type}}
-  local out: mut {integer: {Type}} = {}
+--- The bound of each of `args` that is a type variable of a binder in `ctx.frames`, by its index from 1.
+local function held_bounds(ctx: Ctx, args: {Type}): {integer: Type}
+  local out: mut {integer: Type} = {}
   for i, a in ipairs(args) do
     local bound = if (a.tag == "var") then variable_bound(ctx, a) else nil end
     if bound ~= nil then
@@ -979,18 +978,13 @@ local function attempt(ctx: Ctx, node: Ast.Node, build: function(): Type): Type
   return ctx.store.invalid
 end
 
---- Whether a map keyed by `k` is legal: nil, or the code that refuses it. A type variable is read by `bounds`, its
---- bounds, one of which is `Key` or an interface where it keys a map.
-local function key_refusal(k: Type, bounds?: {Type}): Declarations.Code?
+--- Whether a map keyed by `k` is legal: nil, or the code that refuses it. A type variable is read by `bound`, its
+--- bound, which is `Key` or an interface where it keys a map.
+local function key_refusal(k: Type, bound?: Type): Declarations.Code?
   if k.tag == "invalid" or Types.keys_a_map(k) then
     return nil
   elseif (k.tag == "var") then
-    for _, bound in ipairs(bounds or {}) do
-      if bound.tag == "Key" or (bound.tag == "named") then
-        return nil
-      end
-    end
-    return "key_type"
+    return if bound ~= nil and (bound.tag == "Key" or bound.tag == "named") then nil else "key_type" end
   elseif k.tag == "number" then
     return "float_key"
   end
@@ -1151,7 +1145,7 @@ end
 
 -- Aliases -----------------------------------------------------------------------------------
 
-local lower_bound: function(ctx: Ctx, p: Ast.TypeParam): {Type}?
+local lower_bound: function(ctx: Ctx, p: Ast.TypeParam): Type?
 
 --- Lowers the alias, which names a type with its own type parameters as the one binder.
 local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias) -- checked: not_assigned*2
@@ -1163,7 +1157,7 @@ local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias) -- c
   ctx.alias_depth = ctx.alias_depth + 1
   local params: mut {Types.DeclParam} = {}
   for i, p in ipairs(node.typeparams) do
-    params[i] = { name = p.name.name, bounds = lower_bound(ctx, p) }
+    params[i] = { name = p.name.name, bound = lower_bound(ctx, p) }
   end
   local body: Type
   if ctx.alias_depth > MAX_ALIAS_NESTING then
@@ -1374,56 +1368,51 @@ local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
   return use_entry(ctx, t, e)
 end
 
---- The bounds of a type parameter: each interface with no arguments, or built-in bound, that its constraints name
---- (`T is A & B`), or nil where it has none.
-lower_bound = function(ctx: Ctx, p: Ast.TypeParam): {Type}?
-  local out: mut {Type} = {}
-  for _, constraint in ipairs(p.constraints) do
-    -- `Ordered`, `Numeric`, `Key` and `Some` are bounds only where written as the bound itself: through an alias they would be
-    -- lowered as a type, and refused there.
-    local head = constraint.path[1]
-    local builtin: Type? = nil
-    if #constraint.path == 1 and #constraint.args == 0 and head ~= nil then
-      local primitive = PRIMITIVES[head]
-      if primitive ~= nil and Types.builtin_bound(ctx.store:atom(primitive)) then
-        builtin = ctx.store:atom(primitive)
-      end
-    end
-    local taken = ctx.scoped.resolved[constraint.id]
-    local t = if builtin ~= nil and taken == nil then builtin else lower_name(ctx, constraint) end
-    ctx.types[constraint.id] = t
-    local interface = t.tag == "named" and t.decl.kind == "interface" and #t.args == 0
-    if Types.builtin_bound(t) or interface then
-      out[#out + 1] = t
-    else
-      ctx.unbounded[p.name.id] = true
-      local hides = if builtin ~= nil and taken ~= nil then ctx.scoped.vars[taken] else nil end
-      if t.tag ~= "invalid" then
-        local by, why, instead = quoted(show(ctx, t)), "", ""
-        if hides ~= nil then
-          by = "the " .. quoted(hides.name) .. " declared on line " .. tostring(Lexer.y(ctx.input.chunk.tokens, hides.declared))
-          why = " and hides the built-in bound " .. quoted(hides.name)
-          instead = "rename that " .. quoted(hides.name) .. " to bound " .. quoted(p.name.name) .. " by the built-in bound, or "
-        end
-        report_at(ctx, "bound_not_interface", constraint, quoted(p.name.name) .. " is bounded by " .. by ..
-            ", which is not an interface used with no type arguments" .. why,
-          instead .. "bound " .. quoted(p.name.name) .. " by an interface that takes no type parameters, or write no bound")
-      end
+--- The bound of a type parameter, an interface used with no arguments or a built-in bound, or nil where it has none.
+lower_bound = function(ctx: Ctx, p: Ast.TypeParam): Type?
+  local written = p.bound
+  if written == nil then
+    return nil
+  end
+  -- `Ordered`, `Numeric`, `Key` and `Some` are bounds only where written as the bound itself: through an alias they would be
+  -- lowered as a type, and refused there.
+  local head = written.path[1]
+  local builtin: Type? = nil
+  if #written.path == 1 and head ~= nil then
+    local primitive = PRIMITIVES[head]
+    if primitive ~= nil and Types.builtin_bound(ctx.store:atom(primitive)) then
+      builtin = ctx.store:atom(primitive)
     end
   end
-  local bounds = Types.bounds(out)
-  if bounds ~= nil then
-    ctx.bounds[p.name.id] = bounds
-    for i = #ctx.frames, 1, -1 do
-      local f = assert(ctx.frames[i], "`i` runs over the indexes of `ctx.frames`")
-      local index = f.ids[p.name.id]
-      if index ~= nil then
-        f.bounds[index] = bounds
-        break
+  local taken = ctx.scoped.resolved[written.id]
+  local t = if builtin ~= nil and taken == nil then builtin else lower_name(ctx, written) end
+  ctx.types[written.id] = t
+  if not Types.builtin_bound(t) and not (t.tag == "named" and t.decl.kind == "interface" and #t.args == 0) then
+    ctx.unbounded[p.name.id] = true
+    local hides = if builtin ~= nil and taken ~= nil then ctx.scoped.vars[taken] else nil end
+    if t.tag ~= "invalid" then
+      local by, why, instead = quoted(show(ctx, t)), "", ""
+      if hides ~= nil then
+        by = "the " .. quoted(hides.name) .. " declared on line " .. tostring(Lexer.y(ctx.input.chunk.tokens, hides.declared))
+        why = " and hides the built-in bound " .. quoted(hides.name)
+        instead = "rename that " .. quoted(hides.name) .. " to bound " .. quoted(p.name.name) .. " by the built-in bound, or "
       end
+      report_at(ctx, "bound_not_interface", written, quoted(p.name.name) .. " is bounded by " .. by ..
+          ", which is not an interface used with no type arguments" .. why,
+        instead .. "bound " .. quoted(p.name.name) .. " by an interface that takes no type parameters, or write no bound")
+    end
+    return nil
+  end
+  ctx.bounds[p.name.id] = t
+  for i = #ctx.frames, 1, -1 do
+    local f = assert(ctx.frames[i], "`i` runs over the indexes of `ctx.frames`")
+    local index = f.ids[p.name.id]
+    if index ~= nil then
+      f.bounds[index] = t
+      break
     end
   end
-  return bounds
+  return t
 end
 
 -- Types -------------------------------------------------------------------------------------
@@ -1560,11 +1549,11 @@ local function unused_parameters(ctx: Ctx, typeparams: {Ast.TypeParam}, made: Ty
   end
 end
 
---- The type parameters `params` of a function, each with its bounds.
+--- The type parameters `params` of a function, each with its bound.
 local function lower_bounds(ctx: Ctx, params: {Ast.TypeParam}): {Types.TParam}
   local out: mut {Types.TParam} = {}
   for i, p in ipairs(params) do
-    out[i] = { bounds = lower_bound(ctx, p) }
+    out[i] = { bound = lower_bound(ctx, p) }
   end
   return out
 end
@@ -1633,16 +1622,9 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
       return store.invalid
     elseif refusal ~= nil and (key.tag == "var") then
       local name = show(ctx, key)
-      local with_key: mut {Type} = { store:atom("Key") }
-      for _, b in ipairs(variable_bound(ctx, key) or {}) do
-        with_key[#with_key + 1] = b
-      end
       report_at(ctx, "key_type", t.key, "a map is not keyed by " .. key_word(key, binder_names(ctx.frames)) ..
           ": it may be `number`, a union or a function, which no key is",
-        "bound " .. quoted(name) .. " by `Key` where it is declared (`<" .. name .. " is " ..
-          Types.bounds_text(assert(Types.bounds(with_key)), function(b: Type): string
-            return show(ctx, b)
-          end) .. ">`): " ..
+        "bound " .. quoted(name) .. " by `Key` where it is declared (`<" .. name .. " is Key>`): " ..
           Types.bound_meets("Key") .. " meets it. A call that would infer " .. quoted(name) .. " from this map is refused too " ..
           "(`cannot_infer`) until then", { name })
       return store.invalid
@@ -2587,8 +2569,8 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
     supers = {}, fields = {}, methods = {}, first_of = {}, overloads = {},
   }
   for _, p in ipairs(params) do
-    local bounds = lower_bound(ctx, p)
-    build.tparams[#build.tparams + 1] = { name = p.name.name, bounds = bounds }
+    local bound = lower_bound(ctx, p)
+    build.tparams[#build.tparams + 1] = { name = p.name.name, bound = bound }
   end
   local supers: {Ast.TypeName} = {}
   if (node.kind == "Record") or (node.kind == "Interface") or (node.kind == "Class") then
@@ -3454,36 +3436,22 @@ local function check_use(ctx: Ctx, use: Use): boolean
   for i, argument in ipairs(use.args) do
     if not tainted(ctx, argument) then
       local param = params[i]
-      local none: {Type} = {}
-      for _, bound in ipairs(if param ~= nil then param.bounds or none else none end) do
+      local bound = if param ~= nil then param.bound else nil end
+      if bound ~= nil then
         if (argument.tag == "var") then
           -- A type parameter of the code around meets the bound through its own.
           local held = use.held[i]
-          local met: boolean? = false
-          for _, own in ipairs(held or {}) do
-            local below = bound_met(ctx, own, bound)
-            if below ~= false then
-              met = below
-              break
-            end
-          end
+          local met = if held ~= nil then bound_met(ctx, held, bound) else false end
           if met == nil then
             return false
           elseif not met then
             local shown = Types.display(argument, use.names)
             local wanted = Types.display(bound, use.names)
-            local shows = function(b: Type): string return Types.display(b, use.names) end
-            local own_text = Types.bounds_text(held or {}, shows)
-            local together: mut {Type} = { bound }
-            for _, own in ipairs(held or {}) do
-              together[#together + 1] = own
-            end
-            local wanted_all = Types.bounds_text(assert(Types.bounds(together)), shows)
             report_at(ctx, "bound_not_met", use.node, quoted(name) .. " bounds its type parameter " .. tostring(i) .. " by " ..
                 quoted(wanted) .. ", and " .. quoted(shown) .. " is a type parameter " ..
-                (if held ~= nil then "bounded by " .. quoted(own_text) .. ", which is not below it" else "with no bound" end),
-              "bound " .. quoted(shown) .. " by " .. quoted(wanted) .. " where it is declared (`<" .. shown .. " is " ..
-                wanted_all .. ">`)", { shown })
+                (if held ~= nil then "bounded by " .. quoted(Types.display(held, use.names)) .. ", which is not below it" else
+                  "with no bound" end),
+              Types.bound_fix(shown, wanted, if held ~= nil then Types.display(held, use.names) else nil end), { shown })
           end
         end
         -- A built-in bound holds atoms, named types and type parameters: a union, an optional, a collection or a function

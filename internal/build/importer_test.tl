@@ -2544,7 +2544,7 @@ local function test_the_analyzer_modules_are_closed_under_require()
     assert(listed[name] == true, name .. ", which a parse runs, is not in importer.analyzer_modules: " ..
         table.concat(modules, ", "))
   end
-  for _, name in ipairs({ "lang.check", "lang.check.context", "lang.check.naming", "lang.flow", "lang.codegen", "lang.truthy", "lang.warnings", "lang.literals",
+  for _, name in ipairs({ "lang.check", "lang.check.context", "lang.check.naming", "lang.flow", "lang.codegen", "lang.truthy", "lang.check.unused", "lang.literals",
       "lang.load_order", "lang.boundaries", "lang.boundary_checks", "lang.fact_wraps", "internal.build.driver", "internal.build.pipeline",
       "internal.build.tree_program", "internal.build.error_render", "internal.build.ceilings", "internal.build.plans",
       -- What the build and a program do with files, the clock and the environment.

@@ -19,9 +19,8 @@
 --- A `cosmic.*` module no file named is the module of is the binary's
 --- own. With a `.d.tl` file named, the globals are those the `.d.tl`
 --- files declare. With none named, each file is checked as `cosmic
---- --standalone` checks it: the binary's own globals, and what a standalone
---- run refuses besides type errors, its warnings and the project
---- refusals (`package`, `_G`); all are listed and
+--- --standalone` checks it: the binary's own globals, and the project
+--- refusals a standalone run holds it to (`package`, `_G`); all are listed and
 --- counted as type errors, and none stops the Lua. After a
 --- non-zero exit do not use the `-o` directory: it may hold files of an
 --- earlier run.
@@ -38,7 +37,7 @@ local command: Flags.Command = {
   },
   spec = {
     ["-o"] = { value = "dir", about = "write <name>.lua for each file in this directory" },
-    ["--errors"] = { about = "list each type error, warning and refusal, not only the count" },
+    ["--errors"] = { about = "list each type error and refusal, not only the count" },
     ["--root"] = { value = "dir", about = "the directory module names are relative to (default: here)" },
   },
 }

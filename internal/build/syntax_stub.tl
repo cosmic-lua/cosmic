@@ -405,7 +405,8 @@ local function reached(program: Declarations.Program, module: string): Reached
       walk(named)
     end
     for _, param in ipairs(body.tparams) do
-      for _, bound in ipairs(param.bounds or {}) do
+      local bound = param.bound
+      if bound ~= nil then
         walk(bound)
       end
     end

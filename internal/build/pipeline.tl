@@ -13,7 +13,7 @@
 --- A project written in a form only the fork read is refused with the checker's words and fix
 --- ([`internal.build.error_catalog`], [`internal.build.error_render`]).
 ---
---- A MODULE IS REFUSED for an error with no marker on its line ([`internal.build.ceilings`]), for any warning, for a text that does
+--- A MODULE IS REFUSED for an error with no marker on its line ([`internal.build.ceilings`]), for a text that does
 --- not parse and for a construct the generator does not write. The
 --- other refusals are listed in internal.build.pipeline.residue.
 ---
@@ -22,6 +22,7 @@
 --- checked against is in that identity too, by the runtime basis.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ceilings = require("internal.build.ceilings")
+local Codes = require("lang.check_codes")
 local Computes = require("internal.build.computes")
 local ComputesList = require("internal.build.computes_list")
 local Markers = require("internal.build.markers")
@@ -91,8 +92,7 @@ local record Pipeline
     --- refuses. Absent for cosmic's tree, whose markers hold what they mark.
     project: boolean?
     --- Whether an unused name (`unused_*`) is let pass rather than told: for code that runs (`cosmic -e`, a file run
-    --- alone, an agent's snippet), which no one reviews. `cosmic fix` and a tree's tests still tell it. Other warnings
-    --- are told.
+    --- alone, an agent's snippet), which no one reviews. `cosmic fix` and a tree's tests still tell it.
     mut lax?: boolean
     --- Whether the text is a chunk of `cosmic -e` (or `cosmic -`), run once and read by no one after: a
     --- `c and x or y` (and_ternary) and operators that mix without parentheses (mixed_operators) are let pass in it
@@ -175,8 +175,8 @@ local record Pipeline
   alone: function(): Options?, string
 
   --- The Lua of the source `text`, which is the file `file`, checked as a module of its own that requires only what the
-  --- binary carries ([`Pipeline.carried`]) and written for `options`: nil and every line the checker refuses it for. A
-  --- warning is a refusal. Nothing is pinned but what a lone source returns: with `declared_return`, it is held to a declaration as
+  --- binary carries ([`Pipeline.carried`]) and written for `options`: nil and every line the checker refuses it for. Nothing
+  --- is pinned but what a lone source returns: with `declared_return`, it is held to a declaration as
   --- a tree holds a module's (`export_not_declared`), as for a file, whose entry point its tree would hold so; without, it
   --- is free, as for a chunk of `cosmic -e`, whose `return` is its exit code. The contracts are asked for by
   --- [`Pipeline.Options.contracts`]; the test tail and the record-field uses are the tree's compile alone.
@@ -279,7 +279,7 @@ local record Pipeline
   build: function(db: Sqlite.Handle, options: Options, refusal?: Refusal): Built?, string
 
   --- The Lua and the bytecode of the module `m`, checked and written by the checker: nil and why where the module is refused. A module is refused for a count over its ceiling
-  --- ([`Driver.Build.held`]), a warning, a call no rule of the discipline judged with no `untyped` marker, and the
+  --- ([`Driver.Build.held`]), a call no rule of the discipline judged with no `untyped` marker, and the
   --- generator's own refusals; and the compile holds besides:
   --- a module of the error-slot discipline to it ([`internal.build.syntax_contracts`]), a standard-library module to its stub
   --- ([`internal.build.syntax_stub`]), and it finds the record-field uses `cosmic uses` lists ([`internal.build.syntax_receivers`]). With
@@ -334,9 +334,10 @@ local function stub_verdict(made: Stub.Made, built: Driver.Build, source: Driver
   for _, e in ipairs(result.errors) do
     local count = (has[e.code] or 0) + 1
     has[e.code] = count
-    -- A body the stub leaves out is a function that returns nothing, and code after the `error()` that stands for a body
-    -- that never returns is unreachable: the stub is the declarations, and not the bodies the fork read none of either.
-    if count > (had[e.code] or 0) and e.code ~= "missing_return" and e.code ~= "unreachable" then
+    -- A body the stub leaves out is a function that returns nothing and uses no name, and code after the `error()` that
+    -- stands for a body that never returns is unreachable: the stub is the declarations, and not the bodies.
+    if count > (had[e.code] or 0) and e.code ~= "missing_return" and e.code ~= "unreachable" and e.code ~= "unread" and
+        e.code:find("^unused_") == nil then
       return tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. e.code .. ")"
     end
   end
@@ -632,7 +633,8 @@ local function interface_stands(result: Driver.Outcome, unheld: Driver.Unheld): 
   if not declarations_stand(result, unheld) then
     return false
   end
-  if #unheld.bodies == 0 then
+  local bodies = Driver.doubtful(unheld.bodies)
+  if #bodies == 0 then
     return true
   end
   local tokens = result.chunk.tokens
@@ -642,7 +644,7 @@ local function interface_stands(result: Driver.Outcome, unheld: Driver.Unheld): 
       local base = Node.base(n)
       local start = Lexer.offset(tokens, base.first)
       local finish = Lexer.offset(tokens, base.last) + #Lexer.text(tokens, base.last)
-      for _, e in ipairs(unheld.bodies) do
+      for _, e in ipairs(bodies) do
         local at = e.tree_offset or e.offset
         if at >= start and at < finish then
           doubted = true
@@ -696,7 +698,7 @@ local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Dri
   if subject == nil then
     return {}
   end
-  return filed(m.file, result, SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), result.errors,
+  return filed(m.file, result, SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), Driver.doubtful(result.errors),
     SyntaxContracts.is_private(built.index, m.file)).problems)
 end
 
@@ -778,7 +780,7 @@ local MAIN_LOCALS_LIMIT <const> = 180
 
 --- What [`generated_of`] refuses a module for.
 local record Refused
-  --- Whether the compiler refused it: its errors, its warnings and what they keep the rest from. The report then starts with
+  --- Whether the compiler refused it: its errors and what they keep the rest from. The report then starts with
   --- a line that says so.
   compiler: boolean
   told: {Driver.Told}
@@ -837,10 +839,6 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     told[#told + 1] = line
   end
   if not result.broken then
-    for _, w in ipairs(result.warnings) do
-      local line = ErrorRender.line(m.file, w)
-      told[#told + 1] = { text = line, file = m.file, problem = w }
-    end
     if built.project == true then
       -- No `kept` is given: the check of positions has refused a tree's module that requires a kept one before this.
       for _, line in ipairs(filed(m.file, result, ProjectRefusals.places(result.chunk, result.scoped))) do
@@ -1162,7 +1160,7 @@ local function problem_back(p: Driver.Problem, y: integer, lead: integer, width:
   if p.offset > lead and p.offset <= lead + width then
     return nil
   end
-  return { kind = p.kind, stage = p.stage, code = p.code, msg = words_back(p.msg, y, width), fix = words_back(p.fix, y, width),
+  return { stage = p.stage, code = p.code, msg = words_back(p.msg, y, width), fix = words_back(p.fix, y, width),
     y = p.y, x = if p.y == y then p.x - width else p.x end, offset = if p.offset > lead then p.offset - width else p.offset end,
     length = p.length, removed = p.removed, argument = p.argument, module = p.module, named = p.named }
 end
@@ -1265,7 +1263,8 @@ local function breaches_alone(build: Driver.Build, result: Driver.Outcome, file:
   local subject = Report.of(build.program, result)
   if subject == nil or not SyntaxContracts.applies(file) then return {} end
   -- As in a run of the tree, a type error leaves which exemptions the module needs unknown.
-  local read = SyntaxContracts.check(subject, nil, nil, if #result.errors > 0 then result.errors else nil end)
+  local doubtful = Driver.doubtful(result.errors)
+  local read = SyntaxContracts.check(subject, nil, nil, if #doubtful > 0 then doubtful else nil end)
   local told: mut {Driver.Told} = {}
   for _, line in ipairs(read.unplaced) do
     told[#told + 1] = { text = line, file = file }
@@ -1287,21 +1286,24 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   local told: mut {Driver.Told} = {}
   -- What a chunk of `cosmic -e` returns is its exit code, which nothing requires and so no declaration needs to
   -- describe: the one error it is allowed, at every `return`, whatever it returns. A file is held as its tree holds it.
-  local allowed: {string} = if declared_return == true then {}
+  local allowed: mut {string} = if declared_return == true then {}
     elseif options.throwaway == true then { "export_not_declared", "and_ternary", "mixed_operators" }
     else { "export_not_declared" } end
+  -- What a check of its own tree tells of a module the text reached, and the text is no worse for.
+  local near_allowed: mut {string} = { "export_not_declared" }
+  for _, code in ipairs(Codes.spelling) do
+    near_allowed[#near_allowed + 1] = tostring(code)
+    -- Lax, an unused name is let pass; an unread value, the sign of a wrong name, is still told.
+    if options.lax == true and tostring(code):find("^unused_") ~= nil then
+      allowed[#allowed + 1] = tostring(code)
+    end
+  end
+  if options.goes_on == true then allowed[#allowed + 1] = "unread" end
   local redeclared: {string} = if options.goes_on == true then { "shadows" } else {} end
   for _, line in ipairs(build:held(result, false, { checked = allowed, scoped = redeclared })) do
     told[#told + 1] = line
   end
   if not result.broken then
-    for _, w in ipairs(result.warnings) do
-      -- Lax, an unused name is let pass; an unread value, the sign of a wrong name, is still told.
-      if (options.lax ~= true or not w.code:find("^unused_")) and (options.goes_on ~= true or w.code ~= "unread") then
-        local line = ErrorRender.line(file, w)
-        told[#told + 1] = { text = line, file = file, problem = w }
-      end
-    end
     if options.project == true then
       for _, line in ipairs(filed(file, result, ProjectRefusals.places(result.chunk, result.scoped, Pipeline.kept))) do
         told[#told + 1] = line
@@ -1331,7 +1333,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
     if near ~= nil then
       local before = #told
       local near_file = near.source.filename
-      for _, line in ipairs(build:held(near, false, { checked = { "export_not_declared" } })) do
+      for _, line in ipairs(build:held(near, false, { checked = near_allowed })) do
         told[#told + 1] = line
       end
       if not near.broken then

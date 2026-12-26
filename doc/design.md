@@ -1535,8 +1535,7 @@ it:
   [`lang/flow.tl`] decides reachability: which statements end their
   block, and so which narrowings survive an `if`.
   [`lang/check_codes.tl`] lists every code an error can carry.
-  [`lang/truthy.tl`] and [`lang/warnings.tl`] are the rules for
-  conditions and for the things worth a hint.
+  [`lang/truthy.tl`] holds the rules for conditions.
 - [`lang/codegen.tl`] writes the Lua, one file at a time, from the
   tree and what the checker concluded. [`lang/fact_wraps.tl`] adds the
   checks of a checked run (below).
@@ -1676,8 +1675,7 @@ the rules the checker holds, each with its own codes, are these.
   declared one (exactly, and `mut`, for a `mut` one). each field it
   lacks is fixed and optional or nilable. it is also below a map
   `{string: V}` that is not `mut`.
-- a type parameter is bounded by one of these, or by several
-  (`T is A & B`), and its argument meets each of them:
+- a type parameter has at most one bound, which its argument meets:
   - an interface.
   - `Ordered`: a number type, a string type, or a class that declares
     `__lt` and `__le`. `<` compares its values.
@@ -2321,7 +2319,6 @@ with the status `proposed`.
 [`lang/scopes.tl`]: ../lang/scopes.tl
 [`lang/truthy.tl`]: ../lang/truthy.tl
 [`lang/types.tl`]: ../lang/types.tl
-[`lang/warnings.tl`]: ../lang/warnings.tl
 [`lang/prelude.d.tl`]: ../lang/prelude.d.tl
 [`lang/stdlib.d.tl`]: ../lang/stdlib.d.tl
 [`Proc.exit`]: ../cosmic/proc.tl
