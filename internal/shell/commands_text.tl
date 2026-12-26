@@ -7,6 +7,7 @@ local Flow = require("internal.shell.flow")
 local Pattern = require("internal.shell.pattern")
 local Rand = require("cosmic.rand")
 local Syntax = require("internal.shell.syntax")
+local type Regex = require("cosmic.regex")
 local type sys = require("cosmic.sys")
 
 local type Command = Commands.Command
@@ -755,6 +756,9 @@ local function quiet_of(options: Commands.Options): boolean
   return options:has("q") or options:has("l") or options:has("L") or options:has("c")
 end
 
+--- The most bytes of a file that `grep` holds whole.
+local WHOLE_MOST <const> = 32 << 20
+
 --- `grep`; `kind` is "" for basic expressions, "E" for extended ones, "F" for plain text.
 function Grep.of(kind: string): function(Command): integer
   return function(command: Command): integer
@@ -812,6 +816,12 @@ function Grep.of(kind: string): function(Command): integer
     if pattern == nil then
       command:say(why.message)
       return 2
+    end
+    -- The same over a whole text, which it searches some fifty times as fast as line by line: no line matches where it finds nothing.
+    -- `\A` and `\z` mean the ends of a line here, and so does a line of -z end elsewhere.
+    local whole: Regex.Pattern? = nil
+    if not options:has("v") and not options:has("z") and not source:find("\\[Az]") then
+      whole = Pattern.raw(source, if options:has("i") then "im" else "m" end)
     end
     local tree = options:has("r") or options:has("R")
     if tree and #names == 0 then names = { "." } end
@@ -981,7 +991,13 @@ function Grep.of(kind: string): function(Command): integer
         wrong = true
         return
       end
-      search(open.input or command.input, name)
+      local input = open.input or command.input
+      -- A file of /proc says that it has none, and may have no end.
+      if whole ~= nil and there ~= nil and there.kind == "file" and there.size > 0 and there.size <= WHOLE_MOST then
+        local text = input:all()
+        if whole:test(text) then input:back(text) else Flow.breathe() end
+      end
+      search(input, name)
       open:drop()
     end
     if #names == 0 then names = { "-" } end

@@ -76,6 +76,17 @@ local record Text
   next?: integer
 end
 
+local record Logged
+  --- the time of day, as the person's browser writes it
+  at: string
+  text: string
+end
+
+local record Log
+  --- the last 500, the newest at the end
+  lines: {Logged}
+end
+
 local record Machine
   name: string
   --- these three of a machine alone; of a site of the tailnet, and of an exit node that carries nothing, `about` says what it is
@@ -177,8 +188,8 @@ local record Tried
 end
 
 local record Picture
-  --- the window of a drawing of yours
-  window: integer
+  --- the window, or none for the whole desktop
+  window?: integer
 end
 
 local record Place
@@ -263,6 +274,15 @@ local record Start
   model?: string
 end
 
+local record Keep
+  path: string
+  text: string
+end
+
+local record Kept
+  path: string
+end
+
 local record Tell
   --- the window of its chat
   window: integer
@@ -330,9 +350,9 @@ local function said(kind: string, body: string): (string) | (nil, Failure)
   return HtmlMarkdown.write(tree)
 end
 
---- The picture of `window`, as the page draws it for `ask`: bytes that nothing here reads.
-local function pictured(ask: Ask, window: integer): (Mcp.ToolResult) | (nil, Failure)
-  local got, why = ask("picture", { window = window })
+--- The picture of `window`, or of the desktop, as the page draws it for `ask`: bytes that nothing here reads.
+local function pictured(ask: Ask, window?: integer): (Mcp.ToolResult) | (nil, Failure)
+  local got, why = ask("picture", if window ~= nil then { window = window } else {} end)
   if got == nil then return nil, why end
   local kind, data = got["type"], got["body"]
   if not (kind is string) or not (data is string) then
@@ -443,6 +463,8 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
     asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
       "Opens a window, or brings the one there is to the front: what is \"terminal\", \"files\", \"machines\", \"guide\", \"log\", the name of an app, the path of a file " ..
         "or the address of a site. For a site the person is asked first. " .. APPS),
+    asks(ask, "keep", Shape.record_of("Keep"), Shape.record_of("Kept"),
+      "Writes a file and answers once it is stored, or why it is not: a program that writes one itself only hears of that in the log."),
     asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
       "The source of an app, also of a window that is one of the desktop's own, such as \"files\". Write it changed to its file, and that takes its place."),
     asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
@@ -459,8 +481,9 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "press(\"ArrowRight\") in it presses a key. After you tried a game, draw it anew, so that the person finds it at its start."),
     McpServer.tool(Shape.record_of("Picture"), {
       name = "picture",
-      description = "Host.show(d.picture({window})) shows you a drawing of yours as the person sees it now: look at one where the layout matters, and mend what is cut " ..
-        "off, crowded or hard to read.",
+      description = "Host.show(d.picture({window})) shows you a window as the person sees it now, with what they drew over it, and Host.show(d.picture()) the whole desktop: " ..
+        "look at a drawing of yours where the layout matters, and mend what is cut off, crowded or hard to read, or at a mark of the person's that its words leave open, such as " ..
+        "writing by hand. For what a window says, read() costs less.",
       call = function(args: Picture, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
         return pictured(ask, args.window)
       end,
@@ -492,6 +515,8 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
       "Runs a line in a terminal of yours that the person sees: `help` lists the commands, `cosmic help` those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
     asks(ask, "machines", nothing, Shape.record_of("Machines"),
       "The machines and sites of the person's tailnet, whether this tab is on one, and which of them carries every site, as the exit node."),
+    asks(ask, "log", nothing, Shape.record_of("Log"),
+      "What the desktop logged: what agents and apps did, and what failed in an app."),
     McpServer.tool(Shape.record_of("Query"), {
       name = "measure",
       call = function(args: Query, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)

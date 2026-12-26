@@ -5,7 +5,7 @@ const ask=sql=>p.evaluate(async sql=>{const agent=tab.kernel.hand();try{return (
 // A file, a line and a program with words that are to stay out.
 await t.run('echo zebra-secret > zebra.txt; cosmic --version; cosmic zebra-verb');
 await t.run('open zebra.txt');await p.waitForFunction(()=>document.querySelectorAll('.window').length>1);
-await p.locator('.live input').first().focus();await t.type('open files');await p.waitForFunction(()=>document.querySelector('.app')?.innerText.includes('zebra.txt'));
+await p.locator('.live input').first().focus();await t.type('open files');await p.waitForFunction(()=>[...document.querySelectorAll('.app')].some(app=>app.innerText.includes('zebra.txt')));
 await p.evaluate(()=>{setTimeout(()=>{const end=performance.now()+120;while(performance.now()<end);throw new TypeError('zebra went wrong');},0);});await p.waitForTimeout(500);
 const [start]=await ask("SELECT ms, more->>'node' AS node, more->>'first' AS first FROM event WHERE kind = 'start'");
 assert(start.ms>start.node&&start.node>0,JSON.stringify(start));

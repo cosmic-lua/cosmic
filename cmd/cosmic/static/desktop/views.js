@@ -4,9 +4,10 @@
 // its window needs no wall as a drawn page does.
 import {plainly} from './agent.js';
 import {told} from './look.js';
+import {editor} from './highlight.js';
 import * as Measure from './measure.js';
 
-const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
+const LINE_MOST = 8 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
@@ -35,6 +36,11 @@ const field = tag => ({
   },
   set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
 });
+/** Has `node` take what `soon` gives, unless it is told of another meanwhile. */
+function shown(node, soon, take, fails = error => { node.textContent = error.message; }) {
+  if (!soon) return;
+  const mine = node.ready = Promise.resolve(soon).then(got => { if (node.ready === mine) take(got); }).catch(error => { if (node.ready === mine) fails(error); });
+}
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
   text: {make: () => el('p'), set: (node, {text}) => { node.textContent = words(text); }},
@@ -68,6 +74,42 @@ const PARTS = {
     set: (node, {text, part}, heard) => { node.firstChild.textContent = words(text); const at = node.lastChild; at.ariaLabel = words(text); if (heard && !node.waits) at.value = Number(part) || 0; },
   },
   picture: {make: () => el('img'), set: (node, {text, value}) => { const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(words(value)); node.alt = words(text); if (node.src !== src) node.src = src; }},
+  // What these three show comes a moment later, by `tell.brings` of the page: `ready` is when.
+  image: {
+    make: () => {
+      const [img, wrong] = [Object.assign(el('img'), {className: 'picture'}), Object.assign(el('p'), {className: 'empty'})], bad = is => { wrong.textContent = is ? 'This picture is damaged, or too large to show.' : ''; img.hidden = is; };
+      img.onload = () => bad(false); img.onerror = () => bad(true);
+      return el('div', img, wrong);
+    },
+    set: (node, {text, value}) => { const img = node.firstChild; img.alt = words(text); shown(node, node.tell.brings?.image(words(value)), src => { if (img.src !== src) img.src = src; }); },
+  },
+  code: {make: () => Object.assign(el('pre'), {className: 'text', tabIndex: 0}), set: (node, {text, value}) => { if (node.textContent !== words(value) || !node.tell.brings) shown(node, node.tell.brings?.code(node, words(value), words(text)), () => {}, () => { node.textContent = words(value); }); }},
+  markdown: {
+    make: () => Object.assign(el('div'), {className: 'page'}),
+    set: (node, {value}) => { const {brings} = node.tell; if (brings && node.was !== words(value)) { node.was = words(value); shown(node, brings.markdown(node.was, to => node.tell(node.does, 'press', to)), all => node.replaceChildren(...all)); } },
+  },
+  // The app is told the text once the keys rest, and before it is told of anything else.
+  editor: {
+    make: does => {
+      const {node, text, draw, reveal, finds} = editor('', text => node.tell.brings?.colors(text, node.named)); let late;
+      Object.assign(node, {text, draw, finds, sends() { clearTimeout(late); if (node.waits) { node.waits = false; does('typed', text.value); } }}); text.maxLength = TEXT_MOST;
+      text.addEventListener('input', () => { node.waits = node.typed = true; node.given = undefined; node.tell.typed?.(); clearTimeout(late); late = setTimeout(node.sends, REST_MS); });
+      text.onkeydown = event => { const does_what = event.metaKey || event.ctrlKey ? {s: 'save', Enter: 'run'}[event.key] : null; if (!does_what) return; event.preventDefault(); if (!event.repeat) does(does_what, '', event.isTrusted); };
+      text.addEventListener('paste', event => { if (text.value.length + (event.clipboardData?.getData('text/plain').length ?? 0) > TEXT_MOST) { event.preventDefault(); node.tell.says?.('that is too much text for an editor'); } });
+      node.addEventListener('fit', reveal);
+      return node;
+    },
+    set: (node, {text, value, on, at}, heard) => {
+      const field = node.text, first = node.named === undefined; node.named = field.dataset.path = field.ariaLabel = words(text); node.classList.toggle('numbered', on === true);
+      if (value === undefined || !heard || node.waits || value === node.given) return;
+      node.given = words(value); if (field.value === node.given.replaceAll('\r\n', '\n')) return;
+      node.typed = false;
+      const {selectionStart, selectionEnd, scrollTop} = field; field.value = node.given;
+      // `at` counts bytes, and the field makes one of the two that end a line of Windows.
+      const from = first && Number(at) ? new TextDecoder().decode(encoder.encode(node.given).subarray(0, Number(at))).replaceAll('\r\n', '\n').length : selectionStart;
+      field.setSelectionRange(first ? from : selectionStart, first ? from : selectionEnd); field.scrollTop = scrollTop; node.draw();
+    },
+  },
   // The program draws on it by itself (surface.js), so another program gets another canvas. The one before is seen until that is painted.
   surface: {
     make: () => el('div'),
@@ -130,7 +172,7 @@ function fill(at, parts, tell, heard, room) {
     seen.set(name, again + 1);
     const {make, set, kids} = PARTS[kind];
     let node = had.get(known);
-    if (!node) { node = make((event, value) => node.tell(node.does, event, value)); node.known = known; node.classList.add('ui', 'ui-' + kind); }
+    if (!node) { node = make((event, value, trusted) => node.tell(node.does, event, value, trusted)); node.known = known; node.classList.add('ui', 'ui-' + kind); }
     // A part stays where the program that drew it is another now.
     node.does = part.id; node.tell = tell;
     if (part.tone) node.dataset.tone = words(part.tone); else delete node.dataset.tone;
@@ -149,19 +191,32 @@ function fill(at, parts, tell, heard, room) {
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
  *  A changed file is run beside the program that the window has, and takes its place once it shows something: until then, and where it does
  *  not work, the window stays as it is, and says why. */
-export function runs_app(w, kernel, {text, hand, opens, note}) {
+export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
   const made = performance.now();
   let live = null, next = null, turn = 0, first, title = w.name;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
-  const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
+  const say = (text, ...more) => { keeps(); top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
+  /** The text of the editor that is not saved, `{label, value, from, to, top}`: it outlives the program, and the next one is told of it. An app
+   *  has one editor at most that keeps its text so, and says by `unsaved` that it is to be kept. */
+  let kept = w.draft === undefined ? null : {label: w.path, value: w.draft, from: 0, to: 0, top: 0};
+  const area = (at = top) => at.querySelector('.ui-editor textarea');
+  const keeps = () => {
+    if (!top.isConnected) return kept;
+    const text = area();
+    return kept = text && w.unsaved ? {label: text.ariaLabel, value: text.value, from: text.selectionStart, to: text.selectionEnd, top: text.scrollTop} : null;
+  };
+  /** That text, also where no program shows it now. */
+  w.unkept = () => keeps()?.value;
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
   const end = run => { if (!run) return; clearInterval(run.timer); run.over = true; run.program.end(); setTimeout(() => run.program.kill(), END_MS); };
-  /** Resolves once no program of this file runs, but for those of this window where `others`. */
-  const ended = others => Promise.all([...kernel.live].filter(({agent}) => agent?.page?.rest && agent.page.file === w.file && !(others && agent.page === w)).map(({done}) => done));
+  /** Resolves once no program of this window's runs, also of one that was closed, but for those of this window where `others`. */
+  const ended = others => Promise.all([...kernel.live].filter(({agent}) => agent?.page?.rest && agent.page.key === w.key && !(others && agent.page === w)).map(({done}) => done));
   /** Ends what runs here, and resolves once that is so, also for a window of this file that was closed. */
   const rest = async () => { turn++; end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
 
+  /** Resolves once the app has done all that it was told, and its window shows that. */
+  w.settles = async () => { while (live?.owed || live?.draws()) await new Promise(done => setTimeout(done, FRAME_MS)); };
   /** Has the app look now at what it looks at every few seconds. */
   w.ticks = () => { if (live && live.timer !== null) { if (live.owed) live.again = true; else live.send({tick: true}); } };
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
@@ -172,8 +227,8 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; asked.push(performance.now()); one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') { pressed.push(count); its.pressed = Date.now(); } };
-    Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0, paints: new Map()});
+    const tell = (node, event, value, trusted = true) => { if (one !== live || node === undefined) return; if (event !== 'typed') for (const text of top.querySelectorAll('.ui-editor')) text.sends(); const text = area(); if (text) w.sends?.(text.value); one.send({node, event, value, count: ++count}); if (/^(press|enter|save|run)$/.test(event)) { pressed.push(count); if (trusted) its.pressed = Date.now(); } };
+    Object.assign(tell, {brings, typed() { w.unsaved = true; w.sure = false; }, says(what) { note(`${title}: ${what}`); w.title(`${title}: ${what}`); }, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0, paints: new Map()});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
@@ -181,13 +236,27 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       last = performance.now(); one.waited ??= last - since;
       const now = JSON.parse(newest), fresh = one !== live; newest = null;
       // One that shows what no window can has no turn.
-      if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
+      if (fresh) {
+        if (mine !== turn) return;
+        const tried = el('div'); fill(tried, [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); keeps();
+        if (kept && area(tried)?.ariaLabel !== kept.label) throw new Error('It shows no editor for the text that is not saved.');
+        end(live); live = one; next = null; w.html = code; w.problems = problems;
+      }
       // What was typed in the version before is told to this one, whose parts are where they were.
       const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
+      if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) w.unsaved = now.unsaved === true;
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
+      if (!w.unsaved) w.sure = false;
       for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
-      title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
+      if (fresh && kept) {
+        const {value, from, to, top: scrolled} = kept, text = area(), node = text.parentNode; kept = null;
+        if (text.value !== value) { text.value = value; text.setSelectionRange(from, to); node.typed = true; node.given = undefined; node.draw(); tell.typed(); tell(node.does, 'typed', value); }
+        text.scrollTop = scrolled;
+      }
+      title = w.name = plainly(words(now.title)).slice(0, 100) || title;
+      // It says there that a change is not saved, until it is.
+      if (!w.sure) w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
@@ -200,7 +269,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     };
     const fails = why => { errors = why; one.program.kill(1); };
     const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
-    one.program = kernel.start(own ? ['-e', code] : [w.file], {called: w.file, agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, paints: id => tell.paints.get(id)?.(), out: (bytes, fd) => {
+    one.program = kernel.start([...(own ? ['-e', code] : [w.file]), ...(w.path === undefined ? [] : [w.path])], {called: w.file, agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, paints: id => tell.paints.get(id)?.(), out: (bytes, fd) => {
       if (fd === 2) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);
@@ -210,7 +279,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       }
       if (one.over) return;
       const lines = (left + out.decode(bytes, {stream: true})).split('\n'); left = lines.pop();
-      if (left.length > LINE_MOST) return fails('a view of the app has more than 4 MB');
+      if (left.length > LINE_MOST) return fails('a view of the app has more than 8 MB');
       for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
         // The first is known as `app`.
         const sent = asked.shift();
@@ -224,6 +293,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       } else if (line) note(`${title}: ${line.slice(0, 500)}`);
       if (newest && drawing === null) { const soon = FRAME_MS - (performance.now() - last); if (soon <= 0) shows(); else drawing = setTimeout(shows, soon); }
     }});
+    one.draws = () => newest !== null;
     one.send({});
     // Where cosmic itself is still to load, a first view takes its time.
     if (live) setTimeout(() => { if (one === next) { next = null; end(one); over('It showed nothing in 20 seconds.'); done(); } }, FIRST_MS);
@@ -241,7 +311,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   /** Says why there is no app, or, above the one that there is, why it is not the one that its file has now. */
   const over = (text, more = '') => {
     w.problems = [text, ...(more ? [more] : [])];
-    if (!live) return say(text, Object.assign(el('pre', more), {className: 'wrong'}), Object.assign(el('button', 'Start again'), {className: 'main', onclick: () => start()}));
+    if (!live) { say(text, Object.assign(el('pre', more), {className: 'wrong'}), Object.assign(el('button', 'Start again'), {className: 'main', onclick: () => start()})); if (kept) w.body.append(Object.assign(el('textarea', kept.value), {readOnly: true, ariaLabel: 'What is not saved'})); return; }
     bar.replaceChildren(el('p', `${w.file} has changed, but this is still the app as it was before. ${text}`), Object.assign(el('pre', more), {className: 'wrong'})); w.body.prepend(bar);
   };
   const start = async () => {
@@ -261,7 +331,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   };
   if (w.app) w.kind = () => 'app';
   // One that is folded away on a phone has no text as it is seen.
-  w.says = async () => ({text: w.body.innerText || w.body.textContent});
+  w.says = async () => { await Promise.all([...top.querySelectorAll('.ui')].map(node => node.ready)); return {text: w.body.innerText || w.body.textContent}; };
   /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */
   w.takes_key = event => {
     const {key, repeat, target} = event;

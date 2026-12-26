@@ -17,6 +17,7 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
+local Codec = require("cosmic.codec")
 
 Test.policy{ env = { "TMPDIR" }, grants = { { path = "/bin/sh", letters = "r" } } }
 
@@ -511,6 +512,49 @@ local function test_a_summary_the_api_did_not_sign_goes_as_words()
       '"content":[{"type":"compaction","content":null},{"type":"text","text":"so"}]}]')
   assert(head == "[" .. words .. ',{"content":[{"text":"hi","type":"text"}],"role":"assistant"},{"content":"then",' ..
       '"role":"user"},{"content":[{"text":"so","type":"text"}],"role":"assistant"},{"content":"next","role":"user"}]', head)
+end
+
+--- After a clear a request sends only what came since, also from a session gone on with; what was said stays.
+local function test_a_cleared_session_begins_anew()
+  local s, a, db = kept({ text_reply("one"), text_reply("two") })
+  assert(s:clear() == true and #s.messages == 0)
+  assert(s:prompt("first"))
+  assert(s:clear() == true and s:clear() == true)
+  assert(#s.messages == 3 and not s:unfinished())
+  assert(s:settle() == true and s:warm() == true and #s.messages == 3 and #a.sent == 1)
+  assert(s:prompt("second"))
+  assert(said(a, 2) == '[{"content":"second","role":"user"}]', said(a, 2))
+  local id = assert(s.id)
+  local held = assert(Sessions.load(db, id))
+  assert(#held.messages == 5 and held.ended)
+  assert(Sessions.keep_allowed(db, id, "pay", "") == true and s:clear() == true and #assert(Sessions.allowed(db, id)) == 0)
+  local again, sent_again = kept({ text_reply("three") }, held.messages)
+  assert(again:prompt("third"))
+  assert(said(sent_again, 1):find("first", 1, true) == nil and said(sent_again, 1):find('"second"', 1, true) ~= nil and
+      said(sent_again, 1):find("clear", 1, true) == nil, said(sent_again, 1))
+end
+
+--- A clear ends an unfinished turn, whose calls get no results after it.
+local function test_a_clear_ends_an_unfinished_turn()
+  local s, a = kept({ text_reply("ok") }, { { role = "user", content = "old" }, { role = "assistant", content = {
+    { type = "tool_use", id = "c", name = "run", input = { code = "x" } } } } })
+  assert(s:clear() == true)
+  assert(s:settle() == true and not s:unfinished() and #s.messages == 3)
+  assert(s:prompt("new"))
+  assert(said(a, 1) == '[{"content":"new","role":"user"}]', said(a, 1))
+end
+
+--- The pictures from before a clear, which no request sends again, leave their room.
+local function test_a_clear_leaves_room_for_pictures()
+  local big = Codec.base64(("x"):rep(16 * 1024 * 1024))
+  local old: {Json.Value} = { { role = "user", content = { { type = "image", source = { type = "base64", media_type = "image/png",
+    data = big } } } } }
+  local picture = assert(Attachment.new("\137PNG\r\n\26\n" .. ("y"):rep(3 * 1024 * 1024)))
+  local s, a = kept({ text_reply("ok") }, old)
+  assert(not s:prompt("look", { picture }))
+  assert(s:clear() == true)
+  assert(s:prompt("look", { picture }))
+  assert(#a.sent == 1)
 end
 
 --- At the efforts that think longest, a summary may be as long as the API asks for at the least.
