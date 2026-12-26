@@ -80,7 +80,7 @@ function switches(desk, {all, front, opens}) {
   const rows = make('div'), list = sheet('windows', rows), button = make('button', {id: 'all', ariaLabel: 'All windows', popoverTargetElement: list});
   const draw = () => rows.replaceChildren(...all().map(w => {
     const {classList} = w.node, says = [classList.contains('agents') && 'Agent', classList.contains('apps') && 'App', {asks: 'asks you', working: 'at work'}[w.state]].filter(Boolean).join(', ');
-    const to = make('button', {className: 'to', onclick: () => goes(w)}, make('span', {}, w.heading()), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
+    const to = make('button', {className: 'to', onclick: () => goes(w)}, make('span', {}, w.label ? `${w.heading()} (${w.label})` : w.heading()), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
     // One that is not saved says so in its bar, and stays.
     if (!w.main) row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { if (all().includes(w)) w.shut(); if (all().includes(w)) goes(w); else draw(); }}));
     return row;
@@ -114,8 +114,8 @@ export function phone(desk, windows) {
     if (seen.scale > 1.01) return;
     const open = PHONE.matches && document.documentElement.clientHeight - seen.height > KEYBOARD_LEAST, now = open ? seen.height + 'px' : '100%';
     document.body.classList.toggle('typing', open);
-    desk.style.setProperty('--seen-top', open ? seen.offsetTop + 'px' : '0px');
-    desk.style.setProperty('--seen', now);
+    document.body.style.setProperty('--seen-top', open ? seen.offsetTop + 'px' : '0px');
+    document.body.style.setProperty('--seen', now);
     // iOS moves the page to show the field, and may leave it moved when the keyboard goes.
     if (seen.offsetTop > 0 || scrollY > 0) scrollTo(0, 0);
     // Not at other times: who has scrolled back reads there.

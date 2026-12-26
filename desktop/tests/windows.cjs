@@ -12,13 +12,26 @@ assert.equal(await run(`cat /dev/windows/${one}/body`),'hello from one.txt');
 assert.equal(await run('grep -l "from two" /dev/windows/[!1]/body'),`/dev/windows/${two}/body`);
 assert.equal(await run(`cat /dev/windows/${one}/body /dev/windows/${two}/body | wc -l`),'2');
 const row=async id=>JSON.parse((await run(`cat /dev/windows/${id}/ctl | tr -d '\\n'`)).replace(/\n/g,''));
-assert.equal((await row(one)).title,'one.txt');
+{const {title,file}=await row(one);assert.deepEqual([title,file],['one.txt','one.txt']);}
 // What is written is done once the write is.
 await run(`echo place 40 50 500 300 > /dev/windows/${one}/ctl`);const {x,y,width,height}=await row(one);assert.deepEqual([x,y,width,height],[40,50,500,300]);
+// In percent of the desktop, by the shell's own window too, and by the scripts of the guide.
+const room=await p.evaluate(()=>tab.desk.size()),half=Math.round(room.width/2);
+await run(`echo place 50% 0 50% 100% > /dev/windows/${one}/ctl`);{const {x,y,width,height}=await row(one);assert.deepEqual([x,y,width,height],[half,0,half,room.height]);}
+assert.equal(await run('echo $WINDOWID'),String(main));
+const guide=fs.readFileSync(__dirname+'/../../cmd/cosmic/static/desktop/guide.md','utf8'),script=has=>guide.match(/```sh\n[^`]*```/g).find(block=>block.includes(has)).slice(6,-4),box=async id=>{const {x,y,width,height}=await row(id);return [x,y,width,height];};
+const script_runs=async(name,text)=>{await p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);return run('. ./'+name);};
+assert.equal(await script_runs('columns.sh',script('for window')),'');{const all=await Promise.all([box(main)]);assert.equal(all[0][0],0);assert.equal(all[0][3],room.height);const third=Math.round(room.width*.33);assert.deepEqual((await box(one)).slice(0,3),[third,0,third]);}
+const before=await box(main);assert.equal(await script_runs('fills.sh',script('.place')),'');assert.deepEqual(await box(main),[0,0,room.width,room.height]);
+await run('cat .place > /dev/windows/$WINDOWID/ctl');assert.deepEqual(await box(main),before);
+// A label stands behind the title of a window, which stays what it was.
+await run('echo label build > /dev/windows/$WINDOWID/ctl');{const {title,label}=await row(main);assert.deepEqual([title,label],['Terminal','build']);}assert.equal(await run(`grep -l '"label":"build"' /dev/windows/*/ctl`),`/dev/windows/${main}/ctl`);
+assert.equal(await p.locator('.window.first h2').textContent(),'Terminal (build)');
+await run('echo label > /dev/windows/$WINDOWID/ctl');assert.equal((await row(main)).label,undefined);assert.equal(await p.locator('.window.first h2').textContent(),'Terminal');
 // `run` asks for the terminal in front, which puts it there, so this line is waited for by its words.
 await p.locator('.live input').first().focus();await t.type(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl; echo fronted`);await p.waitForFunction(()=>/^fronted$/m.test(document.querySelector('.term').innerText));
 assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\nfronted$`,'m'));await t.idle();
-for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/whole pixels/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${main}/body`,/a terminal is only read here/],[`echo save > /dev/windows/${main}/ctl`,/only an editor is saved/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
+for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/"x" is no size/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${main}/body`,/a terminal is only read here/],[`echo save > /dev/windows/${main}/ctl`,/only an editor is saved/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
 await run(`echo 'local Fs, Proc, Child = require("cosmic.fs"), require("cosmic.proc"), require("cosmic.child") local word = ... if word == "in" then local f = Fs.open_write("/dev/windows/${two}/ctl")! f:write("place 60 70 400 300")! f:close()! print(Fs.read("/dev/windows/${two}/body")!) else local argv, env, fds = Proc.relaunch_command({ "in" }) local ran = Child.run(argv!, { env = env, fds = fds, timeout_ns = 9000000000 })! print(ran.code) end' > child.tl`);
@@ -38,7 +51,7 @@ await run(`(echo '<h1>Sums</h1>'; echo '<p>two</p>') > /dev/windows/${drawn}/bod
 assert.match(await run(`cat <> /dev/windows/${two}/ctl || echo failed`),/not both[^]*failed$/);
 await run(`echo '<h1>Orders</h1><p>17 are <b>open</b></p>' > page.html`);await run('open page.html');const page=(await ids()).at(-1);assert.match(await run(`cat /dev/windows/${page}/body`),/# Orders\s+17 are \*\*open\*\*/);await run(`echo close > /dev/windows/${page}/ctl`);
 // A text of the person's that is not saved holds its window open.
-await p.locator('textarea[data-path="one.txt"]').fill('new words');assert.equal(await run(`cat /dev/windows/${one}/body`),'new words');assert.match(await run(`echo close > /dev/windows/${one}/ctl`),/not saved/);
+await p.locator('textarea[data-path="one.txt"]').fill('new words');assert.equal(await run(`cat /dev/windows/${one}/body`),'new words');assert.match(await run(`echo close > /dev/windows/${one}/ctl`),/one\.txt, holds a text of the person.s that is not saved/);
 assert.equal(await run(`echo close > /dev/windows/${two}/ctl && echo closed`),'closed');assert.deepEqual(await ids(),[main,one]);assert.deepEqual(await lists(),[main,one]);
 // What happens comes as lines, while the shell goes on: the rest of a pipe works, and Ctrl-C ends it.
 await t.type(`cat /dev/events | grep opened | tr a-z A-Z`);await p.waitForTimeout(300);await p.evaluate(()=>tab.edit('three.txt'));await p.waitForFunction(()=>/"WHAT":"OPENED".*THREE.TXT/.test(document.querySelector('.term').innerText));
@@ -56,4 +69,11 @@ const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>a
 // What the person typed in it is theirs, so an agent that writes the file next leaves it in .old/.
 await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
 assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&kept.ended,JSON.stringify(kept));
+// Opened again, a text that is edited is the window that it has.
+const were=await ids();await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'one.txt'});}finally{agent.end();}});assert.deepEqual(await ids(),were);
+// Where both stand, the text follows its file, and the editor stays where it is.
+await p.evaluate(async()=>{const write=text=>tab.kernel.write('both.txt',new TextEncoder().encode(text));await write('first');await tab.desk.view('both.txt');await tab.edit('both.txt');tab.desk.front(tab.desk.windows().find(w=>w.main));await write('second');});
+await p.waitForFunction(()=>[...document.querySelectorAll('.window pre.text')].some(one=>/second/.test(one.textContent)),null,{timeout:5000});assert(await p.evaluate(()=>tab.desk.windows()[0].main===true));
+// The label of a window comes back with it.
+await p.evaluate(async window=>{const agent=tab.kernel.hand();try{await agent.act('label',{window,label:'build'});}finally{agent.end();}},main);await p.waitForTimeout(6500);await p.reload();await p.waitForFunction(()=>document.querySelector('.window.first h2')?.textContent==='Terminal (build)',null,{timeout:30000});
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});
