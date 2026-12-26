@@ -400,7 +400,7 @@ local record Run
   mut again_id?: integer
   --- On macOS: what finds the processes the run's commands and sandboxed
   --- MCP servers started, named in each policy ([`Sandbox.mark`]), so the
-  --- run's end ends them, before it lets a .git it holds go.
+  --- run's end ends them.
   mut mark?: string
   --- The file, named as `mark` is, that says the mark is not done with, and
   --- the descriptor that holds it locked while the run lives, so another
@@ -600,6 +600,17 @@ local function grant_of(r: Run, text: string, here: string): Sandbox.Path
   return { path = if named:sub(1, 1) == "/" then named else here .. "/" .. named end, letters = given.letters }
 end
 
+--- Who commits in `here`: what the environment, the config of a repository there or the person's own says, which the tools
+--- do not read; nil where none does. A name or address that no variable holds, or that is no person's by its length, is
+--- none.
+local function committer(here: string): Git.Person?
+  local person, _ = Git.author(here)
+  if person == nil or #person.name + #person.email > 1000 or (person.name .. person.email):find("%c") ~= nil then
+    return nil
+  end
+  return person
+end
+
 --- What the options of `got` ask of the tools' policy in `here`, or nil and why.
 local function config_of(r: Run, got: Flags.Parsed, here: string): Policy.Config?, string
   local grants: mut {Sandbox.Path} = {}
@@ -629,14 +640,13 @@ local function config_of(r: Run, got: Flags.Parsed, here: string): Policy.Config
   return { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
-    asks = answers(r, got), uncapped = got.all["--uncap"],
+    asks = answers(r, got), person = committer(here),
     cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark }, ""
 end
 
 --- The tools' policy in `here`: false for --sandbox off, or nil and why.
 local function tools_policy(here: string, config: Policy.Config): (Sandbox.Policy | false) | (nil, Failure)
-  -- [`Policy.of`] says that --uncap needs a sandbox.
-  if config.mode == "off" and #(config.uncapped or {}) == 0 then return false end
+  if config.mode == "off" then return false end
   return Policy.of(here, config)
 end
 
@@ -848,25 +858,6 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (n
   return { provider = Anthropic.provider, model = assert(model), sign = sign, base = base }
 end
 
---- Has `s` take aside, after each tool call, the repositories its commands made ([`Policy.sweeper`]), and tell the
---- person and the model of each.
-local function sweep_after(r: Run, got: Flags.Parsed, s: Agent.Session)
-  if (got.values["--sandbox"] or "write") ~= "write" then return end
-  local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
-  if data == nil then return end
-  local sweep = Policy.sweeper(s.cwd, data .. "/agent")
-  s.after = function(call: Agent.Call, result: Tools.Result): Tools.Result?
-    -- What a snippet calls is part of the tool call the model made.
-    if call.caller ~= "model" then return nil end
-    local lines = sweep()
-    if #lines == 0 then return nil end
-    for _, line in ipairs(lines) do
-      r.complain(line)
-    end
-    return { ...result, text = result.text .. "\n\n" .. table.concat(lines, "\n") }
-  end
-end
-
 --- The tools a run offers the model: the stock ones, run's text from the file `--run-text` names where `got` gives
 --- it. Nil and why where the file cannot be read or is empty.
 local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
@@ -925,8 +916,8 @@ local record Meant
   --- What it does, and with what ([`Judge.Act`]).
   does: string
   given?: string
-  --- The commit that a push would send.
-  head?: string
+  --- What a push would send.
+  sends?: AgentGithub.Carried
   --- Why a judge cannot know what it does.
   unread?: string
   --- Why it would fail, so that nobody is asked.
@@ -951,12 +942,11 @@ local function act_of(s: Agent.Session, call: Agent.Call): Meant?
     end
     if call.name == "git.push" then
       local does = "push HEAD to the branch " .. named("branch") .. " of " .. where
-      local repo, _ = Git.open(s.cwd, { plain = true })
       -- What refuses the push itself says so better.
-      if forge == nil or repo == nil or Policy.foreign(repo) ~= nil then return nil end
-      local found, why = AgentGithub.carried(forge, repo, Json.string_of(input["branch"]) or "")
+      if forge == nil then return nil end
+      local found, why = AgentGithub.carried(forge, Agent.reads(s, forge.timeout_ns), Json.string_of(input["branch"]) or "")
       if found == nil then return { does = does, refused = tostring(why) } end
-      return { does = does, given = found.given, unread = found.unread, head = found.head }
+      return { does = does, given = found.given, unread = found.unread, sends = found }
     end
     return { does = "open a pull request on " .. where, given = Json.encode(input) }
   end
@@ -1004,9 +994,9 @@ local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Back
     local act = act_of(s, call)
     if act == nil then return nil end
     local refused = act.refused or judged:refusal(act.does, act.given, act.unread)
-    local head = act.head
-    if refused == nil and head ~= nil and forge ~= nil then
-      forge.judged = { [Json.string_of(call.input["branch"]) or ""] = head }
+    local sends = act.sends
+    if refused == nil and sends ~= nil and forge ~= nil then
+      forge.judged = { [Json.string_of(call.input["branch"]) or ""] = sends }
     end
     return refused
   end
@@ -1200,7 +1190,6 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
   end
-  sweep_after(r, got, s)
   if answers(r, got) then
     r.judged = s
     if r.io.env("COSMIC_AGENT_HELD") == "1" then
@@ -1990,7 +1979,8 @@ local function policy(r: Run, got: Flags.Parsed): integer
     lines[#lines + 1] = line
   end
   for _, line in ipairs(left_out(r, got)) do
-    lines[#lines + 1] = line
+    -- A command may have named what the line names.
+    lines[#lines + 1] = TerminalText.escape(line, { strict_utf8 = true })
   end
   return printed(r, table.concat(lines, "\n"))
 end
@@ -2166,9 +2156,16 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     if RELAY_SETS[name] ~= true and kept[name] ~= true then env[#env + 1] = name end
   end
   table.sort(env)
-  local held_to, why = Policy.session(tools, { work = here, keeps = keeps, reads = reads, connect = connect, env = env,
-    set_env = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "",
-      [GOES_ON] = goes_on(r) }, servers = held_servers })
+  local set_env: mut {string: string} = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "",
+    [GOES_ON] = goes_on(r) }
+  -- The session makes the tools' policy again, and the person's git config is not there.
+  if config.person ~= nil then
+    for name, value in pairs(Policy.commits_as(config.person)) do
+      set_env[name] = value
+    end
+  end
+  local held_to, why = Policy.session(tools, { keeps = keeps, reads = reads, connect = connect, env = env,
+    set_env = set_env, servers = held_servers })
   return { policy = held_to, why = tostring(why), unheld = false }
 end
 
@@ -2604,14 +2601,12 @@ local function new_mark(locks: string): Marked?, string
   return nil, file .. ": " .. why_not
 end
 
---- Marks a run on macOS that holds no .git: under --sandbox read its
---- commands may leave processes too, and under read or off its MCP servers
---- may. What a command under off leaves stays, as does what a server the
---- mark does not find ([`AgentMcp.unmarked`]) leaves. Nothing is taken
---- aside at its end that one could outlive, so where the mark cannot be had
---- the run says so and goes on.
-local function mark_run(r: Run)
-  if not Sandbox.on_macos() then return end
+--- Marks a run on macOS, whose commands and MCP servers may leave processes, as no namespace ends them. What a command
+--- under --sandbox off leaves stays, as does what a server the mark does not find ([`AgentMcp.unmarked`]) leaves. Where
+--- the mark cannot be had, or what an earlier run left cannot be ended, the run says so: false where it then may not go
+--- on, as one under --sandbox `mode` "write" may not; else what is left is held as it was.
+local function mark_run(r: Run, mode: string): boolean
+  if not Sandbox.on_macos() then return true end
   local why = ""
   local data, data_why = Fs.data_dir("cosmic", { environment = r.environment })
   if data == nil then
@@ -2626,85 +2621,24 @@ local function mark_run(r: Run)
       for _, line in ipairs(said or {}) do
         r.complain(line)
       end
-      if said == nil then r.complain(left_why) end
+      if said == nil then
+        r.complain(left_why)
+        if mode == "write" then return false end
+      end
       local marked, mark_why = new_mark(locks)
       if marked ~= nil then
         r.mark, r.mark_file, r.mark_lock = marked.mark, marked.file, marked.lock
-        return
+        return true
       end
       why = mark_why
     end
   end
-  r.complain("a process that the sandbox held and that is left behind is not ended with the run: " .. why)
-end
-
---- The empty .git a run of `sub` holds in its working directory under
---- --sandbox write ([`Policy.hold_git`]), for the whole run, so its end
---- can take it away: held by the outermost process alone (not the held
---- session it starts, nor a worker), and by a bare `policy` too, which
---- prints the cap on it. False where none is wanted; nil and why
---- where its lock cannot be had, or a session has no data directory to
---- lock in, which refuses the run: a .git made without the lock could be
---- taken away by another run's end while this one's snippets still need
---- its name held, and a run that holds none takes nothing aside at its
---- end that its commands made (security estimate D101).
-local function hold_git(r: Run, sub: string, got: Flags.Parsed): (Policy.Held | false) | (nil, Failure)
-  if SESSIONS[sub] ~= true and (sub ~= "policy" or #got.words > 0) then return false end
-  if r.io.env("COSMIC_AGENT_HELD") == "1" then return false end
-  if (got.values["--sandbox"] or "write") ~= "write" then
-    if sub ~= "policy" then mark_run(r) end
+  if mode == "write" then
+    r.complain("no run starts under --sandbox write, as nothing would end a process that it leaves behind: " .. why)
     return false
   end
-  -- `policy` runs no command: where there is nothing to lock in, it shows
-  -- what Policy.of alone holds.
-  local function none(why: string): (false) | (nil, Failure)
-    if sub == "policy" then return false end
-    return nil, Failure.new(why .. ", where a run under --sandbox write keeps what it takes aside at its end; set HOME " ..
-        "or XDG_DATA_HOME, or run with --sandbox read")
-  end
-  -- One the working directory holds, which Policy.of refuses: nothing is made.
-  local named, named_why = Fs.data_dir("cosmic", { environment = r.environment, make = false })
-  if named == nil then return none("no data directory: " .. tostring(named_why)) end
-  if Fs.within(by_real_name(named), cwd(r)) then return false end
-  local data, data_why = Fs.data_dir("cosmic", { environment = r.environment })
-  if data == nil then return none("no data directory: " .. tostring(data_why)) end
-  local locks = data .. "/agent"
-  local made, made_why = Fs.mkdirs(locks, 0x1c0)
-  if not made then return none(locks .. ": " .. tostring(made_why)) end
-  -- A command that leaves its group and session outlives the run on
-  -- macOS, where no namespace ends it, and could make a repository after
-  -- release_git looked: the run's end finds and ends it by a mark. What a
-  -- killed run, or one whose end failed, left is ended first, so that
-  -- hold_git then takes aside what it made. `policy` runs no command.
-  local marking = Sandbox.on_macos() and sub ~= "policy"
-  if marking then
-    local said, left_why = end_left_marks(locks)
-    if said == nil then return nil, Failure.new(left_why) end
-    for _, line in ipairs(said) do
-      r.complain(line)
-    end
-  end
-  local opened: mut {string} = {}
-  for _, given in ipairs(got.all["--grant"] or {}) do
-    local grant = grant_of(r, given, cwd(r))
-    -- One that is not there is refused where the policy is made.
-    local real, _ = Fs.absolute(grant.path)
-    if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
-  end
-  -- `policy` runs no command, so it opens nothing to the runs live here.
-  local kept, kept_why = Policy.hold_git(cwd(r), locks, opened, got.all["--uncap"], sub == "policy")
-  if kept == nil then return nil, kept_why end
-  if marking then
-    local marked, mark_why = new_mark(locks)
-    if marked == nil then
-      for _, line in ipairs(Policy.release_git(kept)) do
-        r.complain(line)
-      end
-      return nil, Failure.new("the mark that finds the run's processes: " .. mark_why)
-    end
-    r.mark, r.mark_file, r.mark_lock = marked.mark, marked.file, marked.lock
-  end
-  return kept
+  r.complain("a process that the sandbox held and that is left behind is not ended with the run: " .. why)
+  return true
 end
 
 --- The line a person types at the terminal `fd`, which does not show it; nil where they leave with Ctrl-C or Ctrl-D.
@@ -2858,9 +2792,42 @@ local function key(r: Run, got: Flags.Parsed): integer
   return bare.written(r.complain, r.io.out(said))
 end
 
+--- `cosmic agent outgoing`: reads the repository of the working directory for a push that the agent makes, in the
+--- sandbox of its commands ([`Tools.reads`]). Standard input is what is asked, as JSON; the answer is a line of JSON, and
+--- after it the pack, where one is asked for.
+local function outgoing(r: Run, _: Flags.Parsed): integer
+  local function failed(why: Failure): integer
+    r.complain(tostring(why))
+    return bare.undone
+  end
+  local parts: mut {string} = {}
+  while true do
+    local part, read_why = Fs.stdin:read(64 * 1024)
+    if part == nil then return failed(read_why) end
+    if part == false then break end
+    parts[#parts + 1] = part
+  end
+  local asked, json_why = Json.decode_object(table.concat(parts))
+  if asked == nil then return failed(json_why) end
+  local haves: mut {string} = {}
+  local listed, _ = Json.to_array(asked["haves"])
+  for _, oid in ipairs(listed or {}) do
+    if oid is string then haves[#haves + 1] = oid end
+  end
+  local repo, open_why = Git.open(cwd(r), { plain = true })
+  if repo == nil then return failed(open_why) end
+  local found, why = AgentGithub.read(repo, { head = Json.string_of(asked["head"]), old = Json.string_of(asked["old"]),
+    haves = haves, tells = asked["tells"] == true, packs = asked["packs"] == true })
+  if found == nil then return failed(why) end
+  local answer, encode_why = Json.encode({ head = found.head, default = found.default or Json.null, given = found.given or Json.null,
+    unread = found.unread or Json.null })
+  if answer == nil then return failed(encode_why) end
+  return bare.written(r.complain, r.io.out(answer .. "\n" .. (found.pack or "")))
+end
+
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
-  worker = worker, key = key,
+  worker = worker, outgoing = outgoing, key = key,
 }
 
 --- A token of the sign-in to GitHub that is kept in the file `path`: a new one where it ends soon, which is kept there first,
@@ -2956,7 +2923,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
   local to = if SESSIONS[sub] == true or sub == "prompt" or sub == "policy" then with_kept(given, complain) else given end
   local parsed, argv = read.line, read.argv
   -- An unset shell variable gives these an empty value, which names nothing or, for --grant, the working directory.
-  for _, option in ipairs({ "--audio", "--connect", "--grant", "--image", "--mcp", "--run-text", "--uncap" }) do
+  for _, option in ipairs({ "--audio", "--connect", "--grant", "--image", "--mcp", "--run-text" }) do
     for _, value in ipairs(parsed.all[option] or {}) do
       if value == "" then
         complain(sub .. ": " .. option .. ": an empty value; " .. Flags.usage(Verb, "cosmic agent", { sub }))
@@ -2991,17 +2958,11 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
       complain(line)
     end
   end
-  local git, git_why = hold_git(r, sub, parsed)
-  if git == nil then
-    complain(sub .. ": holding .git for the sandbox: " .. tostring(git_why))
+  if SESSIONS[sub] == true and to.env("COSMIC_AGENT_HELD") ~= "1" and
+      not mark_run(r, parsed.values["--sandbox"] or "write") then
     return bare.undone
   end
-  if git ~= false then
-    for _, line in ipairs(git.left) do
-      complain(line)
-    end
-  end
-  -- Let go even where the run raises, so its .git does not wait for a later run's end.
+  -- What the mark finds is ended even where the run raises.
   local ran, code = pcall(function(): integer
     if SESSIONS[sub] == true and io == nil then
       local held_code = held(r, parsed, argv)
@@ -3015,19 +2976,10 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
     return ended
   end)
   local mark, mark_file = r.mark, r.mark_file
-  local ended_all = true
   if mark ~= nil and mark_file ~= nil then
     local ended, end_why = Sandbox.end_marked(mark)
     if ended == nil then
-      -- What lives on could still make a repository once the name is let
-      -- go: nothing is let go, so the next run ends what the mark, left in
-      -- place, finds, and the next one here under --sandbox write takes
-      -- aside what this run's commands made, as for a run that ended
-      -- without letting go.
-      ended_all = false
-      complain("the processes the run left could not all be ended: " .. tostring(end_why) ..
-          "; the next run ends them first" ..
-          (if git ~= false then ", and the next run here under --sandbox write takes aside what they made" else "" end))
+      complain("the processes the run left could not all be ended: " .. tostring(end_why) .. "; the next run ends them first")
     else
       if ended > 0 then
         complain("ended " .. String.counted(ended, "process", "processes") .. " the run left running")
@@ -3036,25 +2988,6 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
     end
     local lock = r.mark_lock
     if lock ~= nil then local _, _ = sys.close(lock) end
-    -- What a run killed meanwhile left is ended before the name is let
-    -- go: no later run would compare what it made with what was here.
-    if ended_all then
-      local said, left_why = end_left_marks(Fs.dirname(mark_file))
-      if said == nil then
-        ended_all = false
-        complain(left_why)
-      else
-        for _, line in ipairs(said) do
-          complain(line)
-        end
-      end
-    end
-  end
-  if git ~= false and not ended_all then local _, _ = sys.close(git.lock) end
-  if git ~= false and ended_all then
-    for _, line in ipairs(Policy.release_git(git)) do
-      complain(line)
-    end
   end
   local again = r.again
   if again ~= nil and nexts ~= nil then nexts[1] = again end

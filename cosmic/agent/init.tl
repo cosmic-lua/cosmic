@@ -317,7 +317,7 @@ local record Agent
   --- or a snippet's call of the agent.
   record Call
     --- The tool's name (a snippet's [`Host.use`] too), or the snippet's
-    --- call's: history, git.add, git.commit, git.push, github.pr,
+    --- call's: history, git.push, github.pr,
     --- mcp.servers, mcp.tools or mcp.call.
     name: string
     --- What it was given, as the tool gets it: read it, and change none of it.
@@ -685,6 +685,15 @@ local function held_policy(s: Agent.Session): (Sandbox.Policy | false) | (nil, F
     JOINED[s] = nil
   end
   return policy
+end
+
+--- Reads the repository of `s` for its forge, held as its tools are ([`Tools.reads`]).
+function Agent.reads(s: Agent.Session, timeout_ns: integer): AgentGithub.Reads
+  local held, why = held_policy(s)
+  if held == nil then
+    return function(_: AgentGithub.Asked): (AgentGithub.Found) | (nil, Failure) return nil, why end
+  end
+  return Tools.reads(s.worker, s.cwd, if held ~= false then held else nil end, timeout_ns)
 end
 
 --- The paths a call by code of `name` with `input` touches: its tool's, where it is one code may call

@@ -389,7 +389,7 @@ function tree_build.projection(root: string, standing: tree_standing.Standing,
   local path = build_paths.resolve(root).projection
   -- Nothing a build reads has moved since the last build that refused nothing: its projection is the one a build would
   -- write again ([`internal.build.run_stamp`]).
-  local stamp_key = run_stamp.key(handle.db, root, standing.own, tool, run_stamp.whole)
+  local stamp_key = run_stamp.key(handle.db, standing.own, tool, run_stamp.whole)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, run_stamp.whole, path) then
     if read ~= nil then read(handle.db) end
     local closed, close_trouble = work.close(handle)

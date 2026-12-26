@@ -30,6 +30,7 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local HostName = require("internal.cosmic.host_name")
 local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
 local Rand = require("cosmic.rand")
@@ -555,7 +556,7 @@ end
 function shared.way(hold: shared.Held): NetProxy.Dial
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local conn, why = hold:reach(host, port, timeout_ns)
-    if not Proxy.is_local(host) then
+    if not HostName.is_local(host) then
       if conn ~= nil or not NetProxy.is_outside(why) then
         -- Another process may hold the node since it was found.
         if not hold.carried and hold:carries() ~= false then hold.carried = true end

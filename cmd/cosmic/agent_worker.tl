@@ -791,7 +791,7 @@ local function raised(value: any, held: {string}): string
       local name = policy.held_why(".", path, why, held)
       if name ~= nil then
         if told:find(name, 1, true) == nil then told = told .. ": " .. name end
-        -- What no grant reopens takes no copy either, and an --uncap lifts the hold, so the rename itself works.
+        -- What no grant reopens takes no copy either.
         if name:find("running the agent with --grant ", 1, true) == nil then copies = false end
       end
     end
