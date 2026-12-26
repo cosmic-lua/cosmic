@@ -21,8 +21,8 @@ local record Nothing
 end
 
 local record Window
-  --- its number, which the other tools take
-  window: integer
+  --- its id, as "k7f2", which the other tools take
+  window: string
   --- "terminal", "site", "file" (a page of HTML), "text", "picture", "drawing", "editor", "machines", "files", "search", "guide", "log", "chat" or "app"
   kind: string
   --- its title
@@ -58,8 +58,8 @@ local record Desktop
 end
 
 local record Read
-  --- the window's number
-  window: integer
+  --- the window's id
+  window: string
   --- where to read on: the `next` of the answer before; the start without it
   from?: integer
 end
@@ -112,7 +112,7 @@ local record Draw
   --- The page: HTML with its styles and scripts within it. It reaches no network and no file, so put the data in it.
   html: string
   --- a drawing of yours to draw anew; a new window without it
-  window?: integer
+  window?: string
   --- where it goes, as `arrange` takes it
   x?: integer
   y?: integer
@@ -146,7 +146,7 @@ end
 
 local record Script
   --- the window of a drawing of yours
-  window: integer
+  window: string
   --- the body of an async function; `await press("ArrowRight")` in it presses a key
   js: string
 end
@@ -162,12 +162,12 @@ end
 
 local record Picture
   --- the window of a drawing of yours
-  window: integer
+  window: string
 end
 
 local record Place
-  --- the window's number
-  window: integer
+  --- the window's id
+  window: string
   x?: integer
   y?: integer
   width?: integer
@@ -178,13 +178,13 @@ end
 
 local record Arrange
   windows?: {Place}
-  --- windows to lay side by side, by their numbers
-  tile?: {integer}
+  --- windows to lay side by side, by their ids
+  tile?: {string}
 end
 
 local record Close
-  --- the windows' numbers
-  windows: {integer}
+  --- the windows' ids
+  windows: {string}
 end
 
 local record Shell
@@ -220,7 +220,7 @@ end
 local record Event
   --- which of them it is
   what: string
-  window?: integer
+  window?: string
   title?: string
   --- of "ended": the line, and how it ended
   line?: string
@@ -249,17 +249,17 @@ end
 
 local record Tell
   --- the window of its chat
-  window: integer
+  window: string
   say: string
 end
 
 local record Started
   --- the window of its chat
-  window: integer
+  window: string
 end
 
 local record Worker
-  window: integer
+  window: string
   title: string
   --- "working", "asks" (the person) or "idle"
   state: string
@@ -275,7 +275,7 @@ end
 
 local record Ran
   --- the terminal it runs in, which is yours and stays open
-  window: integer
+  window: string
   --- what it printed: the last 100,000 characters, and `read` shows all
   output: string
   --- whether it ended; one that did not goes on, and `read` shows the rest
@@ -310,7 +310,7 @@ local function said(kind: string, body: string): (string) | (nil, Failure)
 end
 
 --- The picture of `window`, as the page draws it for `ask`: bytes that nothing here reads.
-local function pictured(ask: Ask, window: integer): (Mcp.ToolResult) | (nil, Failure)
+local function pictured(ask: Ask, window: string): (Mcp.ToolResult) | (nil, Failure)
   local got, why = ask("picture", { window = window })
   if got == nil then return nil, why end
   local kind, data = got["type"], got["body"]
@@ -407,7 +407,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
   local nothing, desktop = Shape.record_of("Nothing"), Shape.record_of("Desktop")
   return {
     asks(ask, "look", nothing, desktop,
-      "The desktop now: its size, and its windows, the one in front first. `window` is the number of one, which each call takes and gives by that name."),
+      "The desktop now: its size, and its windows, the one in front first. `window` is the id of one, as \"k7f2\", which each call takes and gives by that name."),
     McpServer.structured_tool(Shape.record_of("Read"), Shape.record_of("Text"), {
       name = "read",
       description = "All that a window holds, as text: a terminal with everything it printed. A long text comes in parts of 100 KB, and goes on at from = next. " ..
@@ -428,8 +428,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "Tags stand for parts that all pages have in one look: <c-card title=\"Orders\"><c-stat value=\"17\" label=\"open\"/><c-bar label=\"May\" value=\"3\" " ..
         "max=\"9\"/></c-card>, and <c-note>…</c-note>. Write one of your own as the file components/NAME.html, a comment that says what it is and its slots, then " ..
         "markup with {{slot}} and {{body}}, and its style as components/NAME.css; each page with <c-NAME slot=\"…\"> shows it. " ..
-        "Its scripts reach no file, no command and no site, so what it shows is in it: draw it anew to change it. What reads or keeps something, or is to stay, is an app. " ..
-        "A window has another number after the page is loaded again, so look() before you use an old one."),
+        "Its scripts reach no file, no command and no site, so what it shows is in it: draw it anew to change it. What reads or keeps something, or is to stay, is an app."),
     asks(ask, "script", Shape.record_of("Script"), Shape.record_of("Tried"),
       "Runs JavaScript in a drawing of yours, to try it: js is the body of an async function, value is what it returns, as JSON, and text what the page shows then; " ..
         "press(\"ArrowRight\") in it presses a key. After you tried a game, draw it anew, so that the person finds it at its start."),
@@ -456,7 +455,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
     asks(ask, "agents", nothing, Shape.record_of("Workers"),
       "The agents that are here, and what each does."),
     asks(ask, "arrange", Shape.record_of("Arrange"), desktop,
-      "Moves and sizes windows, all in one call, where a field left out stays as it is; tile = {1, 2} lays the windows of these numbers side by side."),
+      "Moves and sizes windows, all in one call, where a field left out stays as it is; tile = {\"k7f2\", \"b3x9\"} lays the windows of these ids side by side."),
     asks(ask, "close", Shape.record_of("Close"), desktop,
       "Closes windows, and ends what runs in them. One that holds a text of the person's that is not saved stays."),
     asks(ask, "style", Shape.record_of("Style"), Shape.record_of("Look"),
@@ -471,7 +470,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
   }
 end
 
---- What `schema` holds, in few letters: `{title, window: integer, file?}`, where a name alone is a string. A record that `told`
+--- What `schema` holds, in few letters: `{title, x: integer, file?}`, where a name alone is a string. A record that `told`
 --- knows is there by the place that told it whole; `at` is this one's.
 local function brief(schema: Object, told: mut {string: string}, at: string): string
   local item = Json.object_of(schema["items"])

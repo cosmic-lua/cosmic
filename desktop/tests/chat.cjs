@@ -19,7 +19,7 @@ const D='local d = require("mcp.desktop")\n';
   ok('one line for what ran, which opens',(await all('.did summary')).at(-1)==='Ran a program'&&/print\("x"\)/.test(await p.evaluate(()=>[...document.querySelectorAll('.did')].at(-1).textContent)),await talk());
   play.reply='See `clock.html`, [out](https://example.com/x) and <b onclick=x>no</b>';
   await say('draw','local w = d.draw({title="Clock", html="<h1 id=a>12:00</h1>"})\nprint(w.file, w.window)');await rest();
-  ok('a drawing is a file',/^clock\.html\s+\d/.test(last()),last());
+  ok('a drawing is a file',/^clock\.html\s+[a-z]\w{3}/.test(last()),last());
   ok('no question for a drawing',!await t.ask());
   ok('it does not cover the talk',await p.evaluate(()=>{const [a,b]=['.talk','.window iframe'].map(x=>document.querySelector(x).closest('.window').getBoundingClientRect());return b.right<=a.left||b.left>=a.right;}));
   ok('the window is named',(await all('.links button')).join()==='Clock'&&(await all('.did summary')).at(-1)==='Drew “Clock”',await talk());
@@ -71,7 +71,7 @@ const D='local d = require("mcp.desktop")\n';
   await p.click('#ask .yes');await rest();ok('yes',/^true/.test(last()),last());
   ok('the question is gone from the talk',!await p.locator('.talk #ask').count());
   const id=await p.evaluate(()=>[...document.querySelectorAll('.window')].length);
-  await say('machines, while the chat is moved',`local id = 0
+  await say('machines, while the chat is moved',`local id = ""
 for _, w in ipairs(d.look().windows) do if w.here then id = w.window end end
 d.arrange({windows={{window=id, x=0, y=0, width=280, height=160, front=true}}})
 print(pcall(d.open, {what="http://three/"}))`);q=await asked();

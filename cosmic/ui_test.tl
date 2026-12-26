@@ -221,14 +221,14 @@ local function test_what_is_opened_goes_with_the_next_view()
       return Ui.button("Go", function()
         Ui.open("guide")
         Ui.edit("notes.md")
-        Ui.show(3, { find = "plan" })
+        Ui.show("k7f2", { find = "plan" })
       end)
     end,
   })
   assert(Json.decode_object(Ui.hear(window, "{}")!)!["open"] == nil)
   local said = Ui.hear(window, '{"view": 1, "node": 1, "event": "press", "value": "", "count": 1}')!
   assert(Json.canonical(Json.encode_any(Json.decode_object(said)!["open"])!)! ==
-      '[{"what":"guide"},{"edit":true,"what":"notes.md"},{"find":"plan","window":3}]', said)
+      '[{"what":"guide"},{"edit":true,"what":"notes.md"},{"find":"plan","window":"k7f2"}]', said)
   assert(Json.decode_object(Ui.hear(window, "{}")!)!["open"] == nil)
 end
 

@@ -255,7 +255,7 @@ export class Kernel {
     return program;
   }
 
-  /** Tells the programs which windows there are, by their numbers. */
+  /** Tells the programs which windows there are, by their ids. */
   shows(windows) { this.windows = windows; for (const program of this.live) program.give({windows}); }
 
   /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */

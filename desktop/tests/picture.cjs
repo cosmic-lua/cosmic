@@ -22,7 +22,7 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  got=await run(D+'local w = d.draw({title="Fixed", html=[[<body style="margin:0;background:rgb(0,0,250)"><div style="position:fixed;top:0;left:0;right:0;height:30px;background:rgb(250,0,0)"></div><div style="height:3000px"></div><div style="position:absolute;top:520px;left:0;width:50%;height:60px;background:rgb(250,250,0)"></div><div style="position:fixed;bottom:0;left:0;right:0;height:30px;background:rgb(0,200,0)"></div>]]})\nHost.show(d.picture({window=w.window}))\nd.script({window=w.window, js="scrollTo(0, 500)"})\nHost.show(d.picture({window=w.window}))');
  for(const url of play.shown.slice(-2)){one=await seen(url,[[.4,.01],[.4,.99],[.4,.5]]);save('fixed',url);ok('what is fixed stays where it is seen',near(one.at[0],[250,0,0])&&near(one.at[1],[0,200,0])&&near(one.at[2],[0,0,250]),one);}
  one=await seen(play.shown.at(-1),[[.25,50/one.size[1]]]);ok('and the rest is scrolled',near(one.at[0],[250,250,0]),one);
- got=await run(D+'print(pcall(d.picture, {window=1}))\nHost.show("no")');
+ got=await run(D+'print(pcall(d.picture, {window=d.look().windows[1]!.window}))\nHost.show("no")');
  ok('no picture of a terminal, and none of words',/false.*no drawing of yours/.test(got.said)&&/not a PNG/.test(got.said),got.said);
 
  got=await run(D+'assert(Fs.mkdirs("components"))\nassert(Fs.write("components/tag.html", "<!-- a tag: text -->\\n<em class=t>{{text}}</em>"))\nassert(Fs.write("components/tag.css", ".t { color: rgb(1, 2, 3) }"))\nlocal w = d.draw({title="Parts", html="<c-card title=Orders><c-stat value=17 label=open /><c-tag text=new /></c-card><c-gone/>"})\nprint(w.file, table.concat(w.problems, "|"))');
