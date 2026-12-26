@@ -1,4 +1,4 @@
---- What cloudflare.yml's job does (`driver.tl cloudflare-deploy`): it puts the site that a wrangler.json names, a folder of
+--- What the `deploy` of desktop.yml does (`driver.tl cloudflare-deploy`): it puts the site that a wrangler.json names, a folder of
 --- files and no code, at its `workers.dev` address.
 ---
 --- Cloudflare takes a list of the files with their hashes, and says which it lacks, in buckets. Each bucket goes up in one

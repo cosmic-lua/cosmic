@@ -71,6 +71,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Cmd-F, or Ctrl-F, finds words in the window in front ([`find.js`]). It marks them by the browser's highlight API, so nothing in the window
   changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. With Shift it is the window of search,
   [`apps/search.tl`], over all windows and files: an app that reads the windows from the desktop's own server. [`tests/find.cjs`] tests both.
+- A time in a Markdown file, as RFC 3339 writes it with its zone, shows how long ago it was ([`times.js`]). A hover or a press shows it
+  whole. [`tests/times.cjs`] tests this.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
@@ -111,15 +113,17 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - The microphone in a phone's bar ([`speak.js`]) shows what is heard on a sheet, where the person corrects it. It goes to the agent when they
   press Send, and nowhere before. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
   iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
-- `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it.
+- `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it, and draws none that is there.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
   what comes along. Files, windows and the keys of models and of GitHub do; the keys of the
   tailnet's node, the cookies of its sites and the leave to read a site do not. The page that such a file serves names it in
   `data-carries`, and asks for its key where the browser has no desktop at that address.
 - `out/builds.db`, where it is there, is laid out too, in parts (`builds.db.a` and on), which `builds` in `kernel.js` joins: what was compiled of cosmic's own tree, with which `cosmic test` in a clone
-  of cosmic takes about 40 s in the tab, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
+  of cosmic takes about 30 s the first time, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
   out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
+- A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
+  its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. It is in the page's memory, so a reload drops it.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
@@ -134,10 +138,13 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   beside the files, whose size has a limit. `desk measure` shows where the time went, and `desk measure sql='SELECT …'` asks for anything else; agents and
   apps have the same call. It holds no line that was typed, no name of a host or a file, but for the person's own programs and apps, and no text of an error, and it stays in this browser:
   `cosmic download` and `cosmic store` leave it out. A program of the person's, a file `.tl`, tells of itself by [`cosmic.measure`], through the file `/dev/measure` that [`program.js`] takes for it. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
-- `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
+- `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the site. The workflow [`desktop.yml`] does both on main, and puts
+  the site at use.cosmic.as where the tests pass ([`cloudflare/`](cloudflare/README.md)); no one publishes by hand.
+  A mend elsewhere in cosmic goes up with the next of these, once a day, or when someone starts the workflow.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
-- `tests/` drive the page with Playwright: `node desktop/tests/run.mjs`, after a boot with `-Dboot-cores=all` and `programs.sh`.
+- `tests/` drive the page with Playwright: `node desktop/tests/run.mjs`, after a boot with `-Dboot-cores=all` and `programs.sh`. The workflow
+  runs them on each pull request that changes the desktop, and a train waits for them. A test that fails beside others runs once more alone.
 
 A link can bring the key to join a tailnet with ([`invite.js`]):
 `https://use.cosmic.as/#auth-key=KEY`, and for a control server of your own `&login-server=https://headscale.example.com`,
@@ -145,6 +152,7 @@ with `&control-key=mkey:…` where that server does not let a page read its key.
 What follows the `#` reaches no server, and the page takes it out of the address bar at once; the browser's history may
 still hold it, so make a key that serves once and ends soon. [`tests/exit.cjs`] tests the link and the exit node.
 `https://use.cosmic.as/#invite=CODE`, which `cosmic store invite NAME` makes, offers to store the desktop.
+`https://use.cosmic.as/invite` opens the window that asks for one.
 
 `cosmic wireguard up home.conf --relay=wss://relay.example.com/` brings up a tunnel to a plain WireGuard peer, with a
 tailnet or without one. A browser sends no UDP, so `cosmic wireguard relay` has to run on a machine that reaches the
@@ -182,6 +190,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic.measure`]: ../cosmic/measure.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
+[`desktop.yml`]: ../.github/workflows/desktop.yml
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`find.js`]: ../cmd/cosmic/static/desktop/find.js
@@ -216,8 +225,10 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
+[`tests/times.cjs`]: tests/times.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
+[`times.js`]: ../cmd/cosmic/static/desktop/times.js
 [`Ui.surface`]: ../cosmic/ui.tl
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js
 [`whose.tl`]: ../internal/shell/whose.tl

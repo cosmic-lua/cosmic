@@ -46,7 +46,7 @@ local function test_the_page_is_in_the_program()
   assert(sent.status == 307 and sent.headers["location"] == at:gsub("127.0.0.1", "localhost", 1) .. "/your/database?plain")
   local page = get("/")
   assert(page.status == 200 and page.headers["content-type"]!:find("text/html", 1, true) ~= nil and page.body:find("app.js", 1, true) ~= nil)
-  for _, path in ipairs({ "/your", "/your/", "/your/database", "/your/time-machine", "/your-database" }) do
+  for _, path in ipairs({ "/your", "/your/", "/your/database", "/your/time-machine", "/your-database", "/invite" }) do
     assert(get(path).body == page.body, path)
   end
   local script = get("/app.js")
