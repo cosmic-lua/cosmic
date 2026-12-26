@@ -169,10 +169,10 @@ export class Shell {
         // What came in goes to the chat, with where it is from and the person's words.
         if (io.terminal) throw new Error('LINE | comment [WORDS…], or comment [WORDS…] < FILE');
         // A line in the background may be long gone from the prompt when its input ends.
-        const line = this.terminal.ran_line, text = await taken(io);
+        const line = this.terminal.ran_line, by_hand = this.terminal.by_hand([name, ...words]), text = await taken(io);
         if (text === null) return 130;
         if (!text.trim()) throw new Error('nothing came in');
-        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal);
+        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal, by_hand);
       }
       case 'edit': {
         if (!words[0]) throw new Error('edit FILE[:LINE]');
