@@ -41,7 +41,7 @@ const desk=async()=>{
  await press('Undo');await wait(300);ok('undo',(await h.titles()).length===3);
  await press('Erase');const first=await word(lines,'n4');await stroke([[first.x-40,first.y+first.height/2],[first.x+first.width/2,first.y+first.height/2]]);titles=await h.titles();ok('the eraser takes what it touches',titles.length===2&&!/ring/.test(titles.join()),titles);
  await press('Undo');await wait(300);ok('and undo brings it back',/ring/.test((await h.titles())[0]),await h.titles());
- await press('Ask');await p.waitForSelector('.quotes p');const quote=await p.locator('.quotes p span').first().textContent();
+ await press('Ask');await p.waitForSelector('#remark:not([hidden])');await p.keyboard.press('Enter');await p.waitForSelector('.quotes p');const quote=await p.locator('.quotes p span').first().textContent();
  ok('Ask takes them to the chat',/a ring around "n4"[^]*- a line from[^]*- the note "why <2>\?"/.test(quote)&&!await p.locator('#pen').isVisible(),quote);
  await p.fill('.say textarea','what of these?');await p.keyboard.press('Enter');await wait(1500);ok('and the agent hears of the file',/marks\.svg/.test(t.play.heard)&&/ring around "n4"/.test(t.play.heard),t.play.heard);
  await p.locator('.window.front .close').click();

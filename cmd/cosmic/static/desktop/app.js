@@ -13,7 +13,7 @@ import {Terminal, bare} from './terminal.js';
 import {COSMIC, Unloaded, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
-import {commenting, quoted} from './comment.js';
+import {commenting, noted} from './comment.js';
 import {finder, finding} from './find.js';
 import {FILE as MARKS, marking} from './marks.js';
 import {imaged, pictured} from './picture.js';
@@ -302,10 +302,22 @@ const tab = {
     const at = document.activeElement, w = talk_on() ?? chat();
     // A long word is no word, and slow to look for keys in.
     quote.words = bare(quote.words.replace(/\S{200,}/g, '…'));
-    if (remark) { at?.focus({preventScroll: true}); desk.sayable(remark, w); front(w); return typed ? w.chat.say(`${quoted(quote)}\n${remark}`, false, true) : w.chat.say(`From a line in a terminal:\n\n${quoted(quote)}\n${remark}`, true); }
-    front(w); w.chat.quote(quote);
+    if (remark) { at?.focus({preventScroll: true}); front(w); return tab.tells(w.id, noted([{...quote, remark}]).trimEnd(), typed); }
+    w.chat.adds(quote);
     // The person may type elsewhere by now.
     if (at !== terminal.input || at.value) at?.focus({preventScroll: true});
+  },
+  /** Says `text` to the agent of the window `id`: as the person's word where they typed the line, and not where a script did. */
+  tells(id, text, typed) {
+    const w = talks().find(w => w.id === id);
+    if (!w) throw new Error(`window ${id} has no agent to talk with; desk agents lists those that have`);
+    desk.sayable(text, w); return typed ? w.chat.say(text, false, true) : w.chat.say(`From a line in a terminal:\n\n${text}`, true);
+  },
+  /** Sends the notes that wait for the agent of the window `id`, or for the one agent that has some, and gives their number. */
+  sends(id) {
+    const all = talks().filter(w => w.chat.notes.length && (id === undefined || w.id === id));
+    if (all.length !== 1) throw new Error(all.length ? `notes wait in more windows than one: send ${all.map(w => w.id).join(', or send ')}` : `no notes wait${id === undefined ? '' : ` in window ${id}`}`);
+    const [{chat}] = all, {length} = chat.notes; chat.say('').catch(error => note(error.message)); return length;
   },
   install: () => install(), edit: (path, at) => edit(path, undefined, true, at), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
@@ -321,8 +333,8 @@ const events = new Events();
 events.heard = event => { if (event.what === 'opened' || event.what === 'closed') shows(); };
 /** Tells the programs the files of each window (windows.js). */
 function shows() {
-  const files = ['ctl', 'body', 'settings'], talks = [...files, 'session'];
-  kernel.shows([...[...windows.values()].map(w => [w.id, talked_in(w) ? [...talks, 'in'] : files]), ...[...closed].map(([id, {kind}]) => [id, kind === 'chat' ? talks : files])]);
+  const files = ['ctl', 'body', 'settings'], talks = [...files, 'session'], open = [...talks, 'in', 'draft'];
+  kernel.shows([...[...windows.values()].map(w => [w.id, talked_in(w) ? open : files]), ...[...closed].map(([id, {kind}]) => [id, kind === 'chat' ? talks : files])]);
 }
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
@@ -1620,16 +1632,24 @@ async function guide(part) {
   }
   to();
 }
-/** The window of the talk that takes a remark on `w`: where the words are, that of the agent whose window it is, or the one in front. */
-const talk_on = w => [w, w?.agent?.talk?.w, ...desk.windows()].find(one => one?.chat && !one.terminal && one.node.isConnected);
+/** The chats that may take a remark on `w`: where the words are, that of the agent whose window it is, those that the person wrote to, the last one first, and the others. */
+const talks_on = w => [...new Set([w, w?.agent?.talk?.w, ...desk.windows().sort((a, b) => (b.chat?.wrote ?? 0) - (a.chat?.wrote ?? 0))])].filter(one => one?.chat && !one.terminal && one.node.isConnected);
+const talk_on = w => talks_on(w)[0];
 /** Whether there is a talk that can take a remark on `w`, or a key for one. */
 const remarked = w => !!talk_on(w) || windows.get('terminal 1')?.chat?.on === true;
-const remarks = got => { const w = talk_on(got.w) ?? chat(); front(w); w.chat.quote(got); };
+/** Shows how many notes wait in each chat, in its title line, and marks the words that they are on. */
+function notes_shown() {
+  const all = [...windows.values()].filter(w => w.noted), ranges = all.flatMap(w => w.chat.notes).map(({range}) => range).filter(Boolean);
+  for (const {noted, chat: {notes}} of all) { noted.hidden = !notes.length; noted.textContent = notes.length === 1 ? '1 note' : `${notes.length} notes`; }
+  if (self.CSS?.highlights) { if (ranges.length) CSS.highlights.set('noted', new Highlight(...ranges)); else CSS.highlights.delete('noted'); }
+}
 /** Where what is selected in a window was written: the folder of its file, or that of the line that printed it. */
 const folder_of = ({w, folder}) => folder ?? (w.terminal ? stands(w) : /^[^/].*\//.test(w.path ?? '') ? '~/' + w.path.replace(/\/[^/]*$/, '') : '~');
-const offered_at = commenting({
-  holds: node => [...windows.values()].find(w => w.node.contains(node)), bare, comments: remarks,
-  may: remarked,
+const {show: offered_at, remarks} = commenting({
+  holds: node => [...windows.values()].find(w => w.node.contains(node)), bare,
+  may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: bare(w.name ?? w.heading())})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
+  adds: (id, one) => { const w = [...windows.values()].find(w => w.id === id && w.chat) ?? talk_on() ?? chat(); try { w.chat.adds(one); } catch (error) { note(error.message); } return w.id; },
+  sends: id => { try { tab.sends(id); } catch (error) { note(error.message); } },
   opens: async got => {
     const named_so = await tab.meant(got.raw.trim(), folder_of(got));
     return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));
@@ -1639,7 +1659,7 @@ const offered_at = commenting({
 const pen = marking({
   desk: $('desk'), windows: stack, title: w => bare(w.name ?? w.heading()), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
   read: async () => decoder.decode(await kernel.bytes(MARKS) ?? new Uint8Array()), cosmic: ask => cosmic('marks', {width: $('desk').clientWidth, height: $('desk').clientHeight, ...ask}),
-  ask: words => { const w = talk_on() ?? chat(); front(w); w.chat.quote({words, from: `what I drew on the desktop, the file ${MARKS}`}); },
+  ask: words => remarks({words, from: `what I drew on the desktop, the file ${MARKS}`}),
 });
 /** What the page does for the talk of `w`: `number` is that of a chat, and `titled` its title. Each window has sessions of its own, as two
  *  programs cannot write the same. */
@@ -1664,7 +1684,7 @@ function talked(w, {number, titled}) {
     reports: () => tab.reports(), report: report_judge,
     undo: path => kernel.undo(path), asked: text => { if (number) (text ? kernel.write(asks, encoder.encode(text)) : kernel.bytes(asks).then(there => there && kernel.remove(asks))).catch(error => note(error.message)); },
     question: async () => { if (!number) return null; await kernel.saving; try { return JSON.parse(decoder.decode(await kernel.bytes(asks) ?? encoder.encode('null'))); } catch { return null; } },
-    elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
+    elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; w.chat.wrote = Date.now(); }, notes: () => notes_shown(), dozes: number === 1 ? 0 : 60_000,
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
       const agent = tab.agent(null, seen);
@@ -1745,7 +1765,8 @@ function chat(number = 1, name, model, starter, fresh = !!starter) {
   w.chat = new Chat(w.body, talked(w, {number, titled}));
   if (model) w.chat.model = model;
   const more = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { if (w.chat.id > 0 || w.chat.busy) another_chat(w.chat.next); else w.chat.text.focus(); }});
-  w.node.querySelector('.close').before(picker(w), more);
+  w.noted = el('button', '', {className: 'noted', hidden: true, title: 'Notes that wait: send sends them', onclick: () => { front(w); w.chat.text.focus(); }});
+  w.node.querySelector('.close').before(w.noted, picker(w), more);
   // The app that draws the talk stands above the field, in a window of its own as far as it knows.
   const room = el('div', null, {className: 'told'}); w.body.prepend(room);
   w.shown = teal(Object.assign(Object.create(w), {body: room, file: 'apps/chat.tl', path: w.id, title() {}}));
@@ -1846,7 +1867,7 @@ async function opens(hand, what, typing) {
 async function goes(got, line, {why, about} = {}) {
   if (got.kind === 'command') return void puts(got.to);
   // The words wait in the message box, as a line does at the prompt.
-  if (got.kind === 'comment') { const w = talk_on() ?? chat(); front(w); w.chat.quote({words: bare(line), from: 'what I opened'}); w.chat.keeps(got.to); return; }
+  if (got.kind === 'comment') { const w = talk_on() ?? chat(); front(w); w.chat.adds({words: bare(line), from: 'what I opened'}); w.chat.keeps(got.to); w.chat.text.focus(); return; }
   if (got.kind === 'site') { if (await asker.ask(`Go to ${got.to.slice(0, 1000)} ?`, why ?? `The rules of ${RULES} give this address.`, {about})) await browseOut(got.to); return; }
   if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder`);
   return visit(got.to, undefined, got);

@@ -47,7 +47,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/k7f2/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
-- A window with a talk in it has two more. `/dev/windows/ID/session` gives a line of JSON for each message, as `cosmic agent show --json`
+- A window with a talk in it has three more. `/dev/windows/ID/draft` has the notes that wait to be sent there ([`comment.js`]), and is only read. `/dev/windows/ID/session` gives a line of JSON for each message, as `cosmic agent show --json`
   prints it, then each as it comes ([`session.js`]); that of a closed chat ends. What is written to `in` is one message to the agent there:
   `git diff | cat - ask.txt > /dev/windows/k7f2/in`. It begins with what wrote it, "From a line in a terminal" or the program: a script or a pipe may hold an agent's words, so auto mode does not take it as the person's.
 - `/dev/windows/ID/settings` has a line for each setting of a window, which [`cosmic/settings.tl`] writes, reads and checks. A window says what it has by
@@ -111,8 +111,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
   same rules as a click. Run enters one line in a terminal, in the folder of the file or of the line that printed it ([`cmd/cosmic/tabos/line.tl`]);
-  several stand at the prompt, to be read first. Comment puts them above the message field of the chat with where they are from, and they go with
-  the next message; `LINE | comment WORDS` sends what a line prints. A page in a frame tells by itself what is selected in it, so there is no Run
+  several stand at the prompt, to be read first. Comment opens a line for a remark: Add keeps it as a note, with the
+  words and where they are from, and Send sends all the notes that wait. They stand above the message field of the chat too, and go with its next message; its title line says how many
+  wait, and the words that they are on are marked. The one who gets them is the agent whose words or window it is, or else the one that the person wrote to last, and the line can
+  name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
+  sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
   for it, and none of the three in one that stands without its scripts.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and

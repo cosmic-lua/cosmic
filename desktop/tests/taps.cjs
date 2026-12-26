@@ -38,7 +38,7 @@ const UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605
  // A key in a line is no button, and a terminal of an agent has no row.
  await t.run('export API_KEY=sk-0123456789abcdef');assert(!(await row()).some(text=>/sk-/.test(text)),(await row()).join());
  // With a key, a name can be remarked on, with its whole line.
- await t.run("echo 'see stars.csv today'");await away();await p.waitForTimeout(300);await p.evaluate(()=>{tab.desk.windows().find(w=>w.main).chat.on=true;});await tap('stars.csv');await p.locator('#words').getByRole('button',{name:'Comment',exact:true}).tap();await p.waitForSelector('.quotes p span');assert.equal(await p.locator('.quotes p span').innerText(),'see stars.csv today');
+ await t.run("echo 'see stars.csv today'");await away();await p.waitForTimeout(300);await p.evaluate(()=>{tab.desk.windows().find(w=>w.main).chat.on=true;});await tap('stars.csv');await p.locator('#words').getByRole('button',{name:'Comment',exact:true}).tap();await p.waitForSelector('#remark:not([hidden])');await p.locator('#remark .main').tap();await p.waitForSelector('.quotes p span');assert.equal(await p.locator('.quotes p span').innerText(),'see stars.csv today');
  await p.evaluate(()=>{const main=tab.desk.windows().find(w=>w.main);tab.desk.windows().find(w=>w.key==='chat').shut();main.chat.on=false;tab.desk.front(main);});
  // While a line runs, a press does nothing.
  await t.type('sleep 1');await p.waitForTimeout(200);assert(await p.locator('#words.waits').count());await p.locator('#words button').last().tap();await t.idle();assert.doesNotMatch((await t.text()).split('sleep 1').at(-1),/hint/);

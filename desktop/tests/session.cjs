@@ -5,7 +5,7 @@ const {start}=require('./agent.cjs'),assert=require('assert');
   const chat=()=>p.evaluate(()=>tab.desk.windows().find(w=>w.chat&&!w.terminal)?.id),mine=()=>p.locator('.told .page > blockquote:has(> :not(blockquote))').allInnerTexts(),rest=async n=>{await p.waitForFunction(n=>{const w=tab.desk.windows().find(w=>w.chat&&!w.terminal);return w.chat.session.lines.length>=n&&!w.chat.busy;},n,{timeout:20000});};
   const rows=text=>text.split('\n').filter(one=>one.startsWith('{')).map(one=>JSON.parse(one));
   await t.type('open chat');await p.waitForSelector('.say textarea');await p.waitForTimeout(1500);const id=await chat(),main=await p.evaluate(()=>tab.desk.windows().find(w=>w.terminal).id);
-  assert.match(await line(`ls /dev/windows/${id}`),/body\s+ctl\s+in\s+session\s+settings/);assert.match(await line(`ls /dev/windows/${main}`),/body\s+ctl\s+settings/);
+  assert.match(await line(`ls /dev/windows/${id}`),/body\s+ctl\s+draft\s+in\s+session\s+settings/);assert.match(await line(`ls /dev/windows/${main}`),/body\s+ctl\s+settings/);
   // What a line of the terminal writes there is one message, which says so.
   play.reply='The first answer';await line(`(echo one; echo two) > /dev/windows/${id}/in`);await rest(4);
   assert.deepEqual(await mine(),['From a line in a terminal:\n\none\ntwo']);

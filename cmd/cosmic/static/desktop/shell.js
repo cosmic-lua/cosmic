@@ -11,7 +11,7 @@ const help = (text, columns) => text.split('\n').every(line => line.length <= co
   : text.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
 const HERE = '/home/tab';
 /** The commands that the shell leaves to this page. */
-const PAGE = ['comment', 'cosmic', 'desk', 'edit', 'hint', 'install', 'mesg', 'open'];
+const PAGE = ['comment', 'cosmic', 'desk', 'edit', 'hint', 'install', 'mesg', 'open', 'send', 'tell'];
 
 const HEAD_MOST = 16_000, TAIL_MOST = 8_000;
 /** The text that goes into a command of the page, its start and its end where it is long, or null where the command was stopped. */
@@ -41,7 +41,7 @@ export class Shell {
       this.break = this.words = this.ends = null; this.jobs = []; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), exec: (asked, run) => this.exec(asked, run), agent: this.agent, inside: !!this.agent,
-        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|mesg)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^(hint|LINE \| comment) .*\n/gm, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', WINDOWID: String(terminal.window), HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
+        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|mesg|send)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^(hint|LINE \| comment|send) .*\n/gm, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', WINDOWID: String(terminal.window), HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
       });
       terminal.attach(program);
       const late = setTimeout(() => { waits = terminal.wait('Loading cosmic, once…'); }, 1000);
@@ -173,6 +173,18 @@ export class Shell {
         if (text === null) return 130;
         if (!text.trim()) throw new Error('nothing came in');
         return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal, by_hand);
+      }
+      case 'tell': {
+        const [id, ...rest] = words, text = rest.join(' ');
+        if (!id || !text.trim()) throw new Error('tell WINDOW WORDS…: desk agents lists the windows with an agent');
+        if (this.agent) return void await this.agent.act('tell', {window: id, say: text});
+        return void await tab.tells(id, text, this.terminal.by_hand([name, ...words]));
+      }
+      case 'send': {
+        if (words.length > 1) throw new Error('send [WINDOW]: tell WINDOW WORDS… sends words');
+        // What is sent is the person's word, so no script does it.
+        if (!this.terminal.by_hand([name, ...words])) throw new Error('only you send your notes: type send yourself');
+        const count = tab.sends(words[0]); io.out(`sent ${count} note${count === 1 ? '' : 's'}\n`); return;
       }
       case 'edit': {
         if (!words[0]) throw new Error('edit FILE[:LINE]');

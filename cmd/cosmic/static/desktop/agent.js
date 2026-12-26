@@ -275,7 +275,7 @@ export class Agent {
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, keep: 1, label: 1, stops: 1, settings: 1, close: 1, remove: 1, session: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, log: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, keep: 1, label: 1, stops: 1, settings: 1, close: 1, remove: 1, session: 1, draft: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
     if (!does) throw new Error('no such request');
     return timed('call', what, async () => this[what](args));
   }
@@ -513,6 +513,8 @@ export class Agent {
     await this.desk.said(window, gives); over();
     return () => {};
   }
+  /** The notes of the person's that wait for the agent of `window`. */
+  draft({window}) { const w = this.window(window); if (!w.chat) throw new Error(`window ${window} is no chat: agents() lists them`); return w.chat.draft(); }
   /** Writes to the agent whose chat is `window`. */
   async tell({window, say}) {
     if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
