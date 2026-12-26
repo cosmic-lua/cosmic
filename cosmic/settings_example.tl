@@ -29,4 +29,20 @@ function Example.changes()
   assert(tostring(why) == "wrap is one of on, off at line 1")
 end
 
+--- The later of two lines counts, so the narrow one stands below the wide one.
+function Example.defaults()
+  local text = "editor: wrap on\n*.md: wrap off\n"
+  local notes, code = Settings.defaults(text, { "editor", "notes.md" }), Settings.defaults(text, { "editor", "main.tl" })
+  local first, second = notes[1], code[1]
+  assert(first ~= nil and first.name == "wrap" and first.value == "off")
+  assert(second ~= nil and second.value == "on")
+end
+
+--- One line changes, and what a person wrote around it stays.
+function Example.keep()
+  local text = "# mine\nagent: model opus\n*.md: wrap off\n"
+  assert(Settings.keep(text, "agent", "model", "haiku") == "# mine\nagent: model haiku\n*.md: wrap off\n")
+  assert(Settings.keep(text, "agent", "model") == "# mine\n*.md: wrap off\n")
+end
+
 return Example

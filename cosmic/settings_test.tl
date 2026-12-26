@@ -51,3 +51,26 @@ local function test_what_is_no_value_is_refused()
   local _, why = Settings.changes({}, "wrap on")
   says(tostring(why), "no setting has the name wrap: there are none at line 1")
 end
+
+local function test_the_defaults_of_a_window()
+  local text = "agent: model haiku # quick\n* : wrap on\n*.md: wrap off\nsub/*: size 12\n\n# *.md: wrap on\nnonsense\na.b: size 9\n: x y\n"
+  local function given(names: {string}): string
+    local out: mut {string} = {}
+    for i, one in ipairs(Settings.defaults(text, names)) do
+      out[i] = one.name .. "=" .. one.value
+    end
+    return table.concat(out, "|")
+  end
+  says(given({ "agent" }), "model=haiku|wrap=on")
+  says(given({ "editor", "sub/notes.md", "notes.md" }), "wrap=off|size=12")
+  says(given({ "axb" }), "wrap=on")
+  says(given({ "a.b" }), "wrap=on|size=9")
+  says(given({}), "")
+end
+
+local function test_a_line_is_kept_among_the_others()
+  says(Settings.keep("", "agent", "model", "haiku"), "agent: model haiku\n")
+  says(Settings.keep("a: b c", "agent", "model", "haiku"), "a: b c\nagent: model haiku\n")
+  says(Settings.keep("agent: model x # why\nagent: model y\nagent: effort z\n", "agent", "model", "o/p:free"), "agent: model o/p:free\nagent: effort z\n")
+  says(Settings.keep("agent: model x\n", "agent", "model"), "")
+end

@@ -303,7 +303,7 @@ function shows() { kernel.shows([...[...windows.values()].map(w => w.id), ...clo
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of [...windows.values(), ...ahead.values()]) w.follows?.(path, from); if (own_name(path)) unready(); ready_soon(); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { if (path === DEFAULTS) { offered = null; for (const w of windows.values()) w.lists?.(); } if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of [...windows.values(), ...ahead.values()]) w.follows?.(path, from); if (own_name(path)) unready(); ready_soon(); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -752,7 +752,7 @@ async function comes_back(one) {
   const {id} = one, key = one.kind === 'chat' ? chat_key(free_chat()) : one.key;
   if (one.kind !== 'terminal') expected.set(key, id);
   if (one.kind !== 'editor') return void again({...one, key});
-  await edit(key.slice('edit '.length), one.draft, false, null, one.chosen); placedAs(windows.get(key), one);
+  await edit(key.slice('edit '.length), one.draft); placedAs(windows.get(key), one);
 }
 /** The window `id`, in front: one that is closed opens again. Null where there is none. */
 async function reopened(id) {
@@ -792,11 +792,12 @@ async function keepShape() {
   await tab.secret('desk', now);
   shaped = now;
 }
-function placedAs(w, {at, wide, label}) {
+function placedAs(w, {at, wide, label, chosen}) {
   const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
   Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
   w.node.classList.toggle('wide', wide);
   if (label) w.labels(label);
+  if (chosen) { w.chosen = {...chosen}; w.sets?.(); }
   return w;
 }
 /** Opens one window as it was. */
@@ -811,7 +812,7 @@ function anew(one) {
   if (one.page) return placedAs(browse(one.page.url, one.page.from, {id: one.id}), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
   if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
-  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft, false, null, one.chosen).catch(error => note(error.message)); if (DEVICE.test(one.key.slice(5)) && !windows.has(one.key)) return null; }
+  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); if (DEVICE.test(one.key.slice(5)) && !windows.has(one.key)) return null; }
   else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
   return placedAs(windows.get(one.key), one);
 }
@@ -1131,6 +1132,14 @@ async function settings(w, text) {
   for (const {name, value} of got.changes) await all.find(one => one.name === name).change(value);
   return got.changes;
 }
+/** The settings that a new window called `names` begins with, of those in `list`: what the person's file of defaults gives it, and then what was
+ *  `chosen` for it before. */
+async function begins(names, list, chosen = {}) {
+  const {changes, wrong} = await cosmic('settings', {list, names, chosen: Object.entries(chosen).map(([name, value]) => `${name} ${value}`)});
+  for (const why of wrong) note(`${DEFAULTS}, for ${names.at(-1)}: ${why}`);
+  return changes;
+}
+const DEFAULTS = '.config/cosmic/settings';
 /** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
 async function visit(path, agent, at) {
   if (DEVICE.test(path)) return shown(await edit(path), agent);
@@ -1181,26 +1190,27 @@ async function view(path, agent) {
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'agent'); else open_out(to); }
 /** Opens `path` in an editor. `typing`: the person asked for it, and types in it next. */
-async function edit(path, draft, typing = false, at = null, chosen) {
+async function edit(path, draft, typing = false, at = null) {
   const [, device] = DEVICE.exec(path) ?? [], whose = () => { const w = [...windows.values()].find(w => w.id === device); if (!w) throw new Error('that window is closed'); return w; };
   if (device) whose();
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
   // Kept with the window until the editor holds it.
   if (is_new) w.draft = draft;
-  if (chosen) w.chosen = {...chosen};
   if (is_new && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
   if (w.unsaved) { w.goes(at); return w; }
   // Where the person has none, one of the desktop's own is there to begin with.
   const read = async () => device ? encoder.encode(await settings(whose())) : tab.read(path);
   const got = device || (await cosmic('files')).files.some(file => file.path === path) ? await read() : own_name(path) ? encoder.encode(await own_text(path)) : new Uint8Array();
+  const base = {wrap: 'on', numbers: /\.tl$/.test(path) ? 'on' : 'off'}, rows = Object.entries(base).map(([name, value]) => ({name, value, choices: ['on', 'off']}));
+  for (const {name, value} of await begins(['editor', path, path.replace(/^.*\//, '')], rows)) base[name] = value;
   // The bar of a search is for the editor that goes.
   seeks.gone(w);
   const {node, text, draw, reveal, finds} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.addEventListener('fit', reveal);
-  const sets = () => { node.classList.toggle('numbered', of('numbers', /\.tl$/.test(path) ? 'on' : 'off') === 'on'); node.classList.toggle('long', of('wrap', 'on') === 'off'); };
-  const of = (name, is) => w.chosen?.[name] ?? is, onoff = (name, is) => ({name, value: of(name, is), choices: ['on', 'off'], change: value => { w.chosen = {...w.chosen, [name]: value}; sets(); }});
-  w.settings = () => [onoff('wrap', 'on'), onoff('numbers', /\.tl$/.test(path) ? 'on' : 'off')]; sets();
+  const of = name => w.chosen?.[name] ?? base[name];
+  w.sets = () => { node.classList.toggle('numbered', of('numbers') === 'on'); node.classList.toggle('long', of('wrap') === 'off'); };
+  w.settings = () => rows.map(one => ({...one, value: of(one.name), change: value => { w.chosen = {...w.chosen, [one.name]: value}; w.sets(); }})); w.sets();
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
   // Whoever saves it: what an agent put here leaves the old text in .old/, and is the person's once they typed in it.
   let wrote = null, typed = false;
@@ -1546,7 +1556,8 @@ const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
-  runs_app(w, kernel, {note,
+  const leaf = file.slice('apps/'.length, -'.tl'.length);
+  runs_app(w, kernel, {note, begins: list => begins(['app', leaf], list, w.chosen), keeps: (name, value) => { w.chosen = {...w.chosen, [name]: value}; },
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
     opens: async (hand, {what, edit: typing, window, find}) => {
       const at = window === undefined ? await opens(hand, String(what), typing === true) : [...windows.values()].find(w => w.id === window);

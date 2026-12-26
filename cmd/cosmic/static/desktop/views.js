@@ -147,8 +147,9 @@ function fill(at, parts, tell, heard, room) {
  *  there is no such file, and null where it has none either. `hand(own)` gives what acts for it, and
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
  *  A changed file is run beside the program that the window has, and takes its place once it shows something: until then, and where it does
- *  not work, the window stays as it is, and says why. */
-export function runs_app(w, kernel, {text, hand, opens, note}) {
+ *  not work, the window stays as it is, and says why. `begins(settings)` gives those of its settings that it is to begin with, and `keeps(name, value)`
+ *  is told of each that became another. */
+export function runs_app(w, kernel, {text, hand, opens, note, begins, keeps}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
   const made = performance.now();
   let live = null, next = null, turn = 0, first, title = w.name, settings = [];
@@ -190,7 +191,10 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
       one.keys = now.keys === true;
-      settings = Array.isArray(now.settings) ? now.settings : [];
+      const had = settings; settings = Array.isArray(now.settings) ? now.settings : [];
+      // It begins with what it had, or with the person's defaults. What is another later, also by a button of its own, is kept.
+      if (fresh && settings.length) begins(settings).then(all => { for (const {name, value} of all) if (one === live) one.send({setting: name, value}); }).catch(error => note(`${title}: ${error.message}`));
+      else if (!fresh) for (const {name, value} of settings) if (had.some(one => one.name === name && one.value !== value)) keeps(name, value);
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
@@ -254,7 +258,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     } catch (error) { if (mine === turn) over(error.message); } finally { done?.(); }
   };
   if (w.app) w.kind = () => 'app';
-  w.settings = () => live ? settings.map(({name, value, choices, least, most}) => ({name, value, choices, least, most, change: value => { settings.find(one => one.name === name).value = value; live.send({setting: name, value}); }})) : [];
+  w.settings = () => live ? settings.map(({name, value, choices, least, most}) => ({name, value, choices, least, most, change: value => live.send({setting: name, value})})) : [];
   // One that is folded away on a phone has no text as it is seen.
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
   /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */

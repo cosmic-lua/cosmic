@@ -13,6 +13,15 @@
 ---     end
 ---
 --- A text sets what its lines name, and the other settings stay as they are.
+---
+--- What new windows begin with is in one file of the person's, `~/.config/cosmic/settings`, whose lines begin with what they are
+--- for: a kind of window, or the name of a file or an app, in which `*` stands for any text. The model of `cosmic agent model` is there too:
+---
+---     agent: model haiku
+---     *.md: wrap off
+---     dial: size 20
+---
+--- [`Settings.defaults`] reads it, and [`Settings.keep`] changes a line of it.
 
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
@@ -142,6 +151,54 @@ function Settings.changes(list: {Settings.Setting}, text: string): ({Settings.Ch
     end
   end
   return changes
+end
+
+--- What a line of the defaults says: what it is for, a name and a value.
+local function parts(line: string): (string, string, string)
+  local whose, name, rest = line:match("^%s*([^#:%s][^:]-)%s*:%s+([^%s#]%S*)(.*)$")
+  if whose == nil or name == nil or rest == nil then return "", "", "" end
+  return whose, name, String.trim((rest:gsub("%s#.*$", "")))
+end
+
+--- What the lines of `text` give to whatever has one of the names `names`, as `{ "editor", "notes.md" }`. Where two lines give the same
+--- setting, the later one counts. Whether a window has such a setting is for [`Settings.changes`] to say.
+function Settings.defaults(text: string, names: {string}): {Settings.Change}
+  local found: mut {Settings.Change} = {}
+  for line in String.lines(text) do
+    local whose, name, value = parts(line)
+    local form = "^" .. whose:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0"):gsub("%*", ".*") .. "$"
+    for _, one in ipairs(names) do
+      if whose ~= "" and one:find(form) ~= nil then
+        local others: mut {Settings.Change} = {}
+        for _, had in ipairs(found) do
+          if had.name ~= name then others[#others + 1] = had end
+        end
+        others[#others + 1] = { name = name, value = value }
+        found = others
+        break
+      end
+    end
+  end
+  return found
+end
+
+--- `text` with a line that gives `value` as the setting `name` to what `whose` names, in the place of the one there was, or with none
+--- where `value` is nil. All its other lines stay as they are.
+function Settings.keep(text: string, whose: string, name: string, value?: string): string
+  local lines: mut {string} = {}
+  local wanted = if value ~= nil then whose .. ": " .. name .. " " .. plain(value) else nil end
+  for line in String.lines(text) do
+    local its, set = parts(line)
+    if its ~= whose or set ~= name then
+      lines[#lines + 1] = line
+    elseif wanted ~= nil then
+      lines[#lines + 1] = wanted
+      wanted = nil
+    end
+  end
+  if lines[#lines] == "" then lines[#lines] = nil end
+  if wanted ~= nil then lines[#lines + 1] = wanted end
+  return if #lines == 0 then "" else table.concat(lines, "\n") .. "\n" end
 end
 
 return Settings

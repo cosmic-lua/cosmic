@@ -42,6 +42,8 @@ local type Ask = {string: Json.Value}
 local DATA <const> = Env.get("TAB_DATA") or ""
 local WAIT <const> = Clock.seconds(20)
 local MOST <const> = 24 * 1024 * 1024
+--- What new windows begin with, and the model of `cosmic agent`: the lines of [`cosmic.settings`].
+local DEFAULTS <const> = ".config/cosmic/settings"
 --- How long after one look for something to store comes the next.
 local SAVE_EVERY <const> = Clock.seconds(60)
 
@@ -1021,12 +1023,37 @@ local class Desk
       if text == nil then return nil, why end
       return { text = text }
     elseif what == "settings" then
-      -- The text of the settings `list`, or with a `text`, what that sets among them.
+      -- The text of the settings `list`, or with a `text`, what that sets among them, or with `names`, what a new window of these names
+      -- begins with: what the person's file of defaults gives it, and then the lines of `chosen`.
       local list: mut {Settings.Setting} = {}
       for _, row in ipairs(Json.array_of(ask["list"]) or {}) do
         local one, wrong = Shape.record_of("cosmic.settings.Setting"):into(row)
         if one == nil then return nil, wrong end
         list[#list + 1] = one
+      end
+      local names: mut {string} = {}
+      for _, name in ipairs(Json.array_of(ask["names"]) or {}) do
+        if name is string then names[#names + 1] = name end
+      end
+      if #names > 0 then
+        local found = self.files:read(DEFAULTS)
+        local lines: mut {string} = {}
+        for _, one in ipairs(Settings.defaults(if found ~= nil then found else "" end, names)) do
+          lines[#lines + 1] = one.name .. " " .. one.value
+        end
+        for _, line in ipairs(Json.array_of(ask["chosen"]) or {}) do
+          if line is string then lines[#lines + 1] = line end
+        end
+        local out, wrong: mut {Json.Value}, mut {Json.Value} = {}, {}
+        for _, line in ipairs(lines) do
+          -- Each by itself: one that is wrong takes no other with it.
+          local set, why = Settings.changes(list, line)
+          if set == nil then wrong[#wrong + 1] = why.message end
+          for _, one in ipairs(set or {}) do
+            out[#out + 1] = { name = one.name, value = one.value }
+          end
+        end
+        return { changes = Json.array(out), wrong = Json.array(wrong) }
       end
       local text = Json.string_of(ask["text"])
       if text == nil then return { text = Settings.text(list) } end

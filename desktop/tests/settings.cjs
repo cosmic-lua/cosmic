@@ -29,8 +29,15 @@ Ui.run({ title = "Dial", draw = function(): Ui.Node return Ui.text("size " .. to
   end })
 `)));await run('open dial');await p.getByText('size 14',{exact:true}).waitFor();const dial=await p.evaluate(()=>tab.desk.windows().find(w=>w.app).id);
 await run(`echo size 20 > /dev/windows/${dial}/settings`);await p.getByText('size 20',{exact:true}).waitFor();assert.match(await run(`echo size 40 > /dev/windows/${dial}/settings`),/10 to 30/);assert.match(await run(`cat /dev/windows/${dial}/settings`),/^size 20 +# 10 to 30$/);
+// What was set of it is there after a reload, and the person's file has what a new window begins with.
+await wait(3000);await p.reload();await t.idle();await p.getByText('size 20',{exact:true}).waitFor();
+await p.evaluate(()=>tab.kernel.write('.config/cosmic/settings',new TextEncoder().encode('*.tl: wrap off\n*.tl: numbers maybe\neditor: numbers on\ndial: size 12\n# agent: model one/big\n')));
+await p.evaluate(()=>tab.desk.windows().find(w=>w.app).shut());await p.evaluate(()=>tab.edit('b.tl'));await wait(500);assert.deepEqual(await p.evaluate(()=>{const e=document.querySelector('[data-path="b.tl"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];}),[true,true]);
+await p.evaluate(()=>tab.edit('c.txt'));await wait(500);assert.deepEqual(await p.evaluate(()=>{const e=document.querySelector('[data-path="c.txt"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];}),[false,true]);
+await run('open dial');await p.getByText('size 12',{exact:true}).waitFor();
 // And a chat has its model, as its bar shows it.
 await run('open chat');await p.waitForSelector('.say textarea');await wait(1500);const chat=await id('chat');assert.match(await run(`cat /dev/windows/${chat}/settings`),/^model anthropic\/claude-sonnet-5.6 +# .*two\/small/);
 await run(`echo model two/small > /dev/windows/${chat}/settings`);assert.equal(await p.locator('header select.model').inputValue(),'two/small');assert.equal(await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').chat.next),'two/small');
+await run('cosmic agent model three/other');assert.match(await run('cat .config/cosmic/settings'),/dial: size 12\n# agent: model one\/big\nagent: model three\/other/);
 assert.match(await run(`echo model four > /dev/windows/${chat}/settings`),/model is one of/);
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

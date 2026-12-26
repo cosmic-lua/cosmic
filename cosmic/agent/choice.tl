@@ -1,6 +1,7 @@
 --- @public
---- The model that `cosmic agent model` keeps, for the runs that name none with `--model`. It is one line in the file
---- agent-model, beside the keys ([`cosmic.agent.keys`]): a name as `--model` takes it. So `opus` stays the latest Opus.
+--- The model that `cosmic agent model` keeps, for the runs that name none with `--model`. It is the line
+--- `agent: model NAME` in the file `settings`, beside the keys ([`cosmic.agent.keys`]), where the defaults of a desktop's windows are
+--- too ([`cosmic.settings`]): a name as `--model` takes it. So `opus` stays the latest Opus.
 ---
 ---     local path = assert(Choice.path(Env.get))
 ---     assert(Choice.keep(path, "haiku"))
@@ -12,7 +13,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Keys = require("cosmic.agent.keys")
 local OpenAI = require("cosmic.agent.openai")
-local String = require("cosmic.string")
+local Settings = require("cosmic.settings")
 
 local record Choice
 end
@@ -39,7 +40,7 @@ end
 --- The file of the choice, beside that of [`Keys.path`]; nil where that is.
 function Choice.path(env: function(string): string?): string?
   local keys = Keys.path(env)
-  return if keys == nil then nil else Fs.dirname(keys) .. "/agent-model" end
+  return if keys == nil then nil else Fs.dirname(keys) .. "/settings" end
 end
 
 --- What a model may be named: no option of a command line, and nothing that a terminal would take for more than text.
@@ -47,32 +48,39 @@ local function is_name(name: string): boolean
   return #name <= 200 and name:find("^%w[%w%-._~:/]*$") ~= nil
 end
 
---- The model in the file `path`, or false where none is chosen. Nil and why where the file cannot be read, or names none.
-function Choice.read(path: string): (string | false) | (nil, Failure)
+--- The text of the file `path`, "" where there is none.
+local function text_of(path: string): (string) | (nil, Failure)
   local status, why = Fs.status(path)
   if status == nil then return nil, why end
-  if status.stat == nil then return false end
-  local text, read_why = Fs.read(path)
-  if text == nil then return nil, read_why end
-  local name = String.trim(text)
-  if not is_name(name) then
-    return nil, Failure.new(path .. " does not hold the name of a model")
-  end
-  return name
+  if status.stat == nil then return "" end
+  return Fs.read(path)
 end
 
---- Keeps the model `name` in the file `path`, or with none forgets the one there.
-function Choice.keep(path: string, name?: string): (true) | (nil, Failure)
-  if name == nil then
-    local status, why = Fs.status(path)
-    if status == nil then return nil, why end
-    if status.stat == nil then return true end
-    return Fs.remove(path)
+--- The model in the file `path`, or false where none is chosen. Nil and why where the file cannot be read, or names none.
+function Choice.read(path: string): (string | false) | (nil, Failure)
+  local text, why = text_of(path)
+  if text == nil then return nil, why end
+  for _, one in ipairs(Settings.defaults(text, { "agent" })) do
+    if one.name == "model" then
+      if not is_name(one.value) then
+        return nil, Failure.new("the line agent: model of " .. path .. " does not hold the name of a model")
+      end
+      return one.value
+    end
   end
-  if not is_name(name) then return nil, Failure.new("not the name of a model") end
+  return false
+end
+
+--- Keeps the model `name` in the file `path`, or with none forgets the one there. Its other lines stay.
+function Choice.keep(path: string, name?: string): (true) | (nil, Failure)
+  if name ~= nil and not is_name(name) then return nil, Failure.new("not the name of a model") end
+  local text, why = text_of(path)
+  if text == nil then return nil, why end
+  local now = Settings.keep(text, "agent", "model", name)
+  if now == text then return true end
   local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, made_why end
-  return Fs.save(path, name .. "\n", 0x180)
+  return Fs.save(path, now, 0x180)
 end
 
 return Choice

@@ -229,6 +229,13 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
 
+`cat /dev/windows/k7f2/settings` shows what can be set of a window, and `echo wrap off > /dev/windows/k7f2/settings` sets one of them; `open` shows that
+file in an editor, where Save sets them. What new windows begin with is in a file of yours, by their kind or by the name of the file or the app:
+
+```sh
+echo '*.md: wrap off' >> ~/.config/cosmic/settings
+```
+
 A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that
 is not saved. `grep -il heron /dev/windows/*/body` finds an old talk, `open k7f2` brings that window back, and `rm -r /dev/windows/k7f2`
 removes it for good. What looks like a key is not shown there.
