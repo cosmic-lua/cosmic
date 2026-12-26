@@ -23,7 +23,7 @@ exports.start=async(dir,opt)=>{
   // The judge of auto mode, which leaves all to the person unless a test says else.
   if(told.startsWith('You decide whether an act')){
    const record=(typeof last.content==='string'?last.content:last.content.map(c=>c.text).join('')).split('\n').map(line=>JSON.parse(line));play.judged.push(record);
-   return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',content:JSON.stringify(play.judge?.(record)??{why:'JUDGE',answer:'ask'})}},{delta:{},finish_reason:'stop'})});
+   return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',content:JSON.stringify(await play.judge?.(record)??{why:'JUDGE',answer:'ask'})}},{delta:{},finish_reason:'stop'})});
   }
   system=told;
   play.messages=m;if(last.role==='user')play.heard=typeof last.content==='string'?last.content:last.content.map(c=>c.text).join('');

@@ -1435,7 +1435,10 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
       if file ~= false then transcribes(r, name, opened.session, file) end
       local judging = judges_for_page(r, opened.session, opened.on)
       code = go(opened.session)
-      if judging ~= nil then judging:kill() end
+      if judging ~= nil then
+        judging:cancel()
+        local _, _ = judging:join()
+      end
       if file ~= false then local _, _ = file:close() end
     end
     opened.session:close()

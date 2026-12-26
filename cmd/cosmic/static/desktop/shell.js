@@ -163,7 +163,7 @@ export class Shell {
         const line = this.terminal.ran_line, text = await taken(io);
         if (text === null) return 130;
         if (!text.trim()) throw new Error('nothing came in');
-        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal);
+        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal, this.terminal.by_hand(words));
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
       case 'hint': io.out(await tab.hint()); return;

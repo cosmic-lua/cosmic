@@ -268,7 +268,10 @@ local class Judged
 end
 
 --- How the desktop begins a message that somebody else than the person wrote to an agent: `desk.say` of the page (app.js).
-local OTHERS <const> = { "^From the agent in window %d+, \u{201c}", "^From the app \u{201c}", "^From the page \u{201c}", "^From a program, \u{201c}" }
+local OTHERS <const> = { "^From the agent in window %d+, \u{201c}", "^From the app \u{201c}", "^From the page \u{201c}", "^From a program, \u{201c}", "^From a line in a terminal:" }
+
+--- What begins an answer to a question of the agent's, which wrote its buttons and what stood in its fields: chat.js.
+local ANSWERED <const> = "(What was pressed and filled in, in your question. "
 
 --- Whether an agent, an app or a program wrote `text`, the text of a message.
 local function by_others(text: string): boolean
@@ -282,13 +285,15 @@ end
 local SHOWED <const> = "\n\n(What this terminal showed since you last spoke."
 
 --- What the person wrote of `text`, the text of a message to a session on the desktop: not what their terminal showed, nor the name
---- of the window that words they quote come from, which an agent may have chosen (`quoted` in comment.js).
-local function own_words(text: string): string
-  if by_others(text) then return "" end
+--- of the window that words they quote come from, which an agent may have chosen (`quoted` in comment.js). And whether they said
+--- something more, which is not to be had without the agent's words.
+local function own_words(text: string): (string, boolean)
+  if by_others(text) then return "", false end
+  if text:find(ANSWERED, 1, true) ~= nil then return "", true end
   local shown = text:find(SHOWED, 1, true)
   local said = if shown ~= nil then text:sub(1, shown - 1) else text end
   local without = ("\n" .. said):gsub("(\n> [^\n]*)\n%([^\n]*%)", "%1")
-  return without:sub(2)
+  return without:sub(2), false
 end
 
 --- `messages` with the person's words alone, as many as before, and whether some may be missing: the provider's API calls all
@@ -298,10 +303,12 @@ local function persons(messages: {Json.Value}, kept_before: integer): ({Json.Val
   local out: mut {Json.Value} = {}
   local missing = false
   local function kept(text: string, at: integer): string
-    local words = own_words(text)
-    if at > kept_before or words == "" then return words end
-    missing = true
-    return ""
+    local words, more = own_words(text)
+    if more or (at <= kept_before and words ~= "") then
+      missing = true
+      return ""
+    end
+    return words
   end
   for at, item in ipairs(messages) do
     local message = Json.object_of(item) or {}
@@ -572,20 +579,21 @@ end
 
 --- Answers what the page of a desktop asks at `conn`, until it ends: each line `{"n": 1, "does": "connect to a.example:443"}`
 --- with `{"n": 1, "answer": "yes", "why": "..."}`, and more than one at a time. `talk` is the session's, whose messages by others
---- than the person count for nothing, and neither do the first `kept_before`, which come from an earlier run; `note` hears each yes and no once.
+--- than the person count for nothing. A line `{"n": 1, "gone": true}` says that nobody waits for that any more. The judge is not
+--- asked where no word of the person's is at hand. The first `kept_before` messages come from an earlier run, and count for nothing too; `note` hears each yes and no once.
 function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function(): (Talk) | (nil, Failure), note: function(note: Note))
   local judged = Auto.new(function(): (Talk) | (nil, Failure)
     local now, why = talk()
     if now == nil then return nil, why end
     local messages, missing = persons(now.messages, kept_before)
-    return { ...now, messages = messages, left_out = if missing then "what the person wrote before this session was taken up again" else nil end }
+    return { ...now, messages = messages, left_out = if missing then "words of the person, from before this session was taken up again or in an answer to a question of the agent" else nil end }
   end, note, nil, nil, true)
   local writing = Poll.lock("auto mode answers in a task")
   local running: mut {integer: Poll.Task} = {}
-  local count = 0
   local _ <close> = Defer.new(function()
     for _, task in pairs(running) do
-      task:kill()
+      -- Not killed: the task that runs this may be cancelled itself.
+      task:cancel()
     end
   end)
   local lines = Stream.lines(conn, MOST_ASKED)
@@ -595,11 +603,18 @@ function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function():
     local asked, _ = Json.decode_object(line)
     if asked == nil then return end
     local n, does = asked["n"], asked["does"]
-    if not (n is integer) or not (does is string) then return end
-    count = count + 1
-    local at = count
-    running[at] = Poll.spawn(function()
-      local found = judged:judge(does)
+    if not (n is integer) then return end
+    if asked["gone"] == true then
+      local task = running[n]
+      if task ~= nil then task:cancel() end
+      continue
+    end
+    if not (does is string) then return end
+    running[n] = Poll.spawn(function()
+      local now, _ = judged.talk()
+      local found: Kept? = if now ~= nil and Judge.said(now.messages) == 0 then
+        { answer = "ask", why = "it has no words of yours to go by", told = Poll.notifier() }
+        else judged:judge(does) end
       if found ~= nil then
         local taken = writing:acquire()
         if taken ~= nil then
@@ -607,7 +622,7 @@ function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function():
           writing:release()
         end
       end
-      running[at] = nil
+      running[n] = nil
     end)
   end
 end

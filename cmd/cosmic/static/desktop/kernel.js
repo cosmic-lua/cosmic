@@ -225,7 +225,7 @@ export class Kernel {
         if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else this.desktop(agent ?? program.hand, to, on);
       }
       // The agent itself, which holds the talk with the person: nothing that it started answers for it.
-      else if (kind === 'unix' && rest === JUDGE && agent && !inside) agent.judge(to, on);
+      else if (kind === 'unix' && rest === JUDGE && agent?.by_person && !inside) agent.judge(to, on);
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
@@ -249,7 +249,7 @@ export class Kernel {
         if (builds) given[BUILDS] = new Uint8Array(await builds.arrayBuffer());
       }
       // What an agent starts asks no model.
-      if (inside) for (const name of Object.keys(MODELS)) delete env[name]; else if (agent) env.COSMIC_AGENT_JUDGE = JUDGE;
+      if (inside) for (const name of Object.keys(MODELS)) delete env[name]; else if (agent?.by_person) env.COSMIC_AGENT_JUDGE = JUDGE;
       await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, policies, windows: this.windows});
       if (over) return this.command.stop(worker);
       live = true;

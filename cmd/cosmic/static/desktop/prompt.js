@@ -44,10 +44,10 @@ export class Talk extends Chat {
   holds() { return this.works() || !!this.question; }
   stop() { if (this.busy || !this.coming) return super.stop(); this.epoch++; this.coming = null; this.note('Stopped.'); }
   /** What is said by a card or by another agent has a part of its own, where something else came since. */
-  say(text, page = false) {
+  say(text, page = false, ...how) {
     this.began = true;
     if (!this.works() && this.terminal.out.lastChild !== this.log) this.part();
-    return super.say(text, page);
+    return super.say(text, page, ...how);
   }
   work() { super.work(); this.log.append(this.halt); }
   // A word alone may be an answer now, or no more.
