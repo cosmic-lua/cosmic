@@ -107,7 +107,7 @@ async function one(name){
  const asked=[],question=()=>p.evaluate(()=>document.getElementById('ask')?.hidden??true?null:document.querySelector('#ask .text').textContent);
  // Each question of the page is answered at once, Yes where the task needs a site.
  let over=false;const replies=(async()=>{while(!over){try{const q=await question();if(q&&await p.locator('#ask .no[aria-disabled=false]').count()){asked.push(q);await p.locator(task.yes?'#ask .yes':'#ask .no').click({timeout:2000});}}catch{}await wait(250).catch(()=>{});}})();
- const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say .stop')].some(b=>!b.hidden));
+ const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.window .stop')].some(b=>!b.hidden));
  const a=Date.now();await p.evaluate(()=>tab.open('chat'));await wait(1200);await p.locator('.window .say textarea').first().fill(task.say);await p.locator('.window .say textarea').first().press('Enter');await wait(800);
  let late=false;while(await busy()){if(Date.now()-a>480000){late=true;break;}await wait(300);}
  const ms=Date.now()-a,model={dollars:+cost.toFixed(4),asks,ran};await wait(1500);
