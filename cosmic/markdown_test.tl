@@ -296,6 +296,21 @@ local function test_a_block_that_the_text_leaves_open_ends_with_its_last_line()
   assert(render("```\na\n\n") == "<pre><code>a\n\n</code></pre>\n")
 end
 
+local function test_a_time_with_its_zone()
+  local function time(text: string): string
+    return '<time datetime="' .. text .. '">' .. text .. "</time>"
+  end
+  local a, b = "2026-12-25T18:11:05-08:00", "2026-12-26T02:11:05.25Z"
+  assert(render("*" .. a .. "*, <" .. b .. ".\n" .. a) == "<p><em>" .. time(a) .. "</em>, &lt;" .. time(b) .. ".\n" .. time(a) .. "</p>\n")
+  assert(render("_" .. a .. "_ ~~" .. a .. "~~") == "<p><em>" .. time(a) .. "</em> <del>" .. time(a) .. "</del></p>\n")
+  assert(render("at:" .. a .. ": (" .. b .. ")") == "<p>at:" .. time(a) .. ": (" .. time(b) .. ")</p>\n")
+  assert(render("[" .. a .. "](/x) `" .. a .. "`"):find("<time", 1, true) == nil)
+  for _, other in ipairs({ "2026-12-25T18:11:05", "2026-12-25", "x" .. a, a .. "0", "2026-12-25T18:11:05Zed", "2026-12-25T18:11Z",
+      "/log/" .. a .. ".txt", a .. ".txt", "/x?t=" .. a, a .. "-x", a .. ":80", "log_" .. a .. "_x", a .. "_x", "a_" .. b }) do
+    assert(render(other) == "<p>" .. other .. "</p>\n", other)
+  end
+end
+
 local function test_list_from_zero()
   assert(render("0. a\n1. b") == '<ol start="0">\n<li>a</li>\n<li>b</li>\n</ol>\n')
 end
