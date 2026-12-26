@@ -126,7 +126,7 @@ end
 --- A verdict is kept by its declared key alone (internal/build/declared_key.tl),
 --- with no reads to check it by: found under that key, freshened by a
 --- run that relies on it, and taken out by one that fails under it. A
---- cache of an earlier format gains the declared_v1 and stores_v1
+--- cache of an earlier format gains the declared_v1 and observed_v1
 --- tables, and its own tables are left as they were.
 local function test_a_verdict_is_kept_by_its_key_alone(tmp: string)
   local path = tmp .. "/cache/verdicts.db"
@@ -144,7 +144,7 @@ local function test_a_verdict_is_kept_by_its_key_alone(tmp: string)
   for _, row in ipairs(tables) do
     names[#names + 1] = row:text(1)
   end
-  assert(table.concat(names, " ") == "declared_v1 observed_v1 stores_v1 verdicts_v4",
+  assert(table.concat(names, " ") == "declared_v1 observed_v1 verdicts_v4",
     "an earlier format's table was dropped: " .. table.concat(names, " "))
   assert(shared_verdicts.declared(cache, "declared") == nil)
   assert(shared_verdicts.settle(cache, "first", { kept = { {
@@ -213,36 +213,6 @@ local function test_a_cache_that_cannot_be_written_says_which_statement_and_why(
     kept = { { key = "k", test = "a_test.tl test_a", packed = {}, elapsed_ns = 1 } }, used = {}, failed = {} }, Clock.now_ns())
   -- 1811 is SQLITE_CONSTRAINT_TRIGGER; its primary code, 19, is any constraint's.
   assert(not settled and why:find("^keep a verdict: .*no room.* %(SQLite 1811%)$") ~= nil, why)
-  shared_verdicts.close(cache)
-end
-
---- The digest of a closure store's bytes is kept by its address: found
---- once a run kept it, freshened by a run that relies on it, and gone
---- once no run has for thirty days. A file whose declared_v1 table has
---- its `parts` but no stores_v1, as an earlier binary made it, gains it.
-local function test_a_store_digest_is_kept_by_its_address(tmp: string)
-  local path = tmp .. "/cache/verdicts.db"
-  local cache = assert(shared_verdicts.open(path))
-  shared_verdicts.close(cache)
-  local db = assert(Sqlite.open(path, { writable = true }))
-  assert(db:exec("DROP TABLE stores_v1"))
-  assert(db:close())
-  cache = assert(shared_verdicts.open(path))
-  assert(shared_verdicts.store_digest(cache, "address") == nil)
-  local now = Clock.now_ns()
-  assert(shared_verdicts.settle(cache, "first", { kept = {}, used = {}, failed = {},
-    stores = { address = "digest" } }, now))
-  assert(shared_verdicts.store_digest(cache, "address") == "digest")
-  assert(shared_verdicts.store_digest(cache, "another") == nil)
-  local day <const> = 24 * 3600 * 1000000000
-  assert(shared_verdicts.settle(cache, "second", { kept = {}, used = {}, failed = {},
-    stores = { address = "digest" } }, now + 29 * day))
-  assert(shared_verdicts.settle(cache, "third", { kept = {}, used = {}, failed = {} },
-    now + 58 * day))
-  assert(shared_verdicts.store_digest(cache, "address") == "digest", "a digest relied on went")
-  assert(shared_verdicts.settle(cache, "fourth", { kept = {}, used = {}, failed = {} },
-    now + 60 * day))
-  assert(shared_verdicts.store_digest(cache, "address") == nil, "an unrelied digest stayed")
   shared_verdicts.close(cache)
 end
 

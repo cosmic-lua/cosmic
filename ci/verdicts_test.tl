@@ -121,7 +121,7 @@ local function test_no_cache_is_created_or_named_by_a_digest(tmp: string)
   end
 end
 
---- A cache holding only internal/build/shared_verdicts.tl's `stores_v1`: the
+--- A cache holding only an earlier format's `stores_v1`: the
 --- digest of a closure store's bytes by its address, one row used at
 --- each of `used` (in seconds), addressed `a<i>`.
 local function stores(path: string, used: {integer})
@@ -148,7 +148,7 @@ local function addresses(path: string): string
   return table.concat(out, "\n")
 end
 
---- The digests of closure stores are trimmed as verdicts are: a leg
+--- The digests of closure stores an earlier format kept are trimmed as verdicts are: a leg
 --- keeps those its run relied on.
 local function test_store_digests_are_trimmed_as_verdicts_are(tmp: string)
   local ours = tmp .. "/ours"

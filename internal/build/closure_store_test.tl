@@ -300,6 +300,136 @@ local function test_a_closure_store_holds_what_the_compiler_made(tmp: string)
       "'a' || char(0) || 'b', 'greet.tl', 1)")
 end
 
+--- Whatever of the projection moves the bytes of a store moves its address, which is all a key holds of it: each
+--- column of each row, changed alone, and each row taken out, for a store of each kind: every other one of them from `first`, since all take some 6 s. The closure leaves out a
+--- module it names by type alone (`other`), and holds one that declares it reads the text of a walk
+--- ([`internal.build.code_walk`]), so a store keeps [`internal.build.link_files`] for its source.
+local function every_other_row(tmp: string, first: integer)
+  local root = tmp .. "/a"
+  assert(Fs.mkdirs(root .. "/internal/build/reads"))
+  local empty <const> = "local record R\n  a: integer\nend\nreturn R\n"
+  assert(Fs.write(root .. "/other.tl", empty))
+  assert(Fs.write(root .. "/internal/build/reads/links.tl", "--- @public\n" .. empty))
+  assert(Fs.write(root .. "/walked.d.tl", "--- @kind binding\nlocal record walked\n  a: integer\nend\nreturn walked\n"))
+  assert(Fs.write(root .. "/internal/build/link_files.tl", 'local greet = require("greet")\nlocal type Walked = require("walked")\n' ..
+      "local record files\n  at: Walked\nend\nfunction files.name(): string\n  return greet.hello()\nend\nreturn files\n"))
+  assert(Fs.write(root .. "/greet_test.tl", 'local greet = require("greet")\nlocal type Extra = require("extra")\n' ..
+      'local type Other = require("other")\nlocal _ = require("internal.build.reads.links")\n' ..
+      "-- Checks [`greet.hello`].\nlocal function test_hello()\n  local e: Extra? = nil\n  local o: Other? = nil\n" ..
+      "  assert(e == nil and o == nil and greet.hello() ~= \"\")\nend\n"))
+  assert(Fs.write(root .. "/extra.d.tl", "--- @kind binding\n--- See [`greet.hello`].\nlocal record extra\n" ..
+      "  a: integer\nend\nreturn extra\n"))
+  local whole, changed = tmp .. "/whole.db", tmp .. "/changed.db"
+  assert(work.close(build_and_write(root, "world", whole)))
+  local db = assert(Sqlite.open(whole, { writable = true }))
+  assert(db:exec("INSERT INTO docs (module, symbol, source_symbol, exported, kind, signature, text, file, line) " ..
+      "VALUES ('greet', 'greet.wave', 'greet.wave', 1, 'function', '', 'Waves.', 'greet.tl', 2); " ..
+      "INSERT INTO catalog (kind, module, symbol, message, text, file, line) VALUES " ..
+      "('error', 'greet', 'greet.hello', 'no world', 'None.', 'greet.tl', 4); " ..
+      "INSERT INTO examples (module, name, text, file, line, source) VALUES " ..
+      "('greet', 'hello', 'Greets.', 'greet.tl', 5, 'print(greet.hello())'); " ..
+      "INSERT INTO stubs (path, source) VALUES ('greet', deflate('return {}')); " ..
+      "INSERT INTO places (module, ordinal, symbol, kind, line, column, length, plain) VALUES " ..
+      "('greet', 1, 'greet.hello', 'function', 1, 1, 5, 1); " ..
+      "INSERT OR IGNORE INTO public_modules (path) VALUES ('greet'), ('extra'); " ..
+      -- A module of the standard library that the test names by type at its top level, whose stub a pure store keeps.
+      "INSERT INTO modules (path, file, kind, source_hash, key, bytecode, tests, source) SELECT 'cosmic.fs', " ..
+      "'cosmic/fs.tl', kind, source_hash, key, bytecode, tests, source FROM modules WHERE path = 'greet'; " ..
+      "INSERT INTO stubs (path, source) VALUES ('cosmic.fs', deflate('return {}')); " ..
+      "UPDATE modules SET source = deflate('local type Fs = require(\"cosmic.fs\")' || char(10) || inflate(source)) " ..
+      "WHERE path = 'greet_test'; " ..
+      -- The checker's errors, some two hundred rows that are no module's of the project.
+      "DELETE FROM catalog WHERE module <> 'greet'"))
+  assert(assert(db:one("SELECT count(*) FROM modules WHERE path IN ('greet_test', 'internal.build.link_files', 'other')"))
+      :integer(1) == 3, "the project did not build")
+  --- What changes one row of a table, or takes it out: a statement each.
+  local edits: mut {string} = {}
+  local columns: mut {string:mut {{string}}} = {}
+  local tables: mut {string} = {}
+  for _, row in ipairs(assert(db:rows("SELECT t.name, '\"' || c.name || '\"', upper(c.type) FROM sqlite_schema AS t, " ..
+        "pragma_table_info(t.name) AS c WHERE t.type = 'table' AND t.name NOT LIKE '%\\_fts%' ESCAPE '\\' " ..
+        "AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY 1, 2"))) do
+    local name = row:text(1)
+    local list: mut {{string}} = columns[name] or {}
+    if columns[name] == nil then tables[#tables + 1] = name end
+    columns[name] = list
+    local column = { row:text(2), row:text(3) }
+    list[#list + 1] = column
+  end
+  for _, name in ipairs(tables) do
+    local names: mut {string} = {}
+    for _, column in ipairs(assert(columns[name])) do
+      names[#names + 1] = support.nth(column, 1)
+    end
+    local all = table.concat(names, ", ")
+    local count = assert(db:one("SELECT count(*) FROM " .. name)):integer(1)
+    for n = 0, count - 1 do
+      local where = " WHERE (" .. all .. ") IS (SELECT " .. all .. " FROM " .. name .. " ORDER BY " .. all ..
+        " LIMIT 1 OFFSET " .. tostring(n) .. ")"
+      edits[#edits + 1] = "DELETE FROM " .. name .. where
+      for _, column in ipairs(assert(columns[name])) do
+        local c, type_name = support.nth(column, 1), support.nth(column, 2)
+        -- A source is changed within what is deflated, and a chunk is another module's.
+        local value = if type_name == "INTEGER" then c .. " + 1000"
+          elseif c == '"source"' and type_name == "BLOB" then "deflate(inflate(" .. c .. ") || ' ')"
+          elseif c == '"bytecode"' then
+          "(SELECT m.bytecode FROM modules AS m WHERE m.bytecode <> modules.bytecode ORDER BY m.path LIMIT 1)"
+          elseif type_name == "BLOB" then c .. " || X'00'"
+          else c .. " || 'x'" end
+        edits[#edits + 1] = "UPDATE " .. name .. " SET " .. c .. " = " .. value .. where
+      end
+    end
+  end
+  assert(db:close())
+  local closure = { "cosmic.fs", "extra", "greet", "greet_test", "internal.build.reads.links" }
+  local kinds: {{ name: string, own?: string, bare?: boolean }} = { { name = "text" }, { name = "bare", bare = true },
+    { name = "pure", own = "greet_test" } }
+  local function bytes(path: string, basis: closure_store.Basis, own?: string, bare?: boolean): string
+    assert(closure_store.write(path, tmp .. "/out.db", closure, basis, nil, own, bare))
+    return (assert(Fs.read(tmp .. "/out.db")))
+  end
+  local original = assert(Fs.read(whole))
+  local basis = assert(closure_store.basis(whole, true))
+  local before: mut {string:{string}} = {}
+  for _, kind in ipairs(kinds) do
+    before[kind.name] = { closure_store.address(basis, closure, "salt", kind.own, kind.bare),
+      bytes(whole, basis, kind.own, kind.bare) }
+  end
+  local moved: mut {string:integer} = {}
+  local missed: mut {string} = {}
+  for index = first, #edits, 2 do
+    local edit = assert(edits[index])
+    assert(Fs.write(changed, original))
+    local changing = assert(Sqlite.open(changed, { writable = true }))
+    assert(changing:exec(edit))
+    assert(changing:close())
+    local after = assert(closure_store.basis(changed, true))
+    for _, kind in ipairs(kinds) do
+      local was = assert(before[kind.name])
+      if closure_store.address(after, closure, "salt", kind.own, kind.bare) ~= was[1] then
+        moved[kind.name] = (moved[kind.name] or 0) + 1
+      elseif bytes(changed, after, kind.own, kind.bare) ~= was[2] and
+          -- A pure store keeps the source of a module for a walk, whose digest its address holds, and this beside it.
+          not (kind.name == "pure" and edit:find('SET "source_hash"', 1, true) ~= nil) then
+        missed[#missed + 1] = kind.name .. ": " .. edit
+      end
+    end
+  end
+  assert(#missed == 0, "moved a store and not its address:\n" .. table.concat(missed, "\n"))
+  -- A project whose rows reach no store would prove nothing: 175, 175 and 47 of these moved when written.
+  for _, kind in ipairs(kinds) do
+    assert((moved[kind.name] or 0) >= 30, kind.name .. ": " .. tostring(moved[kind.name]) .. " edits moved it")
+  end
+end
+
+local function test_a_row_that_moves_a_store_moves_its_address(tmp: string)
+  every_other_row(tmp, 1)
+end
+
+local function test_another_row_that_moves_a_store_moves_its_address(tmp: string)
+  every_other_row(tmp, 2)
+end
+
 --- A lookup over a closure store -- `cosmic uses` or `cosmic docs` run
 --- by a process a worker starts, whose o/cosmic.db it is -- finds the
 --- links its closure's modules make, and none a module outside it makes.
@@ -437,7 +567,7 @@ end
 --- A closure store is a function of its rows alone: written twice from
 --- one projection, and again from that projection written afresh, it is
 --- the same bytes, wherever it is written -- which is what lets a key
---- hold it by its bytes ([`declared_key.store_digest`]).
+--- hold it by its address.
 local function test_a_closure_store_is_the_same_bytes_each_time_it_is_written(tmp: string)
   local root = tmp .. "/a"
   assert(Fs.mkdirs(root))
@@ -492,48 +622,6 @@ local function test_a_closure_store_is_the_same_bytes_each_time_it_is_written(tm
       "(SELECT count(*) FROM uses)"))
   assert(db:close())
   assert(table.concat(support.nth(counts, 1):as_texts(), " ") == "1 1 1 3", table.concat(support.nth(counts, 1):as_texts(), " "))
-end
-
---- The key of a test given a closure store holds the store by its bytes,
---- not its address: an edit to the code that writes it that writes the
---- same bytes (a comment in internal/build/schema.tl, which salts the address)
---- moves the address and leaves the key; a change to the rows it
---- carries moves both.
-local function test_a_key_holds_a_closure_store_by_its_bytes(tmp: string)
-  local root = tmp .. "/a"
-  assert(Fs.mkdirs(root))
-  assert(Fs.write(root .. "/greet_test.tl", 'local greet = require("greet")\n' ..
-      "local function test_hello()\n  assert(greet.hello() ~= \"\")\nend\n"))
-  local names = { "greet", "greet_test" }
-  assert(work.close(build_and_write(root, "world", tmp .. "/whole.db")))
-  local digests = declared_key.digests(tmp)
-  --- The address of the store written under `salt` at `out`, and the
-  --- key of a test given it.
-  local function keyed(salt: string, out: string): string, string
-    local basis = assert(closure_store.basis(tmp .. "/whole.db"))
-    local address = closure_store.address(basis, names, salt)
-    assert(closure_store.write(tmp .. "/whole.db", out, names, basis))
-    local key, why = declared_key.compute(digests, {
-      id = "greet_test test_hello", group = "greet_test", module_key = "module",
-      runtime = "runtime", compiler = "", host = "host", epoch = "1-00000000",
-      timeout_ns = Clock.seconds(30), library = "", declaration = "", environment = {},
-      effective = { files = {}, reads = {}, host = {}, env = {}, network = {}, tool = false,
-        store = false, caches = {}, cache_paths = {} },
-      closure_store = declared_key.store_digest(digests, out),
-    })
-    assert(key ~= nil, why)
-    return address, key
-  end
-  local address, key = keyed("the writer", tmp .. "/first.db")
-  local commented, commented_key = keyed("the writer, commented", tmp .. "/commented.db")
-  assert(commented ~= address, "the writer's edit left the address")
-  assert(commented_key == key, "an edit to the writer that writes the same bytes moved the key")
-  local db = assert(Sqlite.open(tmp .. "/whole.db", { writable = true }))
-  assert(db:exec("UPDATE modules SET bytecode = deflate(chunk(bytecode) || X'00') WHERE path = 'greet'"))
-  assert(db:close())
-  local moved, moved_key = keyed("the writer", tmp .. "/moved.db")
-  assert(moved ~= address, "a row of the closure left the address")
-  assert(moved_key ~= key, "a change to the store's bytes left the key")
 end
 
 --- The basis of a projection is kept beside it, at once where the file holds its writer's signature, else once it is
@@ -726,15 +814,13 @@ local function test_a_code_edit_in_a_seed_file_moves_the_key_of_a_reader_alone(t
   local function keyed(group: string, names: {string}, image: string): string
     set_image_hash(whole, image)
     local basis = assert(closure_store.basis(whole))
-    local out = tmp .. "/" .. group .. "-" .. image:sub(1, 8) .. ".db"
-    assert(closure_store.write(whole, out, names, basis))
     local key, why = declared_key.compute(digests, {
       id = group .. " test", group = group, module_key = "module",
       runtime = "runtime", compiler = "", host = "host", epoch = "1-00000000",
       timeout_ns = Clock.seconds(30), library = "", declaration = "", environment = {},
       effective = { files = {}, reads = {}, host = {}, env = {}, network = {}, tool = false,
         store = false, caches = {}, cache_paths = {} },
-      closure_store = declared_key.store_digest(digests, out),
+      closure_store = closure_store.address(basis, names, "salt"),
     })
     assert(key ~= nil, why)
     return key
