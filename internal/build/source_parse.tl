@@ -67,12 +67,10 @@ local record SourceParse
   --- What a caller knows of the file `file`, whose text is `text`.
   type Extras = function(file: string, text: string): Extra
 
-  --- An error or a warning of a module.
+  --- An error of a module.
   record Problem
-    --- `error`, or the kind of the warning (`unused`, `unread`, `branch`, `hint`).
-    kind: string
     --- The stage that found an error: `syntax`, `scoped`, `declared` or `checked`; `build` for a refusal of
-    --- the build's own ([`internal.build.build_codes`]); `warning` for a warning.
+    --- the build's own ([`internal.build.build_codes`]).
     stage: string
     code: string
     msg: string
@@ -439,7 +437,7 @@ function SourceParse.parse(source: SourceParse.Source): SourceParse.Parsed
   for _, e in ipairs(read.errors) do
     local o = e.other
     syntax[#syntax + 1] = {
-      kind = "error", stage = "syntax", code = tostring(e.code), msg = e.msg, fix = e.fix, y = e.y, x = e.x, offset = e.offset,
+      stage = "syntax", code = tostring(e.code), msg = e.msg, fix = e.fix, y = e.y, x = e.x, offset = e.offset,
       length = e.length, removed = false, repair = e.repair,
       other = if o ~= nil then { y = o.y, x = o.x, offset = o.offset, length = o.length } else nil end,
     }

@@ -56,9 +56,9 @@ local function test_a_value_that_may_be_nil_is_no_argument_for_a_parameter_that_
   refused(head .. "local x = greet(nil)\n", "nil_not_allowed", "nil is given as argument 1 of `greet`")
   refused(head .. "local x = greet(s)\n", "nil_not_allowed", "`s` is `string?`, so it may be nil, where `string` is wanted as argument 1 of `greet`")
   refused(head .. "local function put(n: integer, name: string)\nend\nput(1, s)\n", "nil_not_allowed")
-  local method = head .. "local record Box\n  put: function(Box, string)\nend\nlocal box: Box = { put = function(_b: Box, _n: string) end }\n"
+  local method = head .. "local record Box\n  put: function(Box, string)\nend\nlocal box: Box = { put = function(_b: Box, _n: string) end }\nlocal other = box\n"
   refused(method .. "box:put(s)\n", "nil_not_allowed", "as argument 1 of `box:put`")
-  refused(method .. "box.put(box, s)\n", "nil_not_allowed", "as argument 2 of `box.put`")
+  refused(method .. "box.put(other, s)\n", "nil_not_allowed", "as argument 2 of `box.put`")
   refused(head .. "local function all(...: string): integer\n  return 0\nend\nlocal n = all(\"a\", s)\n", "nil_not_allowed",
     "as argument 2 of `all`")
   accepted(head .. "local function opt(name?: string)\nend\nopt(s)\nopt(nil)\nopt()\n")

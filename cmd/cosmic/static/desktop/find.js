@@ -1,6 +1,7 @@
 // Find in the window in front: Cmd-F, or Ctrl-F, or the button in its title bar. The matches are marked by the browser's own highlight
 // API, so nothing in the window is another for it, and what is out of sight (`content-visibility`) is found as well, and so are the notes
 // of the pen on the text of a terminal (marks.js).
+import {made as el} from './dom.js';
 import {PHONE} from './phone.js';
 
 const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
@@ -106,7 +107,6 @@ export function finder(root, says, moved = () => {}) {
  *  typed for the page before, are `held`: neither the page nor any key but Enter in the field has them looked for.
  *  `all(text)` looks everywhere: Shift with the same keys. */
 export function finding(front, all) {
-  const el = (name, more) => Object.assign(document.createElement(name), more);
   const bar = el('search', {className: 'find'}), field = el('input', {type: 'text', placeholder: 'Find', ariaLabel: 'Find in this window', spellcheck: false, autocapitalize: 'off', autocomplete: 'off', enterKeyHint: 'search'});
   const count = el('span', {className: 'count'}), before = el('button', {textContent: '↑', ariaLabel: 'The one before'}), next = el('button', {textContent: '↓', ariaLabel: 'The next one'}), wide = el('button', {textContent: 'Everywhere', title: 'Search all windows and files'}), done = el('button', {textContent: '×', ariaLabel: 'Close'});
   field.setAttribute('autocorrect', 'off'); count.setAttribute('role', 'status'); bar.append(field, count, before, next, wide, done);

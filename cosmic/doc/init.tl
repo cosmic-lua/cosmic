@@ -945,7 +945,7 @@ end
 
 --- A line for each `cosmic.<name>` module of `index` that `skip` does not name (by `name`), as a list to pick a module
 --- from: `cosmic.<name>: ` and the start of what it is for, its first clause past a few words and at most about 60
---- bytes. Some hold more under them (`cosmic.web.route`), which a lookup of the module names. One string, a line each.
+--- bytes. Some hold more under them ([`cosmic.web.csrf`]), which a lookup of the module names. One string, a line each.
 function Doc.library(index: {Doc.Summary}, skip?: {string: boolean}): string
   local out: mut {string} = {}
   for _, summary in ipairs(index) do

@@ -61,14 +61,9 @@ local function map_fn(
       items[k] = on_item(item)
     end
     local tail = alt.tail
-    local narrows = alt.narrows
     rets[i] = {
       items = items,
       tail = if tail ~= nil then on_item(tail) else nil end,
-      -- `v is T` is invariant in T; `asserts v is T` is covariant.
-      narrows = if narrows ~= nil then {
-        param = narrows.param, to = if narrows.asserts then on_item(narrows.to) else narrows.to end, asserts = narrows.asserts,
-      } else nil end,
     }
   end
   return w.store:fn({
@@ -242,8 +237,8 @@ end
 --- without a bound, then two bounded by other interfaces.
 local function binders(w: World): {{Types.TParam}}
   return {
-    { { bounds = { use(w, "Stream.Reader") } }, {} },
-    { { bounds = { use(w, "Event") } }, { bounds = { use(w, "Ordered") } } },
+    { { bound = use(w, "Stream.Reader") }, {} },
+    { { bound = use(w, "Event") }, { bound = use(w, "Ordered") } },
   }
 end
 
@@ -254,7 +249,7 @@ local PLAIN <const>: {string} = {
 }
 
 --- A random type over the fixture: generic listings (`Source`, `Box`, `Wrapped`, `Gen`, `Ring`), functions with
---- omittable parameters, a rest, several or tailed alternatives and narrowing declarations, `mut`
+--- omittable parameters, a rest, several or tailed alternatives, `mut`
 --- collections, unions, and, where `c` allows, type variables and `invalid`.
 local function relation_type(c: Cursor, depth: integer): Type
   local s = c.w.store
@@ -315,18 +310,15 @@ local function relation_type(c: Cursor, depth: integer): Type
     rest = relation_type(c, depth + 1)
   end
   local alts: {Types.Alt} = {}
-  local shape = pick(c, 6)
+  local shape = pick(c, 5)
   if shape == 0 then
     alts = {}
-  elseif shape == 1 and #params > 0 then
-    alts = { { items = {}, narrows = { param = pick(c, #params) + 1, to = relation_type(c, depth + 1),
-      asserts = pick(c, 2) == 0 } } }
-  elseif shape == 2 then
+  elseif shape == 1 then
     alts = { { items = { relation_type(c, depth + 1), relation_type(c, depth + 1) } },
       { items = { relation_type(c, depth + 1), relation_type(c, depth + 1) } } }
-  elseif shape == 3 then
+  elseif shape == 2 then
     alts = { { items = { relation_type(c, depth + 1) }, tail = relation_type(c, depth + 1) } }
-  elseif shape == 4 then
+  elseif shape == 3 then
     alts = { { items = {} } }
   else
     alts = { { items = { relation_type(c, depth + 1) } } }
@@ -348,6 +340,9 @@ local function relation_pool(w: World, draws: {integer}, count: integer, vars: b
   for _ = 1, count do
     add(relation_type(c, 0))
   end
+  -- Two uses of a declaration that takes its argument exactly, which the draws alone seldom make twice.
+  add(use(w, "List", { relation_type(c, 3) }))
+  add(use(w, "List", { relation_type(c, 3) }))
   if vars then
     for depth = 0, 1 do
       for index = 0, 1 do
@@ -724,8 +719,7 @@ local function malformed(w: World, r: Relation.Refusal): string
   local code = r.code
   -- A leaf that is a comparison of two types failed that comparison, except where the rule is that
   -- the types differ (a mut collection and a generic compare by identity, not by the relation).
-  local by_identity = code == "invariant_mut" or code == "invariant_key" or code == "invariant_generic" or
-    code == "invariant_narrows"
+  local by_identity = code == "invariant_mut" or code == "invariant_key" or code == "invariant_generic"
   if not by_identity and w.judge:subtype(r.sub, r.super) then
     return code .. " names " .. Types.display(r.sub) .. " against " .. Types.display(r.super) .. ", which is related"
   end
@@ -871,21 +865,6 @@ end
 
 -- A refusal replayed ----------------------------------------------------------------------------------
 
---- The type a `tail` or `narrows` step reaches in the alternative, or nil.
-local function in_list(alt: Types.Alt?, kind: Relation.StepKind): Type?
-  if alt == nil then
-    return nil
-  end
-  if kind == "tail" then
-    return alt.tail
-  end
-  local narrows = alt.narrows
-  if narrows ~= nil then
-    return narrows.to
-  end
-  return nil
-end
-
 --- Follows `path` from the pair `a` and `b` and returns the pair it reaches, or nil and why not. `start` is the
 --- alternative of the function given where the path begins inside a list. "skip" says that the
 --- replay does not follow that step, and is not a failure.
@@ -998,9 +977,9 @@ local function replay(
       else
         return nil, nil, "skip"
       end
-    elseif kind == "tail" or kind == "narrows" then
-      local from = in_list(given_alt, kind)
-      local to = in_list(wanted_alt, kind)
+    elseif kind == "tail" then
+      local from = if given_alt ~= nil then given_alt.tail else nil end
+      local to = if wanted_alt ~= nil then wanted_alt.tail else nil end
       if from ~= nil and to ~= nil then
         a, b = from, to
         given_alt, wanted_alt = nil, nil

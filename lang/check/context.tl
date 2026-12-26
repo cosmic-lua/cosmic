@@ -12,7 +12,6 @@ local NearNames = require("lang.near_names")
 local Relation = require("lang.relation")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
-local Warnings = require("lang.warnings")
 local type Sql = require("lang.sql")
 local type Type = Types.Type
 local type Alt = Types.Alt
@@ -204,12 +203,6 @@ local record Loop
   mut scoped?: boolean
 end
 
---- A call that tests a value: the argument it narrows, and the type it takes it to ([`Types.Narrows`]).
-local record Guarded
-  arg: Ast.Exp
-  to: Type
-end
-
 --- The edges of an `and` or an `or`: the state after it, and the states where it is true and false.
 local record Edges
   post: Flow.State
@@ -249,12 +242,6 @@ end
 local record Frame
   --- What it may return: a set of lists. Empty, it never returns.
   alts: {Alt}
-  --- The narrowing declaration it makes good, the id of the parameter it names and the type that parameter was
-  --- declared with, or nil.
-  narrows: Types.Narrows?
-  narrowed_id: integer
-  narrowed_name: string
-  narrowed_type: Type?
   --- The type of each value `...` stands for, or nil where it has no rest parameter.
   rest: Type?
   --- Whether it is the module's own chunk, whose `return` is what `require` returns.
@@ -455,8 +442,6 @@ local record Ctx
   keys: mut {integer: string}
   --- The edges of the `and`s and `or`s evaluated, by the id of the node.
   edges: mut {integer: Edges}
-  --- The calls that narrow an argument, by the id of the node.
-  guards: mut {integer: Guarded}
   --- The ties each local has been in ([`Tie`]), by its id. The one it is in at a place is the one whose fact stands there.
   ties: mut {integer: mut {Tie}}
   --- By the id of a function: the locals it reads from outside (named where it is made), and those an assignment may
@@ -482,7 +467,7 @@ local record Ctx
   --- The parameters of the functions checked, by the id of the binding of the parameter, and the return values and fields
   --- written, by the id of the value's expression or the target's.
   boundaries: mut {integer: Boundary}
-  --- The type of each expression typed, by the id of its node, and the warnings found.
+  --- The type of each expression typed, by the id of its node.
   types: mut {integer: Type}
   --- The function each call took, by the id of the call node ([`Check.Checked.callees`]).
   callees: mut {integer: Type}
@@ -515,7 +500,7 @@ local record Ctx
   --- read as the key of its name ([`lang.check.unfilled`]).
   field_maps: mut {integer: boolean}
   --- The statement that drops every value of the call on purpose, by the id of the one local that a call which may return a
-  --- failure is given to: what the warning of one that nothing reads names.
+  --- failure is given to: what the error of one that nothing reads names.
   discards: mut {integer: string}
   --- The lists of each call whose first value alone was kept, by the id of its node ([`ValueLists.kept_value`]).
   kept: mut {integer: {Types.Alt}}
@@ -547,10 +532,11 @@ local record Ctx
   moves: mut {integer: Ast.Node}
   --- Whether the type of each node is kept in `types`.
   typed: boolean
-  --- The field read last in a chain and the type of the value it was read from, for the hint of a method called with `.`.
+  --- The field read last in a chain and the type of the value it was read from, for the refusal of a method called with `.`.
   mut field_node: Ast.Node?
   mut field_base: Type?
-  warnings: {Warnings.Warning}
+  --- The errors that leave every type known, kept apart from `errors` until the module is checked.
+  spelled: mut {Codes.Error}
   mut unite: function(Type, Type): Type
   mut covers: function(Type, Type): boolean
   --- What [`lang.generics`] reads types through, made when a generic call first needs it.
@@ -571,7 +557,6 @@ local record Context
   type Grow = Grow
   type Loop = Loop
   type Lost = Lost
-  type Guarded = Guarded
   type Edges = Edges
   type Tie = Tie
   type Ranged = Ranged

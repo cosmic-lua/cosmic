@@ -1525,21 +1525,6 @@ local function test_with_holes_marks_a_table_with_no_hole_as_a_plain_array()
   assert(holey == '["a",null,"c",null,"e"]', "one that had a hole when marked still writes null")
 end
 
---- A copy [`Json.set`] or [`Json.remove`] makes of an array marked as one
---- that may have holes keeps that mark, so its holes still write `null`.
-local function test_a_changed_copy_of_an_array_with_holes_keeps_its_mark()
-  local row = holed({ [1] = "a", [3] = "c" })
-  local set, set_why = Json.set({ row = row }, { "row", 4 }, "d")
-  assert(set ~= nil, set_why)
-  assert(encoded(set) == '{"row":["a",null,"c","d"]}', encoded(set))
-  local removed, removed_why = Json.remove(row, { 1 })
-  assert(removed ~= nil, removed_why)
-  assert(encoded(removed) == '[null,"c"]', encoded(removed))
-  local plain, plain_why = Json.set(Json.array({ "a", "b" }), { 2 }, "c")
-  assert(plain ~= nil, plain_why)
-  assert(encoded(plain) == '["a","c"]', "a plain array's copy stays a plain array")
-end
-
 local function test_with_holes_refuses_a_key_below_1_naming_it()
   local _, zero = Json.with_holes({ [0] = "x" })
   assert(tostring(zero) == "json: an array with holes has keys from 1 up, not 0", tostring(zero))
@@ -1711,9 +1696,6 @@ local function test_diff_names_each_difference_by_json_pointer()
   assert(nth(differences, 1).want == 1 and nth(differences, 1).got == 2)
   assert(nth(differences, 2).want == "admin" and nth(differences, 2).got == "user")
   assert(nth(differences, 4).want == nil and nth(differences, 4).got == 3)
-  -- Each path is one Json.from_pointer reads back.
-  local steps = assert(Json.from_pointer(decoded('{"users": [{"role": 1}]}'), nth(differences, 2).path))
-  assert(steps[1] == "users" and steps[2] == 1 and steps[3] == "role")
 end
 
 local function test_diff_tells_a_missing_member_from_a_null()

@@ -234,9 +234,7 @@ end
 local function test_ddl_sqlite_refuses_is_refused()
   says('local Sqlite = require("cosmic.sqlite")\nlocal schema Bad "CREATE TABLE t (x"\nprint(Sqlite, Bad)\n',
     "sql_schema", "SQLite refuses the DDL of the schema `Bad`: incomplete input")
-  says('local Sqlite = require("cosmic.sqlite")\nlocal Bad <const> = Sqlite.schema("CREATE TABLE t (x")\nprint(Bad)\n',
-    "sql_schema", "SQLite refuses the schema's DDL")
-  says('local Sqlite = require("cosmic.sqlite")\nlocal Bad <const> = Sqlite.schema("ATTACH \'x.db\' AS x")\nprint(Bad)\n',
+  says('local Sqlite = require("cosmic.sqlite")\nlocal schema Bad "ATTACH \'x.db\' AS x"\nprint(Sqlite, Bad)\n',
     "sql_schema", "too many attached databases")
   says('local Sqlite = require("cosmic.sqlite")\nlocal schema Bad "CREATE VIRTUAL TABLE temp.x ' ..
       'USING csv(filename=\'x.csv\'); CREATE TABLE t (y)"\nprint(Sqlite, Bad)\n',
@@ -293,11 +291,11 @@ end
 
 --- DDL that holds a NUL, runs forever or creates no table is refused, and the check goes on.
 local function test_ddl_that_cannot_run_is_refused_without_stopping_the_check()
-  says('local Sqlite = require("cosmic.sqlite")\nlocal Bad <const> = Sqlite.schema("CREATE TABLE t (x)\\0")\nprint(Bad)\n',
+  says('local Sqlite = require("cosmic.sqlite")\nlocal schema Bad "CREATE TABLE t (x)\\0"\nprint(Sqlite, Bad)\n',
     "sql_schema", "cannot hold a NUL")
-  says('local Sqlite = require("cosmic.sqlite")\nlocal Bad <const> = Sqlite.schema("CREATE TABLE t AS WITH RECURSIVE ' ..
-      'c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c")\nprint(Bad)\n', "sql_schema", "ran past")
-  says('local Sqlite = require("cosmic.sqlite")\nlocal Bad <const> = Sqlite.schema("CREATE VIEW v AS SELECT 1")\nprint(Bad)\n',
+  says('local Sqlite = require("cosmic.sqlite")\nlocal schema Bad "CREATE TABLE t AS WITH RECURSIVE ' ..
+      'c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c"\nprint(Sqlite, Bad)\n', "sql_schema", "ran past")
+  says('local Sqlite = require("cosmic.sqlite")\nlocal schema Bad "CREATE VIEW v AS SELECT 1"\nprint(Sqlite, Bad)\n',
     "sql_schema", "creates no table")
 end
 

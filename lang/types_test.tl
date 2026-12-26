@@ -198,23 +198,12 @@ local function test_alternatives_display_as_a_union_of_lists_with_true_before_fa
   same(shown(s:fn({ rets = { { items = { s:union({ s.string, s.integer }) } } } })), "function(): integer | string")
 end
 
-local function test_a_narrowing_declaration_names_its_parameter_by_position()
-  local w = world()
-  local s = w.store
-  local reader = named(w, "Stream.Reader")
-  same(shown(s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = reader, asserts = false } } } })),
-    "function(p1: any): p1 is Stream.Reader")
-  same(shown(s:fn({ params = { { type = s:optional(reader) }, { type = s.string } },
-    rets = { { items = {}, narrows = { param = 2, to = s.string, asserts = true } } } })),
-    "function(Stream.Reader?, p2: string): asserts p2 is string")
-end
-
 local function test_a_generic_function_names_its_variables_by_binder_and_bound()
   local w = world()
   local s = w.store
   local a = s:var(0, 0)
   same(shown(s:fn({ tparams = { {} }, params = { { type = s:array(a) }, { type = a } } })), "function<T>({T}, T)")
-  same(shown(s:fn({ tparams = { { bounds = { named(w, "Stream.Reader") } }, {} },
+  same(shown(s:fn({ tparams = { { bound = named(w, "Stream.Reader") }, {} },
     params = { { type = s:var(0, 1) } }, rets = { { items = { s:var(0, 0) } } } })),
     "function<T is Stream.Reader, U>(U): T")
   local inner = s:fn({ tparams = { {} }, params = { { type = s:var(1, 0) }, { type = s:var(0, 0) } } })
@@ -307,7 +296,7 @@ local function test_equal_parts_make_one_object_for_each_form()
   twice(function(): Types.Type return s:var(1, 2) end)
   twice(function(): Types.Type return named(w, "Pair", { s.string, s.integer }) end)
   twice(function(): Types.Type
-    return s:fn({ tparams = { { bounds = { named(w, "Stream.Reader") } } }, params = { { type = s:var(0, 0), omittable = true } },
+    return s:fn({ tparams = { { bound = named(w, "Stream.Reader") } }, params = { { type = s:var(0, 0), omittable = true } },
       rest = s.string, rets = { { items = { s.integer }, tail = s.string } } })
   end)
 end
@@ -479,31 +468,6 @@ local function test_an_omittable_parameter_is_typed_optional_inside()
   assert(f ~= s:fn({ params = { { type = s:optional(s.string) } } }), "string? is required, name?: string is not")
 end
 
-local function test_a_narrowing_declaration_answers_a_boolean_or_nothing()
-  local s = Types.new()
-  local is_string = s:fn({ params = { { type = s.any } }, rets = { { items = { s.integer }, narrows = { param = 1, to = s.string, asserts = false } } } })
-  local alt = a_fn(is_string).rets[1]
-  assert(alt ~= nil and #alt.items == 1 and alt.items[1] == s.boolean, "the store fills the value list in")
-  local asserts_string = s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = s.string, asserts = true } } } })
-  local asserting = a_fn(asserts_string).rets[1]
-  assert(asserting ~= nil and #asserting.items == 0)
-  assert(is_string ~= asserts_string)
-  assert(raises(function()
-    local _ = s:fn({ rets = { { items = {}, narrows = { param = 0, to = s.string, asserts = true } } } })
-  end, "parameter"))
-  assert(raises(function()
-    local _ = s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 2, to = s.string, asserts = true } } } })
-  end, "names parameter 2 of 1"))
-end
-
-local function test_a_narrowing_declaration_is_the_whole_return_list()
-  local s = Types.new()
-  assert(raises(function()
-    local _ = s:fn({ params = { { type = s.any } }, rets = { { items = { s.string } },
-      { items = {}, narrows = { param = 1, to = s.string, asserts = true } } } })
-  end, "whole return list"))
-end
-
 local function test_a_function_type_holds_no_parameter_names()
   local s = Types.new()
   assert(s:fn({ params = { { type = s.string } } }) == s:fn({ params = { { type = s.string } } }))
@@ -578,15 +542,13 @@ local function test_the_text_of_each_form_is_the_draft_s()
   same(Types.encode(s:optional(s.string)), "(union string nil)")
   same(Types.encode(named(w, "Pair", { s.string, s.integer })), '(ref "m" "Pair" string integer)')
   same(Types.encode(s:var(1, 2)), "(var 1 2)")
-  same(Types.encode(s:fn({ tparams = { { bounds = { reader } } }, params = { { type = s:var(0, 0) } },
+  same(Types.encode(s:fn({ tparams = { { bound = reader } }, params = { { type = s:var(0, 0) } },
     rets = { { items = { s:var(0, 0) } } } })), '(fn (tp (ref "cosmic.stream" "Stream.Reader")) ((var 0 0)) (rets ((var 0 0))))')
   same(Types.encode(s:fn({ tparams = { {} }, params = { { type = s.string, omittable = true } }, rest = s.integer,
     rets = { { items = { s.string }, tail = s.integer } } })),
     "(fn (tp _) ((opt (union string nil)) (rest integer)) (rets (string (... integer))))")
   same(Types.encode(s:fn({ rets = {} })), "(fn (tp) () (rets))")
   same(Types.encode(s:fn({})), "(fn (tp) () (rets ()))")
-  same(Types.encode(s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = s.string, asserts = true } } } })),
-    "(fn (tp) (any) (rets ((asserts 1 string))))")
 end
 
 local function test_the_plans_example_of_alternatives_is_the_text_of_a_function()
@@ -630,7 +592,7 @@ local function test_text_decodes_to_the_same_type_in_the_store_and_in_another()
   local samples = {
     s.integer, s:optional(s.string), s:map(s.string, s:array(named(w, "Node"), true), true),
     named(w, "Pair", { s.string, named(w, "List", { named(w, "Tree") }) }),
-    s:fn({ tparams = { { bounds = { named(w, "Stream.Reader") } }, {} }, params = { { type = s:var(0, 1), omittable = true } },
+    s:fn({ tparams = { { bound = named(w, "Stream.Reader") }, {} }, params = { { type = s:var(0, 1), omittable = true } },
       rest = s:var(0, 0), rets = { { items = { s:atom("true"), s:var(0, 0) } }, { items = { s:atom("false"), s.any } } } }),
     s:union({ named(w, "File"), named(w, "Color"), s.integer, s:atom("nil") }),
   }
@@ -1106,7 +1068,7 @@ local function test_a_bound_is_an_interface_with_no_arguments()
   local w = world()
   local s = w.store
   local function bounded(bound: Types.Type)
-    local _ = s:fn({ tparams = { { bounds = { bound } } } })
+    local _ = s:fn({ tparams = { { bound = bound } } })
   end
   bounded(named(w, "Stream.Reader"))
   assert(raises(function() bounded(s.string) end, "bounded by an interface"))
@@ -1118,33 +1080,10 @@ local function test_a_bound_is_an_interface_with_no_arguments()
   assert(raises(function() bounded(s:named(iface, { s.integer })) end, "no arguments"))
   local r = s:declare("record", "m", { "B" })
   assert(raises(function()
-    s:define(r, { tparams = { { name = "T", bounds = { named(w, "Node") } } }, supers = {}, fields = {}, methods = {}, values = {} })
+    s:define(r, { tparams = { { name = "T", bound = named(w, "Node") } }, supers = {}, fields = {}, methods = {}, values = {} })
   end, "bounded by an interface"))
   local t, why = s:decode('(fn (tp (ref "m" "Node")) () (rets ()))')
   assert(t == nil and why:find("bounded by an interface", 1, true) ~= nil, why)
-end
-
---- Several bounds are a set: a store holds them sorted by how they display, each once, so their order and a repeat make
---- one type, and the text of a function or a declaration reads back as the type it was.
-local function test_several_bounds_are_a_set_and_read_back()
-  local w = world()
-  local s = w.store
-  local reader = named(w, "Stream.Reader")
-  local function generic(bounds: {Types.Type}): Types.Type
-    return s:fn({ tparams = { { bounds = bounds } }, params = { { type = s:var(0, 0) } } })
-  end
-  local both = generic({ s:atom("Ordered"), reader, s:atom("Key") })
-  assert(generic({ s:atom("Key"), reader, s:atom("Ordered"), reader }) == both)
-  local text = Types.encode(both)
-  same(text, '(fn (tp (and Key Ordered (ref "cosmic.stream" "Stream.Reader"))) ((var 0 0)) (rets ()))')
-  same(shown(both), "function<T is Key & Ordered & Stream.Reader>(T)")
-  local back, why = s:decode('(fn (tp (and (ref "cosmic.stream" "Stream.Reader") Ordered Key Ordered)) ((var 0 0)) (rets ()))')
-  assert(back == both, why)
-  local r = s:declare("record", "m", { "Sorted" }, 1)
-  s:define(r, { tparams = { { name = "K", bounds = { s:atom("Ordered"), s:atom("Key") } } }, supers = {}, fields = {},
-    methods = {}, values = {} })
-  local decl_text = Types.encode_declaration(r)
-  assert(decl_text:find('(tparams (tparam "K" Key Ordered))', 1, true) ~= nil, decl_text)
 end
 
 -- shared parts -----------------------------------------------------------------------------------
@@ -1359,7 +1298,7 @@ local function test_a_builtin_bound_is_encoded_and_decoded()
   local s = Types.new()
   local names: {Types.Atom_tag} = { "Ordered", "Numeric" }
   for _, name in ipairs(names) do
-    local made = s:fn({ tparams = { { bounds = { s:atom(name) } } }, params = { { type = s:var(0, 0) } } })
+    local made = s:fn({ tparams = { { bound = s:atom(name) } }, params = { { type = s:var(0, 0) } } })
     local text = Types.encode(made)
     assert(text:find("(tp " .. name .. ")", 1, true) ~= nil, text)
     assert(s:decode(text) == made, text)
@@ -1397,9 +1336,6 @@ local function test_the_parameter_names_of_a_field_are_kept_and_shown_but_are_no
   local box_there, box_why = second:decode_declaration(box_text)
   local read_back = assert(assert(assert(assert(box_there, box_why).body).methods[1]).params)
   assert(read_back[1] == "self" and read_back[2] == "by")
-  -- A narrowing return names the parameter as its declaration does.
-  local is_text = s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = s.string, asserts = false } } } })
-  same(Types.display(is_text, nil, nil, { "v" }), "function(v: any): v is string")
 end
 
 local function test_a_layered_store_finds_the_base_types_and_keeps_its_own_from_the_base()

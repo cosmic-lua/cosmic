@@ -24,10 +24,7 @@ local record module
     has_top_level_return?: boolean
     --- True only for a module [`internal.build.doctest`] produced from a
     --- guide (`doc/guides/*.md`, `doc/guides/internal/*.md`) rather than read off disk as `.tl`
-    --- source: [`internal.build.importer.compile`] widens its warning discount for
-    --- exactly this module, and only this one, to cover the one
-    --- `print`-shadowing warning that generated shape always carries --
-    --- see [`Pipeline.generate`] ([`internal.build.pipeline`]).
+    --- source.
     generated?: boolean
     mut key?: string
     --- `key` less the compiler: the digest of the kinds and sources of

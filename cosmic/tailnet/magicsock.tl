@@ -490,14 +490,24 @@ local function better(a: string, a_ns: integer, b?: string, b_ns?: integer): boo
   return a_points > b_points
 end
 
---- The keys of `map`, sorted, so iteration does not depend on the hash.
-local function sorted_keys<K is Key & Ordered, V>(map: {K: V}): {K}
-  local keys: mut {K} = {}
-  for k in pairs(map) do
-    keys[#keys + 1] = k
+--- The names that key `map`, sorted, so iteration does not depend on the hash.
+local function sorted_names<V>(map: {string: V}): {string}
+  local names: mut {string} = {}
+  for name in pairs(map) do
+    names[#names + 1] = name
   end
-  table.sort(keys)
-  return keys
+  table.sort(names)
+  return names
+end
+
+--- The ids that key `map`, sorted.
+local function sorted_ids<V>(map: {integer: V}): {integer}
+  local ids: mut {integer} = {}
+  for id in pairs(map) do
+    ids[#ids + 1] = id
+  end
+  table.sort(ids)
+  return ids
 end
 
 --- Whether `region` can be home: a DERP server, not to be avoided.
@@ -762,7 +772,7 @@ local class Socket
     if peer.disco == "" then return end
     peer.last_full_ping = now
     local sent = false
-    for _, key in ipairs(sorted_keys(peer.paths)) do
+    for _, key in ipairs(sorted_names(peer.paths)) do
       local path = peer.paths[key]!
       if self:stale(path, now) then
         self:drop_path(peer, key)
@@ -970,7 +980,7 @@ local class Socket
         end
       end
     end
-    for _, k in ipairs(sorted_keys(peer.called)) do
+    for _, k in ipairs(sorted_names(peer.called)) do
       if peer.called[k] == false then
         peer.called[k] = nil
         self:drop_path(peer, k)
@@ -1134,7 +1144,7 @@ local class Socket
     local round: Round = { started = now, pending = {}, latency = {}, found = {} }
     self.round = round
     local regions = map.regions or {}
-    for _, id in ipairs(sorted_keys(regions)) do
+    for _, id in ipairs(sorted_ids(regions)) do
       local region = regions[id]!
       if not region.no_measure_no_home then
         for _, node in ipairs(region.nodes) do
@@ -1217,7 +1227,7 @@ local class Socket
         if had == nil or d < had then best_recent[id] = d end
       end
     end
-    local ids = sorted_keys(regions)
+    local ids = sorted_ids(regions)
     local old = if regions[self.home] ~= nil then self.home else 0 end
     local best, best_any, old_latency = 0, 0, 0
     for _, id in ipairs(ids) do
@@ -1299,7 +1309,7 @@ local class Socket
       if on ~= nil then on(self:endpoints()) end
     end
     local now = self.clock()
-    for _, public in ipairs(sorted_keys(self.call_waiting)) do
+    for _, public in ipairs(sorted_names(self.call_waiting)) do
       self.call_waiting[public] = nil
       local peer = self.peers[public]
       if peer ~= nil then self:call_me_maybe(peer, now) end
@@ -1513,7 +1523,7 @@ local class Socket
 
   --- Internal: starts the tasks of connections that have none.
   function start_conns(self)
-    for _, region in ipairs(sorted_keys(self.derps)) do
+    for _, region in ipairs(sorted_ids(self.derps)) do
       local c = self.derps[region]!
       if c.task == nil then
         c.notifier = Poll.notifier()
@@ -1609,7 +1619,7 @@ local class Socket
     end
     -- Closed over a snapshot, and quietly, as [`rebind`] does.
     local queued = false
-    for _, id in ipairs(sorted_keys(self.derps)) do
+    for _, id in ipairs(sorted_ids(self.derps)) do
       if gone(id) then
         local c = self.derps[id]!
         if #c.queue > 0 then queued = true end
@@ -1670,14 +1680,14 @@ local class Socket
           end
         end
       end
-      for _, key in ipairs(sorted_keys(state.paths)) do
+      for _, key in ipairs(sorted_names(state.paths)) do
         if self:stale(state.paths[key]!, now) then self:drop_path(state, key) end
       end
       next_peers[p.public] = state
     end
     self.peers = next_peers
     self.by_disco = {}
-    for _, public in ipairs(sorted_keys(next_peers)) do
+    for _, public in ipairs(sorted_names(next_peers)) do
       local state = next_peers[public]!
       if state.disco ~= "" then
         local list = self.by_disco[state.disco] or {}
@@ -1773,7 +1783,7 @@ local class Socket
     -- not those a ping alone made, which anyone may have replayed from
     -- an address of their choice.
     local targets: mut {string} = {}
-    for _, key in ipairs(sorted_keys(peer.paths)) do
+    for _, key in ipairs(sorted_names(peer.paths)) do
       local path = peer.paths[key]!
       if not self:stale(path, now) and (path.listed or path.call_me_maybe_at ~= nil or path.latency ~= nil) then
         targets[#targets + 1] = key
@@ -1918,7 +1928,7 @@ local class Socket
     local queued = false
     local listed, _ = self.interfaces()
     local held = addresses_up(listed)
-    for _, region in ipairs(sorted_keys(self.derps)) do
+    for _, region in ipairs(sorted_ids(self.derps)) do
       local c = self.derps[region]!
       local client = c.client
       local host = if client ~= nil then client.local_host else nil end
@@ -1986,7 +1996,7 @@ local class Socket
     if self.closed then return end
     local now = self.clock()
     if now >= self.next_link then self:check_link(now) end
-    for _, region in ipairs(sorted_keys(self.derps)) do
+    for _, region in ipairs(sorted_ids(self.derps)) do
       local c = self.derps[region]!
       local check = c.check
       if check ~= nil and now >= check.due then
@@ -1994,9 +2004,9 @@ local class Socket
         if region == self.home then self:conn(region).preferred = true end
       end
     end
-    for _, public in ipairs(sorted_keys(self.peers)) do
+    for _, public in ipairs(sorted_names(self.peers)) do
       local peer = self.peers[public]!
-      for _, tx in ipairs(sorted_keys(peer.sent)) do
+      for _, tx in ipairs(sorted_names(peer.sent)) do
         local sp = peer.sent[tx]!
         if now - sp.at >= PING_TIMEOUT_NS then
           peer.sent[tx] = nil
@@ -2007,7 +2017,7 @@ local class Socket
         end
       end
       if peer.count >= MAX_PATHS then
-        for _, key in ipairs(sorted_keys(peer.paths)) do
+        for _, key in ipairs(sorted_names(peer.paths)) do
           if self:stale(peer.paths[key]!, now) then self:drop_path(peer, key) end
         end
       end

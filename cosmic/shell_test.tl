@@ -1,6 +1,5 @@
 --- cosmic.shell's calls do as their commands do, and return nil and a failure, never raise, where they fail.
 local Fs = require("cosmic.fs")
-local Json = require("cosmic.json")
 local Shell = require("cosmic.shell")
 local Bench = require("cosmic.bench")
 
@@ -13,16 +12,7 @@ local function test_split_cuts_at_each_newline()
   assert(#Shell.split("\n\n") == 2 and Shell.split("\n\n")[2] == "")
 end
 
---- sort orders by bytes, a prefix first and a NUL as the least byte, and leaves its list as it was.
-local function test_sort_orders_by_bytes()
-  local list = { "b", "a\0b", "", "a", "ab", "\255", "a" }
-  local sorted = Shell.sort(list)
-  assert(table.concat(sorted, "|") == "|a|a|a\0b|ab|b|\255", string.format("%q", table.concat(sorted, "|")))
-  assert(list[1] == "b" and #list == 7)
-  assert(#Shell.sort({}) == 0)
-end
-
---- The file calls read and write as their commands do.
+--- The file calls read as their commands do.
 local function test_the_file_calls_do_as_their_commands_do(tmp: string)
   assert(Fs.mkdirs(tmp .. "/d/sub"))
   assert(Fs.write(tmp .. "/d/a.tl", "local x = 1\n-- TODO one\n"))
@@ -34,45 +24,11 @@ local function test_the_file_calls_do_as_their_commands_do(tmp: string)
   assert(#here == 3 and here[1] == files[1])
   local lines = assert(Shell.lines(tmp .. "/d/sub/b.tl"))
   assert(#lines == 2 and lines[1] == "-- TODO two" and lines[2] == "last")
-  assert(assert(Shell.wc(tmp .. "/d/a.tl")) == 2 and assert(Shell.wc(tmp .. "/d/sub/b.tl")) == 1)
-  assert(assert(Shell.wc(tmp .. "/d/c.md")) == 0)
   local hits = assert(Shell.grep("TODO", files, { syntax = "plain" }))
   assert(#hits == 2 and hits[2].path == files[2] and hits[2].line == 1 and hits[2].text == "-- TODO two")
-  assert(assert(Shell.sed(tmp .. "/d/a.tl", "(%a+) = 1", "%1 = 2")) == 1)
-  assert(assert(Fs.read(tmp .. "/d/a.tl")) == "local x = 2\n-- TODO one\n")
-  assert(assert(Shell.sed(tmp .. "/d/sub/b.tl", "^last$", "end")) == 1)
-  assert(assert(Fs.read(tmp .. "/d/sub/b.tl")) == "-- TODO two\r\nend")
 end
 
---- Shell.sed reads its pattern and replacement as options.syntax says: Lua, plain text or a regular expression.
-local function test_sed_takes_a_syntax(tmp: string)
-  local path = tmp .. "/s.txt"
-  assert(Fs.write(path, "a.b = 1\nold_name oldname\r\n"))
-  assert(assert(Shell.sed(path, "a.b", "%1", { syntax = "plain" })) == 1)
-  assert(assert(Fs.read(path)) == "%1 = 1\nold_name oldname\r\n")
-  assert(assert(Shell.sed(path, "\\bold(\\w*)\\b", "new$1", { syntax = "regex" })) == 2)
-  assert(assert(Fs.read(path)) == "%1 = 1\nnew_name newname\r\n")
-  assert(assert(Shell.sed(path, "^%%1", "x", { syntax = "lua" })) == 1)
-  assert(assert(Fs.read(path)) == "x = 1\nnew_name newname\r\n")
-  local bad, bad_why = Shell.sed(path, "(a", "x", { syntax = "regex" })
-  assert(bad == nil and tostring(bad_why) ~= "", "a malformed regular expression is a failure")
-  local template, template_why = Shell.sed(path, "x", "$9", { syntax = "regex" })
-  assert(template == nil and tostring(template_why):find("x: ", 1, true) ~= nil, tostring(template_why))
-  assert(assert(Fs.read(path)) == "x = 1\nnew_name newname\r\n", "a failed replace writes nothing")
-  assert(Fs.write(tmp .. "/empty.txt", ""))
-  local none, none_why = Shell.sed(tmp .. "/empty.txt", "x", "$9", { syntax = "regex" })
-  assert(none == nil and tostring(none_why):find("group 9", 1, true) ~= nil, tostring(none_why))
-  -- ^ and $ hold at each line's ends, a match spans no newline, and a file with no match is not written.
-  assert(Fs.write(path, "ab\r\nba\n"))
-  assert(assert(Shell.sed(path, "a$", "${0}!", { syntax = "regex" })) == 1)
-  assert(assert(Fs.read(path)) == "ab\r\nba!\n")
-  assert(assert(Shell.sed(path, "^(b)", "${1}x", { syntax = "regex" })) == 1)
-  assert(assert(Fs.read(path)) == "ab\r\nbxa!\n")
-  assert(assert(Shell.sed(path, "b\\s+b", "-", { syntax = "regex" })) == 0)
-  assert(assert(Fs.read(path)) == "ab\r\nbxa!\n")
-end
-
---- A missing file, a malformed pattern and a value that cannot be bound are failures the caller reads.
+--- A missing file and a malformed pattern are failures the caller reads.
 local function test_failures_are_values(tmp: string)
   local found, find_why = Shell.find(tmp .. "/nope")
   assert(found == nil and tostring(find_why) ~= "")
@@ -81,12 +37,6 @@ local function test_failures_are_values(tmp: string)
   assert(Fs.write(tmp .. "/a.txt", "a\n"))
   local bad, bad_why = Shell.grep("[a", { tmp .. "/a.txt" })
   assert(bad == nil and tostring(bad_why):find("[a: ", 1, true) ~= nil, tostring(bad_why))
-  local count, sed_why = Shell.sed(tmp .. "/a.txt", "[a", "x")
-  assert(count == nil and tostring(sed_why) ~= "")
-  local wc, wc_why = Shell.wc(tmp .. "/nope")
-  assert(wc == nil and tostring(wc_why) ~= "")
-  local rows, sql_why = Shell.sqlite(tmp .. "/n.db", "select ?1", { { 1 } })
-  assert(rows == nil and tostring(sql_why):find("value 1 is a table", 1, true) ~= nil, tostring(sql_why))
 end
 
 local function test_grep_finds_a_line_end_the_whole_text_lacks(tmp: string)
@@ -140,29 +90,6 @@ local function test_grep_syntax_and_context_and_a_range_of_lines(tmp: string)
   assert(backwards == nil and tostring(backwards_why):find("before first", 1, true) ~= nil)
   local zero, zero_why = Shell.lines(path, 0)
   assert(zero == nil and tostring(zero_why) ~= "")
-end
-
---- sqlite runs a statement with values, or a script with none; NULL is Json.null.
-local function test_sqlite_runs_a_statement_or_a_script(tmp: string)
-  local db = tmp .. "/n.db"
-  assert(#assert(Shell.sqlite(db, "create table t (k text, v); insert into t values ('a', null)")) == 0)
-  assert(#assert(Shell.sqlite(db, "insert into t values (?1, ?2)", { "b", true })) == 0)
-  local rows = assert(Shell.sqlite(db, "select k, v from t order by k"))
-  assert(#rows == 2 and rows[1]["v"] == Json.null and rows[2]["v"] == 1)
-  local none, why = Shell.sqlite(db, "create table u (x); nonsense")
-  assert(none == nil and tostring(why) ~= "")
-end
-
---- uniq counts, top ranks the most first and ties by key, and sort orders by bytes or by a key, ties by the item.
-local function test_counting_and_sorting()
-  local ranked = Shell.top(Shell.uniq({ "b", "a", "b", "c", "a" }), 2)
-  assert(#ranked == 2 and ranked[1].key == "a" and ranked[1].count == 2 and ranked[2].key == "b")
-  assert(#Shell.top({ a = 1 }, -1) == 0)
-  assert(table.concat(Shell.sort({ "b", "B", "a" }), ",") == "B,a,b")
-  local by_path = Shell.sort({ "f0 b.md", "0a a.md", "0a c.md" }, function(l: string): string
-    return l:match("%S+$") or l
-  end)
-  assert(table.concat(by_path, ",") == "0a a.md,f0 b.md,0a c.md", table.concat(by_path, ","))
 end
 
 --- version_sort orders a run of digits by its number, as `sort -V` does: path:line texts come in line order.
@@ -233,14 +160,6 @@ local function sample_file(dir: string, big: boolean): string
   return path
 end
 
-local function wcing(b: Bench.B, big: boolean)
-  local path = sample_file(b.dir, big)
-  b.reset()
-  for _ = 1, b.n do
-    assert(Shell.wc(path))
-  end
-end
-
 local function grepping(b: Bench.B, big: boolean)
   local path = sample_file(b.dir, big)
   b.reset()
@@ -249,30 +168,8 @@ local function grepping(b: Bench.B, big: boolean)
   end
 end
 
-local function sorting(b: Bench.B, big: boolean)
-  local path = sample_file(b.dir, big)
-  b.reset()
-  for _ = 1, b.n do
-    local _ = Shell.sort(assert(Shell.lines(path)))
-  end
-end
-
-local function counting(b: Bench.B, big: boolean)
-  local path = sample_file(b.dir, big)
-  b.reset()
-  for _ = 1, b.n do
-    local _ = Shell.top(Shell.uniq(assert(Shell.lines(path))))
-  end
-end
-
-local function bench_wc_small(b: Bench.B) wcing(b, false) end
-local function bench_wc_1_mib(b: Bench.B) wcing(b, true) end
 local function bench_grep_small(b: Bench.B) grepping(b, false) end
 local function bench_grep_1_mib(b: Bench.B) grepping(b, true) end
-local function bench_sort_small(b: Bench.B) sorting(b, false) end
-local function bench_sort_1_mib(b: Bench.B) sorting(b, true) end
-local function bench_sort_uniq_c_small(b: Bench.B) counting(b, false) end
-local function bench_sort_uniq_c_1_mib(b: Bench.B) counting(b, true) end
 
 local function bench_find_200_files(b: Bench.B)
   for i = 1, 200 do
