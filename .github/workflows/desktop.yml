@@ -246,7 +246,7 @@
           name: "hold what goes up to what was tested",
           env: {TESTED: "${{ needs.desktop.outputs.program }}", MADE: "${{ needs.site.outputs.whole }}"},
           # reads: desktop/site.tl
-          run: "chmod +x \"$RUNNER_TEMP/store/cosmic\"; made=$(\"$RUNNER_TEMP/store/cosmic\" desktop/site.tl digest); echo \"$made\"; [ \"$made\" = \"$(printf 'program=%s\\nwhole=%s' \"$TESTED\" \"$MADE\")\" ] && [ -z \"$(find desktop/cloudflare/out/cards ! -type d ! \\( -type f -name '*.png' \\))\" ]",
+          run: "chmod +x \"$RUNNER_TEMP/store/cosmic\"; made=$(\"$RUNNER_TEMP/store/cosmic\" desktop/site.tl digest); echo \"tested $TESTED, whole $MADE; here: $made\"; [ \"$made\" = \"$(printf 'program=%s\\nwhole=%s' \"$TESTED\" \"$MADE\")\" ] && [ -z \"$(find desktop/cloudflare/out/cards ! -type d ! \\( -type f -name '*.png' \\))\" ]",
         },
         {
           name: "lay out the site",

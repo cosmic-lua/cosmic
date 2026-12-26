@@ -20,6 +20,8 @@ local String = require("cosmic.string")
 
 --- Where programs.sh puts what it makes, from the root of the tree.
 local OUT <const> = "desktop/out"
+--- The most bytes that Cloudflare takes in a file.
+local FILE_MOST <const> = 25 * 1024 * 1024
 --- What browsers ask for at the root alone, and what they never ask a version for.
 local AT_ROOT <const>: {string: boolean} = {
   ["app.webmanifest"] = true, ["icon-192.png"] = true, ["icon-512.png"] = true, ["icon-mask.png"] = true, ["sw.js"] = true,
@@ -51,7 +53,10 @@ end
 
 --- Makes in `dir` the folder of the version that the page `page` is, unless it is there: its name.
 local function version_in(dir: string, page: string): string
-  local ours, made = assert(Fs.walk(page, { follow = true })), assert(Fs.walk(OUT))
+  local ours = assert(Fs.walk(page, { follow = true, skip = function(_: string, name: string): boolean
+    return String.starts_with(name, ".")
+  end }))
+  local made = assert(Fs.walk(OUT))
   -- The names count too, since the parts of a program are told apart by theirs.
   local version = Hash.hex_sha256(held(page, ours) .. "\n" .. held(OUT, made)):sub(1, 10)
   local to = dir .. "/" .. version
@@ -62,6 +67,7 @@ local function version_in(dir: string, page: string): string
   local sizes: mut {string: integer} = {}
   local function take(root: string, name: string)
     local data = assert(Fs.read(root .. "/" .. name))
+    assert(#data <= FILE_MOST, name .. " is too large for Cloudflare")
     put(making .. "/" .. name, data)
     -- The service worker does not keep launcher.bin, which `cosmic download` alone asks for.
     if name ~= "launcher.bin" then sizes[name] = #data end
