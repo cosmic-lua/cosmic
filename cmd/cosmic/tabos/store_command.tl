@@ -86,7 +86,7 @@ local function stands(store: Stored.Store, talk: Talk.Conversation, trouble: str
   local rows: mut {{string}} = { { "desktop", id } }
   local function row(name: string, value: string) rows[#rows + 1] = { name, value } end
   if not store:on() then
-    row("store", if store:kept("store.key") ~= "" then "incomplete: `cosmic desktop store on` goes on, `cosmic desktop store off` deletes it" else "off" end)
+    row("store", if store.keys:kept("store.key") ~= "" then "incomplete: `cosmic desktop store on` goes on, `cosmic desktop store off` deletes it" else "off" end)
   else
     row("store", "on")
     local last = store:known("store.last")
@@ -104,8 +104,8 @@ local function stands(store: Stored.Store, talk: Talk.Conversation, trouble: str
       elseif same then "none"
       elseif trouble ~= "" then "not saved: " .. trouble
       else "not saved yet" end)
-    local title = store:kept("store.title")
-    if store:kept("store.due") ~= "" then
+    local title = store.keys:kept("store.title")
+    if store.keys:kept("store.due") ~= "" then
       row("passkey", (if title ~= "" then title .. "; " else "" end) .. "the one that locks this desktop does not open the stored one yet: `cosmic desktop store on`")
     elseif title ~= "" then
       row("passkey", title)
@@ -123,7 +123,7 @@ end
 --- `cosmic desktop store on`, with the invite code that a link `brought`, or "".
 local function begin(store: Stored.Store, talk: Talk.Conversation, brought: string): (string) | (nil, Failure)
   if store:on() then
-    if store:kept("store.due") == "" then
+    if store.keys:kept("store.due") == "" then
       return nil, Failure.new("store: this desktop is stored already")
     end
     local passkey, over = talk:passkey("own")
@@ -203,7 +203,7 @@ local function open(store: Stored.Store, asked: Asked): (string) | (nil, Failure
 end
 
 local function off(store: Stored.Store, talk: Talk.Conversation): (string) | (nil, Failure)
-  if not store:on() and store:kept("store.key") == "" then
+  if not store:on() and store.keys:kept("store.key") == "" then
     return nil, Failure.new("store: this desktop is not stored")
   end
   local sure, over = talk:sure("Delete the stored desktop, for every device?", UNDELETED, BY_HAND)
