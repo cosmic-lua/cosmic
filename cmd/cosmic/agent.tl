@@ -47,10 +47,12 @@
 ---     {"type":"session","id":7}            the session (rpc adds
 ---                                          "unfinished", true or false,
 ---                                          and "model", which answers)
----     {"type":"message","message":{...}}   a message joined the
+---     {"type":"message","message":{...},"at":"...","model":"..."}
+---                                          a message joined the
 ---                                          conversation, as the API
 ---                                          takes it: a prompt, a reply,
----                                          or tool results
+---                                          or tool results; when it came,
+---                                          and the model of a reply
 ---     {"type":"delta","text":"...","index":0}   a piece of the model's
 ---                                          words as they arrive, before
 ---                                          the message that holds them;
@@ -1974,13 +1976,14 @@ local function show(r: Run, got: Flags.Parsed): integer
     end
     id = latest
   end
-  -- One whose id was given may not be there.
-  local loaded, read_why = Sessions.load(db, id)
-  if loaded == nil then
+  -- What is said where the session is not there, or not there any more.
+  local function lost(began: (integer | false)?, began_why: Failure?): integer
     local _, _ = db:close()
-    r.complain("show: " .. tostring(read_why))
+    r.complain("show: " .. (if began == nil then tostring(began_why) else "no session " .. tostring(id) end))
     return bare.undone
   end
+  local began, began_why = Sessions.began(db, id)
+  if began == nil or began == false then return lost(began, began_why) end
   local delivered = true
   local function put(text: string)
     if not delivered then return end
@@ -1988,28 +1991,38 @@ local function show(r: Run, got: Flags.Parsed): integer
     delivered = bare.delivered(r.complain, out, out_why)
   end
   local zone, _ = Time.local_zone()
-  local read = Show.records()
+  local records = Show.records()
   local write = Show.transcript(put, { most_lines = if got.set["--full"] == true then nil else 40 end, zone = zone })
+  local json, follows = got.set["--json"] == true, got.set["--follow"] == true
   local after = 0
   while delivered do
     local kept, why_not = Sessions.since(db, id, after)
-    if kept == nil then
-      local _, _ = db:close()
-      r.complain("show: " .. tostring(why_not))
-      return bare.undone
+    -- The id of a session that was deleted may be another's by now.
+    local still, still_why = Sessions.began(db, id)
+    if kept == nil or still ~= began then
+      return lost(if kept == nil then nil else still end, why_not or still_why)
     end
     for _, one in ipairs(kept) do
       after = one.seq
-      if got.set["--json"] == true then
+      if json then
         put(assert(Json.encode(Show.message(one.message, one.at, one.model))) .. "\n")
       else
-        for _, happened in ipairs(read(one.message, one.at, one.model)) do
+        for _, happened in ipairs(records.read(one.message, one.at, one.model)) do
           write(happened)
         end
       end
     end
-    if got.set["--follow"] ~= true then break end
-    local _, _ = Clock.sleep(FOLLOWS)
+    if not follows then
+      if not json then
+        for _, waiting in ipairs(records.waiting()) do
+          write(waiting)
+        end
+      end
+      break
+    end
+    -- True where the reader of a pipe has gone: nothing else is waited for.
+    local gone, _ = Poll.wait(Fs.stdout.fd, 0, FOLLOWS)
+    if gone == true then break end
   end
   local _, _ = db:close()
   return if delivered then bare.ok else bare.undone end

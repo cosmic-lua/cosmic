@@ -463,13 +463,14 @@ end
 
 --- Keeps `message` as the next of session `id`, and `model` as the
 --- session's last, in one transaction. It came at `at`, as [`Clock.now_ns`] gives it; now, with none.
-function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model: string, at?: integer): (true) | (nil, Failure)
+--- A reply was written by `served`, where that is another model than the one asked.
+function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model: string, at?: integer, served?: string): (true) | (nil, Failure)
   local text, why = Json.encode(message)
   if text == nil then return nil, why end
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
     local ok, run_why = db:run([[INSERT INTO messages (session, seq, message, at, model)
       SELECT ?1, coalesce(max(seq), 0) + 1, ?2, ?3, CASE WHEN ?2 ->> '$.role' = 'assistant' THEN ?4 END FROM messages WHERE session = ?1]],
-      { { integer = id }, { text = text }, { integer = (at or Clock.now_ns()) // Clock.ms(1) }, { text = model } })
+      { { integer = id }, { text = text }, { integer = (at or Clock.now_ns()) // Clock.ms(1) }, { text = served or model } })
     if not ok then return nil, run_why end
     return db:run("UPDATE sessions SET model = ?2 WHERE id = ?1", { { integer = id }, { text = model } })
   end)
@@ -513,6 +514,16 @@ function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil
     out[#out + 1] = m
   end
   return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }
+end
+
+--- When session `id` was started, in Unix ms, or false where it is not there. An id is given again once its session is deleted, so
+--- the two together say which session it is.
+function Sessions.began(db: Sqlite.Handle, id: integer): (integer | false) | (nil, Failure)
+  local rows, why = db:rows("SELECT started FROM sessions WHERE id = ?1", { { integer = id } })
+  if rows == nil then return nil, why end
+  local row = rows[1]
+  if row == nil then return false end
+  return row:integer(1)
 end
 
 --- The messages of session `id` that came after the one at place `after` (0 for all), in order: none yet, where nothing more came.

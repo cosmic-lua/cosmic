@@ -185,9 +185,9 @@ end
 
 --- [`Show.transcript`] over what [`Show.records`] makes of each message.
 local function transcript(out: function(text: string), options?: Show.TranscriptOptions): function(message: Json.Value, at?: integer)
-  local read, write = Show.records(), Show.transcript(out, options)
+  local session, write = Show.records(), Show.transcript(out, options)
   return function(message: Json.Value, at?: integer)
-    for _, one in ipairs(read(message, at)) do
+    for _, one in ipairs(session.read(message, at)) do
       write(one)
     end
   end
@@ -195,11 +195,11 @@ end
 
 --- What the messages of a session become: who, when, the model that asked for a call, and all of a long output.
 local function test_records_of_a_session()
-  local read = Show.records()
+  local session = Show.records()
   local came: mut {Show.Record} = {}
   local long = ("x\n"):rep(100) .. "y"
   local function add(message: Json.Value, model?: string)
-    for _, one in ipairs(read(message, 0, model)) do
+    for _, one in ipairs(session.read(message, 0, model)) do
       table.insert(came, one)
     end
   end
@@ -223,6 +223,24 @@ local function test_transcript_holds_no_control_or_forged_heading()
   write({ role = "user", content = { { type = "tool_result", tool_use_id = "c", content = "l1\27[31m" } } })
   assert(wrote:find("\27", 1, true) == nil and wrote:find("\xC2\x9B", 1, true) == nil and wrote:find("\xE2\x80\xAE", 1, true) == nil, wrote)
   assert(wrote:find("\n# user", 1, true) == nil and wrote:find("x</summary>", 1, true) == nil, wrote)
+end
+
+--- A call that has no result is told at the end, and one that has its result is not told again.
+local function test_a_call_without_a_result_is_told()
+  local wrote = ""
+  local write = Show.transcript(function(part: string) wrote = wrote .. part end)
+  local session = Show.records()
+  for _, one in ipairs(session.read({ role = "assistant", content = { { type = "tool_use", id = "a", name = "read", input = { path = "x" } },
+      { type = "tool_use", id = "b", name = "read", input = { path = "y" } } } })) do
+    write(one)
+  end
+  assert(#session.waiting() == 2)
+  assert(#session.read({ role = "user", content = { { type = "tool_result", tool_use_id = "a", content = "x" } } }) == 1 and wrote == "")
+  for _, one in ipairs(session.waiting()) do
+    assert(one.waits == true and one.failed == false)
+    write(one)
+  end
+  assert(wrote == '<details>\n<summary>read y</summary>\n\n```json\n{"path":"y"}\n```\n\n*No result yet.*\n\n</details>\n', wrote)
 end
 
 --- A long program and a long output are cut where asked.
@@ -287,6 +305,12 @@ local function test_transcript_keeps_the_agents_quotes_apart()
       ["* * *\n\n  > a"] = "* * *\n\n> > a",
       ["-\n  ```"] = "-\n  ```",
       ["-\ta\n  ```"] = "-\ta\n  ```\n```",
+      ["a\n2. b\n   > c"] = "a\n2. b\n> > c",
+      ["a\n-\n  > c"] = "a\n-\n> > c",
+      ["a\n2. b\n   ```\n   c"] = "a\n2. b\n   ```\n   c\n```",
+      ["a\n1. b\n   > c"] = "a\n1. b\n   > c",
+      ["# a\n2. b\n   > c"] = "# a\n2. b\n   > c",
+      ["- a\n2. b\n   > c"] = "- a\n2. b\n   > c",
       ["**a** b\n> c"] = "**a** b\n> > c",
   }) do
     local wrote = ""

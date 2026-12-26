@@ -36,7 +36,7 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and tostring(why):find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1 to 5 is made version 6, with an empty table pushed, which has no table kept, its sessions as they
+--- A database of version 1 to 6 is made version 7, with an empty table pushed, which has no table kept, its sessions as they
 --- were and its requests none of them a summary.
 local function test_an_older_database_is_made_version_7(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
@@ -155,11 +155,12 @@ local function test_the_messages_that_came_since()
   local db <close> = assert(Sessions.open(":memory:"))
   local id = assert(Sessions.start(db, "/", "m", 0))
   assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m", 5000000))
-  assert(Sessions.add(db, id, { role = "assistant", content = "ok" }, "n", 7000000))
+  assert(Sessions.add(db, id, { role = "assistant", content = "ok" }, "m", 7000000, "n"))
   local all = assert(Sessions.since(db, id, 0))
   assert(#all == 2 and all[1]!.seq == 1 and all[1]!.at == 5000000 and all[1]!.model == nil)
   assert(all[2]!.at == 7000000 and all[2]!.model == "n")
   assert(#assert(Sessions.since(db, id, 2)) == 0)
+  assert(Sessions.began(db, id) == 0 and Sessions.began(db, 99) == false)
   assert(Sessions.add(db, id, { role = "user", content = "more" }, "n"))
   local more = assert(Sessions.since(db, id, 2))
   assert(#more == 1 and more[1]!.seq == 3 and more[1]!.at ~= nil)

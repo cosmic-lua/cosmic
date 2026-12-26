@@ -64,6 +64,17 @@ local record Show
     input?: string
     --- Whether a call failed.
     failed?: boolean
+    --- Whether a call has no result yet: its program still runs, or the agent was ended first.
+    waits?: boolean
+  end
+
+  --- A session read as records ([`Show.records`]).
+  record Records
+    --- What a message, as the API takes it, tells of, in order; with when it came and the model that wrote it, where they are known.
+    --- A call is given once its result is there.
+    read: function(message: Json.Value, at?: integer, model?: string): {Show.Record}
+    --- The calls that still wait for a result.
+    waiting: function(): {Show.Record}
   end
 end
 
@@ -316,7 +327,7 @@ end
 --- The JSON object `cosmic agent ask --json` writes for `e`, or nil for one it writes nothing of (text, which the
 --- message that holds it carries): `{type = "delta", text, index}` for a piece of the model's words (text only) as they arrive,
 --- `{type = "tool", name, input}`, `{type = "result", name, is_error}`, `{type = "blocked", name, caller, reason}`,
---- `{type = "message", message}`, or `{type = "request", request = {model, status, ms, the token counts, cost, warm, summary}}`,
+--- `{type = "message", message, at, model}` ([`Show.message`]), or `{type = "request", request = {model, status, ms, the token counts, cost, warm, summary}}`,
 --- warm true for a request that asked for no reply ([`Agent.Session.warm`]), summary true for one that asked the model
 --- to sum up the conversation ([`Provider.summary`]): neither is a turn.
 local function object_of(e: Agent.Event): Json.Value?
@@ -385,6 +396,13 @@ local function fence(text: string, info: string, most?: integer): string
   return mark .. info .. "\n" .. body .. tail .. "\n" .. mark
 end
 
+--- A call of a tool that waits for its result, when it was made, and the model that made it.
+local record Asked
+  part: Sessions.Part
+  at?: integer
+  model?: string
+end
+
 --- The column after `text`, in which a tab goes on to the next fourth one.
 local function column(text: string): integer
   local at = 0
@@ -401,6 +419,8 @@ local function said(text: string): string
   local open: string? = nil
   -- The column at which the text of the list item starts that the lines are in, or 0.
   local item = 0
+  -- Whether the line before is of a paragraph, which no empty item ends, and no number but 1.
+  local para = false
   for line in (text .. "\n"):gmatch("(.-)\n") do
     local indent = column(line:match("^%s*") or "")
     local mark, gap = line:match("^( ? ? ?[-*+])(%s*)")
@@ -408,20 +428,26 @@ local function said(text: string): string
     local bare = line:gsub("%s", "")
     local rule = #bare > 2 and (bare:find("^%-+$") ~= nil or bare:find("^%*+$") ~= nil)
     local made = line
+    local starts = mark ~= nil and gap ~= nil and not rule and (gap ~= "" or bare == mark:gsub("%s", "")) and
+      (not para or (gap ~= "" and bare ~= mark:gsub("%s", "") and (mark:find("%d") == nil or mark:find("^%s*1[.)]") ~= nil)))
+    local goes_on = false
     if open ~= nil then
       local run = line:match("^ ? ? ?(```+)%s*$") or line:match("^ ? ? ?(~~~+)%s*$")
       if run ~= nil and run:sub(1, #open) == open then open = nil end
     elseif bare ~= "" and (item == 0 or indent < item) then
       item = 0
-      if mark ~= nil and gap ~= nil and not rule and (gap ~= "" or bare == mark:gsub("%s", "")) then
+      if starts and mark ~= nil and gap ~= nil then
         local at = column(mark .. gap)
         item = if gap == "" or at - #mark > 4 then #mark + 1 else at end
       elseif line:find("^ ? ? ?>") ~= nil then
-        made = "> " .. line:sub(indent + 1)
+        made, goes_on = "> " .. line:sub(indent + 1), true
       else
         open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
+        -- No heading, rule or underline of a heading goes on.
+        goes_on = open == nil and not rule and line:find("^ ? ? ?#") == nil and bare:find("^[-=]+$") == nil
       end
     end
+    para = goes_on
     table.insert(lines, made)
   end
   if open ~= nil then table.insert(lines, open) end
@@ -433,14 +459,33 @@ local function quoted(text: string): string
   return "> " .. text:gsub("\n", "\n> "):gsub("> \n", ">\n")
 end
 
---- What takes each message of a session, as the API takes it, with when it came and who answers, where they are known, and gives
---- what happened, in order. A call is given once its result is there. For a program that shows a session in its own way.
+--- A call as a record. Its `result` is nil where there is none yet.
+local function called(asked: Asked?, result: Sessions.Part?, at: integer?): Show.Record
+  local call = asked and asked.part
+  local given = (call and call.input) or "{}"
+  local input = Json.object_of((Json.decode(given))) or {}
+  local name = (call and call.name) or "?"
+  local code = input["code"]
+  return { kind = "call", text = if result ~= nil then safe(result.text) else "" end, at = at, model = asked and asked.model, tool = name,
+    title = safe(Show.title(input) or (if name == "run" then "Ran a program" else name .. " " .. Show.input(input) end)),
+    code = if code is string then safe(code) else nil end, input = if code is string then nil else given end,
+    failed = result ~= nil and result.is_error == true, waits = result == nil }
+end
+
+--- Reads a session as what happened in it, for a program that shows it in its own way.
 ---
----     local read = Show.records()
----     print(read({ role = "user", content = "hi" })[1]!.text) -- hi
-function Show.records(): function(message: Json.Value, at?: integer, model?: string): {Show.Record}
-  local calls: mut {string: {part: Sessions.Part, model?: string}} = {}
-  return function(message: Json.Value, at?: integer, model?: string): {Show.Record}
+---     local session = Show.records()
+---     print(session.read({ role = "user", content = "hi" })[1]!.text) -- hi
+function Show.records(): Show.Records
+  local calls: mut {Asked} = {}
+  -- Takes the call `id` off the list.
+  local function answered(id: string?): Asked?
+    for n, one in ipairs(calls) do
+      if one.part.call == id then return table.remove(calls, n) end
+    end
+    return nil
+  end
+  local function read(message: Json.Value, at?: integer, model?: string): {Show.Record}
     local out: mut {Show.Record} = {}
     for _, m in ipairs(Sessions.messages({ message })) do
       for _, p in ipairs(m.parts) do
@@ -457,18 +502,9 @@ function Show.records(): function(message: Json.Value, at?: integer, model?: str
             table.insert(out, { kind = "thought", text = words, at = at, model = model })
           end
         elseif p.kind == "tool_use" then
-          calls[p.call or ""] = { part = p, model = model }
+          table.insert(calls, { part = p, at = at, model = model })
         elseif p.kind == "tool_result" then
-          local asked = calls[p.call or ""]
-          local call = asked and asked.part
-          local given = (call and call.input) or "{}"
-          local input = Json.object_of((Json.decode(given))) or {}
-          local name = (call and call.name) or "?"
-          local code = input["code"]
-          table.insert(out, { kind = "call", text = safe(p.text), at = at, model = asked and asked.model, tool = name,
-            title = safe(Show.title(input) or (if name == "run" then "Ran a program" else name .. " " .. Show.input(input) end)),
-            code = if code is string then safe(code) else nil end, input = if code is string then nil else given end,
-            failed = p.is_error == true })
+          table.insert(out, called(answered(p.call), p, at))
         else
           table.insert(out, { kind = "other", text = safe(p.kind), at = at })
         end
@@ -476,6 +512,14 @@ function Show.records(): function(message: Json.Value, at?: integer, model?: str
     end
     return out
   end
+  local function waiting(): {Show.Record}
+    local out: mut {Show.Record} = {}
+    for _, one in ipairs(calls) do
+      table.insert(out, called(one, nil, one.at))
+    end
+    return out
+  end
+  return { read = read, waiting = waiting }
 end
 
 --- What writes each record of a session to `out` as Markdown, for a transcript that grows: the user's words are a block quote, the
@@ -523,6 +567,7 @@ function Show.transcript(out: function(text: string), options?: Show.TranscriptO
       if one.text ~= "" then
         table.insert(parts, fence(one.text, if one.failed == true then "error" else "output" end, most))
       end
+      if one.waits == true then table.insert(parts, "*No result yet.*") end
       fold(one.title or "", parts)
     else
       put(quoted("(" .. one.text .. ")"))

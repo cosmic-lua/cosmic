@@ -24,6 +24,7 @@ local searchable = require("internal.build.searchable")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
+local Flags = require("cosmic.flags")
 
 Test.policy{
   profiles = { "system", "cosmic" },
@@ -455,26 +456,45 @@ local function with_rpc(tmp: string, address: Net.Address,
   assert(assert(child:wait()).code == 0)
 end
 
---- `show --follow` gives what the session holds, and each message that comes later, kept by another process.
-local function test_show_follows_a_session(tmp: string)
-  local base = assert(Fs.absolute(tmp))
+--- `show --follow --json` of a session that holds one message, its database and its id.
+local function followed(base: string): (Child.Handle, Sqlite.Handle, integer)
   local home = base .. "/home"
   assert(Fs.mkdirs(home))
-  local db <close> = assert(Sessions.open(home .. "/.local/share/cosmic/agent/sessions.db"))
+  local db = assert(Sessions.open(home .. "/.local/share/cosmic/agent/sessions.db"))
   local id = assert(Sessions.start(db, base, "m", 0))
   assert(Sessions.add(db, id, { role = "user", content = "one" }, "m"))
   local env = Test.environment()
   env["HOME"] = home
   local started = Test.cosmic({ "agent", "show", "--follow", "--json", "--session", tostring(id) }, { env = env, cwd = base,
     timeout_ns = Child.FOREVER, stdin = "null", stdout = "stream", stderr = "inherit" })
-  local child <close> = assert(Child.start(started.argv, started.options))
+  return assert(Child.start(started.argv, started.options)), db, id
+end
+
+--- `show --follow` gives what the session holds, and each message that comes later, kept by another process.
+local function test_show_follows_a_session(tmp: string)
+  local base = assert(Fs.absolute(tmp))
+  local child <close>, db, id = followed(base)
   local lines = Stream.lines(assert(child.stdout_stream))
   local first, _ = lines:next()
   assert(first is string and first:find('"content":"one"', 1, true) ~= nil)
   assert(Sessions.add(db, id, { role = "assistant", content = "two" }, "m"))
   local second, _ = lines:next()
   assert(second is string and second:find('"content":"two"', 1, true) ~= nil)
-  assert(child:stop())
+  -- It ends where its session is deleted, though another has its id by then.
+  assert(db:exec("DELETE FROM messages; DELETE FROM sessions"))
+  assert(Sessions.start(db, base, "m", 1) == id)
+  assert(assert(child:wait(Clock.seconds(20))).code == Flags.UNDONE)
+end
+
+--- `show --follow` ends where its reader goes, though nothing more is said.
+local function test_show_ends_with_its_reader(tmp: string)
+  local base = assert(Fs.absolute(tmp))
+  local child <close>, _, _ = followed(base)
+  local out = assert(child.stdout_stream)
+  local first, _ = Stream.lines(out):next()
+  assert(first is string)
+  assert(out:close())
+  assert(assert(child:wait(Clock.seconds(20))).code == 0)
 end
 
 --- An API whose first `calls` replies each run `code`, and whose later ones end the turn: how many it was asked for
