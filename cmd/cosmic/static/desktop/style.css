@@ -84,8 +84,10 @@ body.asking iframe { pointer-events: none; }
 .wait { display: inline-flex; align-items: center; gap: .7em; color: var(--faint); } .wait .galaxy { width: 40px; margin: 0; flex: none; }
 @media (prefers-reduced-motion: reduce) { .galaxy svg { animation: none; } }
 
-#gate { position: relative; width: min(400px, calc(100% - 24px)); margin: min(18vh, 150px) auto 0; padding: 30px 32px 32px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+#gate { position: relative; width: min(400px, calc(100% - 24px)); margin: min(18vh, 150px) auto 0; padding: 30px 32px 24px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
+/* One size of letters, and one weight but for the title. */
+#gate h1 { margin-bottom: 12px; font-size: inherit; line-height: inherit; } #gate button { margin-bottom: 8px; padding: 8px 16px; font-weight: 400; } #over { border: 1px solid var(--edge); }
 #note { margin: 0 0 20px; color: var(--bad); } #note:empty { display: none; }
 .main { padding: 8px 16px; background: var(--blue); color: #0a0a0a; font-weight: 600; }
 .main:hover { background: #69b1ff; color: #0a0a0a; } .main:disabled { opacity: .6; cursor: default; }
