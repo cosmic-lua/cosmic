@@ -14,5 +14,6 @@ nav { display: flex; gap: 18px; }
 .page :is(h1, h2, h3) { scroll-margin-top: 64px; line-height: 1.25; overflow-wrap: anywhere; } .page h1 { margin: .8em 0 .5em; font-size: 28px; } .page h2 { margin: 2em 0 .5em; font-size: 20px; } .page h3 { margin: 1.6em 0 .4em; font-size: 17px; }
 .page :is(p, li) { max-width: 46em; overflow-wrap: anywhere; } .page li { margin: 4px 0; } .page a { text-underline-offset: 3px; } .page :target { color: var(--ember); }
 .page pre { padding: 12px 15px; overflow-x: auto; background: #1c1c1c; border-radius: 6px; font: 13.5px/1.5 var(--mono); } .page pre code { font: inherit; }
+.page a[href^="/try/"] { padding: 4px 12px; border: 1px solid var(--edge); border-radius: 6px; color: var(--glow); font-size: 14px; text-decoration: none; }
 footer { max-width: 820px; margin: 0 auto; padding: 16px 20px 40px; color: var(--faint); font-size: 14px; overflow-wrap: anywhere; } footer a { color: var(--soft); }
 @media (max-width: 600px) { nav { order: 3; width: 100%; justify-content: space-between; } body > header { gap: 6px 14px; } .page :is(h1, h2, h3) { scroll-margin-top: 100px; } }
