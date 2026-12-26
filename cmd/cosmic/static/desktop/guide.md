@@ -282,6 +282,13 @@ Open.run({
 A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits in the message box, with the line.
 `cosmic docs cosmic.open` tells more.
 
+Beside words that you select, `−` and `+` select less and more: the word, the text in quotes, the line, the block, and then all. What these go
+through is yours too, in the second list of `open.tl`. With this, `+` takes the whole function before it takes the file:
+
+```teal
+Open.run({}, { { name = "Function", match = [[(?ms)^local function .*?^end$]] } })
+```
+
 A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that
 is not saved. `grep -il heron /dev/windows/*/body` finds an old talk, `open k7f2` brings that window back, and `rm -r /dev/windows/k7f2`
 removes it for good. What looks like a key is not shown there.
@@ -289,7 +296,7 @@ removes it for good. What looks like a key is not shown there.
 The bar of `open chat` lists the models, and `cosmic agent model` does too: the one that you choose answers from then on.
 
 `open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. Select words in any window, and
-buttons stand beside them: Open where they name a file or a site, Run to have a terminal run them, and Comment to speak of them. Comment opens a line
+buttons stand beside them: `−` and `+` select less and more, Open is there where they name a file or a site, Run has a terminal run them, and Comment lets you speak of them. Comment opens a line
 for your remark: Add keeps it for later, so that you can read on and remark on more, and Send sends all that wait. So does `send` in a
 terminal, and `tell k7f2 WORDS` says something at once to the agent of that window. Behind a line, `comment` speaks of what it prints:
 

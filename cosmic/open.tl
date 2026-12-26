@@ -19,6 +19,15 @@
 --- runs or says them. `open` in a terminal tells the command, for the person to enter. In a `command`, write `$1` without quotes: it is
 --- one word, with the quotes that it needs, and a rule does not fit where that word would begin with `-`, as an option does.
 ---
+--- [`Open.run`] also takes sizes, which say what `−` and `+` beside selected text go through: `−` selects the next smaller piece of the text around it,
+--- and `+` the next larger. The desktop has Word, Name, Text, Command, Sentence, Line, Block and All by itself. A size of yours with one of these
+--- names takes its place, and one whose `match` is empty takes it away:
+---
+---     Open.run({}, {
+---       { name = "Function", match = [[(?ms)^local function .*?^end$]] },
+---       { name = "Sentence", match = "" },
+---     })
+---
 --- The program itself runs once, and again when the file has changed. So it may work out its rules, as from the files of a project.
 
 local Failure = require("cosmic.failure")
@@ -26,10 +35,12 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Regex = require("cosmic.regex")
 
---- The most rules, and the most bytes of a pattern and of what a rule gives.
+--- The most rules, or sizes, and the most bytes of a pattern and of what a rule gives.
 local RULES_MOST <const> = 200
 local PATTERN_MOST <const> = 1000
 local GIVES_MOST <const> = 2000
+--- The most bytes of the name of a size.
+local NAME_MOST <const> = 24
 
 local record Open
   --- What becomes of a text that a rule fits. It has one of `file`, `site`, `command` and `comment`.
@@ -44,6 +55,16 @@ local record Open
     command?: string
     --- words for the agent, about the line
     comment?: string
+  end
+
+  --- A piece of a text that `−` and `+` can select.
+  record Size
+    --- what stands between the two buttons
+    name: string
+    --- the pattern of the piece, which may take several lines. Where it has a group, the first one is the piece. White space at the ends is left out, but for the start of a line.
+    match: string
+    --- whether it is for prose alone, as a talk or a page is, and not for a file or a terminal
+    prose?: boolean
   end
 
   enum Kind
@@ -118,15 +139,33 @@ local function fault(rule: Open.Rule): string?
   return nil
 end
 
---- Whether each of `rules` can be used, or nil and a [`Failure`] that names the first that cannot.
-function Open.check(rules: {Open.Rule}): (true) | (nil, Failure)
-  if #rules > RULES_MOST then
-    return nil, Failure.new("open: more than " .. tostring(RULES_MOST) .. " rules")
+--- What is wrong with `size`, or nil.
+local function fault_of_size(size: Open.Size): string?
+  if size.name == "" or #size.name > NAME_MOST or size.name:find("%c") ~= nil then
+    return "its name has 1 to " .. tostring(NAME_MOST) .. " bytes, and no control character"
+  end
+  if #size.match > PATTERN_MOST then return "it is too long" end
+  local pattern, why = Regex.compile(size.match)
+  if pattern == nil then return tostring(why) end
+  return nil
+end
+
+--- Whether each of `rules` and `sizes` can be used, or nil and a [`Failure`] that names the first that cannot.
+function Open.check(rules: {Open.Rule}, sizes?: {Open.Size}): (true) | (nil, Failure)
+  local all = sizes or {}
+  if #rules > RULES_MOST or #all > RULES_MOST then
+    return nil, Failure.new("open: more than " .. tostring(RULES_MOST) .. " rules, or sizes")
   end
   for i, rule in ipairs(rules) do
     local wrong = fault(rule)
     if wrong ~= nil then
       return nil, Failure.new("open: rule " .. tostring(i) .. ", " .. rule.match .. ": " .. wrong)
+    end
+  end
+  for i, size in ipairs(all) do
+    local wrong = fault_of_size(size)
+    if wrong ~= nil then
+      return nil, Failure.new("open: size " .. tostring(i) .. ", " .. size.name .. ": " .. wrong)
     end
   end
   return true
@@ -181,11 +220,11 @@ function Open.find_whole(rules: {Open.Rule}, text: string): {Open.Found}
   return find(rules, "", text, true)
 end
 
---- Gives `rules` to the desktop: the last statement of `open.tl`. Raises where one cannot be used.
+--- Gives `rules`, and the `sizes` of what is selected, to the desktop: the last statement of `open.tl`. Raises where one cannot be used.
 --- @entry the desktop's `open.tl`, which a person writes
-function Open.run(rules: {Open.Rule})
-  Open.check(rules)!
-  Fs.stdout:write(Json.encode_any({ rules = rules })! .. "\n")!
+function Open.run(rules: {Open.Rule}, sizes?: {Open.Size})
+  Open.check(rules, sizes)!
+  Fs.stdout:write(Json.encode_any({ rules = rules, sizes = sizes or {} })! .. "\n")!
 end
 
 return Open

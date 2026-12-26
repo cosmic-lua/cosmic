@@ -1,8 +1,9 @@
 // What can be done with words that are selected, in a talk, a file, a page or a terminal, by buttons beside them: to open what they name, to run
-// them, and to remark on them. A remark is a note for an agent: the words, the place where they stand, and what the person writes in the line that
+// them, and to remark on them; and by two that select less or more (sizes.js). A remark is a note for an agent: the words, the place where they stand, and what the person writes in the line that
 // opens there. Add keeps it with the others that wait for that agent, and Send sends them all. `LINE | comment WORDS` in a terminal does so with what the line prints.
 import {made as make} from './dom.js';
 import {PHONE} from './phone.js';
+import {chosen, sizing} from './sizes.js';
 import {ran_in} from './taps.js';
 
 const WORDS_MOST = 1500, NAME_MOST = 120, NAMED_MOST = 500;
@@ -22,7 +23,7 @@ function lines(text, start, end) {
   return first === last ? `line ${first}` : `lines ${first} to ${last}`;
 }
 
-/** What is selected, and where it is from: `{words, raw, from, w, at, folder, range}`, or null: `words` has no keys in it, and `folder` is where the line ran
+/** What is selected, and where it is from: `{words, raw, from, w, at, folder, range, root}`, or null: `words` has no keys in it, and `folder` is where the line ran
  *  that printed it in a terminal. `page` tells of the windows. */
 async function selected(page) {
   const field = document.activeElement, chosen = getSelection();
@@ -36,7 +37,7 @@ async function selected(page) {
   const within = of(range.startContainer), w = within && page.holds(within), words = chosen.toString();
   // Words of two messages, or of two windows, have no one place.
   if (!w || of(range.endContainer) !== within || !words.trim()) return null;
-  const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = from => ({words: page.bare(words), raw: words, from, w, at, range: range.cloneRange(), folder: ran_in(range.startContainer, range.startOffset)});
+  const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = from => ({words: page.bare(words), raw: words, from, w, at, range: range.cloneRange(), root: within, folder: ran_in(range.startContainer, range.startOffset)});
   if (within.matches('.talk *') && !within.closest('.term')) return said(within.matches('.mine') ? (/^(“[^]*?” says: |From [^]*?:\n\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that') : 'you wrote that');
   // In a chat the person's words are a quote, and a quote of the agent's stands in another.
   if (within.matches('.told .page')) return said(!within.querySelector(':scope > blockquote > :not(blockquote)') ? 'you wrote that' : /^\s*(“[^]*?” says: |From [^]*?:\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that');
@@ -52,22 +53,27 @@ async function selected(page) {
 
 /** Puts the buttons beside each selection: Open for what names something, Run for a line of the shell, and Comment. `page` has `holds(node)`, the
  *  window around it; `bare(text)`, with no keys in it; `may(w)`, whether a talk can take a remark on `w`; `opens(got)`, which gives what opens the words,
- *  or null; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; and `adds(id, note)` and `sends(id)`.
+ *  or null; `sizes(texts)`, which says what is smaller and larger; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; and `adds(id, note)` and `sends(id)`.
  *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, and `remarks(got)`, which opens the line for a remark. */
 export function commenting(page) {
   const row = document.createElement('div'), button = (textContent, id) => Object.assign(document.createElement('button'), {textContent, id});
   const [opens, runs, comments] = [button('Open', 'open'), button('Run', 'run'), button('Comment', 'comment')];
-  row.id = 'selected'; row.hidden = true; row.append(opens, runs, comments); document.body.append(row);
+  /** What `−` or `+` selected, and the place where the person's own selection began: the buttons then stay where they are, under the pointer. */
+  let made = null;
+  const size = sizing({sizes: page.sizes, picked: place => { const {left, top} = row.style; made = {place, left, top, is: chosen()}; look(); }});
+  row.id = 'selected'; row.hidden = true; row.append(size.node, opens, runs, comments); document.body.append(row);
   let pointer = null, turn = 0, late, now = null;
+  const same = () => { const now = made && chosen(); return !!now && made.is.every((one, i) => one === now[i]); };
   const hide = () => { for (const one of [row, ...row.children]) one.hidden = true; now = null; turn++; };
   const show = async got => {
     const mine = ++turn;
     if (!got) return hide();
-    const does = got.raw.length <= NAMED_MOST && !/\S\s*\n\s*\S/.test(got.raw) ? await page.opens(got).catch(() => null) : null;
+    const [does, sized] = await Promise.all([got.raw.length <= NAMED_MOST && !/\S\s*\n\s*\S/.test(got.raw) ? page.opens(got).catch(() => null) : null, got.framed ? null : size.shows(got, made?.place).catch(() => null)]);
     if (mine !== turn) return;
-    now = {...got, does}; opens.hidden = !does; runs.hidden = !!got.framed || !!got.w.agent; comments.hidden = !page.may(got.w);
-    row.hidden = opens.hidden && runs.hidden && comments.hidden;
+    now = {...got, does}; opens.hidden = !does; runs.hidden = !!got.framed || !!got.w.agent; comments.hidden = !page.may(got.w); size.node.hidden = !sized; sized?.();
+    row.hidden = size.node.hidden && opens.hidden && runs.hidden && comments.hidden;
     if (row.hidden) return;
+    if (made) return void Object.assign(row.style, {left: made.left, top: made.top});
     const box = got.field?.getBoundingClientRect(), {offsetWidth: width, offsetHeight: height} = row;
     // A field does not tell where its selection is: the buttons go to where the pointer was last, if that is in it.
     const [x, y] = !box ? [got.at.right, got.at.bottom] : pointer && pointer.x > box.left && pointer.x < box.right && pointer.y > box.top && pointer.y < box.bottom ? [pointer.x, pointer.y + 8] : [box.right, box.bottom - height - 8];
@@ -76,7 +82,7 @@ export function commenting(page) {
   };
   const look = async () => { const mine = ++turn, got = await selected(page).catch(() => null); if (mine === turn) await show(got); };
   const soon = () => { clearTimeout(late); late = setTimeout(look, 200); };
-  document.addEventListener('selectionchange', () => { hide(); soon(); });
+  document.addEventListener('selectionchange', () => { if (same()) return; made = null; hide(); soon(); });
   addEventListener('pointerup', event => { pointer = {x: event.clientX, y: event.clientY}; if (!row.contains(event.target)) soon(); }, true);
   // On a phone the page scrolls as the keyboard goes, and the row stands at the bottom, beside no text.
   addEventListener('scroll', () => { if (PHONE.matches) soon(); else hide(); }, true);

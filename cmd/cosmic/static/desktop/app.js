@@ -1130,6 +1130,7 @@ const {show: offered_at, remarks} = commenting({
     const named_so = await tab.meant(got.raw.trim(), folder_of(got));
     return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));
   },
+  sizes: async texts => { await ruled(); return cosmic('sizes', texts); },
   runs: got => { runs_line(got.raw, folder_of(got), got.w).catch(error => note(error.message)); },
 });
 const pen = marking({

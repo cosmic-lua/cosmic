@@ -128,6 +128,7 @@ local class Desk
   mut took: mut {Measure.Took}
   --- What the person's open.tl gave.
   mut rules: {Open.Rule}
+  mut sizes: {Open.Size}
 
   --- A string that the store holds by `name`, "" for none.
   function kept(self, name: string): string
@@ -291,6 +292,24 @@ local class Desk
     if line ~= nil then told["line"] = line end
     if column ~= nil then told["column"] = column end
     if got.ruled == true then told["ruled"] = true end
+    return told
+  end
+
+  --- What `−` and `+` make of what is selected in the page: how much of the texts `before` and `after` it, and of the parts `left` and `right` of its own
+  --- on both sides of the place where it began. Each is a pair of lengths, as JavaScript counts them, from the start of all four.
+  function sizes_of(self, ask: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
+    local before, left, right, after = ask["before"], ask["left"], ask["right"], ask["after"]
+    if not (before is string) or not (left is string) or not (right is string) or not (after is string) then
+      return nil, Failure.new("sizes takes the texts before, left, right and after")
+    end
+    local Pieces = require("cmd.cosmic.tabos.pieces")
+    local text = before .. left .. right .. after
+    local first = #before + 1
+    local got = Pieces.around(self.sizes, text, first, #before + #left + #right, first + #left, ask["prose"] == true, ask["cut"] == true)
+    local told: mut {string: Json.Value} = { name = got.name }
+    for key, piece in pairs({ less = got.less, more = got.more }) do
+      told[key] = Json.array({ Pieces.units(text:sub(1, piece.start - 1)), Pieces.units(text:sub(1, piece.stop)) })
+    end
     return told
   end
 
@@ -1367,13 +1386,15 @@ local class Desk
         return nil, Failure.new("hear takes a sound and its type")
       end
       return self:hear(sound, kind)
+    elseif what == "sizes" then
+      return self:sizes_of(ask)
     elseif what == "tap" then
       return self:meant("tap", ask)
     elseif what == "meant" then
       return self:meant("meant", ask)
     elseif what == "rules" then
       -- What open.tl printed, or "" where there is none: the rules of the person's from now on.
-      local rules: mut {Open.Rule} = {}
+      local rules, sizes: mut {Open.Rule}, mut {Open.Size} = {}, {}
       for line in (Json.string_of(ask["text"]) or ""):gmatch("[^\n]+") do
         if line:sub(1, 1) == "{" then
           local said, why = Json.decode_object(line)
@@ -1383,11 +1404,16 @@ local class Desk
             if rule == nil then return nil, wrong end
             rules[#rules + 1] = rule
           end
+          for _, row in ipairs(Json.array_of(said["sizes"]) or {}) do
+            local size, wrong = Shape.record_of("cosmic.open.Size"):into(row)
+            if size == nil then return nil, wrong end
+            sizes[#sizes + 1] = size
+          end
         end
       end
-      local good, bad = Open.check(rules)
+      local good, bad = Open.check(rules, sizes)
       if good == nil then return nil, bad end
-      self.rules = rules
+      self.rules, self.sizes = rules, sizes
       return {}
     elseif what == "components" then
       -- Those that the pages of agents have, and with `html`, a page that is made whole.
@@ -1515,7 +1541,7 @@ return function(_argv: {string}): integer
       if say ~= nil then say("tunnel", {}) end
     end)
     local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, listeners = {}, dialed = 0,
-      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {}, rules = {} }
+      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {}, rules = {}, sizes = {} }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then

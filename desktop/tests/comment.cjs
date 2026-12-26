@@ -59,7 +59,7 @@ const {start}=require('./agent.cjs');
  if(await select('.window:last-of-type .body','plan.md')){await comment('this one');ok('words of an app',/in window \w+, "Files"/.test(await mine()),await mine());}else ok('words of an app',false);
  const model=await p.evaluate(()=>getSelection().isCollapsed);ok('the selection is gone',model);
  // Run enters one line, in the folder of its file, and leaves several at the prompt. Open is there for what names something.
- const there=async()=>{await wait(500);return p.evaluate(()=>[...document.querySelectorAll('#selected:not([hidden]) button:not([hidden])')].map(one=>one.textContent).join());};
+ const there=async()=>{await wait(500);return p.evaluate(()=>[...document.querySelectorAll('#selected:not([hidden]) > button:not([hidden])')].map(one=>one.textContent).join());};
  await p.evaluate(()=>{const w=(name,text)=>tab.kernel.write(name,new TextEncoder().encode(text));return Promise.all([w('my dir/how.txt','wc -w how.txt\nls\n'),w('page.html','<p>the grebe dives</p>')]);});
  await p.evaluate(()=>tab.desk.view('my dir/how.txt'));const how='.window:has(h2[title^="my dir"]) pre.text, .window.front pre.text';await p.waitForSelector(how);
  await select(how,'wc -w how.txt');ok('a line can run',await there()==='Run,Comment',await there());await p.click('#run');await wait(700);await t.idle();ok('and does so beside its file',/\(cd ~\/'my dir' && wc -w how\.txt\)\s+4 how\.txt/.test(await t.text()),(await t.text()).slice(-300));
