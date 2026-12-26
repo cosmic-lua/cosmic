@@ -46,20 +46,20 @@ A desktop that you stored stays in the store: \`cosmic store off\` deletes that.
 `,
 };
 
-/** An agent asks no more after so many a no, and no question is longer than the person reads. */
-const NOES_MOST = 8, ASKED_MOST = 300, HELP = /^(--help|-h)$/;
-/** The lines that only tell something, which an agent runs unasked. */
-const TELLS = /^(status|store|agent (sessions|model))$/;
-/** What an agent runs once the person says yes to that one line, and what they are told of it. */
-const ASKED = [
-  [/^tailscale up\b/, 'It joins this tab to a tailnet. With an exit node, all that the tab sends to the public goes by that machine.'],
-  [/^tailscale /, 'It leaves your tailnet, or reaches a machine there.'], [/^wireguard (down|status)$/, 'It ends the tunnel, or tells of it.'],
-  [/^lock$/, 'The files and keys of this tab then open with a passkey alone.'], [/^unlock$/, 'The files and keys of this tab then open with no passkey.'],
-  [/^update$/, 'It ends what runs in this tab, and loads the page anew.'], [/^agent model /, 'It chooses the model that answers from now on, and so what that costs you.'],
-];
-/** The rest of what is the tab's own or the person's: the hosts are where the network ends, a key or a code is typed there for all in the terminal to read, a loss is for good,
- *  a report is theirs to send, and an agent in there is one that nobody counts. */
-const THEIRS = /^(tailscale|wireguard|lock|unlock|erase|download|hosts|store|feedback|key|agent|update)$/;
+/** An agent asks no more after so many a no. */
+const NOES_MOST = 8;
+/** Of the tab's own work and the person's, each line that an agent may run: with why the person is asked first, or '' for one that only tells something. No
+ *  pattern here takes a word that it does not name, so that what is asked is what runs, and none starts a program that starts another. */
+const NAME = '[\\w@+:.\\/-]+', LINES = [
+  ['status', ''], ['store', ''], ['agent model', ''], ['(status|update|store|feedback|lock|unlock|erase|download|wireguard|hosts|key|agent) (--help|-h)', ''],
+  ['tailscale up', 'It asks you to sign in, and this tab then joins your tailnet.'], [`tailscale up --exit-node=${NAME}`, 'This tab then joins your tailnet, and all that it sends to the public goes by that machine.'],
+  ['tailscale down', 'It takes this tab off your tailnet.'], ['wireguard down', 'It ends the tunnel that this tab sends through.'],
+  ['lock', 'The files and keys of this tab then open with a passkey alone.'], ['unlock', 'The files and keys of this tab then open with no passkey.'],
+  ['update', 'It ends what runs in this tab, and loads the page anew.'], [`agent model (?!-)${NAME}`, 'It chooses the model that answers from now on, and so what that costs you.'], ['agent model --clear', 'It forgets which model you chose.'],
+].map(([line, why]) => [new RegExp(`^(?:${line})$`), why]);
+/** The rest of these is the person's: the hosts are where the network ends, a key or a code is typed there for all in the terminal to read, a loss is for good, a report is
+ *  theirs to send, and an agent in there is one that nobody counts. */
+const THEIRS = /^(tailscale|wireguard|lock|unlock|erase|download|hosts|store|feedback|key|agent|status|update)$/;
 
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
@@ -75,14 +75,15 @@ export class Verbs {
   /** Whether `cosmic` with `words`, a line of this terminal's agent, runs as the person's own. It fails where no agent may run it, and asks the person
    *  first where they are to say. Any other line runs as the agent's. */
   async may(words) {
-    const {agent} = this, [verb, ...rest] = words, said = words.join(' '), about = ASKED.find(([line]) => line.test(said))?.[1];
-    if (!THEIRS.test(verb ?? '') && verb !== 'status' || /^tailscale (status|whois)\b/.test(said)) return false;
-    if (TELLS.test(said) || rest.length === 1 && HELP.test(rest[0])) return true;
-    if (!about) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own: this one is an agent's`);
-    if (said.length > ASKED_MOST) throw new Error('the line is too long to ask the person about');
-    const {signal} = agent.over, yes = agent.noes >= NOES_MOST ? false : await this.held(agent.asker.ask(`Let the agent run “cosmic ${plainly(said)}”?`, about, {by: agent, signal: signal.aborted ? undefined : signal}));
+    const {agent} = this, [verb, what] = words, said = words.join(' ');
+    if (!THEIRS.test(verb ?? '') || (verb === 'tailscale' && /^(status|whois)$/.test(what))) return false;
+    const why = words.some(word => /\s/.test(word)) ? undefined : LINES.find(([line]) => line.test(said))?.[1];
+    if (why === undefined) throw new Error(`\`cosmic ${plainly(said).slice(0, 80)}\` is the person's to run, in a terminal of their own: this one is an agent's`);
+    if (!why) return true;
+    const gone = new AbortController(), signal = AbortSignal.any([gone.signal, agent.over.signal]);
+    const yes = agent.noes >= NOES_MOST ? false : await this.held(agent.asker.ask(`Let the agent run “cosmic ${said}”?`, why, {by: agent, signal}), () => gone.abort());
     if (yes === false) agent.noes++;
-    if (!yes) throw new Error(`the person did not say yes to \`cosmic ${verb}\`, and nothing was done`);
+    if (!yes) throw new Error(`the person did not say yes to \`cosmic ${said}\`, and nothing was done`);
     return true;
   }
 
@@ -91,10 +92,10 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     if (this.agent && await this.may(words)) {
-      // Of what the agent's shell has, it gets its folder alone: another variable could send a key elsewhere.
-      const own = new Verbs(this.terminal, this.kernel, tab.own(), null), {HOME, PWD} = io.env ?? {};
+      // Of what the agent's shell has, it gets nothing: a variable could send a key elsewhere.
+      const own = new Verbs(this.terminal, this.kernel, tab.own(), null);
       this.stop = () => own.stop?.();
-      try { return await own.run(words, {...io, env: {HOME, PWD}}); } finally { this.stop = null; }
+      try { return await own.run(words, {...io, env: {HOME: '/home/tab'}}); } finally { this.stop = null; }
     }
     // Each of these may ask for a secret, also where it fails before it does.
     if (/^(key|lock|unlock|erase|wireguard|store|feedback)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
