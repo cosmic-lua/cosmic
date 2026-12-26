@@ -127,7 +127,7 @@ local function test_a_file_another_binary_wrote_is_rewritten(tmp: string)
   assert(older ~= projected(tmp .. "/out.db"), "the binary must be part of the signature")
 
   local db = assert(Sqlite.open(tmp .. "/out.db", { writable = true }))
-  -- An older binary's writer signs its own code too ([`internal.build.writer`]'s `reusable`).
+  -- An older binary's writer names its own code too ([`internal.build.writer`]'s `usable_base`).
   assert(db:run("UPDATE meta SET value = ?1 WHERE key IN ('projected', 'projected_code')",
     { { text = older } }))
   assert(db:exec("INSERT INTO meta (key, value) VALUES ('older', 'x')"))
