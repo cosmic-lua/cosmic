@@ -1,8 +1,8 @@
 // Takes the desktop elsewhere: `cosmic download` saves a cosmic with all of it inside, sealed (cmd/cosmic/tabos/carry.tl), and the
 // page of `cosmic desktop`, served from such a file, opens it in a browser that has no desktop of its own there.
+import {el} from './dom.js';
 import {beside} from './parts.js';
 const NAME = 'my-cosmic', WORK = '/tmp';
-const el = (name, text, more = {}) => Object.assign(document.createElement(name), text === undefined ? {} : {textContent: text}, more);
 async function bytes(name) {
   const answer = await fetch(beside(name));
   if (!answer.ok) throw new Error(`${name} did not load (${answer.status})`);
@@ -50,7 +50,7 @@ export function choose({at, changed}, act) {
 }
 
 /** Asks for the key of the carried desktop at the page's gate, and opens it, or the person begins with an empty one. `name` names that desktop, and `seal`
- *  makes a passkey for what comes, where the browser has them. */
+ *  makes a passkey for what comes, by its id, where the browser has them. */
 export function unpack(cosmic, {name, act, say, seal}) {
   return new Promise(over => {
     const key = el('input', undefined, {type: 'password', autocomplete: 'off', placeholder: 'xxxxx-xxxxx-xxxxx-xxxxx-xxxxx', ariaLabel: 'The key of the desktop'});
@@ -62,8 +62,8 @@ export function unpack(cosmic, {name, act, say, seal}) {
       try {
         const ask = {work: WORK, key: key.value, give: {[WORK + '/state.sealed']: await bytes('state.sealed')}};
         // The key alone first, so that no passkey is made for one that opens nothing.
-        await cosmic('unpack', ask);
-        if (sealed) await seal();
+        const {id} = await cosmic('unpack', ask);
+        if (sealed) await seal(id);
         await cosmic('unpack', {...ask, name});
         return end();
       } catch (error) { say(error.message); }

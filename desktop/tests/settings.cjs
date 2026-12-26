@@ -2,7 +2,7 @@
 const L=require('./lib.cjs'),assert=require('assert'),{start}=require('./agent.cjs');(async()=>{
 const t=await start(L.dir+'/settings'),{p}=t,wait=ms=>p.waitForTimeout(ms);
 await t.ctx.route(u=>u.hostname==='openrouter.ai'&&u.pathname==='/api/v1/models',r=>r.fulfill({status:200,headers:{'access-control-allow-origin':'*','content-type':'application/json'},body:JSON.stringify({data:['one/big','two/small','three/other'].map(id=>({id}))})}));
-const id=key=>p.evaluate(key=>tab.desk.windows().find(w=>w.key===key)?.id,key),run=async line=>{await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await p.locator('.window.first .live input').focus();const was=(await t.text()).length;await t.type(line);await wait(150);await t.idle();return (await t.text()).slice(was).replace(/^.*\n/,'').replace(/\s*~ \S $/,'');};
+const id=key=>p.evaluate(key=>tab.desk.windows().find(w=>w.key===key)?.id,key),run=async line=>{await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await p.locator('.window.first .live .entry').focus();const was=(await t.text()).length;await t.type(line);await wait(150);await t.idle();return (await t.text()).slice(was).replace(/^.*\n/,'').replace(/\s*~ \S $/,'');};
 await p.evaluate(()=>tab.kernel.write('a.tl',new TextEncoder().encode('local x = 1\n')));await p.evaluate(()=>tab.edit('a.tl'));
 const a=await id('edit a.tl'),long=()=>p.evaluate(()=>{const e=document.querySelector('[data-path="a.tl"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];});
 assert.match(await run(`ls /dev/windows/${a}`),/settings/);assert.match(await run(`cat /dev/windows/${a}/settings`),/^wrap on +# on, off\nnumbers on +# on, off\ntag\s*$/);

@@ -17,7 +17,7 @@ const SIGNS = [...'"=(){}[]_,.:<>-#'];
 const PLAIN = {'\u201c': '"', '\u201d': '"', '\u2018': "'", '\u2019': "'", '\u2014': '--', '\u2013': '-', '\u2026': '...'}, FANCY = /[\u2018\u2019\u201c\u201d\u2013\u2014\u2026]/;
 
 function keys(desk) {
-  const row = document.createElement('div'), field = () => desk.querySelector('.window.front .live input');
+  const row = document.createElement('div'), field = () => desk.querySelector('.window.front .live .entry');
   let control = null;
   const press = on => control.setAttribute('aria-pressed', on);
   const play = (key, ctrlKey) => field()?.dispatchEvent(new KeyboardEvent('keydown', {key, ctrlKey, bubbles: true, cancelable: true}));
@@ -109,15 +109,17 @@ export function phone(desk, windows) {
   // iOS makes the page larger when a field with small letters is typed in. This stops that, and not the fingers' own zoom.
   if (IOS) { document.querySelector('meta[name=viewport]').content += ', maximum-scale=1'; desk.addEventListener('input', plain, true); }
   keys(desk);
-  let last = '100%';
+  let last = '100%', back;
   const fit = () => {
+    clearTimeout(back);
     if (seen.scale > 1.01) return;
     const open = PHONE.matches && document.documentElement.clientHeight - seen.height > KEYBOARD_LEAST, now = open ? seen.height + 'px' : '100%';
     document.body.classList.toggle('typing', open);
     document.body.style.setProperty('--seen-top', open ? seen.offsetTop + 'px' : '0px');
     document.body.style.setProperty('--seen', now);
     // iOS moves the page to show the field, and may leave it moved when the keyboard goes.
-    if (seen.offsetTop > 0 || scrollY > 0) scrollTo(0, 0);
+    // Else a finger may move it: to go back at each step of that would make the page shake, so that waits until it moves no more.
+    if (seen.offsetTop > 0 || scrollY > 0) if (now !== last) scrollTo(0, 0); else back = setTimeout(() => scrollTo(0, 0), 250);
     // Not at other times: who has scrolled back reads there.
     const terminal = open && now !== last && document.activeElement?.closest('.term');
     if (terminal) terminal.scrollTop = terminal.scrollHeight;
