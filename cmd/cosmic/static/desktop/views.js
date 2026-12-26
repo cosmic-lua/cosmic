@@ -7,6 +7,7 @@ import {told} from './look.js';
 import {ends as follows} from './sight.js';
 import {editor} from './highlight.js';
 import * as Measure from './measure.js';
+import {PHONE} from './phone.js';
 
 const LINE_MOST = 8 << 20, TOLD_MOST = 1 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000, END_PX = 40, SAME_MOST = 1000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
@@ -422,7 +423,13 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
     const over = new Promise(done => setTimeout(done, FIRST_MS, true));
     // Another start may take the place of the one that was waited for.
     for (let seen; seen !== first;) { seen = first; if (await Promise.race([seen, over])) return [...w.problems, 'it has not shown anything yet']; }
-    return w.problems;
+    // A game whose lower end is out of sight cannot be played.
+    const one = top.querySelector('.ui-surface');
+    // What went wrong, and a keyboard of the screen, take room for a while alone.
+    if (!one || bar.isConnected || document.body.classList.contains('typing')) return w.problems;
+    // The desktop may be made larger, as while the person draws.
+    const box = top.getBoundingClientRect(), over_by = Math.round((one.getBoundingClientRect().bottom - box.top) * top.offsetHeight / box.height + top.scrollTop - top.clientHeight);
+    return over_by > 0 ? [...w.problems, `the surface ${JSON.stringify(one.name)} is ${one.tall} high, and its last ${over_by} pixels are out of sight: give it a smaller height${PHONE.matches ? '' : ', or open the window with a larger one'}`] : w.problems;
   };
   Object.assign(w, {rest, draws: start, gone: rest});
   start();

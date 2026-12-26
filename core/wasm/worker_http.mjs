@@ -1,5 +1,6 @@
-// HTTP between a program and Cloudflare's runtime (worker.mjs), in the words of HTTP/1.1, with one exchange a connection: a
-// request that came for the program's own server (`ask`), and one that the program makes of another (`fetched`).
+// HTTP between a program and what is around it, in the words of HTTP/1.1, with one exchange a connection. At Cloudflare (worker.mjs) that is a
+// request that came for the program's own server (`ask`), and one that the program makes of another (`fetched`); a page has the second alone,
+// which kernel.js makes with `Incoming` and `lines`.
 
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true});
 /** The headers of one connection, which the next one has of its own. */
@@ -83,10 +84,16 @@ export class Incoming {
       await this.until('\r\n');
     }
   }
+  /** The body, once all of it is there. */
+  async whole(head) {
+    const parts = [];
+    if (head.chunked || head.length) for await (const part of this.body(head)) parts.push(part);
+    return new Uint8Array(await new Blob(parts).arrayBuffer());
+  }
 }
 
-/** The headers as lines of a head. */
-const lines = headers => [...headers].filter(([name]) => !HOP.test(name)).map(([name, value]) => `${name}: ${value}\r\n`).join('');
+/** The headers as lines of a head, without those of one connection. */
+export const lines = headers => [...headers].filter(([name]) => !HOP.test(name)).map(([name, value]) => `${name}: ${value}\r\n`).join('');
 
 /** What `pieces` gives, as a stream that asks for each piece as it is read. */
 const streamed = (pieces, closed) => new ReadableStream({

@@ -1,5 +1,5 @@
 --- What runs each verb of `cosmic` that has a module of its own: how to load its `spec` (cmd/cosmic/verb_spec.tl), only when
---- asked, so a command line loads the one verb it runs. The verbs that name a file to run (`run`, `standalone`, `eval`,
+--- asked, so a command line loads the one verb it runs. The pages of a file run and of the options (`run`, `standalone`, `eval`,
 --- `version`) have none, and `help`'s is [`cmd.cosmic.help`]'s own, which reads this module. The help of each verb, and its
 --- place, is in [`cmd.cosmic.verb_help`]. This module also names the verbs that run at the root of their tree
 --- (`tree_paths`), so a verb not among them loads no [`cmd.cosmic.tree_root`].
@@ -44,6 +44,10 @@ verb_list.removed = {
     "--refresh cacert,tzdata chooses datasets, and --cacert, --onecrl and --tzdata read one from a file",
   db = "`cosmic cache` names the databases and their sizes, `cosmic sql --build` lists the tables of build.db, and " ..
     "`cosmic sql --build 'SELECT name, sum(pgsize) FROM dbstat GROUP BY name'` says what each costs in bytes",
+  run = "`cosmic <file.tl> [args]` runs a file, `cosmic -` runs standard input, and `cosmic --standalone <file.tl>` runs a file " ..
+    "with no tree",
+  eval = "`cosmic -e '<chunk>' [args]` runs a chunk",
+  version = "`cosmic --version` names this build",
   tailnet = "`cosmic tailscale proxy` and `cosmic tailscale browse` do the same, with the same options",
 }
 
