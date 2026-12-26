@@ -14,6 +14,9 @@ end
 --- The most bytes of a line that a press enters: all of it is seen before.
 local WHOLE_MOST <const> = 200
 
+--- The most bytes of all commands of a row, which would take the place of the window's text.
+local ROW_MOST <const> = 600
+
 --- What a font shows as a blank, or as nothing.
 local BLANKS <const> = {
   "\194\160", "\226\128[\128-\138\168\169\175]", "\226\129\159", "\226\160\128", "\227\128\128", "\227\133\164", "\225\133[\159\160]", "\239\190\160",
@@ -50,7 +53,7 @@ local function joint(line: string): (string, string)
   return line, "; "
 end
 
---- The line that `words` are, to be run in `folder` at a prompt that stands in `at`; both are `~` or `~/sub`. The prompt that a terminal
+--- The line that `words` are, to be run in `folder` at a prompt that stands in `at`; both are `~` or `~/sub`, or empty where that is not known. The prompt that a terminal
 --- shows before a line is no part of it, and neither is what no window shows. Nil where there is none, or a text too long to be one.
 function Line.of(words: string, folder: string, at: string): Line?
   if #words > MOST then return nil end
@@ -72,9 +75,10 @@ function Line.of(words: string, folder: string, at: string): Line?
     local bare, between = joint(line)
     text = text .. (if i < #lines then bare .. between else line end)
   end
-  local runs = #lines == 1 and in_sight(text)
+  -- The shell would wait for more of a line that ends so.
+  local runs = #lines == 1 and in_sight(text) and text:find("<<", 1, true) == nil and text:find("\\$") == nil
   if folder ~= at then
-    if text:find("%f[^%s]#") ~= nil then
+    if text:find("%f[^%s;&|(]#") ~= nil then
       -- What a comment ends in would take the bracket with it: the person sees that the line leads elsewhere.
       text, runs = "cd " .. leads(folder) .. "; " .. text, false
     else
@@ -90,16 +94,18 @@ end
 function Line.row(tag: string, file?: string): {string}
   local all: mut {string} = {}
   local name = if file ~= nil and seen(file) == file and file:find("%c") == nil then Syntax.quote(if file:sub(1, 1) == "-" then "./" .. file else file end) else nil end
-  local command, quote, fits, at = "", "", true, 1
+  local command, quote, fits, at, room = "", "", true, 1, ROW_MOST
   local text = seen(tag):gsub("%c", " "):gsub('"%$file"', "$file") .. ";"
   while at <= #text do
     local sign = text:sub(at, at)
     if sign == ";" and quote == "" then
       command = command:match("^%s*(.-)%s*$") or ""
-      if fits and command ~= "" and in_sight(command) then all[#all + 1] = command end
+      room = room - #command
+      if fits and command ~= "" and in_sight(command) and room >= 0 then all[#all + 1] = command end
       command, fits = "", true
     elseif text:find("^%$file%f[^%w_]", at) ~= nil then
-      if name == nil or quote ~= "" or command:find("%$$") ~= nil then
+      -- Within `$(…)` and `${…}` quotes begin anew, which nothing here follows.
+      if name == nil or quote ~= "" or command:find("%$$") ~= nil or command:find("`") ~= nil or command:find("%$[({']") ~= nil then
         fits = false
       else
         command = command .. name

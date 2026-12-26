@@ -1475,8 +1475,8 @@ function puts(line) {
   const w = stack().find(w => w.terminal?.idle && !w.agent && !w.terminal.input.value) ?? shellWindow(true), {input} = w.terminal;
   front(w); input.value = line; input.dispatchEvent(new Event('input', {bubbles: true})); input.focus();
 }
-/** The folder that the terminal of `w` stands in, as its prompt says it. */
-const stands = w => { const at = w.terminal.prompt.textContent.replace(/\s*\S\s*$/, ''); return at.startsWith('~') ? at : '~'; };
+/** The folder that the terminal of `w` stands in, as its prompt says it, or said it before what runs there. Empty where that is not known. */
+const stands = ({terminal}) => { const at = (terminal.prompt.textContent || terminal.stood || '').replace(/\s*\S\s*$/, ''); return at.startsWith('~') ? at : ''; };
 /** Enters `words` as a line of the shell, in `folder`: in the terminal `like`, where it is one that is free, or another. What is not one short line
  *  stands at the prompt. */
 async function runs_line(words, folder, like) {
@@ -1484,7 +1484,7 @@ async function runs_line(words, folder, like) {
   const at = stands(w), {line, runs} = await cosmic('line', {words, folder, at});
   if (!line) throw new Error('that is no line of the shell');
   // Another line, or the person, may have come first.
-  if (old && !(free(w) && stands(w) === at)) return runs_line(words, folder, like);
+  if (old ? !(free(w) && stands(w) === at) : terminal.input.value) return runs_line(words, folder, like);
   front(w);
   if (runs) { terminal.input.focus(); terminal.enter(line); } else { terminal.input.value = line; terminal.input.dispatchEvent(new Event('input', {bubbles: true})); terminal.input.focus(); }
 }
