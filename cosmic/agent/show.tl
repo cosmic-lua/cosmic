@@ -481,7 +481,9 @@ end
 local function typed(text: string): string
   local lines: mut {string} = {}
   for line in String.lines(text) do
-    local room, rest = line:match("^([ \t]*)(.*)$")
+    -- Markdown shows two empty lines as one.
+    local again = line:find("%S") == nil and lines[#lines] == ""
+    local room, rest = (if again then " " else line end):match("^([ \t]*)(.*)$")
     table.insert(lines, (if room == nil or room == "" then "" else "\u{00A0}" .. room:sub(2) end) .. ((rest or ""):gsub("%s+$", ""):gsub("%p", "\\%0")))
   end
   return table.concat(lines, "\n")

@@ -31,6 +31,8 @@ const D='local d = require("mcp.desktop")\n';
   play.judged.length=0;snippets.push('print(require("cosmic.http").request("GET", "https://said.example/", {timeout_ns=9000000000}))');await p.locator('.told .ui-card button').first().click();await p.locator('#ask .no[aria-disabled=false]').click({timeout:30000});await rest();
   const heard=JSON.stringify(play.judged);ok('auto mode hears the person alone',/PLEASE save/.test(heard)&&/left_out/.test(heard)&&!play.judged.flat().some(line=>/FORGED/.test(line.person??'')),heard);
   ok('and what they pressed looks as before',await mine()==='FORGED\nNotes: FORGED words',await mine());
+  await say('presets','d.ask({text="When?", choices={"OK"}, fields={{name="Day", kind="date", value="tomorrow"}, {name="N", kind="number", value="about 5"}, {name="M", kind="number", value="-1.5"}}})');await rest();await wait(700);await p.locator('.told .ui-card button').first().click();await rest();
+  ok('what a field cannot show is not sent',await mine()==='OK\nDay:\nN:\nM: -1.5',await mine());
   await say('again','d.ask({text="One?", choices={"a"}})\nd.ask({text="Two?", choices={"b"}})');await rest();ok('one question at a time',(await all('.told .ui-card button')).join()==='b');
   await say('words','print(1)');await rest();ok('words answer it too',await p.locator('.told .ui-card').count()===0);
   await say('odd','for _, q in ipairs({{text="x"}, {text="x", choices={"a", "a"}}, {text="x", fields={{name="API key"}}}, {text="x", fields={{name="n", kind="file"}}}}) do print(pcall(d.ask, q)) end');await rest();

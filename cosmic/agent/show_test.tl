@@ -228,8 +228,8 @@ end
 local function test_transcript_shows_words_as_typed()
   local wrote = ""
   local write = Show.transcript(function(part: string) wrote = wrote .. part end, { typed = true })
-  write({ kind = "user", text = "a __b__  <c>\n    d\n\n# e" })
-  assert(wrote == "> a \\_\\_b\\_\\_  \\<c\\>\n> \u{00A0}   d\n>\n> \\# e\n", wrote)
+  write({ kind = "user", text = "a __b__  <c>\n    d\n\n\n# e" })
+  assert(wrote == "> a \\_\\_b\\_\\_  \\<c\\>\n> \u{00A0}   d\n>\n> \u{00A0}\n> \\# e\n", wrote)
 end
 
 --- A change of the model is said once, before what the new one says.

@@ -239,7 +239,7 @@ export class Kernel {
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if ((kind === 'window' || kind === 'net' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
-        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.by_shell = program.shell; hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
+        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
         if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent); else if (kind === 'net') netted(rest, agent ?? program.hand, this, program, to, on); else this.desktop(agent ?? program.hand, to, on);
       }
       // The agent itself, which holds the talk with the person: nothing that it started answers for it.

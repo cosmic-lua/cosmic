@@ -112,6 +112,10 @@ local function asked(event: {string: Json.Value}): Question
     if kind == "yes" and options == nil then
       value = if value == "yes" or value == "true" then "yes" else "no" end
     end
+    -- A field shows none that it cannot take, so it is not sent either.
+    if value ~= nil and ((kind == "number" and (tonumber(value) == nil or value:find("^[%d.eE+-]+$") == nil)) or (kind == "date" and Time.parse_date(value) == nil)) then
+      value = ""
+    end
     table.insert(fields, { name = Json.string_of(field["name"]) or "", kind = kind, options = options, value = value or (options or {})[1] or "" })
   end
   return { text = Json.string_of(event["text"]) or "", choices = texts(event["choices"]), fields = fields }

@@ -1008,12 +1008,12 @@ const desk = {
   /** Gives the agent in `w` a message of `agent`'s, which says whose it is: `OTHERS` in cmd/cosmic/agent_auto.tl knows it by that. */
   say(agent, w, text) {
     // What the app in the window of the talk says is what was pressed and filled in there. The person's own version of it says that it is an app, as an agent may have written it.
-    const here = agent.page?.chat === w.chat, mine = agent.typed || agent.by_shell || (here && agent.own);
+    const here = agent.page?.chat === w.chat, mine = here && agent.own;
     // The limits are for agents.
-    if (!(here && mine)) { desk.sayable(text, w); unasked++; }
+    if (!mine) { desk.sayable(text, w); unasked++; } else if (w.chat.stopped) throw new Error('it is being stopped: press again in a moment');
     w.due = true;
-    const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = mine ? null : agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : 'a line in a terminal');
-    w.chat.say(from ? `From ${from}:\n\n${text}` : text, !mine, !here, here).catch(error => note(error.message)).finally(() => { w.due = false; });
+    const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : 'a line in a terminal');
+    w.chat.say(mine ? text : `From ${from}:\n\n${text}`, !mine, !here, here).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
@@ -1763,7 +1763,7 @@ function named_files(page, files) {
   while (walk.nextNode()) if (!walk.currentNode.parentElement.closest('a, pre')) texts.push(walk.currentNode);
   for (const node of texts) {
     // A word may be as long as the text, so each is looked at once. A point behind it ends a sentence.
-    const named = part => { const [, path] = part.length < 1000 && /^(?:\/home\/tab\/)?(.*\.\w+)\.*$/.exec(part) || []; return files.has(path) ? path : null; };
+    const named = part => { const [, path] = part.length < 1000 && /^(?:\/home\/tab\/|[.\/-]*\/)?(.*\.\w+)\.*$/.exec(part) || []; return files.has(path) ? path : null; };
     const parts = node.data.split(/([\w.\/-]+)/), paths = parts.map((part, i) => i % 2 ? named(part) : null);
     if (!paths.some(Boolean)) continue;
     node.replaceWith(...parts.flatMap((part, i) => { const path = paths[i], name = path && part.replace(/\.+$/, ''); return path ? [el('button', name, {className: 'name', onclick: () => shown_file(path).catch(error => note(error.message))}), part.slice(name.length)] : [part]; }));

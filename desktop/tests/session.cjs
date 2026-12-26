@@ -6,9 +6,9 @@ const {start}=require('./agent.cjs'),assert=require('assert');
   const rows=text=>text.split('\n').filter(one=>one.startsWith('{')).map(one=>JSON.parse(one));
   await t.type('open chat');await p.waitForSelector('.say textarea');await p.waitForTimeout(1500);const id=await chat(),main=await p.evaluate(()=>tab.desk.windows().find(w=>w.terminal).id);
   assert.match(await line(`ls /dev/windows/${id}`),/body\s+ctl\s+in\s+session\s+settings/);assert.match(await line(`ls /dev/windows/${main}`),/body\s+ctl\s+settings/);
-  // What the person writes there is their message, whole.
+  // What a line of the terminal writes there is one message, which says so.
   play.reply='The first answer';await line(`(echo one; echo two) > /dev/windows/${id}/in`);await rest(4);
-  assert.deepEqual(await mine(),['one\ntwo']);
+  assert.deepEqual(await mine(),['From a line in a terminal:\n\none\ntwo']);
   // It is there for whoever reads, and what comes next comes to who still does.
   await line(`cat /dev/windows/${id}/session > read.txt &`);await p.waitForTimeout(800);
   const read=async(name='read.txt')=>rows(await p.evaluate(async name=>{await tab.kernel.saving;return new TextDecoder().decode(await tab.kernel.bytes(name)??new Uint8Array());},name));

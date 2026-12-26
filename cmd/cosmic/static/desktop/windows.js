@@ -10,7 +10,7 @@
 // and one with a talk in it, a chat or a terminal whose prompt had words for the agent, has two more:
 //
 //   session  read: a line of JSON for each message of the talk, then each as it comes (session.js); that of a closed chat ends
-//   in     write: what the person says to the agent there, sent once it is closed. What a program of theirs writes says whose it is.
+//   in     write: a message to the agent there, sent once it is closed. It says that a line in a terminal wrote it, or which program: a script may hold words of an agent's.
 //
 // A closed window that held something of its own, as a chat, is there as well, with "open":false in its ctl. It is only read;
 // `open k7f2` brings it back, and `rm -r /dev/windows/k7f2` removes a window, open or closed, with all that it held.

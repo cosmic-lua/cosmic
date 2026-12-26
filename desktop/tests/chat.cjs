@@ -21,7 +21,7 @@ const D='local d = require("mcp.desktop")\n';
   // What the person wrote stands as they typed it, and a long word costs nothing.
   const typed='look at __init__.py and   a*b*c, <b>x</b>\n    indented\n# Title';await say(typed);await rest();ok('my words are no Markdown',(await all('.mine')).at(-1).replace('\u00a0',' ')===typed,(await all('.mine')).at(-1));
   await say('x'.repeat(60000));const long=Date.now();await rest();ok('a long word holds nothing up',Date.now()-long<4000,Date.now()-long);
-  play.reply='See `clock.html`, [out](https://example.com/x) and <b onclick=x>no</b>';
+  play.reply='See `./clock.html`, [out](https://example.com/x) and <b onclick=x>no</b>';
   await say('draw','local w = d.draw({title="Clock", html="<h1 id=a>12:00</h1>"})\nprint(w.file, w.window)');await rest();
   ok('a drawing is a file',/^clock\.html\s+[a-z]\w{3}/.test(last()),last());
   ok('no question for a drawing',!await t.ask());
