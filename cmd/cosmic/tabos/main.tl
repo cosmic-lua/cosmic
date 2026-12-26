@@ -457,7 +457,7 @@ local class Desk
         end
       end
       local got, why = StoreCommand.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), held = Json.string_of(ask["held"]), secret = secret,
-        locked = ask["locked"] == true, stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
+        locked = ask["locked"] == true, title = Json.string_of(ask["title"]) or "", stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
       if got == nil then return nil, why end
       return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, words = got.words == true, held = got.held or "", passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
     end

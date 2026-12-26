@@ -7,8 +7,8 @@ const server=spawn(process.env.WRANGLER??'wrangler',['dev','--port',PORT],{cwd:d
 // run.mjs ends what takes too long so, and tries again: the port has to be free then.
 process.on('SIGTERM',()=>{over();process.exit(1);});
 /** One keeper of passkeys for all browsers, as Chromium's own test one gives no other browser what makes its secrets. */
-const keeper=which=>{const id=new Uint8Array(16).fill(7),rest={type:'public-key',id:'x',rawId:id.buffer};
- navigator.credentials.create=async()=>({...rest,getClientExtensionResults:()=>({prf:{enabled:true}})});
+const keeper=which=>{const id=new Uint8Array(16).fill(7),rest={type:'public-key',id:'x',rawId:id.buffer,response:{userHandle:new Uint8Array([...id,...new TextEncoder().encode('cosmic of the test')]).buffer}};
+ navigator.credentials.create=async({publicKey:{user}})=>(self.made=user,{...rest,getClientExtensionResults:()=>({prf:{enabled:true}})});
  navigator.credentials.get=async({publicKey:{allowCredentials:[one]=[],extensions}})=>{self.any=!one;const key=await crypto.subtle.importKey('raw',new Uint8Array(32).fill(which),{name:'HMAC',hash:'SHA-256'},false,['sign']);const first=await crypto.subtle.sign('HMAC',key,extensions.prf.eval.first);return {...rest,getClientExtensionResults:()=>({prf:{results:{first}}})};};};
 const device=async(name,which=8)=>{const d=L.dir+'/store-of-'+name;fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d);await t.ctx.addInitScript(keeper,which);await t.p.evaluate(at=>{localStorage['tab-os.test-store']=at;},AT);await t.p.reload();await t.idle();
  const says=(what,ms=20000)=>t.p.waitForFunction(w=>[...document.querySelectorAll('.term')].at(-1).innerText.includes(w),what,{timeout:ms}).catch(async()=>{throw new Error(`${name} never says ${what}: ${(await t.text()).slice(-600)}`);});
@@ -23,11 +23,13 @@ for(const line of ['cosmic store --help','cosmic help store'])assert.match(await
 await mac.write('notes.md','a note');await mac.write('both.txt','first');await mac.p.evaluate(()=>tab.cosmic('secret',{name:'openrouter',value:'sk-or-v1-of-a-test'}));
 await mac.type('cosmic store on');await mac.says('Invite code: ');await mac.type('no invite');await mac.idle();assert.match(await mac.text(),/no such invite/);assert(!await mac.p.evaluate(()=>tab.locked()));
 await mac.type('cosmic store on');await mac.p.waitForFunction(()=>document.querySelector('.live input[type=password]'));await mac.type(INVITE);await mac.says('it locks this one too');await mac.says('Stored. On another device');await mac.idle();assert(await mac.p.evaluate(()=>tab.locked()));assert(!(await mac.text()).includes(INVITE));assert.match(await mac.run('cosmic store'),/last save here was at .*\d/);
+// A passkey has a title of its own, which every device can say.
+const title=await mac.p.evaluate(()=>self.made.name);assert.match(title,/^cosmic \d{4}-\d\d-\d\d \d\d:\d\d, \w+/);assert((await mac.text()).includes(`your passkey "${title}"`));
 // The passkey alone opens it elsewhere. A no changes nothing.
 await phone.write('mine.txt','of the phone');await phone.write('both.txt','other');
 await phone.type('cosmic store open');await phone.says('Open it here?');assert(await phone.p.evaluate(()=>self.any));await phone.type('no');await phone.idle();assert.equal(await phone.read('mine.txt'),'of the phone');assert(!await phone.p.evaluate(()=>tab.locked()));
 await phone.type('cosmic store open');await phone.p.waitForFunction(()=>[...document.querySelectorAll('.term')].at(-1).innerText.split('Open it here?').length>2);const loaded=phone.p.waitForEvent('load');await phone.type('yes');await loaded;await phone.opened();
-assert.equal(await phone.read('notes.md'),'a note');assert.equal(await phone.read('mine.txt'),null);assert.equal(await phone.secret('openrouter'),'sk-or-v1-of-a-test');assert.deepEqual((await phone.folder('before-')).filter(path=>/mine|both/.test(path)),['/both.txt','/mine.txt']);
+assert.equal(await phone.read('notes.md'),'a note');assert.match(await phone.run('cosmic store'),/your passkey "cosmic of the test"/);assert.equal(await phone.read('mine.txt'),null);assert.equal(await phone.secret('openrouter'),'sk-or-v1-of-a-test');assert.deepEqual((await phone.folder('before-')).filter(path=>/mine|both/.test(path)),['/both.txt','/mine.txt']);
 // What one saves is there when the other loads, which changed nothing.
 await phone.write('new.txt','from the phone');await phone.ask('save');await mac.again();assert.equal(await mac.read('new.txt'),'from the phone');assert.equal(await mac.p.evaluate(()=>document.querySelectorAll('#carry').length),0);
 // Both changed: the person says which goes on, here the other, and nothing is lost.

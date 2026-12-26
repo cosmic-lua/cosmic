@@ -226,7 +226,7 @@ const tab = {
   },
   /** `cosmic store` with what was `given` for it so far. Another desktop comes with nothing at work beside it. */
   async store(given) {
-    const ask = () => tab.command({...given, locked: tab.locked()});
+    const ask = () => tab.command({...given, locked: tab.locked(), title: keep.lock?.title ?? ''});
     if (given.words[0] !== 'store' || given.words[1] !== 'open') return ask();
     if (!given.typed) { busy(); return ask(); }
     // What is typed as the other one comes would go with this one.
@@ -240,7 +240,7 @@ const tab = {
   /** Asks for an invite to the store, in a window. */
   ask_for_invite: () => ask_here(),
   /** Locks this tab with a passkey that was given. */
-  sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret, keep.key)),
+  sealed_by: async passkey => relock(await Lock.seal(passkey, keep.key)),
   again: () => { leaving = true; location.reload(); },
   /** What runs in each window, but for the line in the terminal `but`. */
   runs: but => [...windows.values()].flatMap(w => doing(w, but).map(runs => ({window: named(w), runs}))),

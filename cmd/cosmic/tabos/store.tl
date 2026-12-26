@@ -826,6 +826,9 @@ function Stored.door(store: Store, secret: string): (true) | (nil, Failure)
   return hung(store, secret, key)
 end
 
+--- Why a passkey opens nothing: a keeper may hold several for this page.
+local NO_DOOR <const> = "no stored desktop opens with this passkey. On a device that has yours, `cosmic store` says what its passkey is called"
+
 --- The newest save of the desktop that the passkey of `secret` opens.
 function Stored.find(store: Store, secret: string): (Save) | (nil, Failure)
   local turn, busy = alone(store)
@@ -837,10 +840,10 @@ function Stored.find(store: Store, secret: string): (Save) | (nil, Failure)
   local found, why = doors(store, secret)
   if found == nil then return nil, why end
   local door = found.door
-  if door == nil then return nil, Failure.new("no stored desktop opens with this passkey") end
+  if door == nil then return nil, Failure.new(NO_DOOR) end
   local there, why2 = newest(store, door.key)
   if there == nil then return nil, why2 end
-  if there == false then return nil, Failure.new("no stored desktop opens with this passkey") end
+  if there == false then return nil, Failure.new(NO_DOOR) end
   return there
 end
 
@@ -854,10 +857,10 @@ function Stored.open(store: Store, secret: string, folder: string): (Carry.Aside
   local found, why = doors(store, secret)
   if found == nil then return nil, why end
   local door = found.door
-  if door == nil then return nil, Failure.new("no stored desktop opens with this passkey") end
+  if door == nil then return nil, Failure.new(NO_DOOR) end
   local there, why2 = newest(store, door.key)
   if there == nil then return nil, why2 end
-  if there == false then return nil, Failure.new("no stored desktop opens with this passkey") end
+  if there == false then return nil, Failure.new(NO_DOOR) end
   -- One that this device began to store and did not finish goes.
   local began = Codec.unhex(store:kept("store.key"))
   if began ~= nil and #began == 32 and began ~= door.key then

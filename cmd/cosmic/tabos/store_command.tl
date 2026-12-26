@@ -19,6 +19,8 @@ local record Asked
   secret?: string
   --- Whether a passkey seals what this browser keeps.
   locked: boolean
+  --- What that passkey is called where its keeper lists it, "" where that is not known.
+  title: string
   --- The person's time of day, as the end of a folder's name.
   stamp: string
 end
@@ -162,7 +164,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
       return { text = "This desktop is on this device alone. `cosmic store on` keeps it for your other devices too, with an invite, for which `cosmic store ask` asks; and `cosmic store open` brings one here.\n" }
     end
     local at = store:known("store.last").at
-    return { at = at, text = "Stored, sealed by your passkey. The last save here was at {at}.\n" ..
+    return { at = at, text = "Stored, sealed by your passkey" .. (if asked.title ~= "" then " \"" .. asked.title .. "\"" else "" end) .. ". The last save here was at {at}.\n" ..
         (if split then "Another device saved since, so nothing is saved until you choose which one goes on: load the page again.\n" elseif trouble ~= "" then "The next one did not work yet: " .. trouble .. "\n" else "" end) ..
         (if store:kept("store.due") ~= "" then "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n" else "" end) }
   elseif verb == "on" then
