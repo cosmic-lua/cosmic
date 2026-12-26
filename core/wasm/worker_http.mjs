@@ -7,9 +7,9 @@ const HOP = /^(connection|keep-alive|proxy-connection|transfer-encoding|content-
 /** How much waits to be read, by the program or by who asked, before more is taken; and the most bytes of a head. */
 const WAITING_MOST = 1 << 20, HEAD_MOST = 1 << 18;
 
-/** The words of a head: UTF-8, or where they are not that, a letter for each byte. */
-function words(bytes) {
-  try { return decoder.decode(bytes); } catch { return Array.from(bytes, byte => String.fromCharCode(byte)).join(''); }
+/** The words of a line of a head: UTF-8, or where they are not that, a letter for each byte, which the runtime writes as UTF-8. */
+function words(line) {
+  try { return decoder.decode(Uint8Array.from(line, letter => letter.charCodeAt(0))); } catch { return line; }
 }
 
 /** The bytes of one connection as they come, read as a head and a body. `taken` is called as they are read. */
@@ -32,7 +32,7 @@ export class Incoming {
     this.taken?.();
     return bytes.subarray(0, most);
   }
-  /** The bytes before the first `mark`, as text, which it takes too. */
+  /** The bytes before the first `mark`, a letter for each, which it takes too. */
   async until(mark) {
     let all = new Uint8Array();
     for (;;) {
@@ -45,14 +45,14 @@ export class Incoming {
       for (let at = from; at + mark.length <= all.length; at++) {
         if (![...mark].every((letter, i) => all[at + i] === letter.charCodeAt(0))) continue;
         this.back(all.subarray(at + mark.length));
-        return words(all.subarray(0, at));
+        return Array.from(all.subarray(0, at), byte => String.fromCharCode(byte)).join('');
       }
       if (all.length > HEAD_MOST) throw new Error('a head of more than 256 KB');
     }
   }
   /** The first line of a message, its headers, and how its body is told: its `length`, or null for one in chunks or to the end. */
   async head() {
-    const [first, ...lines] = (await this.until('\r\n\r\n')).split('\r\n'), headers = new Headers();
+    const [first, ...lines] = (await this.until('\r\n\r\n')).split('\r\n').map(words), headers = new Headers();
     let length = null, chunked = false;
     for (const line of lines) {
       const at = line.indexOf(':'), name = line.slice(0, at), value = line.slice(at + 1).trim();
@@ -172,10 +172,10 @@ export function fetched(url, stream) {
     const body = !head.chunked && !head.length ? undefined : streamed(came.body(head), () => {});
     const answer = await fetch(`https://${url.slice(4)}${path}`, {method, headers, signal: gone.signal, redirect: 'manual',
       body: head.length ? body.pipeThrough(new FixedLengthStream(head.length)) : body});
-    // The runtime undoes these two, and then neither that nor the length holds.
-    const undone = /^(gzip|br)$/i.test(answer.headers.get('content-encoding')), length = answer.headers.get('content-length');
+    // The runtime undoes these two, by these very names, and then neither that nor the length holds.
+    const undone = method !== 'HEAD' && /^(gzip|br)$/.test(answer.headers.get('content-encoding')), length = answer.headers.get('content-length');
     const told = [...answer.headers].filter(([name]) => !undone || name !== 'content-encoding');
-    const sized = length !== null && (method === 'HEAD' || !undone) ? `content-length: ${length}\r\n` : '';
+    const sized = length !== null && !undone ? `content-length: ${length}\r\n` : '';
     stream.push(encoder.encode(`HTTP/1.1 ${answer.status} ${answer.statusText}\r\nconnection: close\r\n${sized}${lines(told)}\r\n`));
     if (answer.body) await pour(answer.body, stream, handler);
     stream.end();

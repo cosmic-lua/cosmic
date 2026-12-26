@@ -30,8 +30,9 @@ async function cuts() {
     assert.equal(Buffer.concat(said).toString(), 'hello!');
   }
   const latin = new Incoming();
-  latin.push(Buffer.from('HTTP/1.1 200 OK\r\nA: \xe9\r\n\r\n', 'latin1'));
-  assert.equal((await latin.head()).headers.get('a'), '\xe9', 'a head that is not UTF-8');
+  latin.push(Buffer.from('HTTP/1.1 200 OK\r\nA: \xe9\r\nB: \xc3\xa9\r\n\r\n', 'latin1'));
+  const {headers} = await latin.head();
+  assert.deepEqual([headers.get('a'), headers.get('b')], ['é', 'é'], 'a line that is not UTF-8');
   for (const [head, sent] of [[{length: 5}, 'four'], [{chunked: true, length: null}, '5\r\nab'], [{chunked: true, length: null}, 'zz\r\n']]) {
     const came = new Incoming();
     came.push(Buffer.from(sent));
@@ -48,7 +49,8 @@ async function asks() {
   globalThis.fetch = async (url, how) => {
     asked.push([url, how.method, how.headers.get('x-a'), how.headers.has('host'), how.redirect, how.body ? await new Response(how.body).text() : null]);
     if (url.endsWith('/refused')) throw new Error('refused there');
-    if (url.endsWith('/zstd')) return new Response('as it came', {headers: {'content-encoding': 'zstd', 'content-length': '10'}});
+    const as = /[/](zstd|GZIP)$/.exec(url)?.[1] ?? (how.method === 'HEAD' ? 'gzip' : null);
+    if (as) return new Response(how.method === 'HEAD' ? null : 'as it came', {headers: {'content-encoding': as, 'content-length': '10'}});
     return new Response('moved', {status: 302, headers: {location: '/x', 'content-encoding': 'gzip', 'content-length': '3'}});
   };
   try {
@@ -65,7 +67,8 @@ async function asks() {
     assert.equal((await run('POST /b HTTP/1.1\r\nHost: a.example\r\nContent-Length: 4\r\n\r\nbody')).replace(/content-type.*\r\n/, ''), said);
     assert.equal(await run('GET /refused HTTP/1.1\r\n\r\n'), 'failed');
     assert.equal(await run('GET @b.example/ HTTP/1.1\r\n\r\n'), 'failed');
-    assert.match(await run('GET /zstd HTTP/1.1\r\n\r\n'), /content-length: 10\r\n.*content-encoding: zstd\r\n.*\r\nas it came$/s);
+    for (const as of ['zstd', 'GZIP']) assert.match(await run(`GET /${as} HTTP/1.1\r\n\r\n`), new RegExp(`content-length: 10\r\n.*content-encoding: ${as}\r\n.*\r\nas it came$`, 's'));
+    assert.match(await run('HEAD /a HTTP/1.1\r\n\r\n'), /content-length: 10\r\n.*content-encoding: gzip\r\n/s);
     assert.deepEqual(asked.slice(0, 3), [['https://a.example:443/a?b', 'GET', '1', false, 'manual', null], ['https://a.example:443/b', 'POST', null, false, 'manual', 'body'],
       ['https://a.example:443/refused', 'GET', null, false, 'manual', null]]);
   } finally { globalThis.fetch = fetch; }
@@ -90,8 +93,11 @@ async function alone(program) {
     // One more piece may wait to be read.
     assert(events.length > before || events.length > i + 2, 'the files are kept before each piece goes on');
   }
+  const told = async () => (await (await to('/closed', kept)).text()).split(' ').map(Number);
+  await sleep(200);
+  assert((await told())[1] < 10_000_000, 'the program makes what nobody reads');
   await said.cancel();
-  for (let i = 0; await (await to('/closed', kept)).text() !== '1'; i++) { assert(i < 100, 'the program goes on for nobody'); await sleep(10); }
+  for (let i = 0; (await told())[0] !== 1; i++) { assert(i < 100, 'the program goes on for nobody'); await sleep(10); }
   await assert.rejects(to('/visit', () => { throw new Error('a full disk'); }), /a full disk/);
   let times = 0;
   const cut = await to('/news', () => { if (++times > 1) throw new Error('a full disk'); });

@@ -1203,13 +1203,13 @@ export class Host {
     await turn();
     for (;;) {
       if (this.stopped || this.ready(list)) return;
-      let left = Math.min(until - performance.now(), 0x7fffffff);
+      let left = until - performance.now();
       if (left <= 0) return;
       // Nothing tells of a socket that has sent its bytes, so that is asked for.
       if (list.some(([fd, events]) => (events & POLL_OUT) && this.descriptors.get(fd)?.open)) left = Math.min(left, 10);
       await new Promise(resolve => {
         // One that never ends has none: a timer keeps the program of a Worker in memory, and paid for (worker.mjs).
-        const timer = until === Infinity ? undefined : setTimeout(resolve, left);
+        const timer = left === Infinity ? undefined : setTimeout(resolve, Math.min(left, 0x7fffffff));
         this.wake = () => { clearTimeout(timer); resolve(); };
       });
       this.wake = null;
