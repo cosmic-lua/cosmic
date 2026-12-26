@@ -1130,19 +1130,30 @@ function doing(w, but) {
   return [...(at_work(chat) ? ['an agent at work'] : []), ...lines.map(line => { const said = plainly(bare(line)).trim() || 'a command'; return said.length > 100 ? said.slice(0, 100) + '…' : said; })];
 }
 const at_work = chat => !!(chat?.works?.() ?? chat?.busy), line_of = ({terminal}, but) => terminal !== but && !!terminal?.began && !terminal.idle;
+/** A line that ends sooner than this, in milliseconds, has no Stop, as the title line would only flicker. */
+const LONG_MS = 1000;
+/** Shows in the title line of `w` whether its agent asks, and Stop while something runs there. */
+function run_shown(w) {
+  if (w.terminal && !w.terminal.shell) return;
+  const line = line_of(w) || !!w.terminal?.shell?.jobs.length, all = doing(w), now = at_work(w.chat) || (line && !!w.long);
+  if (!line) { clearTimeout(w.lasts); w.lasts = undefined; w.long = false; } else w.lasts ??= setTimeout(() => { w.long = true; run_shown(w); }, LONG_MS);
+  const [state, stop] = w.node.querySelectorAll('header > .state, header > .stop');
+  state.hidden = state_of(w) !== 'asks'; stop.hidden = !now; stop.title = now ? `Ends ${all.join(', ')}` : ''; w.node.classList.toggle('busy', now);
+}
 /** Ends that, as Ctrl-C or Stop does. */
 function stops(w, but) {
   if (at_work(w.chat)) w.chat.stop();
   if (line_of(w, but)) w.terminal.breaks_off();
   if (w.terminal?.shell.jobs.length) w.terminal.shell.ends?.();
 }
-/** Tells of each agent whose state is another. */
+/** Tells of each agent whose state is another, and shows it. */
 function states() {
   for (const w of windows.values()) if (talked_in(w) || runs(w) || (w.terminal && w.state)) {
     const state = state_of(w), was = w.state;
     w.state = state === 'over' ? null : state; w.ran = runs(w);
     if (state !== was && (was || state !== 'idle')) events.tell('agent', {window: w.id, title: w.name ?? w.heading(), state, ...(state === 'idle' && w.chat.said ? {text: w.chat.said.slice(0, 2000)} : {})});
   }
+  for (const w of windows.values()) run_shown(w);
 }
 function working() {
   states(); shows();
@@ -1217,6 +1228,7 @@ function show(key, title, wide, tall, right = false, id = expected.get(key)) {
     };
     head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure && (w.unkept?.() === undefined || too_long(w))) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     node.querySelector('.seek').onclick = () => seeks.open(w);
+    node.querySelector('header > .stop').onclick = () => stops(w); node.addEventListener('turn', () => run_shown(w));
     node.querySelector('.tag').onclick = () => types_tags(w);
     // Once the first prompt is there, and whoever opens it has said what it is.
     w.tag = ''; setTimeout(() => { if (w.tagging === undefined) tagged(w).catch(error => note(error.message)); }, 100);

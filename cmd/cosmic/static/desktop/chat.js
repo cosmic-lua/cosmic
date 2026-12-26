@@ -26,16 +26,15 @@ export class Chat {
    *  same session may run in a terminal. */
   constructor(body, page) {
     Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], wanted: [], verdicts: [], turn: null, spoken: false, mine: '', question: null, starting: null, epoch: 0, picked: null, session: new Session()});
-    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
-    Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
+    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send');
+    Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'});
     this.text.dataset.path = 'chat.txt';
     this.notes = []; this.unsaid = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
     this.ear = new Ear(this.text, page.hear, why => { this.note(why); });
-    this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.halt, this.go); body.append(this.quoting, this.form);
+    this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.go); body.append(this.quoting, this.form);
     this.form.onsubmit = event => { event.preventDefault(); this.sends(); };
     this.text.oninput = () => this.fit();
     this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
-    this.halt.onclick = () => this.stop();
   }
   /** Sends the message, once what is being said stands in it. */
   async sends() {
@@ -214,7 +213,7 @@ export class Chat {
     // An answer to its question goes on with what they asked for before.
     const own = this.sent.filter(one => one.own).map(one => one.text);
     if (own.length || !this.sent.at(-1)?.answers) this.wanted = own;
-    this.busy = true; this.halt.hidden = false; this.stopped = false;
+    this.busy = true; this.stopped = false;
     this.turn = {last: '', windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), asked: this.wanted, code: ''};
     this.tells({type: 'turn', on: true}); this.page.working();
   }
@@ -243,7 +242,7 @@ export class Chat {
   async undo(path) { const agents = await this.page.undo(path); this.tells({type: 'undone', path, to: agents === null ? '' : agents ? 'Undo' : 'Redo'}); }
   rest(late = false, ok = false) {
     const {stopped, turn} = this;
-    this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping); this.agent?.rests(); this.doze();
+    this.busy = this.stopped = false; clearTimeout(this.stopping); this.agent?.rests(); this.doze();
     this.turn = null; this.page.working();
     if (!turn) return;
     // Another model than these may have a name of the person's own.

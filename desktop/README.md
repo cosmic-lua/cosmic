@@ -42,8 +42,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   hears of it.
 - [`windows.js`] gives each window as files too, `/dev/windows/ID/ctl` and `body`, with the rights of those calls:
   `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/k7f2/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
-  terminal's own. Where something runs in a window, its row says what (`runs`), and `echo stop > …/ctl` ends it, as Ctrl-C or
-  Stop does. What is written to the `body` of an editor or a
+  terminal's own. Where something runs in a window, its row says what (`runs`), and `echo stop > …/ctl` ends it, as Ctrl-C does, or Stop
+  in the title line of the window, which is there while an agent works or once a line has run for a second. `asks` stands there while the agent waits for an answer. What is written to the `body` of an editor or a
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/k7f2/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.

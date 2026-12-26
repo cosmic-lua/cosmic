@@ -13,9 +13,8 @@ export class Talk extends Chat {
   constructor(terminal, page) { super(document.createElement('div'), page); Object.assign(this, {terminal, on: false, began: false, id: 0, log: el('div', 'talk'), line: null, live: null, mine_nodes: [], card: null}); terminal.talk = this; }
   near_end() { const {node} = this.terminal; return node.scrollHeight - node.scrollTop - node.clientHeight < 120; }
   add(node, before = null) {
-    const end = this.near_end(), {halt, log} = this;
-    before ??= halt.parentNode === log ? halt : null;
-    (before?.parentNode ?? log).insertBefore(node, before); if (end) this.down();
+    const end = this.near_end();
+    (before?.parentNode ?? this.log).insertBefore(node, before); if (end) this.down();
     return node;
   }
   down() { this.terminal.down(); }
@@ -72,7 +71,7 @@ export class Talk extends Chat {
   works_on() {
     const node = el('details', 'did'), says = el('summary', '', 'Thinking…');
     node.append(says); this.live = null; this.line = {node, says, did: [], titles: [], calls: new Map(), ran: 0};
-    this.add(node); this.log.append(this.halt);
+    this.add(node);
   }
   worked({late}) {
     const {node, says, did, titles, ran} = this.line, told = did.length ? did : titles;

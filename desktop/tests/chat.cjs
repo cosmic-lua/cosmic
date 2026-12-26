@@ -5,7 +5,7 @@ const D='local d = require("mcp.desktop")\n';
   const t=await start(process.env.PROF||require('./lib.cjs').dir+'/chat'),{p,ctx,play,snippets,said}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const talk=()=>p.evaluate(()=>document.querySelector('.told').innerText.trim()),at=sel=>({'.mine':'.told .page > blockquote:has(> :not(blockquote))','.theirs':'.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details))','.did summary':'.told details > summary','.links button':'.told .ui-row button','.links .undo':'.told .ui-row button:text-matches("^(Undo|Redo) ")','.bad':'.told [data-tone=bad]'}[sel]??'.told '+sel),all=sel=>p.locator(at(sel)).allInnerTexts();
-  const busy=()=>p.evaluate(()=>!document.querySelector('.say .stop').hidden),rest=async()=>{await p.waitForTimeout(150);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy: '+await talk());await p.waitForTimeout(100);}await p.waitForTimeout(300);};
+  const busy=()=>p.evaluate(()=>!document.querySelector('.window:has(.say) > header > .stop').hidden),rest=async()=>{await p.waitForTimeout(150);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy: '+await talk());await p.waitForTimeout(100);}await p.waitForTimeout(300);};
   const say=async(text,code)=>{if(code)snippets.push(D+code);await p.fill('.say textarea',text);await p.keyboard.press('Enter');await p.waitForTimeout(100);};
   const asked=async()=>{await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:20000});return p.evaluate(()=>({text:document.querySelector('#ask .text').textContent,within:!!document.querySelector('.told #ask')}));};
   const until=async(f,want)=>{for(let i=0;i<50&&await f().catch(()=>0)!==want;i++)await p.waitForTimeout(100);};
@@ -77,7 +77,7 @@ const D='local d = require("mcp.desktop")\n';
   await p.click('#ask .yes');await rest();ok('yes',/^true/.test(last()),last());
   await say('machines','print(pcall(d.open, {what="http://three/"}))');await asked();await p.click('#ask .no');await rest();ok('no',/did not let the agent/.test(last()),last());
 
-  play.wait=6000;await say('slow','print("never")');await p.waitForTimeout(600);await p.click('.say .stop');
+  play.wait=6000;await say('slow','print("never")');await p.waitForTimeout(600);await p.click('.window:has(.say) > header > .stop');
   const a=Date.now();await rest();ok('Stop ends it soon',Date.now()-a<3500,Date.now()-a);
   play.wait=0;snippets.length=0;await say('after','print("after stop")');await rest();
   ok('and the talk goes on',(await all('.mine')).filter(x=>x==='after').length===1&&(await all('.theirs')).at(-1)==='done'&&!(await all('.bad')).length,await talk());
@@ -85,9 +85,9 @@ const D='local d = require("mcp.desktop")\n';
   ok('what is written while it works is taken',(await all('.mine')).filter(x=>x==='and this too').length===1&&!await p.locator('.unsaid').count(),await talk());
 
   // What a stop leaves, and what it takes along.
-  const mine=(await all('.mine')).length;play.wait=6000;await say('kill me','print("x")');await p.waitForTimeout(500);await p.click('.say .stop');await rest();play.wait=0;snippets.length=0;
+  const mine=(await all('.mine')).length;play.wait=6000;await say('kill me','print("x")');await p.waitForTimeout(500);await p.click('.window:has(.say) > header > .stop');await rest();play.wait=0;snippets.length=0;
   await say('once');await rest();ok('nothing is shown twice after a stop',(await all('.mine')).length===mine+2,await talk());
-  play.wait=900;const asks=said.length;await say('first','print("x")');await p.waitForTimeout(300);await say('second');await p.waitForTimeout(50);await p.click('.say .stop');await rest();play.wait=0;await p.waitForTimeout(2500);
+  play.wait=900;const asks=said.length;await say('first','print("x")');await p.waitForTimeout(300);await say('second');await p.waitForTimeout(50);await p.click('.window:has(.say) > header > .stop');await rest();play.wait=0;await p.waitForTimeout(2500);
   ok('a stop takes what waits along',!await busy()&&said.length<=asks+1&&!(await all('.theirs')).slice(-1).includes('second'),[asks,said.length,await talk()]);snippets.length=0;
   await say('ask me more','print(pcall(d.open, {what="http://two/"}))');q=await asked();ok('a no is for one message',/two/.test(q.text));await p.click('#ask .no');await rest();
   await say('long',`print(pcall(d.open, {what="http://a.example/${'x'.repeat(850)}"}))`);q=await asked();ok('a long question is not cut short in the talk',!q.within||await p.evaluate(()=>{const x=document.querySelector('#ask .text');return x.scrollHeight<=x.clientHeight+1;}),q);await p.click('#ask .no');await rest();

@@ -11,7 +11,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   });
   const wait=ms=>p.waitForTimeout(ms),until=async f=>{for(let i=0;i<150;i++){if(await f())return true;await wait(100);}return false;};
   const chat=p.locator('.window:has(.say)').first(),list=chat.locator('header select.model'),names=()=>list.locator('option').allTextContents(),value=()=>list.inputValue();
-  const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say .stop')].some(x=>!x.hidden)),rest=async()=>{await wait(200);await until(async()=>!await busy());await wait(300);};
+  const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.window:has(.say) > header > .stop')].some(x=>!x.hidden)),rest=async()=>{await wait(200);await until(async()=>!await busy());await wait(300);};
   const say=async text=>{await chat.locator('.say textarea').fill(text);await p.keyboard.press('Enter');await rest();};
   const file=()=>p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('.config/cosmic/settings')??new Uint8Array()));
 
@@ -37,7 +37,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   await list.selectOption('one/big');await say('back');ok('a pick starts no other program',asked.at(-1)==='one/big'&&was===await program(),asked);
   await until(async()=>await file()==='agent: model one/big\n');await wait(300);
   // The prompt of a terminal, whose words follow what was chosen.
-  const words=async text=>{await t.type(text);await wait(300);await until(()=>p.evaluate(()=>![...document.querySelectorAll('.term .talk .stop')].some(x=>!x.hidden)));await wait(300);};
+  const words=async text=>{await t.type(text);await wait(300);await until(()=>p.evaluate(()=>![...document.querySelectorAll('.window:has(.term) > header > .stop')].some(x=>!x.hidden)));await wait(300);};
   await words('what is in this folder?');ok('words at the prompt go to it',asked.at(-1)==='one/big',asked);
   await t.type('cosmic agent model three/other');await wait(300);await t.idle();ok('the command chooses',await until(async()=>await file()==='agent: model three/other\n'),await file());
   await words('and what else is there?');ok('and the prompt follows at once',asked.at(-1)==='three/other',asked);
