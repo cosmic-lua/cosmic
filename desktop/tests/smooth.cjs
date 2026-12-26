@@ -24,8 +24,8 @@ const L=require('./lib.cjs'),fs=require('fs');
  ok('a drawing goes from one picture to the next',got.seen.join(' ')===[RED,BLUE,RED,BLUE,RED,BLUE].join(' '),got);
 
  // The one before gets no press and no key while it is seen, and one that never comes to its end is shown all the same.
- const slow=page(RED,'<script>for(const end=Date.now()+4000;Date.now()<end;);</script>');
- await p.evaluate(async html=>{await tab.desk.draw(self.w,'Smooth',html);},slow);await p.waitForTimeout(700);
+ await p.route('**/frame.html',async route=>{await new Promise(done=>setTimeout(done,4000));await route.continue();},{times:1});
+ await p.evaluate(async html=>{await tab.desk.draw(self.w,'Smooth',html);},page(RED));await p.waitForTimeout(700);
  const frames=()=>p.evaluate(()=>[...document.querySelectorAll('.frames iframe')].map(one=>[one.inert,one.className].join()).join(' '));
  let both=await frames();ok('two are there meanwhile, of which none takes a press',both==='true, false,unseen',both);
  await p.waitForTimeout(1800);both=await frames();ok('a slow one is shown after two seconds',both==='false,',both);

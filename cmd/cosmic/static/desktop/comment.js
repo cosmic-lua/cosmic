@@ -1,6 +1,7 @@
 // What can be done with words that are selected, in a talk, a file, a page or a terminal, by buttons beside them: to open what they name, to run
 // them, and to remark on them. A remark is a note for an agent: the words, the place where they stand, and what the person writes in the line that
 // opens there. Add keeps it with the others that wait for that agent, and Send sends them all. `LINE | comment WORDS` in a terminal does so with what the line prints.
+import {made as make} from './dom.js';
 import {PHONE} from './phone.js';
 import {ran_in} from './taps.js';
 
@@ -91,7 +92,6 @@ export function commenting(page) {
 
 /** The line in which the person writes a remark on `got`: Enter adds it to the notes that wait, and Send, or Ctrl and Enter, sends them all. */
 function remarking(page) {
-  const make = (name, more) => Object.assign(document.createElement(name), more);
   const form = make('form', {id: 'remark', hidden: true}), words = make('p'), field = make('textarea', {rows: 2, placeholder: 'Your remark', ariaLabel: 'Your remark'}), to = make('select', {ariaLabel: 'Agent that gets it'});
   const add = make('button', {className: 'main', textContent: 'Add'}), send = make('button', {type: 'button', textContent: 'Send'}), row = make('div');
   const wrong = make('p', {className: 'bad', role: 'status'}), off = make('button', {type: 'button', textContent: '×', ariaLabel: 'Drop this remark'});

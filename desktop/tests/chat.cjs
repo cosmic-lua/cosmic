@@ -33,13 +33,11 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   const frame=()=>p.frames().find(f=>/frame\.html/.test(f.url())),shows=async()=>{for(const f of p.frames())try{const x=await f.evaluate(()=>document.querySelector('h1')?.textContent);if(x)return x;}catch{}};
   await p.evaluate(()=>tab.kernel.write('clock.html',new TextEncoder().encode('<h1>13:00</h1>')));await p.waitForTimeout(1200);
   ok('a change of the file shows in its window',await shows()==='13:00',await shows());
-  // A drawing tells what is wrong in it, and calls nothing outside itself.
-  const inner=async sel=>{for(let i=0;i<60;i++){for(const f of p.frames())try{if(await f.locator(sel).count())return f;}catch{}await p.waitForTimeout(100);}throw new Error('no frame has '+sel);};
+  // A drawing tells what is wrong in it.
   await say('broken','local w = d.draw({title="Bad", html="<div style=\'height:3000px\'></div><script>nope()</script><img src=https://example.com/a.png>"})\nprint(table.concat(w.problems, "\\n"))');await rest();
-  ok('a drawing tells what is wrong',/nope is not defined/.test(last())&&/example\.com\/a\.png/.test(last())&&/rest is scrolled/.test(last()),last());
-  await say('good','local w = d.draw({title="Tool", html="<button id=works>Run</button><pre id=out></pre><script>works.onclick = () => out.textContent = [typeof cosmic, 1 + 1].join();</script>"})\nprint("problems", #(w.problems))');await rest();
+  ok('a drawing tells what is wrong',/its scripts do not run/.test(last())&&/example\.com\/a\.png/.test(last())&&/rest is scrolled/.test(last()),last());
+  await say('good','local w = d.draw({title="Tool", html="<h2>Fine</h2><details><summary>More</summary>text</details>"})\nprint("problems", #(w.problems))');await rest();
   ok('and nothing where all is well',/problems\s+0/.test(last()),last());
-  const tool=await inner('#works');await tool.click('#works');ok('its scripts run, and have no call',await tool.locator('#out').textContent()==='undefined,2',await tool.locator('#out').textContent());
   await p.evaluate(()=>[...document.querySelectorAll('.window')].filter(w=>w.querySelector('iframe')&&!/Clock/.test(w.querySelector('h2').textContent)).forEach(w=>w.querySelector('.close').click()));
   // The look of the desktop.
   const color=()=>p.evaluate(()=>getComputedStyle(document.querySelector('.window')).backgroundColor);const was=await color();

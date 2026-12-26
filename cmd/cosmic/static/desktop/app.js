@@ -2,7 +2,8 @@
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
 import {invitations, waiting as invited} from './invite.js';
 import {$, el} from './dom.js';
-import {Kernel, from64, to64} from './kernel.js';
+import {from64, to64} from './bytes.js';
+import {Kernel} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
@@ -28,7 +29,7 @@ import {colored} from './highlight.js';
 import {runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 import {follow, taps} from './taps.js';
-import {SENT_MOST, holds, sites} from './sites.js';
+import {SENT_MOST, sites} from './sites.js';
 import {speaks} from './speak.js';
 import {timed} from './times.js';
 import * as Measure from './measure.js';
@@ -649,7 +650,7 @@ const desk = {
     if (!Object.hasOwn(OWN, name)) throw new Error(`there is no app ${name}: of the desktop's own there is ${Object.keys(OWN).join(', ')}`);
     return {file, text: await own_text(file), built_in: true};
   },
-  holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
+  calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   /** Gives what was said in the chat `id`, which is closed, to `out`, as its session holds it. */
   async said(id, out) {
@@ -837,7 +838,7 @@ async function visit(path, agent, at) {
   if (!edited) return view(path, agent);
   front(edited); return edited;
 }
-/** Shows the file `path` in a window, by the app `view`. What is no text and no picture, and a page of HTML, whose scripts run, goes in a frame of its own. */
+/** Shows the file `path` in a window, by the app `view`. What is no text and no picture, and a page of HTML, goes in a frame of its own. */
 async function view(path, agent) {
   if (is_app(path)) return opened(path);
   const {blob, type} = await cosmic('read', {path}), head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer()), picture = !!raster(head) || /^image\/svg/.test(type);
@@ -1499,11 +1500,7 @@ async function land() {
   uses(pool, store);
   if (!store) return desktop(true);
   if (store.broken) throw new Error(store.broken);
-  // One from before a store had a key.
-  if (!store.lock && !store.key) {
-    await lingered;
-    return splash('A new version', 'The files in this tab are from an older version of the desktop, which this one does not open. Start over erases them, and gives you a new desktop.', '', null, true);
-  }
+  if (!store.lock && !store.key) throw new Error('This desktop has no key, so nothing opens its files.');
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
     let wrong = '';

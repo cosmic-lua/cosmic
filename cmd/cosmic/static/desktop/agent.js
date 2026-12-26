@@ -3,7 +3,7 @@
 // what the person said: what leaves the tab waits for a yes, which no window can cover or draw.
 import {KINDS} from './events.js';
 import {covered} from './look.js';
-import {models, place} from './kernel.js';
+import {place} from './kernel.js';
 import {bare} from './terminal.js';
 import {timed} from './measure.js';
 
@@ -129,8 +129,6 @@ export class Asker {
   }
 }
 
-// Where the browser does not hold the connections of a page: `holds` in sites.js.
-const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 // Where the browser cannot pause a program: `PAUSES` in core/wasm/host.mjs.
 const UNPAUSED = 'This browser is too old for the files of the windows: /dev/windows and /dev/events are not there, so go by d.picture, and by what d.open and d.draw give. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
@@ -138,7 +136,7 @@ const RULES = 'What is different from Linux here: no program runs but cosmic and
   'A public site answers only where it lets pages of a browser read it. You cannot push with git or see a key. In your terminal every command runs, `cosmic tailscale up`, `cosmic update` and `cosmic feedback` too: where the page asks something there, d.shell returns, and your next line is the answer, but for a key, which the person types. What you start there has no key for a model. ' +
   'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 /** What an agent, an app and the shell may call for; the rest is done by files (windows.js). */
-const CALLS = ['open', 'app', 'keep', 'draw', 'script', 'picture', 'ask', 'agent', 'tell', 'agents', 'style', 'shell', 'machines', 'log', 'measure'];
+const CALLS = ['open', 'app', 'keep', 'draw', 'picture', 'ask', 'agent', 'tell', 'agents', 'style', 'shell', 'machines', 'log', 'measure'];
 const NAMES_MOST = 30, PARTS_MOST = 2000;
 
 const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, value)));
@@ -251,7 +249,7 @@ export class Agent {
   /** What the model is told of the desktop before it asks. `files` are the names of all. A session that `goes_on` is told what
    *  stays the same alone: another text there would have the provider read the whole session anew. */
   async about(files, goes_on) {
-    let always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${await this.desk.calls()}\n${this.desk.holds() ? '' : STANDS}${'Suspending' in WebAssembly ? '' : UNPAUSED}${RULES} `;
+    let always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${await this.desk.calls()}\n${'Suspending' in WebAssembly ? '' : UNPAUSED}${RULES} `;
     if (this.talk?.at_prompt) always += `The person writes to you at the prompt of terminal window ${this.talk.window}, where they run commands too: a line of plain words comes to you, and a command goes to the shell. What you say stands there below their line, where one to three short sentences are read well. Where they speak of an error, or of what they ran, read the body of that window first. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
     else if (this.talk) always += `The person writes to you in the chat in window ${this.talk.window}, where one to three short sentences are read well. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
     if (goes_on) return always + 'The files in /dev/windows tell what is there now.';
@@ -454,14 +452,6 @@ export class Agent {
     talk.chat.asks({text, choices, fields});
     this.desk.did(this, 'asked');
     return {next: 'The question stands in the chat. End your turn now, with no more words about it: what the person presses or writes is their next message.'};
-  }
-  /** Runs `js` in a drawing, so that the agent can try what it made. No press there counts as the person's. */
-  async script({window, js}) {
-    if (this.page) throw new Error('an app runs no script in a drawing');
-    if (typeof js !== 'string') throw new Error('script takes js, a text');
-    const w = this.drawing(window);
-    this.desk.did(this, `tried “${w.name}”`, w);
-    return w.tries(js);
   }
   /** A picture of a window, or of the whole desktop, with what the person drew there. It shows what they see, so an app gets none. */
   async picture({window}) {
