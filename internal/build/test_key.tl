@@ -2101,6 +2101,8 @@ end
 --- Takes out the directory of this run's sealed databases, once no worker
 --- runs on one.
 function test_key.drop_sealing(rec: Recording)
+  -- A store written as its worker started, since it could not be before, made the database again.
+  drop_extraction(rec)
   local sealing = rec.sealing
   if sealing == nil then return end
   rec.sealing, rec.sealed = nil, {}
@@ -2924,8 +2926,8 @@ local waiting_most <const> = 64
 --- a worker's loads are held to.
 ---
 --- An edit to the code that writes a closure store a test stands in
---- for, in a tree not cosmic's own, so it can see one that writes the
---- same bytes move no key without a binary of its own
+--- for, in a tree not cosmic's own, so it can see one move every key that
+--- holds a store without a binary of its own
 --- (internal/build/sandboxed_verdicts_test.tl): mixed into the salt, never in
 --- its place, so one address still names one store's bytes.
 function test_key.begin(rec: Recording, from: Begin)
@@ -3390,7 +3392,7 @@ end
 ---
 --- A process the test starts, which a sandbox would give the closure
 --- store in place of the projection, reads the whole projection here,
---- which its key holds only by the closure store's bytes: a Linux leg's
+--- which its key holds only by the closure store's address: a Linux leg's
 --- sandbox enforces what macOS trusts.
 local function place_unsandboxed(s: Starting): Prepared?
   local rec, job, scratch = s.rec, s.job, s.scratch

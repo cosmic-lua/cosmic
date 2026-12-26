@@ -301,14 +301,21 @@ local function test_a_closure_store_holds_what_the_compiler_made(tmp: string)
 end
 
 --- Whatever of the projection moves the bytes of a store moves its address, which is all a key holds of it: each
---- column of each table, changed in every row, for a store of each kind. A change the projection's own rules refuse,
---- or that leaves no store to write, moves nothing.
-local function test_a_column_that_moves_a_store_moves_its_address(tmp: string)
+--- column of each row, changed alone, and each row taken out, for a store of each kind: every other one of them from `first`, since all take some 6 s. The closure leaves out a
+--- module it names by type alone (`other`), and holds one that declares it reads the text of a walk
+--- ([`internal.build.code_walk`]), so a store keeps [`internal.build.link_files`] for its source.
+local function every_other_row(tmp: string, first: integer)
   local root = tmp .. "/a"
-  assert(Fs.mkdirs(root))
+  assert(Fs.mkdirs(root .. "/internal/build/reads"))
+  local empty <const> = "local record R\n  a: integer\nend\nreturn R\n"
+  assert(Fs.write(root .. "/other.tl", empty))
+  assert(Fs.write(root .. "/internal/build/reads/links.tl", "--- @public\n" .. empty))
+  assert(Fs.write(root .. "/internal/build/link_files.tl", 'local greet = require("greet")\nlocal record files\nend\n' ..
+      "function files.name(): string\n  return greet.hello()\nend\nreturn files\n"))
   assert(Fs.write(root .. "/greet_test.tl", 'local greet = require("greet")\nlocal type Extra = require("extra")\n' ..
-      "-- Checks [`greet.hello`].\nlocal function test_hello()\n  local e: Extra? = nil\n" ..
-      "  assert(e == nil and greet.hello() ~= \"\")\nend\n"))
+      'local type Other = require("other")\nlocal _ = require("internal.build.reads.links")\n' ..
+      "-- Checks [`greet.hello`].\nlocal function test_hello()\n  local e: Extra? = nil\n  local o: Other? = nil\n" ..
+      "  assert(e == nil and o == nil and greet.hello() ~= \"\")\nend\n"))
   assert(Fs.write(root .. "/extra.d.tl", "--- @kind binding\n--- See [`greet.hello`].\nlocal record extra\n" ..
       "  a: integer\nend\nreturn extra\n"))
   local whole, changed = tmp .. "/whole.db", tmp .. "/changed.db"
@@ -319,58 +326,99 @@ local function test_a_column_that_moves_a_store_moves_its_address(tmp: string)
       "INSERT INTO catalog (kind, module, symbol, message, text, file, line) VALUES " ..
       "('error', 'greet', 'greet.hello', 'no world', 'None.', 'greet.tl', 4); " ..
       "INSERT INTO examples (module, name, text, file, line, source) VALUES " ..
-      "('greet', 'hello', 'Greets.', 'greet.tl', 5, 'print(greet.hello())')"))
-  local columns = assert(db:rows("SELECT t.name, c.name, upper(c.type) FROM sqlite_schema AS t, " ..
-      "pragma_table_info(t.name) AS c WHERE t.type = 'table' AND t.name NOT LIKE '%\\_fts%' ESCAPE '\\' " ..
-      "AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY 1, 2"))
+      "('greet', 'hello', 'Greets.', 'greet.tl', 5, 'print(greet.hello())'); " ..
+      "INSERT INTO stubs (path, source) VALUES ('greet', deflate('return {}')); " ..
+      "INSERT INTO places (module, ordinal, symbol, kind, line, column, length, plain) VALUES " ..
+      "('greet', 1, 'greet.hello', 'function', 1, 1, 5, 1); " ..
+      "INSERT OR IGNORE INTO public_modules (path) VALUES ('greet'), ('extra'); " ..
+      -- The checker's errors, some two hundred rows that are no module's of the project.
+      "DELETE FROM catalog WHERE module <> 'greet'"))
+  assert(assert(db:one("SELECT count(*) FROM modules WHERE path IN ('greet_test', 'internal.build.link_files', 'other')"))
+      :integer(1) == 3, "the project did not build")
+  --- What changes one row of a table, or takes it out: a statement each.
+  local edits: mut {string} = {}
+  local columns: mut {string:mut {{string}}} = {}
+  local tables: mut {string} = {}
+  for _, row in ipairs(assert(db:rows("SELECT t.name, '\"' || c.name || '\"', upper(c.type) FROM sqlite_schema AS t, " ..
+        "pragma_table_info(t.name) AS c WHERE t.type = 'table' AND t.name NOT LIKE '%\\_fts%' ESCAPE '\\' " ..
+        "AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY 1, 2"))) do
+    local name = row:text(1)
+    local list: mut {{string}} = columns[name] or {}
+    if columns[name] == nil then tables[#tables + 1] = name end
+    columns[name] = list
+    local column = { row:text(2), row:text(3) }
+    list[#list + 1] = column
+  end
+  for _, name in ipairs(tables) do
+    local names: mut {string} = {}
+    for _, column in ipairs(assert(columns[name])) do
+      names[#names + 1] = support.nth(column, 1)
+    end
+    local all = table.concat(names, ", ")
+    local count = assert(db:one("SELECT count(*) FROM " .. name)):integer(1)
+    for n = 0, count - 1 do
+      local where = " WHERE (" .. all .. ") IS (SELECT " .. all .. " FROM " .. name .. " ORDER BY " .. all ..
+        " LIMIT 1 OFFSET " .. tostring(n) .. ")"
+      edits[#edits + 1] = "DELETE FROM " .. name .. where
+      for _, column in ipairs(assert(columns[name])) do
+        local c, type_name = support.nth(column, 1), support.nth(column, 2)
+        -- A text deflated is changed within, so that it still inflates.
+        local value = if type_name == "INTEGER" then c .. " + 1"
+          elseif type_name == "BLOB" then "coalesce(deflate(inflate(" .. c .. ") || ' '), " .. c .. " || X'00')"
+          else c .. " || 'x'" end
+        edits[#edits + 1] = "UPDATE " .. name .. " SET " .. c .. " = " .. value .. where
+      end
+    end
+  end
   assert(db:close())
-  local names = { "extra", "greet", "greet_test" }
+  local closure = { "extra", "greet", "greet_test", "internal.build.reads.links" }
   local kinds: {{ name: string, own?: string, bare?: boolean }} = { { name = "text" }, { name = "bare", bare = true },
     { name = "pure", own = "greet_test" } }
-  --- Each kind's address and bytes, from the projection at `path`; none of a kind that cannot be written.
-  local function stores(path: string): {string:{string}}
-    local out: mut {string:{string}} = {}
-    local ok, basis = pcall(function(): closure_store.Basis
-      return (assert(closure_store.basis(path, true)))
-    end)
-    if not ok then return out end
-    for _, kind in ipairs(kinds) do
-      local good, why = pcall(function()
-        local address = closure_store.address(basis, names, "salt", kind.own, kind.bare)
-        assert(closure_store.write(path, tmp .. "/out.db", names, basis, nil, kind.own, kind.bare))
-        out[kind.name] = { address, assert(Fs.read(tmp .. "/out.db")) }
-      end)
-      if not good and path == whole then error(kind.name .. ": " .. tostring(why)) end
-    end
-    return out
+  local function bytes(path: string, basis: closure_store.Basis, own?: string, bare?: boolean): string
+    assert(closure_store.write(path, tmp .. "/out.db", closure, basis, nil, own, bare))
+    return (assert(Fs.read(tmp .. "/out.db")))
   end
-  local before = stores(whole)
-  assert(before["text"] ~= nil and before["bare"] ~= nil and before["pure"] ~= nil)
   local original = assert(Fs.read(whole))
-  local moved: mut {string:integer} = {}
-  for _, row in ipairs(columns) do
-    local of, column, type_name = row:text(1), row:text(2), row:text(3)
-    -- A text deflated is changed within, so that it still inflates.
-    local value = if type_name == "INTEGER" then "\"" .. column .. "\" + 1"
-      elseif type_name == "BLOB" then "coalesce(deflate(inflate(\"" .. column .. "\") || ' '), \"" .. column .. "\" || X'00')"
-      else "\"" .. column .. "\" || 'x'" end
+  local basis = assert(closure_store.basis(whole, true))
+  local before: mut {string:{string}} = {}
+  for _, kind in ipairs(kinds) do
+    before[kind.name] = { closure_store.address(basis, closure, "salt", kind.own, kind.bare),
+      bytes(whole, basis, kind.own, kind.bare) }
+  end
+  local moved, held = 0, 0
+  local missed: mut {string} = {}
+  for index = first, #edits, 2 do
+    local edit = assert(edits[index])
     assert(Fs.write(changed, original))
-    local edit = assert(Sqlite.open(changed, { writable = true }))
-    local edited, _ = edit:exec("UPDATE \"" .. of .. "\" SET \"" .. column .. "\" = " .. value)
-    local touched = assert(edit:one("SELECT changes()")):integer(1)
-    assert(edit:close())
-    if edited and touched > 0 then
-      for name, after in pairs(stores(changed)) do
-        local was = assert(before[name])
-        if after[2] ~= was[2] then
-          moved[name] = (moved[name] or 0) + 1
-          assert(after[1] ~= was[1], of .. "." .. column .. " moved the " .. name .. " store and not its address")
+    local changing = assert(Sqlite.open(changed, { writable = true }))
+    local edited, _ = changing:exec(edit)
+    assert(changing:close())
+    local after = if edited then (closure_store.basis(changed, true)) else nil end
+    if after ~= nil then
+      for _, kind in ipairs(kinds) do
+        local was = assert(before[kind.name])
+        if closure_store.address(after, closure, "salt", kind.own, kind.bare) ~= was[1] then
+          moved = moved + 1
+        else
+          held = held + 1
+          if bytes(changed, after, kind.own, kind.bare) ~= was[2] then
+            missed[#missed + 1] = kind.name .. ": " .. edit
+          end
         end
       end
     end
   end
-  -- What each kind holds moves it, so the test looked at something: 55, 16 and 14 columns when written.
-  assert((moved["text"] or 0) >= 40 and (moved["bare"] or 0) >= 10 and (moved["pure"] or 0) >= 10)
+  assert(#missed == 0, "moved a store and not its address:\n" .. table.concat(missed, "\n"))
+  -- So a project whose rows reach no store proves nothing: half of 691 and 569 when written.
+  assert(moved > 200 and held > 200, tostring(moved) .. " moved and " .. tostring(held) .. " held")
+end
+
+local function test_a_row_that_moves_a_store_moves_its_address(tmp: string)
+  every_other_row(tmp, 1)
+end
+
+local function test_another_row_that_moves_a_store_moves_its_address(tmp: string)
+  every_other_row(tmp, 2)
 end
 
 --- A lookup over a closure store -- `cosmic uses` or `cosmic docs` run

@@ -791,9 +791,8 @@ local function test_a_frozen_run_keys_each_host_apart(tmp: string)
   assert(declared_key.compute(digests, other) == second, "the second host's key moved")
 end
 
---- A digest of named modules ([`declared_key.harness`]: the harness's,
---- over each module's source, and the closure store's salt, over its
---- source and bytecode) holds each module it names by what `sources`
+--- A digest of named modules ([`declared_key.harness`]: the harness's
+--- and the closure store's salt) holds each module it names by what `sources`
 --- says it is, and nothing else: a change to either word moves it, and
 --- a module it does not name does not, whatever requires it.
 local function test_a_named_module_moves_the_digest()

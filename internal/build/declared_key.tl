@@ -1780,8 +1780,7 @@ end
 
 --- A digest of the modules `names` names, each by its name and what
 --- `sources` says it is ([`internal.build.test_key`]'s `harness`: its stripped
---- bytecode's hash for the harness's digest, and its source's hash and
---- whole bytecode's beside it for the closure store's salt), sorted, so their order is no part of it.
+--- bytecode's hash), sorted, so their order is no part of it.
 --- Nothing they require is walked. A module no source names is left
 --- out.
 function declared_key.harness(names: {string}, sources: {string:string}): string
