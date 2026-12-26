@@ -22,7 +22,7 @@ cd out
 https://cosmic-desktop.cosmic-as.workers.dev/*
   X-Robots-Tag: noindex
 END
-  for page in / /index.html /invite /invite.html '/your/*' '/your-*' /voice/ '/docs*' '/errors*' '/guides*' '/help*'; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
+  for page in / /index.html /invite /invite.html '/your/*' '/your-*' /voice/ '/try/*' '/docs*' '/errors*' '/guides*' '/help*'; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
   for old in ??????????; do
     [ -f "$old/app.js" ] || continue
     printf '/%s/*\n  Cache-Control: public, max-age=31536000, immutable\n' "$old"
@@ -30,7 +30,7 @@ END
     printf '/%s/frame.html\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable, no-transform\n' "$old"
   done
 } > _headers
-mkdir text
+mkdir text; mv try text/
 for kind in docs errors guides help; do mkdir text/$kind; mv $kind/*.md text/$kind/; cp $kind/404.html text/$kind/; done
 # A folder's page and an address without .html, as GitHub Pages answers them. `/your/:name` is for a name that has no page of its
 # own, and would take the pages that lie there too.
@@ -44,5 +44,6 @@ for kind in docs errors guides help; do mkdir text/$kind; mv $kind/*.md text/$ki
   # `/docs/:name.md /docs/:name.md` after `/docs/:name` worked in `wrangler dev` and not online, where a rule to itself may be
   # dropped, or the rules sorted. So the texts lie in text/, and `:a` comes first in both orders.
   for kind in docs errors guides help; do printf '/%s/ /%s 301\n/%s/:a.md /text/%s/:a.md 200\n/%s/:name /%s/:name.html 200\n' $kind $kind $kind $kind $kind $kind; done
+  printf '/try/:a.txt /text/try/:a.txt 200\n/try/:name /index.html 200\n'
 } > _redirects
 echo "$version"
