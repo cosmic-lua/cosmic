@@ -6,6 +6,7 @@ import {KINDS} from './events.js';
 import {covered} from './look.js';
 import {models, place} from './kernel.js';
 import {bare} from './terminal.js';
+import {timed} from './measure.js';
 
 /** How long after a press what it does may cost money. */
 const PRESS_MS = 5000;
@@ -214,9 +215,9 @@ export class Agent {
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1, measure: 1}[what];
     if (!does) throw new Error('no such request');
-    return this[what](args);
+    return timed('call', what, async () => this[what](args));
   }
   look() {
     const {width, height} = this.desk.size();
@@ -230,6 +231,8 @@ export class Agent {
     if (!this.own) this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
+  /** What the desktop measured of itself. */
+  measure({sql}) { return this.desk.measure(sql); }
   /** Puts `text` in an editor, after the text there with `more`, which the person can undo, or draws it in a drawing. */
   async write({window, text, more = false}) {
     const w = this.window(window);

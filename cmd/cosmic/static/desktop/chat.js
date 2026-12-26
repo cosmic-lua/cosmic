@@ -3,6 +3,7 @@
 import {quoted} from './comment.js';
 import {Ear} from './hear.js';
 import {ends} from './sight.js';
+import * as Measure from './measure.js';
 import {bare} from './terminal.js';
 
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
@@ -205,7 +206,7 @@ export class Chat {
   work() {
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0};
+    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now()};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -233,12 +234,15 @@ export class Chat {
     if (more > 0) row.append(el('span', 'aside', `${more} more changed: what you had is in .old/`));
     return row;
   }
-  rest(late = false) {
+  rest(late = false, ok = false) {
+    const was = this.stopped;
     this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping); this.agent?.rests(); this.doze();
     this.live?.remove(); this.live = null; this.calls.clear();
     const {turn} = this;
     this.turn = null; this.page.working();
     if (!turn) return;
+    // Another model than these may have a name of the person's own.
+    Measure.event('turn', ['opus', 'sonnet', 'haiku'].includes(this.model) ? this.model : 'other', performance.now() - turn.began, {first: turn.first, ran: turn.ran, stopped: was, ok: ok || was});
     const {line, says, did, titles, windows, files} = turn, ran = turn.ran, told = did.length ? did : titles;
     if (!did.length && !ran) line.remove(); else says.textContent = told.length ? told.slice(-3).join(' · ') + (told.length > 3 ? ` · ${told.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
     // What was done stands above what the agent says of it.
@@ -280,13 +284,14 @@ export class Chat {
     if (event.type === 'message') return this.message(event.message, event.past);
     if (event.type === 'delta') {
       if (typeof event.text !== 'string') return;
+      if (this.turn) this.turn.first ??= performance.now() - this.turn.began;
       this.live ??= this.add(el('div', 'theirs live'), this.turn?.line ?? null);
       this.live.textContent += event.text; this.end_in_sight();
     } else if (event.type === 'request') { if (event.request?.model) { const {model} = event.request; this.model = /^claude-(opus|sonnet|haiku)/.exec(model)?.[1] ?? model; this.page.title(model); } }
     else if (event.type === 'end') {
       const {stopped} = this, late = !stopped && this.sent.some(one => one.steers);
       if (!event.ok && !stopped) this.said = `It failed: ${event.error ?? 'it did not work'}`;
-      this.rest(late);
+      this.rest(late, event.ok);
       // What came too late for this turn is the next.
       if (late) this.work();
       if (!event.ok && !stopped) this.bad(event.error ?? 'It did not work.'); else if (stopped) this.note('Stopped.');

@@ -4,6 +4,7 @@
 // its window needs no wall as a drawn page does.
 import {plainly} from './agent.js';
 import {told} from './look.js';
+import * as Measure from './measure.js';
 
 const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
@@ -135,6 +136,8 @@ function fill(at, parts, tell, heard, room) {
   for (const node of all) if (node === next) next = next.nextElementSibling; else if (node.parentNode === at && at.moveBefore) at.moveBefore(node, next); else at.insertBefore(node, next);
 }
 
+/** The name of the desktop's own app in `w`, whose file is apps/NAME.tl. */
+const own_name = w => /(\w+)\.tl$/.exec(w.file)?.[1] ?? 'app';
 /** Has the window `w` be the app that is the file `w.file`. `text()` gives the program, `{text, own}`: `own` is one that the desktop has itself, as
  *  there is no such file, and null where it has none either. `hand(own)` gives what acts for it, and
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
@@ -157,6 +160,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   const run = (code, own, mine, done) => {
     const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(own), problems = [];
     // `pressed`: the presses that no view has answered yet, each of which may open something.
+    const since = performance.now(), kind = own ? own_name(w) : 'one more';
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
@@ -166,7 +170,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
       if (one !== live && live && (live.owed > 0 || one.owed > 0 || one.late) && performance.now() - began < ANSWER_MS) { drawing = setTimeout(shows, FRAME_MS); return; }
-      last = performance.now();
+      last = performance.now(); one.waited ??= last - since;
       const now = JSON.parse(newest), fresh = one !== live; newest = null;
       // One that shows what no window can has no turn.
       if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
@@ -180,6 +184,8 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
       one.keys = now.keys === true;
+      Measure.time('draw', kind, performance.now() - last);
+      if (fresh) Measure.event('app', kind, one.waited);
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
