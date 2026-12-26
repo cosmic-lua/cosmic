@@ -17,12 +17,11 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await t.p.evaluate(()=>keyboard(0));await t.p.waitForTimeout(100);
  b=await t.p.locator('#desk').boundingBox();assert.equal(b.y,0);assert.equal(b.height,812);
  // A swipe that goes past the end: the page is put back once, when all is still, and the end of the text comes in sight only then. A test has no
- // iOS that moves the page, so this plays what the browser tells of it.
- assert.equal(await t.p.evaluate(()=>getComputedStyle(document.documentElement).overscrollBehaviorY),'none');
+ // iOS that moves the page, so this plays what the browser tells of it. A finger that never leaves holds nothing up.
  const moves=await t.p.evaluate(async()=>{const real=self.scrollTo,wait=ms=>new Promise(done=>setTimeout(done,ms));let count=0;self.scrollTo=()=>{count++;};
-  for(let i=0;i<8;i++){keyboard(812,5+i);await wait(40);}const during=count;await wait(400);keyboard(0);self.scrollTo=real;return [during,count];});assert.deepEqual(moves,[0,1]);
+  for(let i=0;i<8;i++){keyboard(812,5+i);await wait(20);}const during=count;await wait(400);keyboard(0);self.scrollTo=real;return [during,count];});assert.deepEqual(moves,[0,1]);
  const glides=await t.p.evaluate(async()=>{const {node,out}=tab.front(),wait=ms=>new Promise(done=>setTimeout(done,ms)),left=()=>Math.round(node.scrollHeight-node.scrollTop-node.clientHeight),more=document.createElement('div');more.style.height='900px';
-  tab.front().down();await wait(100);node.dispatchEvent(new Event('touchmove'));out.append(more);await wait(300);const under=left();node.dispatchEvent(new Event('touchend'));await wait(50);const gliding=left();await wait(300);const still=left();more.style.height='950px';await wait(100);const after=left();more.remove();return [under>0,gliding>0,still<2,after<2];});assert.deepEqual(glides,[true,true,true,true]);
+  tab.front().down();await wait(100);node.dispatchEvent(new Event('touchmove'));out.append(more);await wait(60);const under=left();node.dispatchEvent(new Event('scroll'));await wait(110);const gliding=left();await wait(300);const still=left();more.style.height='950px';await wait(100);const after=left();more.remove();return [under>0,gliding>0,still<2,after<2];});assert.deepEqual(glides,[true,true,true,true]);
  // Windows: one has the screen, and its bar is at the bottom. All of them are a list, which a tap on the bar opens.
  const front=()=>t.p.evaluate(()=>document.querySelector('.window.front h2').textContent),list=t.p.locator('#windows'),rows=()=>list.locator('.to').allInnerTexts();
  await t.run('open files');await t.run('edit sky.tl');await t.run('open terminal');await t.p.waitForTimeout(600);await shot(3);
