@@ -240,16 +240,19 @@ const tab = {
   runs: but => [...windows.values()].flatMap(w => doing(w, but).map(runs => ({window: named(w), runs}))),
   /** Ends what runs, and loads the page anew, which brings the newest version. What is typed and the windows come back. `but` is the terminal that asks. */
   async update(but) {
-    for (let left = 3; left && tab.runs(but).length; left--) {
-      for (const w of windows.values()) stops(w, but);
-      for (const end = Date.now() + 1500; Date.now() < end && tab.runs(but).length;) await new Promise(done => setTimeout(done, 50));
-    }
-    await change(async () => {
-      await typed_kept();
-      if (tab.runs(but).length) throw new Error('something began to run just now: `cosmic status` lists it');
-      leaving = true;
-    });
-    location.reload();
+    ending = true;
+    try {
+      for (let left = 3; left && tab.runs(but).length; left--) {
+        for (const w of windows.values()) stops(w, but);
+        for (const end = Date.now() + 1500; Date.now() < end && tab.runs(but).length;) await new Promise(done => setTimeout(done, 50));
+      }
+      await change(async () => {
+        await typed_kept();
+        if (tab.runs(but).length) throw new Error('something began to run just now: `cosmic status` lists it');
+        leaving = true;
+      });
+      location.reload();
+    } finally { ending = false; }
   },
   async unlock() {
     if (!tab.locked()) throw new Error('this tab has no lock');
@@ -402,7 +405,7 @@ function start(make) {
     }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
 }
-let changing = null;
+let changing = null, ending = false;
 function busy() {
   if (talks().some(w => w.chat.busy)) throw new Error('an agent works in a chat: stop it first');
   for (const w of talks()) w.chat.leave();
@@ -1543,6 +1546,7 @@ function browse(url, from, {agent, title, html} = {}) {
   /** Runs `line` for the page, with no more rights than an agent's programs have. */
   w.runs = async line => {
     allowed();
+    if (ending) throw new Error('the desktop loads a newer version');
     if (running.size >= RUNS_MOST) throw new Error('too many commands of this page run already');
     const mine = hand(); mine.talk = windows.get('chat')?.seen ?? null;
     let program;

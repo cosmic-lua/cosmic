@@ -170,7 +170,9 @@ local function shown(node: Syntax.Node): string
       for _, part in ipairs(word) do
         text[#text + 1] = if part.kind == "text" then part.text elseif part.kind == "param" then "$" .. part.name else "$(...)" end
       end
-      words[#words + 1] = table.concat(text)
+      local whole = table.concat(text)
+      -- In quotes again where it needs them, so that a password of several words still reads as one.
+      words[#words + 1] = if whole == "" or whole:find("[%s'\"]") ~= nil then Syntax.quote(whole) else whole end
     end
     return table.concat(words, " ")
   end

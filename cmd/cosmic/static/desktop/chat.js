@@ -188,7 +188,7 @@ export class Chat {
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!page) this.unasks();
     if (!page && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
-    const steers = this.busy; this.unsaid = [];
+    const steers = this.busy; if (!page) this.unsaid = [];
     this.sent.push({text, steers, page, node: this.add(el('div', 'mine', text))}); this.down();
     // What a page or another agent says answers no question of the person's.
     this.question?.keeps();

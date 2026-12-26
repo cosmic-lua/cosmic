@@ -19,6 +19,7 @@ local Proc = require("cosmic.proc")
 local Programs = require("internal.shell.programs")
 local Shells = require("internal.shell.shell")
 local Signal = require("cosmic.signal")
+local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
 local TerminalText = require("internal.build.terminal_text")
 local type Words = require("internal.shell.words")
@@ -421,7 +422,7 @@ local function attend_page(shell: Shell): {Poll.Task}
     session.changed = function()
       local texts: mut {string} = {}
       for i, job in ipairs(running()) do
-        texts[i] = job.text
+        texts[i] = String.as_utf8(job.text)
       end
       served.output:write(Json.encode(Json.array(texts))! .. "\n")
       served.output:flush()

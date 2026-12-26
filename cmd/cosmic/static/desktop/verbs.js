@@ -124,7 +124,8 @@ export class Verbs {
       terminal.print(got.text);
       if (got.question && (await this.held(terminal.ask(got.question))).trim() !== 'yes') { io.out('Nothing was changed.\n'); return; }
       // What began since is told too.
-      if (tab.runs(terminal).some(now => !runs.some(one => one.window === now.window && one.runs === now.runs))) return this.asked(words, io);
+      const told = [...runs];
+      if (tab.runs(terminal).some(now => { const at = told.findIndex(one => one.window === now.window && one.runs === now.runs); return at < 0 || !told.splice(at, 1); })) return this.asked(words, io);
       return tab.update(terminal);
     }
     if (got.seal) io.asks?.();
