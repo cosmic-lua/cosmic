@@ -1,6 +1,6 @@
 --- `cosmic lsp [--stdio] [--listen [host:]port] [--socket path]`: a
 --- Language Server Protocol server for Teal, which an editor starts.
---- It publishes the checker's errors and warnings as a document is
+--- It publishes the checker's errors as a document is
 --- opened, changed or saved, checked in memory as the editor holds it
 --- and as a build checks it, with a project's `require` found as a
 --- build finds modules, from open documents, then the modules a build

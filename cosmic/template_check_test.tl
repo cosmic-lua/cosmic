@@ -1,6 +1,6 @@
 --- What a compiled template does under Teal's checker and when run: each
 --- template below is a `page.tmpl` in a project of its own in the temporary
---- directory, built with [`importer.compile`] (so a warning is a refusal,
+--- directory, built with [`importer.compile`] (so an unused name is a refusal,
 --- as for any module of the tree), and then loaded and called. An error
 --- names the template's own line.
 ---

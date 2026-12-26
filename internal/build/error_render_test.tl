@@ -1,6 +1,6 @@
---- Tests of [`internal.build.error_render`]: the errors and warnings of the checker's driver as the lines a build prints, one
+--- Tests of [`internal.build.error_render`]: the errors of the checker's driver as the lines a build prints, one
 --- real program for each stage that reports (the lexer, the parser, the scope builder, the lowering of
---- declarations, the checker's expressions, its flow, its generics, and the warnings).
+--- declarations, the checker's expressions, its flow, its generics and the names nothing uses).
 local Driver = require("internal.build.driver")
 local ErrorRender = require("internal.build.error_render")
 local Programs = require("lang.check_programs")
@@ -112,12 +112,12 @@ local function test_an_error_of_the_checkers_generics_is_a_line_with_its_place_m
       "(`local v: T = empty(...)`), or pass an argument that has it")
 end
 
-local function test_a_warning_is_a_line_like_an_error_and_follows_the_errors_of_its_module()
+local function test_a_name_nothing_uses_is_a_line_in_source_order()
   local lines = render("local function a()\nend\nlocal n: integer = \"s\"\nprint(n)\nlocal u = 1\n")
   assert(#lines == 3, table.concat(lines, "\n"))
-  assert(at(lines, 1):find("^m%.tl:3:20: ") ~= nil and at(lines, 1):find("(not_assignable): ", 1, true) ~= nil, at(lines, 1))
-  assert(at(lines, 2) == "m.tl:1:16: unused function a (unused_function): remove it, or return it from the module if other " ..
-      "files call it", at(lines, 2))
+  assert(at(lines, 2):find("^m%.tl:3:20: ") ~= nil and at(lines, 2):find("(not_assignable): ", 1, true) ~= nil, at(lines, 2))
+  assert(at(lines, 1) == "m.tl:1:16: unused function a (unused_function): remove it, or return it from the module if other " ..
+      "files call it", at(lines, 1))
   assert(at(lines, 3) == "m.tl:5:7: unused variable u (unused_variable): name it `_` or `_u` to say it is meant to be " ..
       "unused, or remove it", at(lines, 3))
 end
@@ -282,7 +282,7 @@ local function test_the_fix_of_a_removed_name_beats_the_pointer_of_an_argument()
   -- the same problem, made an argument's: the replacement is still the fix
   local function marked(removed: boolean): Driver.Problem
     return {
-      kind = problem.kind, stage = problem.stage, code = "not_assignable", msg = problem.msg, fix = problem.fix, y = problem.y,
+      stage = problem.stage, code = "not_assignable", msg = problem.msg, fix = problem.fix, y = problem.y,
       x = problem.x, offset = problem.offset, length = problem.length, removed = removed,
       argument = { callee = "Hash.hex", module = "cosmic.hash", position = 1 },
     }

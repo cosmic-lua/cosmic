@@ -432,9 +432,9 @@ local function test_a_close_local_holds_a_class_that_declares_close_and_never_ni
   local untyped = Programs.run("local h <close>\n")
   assert(Programs.codes(untyped) == "local_untyped", Programs.codes(untyped))
   assert(assert(untyped.errors[1]).fix == "give it a value: a `<close>` local is never assigned")
-  -- the warning of one that nothing reads names no discard, which would leave the value open
+  -- the refusal of one that nothing reads names no discard, which would leave the value open
   local answering = "local function start(): (Guard) | (nil, string)\n  return nil, \"off\"\nend\n"
-  for _, w in ipairs(Programs.run(head .. answering .. "local h <close> = start()\n").result.warnings) do
+  for _, w in ipairs(Programs.run(head .. answering .. "local h <close> = start()\n").unused) do
     assert(w.fix:find("discard", 1, true) == nil, w.fix)
   end
   for _, declared in ipairs({ "Guard?", "Guard" }) do

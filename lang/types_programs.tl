@@ -226,11 +226,11 @@ a_function = function(c: Cursor, depth: integer): Types.Type -- checked: not_ass
   local store = c.store
   local tparams: mut {Types.TParam} = {}
   for i = 1, pick(c, 3) do
-    local bounds: {Types.Type}? = nil
+    local bound: Types.Type? = nil
     if pick(c, 3) == 0 then
-      bounds = { store:named(declared(c.fixture.decls, "Stream.Reader")) }
+      bound = store:named(declared(c.fixture.decls, "Stream.Reader"))
     end
-    tparams[i] = { bounds = bounds }
+    tparams[i] = { bound = bound }
   end
   if #tparams > 0 then
     c.binders[#c.binders + 1] = #tparams
