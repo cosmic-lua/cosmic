@@ -51,6 +51,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `w.settings()`, and an app by [`cosmic/ui.tl`]'s `settings`: an editor has `wrap` and `numbers`, a chat has `model`. What a new window begins with
   is in `~/.config/cosmic/settings`, as `editor: wrap off`, `*.md: numbers on` or `NAME: size 20` for the app `NAME`; `agent: model haiku` there is what
   `cosmic agent model` keeps. What was set of an editor or an app stays with its window. [`tests/settings.cjs`] tests this.
+- Each window has the setting `tag`: commands with a `;` between two, of which the page makes a row of buttons under the title. A button shows the
+  whole command that it enters, with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]), and it runs in the folder of that file. An
+  editor is saved first. The
+  word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. [`tests/tags.cjs`] tests this.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
   for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
@@ -102,8 +106,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   image and draws that ([`picture.js`]). What looks like a key is left out of all but a drawn page, which makes its own picture in its frame.
   The site of a machine gives none. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
-- [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
-  the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
+- [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
+  same rules as a click. Run enters one line in a terminal, in the folder of the file or of the line that printed it ([`cmd/cosmic/tabos/line.tl`]);
+  several stand at the prompt, to be read first. Comment puts them above the message field of the chat with where they are from, and they go with
+  the next message; `LINE | comment WORDS` sends what a line prints. A page in a frame tells by itself what is selected in it, so there is no Run
+  for it, and none of the three in one that stands without its scripts.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -203,6 +210,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
+[`cmd/cosmic/tabos/line.tl`]: ../cmd/cosmic/tabos/line.tl
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
 [`cmd/cosmic/tabos/meant.tl`]: ../cmd/cosmic/tabos/meant.tl
 [`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
@@ -253,6 +261,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/speak.cjs`]: tests/speak.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
+[`tests/tags.cjs`]: tests/tags.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
 [`tests/times.cjs`]: tests/times.cjs
 [`tests/wall.cjs`]: tests/wall.cjs

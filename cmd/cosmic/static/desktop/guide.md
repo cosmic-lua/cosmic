@@ -245,6 +245,14 @@ file in an editor, where Save sets them. What new editors and apps begin with is
 echo '*.md: wrap off' >> ~/.config/cosmic/settings
 ```
 
+One setting is there for every window: `tag`, the commands that stand as buttons under its title. A press runs one in a terminal, beside the file of the
+window, whose name is `$file`. The `+` in a title bar lets you type them for that window, with `;` between two, and `Settings` among them opens its settings:
+
+```sh
+echo '*.md: tag wc -w $file; Settings' >> ~/.config/cosmic/settings
+echo '*.tl: tag cosmic check $file; cosmic test $file' >> ~/.config/cosmic/settings
+```
+
 You also say what a text opens. Put rules in the file `open.tl`, and a click with Cmd or Ctrl, a tap on a phone, and `open` go by them first:
 
 ```teal
@@ -266,8 +274,9 @@ removes it for good. What looks like a key is not shown there.
 
 The bar of `open chat` lists the models, and `cosmic agent model` does too: the one that you choose answers from then on.
 
-`open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. To speak of something that you
-see, select it and press Comment, or put `comment` behind a line:
+`open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. Select words in any window, and
+buttons stand beside them: Open where they name a file or a site, Run to have a terminal run them, and Comment to speak of them. Behind a line,
+`comment` does the same with what it prints:
 
 ```sh
 cosmic check 2>&1 | comment what do I do about this
