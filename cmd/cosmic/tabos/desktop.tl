@@ -76,6 +76,17 @@ local record Text
   next?: integer
 end
 
+local record Logged
+  --- the time of day, as the person's browser writes it
+  at: string
+  text: string
+end
+
+local record Log
+  --- the last 500, the newest at the end
+  lines: {Logged}
+end
+
 local record Machine
   name: string
   --- these three of a machine alone; of a site of the tailnet, and of an exit node that carries nothing, `about` says what it is
@@ -263,6 +274,15 @@ local record Start
   model?: string
 end
 
+local record Keep
+  path: string
+  text: string
+end
+
+local record Kept
+  path: string
+end
+
 local record Tell
   --- the window of its chat
   window: integer
@@ -443,6 +463,8 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
     asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
       "Opens a window, or brings the one there is to the front: what is \"terminal\", \"files\", \"machines\", \"guide\", \"log\", the name of an app, the path of a file " ..
         "or the address of a site. For a site the person is asked first. " .. APPS),
+    asks(ask, "keep", Shape.record_of("Keep"), Shape.record_of("Kept"),
+      "Writes a file and answers once it is stored, or why it is not: a program that writes one itself only hears of that in the log."),
     asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
       "The source of an app, also of a window that is one of the desktop's own, such as \"files\". Write it changed to its file, and that takes its place."),
     asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
@@ -493,6 +515,8 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
       "Runs a line in a terminal of yours that the person sees: `help` lists the commands, `cosmic help` those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
     asks(ask, "machines", nothing, Shape.record_of("Machines"),
       "The machines and sites of the person's tailnet, whether this tab is on one, and which of them carries every site, as the exit node."),
+    asks(ask, "log", nothing, Shape.record_of("Log"),
+      "What the desktop logged: what agents and apps did, and what failed in an app."),
     McpServer.tool(Shape.record_of("Query"), {
       name = "measure",
       call = function(args: Query, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
