@@ -36,21 +36,21 @@ local record Module
   order: {string}
 end
 
-local verb_list = require("cmd.cosmic.verb_list")
+local verb_help = require("cmd.cosmic.verb_help")
 
---- Every verb's command, each loaded from [`verb_list.verbs`].
+--- Every verb's command, each loaded from [`verb_help.commands`].
 local function commands(): {string: Flags.Command}
   local out: mut {string: Flags.Command} = {}
-  for name, entry in pairs(verb_list.verbs) do
-    out[name] = entry.command()
+  for name, load_command in pairs(verb_help.commands) do
+    out[name] = load_command()
   end
   return out
 end
 
 local module: Module = {
   verbs = commands(),
-  groups = verb_list.groups,
-  order = verb_list.order,
+  groups = verb_help.groups,
+  order = verb_help.order,
 }
 
 return module

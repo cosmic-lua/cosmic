@@ -13,6 +13,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Pages = require("cmd.cosmic.pages")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
@@ -45,6 +46,8 @@ local record File
   type: string
   data: string
   gzip?: string
+  --- Set where the path has no page, and this says so.
+  lost?: boolean
 end
 
 --- The row of the file of the page at `path`, or none.
@@ -96,9 +99,16 @@ local function page(): (File) | (nil, Failure)
   return { type = index.type, data = data }
 end
 
---- What gives each file, from the core `core`: the database is read once.
+--- The pages to read ([`cmd.cosmic.pages`]) of this cosmic.
+local function book_of(): (Pages.Book) | (nil, Failure)
+  local databases = Store.databases()
+  return Pages.read(Array.at(databases, #databases))
+end
+
+--- What gives each file, from the core `core`: the database is read once, and so are the pages to read.
 local function files(core: string): function(path: string): (File) | (nil, Failure)
   local database: string? = nil
+  local pages: Pages.Book? = nil
   return function(path: string): (File) | (nil, Failure)
     if path == "core.wasm" then return { type = "application/wasm", data = core } end
     if path == "launcher.bin" then
@@ -107,6 +117,17 @@ local function files(core: string): function(path: string): (File) | (nil, Failu
       return { type = "application/octet-stream", data = head }
     end
     if path == "index.html" then return page() end
+    if Pages.holds(path) then
+      local book, why = pages, nil
+      if book == nil then
+        book, why = book_of()
+        if book == nil then return nil, why end
+        pages = book
+      end
+      local text, none = Pages.found(book, path)
+      if text == nil then return nil, none end
+      return { type = text.type, data = text.data, lost = text.lost }
+    end
     local name = path:match("^cosmic/([%w.]+)$")
     if name == nil then return carried(path) end
     local whole = database
@@ -163,7 +184,7 @@ local function answering(core: string, say: function(line: string)): function(Se
       headers["Content-Encoding"] = "gzip"
       return { status = 200, headers = headers, body = zipped }
     end
-    return { status = 200, headers = headers, body = found.data }
+    return { status = if found.lost == true then 404 else 200 end, headers = headers, body = found.data }
   end
 end
 

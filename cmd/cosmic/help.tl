@@ -111,8 +111,8 @@ end
 --- The verb `verb`'s command, loaded from its own module of cmd/cosmic/help/ alone ([`cmd.cosmic.cli`] loads every
 --- verb's), or nil for a word that names none.
 local function command_of(verb: string): flags.Command?
-  local entry = require("cmd.cosmic.verb_list").verbs[verb]
-  return if entry ~= nil then entry.command() else nil end
+  local load_command = require("cmd.cosmic.verb_help").commands[verb]
+  return if load_command ~= nil then load_command() else nil end
 end
 
 --- The overview of `module` in the program's own databases, or nil where none documents it. The program's own is
@@ -350,6 +350,7 @@ local help_usage <const> = "; usage: cosmic help [verb | exit | <verb> <subcomma
 --- read the words after `help` itself. `asked_subs` are the words of the verb's subcommand `cosmic <verb>
 --- <sub>... --help` asked about, if any.
 function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integer
+  local order = require("cmd.cosmic.verb_help").order
   local verb_list = require("cmd.cosmic.verb_list")
   -- Cache maintenance must remain usable when this directory's candidate
   -- cannot build. Its help comes from this binary too, without opening a
@@ -430,7 +431,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
   end
   if requested ~= nil then
     local known = requested == "exit"
-    for _, verb in ipairs(verb_list.order) do
+    for _, verb in ipairs(order) do
       if verb == requested then
         known = true
         break
@@ -447,7 +448,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     end
     if not known then
       local topics: mut {string} = { "exit" }
-      for _, verb in ipairs(verb_list.order) do
+      for _, verb in ipairs(order) do
         topics[#topics + 1] = verb
       end
       local hint = verb_list.hints[requested]
