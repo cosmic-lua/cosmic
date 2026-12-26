@@ -27,7 +27,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   a site or reaches a host, and the models are the only hosts it has unasked. Auto mode is on until `cosmic hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
-  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
+  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
+  a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic feedback` is, and nothing goes before the person sends it. A yes of the person's is for all agents and apps: the secret `hosts` keeps
   it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
@@ -149,7 +150,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   of cosmic takes about 30 s the first time, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
   out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
 - A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
-  its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. It is in the page's memory, so a reload drops it.
+  its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. The person's is on the disk too, beside
+  the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. That is about 600 MB for a clone of cosmic. An agent's is in the page's
+  memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
@@ -202,6 +205,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`apps/view.tl`]: apps/view.tl
+[`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
 [`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl

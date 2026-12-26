@@ -70,7 +70,7 @@ function halt() {
   worker?.terminate(); COSMIC.stop(worker); worker = null; joining = up = false;
   waiting?.fail(new Error('the tab started again')); waiting = null;
   for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
-  asked.clear(); kernel.cut();
+  asked.clear(); kernel.cut(); kernel.keeps(null);
 }
 
 // The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null.
@@ -243,6 +243,8 @@ const tab = {
   },
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
+  /** Whether what the person says can reach the owner of the store. */
+  reports: async () => (await cosmic('store', {what: 'stands'})).stored === true,
   /** Asks for an invite to the store, in a window. */
   ask_for_invite: () => ask_here(),
   /** Locks this tab with a passkey that was given. */
@@ -513,6 +515,7 @@ function elsewhere(news, begun = true) {
   return deciding ??= (async () => {
     const {choose} = await import('./carry.js');
     await choose(news, async theirs => {
+      if (begun && theirs && reporting?.()) throw new Error('Your words on auto mode are not sent yet: press Escape, and send or close them first.');
       const reload = begun && theirs, settle = () => cosmic('store', {what: 'settle', theirs, reload, stamp: stamp()});
       if (!reload) { const {aside, said} = await settle(); if (aside.length) await kernel.next(() => kernel.told(aside)); return put_aside(said); }
       await change(async () => { await typed_kept(); await settle(); leaving = true; });
@@ -542,7 +545,7 @@ async function followed() {
   } finally { clearTimeout(late); }
 }
 async function desktop(make) {
-  await start(make);
+  await start(make); kernel.keeps(keep.pool, keep.key);
   if (carried()) await arrive();
   await followed().catch(error => note(error.message));
   $('gate').hidden = true; covered('gate', false);
@@ -645,6 +648,55 @@ async function ask_here() {
     } catch (error) { wrong.textContent = `That did not work: ${error.message}`; send.disabled = false; }
   };
   tools.append(send); w.body.append(words, el('p', 'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', {className: 'empty'}), wrong, tools); words.focus();
+}
+/** Whether a report that is open has words of the person's that are not sent. */
+let reporting = null;
+/** Has the person tell the owner of the store that auto mode was wrong, over all windows, where no agent reads, moves or styles it. All that goes
+ *  stands in its field, where the person writes, and cuts what they keep to themselves: what it said of `does`, and, where they add them, their
+ *  `request` and the agent's `code`. */
+function report_judge({does, answer, why, request, code}) {
+  const short = text => { const bytes = encoder.encode(text); return bytes.length > REPORT_MOST ? decoder.decode(bytes.slice(0, REPORT_MOST)).replace(/\uFFFD+$/, '') + '\n…' : text; };
+  // The host is what it is about, and stays though it may look like a key.
+  const host = /(?:connect to |:\/\/(?:[^/\s@]*@)?)(\[[^\]\s]*\]|[^/\s:]+)/.exec(does)?.[1], safe = text => host ? text.split(host).map(bare).join(host) : bare(text);
+  const begins = 'What should it have done?\n', first = short(`${begins}\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${safe(does)}.\nIts reason: ${safe(why)}`);
+  const box = el('dialog', undefined, {id: 'carry'}), words = el('textarea', first, {className: 'words', rows: 10, maxLength: REPORT_MOST}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
+  const send = el('button', 'Send, sealed', {className: 'main', disabled: true}), shut = el('button', 'Close', {onclick: () => leaves() && box.close()});
+  const more = [['Add what I asked for', 'I asked for', request], ["Add the agent's code", "The agent's code", code]].filter(([, , text]) => text).map(([says, head, text]) => {
+    const button = el('button', says, {onclick: () => { button.hidden = true; sure = false; words.value += `\n\n${head}:\n${safe(short(text))}`; words.scrollTop = words.scrollHeight; }});
+    return button;
+  });
+  let sure = false, sends = false, warned;
+  /** Whether it may close: words of theirs go at the second try alone. */
+  const leaves = () => {
+    if (sends) return false;
+    if (sure || !reporting?.()) return true;
+    sure = true; said.textContent = 'This is not sent. Close it again to drop it.';
+    return false;
+  };
+  const wait = is => { sends = is; sure = false; words.readOnly = is; for (const one of [send, shut, ...more]) one.disabled = is; };
+  send.onclick = async event => {
+    const held = words.value;
+    if (!event.isTrusted || event.detail > 1 || !held.trim()) return;
+    if (safe(held) !== held && warned !== held) { warned = held; said.textContent = 'This may hold a key or a password. It is not sent yet. If it holds none, press again.'; return; }
+    wait(true); said.textContent = 'One moment.';
+    let text;
+    try {
+      ({text} = await tab.store({words: ['feedback'], typed: 'short', held}));
+      words.remove(); send.remove(); for (const one of more) one.remove();
+    } catch (error) { text = `That did not work: ${error.message}`; }
+    wait(false); said.textContent = text;
+    // The browser may have closed it meanwhile.
+    if (!box.isConnected && box.contains(words)) shows();
+  };
+  words.oninput = () => { sure = false; };
+  box.addEventListener('cancel', event => { if (!leaves()) event.preventDefault(); });
+  const shows = () => { covered('report', true); reporting = () => box.contains(words) && words.value !== first; document.body.append(box); box.showModal(); };
+  box.addEventListener('close', () => { box.remove(); covered('report', false); reporting = null; });
+  tools.append(...more, shut, send);
+  box.append(el('h1', 'Was auto mode wrong?'), el('p', 'This goes to the owner of the store, and only they can read it. The server sees your invite, the time and the size. Change the text, or cut what you do not want to send.'), words, tools, said);
+  shows(); words.focus(); words.setSelectionRange(begins.length, begins.length); words.scrollTop = 0;
+  // A press that was on its way when it came up sends nothing.
+  setTimeout(() => { if (!sends) send.disabled = false; }, 1000);
 }
 /** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
 async function keep_here() {
@@ -1159,7 +1211,7 @@ function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('ag
 const shown = (w, agent) => 'agent' in w ? w : marked(w, agent);
 let shutting = false;
 /** Closes the window in front, but for the terminal that is always there. */
-function shut() { shutting = true; try { (stack().find(w => w.node.classList.contains('front')) ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
+function shut() { if (document.querySelector('dialog:modal')) return; shutting = true; try { (stack().find(w => w.node.classList.contains('front')) ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
 // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
 addEventListener('keydown', event => {
   if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
@@ -1170,7 +1222,7 @@ addEventListener('keydown', event => { if (!event.defaultPrevented && (event.tar
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
+  if (!leaving && (reporting?.() || [...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
 const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log: () => own('log'), guide, pen: () => pen.starts(), chat: last_chat, agent: () => { another_chat(talk()?.next); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
@@ -1578,7 +1630,7 @@ function talked(w, {number, titled}) {
   const asks = home_of(w.id) + 'asks.json';
   w.sessions = `/home/tab/.local/share/windows/${w.id}`;
   const seen = {
-    w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about),
+    w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about), judged: one => w.chat.judged(one),
     /** Takes the question `node` in, and says whether it is seen whole. */
     takes(node, forward) {
       if (!w.node.isConnected || !w.chat.busy) return false;
@@ -1591,6 +1643,7 @@ function talked(w, {number, titled}) {
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
     models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, hear, key: name => type(`cosmic key ${name}`), front, working, answers: model => w.answers?.(model),
+    reports: () => tab.reports(), report: report_judge,
     undo: path => kernel.undo(path), asked: text => { if (number) (text ? kernel.write(asks, encoder.encode(text)) : kernel.bytes(asks).then(there => there && kernel.remove(asks))).catch(error => note(error.message)); },
     question: async () => { if (!number) return null; await kernel.saving; try { return JSON.parse(decoder.decode(await kernel.bytes(asks) ?? encoder.encode('null'))); } catch { return null; } },
     elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
@@ -1835,6 +1888,8 @@ const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 /** The most letters of what a script that an agent tries gives back, and of a message to an agent. */
 const SENT_MOST = 1 << 16;
+/** The most bytes of one part of a report, which the store takes three of. */
+const REPORT_MOST = 30000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
@@ -2142,4 +2197,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {whole: tab, report_judge, edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
