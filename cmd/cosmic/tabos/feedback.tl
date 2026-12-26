@@ -257,7 +257,7 @@ end
 
 --- The code of the invite that this desktop asked for, once the owner said yes, or "".
 function Feedback.granted(store: Stored.Store): (string) | (nil, Failure)
-  local seed = Codec.unhex(store:kept("store.ask"))
+  local seed = Codec.unhex(store.keys:kept("store.ask"))
   if store:on() or seed == nil or #seed ~= 32 then return "" end
   local got, why = wish(store, seed)
   if got == nil then return nil, why end
@@ -267,7 +267,7 @@ end
 --- `cosmic store ask`.
 function Feedback.ask(store: Stored.Store, talk: Talk.Conversation): (string) | (nil, Failure)
   if store:on() then return nil, Failure.new("this desktop is stored already") end
-  local seed = Codec.unhex(store:kept("store.ask"))
+  local seed = Codec.unhex(store.keys:kept("store.ask"))
   if seed == nil or #seed ~= 32 then
     local random, why = Rand.entropy(32)
     if random == nil then return nil, why end
@@ -310,10 +310,10 @@ function Feedback.news(store: Stored.Store): (string) | (nil, Failure)
     if code == nil then return nil, why end
     return if code == "" then "" else "You are invited: `cosmic store on` keeps this desktop, for your other devices too.\n" end
   end
-  if store:kept("store.owner") == "no" then return "" end
+  if store.keys:kept("store.owner") == "no" then return "" end
   local there, why = stands(store)
   if there == nil then return nil, why end
-  local heard = math.tointeger(tonumber(store:kept("store.heard"))) or 0
+  local heard = math.tointeger(tonumber(store.keys:kept("store.heard"))) or 0
   local count = 0
   for _, one in ipairs(there.notes) do
     if one.number > heard then count = count + 1 end
