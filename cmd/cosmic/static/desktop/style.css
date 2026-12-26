@@ -118,6 +118,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 ::highlight(wrong) { text-decoration: underline wavy var(--bad); text-decoration-skip-ink: none; } ::highlight(found) { background: #6b4a00; color: #fff; } ::highlight(found-now) { background: #ffde80; color: #111; }
 .window .close { padding: 3px 9px; font-size: 18px; line-height: 1.2; color: var(--soft); }
 .window .body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+#desk.columns .window { min-width: 0; min-height: 0; resize: none; }
 .window.wide { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; resize: none; }
 .tools { display: flex; gap: 2px; padding: 5px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .tools input { flex: 1; min-width: 0; padding: 4px 10px; font: 14px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; }

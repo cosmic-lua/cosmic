@@ -330,7 +330,7 @@ function lent(agent) {
 /** Where the first chat and the terminals keep the sessions of agents. */
 const SESSIONS = '/home/tab/.local/share', in_terminal = home => [...agents.values()].some(agent => agent.terminal && agent.sessions === home);
 const events = new Events();
-events.heard = event => { if (event.what === 'opened' || event.what === 'closed') shows(); };
+events.heard = event => { if (event.what === 'opened' || event.what === 'closed') { shows(); lays(); } };
 /** Tells the programs the files of each window (windows.js). */
 function shows() {
   const files = ['ctl', 'body', 'settings'], talks = [...files, 'session'], open = [...talks, 'in', 'draft'];
@@ -342,7 +342,7 @@ const kernel = new Kernel(cosmic, COSMIC);
 let language;
 const languages = () => language ??= import('./language.js').then(({Language}) => languages.made = new Language((words, how) => kernel.start(words, how), () => [...kernel.files.keys()], async text => { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; for (const link of page.querySelectorAll('a')) link.replaceWith(...link.childNodes); return [...page.childNodes]; }, text => note(text)));
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { languages.made?.touched(path); if (path === RULES) rules = rule(); if (path === DEFAULTS) { offered = null; for (const w of windows.values()) { w.lists?.(); tagged(w).catch(error => note(error.message)); } } for (const w of [...running(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { languages.made?.touched(path); if (path === RULES) rules = rule(); if (path === DEFAULTS) { offered = null; layouts(); for (const w of windows.values()) { w.lists?.(); tagged(w).catch(error => note(error.message)); } } for (const w of [...running(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -911,7 +911,7 @@ async function keepShape() {
 function placedAs(w, {at, wide, label, chosen}) {
   const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
   Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
-  w.node.classList.toggle('wide', wide);
+  w.node.classList.toggle('wide', wide); if (layout === 'columns') stands_at(w);
   if (label) w.labels(label);
   if (chosen) { w.chosen = {...chosen}; w.sets?.(); if (chosen.tag !== undefined) tagged(w); }
   return w;
@@ -1000,6 +1000,7 @@ async function back() {
   if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
   top ??= windows.get('terminal 1');
   pen.fresh();
+  await layouts();
   if ((await tab.files()).some(file => file.path === LOOK)) await dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message));
   front(top); ((!top.terminal && top.chat?.text) || (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
 }
@@ -1027,7 +1028,7 @@ const desk = {
   windows: stack,
   /** What the query `sql` finds in what the desktop measured of itself, up to now. */
   async measure(sql) { await Measure.flush(); return cosmic('measure', {sql}); },
-  size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front, picture: w => pictured(stack(), w),
+  size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), placed: w => stands_at(w), stacked: () => PHONE.matches, front, picture: w => pictured(stack(), w),
   open: name => { open(name); return windows.get(name); },
   browse: (url, agent) => browse(url, 'agent', {agent}),
   /** Shows the page `html`, which is kept as a file too: whoever changes the file sees the page change. */
@@ -1177,6 +1178,34 @@ function fresh_id() {
   const letters = 'bcdfghjkmnpqrstvwxz', all = letters + '23456789';
   for (;;) { const id = [...crypto.getRandomValues(new Uint32Array(4))].map((one, i) => (i ? all : letters)[one % (i ? all : letters).length]).join(''); if (!used.has(id)) { used.add(id); return id; } }
 }
+/** The setting of the desktop itself, a line of the person's file of defaults: `desktop: layout columns`. */
+const LAYOUT = {name: 'layout', value: 'free', choices: ['free', 'columns']};
+let layout = LAYOUT.value, laying;
+/** Reads that setting. */
+async function layouts() {
+  const got = (await begins(['desktop'], [LAYOUT]).catch(error => { note(error.message); return []; }))[0]?.value ?? LAYOUT.value;
+  if (got === layout) return;
+  layout = got; $('desk').classList.toggle('columns', got === 'columns');
+  for (const w of windows.values()) stands_at(w);
+}
+/** Keeps where `w` stands now, or where the person let go of it, as parts of the desktop, for the next layout. */
+function stands_at(w, x = w.node.offsetLeft + w.node.offsetWidth / 2, y = w.node.offsetTop + w.node.offsetHeight / 2) {
+  const {width, height} = desk.size(); w.at = {across: x / width, down: y / height}; lays();
+}
+/** Has the windows stand where the layout puts them (cmd/cosmic/tabos/layout.tl), once what goes on now is done. */
+function lays() {
+  if (layout !== 'columns' || PHONE.matches) return;
+  clearTimeout(laying); laying = setTimeout(async () => {
+    const mine = laying, {width, height} = desk.size(), all = stack();
+    const {places} = await cosmic('layout', {width, height, spots: all.map(({id, at}) => ({id, ...at}))});
+    if (mine !== laying) return;
+    for (const {id, x, y, width: wide, height: tall} of places) {
+      const w = all.find(w => w.id === id);
+      Object.assign(w.node.style, {left: x + 'px', top: y + 'px', width: wide + 'px', height: tall + 'px'}); w.at = {across: (x + wide / 2) / width, down: (y + tall / 2) / height};
+    }
+  });
+}
+addEventListener('resize', () => lays());
 /** The ids that windows have or had, and those of the windows that were open last: of an app by `app FILE`, of others by their key. Sites and terminals
  *  are counted anew, so they bring theirs. */
 const used = new Set(), expected = new Map();
@@ -1186,7 +1215,7 @@ function el(name, text, more = {}) { const node = document.createElement(name); 
 function front(w) {
   w.node.style.zIndex = ++height;
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
-  w.node.dispatchEvent(new Event('turn', {bubbles: true}));
+  w.node.dispatchEvent(new Event('turn', {bubbles: true})); lays();
   // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
   if (!PHONE.matches || w.node.contains(document.activeElement)) return;
   // Who writes in a sheet or a question goes on there.
@@ -1238,7 +1267,7 @@ function show(key, title, wide, tall, right = false, id = expected.get(key)) {
       const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop;
       head.setPointerCapture(event.pointerId);
       head.onpointermove = e => { node.style.left = e.clientX - x + 'px'; node.style.top = Math.max(0, e.clientY - y) + 'px'; };
-      head.onpointerup = head.onpointercancel = () => { head.onpointermove = null; };
+      head.onpointerup = head.onpointercancel = e => { head.onpointermove = null; if (layout === 'columns') { const desk = $('desk').getBoundingClientRect(); stands_at(w, e.clientX - desk.left, e.clientY - desk.top); } };
     };
     windows.set(key, w); $('desk').append(node); events.tell('opened', {window: w.id, title});
   }

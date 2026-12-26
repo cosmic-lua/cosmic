@@ -260,6 +260,13 @@ echo '*.md: tag wc -w $file; Settings' >> ~/.config/cosmic/settings
 echo '*.tl: tag cosmic check $file; cosmic test $file' >> ~/.config/cosmic/settings
 ```
 
+A line in the same file has the windows stand in columns that share the whole desktop, whatever is in them. A window that you drag goes to the
+column where you let go of it. `layout free` leaves them where you put them:
+
+```sh
+echo 'desktop: layout columns' >> ~/.config/cosmic/settings
+```
+
 You also say what a text opens. Put rules in the file `open.tl`, and a click with Cmd or Ctrl, a tap on a phone, and `open` go by them first:
 
 ```teal

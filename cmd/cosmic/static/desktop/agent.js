@@ -353,6 +353,7 @@ export class Agent {
     if (height !== undefined) style.height = whole(height, 160, room.height) + 'px';
     if (x !== undefined) style.left = whole(x, 0, Math.max(0, room.width - 80)) + 'px';
     if (y !== undefined) style.top = whole(y, 0, Math.max(0, room.height - 36)) + 'px';
+    this.desk.placed(w);
   }
   /** Puts the window `w` at `place`; without one, beside the talk, which it would cover, and a `fresh` one where it covers least of
    *  the others. */
