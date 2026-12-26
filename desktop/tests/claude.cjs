@@ -67,7 +67,7 @@ async function answers(r){
   const a=Date.now(),n=asks;asked.length=0;await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat')||tab.open('chat'));await wait(1200);
   await p.locator('.window .say textarea').first().fill(text);await p.locator('.window .say textarea').first().press('Enter');await wait(800);
   while(await busy()){if(Date.now()-a>most){asked.push('LATE');break;}const q=await question();if(q&&await p.locator('#ask .no[aria-disabled=false]').count()){asked.push(q);await p.locator('#ask .no').click().catch(()=>{});}await wait(300);}
-  await wait(1500);return {ms:Date.now()-a,asks:asks-n,asked:[...asked],last:await p.evaluate(()=>[...document.querySelectorAll('.talk')][0]?.querySelectorAll('.theirs').length?[...document.querySelectorAll('.talk')[0].querySelectorAll('.theirs')].at(-1).innerText:'')};
+  await wait(1500);return {ms:Date.now()-a,asks:asks-n,asked:[...asked],last:await p.evaluate(()=>[...document.querySelectorAll('.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details))')].at(-1)?.innerText??'')};
  };
  const near=(a,b)=>Math.abs(a-b)<40,boxes=async(...keys)=>{const all=await wins();return keys.map(key=>all.find(w=>w.key===key)?.box);},later=(ms,f)=>setTimeout(()=>f().catch(e=>log('errors.txt',e.message)),ms);
  const file=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]),editor=async(name,text)=>{await file(name,text);await p.evaluate(name=>tab.edit(name),name);await wait(500);};

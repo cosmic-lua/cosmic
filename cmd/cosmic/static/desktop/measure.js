@@ -13,7 +13,7 @@ const NAMES_MOST = 500, names = new Map();
 /** A few words and numbers of `more`. */
 const few = more => Object.fromEntries(Object.entries(more ?? {}).filter(([key, value]) => /^\w{1,40}$/.test(key) && (Number.isFinite(value) || typeof value === 'boolean' || typeof value === 'string' && value.length <= 80)).slice(0, 8));
 /** What a jump may have happened in, the narrowest first. */
-const SPOTS = ['.talk', '.term', '.app', '.tools', '.body', '.window'];
+const SPOTS = ['.told', '.talk', '.term', '.app', '.tools', '.body', '.window'];
 let events = [], times = new Map(), keep = null, started = false, handed = null, minute = 0, many = new Map();
 
 /** `value`, with no more of a number than a tenth, but for a share, which is less than one. */

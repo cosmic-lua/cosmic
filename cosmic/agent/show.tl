@@ -38,6 +38,9 @@ local record Show
     most_lines?: integer
     --- The zone of the times in a transcript; nil for UTC.
     zone?: Time.Zone
+    --- Whether the user's words stand as they were typed, with a mark before each sign that Markdown reads. A reader keeps their spaces
+    --- and lines only where it shows white space as it is.
+    typed?: boolean
   end
 
   --- What a record of a session is: the user's words, the agent's, what it thought, a call of a tool with its result, the mark that
@@ -74,6 +77,8 @@ local record Show
     --- What a message, as the API takes it, tells of, in order; with when it came and the model that wrote it, where they are known.
     --- A call is given once its result is there.
     read: function(message: Json.Value, at?: integer, model?: string): {Show.Record}
+    --- The same of an object that [`Show.message`] makes, as each line of `cosmic agent show --json` is one. Any other tells nothing.
+    event: function(event: {string: Json.Value}): {Show.Record}
     --- The calls that still wait for a result.
     waiting: function(): {Show.Record}
   end
@@ -472,6 +477,18 @@ local function quoted(text: string): string
   return "> " .. text:gsub("\n", "\n> "):gsub("> \n", ">\n")
 end
 
+--- `text` as Markdown that shows it as it was typed. A line that begins with a space has one there that Markdown does not take for its own.
+local function typed(text: string): string
+  local lines: mut {string} = {}
+  for line in String.lines(text) do
+    -- Markdown shows two empty lines as one.
+    local again = line:find("%S") == nil and lines[#lines] == ""
+    local room, rest = (if again then " " else line end):match("^([ \t]*)(.*)$")
+    table.insert(lines, (if room == nil or room == "" then "" else "\u{00A0}" .. room:sub(2) end) .. ((rest or ""):gsub("%s+$", ""):gsub("%p", "\\%0")))
+  end
+  return table.concat(lines, "\n")
+end
+
 --- A call as a record. Its `result` is nil where there is none yet.
 local function called(asked: Asked?, result: Sessions.Part?, at: integer?): Show.Record
   local call = asked and asked.part
@@ -540,7 +557,17 @@ function Show.records(): Show.Records
     end
     return out
   end
-  return { read = read, waiting = waiting }
+  local function event(object: {string: Json.Value}): {Show.Record}
+    local at, _ = Time.parse_rfc3339(Json.string_of(object["at"]) or "")
+    local message = object["message"]
+    if object["type"] == "clear" then
+      return read({ role = "assistant", content = Json.array({ { type = "clear" } }) }, at)
+    elseif object["type"] == "message" and message ~= nil then
+      return read(message, at, Json.string_of(object["model"]))
+    end
+    return {}
+  end
+  return { read = read, event = event, waiting = waiting }
 end
 
 --- What writes each record of a session to `out` as Markdown, for a transcript that grows: the user's words are a block quote, the
@@ -548,7 +575,7 @@ end
 --- and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text.
 ---
 --- A divider, a rule and the time in `zone` as RFC 3339 writes it, stands before the first record that has a time, the first of a new
---- day, and one that comes an hour or more after the one before.
+--- day, and one that comes an hour or more after the one before. Where another model answers than before, a line says so.
 ---
 ---     local write = Show.transcript(function(text: string) io.write(text) end)
 ---     write({ kind = "user", text = "hi" }) -- writes > hi
@@ -557,6 +584,7 @@ function Show.transcript(out: function(text: string), options?: Show.TranscriptO
   local zone = (options and options.zone) or Time.UTC
   local begun = false
   local last: integer? = nil
+  local by: string? = nil
   local function put(text: string)
     out((if begun then "\n" else "" end) .. text .. "\n")
     begun = true
@@ -575,8 +603,15 @@ function Show.transcript(out: function(text: string), options?: Show.TranscriptO
       end
       last = time
     end
+    local model = one.model
+    if model ~= nil then
+      if by ~= nil and by ~= model then
+        put("*From here, " .. (safe(model):gsub("[%c*_`<>%[%]\\]", "")) .. " answers.*")
+      end
+      by = model
+    end
     if one.kind == "user" then
-      put(quoted(one.text))
+      put(quoted(if options ~= nil and options.typed == true then typed(one.text) else one.text end))
     elseif one.kind == "agent" then
       put(said(one.text))
     elseif one.kind == "thought" then

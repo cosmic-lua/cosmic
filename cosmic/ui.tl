@@ -141,6 +141,12 @@ local record Ui
     "done"
   end
 
+  --- What a field takes that is no text of any kind: a number, or a day as `2026-12-26`.
+  enum Takes
+    "number"
+    "date"
+  end
+
   --- A part of a window, made by the functions of this module.
   record Node
     --- what it is, as the desktop knows it
@@ -155,6 +161,8 @@ local record Ui
     value?: string
     --- what stands in a field while it is empty
     hint?: string
+    --- what a field takes, where that is no text of any kind
+    takes?: Takes
     --- what a choice is of
     options?: {string}
     --- whether a box has its tick, or a button stands out
@@ -211,6 +219,8 @@ local record Ui
     hint?: string
     --- whether it takes several lines
     long?: boolean
+    --- what it takes, for the keyboard of a phone and a picker of days. The text may be empty still
+    takes?: Takes
     --- called with the text at each change
     change?: function(text: string)
     --- called with the text as Enter is pressed; a `long` one has a new line instead
@@ -267,6 +277,12 @@ local record Ui
     unsaved?: function(): boolean
     --- called with the path of a file of the desktop that something else changed, made or removed, before `draw`
     changed?: function(path: string)
+    --- a file that goes on, whose lines `line` is called with: `/dev/windows/ID/session`, the talk with the agent in a window. The desktop
+    --- reads it for the app, in every browser. The app in the window of a chat hears what else happens there as well: apps/chat.tl
+    --- says what. That of another window's talk ends once it is read anew, as after a terminal went on with it
+    follows?: string
+    --- called with each line of `follows`, those that are there and then each as it comes, before `draw`
+    line?: function(text: string)
     --- called each `every` seconds, before `draw`, while the desktop is seen
     tick?: function()
     --- how many seconds lie between two calls of `tick`: 60 without it, 1 at least
@@ -282,7 +298,7 @@ local record Ui
   --- output.
   ---
   --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
-  --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, `"key": "a"`, or
+  --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"lines": ["{…}"]` of what it `follows`, `"tick": true`, `"key": "a"`, or
   --- `"setting": "size", "value": "14"` for one of its settings, or `"node": 7, "event": "press", "value": "", "count": 12` for what
   --- the person did to the part 7 of that view. `event` is "press", "change", "enter", and "typed", "save" or "run" of an editor, and
   --- `count` numbers what they did. On a surface it is "pointer", with a value such as
@@ -290,7 +306,7 @@ local record Ui
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
   --- tree of parts with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it
-  --- heard, `every` is there where the app has a `tick`, `keys` where it has a `key`, and `settings` where it has some. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
+  --- heard, `every` is there where the app has a `tick`, `keys` where it has a `key`, `follows` as it is, and `settings` where it has some. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
   --- called with since the view before.
   ---
   --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200, "gpu": true, "held": false}` asks for what a surface shows, and the answer is no view:
@@ -350,6 +366,7 @@ function Ui.field(label: string, value: string, opts: Ui.FieldOptions): Ui.Node
     kind = if opts.long == true then "long" else "field" end,
     text = label,
     hint = opts.hint,
+    takes = opts.takes,
     value = value,
     does = function(event: string, text: string)
       if event == "change" and change ~= nil then change(text) end
@@ -520,6 +537,7 @@ local record Drawn
   tone?: Ui.Tone
   value?: string
   hint?: string
+  takes?: string
   options?: {string}
   on?: boolean
   off?: boolean
@@ -544,6 +562,7 @@ local record View
   title: string
   every?: integer
   keys?: boolean
+  follows?: string
   settings?: {Settings.Setting}
   unsaved?: boolean
   open?: {Opened}
@@ -572,6 +591,7 @@ end
 --- What an app hears.
 local record Heard
   files?: {string}
+  lines?: {string}
   tick?: boolean
   key?: string
   view?: integer
@@ -621,6 +641,7 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfac
     -- A long text that has just come from there does not go back.
     value = if node.kind == "editor" and node.value == told then nil else words(node.value) end,
     hint = words(node.hint),
+    takes = node.takes,
     options = if options ~= nil then mapped(options, String.as_utf8) else nil end,
     on = node.on,
     off = node.off,
@@ -660,10 +681,15 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     return Json.encode({ question = heard.question or 0, marks = Json.array(marks), moves = node ~= nil and node.moves == true, unknown = node == nil })
   end
   local app = window.app
-  local changed, tick = app.changed, app.tick
+  local changed, tick, hears = app.changed, app.tick, app.line
   if changed ~= nil then
     for _, file in ipairs(heard.files or {}) do
       changed(file)
+    end
+  end
+  if hears ~= nil then
+    for _, text in ipairs(heard.lines or {}) do
+      hears(text)
     end
   end
   -- The person presses what they see, so what a view does is kept until the desktop has one after it.
@@ -701,6 +727,7 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     title = String.as_utf8(app.title),
     every = if tick ~= nil then math.max(1, app.every or 60) else nil end,
     keys = if key ~= nil then true else nil end,
+    follows = app.follows,
     settings = if settings ~= nil then mapped(settings(), function(one: Ui.Setting): Settings.Setting
       return { name = String.as_utf8(one.name), value = String.as_utf8(one.value), choices = one.choices, least = one.least, most = one.most }
     end) else nil end,

@@ -34,6 +34,8 @@ async function selected(page) {
   if (!w || of(range.endContainer) !== within || !words.trim()) return null;
   const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = from => ({words: page.bare(words), raw: words, from, w, at, folder: ran_in(range.startContainer, range.startOffset)});
   if (within.matches('.talk *') && !within.closest('.term')) return said(within.matches('.mine') ? (/^(“[^]*?” says: |From [^]*?:\n\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that') : 'you wrote that');
+  // In a chat the person's words are a quote, and a quote of the agent's stands in another.
+  if (within.matches('.told .page')) return said(!within.querySelector(':scope > blockquote > :not(blockquote)') ? 'you wrote that' : /^\s*(“[^]*?” says: |From [^]*?:\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that');
   if (within.closest('.term')) return said(`in the terminal of window ${w.id}`);
   // An app has no file of its own to name.
   if (within.matches('.body') || !w.path) return said(`in window ${w.id}, ${JSON.stringify(w.name ?? w.heading())}`);

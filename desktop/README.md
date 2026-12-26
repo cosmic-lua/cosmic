@@ -15,7 +15,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
   the file `key`, or, once `cosmic lock` has run, sealed by a passkey ([`lock.js`]) in the file `lock`. So a lock changes these two alone. A store
   from before this that no passkey locks is not opened: the page offers to start over.
-- [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages. `New` opens another chat, and `open chat` the last one again. A question of the page lies in it as long as it is seen whole there.
+- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and takes what you write. What is said is drawn by an app, [`apps/chat.tl`], which follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
   the question is kept in the window's folder until they say something. The list in its bar holds the models that
   `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
@@ -215,6 +215,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
 [`agent_auto.tl`]: ../cmd/cosmic/agent_auto.tl
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
+[`apps/chat.tl`]: apps/chat.tl
 [`apps/darkroom.tl`]: apps/darkroom.tl
 [`apps/edit.tl`]: apps/edit.tl
 [`apps/files.tl`]: apps/files.tl

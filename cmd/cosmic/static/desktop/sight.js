@@ -1,8 +1,8 @@
-// What is out of sight in a terminal or a talk is not laid out (`content-visibility` in style.css). Two things follow.
+// What is out of sight in a terminal, or in a talk in one, is not laid out (`content-visibility` in style.css). Two things follow.
 
 /** A scroll that a finger began is over when nothing moved for this long. */
 const STILL_MS = 150;
-const SCROLLS = '.term, .talk:not(.term .talk)';
+const SCROLLS = '.term';
 /** The words of `node`, or of `parts` of it, as they are laid out, all of them: the browser tells nothing of what it has not laid out. */
 export function said(node, parts = [node]) {
   const scrolls = node.closest(SCROLLS) ?? node.querySelector(SCROLLS), at = scrolls?.scrollTop;

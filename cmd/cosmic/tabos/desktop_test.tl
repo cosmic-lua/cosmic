@@ -26,3 +26,10 @@ local function test_a_window_is_told_whole_once()
   assert(told("open"):find("yours: boolean", 1, true) ~= nil, told("open"))
   same(told("draw"):match("%): (.*)$"), "{as d.open()}")
 end
+
+--- The lines of a talk are its transcript, also of a call that has no result yet, and what is no line of one is left out.
+local function test_a_talk_is_told_as_its_transcript()
+  local text = DesktopServer.talked({ '{"type":"message","message":{"role":"user","content":"hi"}}', "{", '{"type":"delta","text":"no"}',
+    '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read","input":{"path":"x"}}]}}' })
+  assert(text:sub(1, 5) == "> hi\n" and text:find("<summary>read x</summary>", 1, true) ~= nil and text:find("no\n", 1, true) == nil, text)
+end

@@ -133,6 +133,9 @@ cosmic apps/notes.tl # exits 1
 ```
 
 - `changed` is called with the path of each file that something else changed.
+- `follows` names a file that goes on, `/dev/windows/ID/session`, and `line`
+  is called with each line of it: the talk with an agent, one message a line.
+  [`cosmic.agent.show`] turns each into Markdown for [`Ui.markdown`].
 - `settings` returns what can be set of the app, each a [`Ui.Setting`] with its name, its value and what it may be. The person and any
   program set it by `echo size 20 > /dev/windows/ID/settings`, and the desktop keeps it with the window.
 - `tick` is called each `every` seconds while the desktop is seen, for a clock or a site that is read
@@ -215,6 +218,7 @@ or `desk app name=files`.
   agents, `ask` puts a question to the person, and `machines` lists those of the
   tailnet.
 
+[`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.fs`]: ../../cosmic/fs.tl
 [`cosmic.http`]: ../../cosmic/http/init.tl
 [`cosmic.svg`]: ../../cosmic/svg.tl

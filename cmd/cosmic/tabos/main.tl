@@ -1118,6 +1118,8 @@ local class Desk
       local agent, line = ask["agent"], ask["line"]
       if not (agent is integer) then return nil, Failure.new("desktop takes an agent") end
       return self:desktop(agent, if line is string then line else nil end)
+    elseif what == "talked" then
+      return { text = require("cmd.cosmic.tabos.desktop").talked(Json.array_of(ask["lines"]) or {}) }
     elseif what == "said" then
       local kind, body = ask["type"], ask["body"]
       if not (kind is string and body is string) then
