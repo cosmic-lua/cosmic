@@ -293,12 +293,12 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       }
       // What was typed in the version before is told to this one, whose parts are where they were.
       const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
-      const had = has_feed();
+      const fed = has_feed();
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
       if (has_feed()) {
         end_of ??= follows(top, has_feed);
         if (held !== top.firstElementChild) end_of.watch(held = top.firstElementChild);
-        if (!had) end_of.down();
+        if (!fed) end_of.down();
       }
       if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) w.unsaved = now.unsaved === true;
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);

@@ -322,8 +322,8 @@ export class Kernel {
     if (JSON.stringify(names) === JSON.stringify(this.machines)) return;
     this.machines = names; for (const program of this.live) program.give({machines: names});
   }
-  /** Tells the programs which windows there are, by their ids. */
-  shows(windows) { this.windows = windows; for (const program of this.live) program.give({windows}); }
+  /** Tells the programs which windows there are: the id of each, and the names of its files. */
+  shows(windows) { if (JSON.stringify(windows) === JSON.stringify(this.windows)) return; this.windows = windows; for (const program of this.live) program.give({windows}); }
 
   /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */
   async route(host, agent = false, git = false) {
@@ -347,7 +347,7 @@ export class Kernel {
   /** What asks the person for `program`: its agent, or a hand of its own, where the person or a program of theirs started it. */
   hand_of(program) {
     if (program.agent || program.hand) return program.agent ?? program.hand;
-    const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
+    const hand = program.hand = this.hand(); hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
     program.done.then(() => hand.end());
     return hand;
   }

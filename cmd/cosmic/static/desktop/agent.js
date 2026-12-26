@@ -506,12 +506,25 @@ export class Agent {
     this.set(w, {});
     return {window: w.id};
   }
-  /** Writes to the agent whose chat is `window`. */
-  async tell({window, say}) {
+  /** The window `window` with a talk in it that is not this agent's own. */
+  talk_in(window) {
     const w = this.window(window);
-    if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
     if (!w.chat || (w.terminal && !w.chat.began)) throw new Error(`window ${window} is no chat: agents() lists them`);
     if (!this.page && w.chat === this.talk?.chat) throw new Error('that is your own chat');
+    return w;
+  }
+  /** Gives the talk of `window` to `to`, line by line (session.js). That of a closed one ends. */
+  async session({window, to, on}) {
+    const shut = this.desk.closed.get(window), w = shut ? null : this.window(window);
+    if (shut ? shut.kind !== 'chat' : !w.chat) throw new Error(`window ${window} is no chat: agents() lists them`);
+    this.desk.did(this, `read “${shut?.title ?? w.name ?? w.heading()}”`);
+    if (w) return w.chat.session.read(to, on);
+    on(() => {}, () => {}); to({opened: true}); await this.desk.said(window, bytes => to({bytes})); to({end: true});
+  }
+  /** Writes to the agent whose chat is `window`. */
+  async tell({window, say}) {
+    if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
+    const w = this.talk_in(window);
     await this.pays();
     this.desk.say(this, w, say); this.desk.did(this, `wrote to “${w.name}”`, w);
     return {window};

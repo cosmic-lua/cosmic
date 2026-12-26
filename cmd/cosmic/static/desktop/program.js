@@ -86,14 +86,16 @@ function take(name, blob, mode, at, ino) {
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
 }
 
-/** Offers the events of the desktop, and the files of the windows that it has now, and takes back those of the others. */
-function windows(ids) {
+/** Offers the events of the desktop, and the files `names` of each window `id` in `rows`, and takes back all others. */
+function windows(rows) {
   if (!Host.PAUSES) return;
   host.parents(WINDOWS);
   if (!host.nodes.has(EVENTS)) host.offer(EVENTS, 'window:events', true);
-  for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !ids.includes(path.slice(WINDOWS.length).split('/')[0])) host.nodes.delete(path);
-  for (const id of ids) for (const name of ['ctl', 'body', 'settings']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
-  for (const id of ids) host.offer_removal(WINDOWS + id, `window:${id}`);
+  const all = new Set(rows.flatMap(([id, names]) => [WINDOWS + id, ...names.map(name => `${WINDOWS}${id}/${name}`)]));
+  for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !all.has(path)) host.nodes.delete(path);
+  // What is said there may be long in coming.
+  for (const [id, names] of rows) for (const name of names) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`, name === 'session');
+  for (const [id] of rows) host.offer_removal(WINDOWS + id, `window:${id}`);
 }
 
 /** Offers the tailnet as files (net.js): how it stands, and the `machines` that it has now, or null where the tab is on none. */

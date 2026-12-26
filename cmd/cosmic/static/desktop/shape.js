@@ -9,6 +9,8 @@ const decoder = new TextDecoder(), encoder = new TextEncoder();
 export const DEVICE = /^\/dev\/windows\/(\w+)\/settings$/;
 /** Where the window `id` keeps what is its own: the sessions of its agent, the question that one waits with, and, once it is closed, what it showed. */
 export const home_of = id => `.local/share/windows/${id}/`;
+/** Where a program finds the sessions of the agent of the window `id`. */
+export const sessions_of = id => `/home/tab/.local/share/windows/${id}`;
 const shut_file = id => home_of(id) + 'closed.json';
 const DRAFT_MOST = 1 << 20;
 /** Whether the text of `w` that is not saved is not kept with the window either: it is of no file, or has more letters than `DRAFT_MOST`. */

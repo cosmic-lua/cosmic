@@ -16,7 +16,7 @@ import {sky} from './stars.js';
 import {questions} from './questions.js';
 import {ELSEWHERE, LOCAL, clear, hold, runner, stores} from './store.js';
 import {frames} from './frames.js';
-import {DEVICE, home_of, loses, shapes, too_long} from './shape.js';
+import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
 import {commenting, quoted} from './comment.js';
 import {finding} from './find.js';
@@ -311,7 +311,11 @@ function lent(agent) {
 const SESSIONS = '/home/tab/.local/share', in_terminal = home => [...agents.values()].some(agent => agent.terminal && agent.sessions === home);
 const events = new Events();
 events.heard = event => { if (event.what === 'opened' || event.what === 'closed') shows(); };
-function shows() { kernel.shows([...[...windows.values()].map(w => w.id), ...closed.keys()]); }
+/** Tells the programs the files of each window (windows.js). */
+function shows() {
+  const files = ['ctl', 'body', 'settings'], talks = [...files, 'session'];
+  kernel.shows([...[...windows.values()].map(w => [w.id, talked_in(w) ? [...talks, 'in'] : files]), ...[...closed].map(([id, {kind}]) => [id, kind === 'chat' ? talks : files])]);
+}
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 // What `cosmic lsp` says in the editors: read once somebody types in one, or points at it.
@@ -612,6 +616,12 @@ const desk = {
   },
   holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
+  /** Gives what was said in the chat `id`, which is closed, to `out`, as its session holds it. */
+  async said(id, out) {
+    await closed.get(id)?.writing;
+    const wrong = [], status = await kernel.start(['agent', 'show', '--json'], {inside: true, env: {HOME: '/home/tab', XDG_DATA_HOME: sessions_of(id)}, out: (bytes, fd) => fd === 2 ? void wrong.push(decoder.decode(bytes)) : out(bytes)}).done;
+    if (status) throw new Error(wrong.join('').trim() || 'its session could not be read');
+  },
   settings, view: visit, meant: tab.meant, closed, contents, reopened, removes, loses,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
@@ -656,7 +666,7 @@ function states() {
   }
 }
 function working() {
-  states();
+  states(); shows();
   const busy = [...agents.values()].filter(agent => !agent.quiet && (!agent.talk || agent.talk.chat.busy));
   // The talk in front shows that itself, with a Stop of its own.
   $('working').hidden = !busy.length; $('working').classList.toggle('talks', busy.every(agent => agent.talk));
@@ -1074,7 +1084,7 @@ const pen = marking({
  *  programs cannot write the same. */
 function talked(w, {number, titled}) {
   const asks = home_of(w.id) + 'asks.json';
-  w.sessions = `/home/tab/.local/share/windows/${w.id}`;
+  w.sessions = sessions_of(w.id);
   const seen = {
     w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about), judged: one => w.chat.judged(one),
     /** Takes the question `node` in, and says whether it is seen whole. */
