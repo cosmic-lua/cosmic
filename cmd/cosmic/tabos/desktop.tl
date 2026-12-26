@@ -296,6 +296,11 @@ local record Ran
   status?: integer
 end
 
+local record Query
+  --- one SELECT; without it, `summary`, what took the most time first
+  sql?: string
+end
+
 --- Asks the page to do `what` with `args`, and reads its answer as `gives`.
 local function put<A is Some, R is Some>(ask: Ask, what: string, gives: Shape.Typed<R>, args: A): (R) | (nil, Failure)
   local text, why = Json.encode_any(args)
@@ -480,6 +485,22 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
       "Runs a line in a terminal of yours that the person sees: `help` lists the commands, `cosmic help` those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
     asks(ask, "machines", nothing, Shape.record_of("Machines"),
       "The machines and sites of the person's tailnet, whether this tab is on one, and which of them carries every site, as the exit node."),
+    McpServer.tool(Shape.record_of("Query"), {
+      name = "measure",
+      call = function(args: Query, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+        local got, why = ask("measure", if args.sql ~= nil then { sql = args.sql } else {} end)
+        if got == nil then return nil, why end
+        return Mcp.structured(got)
+      end,
+      description = "Its `structured` is {rows, more}: each row by the names of its columns, without those that are NULL, and whether there are more. What the desktop measured of itself, in SQLite, to find what is slow or goes wrong. " ..
+        "summary(kind, name, count, failed, mean, half_under, most_under, most, total), in ms, where 95% took no longer than most_under. " ..
+        "event(id, start, at, kind, name, ms, more): what happened, with at in ms since 1970, start the id of the event `start` of that load of the page, and more a JSON " ..
+        "object, as more->>'status'. time(start, hour, kind, name, under, count, failed, total, most): the summary's counts, by hour and by powers of two of ms. What the person stopped has not failed. The kinds: " ..
+        "start (ms to the first prompt, none where the desktop's program ended before it; page, node, story, lingered and prompt say when each was there), program (its whole life, also where it waited for a person; started, first output, memory, status), request and connect, app and draw (a window's first view, and each one), " ..
+        "page (framed: ms until its frame was there, while the page before it still stands), input (a key or press until it shows, where that took 16 ms or more), frame (a picture that took over 50 ms, by the script that held it), shift (what jumped, " ..
+        "share of the page), turn (an agent's), call (these calls), ask (what the page asked the desktop's program) and node (the same from inside, with what it waited for), holds (memory, stored) and error (by its place in the code). " ..
+        "It has no names of files or hosts and nothing that was typed.",
+    }),
   }
 end
 
