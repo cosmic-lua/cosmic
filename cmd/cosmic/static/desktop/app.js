@@ -1009,8 +1009,8 @@ const desk = {
   say(agent, w, text) {
     desk.sayable(text, w);
     unasked++; w.due = true;
-    const mine = agent.typed || agent.by_shell, talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = mine ? null : agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : 'a line in a terminal');
-    w.chat.say(from ? `From ${from}:\n\n${text}` : text, !mine, true).catch(error => note(error.message)).finally(() => { w.due = false; });
+    const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : 'a line in a terminal');
+    w.chat.say(`From ${from}:\n\n${text}`, true).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),

@@ -484,7 +484,7 @@ export class Agent {
       if (!paid) throw new Error('an app writes to an agent where the person presses something, once for each press');
     }
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    if (this.page || this.typed || this.by_shell) this.desk.asked();
+    if (this.page || this.typed) this.desk.asked();
   }
   /** Starts another agent, in a chat of its own, with the message `say`. */
   async agent({say, title, model}) {
