@@ -1,0 +1,15 @@
+name: Probe
+options: {bundleIdPrefix: as.cosmic.probe, deploymentTarget: {iOS: "18.0"}}
+targets:
+  App:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings: {GENERATE_INFOPLIST_FILE: YES}
+    scheme: {testTargets: [UI]}
+  UI:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UI]
+    settings: {GENERATE_INFOPLIST_FILE: YES}
+    dependencies: [{target: App}]
