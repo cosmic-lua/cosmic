@@ -201,7 +201,7 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
 
 /* The parts of an app that is Teal alone: views.js. */
 .app { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; } .app .ui { margin: 0; }
-.ui-column, .ui-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; } .ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; } .ui-row > :is(.ui-field, .ui-long, .ui-check, .ui-meter, .ui-slider, .ui-column, .ui-card, .ui-surface) { flex: 1 1 8em; }
+.ui-column, .ui-feed, .ui-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; } .ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; } .ui-row > :is(.ui-field, .ui-long, .ui-check, .ui-meter, .ui-slider, .ui-column, .ui-feed, .ui-card, .ui-surface) { flex: 1 1 8em; }
 .ui-card { padding: 12px 14px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; }
 .ui-text { white-space: pre-wrap; overflow-wrap: anywhere; } .ui-text:empty { display: none; }
 .ui[data-tone=title] { font-size: 22px; line-height: 1.3; color: var(--ink); } .ui[data-tone=strong] { font-weight: 600; color: var(--ink); } .ui[data-tone=soft] { color: var(--soft); } .ui[data-tone=bad] { color: var(--bad); } .ui[data-tone=code] { font-family: var(--mono); } .ui[data-tone=done] > span { color: var(--soft); text-decoration: line-through; }

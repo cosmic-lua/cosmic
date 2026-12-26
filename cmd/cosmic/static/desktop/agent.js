@@ -10,7 +10,7 @@ import {timed} from './measure.js';
 
 /** How long after a press what it does may cost money. */
 const PRESS_MS = 5000;
-const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000;
+const WAIT = 100_000, JUDGE_MS = 30_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, NOES_KEPT = 500, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000;
 export const HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
@@ -24,14 +24,19 @@ export const named = w => quoted(w.name ?? w.heading(), 60);
 export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]$/g, ''), Number(port) || (protocol === 'https:' ? 443 : 80), protocol === 'https:'];
 
 /** The hosts that the person lets agents and apps reach, until this tab goes to another network: each by its `name`. There is one
- *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. */
+ *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. The secret `noes`
+ *  has those that they said no to: auto mode answers for no port of such a host, until each no has become a yes. */
 export class Hosts {
-  constructor(secret) { Object.assign(this, {secret, all: null, over: new AbortController()}); }
+  constructor(secret) { Object.assign(this, {secret, all: null, nos: null, over: new AbortController()}); }
   list() { return this.all ??= this.secret('hosts').then(({value}) => new Set(JSON.parse(value || '[]')), error => { this.all = null; throw error; }); }
   name(host, port, tls) { return `${tls ? '' : 'plain '}${place(host.toLowerCase().replace(/\.$/, ''), port)}`; }
   async has(...at) { return (await this.list()).has(this.name(...at)); }
   async add(name) { const all = await this.list(); all.add(name); await this.secret('hosts', JSON.stringify([...all])); }
-  /** Asks for each anew: also for what is asked now, and by who was let through before. */
+  noes() { return this.nos ??= this.secret('noes').then(({value}) => new Set(JSON.parse(value || '[]')), error => { this.nos = null; throw error; }); }
+  /** Keeps what the person said, `yes` or not, of `name`, which is at `host`. */
+  async heard(yes, host, name) { const nos = await this.noes(); nos.delete(`${host} ${name}`); if (!yes) nos.add(`${host} ${name}`); await this.secret('noes', JSON.stringify([...nos].slice(-NOES_KEPT))); if (yes) await this.add(name); }
+  async refused(host) { return [...await this.noes()].some(one => one.startsWith(host + ' ')); }
+  /** Asks for each anew: also for what is asked now, and by who was let through before. A no stays. */
   forget() { this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
 }
 
@@ -126,7 +131,7 @@ export class Asker {
 // Where the browser does not hold the connections of a page: `holds` in app.js.
 const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
-  'The person is asked, and may say no, before you open a site or reach a host at a port. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
+  'Before you open a site or reach a host at a port, auto mode weighs it by what the person asked for, or they are asked: either may say no. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
   'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30, PARTS_MOST = 2000;
@@ -138,24 +143,68 @@ const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /(^|[^a-z]|ap
 export class Agent {
   /** `desk` is what the page does for it: windows, open, browse, draw, shell, files, machines, state. `terminal` is the one it
    *  was started in, and `talk`
-   *  the window (chat.js) where the person writes to it. */
+   *  the window (chat.js) where the person writes to it. `by_person`: they wrote what begins it, so that auto mode may go by that. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), heard: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null, pressed: 0});
+    Object.assign(this, {id, desk, asker, terminal, talk, by_person: false, judged: null, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), heard: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null, pressed: 0});
   }
-  /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or app do so, or
-   *  says yes now to `text`. A no is for this agent alone, until the person writes again. */
-  async reach(host, port, tls, {signal, text, about} = {}) {
+  /** Has the program of the agent say whether it may do something, by the stream of which `to` and `on` are its ends: a small model
+   *  that reads what the person wrote and the code that runs (cmd/cosmic/agent_auto.tl). What the agent starts has no such stream. */
+  judge(to, on) {
+    const text = new TextDecoder(), judge = {count: 0, asked: new Map(), ask: line => to({bytes: new TextEncoder().encode(JSON.stringify(line) + '\n')})};
+    let left = '';
+    on(bytes => {
+      const lines = (left + text.decode(bytes, {stream: true})).split('\n');
+      left = lines.pop();
+      for (const line of lines) { const {n, answer, why} = JSON.parse(line); judge.asked.get(n)?.({answer, why: plainly(String(why)).slice(0, 500)}); }
+    }, () => { if (this.judged === judge) this.judged = null; for (const done of judge.asked.values()) done(null); });
+    this.judged = judge; to({opened: true});
+  }
+  /** What the judge says of `does`, {answer, why}, where auto mode is on: null where there is none, or no answer in time. */
+  async weighed(does, signal) {
+    const {judged} = this;
+    if (!judged || !await this.desk.auto() || signal.aborted) return null;
+    const n = ++judged.count, ended = new AbortController(), told = await new Promise(done => {
+      judged.asked.set(n, done);
+      const late = setTimeout(done, JUDGE_MS, null);
+      ended.signal.addEventListener('abort', () => clearTimeout(late));
+      signal.addEventListener('abort', () => done(null), {once: true, signal: ended.signal});
+      judged.ask({n, does});
+    });
+    ended.abort(); judged.asked.delete(n);
+    if (!told) judged.ask({n, gone: true});
+    // They may have switched it off meanwhile.
+    if (!await this.desk.auto()) return null;
+    if (told?.answer !== 'yes' && told?.answer !== 'no') return told;
+    const said = `auto mode ${told.answer === 'yes' ? 'let it' : 'refused to'} ${does}: ${told.why}`;
+    // A program may try the same again and again.
+    if (this.weighing !== said) { this.weighing = said; this.desk.did(this, said); }
+    return told;
+  }
+  /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or app do so,
+   *  auto mode lets it `does` that, this once, or the person says yes now to `text`. A no of theirs is for this agent alone, until
+   *  they write again, but auto mode answers for that host no more. */
+  async reach(host, port, tls, {signal, text, about, does} = {}) {
     host = host.toLowerCase().replace(/\.$/, '');
     if (models(host)) throw new Error('what an agent starts does not reach the models');
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     const {hosts} = this.desk, site = place(host, port), key = hosts.name(host, port, tls), who = this.from ?? 'the agent', refused = `the person did not let ${who} connect to ${site}`;
     if (await hosts.has(host, port, tls)) return;
+    const ends = AbortSignal.any([this.over.signal, hosts.over.signal, signal ?? this.turn.signal]);
+    let doubt = '';
+    if (!this.said.has(key) && !await hosts.refused(host)) {
+      const told = await this.weighed((does ?? `connect to ${host.includes(':') ? `[${host}]` : host}:${port}`) + (tls ? '' : ', maybe without encryption') + (await this.desk.own(host) ? ', a machine of the network of the person, which takes the agent for them' : ''), ends);
+      if (ends.aborted) throw new Error('stopped');
+      // The person may have said no to the host meanwhile.
+      if (told?.answer === 'yes' && !await hosts.refused(host)) return;
+      if (told?.answer === 'no') throw new Error(`auto mode refused to let ${who} connect to ${site}: ${told.why} Do it another way within what the person asked for, or tell them what you need`);
+      if (told) doubt = `Auto mode is not sure: ${quoted(told.why, 300)} `;
+    }
     if (!this.said.has(key)) {
       if (this.noes >= NOES_MOST) throw new Error(`${refused}: they said no ${NOES_MOST} times, and are asked nothing more until the next run`);
-      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by all agents and apps here, until \`cosmic hosts forget\`.`,
-        {about, by: this, host: key, signal: AbortSignal.any([this.over.signal, over.signal, signal ?? this.turn.signal])}).then(async yes => {
+      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `${doubt}It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by all agents and apps here, until \`cosmic hosts forget\`.`,
+        {about, by: this, host: key, signal: ends}).then(async yes => {
         if (yes !== false) this.said.delete(key); else { this.said.set(key, false); this.noes++; }
-        if (yes && !over.signal.aborted) await hosts.add(key);
+        if (yes !== null && !over.signal.aborted) await hosts.heard(yes, host, key);
         return yes;
       });
       this.said.set(key, asked);
@@ -166,11 +215,11 @@ export class Agent {
   }
   /** Tells the person which files of theirs it changed. */
   changed(names) { this.desk.did(this, `changed ${names.slice(0, 3).map(plainly).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`); this.talk?.changed(names); }
-  /** Asks for a page of this agent's, which may outlive it, as `Asker.ask` does. */
-  async leave(text, why, about) {
+  /** Asks for a page of this agent's, which may outlive it and wants to go `to` a URL, as `Asker.ask` does. */
+  async leave(text, why, about, to) {
     if (this.noes >= NOES_MOST) return false;
     const yes = await this.asker.ask(text, why, {about, by: this, signal: this.over.signal.aborted ? undefined : this.over.signal});
-    if (yes === false) this.noes++;
+    if (yes === false) { this.noes++; const [host, port, tls] = reached(to), {hosts} = this.desk; await hosts.heard(false, host.toLowerCase().replace(/\.$/, ''), hosts.name(host, port, tls)); }
     return yes;
   }
   /** What the model is told of the desktop before it asks. `files` are the names of all. A session that `goes_on` is told what
@@ -331,7 +380,7 @@ export class Agent {
     if (!/^\w+:/.test(what)) throw new Error(`there is no file ${what}; a site is named http://…`);
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
-    await this.reach(...reached(url), {text: `Let ${this.from ?? 'the agent'} open ${url.href} ?`});
+    await this.reach(...reached(url), {text: `Let ${this.from ?? 'the agent'} open ${url.href} ?`, does: `open the site ${url.href} in a window`});
     const w = desk.browse(url.href, this);
     desk.did(this, `opened ${url.href}`, w);
     return placed(w);
