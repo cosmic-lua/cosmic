@@ -10,4 +10,8 @@ await p.fill('#search','csv dec');await p.waitForSelector('#found a');await p.ke
 assert.equal((await p.goto(URL0+'/docs/Csv.decode')).status(),404);await p.waitForURL('**/docs/cosmic.csv#Csv.decode');
 await p.goto(URL0+'/errors/nil');await p.waitForSelector('#found.lost a[href="/errors/nil_not_allowed"]');assert((await p.locator('#found').textContent()).startsWith('Nothing here is called nil.'));
 await p.goto(URL0+'/docs/%3Cimg%20src=x%3E');await p.waitForSelector('#found.lost');assert.equal(await p.locator('#found p').textContent(),'Nothing here is called <img src=x>.');
+// A module's name may end as a file's does.
+for(const name of ['cosmic.html','cosmic.template.html','cosmic.template']){await p.goto(URL0+'/docs/'+name,{waitUntil:'networkidle'});assert.equal(await p.locator('h1').textContent(),name);assert.equal(p.url(),URL0+'/docs/'+name);assert(!await p.locator('#found').isVisible());}
+await p.goto(URL0+'/docs/cosmic.csv.html');await p.waitForURL('**/docs/cosmic.csv');
+await p.goto(URL0+'/docs/');assert.equal(p.url(),URL0+'/docs');
 assert.deepEqual(wrong,[]);await b.close();})().catch(error=>{console.error(error);process.exit(1);});

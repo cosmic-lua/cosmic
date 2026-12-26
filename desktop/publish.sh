@@ -4,7 +4,7 @@
 # size. The version before stays, for a cached index.html.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); web=$here/../cmd/cosmic/static/desktop; out=$here/out; cd "$1"
-[ -f "$out/core.wasm" ] || { echo "programs.sh makes the programs first" >&2; exit 1; }
+[ -f "$out/core.wasm" ] && [ -f "$out/pages/names.json" ] || { echo "programs.sh makes the programs first" >&2; exit 1; }
 # The names count too, since the parts of a program are told apart by theirs.
 version=$(for at in "$web" "$out"; do (cd "$at"; find . -type f ! -name '.*' | LC_ALL=C sort | xargs sha256sum); done | sha256sum | cut -c1-10)
 before=$(sed -n 's/.*src="\/\{0,1\}\([0-9a-f]\{10\}\)\/app.js".*/\1/p' index.html 2>/dev/null || true)

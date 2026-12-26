@@ -6,8 +6,11 @@ const roots = process.argv[2] ? [process.argv[2]] : [at('../cmd/cosmic/static/de
 http.createServer((q, r) => {
   const {pathname} = new URL(q.url, 'http://x'), name = path.normalize(pathname).replace(/\/$/, '/index.html');
   const lies = name => roots.map(root => path.join(root, name)).find((file, i) => file.startsWith(roots[i]) && fs.statSync(file, {throwIfNoEntry: false})?.isFile());
+  const read = /^\/(docs|errors|guides|help)\/(index\.html$)?/.exec(name);
+  if (read?.[2]) return r.writeHead(301, {Location: '/' + read[1]}).end();
   if (!name.endsWith('/index.html') && !lies(name + '.html') && roots.some(root => path.join(root, name).startsWith(root) && fs.statSync(path.join(root, name), {throwIfNoEntry: false})?.isDirectory())) return r.writeHead(301, {Location: name + '/'}).end();
-  const found = lies(name) ?? lies(name + '.html'), lost = lies(path.dirname(name) + '/404.html') ?? lies('404.html'), file = found ?? lost ?? (/^\/your([-/]|$)/.test(name) ? lies('index.html') : null);
+  // The page of `cosmic.template` is a file of the name that the page of `cosmic.template.html` is at.
+  const found = (read ? lies(name + '.html') : null) ?? lies(name) ?? lies(name + '.html'), lost = lies(path.dirname(name) + '/404.html') ?? lies('404.html'), file = found ?? lost ?? (/^\/your([-/]|$)/.test(name) ? lies('index.html') : null);
   if (!file) return r.writeHead(404).end();
   // As the service worker does (`held` in sw.js), which works on a laid out site alone.
   if (q.url.endsWith('/frame.html?held')) return r.writeHead(200, {'Content-Type': 'text/html', ...(process.env.UNHELD ? {} : {'Connection-Allowlist': '(response-origin)'})}).end(fs.readFileSync(file, 'utf8').replace('<meta charset="utf-8">', process.env.UNHELD ? '$&' : '$&<meta name="held">'));

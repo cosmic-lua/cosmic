@@ -27,7 +27,7 @@ local record Pages
   --- One page, as it is written.
   record Page
     title: string
-    --- One sentence on what it is, for a search engine and for the preview in a chat.
+    --- One sentence on what it is, as Markdown, for a list, a search engine and the preview in a chat.
     about: string
     --- Its text, as Markdown.
     markdown: string
@@ -84,11 +84,28 @@ local function capital(text: string): string
   return (text:gsub("^%l", string.upper))
 end
 
+--- `line` up to its first `mark` with a space after it, or none. A mark in code ends nothing.
+local function up_to(line: string, mark: string): string?
+  local stop = line:find(mark .. " ", 1, true)
+  while stop ~= nil do
+    local said = line:sub(1, stop)
+    local _, marks = said:gsub("`", "")
+    if marks % 2 == 0 then return said end
+    stop = line:find(mark .. " ", stop + 1, true)
+  end
+  return nil
+end
+
+--- The longest that a page's one sentence may be in bytes, before it ends at a colon.
+local LONG <const> = 160
+
 --- The first sentence of `text`, on one line.
 local function sentence(text: string): string
   local first = link_text.unlinked(text):match("^%s*(.-)\n%s*\n") or link_text.unlinked(text)
   local line = String.trim((first:gsub("%s+", " ")))
-  return ((line:match("^(.-[.:])%s") or line):gsub(":$", "."))
+  local said = up_to(line, ".") or line
+  if #said > LONG then said = up_to(said, ":") or said end
+  return (said:gsub(":$", "."))
 end
 
 --- What a list says of `text`: its first sentence, as Markdown.
@@ -153,8 +170,19 @@ end
 local function program(source: string): string
   local out: mut {string} = {}
   local inside = false
+  local at = 1
+  -- Where the string or comment that holds the start of a line ends: it is what the program reads, so it stays as it is.
+  local spans, next_span, held_to = Highlight.spans(source, "teal"), 1, 0
   for line in String.lines(source) do
-    if line:find("^function Example%.") ~= nil then
+    while next_span <= #spans and spans[next_span]!.offset < at do
+      held_to = spans[next_span]!.offset + spans[next_span]!.length
+      next_span = next_span + 1
+    end
+    local held = held_to > at
+    at = at + #line + 1
+    if held then
+      out[#out + 1] = line
+    elseif line:find("^function Example%.") ~= nil then
       inside = true
     elseif inside and line == "end" then
       inside = false
@@ -182,6 +210,17 @@ end
 --- Whether a declaration of `kind` holds others, which are listed under it.
 local function holds(kind: string): boolean
   return kind == "record" or kind == "interface" or kind == "enum"
+end
+
+--- The name of what holds `row`, or none for a row that stands alone. The value of an enum may have a dot in it.
+local function parent_of(row: Row): string?
+  if row.kind == "value" then
+    local value = row.signature:match('^"(.*)"$')
+    if value ~= nil and row.name:sub(-#value - 1) == "." .. value then
+      return row.name:sub(1, -#value - 2)
+    end
+  end
+  return row.name:match("^(.*)%.[^.]*$")
 end
 
 --- The rows of the module `module` that a caller of it can name, each name once: the one that has a text.
@@ -233,7 +272,7 @@ local function module_page(making: Making, module: string, rows: {Row}): (Pages.
     if row.symbol == "" then
       text = row.text
     else
-      local parent = row.name:match("^(.*)%.[^.]*$") or ""
+      local parent = parent_of(row) or ""
       local held: mut {Row} = under[parent] or {}
       held[#held + 1] = row
       under[parent] = held
@@ -246,7 +285,7 @@ local function module_page(making: Making, module: string, rows: {Row}): (Pages.
   local calls: mut {string} = {}
   local types: mut {string} = {}
   for _, row in ipairs(rows) do
-    local parent = row.name:match("^(.*)%.[^.]*$") or ""
+    local parent = parent_of(row) or ""
     if row.symbol ~= "" and holds(row.kind) then
       local lines: mut {string} = {}
       for _, member in ipairs(under[row.name] or {}) do
@@ -327,10 +366,12 @@ local function add_modules(making: Making, modules: {string}, rows: {string: {Ro
     local address = "docs/" .. module
     local text = making.pages[address]!.markdown
     for _, row in ipairs(rows[module]!) do
-      if row.symbol ~= "" and (holds(row.kind) or row.kind == "function") then
-        -- A record that stands for its module has no section where there is nothing to say of it.
-        local section = text:find("\n## `" .. row.name .. "`\n", 1, true) ~= nil
-        called(making, row.name, address .. (if section then "#" .. row.name else "" end))
+      if row.symbol ~= "" and row.kind ~= "value" then
+        -- A field stands in the section of what holds it. A record that stands for its module has none where there is nothing
+        -- to say of it.
+        local home = if holds(row.kind) or row.kind == "function" then row.name else parent_of(row) or row.name end
+        local section = text:find("\n## `" .. home .. "`\n", 1, true) ~= nil
+        called(making, row.name, address .. (if section then "#" .. home else "" end))
       end
     end
   end
@@ -349,17 +390,19 @@ local function add_errors(making: Making): (true) | (nil, Failure)
     if title == nil or rule == nil or reason == nil or fix == nil then
       return nil, Failure.new(code .. ": the catalog's row of it is not whole")
     end
+    local function said(text: string): string return capital(linked(text, making.names, "")) end
     local stage = STAGES[title:match("^%l+") or ""] or "cosmic"
     local address = "errors/" .. code
     making.pages[address] = {
-      title = code, about = capital(rule) .. ".",
-      markdown = "# " .. capital(rule) .. "\n\n`" .. code .. "`, " .. (if stage == "warnings" then "a warning" else "an error of " .. stage end) ..
-        ".\n\n" .. capital(reason) .. ".\n\n## How to mend it\n\n" .. capital(fix) .. ".\n\n## In a terminal\n\n" .. fenced("cosmic docs " .. code, "sh") .. "\n",
+      title = code, about = capital(link_text.unlinked(rule)) .. ".",
+      markdown = "# " .. said(rule) .. "\n\n`" .. code .. "`, " .. (if stage == "warnings" then "a warning" else "an error of " .. stage end) ..
+        ".\n\n" .. said(reason) .. ".\n\n## How to mend it\n\n" .. said(fix) .. ".\n\n## In a terminal\n\n" .. fenced("cosmic docs " .. code, "sh") .. "\n",
     }
     called(making, code, address)
     local list: mut {string} = by[stage] or { capital((stage:gsub("^the ", ""))) }
     by[stage] = list
-    list[#list + 1] = "- [`" .. code .. "`](/" .. address .. "): " .. rule
+    local line = "- [`" .. code .. "`](/" .. address .. "): " .. link_text.unlinked(rule)
+    list[#list + 1] = line
   end
   local sections: mut {{string}} = {}
   for _, stage in ipairs({ "types", "declarations", "scopes", "the syntax", "the lexer", "the code generator", "the build", "warnings" }) do
@@ -438,7 +481,7 @@ function Pages.read(db: Sqlite.Handle): (Pages.Book) | (nil, Failure)
       local home: mut {string: string} = {}
       for _, one in ipairs(read) do
         -- A field stands in the section of what holds it.
-        local parent = one.name:match("^(.*)%.[^.]*$")
+        local parent = parent_of(one)
         home[one.symbol] = if holds(one.kind) or one.kind == "function" or parent == nil then one.name else parent end
       end
       homes[module] = home
@@ -502,6 +545,7 @@ end
 --- The page at `address` of `book` as a whole document.
 local function document(book: Pages.Book, address: string, page: Pages.Page): string
   local function safe(text: string): string return Html.raw(Html.escape(text)) end
+  local about = page.about:gsub("`", "")
   local kind = address:match("^%w+") or ""
   local tops: mut {string} = {}
   for _, one in ipairs(KINDS) do
@@ -514,10 +558,10 @@ local function document(book: Pages.Book, address: string, page: Pages.Page): st
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
 <title>]] .. safe(page.title) .. [[ - cosmic</title>
-<meta name="description" content="]] .. safe(page.about) .. [[">
+<meta name="description" content="]] .. safe(about) .. [[">
 <meta property="og:site_name" content="cosmic">
 <meta property="og:title" content="]] .. safe(page.title) .. [[">
-<meta property="og:description" content="]] .. safe(page.about) .. [[">
+<meta property="og:description" content="]] .. safe(about) .. [[">
 <meta name="theme-color" content="#0a0a0a">
 <link rel="icon" href="/icon-192.png">
 <link rel="alternate" type="text/markdown" href="/]] .. safe(address) .. [[.md">

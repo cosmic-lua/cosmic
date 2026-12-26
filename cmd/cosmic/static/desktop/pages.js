@@ -35,13 +35,16 @@ field.addEventListener('keydown', event => {
   if (event.key === 'Enter' || event.key === 'ArrowDown') { const first = found.querySelector('a'); if (!found.hidden && first) { event.preventDefault(); if (event.key === 'Enter') first.click(); else first.focus(); } }
 });
 // The page says its own address; where the browser is at another, that one has none.
-const own = new URL(document.querySelector('link[rel=alternate]').href).pathname.replace(/\.md$/, ''), at = location.pathname.replace(/\/$/, '').replace(/\.html$/, '');
-if (at !== own) {
+const own = new URL(document.querySelector('link[rel=alternate]').href).pathname.replace(/\.md$/, ''), at = location.pathname.replace(/\/$/, '');
+if (at !== own && at.replace(/\.html$/, '') !== own) {
   let name = at.slice(at.indexOf('/', 1) + 1);
   try { name = decodeURIComponent(name); } catch { /* It is shown as it stands. */ }
   known().then(all => {
-    if (Object.hasOwn(all, name)) return location.replace('/' + all[name]);
+    const there = [name, name.replace(/\.html$/, '')].find(one => Object.hasOwn(all, one));
+    if (there) return location.replace('/' + all[there]);
     document.querySelector('main').prepend(found); found.className = 'lost';
+    // Cloudflare leads a name with a sign in it to that name as a file.
+    name = name.replace(/\.html$/, '');
     const last = name.split(/[.\s-]/).at(-1);
     show(all, [...new Set([...like(all, name), ...like(all, last)])], `Nothing here is called ${name}.`); field.value = name;
   }, error => show({}, [], error.message));
