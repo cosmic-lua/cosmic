@@ -1,0 +1,15 @@
+name: probe
+on: {push: {branches: ["claude/probe-merged-run"]}}
+permissions: {contents: write}
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {fetch-depth: 0}
+      - run: |
+          git config user.name p; git config user.email p@example.com
+          for p in "a 22144483e5efed3e7748f90da86dca8077ee9fc1" "b c6884b2740de14d3fc47047f10634313b8a3c2f3" "c b85fdab812f2d4798042f6ff4f57bbc4a36c9372"; do set -- $p
+            git checkout -q --detach 1855c19b2a3f0910e79d77d254212ac7da662de9; git merge -q --no-ff -m "probe merge $1" $2
+            if git push origin HEAD:refs/heads/claude/probe-merged-out-$1; then echo "RESULT $1 taken"; else echo "RESULT $1 refused"; fi
+          done
