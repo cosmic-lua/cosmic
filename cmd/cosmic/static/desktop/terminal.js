@@ -329,6 +329,7 @@ export class Terminal {
     this.typed = null;
     if (parts) { this.put(this.tail, 'typed'); for (const [part, kind] of parts) this.add(Object.assign(el('span', kind ? 'h-' + kind : 'typed'), {textContent: part}), part.length); this.put('\n', ''); }
     else this.put(`${this.tail}${hidden ? '' : line}\n`, 'typed');
+    if (this.idle && !this.goes_on) this.stood = this.prompt.textContent;
     this.tail = ''; this.prompt.textContent = ''; this.down();
     if (this.asking) { const {done} = this.asking; this.asking = null; this.field(); return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);

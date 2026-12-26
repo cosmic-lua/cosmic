@@ -17,6 +17,8 @@ exports.start=async(dir,opt)=>{
    if(/completions/.test(u.pathname))fs.appendFileSync(require('./lib.cjs').dir+'/live.log',(q.postData()??'')+'\n==>\n'+body+'\n\n');
    return r.fulfill({status:200,headers:{...cors,'content-type':/^\s*[{[]/.test(body)?'application/json':'text/event-stream'},body});
   }
+  // The list of models, which is asked for with no key.
+  if(u.pathname==='/api/v1/models')return r.fulfill({status:200,headers:{...cors,'content-type':'application/json'},body:'{"data":[]}'});
   assert(q.headers().authorization==='Bearer sk-or-v1-0123456789abcdef');
   if(!/completions/.test(u.pathname))return r.fulfill({status:200,headers:{...cors,'content-type':'application/json'},body:'{"data":{"id":"x/y","endpoints":[{"context_length":200000}]}}'});
   const m=JSON.parse(q.postData()).messages;let last=m.at(-1);const told=typeof m[0].content==='string'?m[0].content:m[0].content.map(c=>c.text).join('');

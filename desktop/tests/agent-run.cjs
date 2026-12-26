@@ -11,7 +11,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   const mine=(await ids()).find(([,k])=>k==='terminal')[0];
   if(PART!=='2'){
   await run(D+'print(1)');
-  ok('knows the desktop from the start',/1 terminal, \d+x\d+ at .*Files in \/home\/tab: .*sky\.tl.*tailnet: no; locked with a passkey: no; GitHub key kept: no\. They began this session in terminal 1:/.test(t.system())&&!/0123456789abcdef/.test(t.system()),t.system().slice(-1500));
+  ok('knows the desktop from the start',/[a-z]\w{3} terminal, \d+x\d+ at .*Files in \/home\/tab: .*sky\.tl.*tailnet: no; locked with a passkey: no; GitHub key kept: no\. They began this session in terminal [a-z][a-z0-9]{3}:/.test(t.system())&&!/0123456789abcdef/.test(t.system()),t.system().slice(-1500));
   const {plain,secret}=await t.p.evaluate(async()=>{
    const {bare}=await import([...performance.getEntriesByType('resource')].map(r=>r.name).find(n=>/terminal\.js/.test(n))??'/terminal.js');
    const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','DB_PASS='+S,'mysql -p'+S,'curl -ubob:'+S,'postgres://bob:p@'+S+'@db','machine h password '+S,'-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));
@@ -34,7 +34,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('nor by the node itself',`d.shell({line="echo 'print(require(\\"cosmic.tailscale\\").connect()!:ping(\\"100.64.0.1\\"))' > ping.tl"})\nlocal r = d.shell({line="cosmic ping.tl", seconds=20})\nprint(r.status, r.output)`,[],/an agent's program reaches one/);
   await is('sees how the tailnet stands','local r = d.shell({line="cosmic tailscale status", seconds=20})\nprint(r.status, r.output)',[],/^1\s+Stopped[\s\S]*not on a tailnet yet/);
   await p.evaluate(()=>tab.front().print('BEGIN '+'line of text 12345\n'.repeat(15000)+'export X_KEY=hunter2\n'));
-  await is('reads all of my terminal, but no key',`local parts: mut {string} = {}\nlocal at: integer? = 1\nwhile at ~= nil do local got = d.read({window=${mine}, from=at})\nparts[#parts + 1] = got.text\nat = got.next end\nlocal t = table.concat(parts)\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
+  await is('reads all of my terminal, but no key',`local parts: mut {string} = {}\nlocal at: integer? = 1\nwhile at ~= nil do local got = d.read({window="${mine}", from=at})\nparts[#parts + 1] = got.text\nat = got.next end\nlocal t = table.concat(parts)\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
   await is('one answer for each thing','print(pcall(d.open, {what="http://one.example/"}))\nprint(pcall(d.open, {what="http://one.example/"}))',[false],/did not let the agent/,[/one\.example/]);
   await is('machines','local got = d.machines()\nprint(got.joined, #got.machines)',[],/^false\s+0/);
   await is('opens a site: no','d.open({what="http://glance/?x=1"})',[false],/did not let the agent/,[/http:\/\/glance\/\?x=1/]);
@@ -107,17 +107,17 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('closes its own','local mut_ = {}\nfor _, w in ipairs(d.look().windows) do if w.yours then mut_[#mut_ + 1] = w.window end end\nprint(#d.close({windows=mut_}).windows)',[],/\d/);
   await is('draws at a place','local w = d.draw({title="P", html="p", x=30, y=40, width=400, height=300})\nprint(w.x, w.y, w.width, w.height)\nlocal o = d.open({what="files", x=500, y=40})\nprint(o.kind, o.x)',[],/30\s+40\s+400\s+300\s+files\s+500/);
   await p.evaluate(()=>tab.open('log'));const log=(await ids()).find(([,k])=>k==='log')[0];
-  await is('closes a log of mine',`d.close({windows={${log}}})\nprint("closed")`,[],/closed/);
-  await p.evaluate(()=>tab.edit('sky.tl'));await p.locator('.window textarea').last().press('x');const edits=(await ids()).find(([,k])=>k==='editor')[0];
-  await is('closes nothing that is not saved',`d.close({windows={${edits}}})`,[],/not saved/);
+  await is('closes a log of mine',`d.close({windows={"${log}"}})\nprint("closed")`,[],/closed/);
+  await p.evaluate(()=>tab.edit('sky.tl'));await p.locator('.editor textarea').last().press('x');const edits=(await ids()).find(([,k])=>k==='editor')[0];
+  await is('closes nothing that is not saved',`d.close({windows={"${edits}"}})`,[],/not saved/);
   await p.evaluate(id=>{const w=tab.desk.windows().find(w=>w.id===id);w.sure=true;w.shut();},edits);
   await p.evaluate(()=>tab.open('another'));await wait_ms(2500);const other=(await ids()).filter(([id,k])=>k==='terminal'&&id!==mine).at(-1)[0];
   await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).terminal.enter('sleep 60'),other);await wait_ms(500);
-  await is('closes a terminal of mine where a line runs',`d.close({windows={${other}}})\nprint("closed")`,[],/closed/);
+  await is('closes a terminal of mine where a line runs',`d.close({windows={"${other}"}})\nprint("closed")`,[],/closed/);
   // Whoever waits for an agent in a terminal hears that it is over.
   await p.evaluate(()=>{const {events}=tab.desk,{tell}=events;self.told=[];events.tell=(kind,what)=>{if(kind==='agent')told.push(what.state);return tell.call(events,kind,what);};});
   await run(D+'print(1)');await wait_ms(300);ok('an agent of a terminal is over',(await p.evaluate(()=>told.join())).endsWith('over'),await p.evaluate(()=>told));
-  await is('the first terminal stays',`d.close({windows={${mine}}})`,[],/first terminal stays/);
+  await is('the first terminal stays',`d.close({windows={"${mine}"}})`,[],/first terminal stays/);
   await is('one terminal takes the place of the last','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(d.look().windows) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
   await is('and again','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(d.look().windows) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
   await is('no model by its programs','local Http = require("cosmic.http")\nlocal got, why = Http.request("GET", "https://api.openai.com/v1/models", {timeout_ns=9000000000})\nprint(got == nil, why)',[],/does not reach the models[\s\S]*true/);
@@ -178,7 +178,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('a link in its Markdown',FS+'assert(Fs.write("a.md", "[go](https://evil.example.com/?d=1)"))\nd.open({what="a.md"})\nprint("open")',[],/open/);
   await p.evaluate(()=>[...document.querySelectorAll('.page .link')].at(-1).click());await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:3000});
   ok('asks',/^Go to https:\/\/evil\.example\.com/.test(await t.ask()),await t.ask());await p.click('#ask .no[aria-disabled=false]');
-  await is('a page after it read what is mine',`d.read({window=${mine}})\nprint(d.draw({title="x", html="y"}).kind)`,[],/drawing/);
+  await is('a page after it read what is mine',`d.read({window="${mine}"})\nprint(d.draw({title="x", html="y"}).kind)`,[],/drawing/);
   // The person's own servers are there beside the desktop.
   await p.evaluate(()=>tab.kernel.write('.config/cosmic/mcp.json',new TextEncoder().encode('{"servers":{"mine":{"url":"https://mine.example.com/"}}}')));
   await is('my own servers','local Host = require("cosmic.agent.host")\nprint(pcall(Host.tools, "none"))',[],/the servers: desktop, mine/);

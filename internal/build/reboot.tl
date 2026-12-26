@@ -53,6 +53,7 @@ local Stamp = require("internal.build.stamp")
 local tree = require("internal.build.tree")
 local work = require("internal.build.work")
 local fresh_tool = require("internal.build.fresh_tool")
+local run_stamp = require("internal.build.run_stamp")
 local writer = require("internal.build.writer")
 local log = require("internal.build.logger").log
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
@@ -289,6 +290,20 @@ end
 local function closing(handle: work.Handle, trouble: string): string
   local _, _ = work.close(handle)
   return trouble
+end
+
+--- Leaves the build `result`, just written to `projection`, as the one the new tool finds already made
+--- ([`run_stamp.leave`]), so that it compiles nothing again before the verb. Not where this tool's writer is not the tree's,
+--- or where its rules refused a module it kept unjudged: the new tool judges that one itself.
+local function leave_built(handle: work.Handle, projection: string, result: importer.Result)
+  local identities = result.identities
+  if identities == nil or Store.meta("writer") ~= identities.writer or #result.refused > 0 or #result.left_out > 0 then
+    return
+  end
+  local unjudged, _ = handle.db:one("SELECT EXISTS (SELECT 1 FROM compiled WHERE seen < 0)")
+  if unjudged == nil or unjudged:integer(1) ~= 0 then return end
+  local signed = writer.signed()
+  run_stamp.leave(handle.dir, projection, result.tool, signed.rows, signed.links, signed.signature)
 end
 
 --- What a failed build says, `trouble` and then why no tool is written:
@@ -629,6 +644,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   if not written then
     return closing(handle, write_trouble), false
   end
+  if not lean then leave_built(handle, database_path, result) end
   -- The running tool's own [`writer.carried`], which may not be the
   -- tree's: the projection it carries is signed by that writer, and a
   -- tool it wrote whose writer differs writes itself again on re-entry

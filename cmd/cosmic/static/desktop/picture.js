@@ -80,7 +80,7 @@ export async function pictured(all, w) {
   const at = desk.getBoundingClientRect(), of = w?.body.getBoundingClientRect(), zoom = at.width / desk.offsetWidth;
   const box = w && {x: desk.offsetLeft + (of.x - at.x) / zoom, y: desk.offsetTop + (of.y - at.y) / zoom, width: w.body.clientWidth, height: w.body.clientHeight};
   const url = await imaged({cut: box, change: (copy, twin) => {
-    for (const gone of copy.querySelectorAll('link, title, meta, dialog, [popover], #ask, #pen, #gate, #loading, #comment')) gone.remove();
+    for (const gone of copy.querySelectorAll('link, title, meta, dialog, [popover], #ask, #pen, #gate, #loading, #selected')) gone.remove();
     twin(desk).style.transform = '';
     if (w) { for (const one of all) if (one !== w) twin(one.node)?.remove(); copy.querySelector('#working')?.remove(); twin(w.node).classList.add('front'); }
     for (const frame of copy.querySelectorAll('iframe')) {

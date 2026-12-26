@@ -17,7 +17,7 @@ const D='local d = require("mcp.desktop")\n';
   if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/ask.png'});
   // The page goes, and comes back.
   await wait(500);await p.reload();await p.waitForSelector('.asks button',{timeout:40000}).catch(()=>{});ok('the question is there after a reload',(await all('.asks button')).join()==='Amber,Deep blue',await all('.talk'));
-  await p.evaluate(()=>document.querySelector('.asks button').click());ok('no script presses',await p.locator('.asks').count()===1);
+  await wait(700);await p.evaluate(()=>document.querySelector('.asks button').click());await wait(300);ok('no script presses',await p.locator('.asks').count()===1);
   await wait(800);snippets.push('print("heard")');await p.locator('.asks button').nth(1).click();await rest();
   ok('the answer is my message',await mine()==='Deep blue'&&/heard/.test(last()),[await mine(),last()]);
   ok('the buttons go, the words stay',await p.locator('.asks').count()===0&&(await all('.talk .theirs')).includes('Which color?'),await all('.talk .theirs'));

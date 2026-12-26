@@ -1,15 +1,16 @@
-// The windows as files, /dev/windows/N: in the shell, in a pipe, in a program, and for an agent.
+// The windows as files, /dev/windows/ID: in the shell, in a pipe, in a program, and for an agent.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{
 const d=L.dir+'/windows';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d),{p}=t;await t.idle();
-const ids=()=>p.evaluate(()=>tab.desk.windows().map(w=>w.id).sort((a,b)=>a-b)),run=async line=>{await p.locator('.live .entry').first().focus();const said=await t.run(line,20000);return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
+/** The ids of the windows, in the order in which they came. */
+const came=[],ids=async()=>{const all=await p.evaluate(()=>tab.desk.windows().map(w=>w.id));came.push(...all.filter(id=>!came.includes(id)));return came.filter(id=>all.includes(id));},run=async line=>{await p.locator('.live .entry').first().focus();const said=await t.run(line,20000);return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
 // A hint of the desktop's may stand beside what is printed.
-const lists=async()=>/^\d+(\s+\d+)*$/m.exec(await run('ls /dev/windows'))[0].split(/\s+/).map(Number);
+const lists=async()=>{const all=/^[a-z][a-z0-9]{3}(\s+[a-z][a-z0-9]{3})*$/m.exec(await run('ls /dev/windows'))[0].split(/\s+/);return came.filter(id=>all.includes(id)).concat(all.filter(id=>!came.includes(id)));};
 const edits=async name=>{await run(`echo 'hello from ${name}' > ${name}`);await p.evaluate(name=>tab.edit(name),name);await p.waitForFunction(name=>document.querySelector(`textarea[data-path="${name}"]`)?.value,name);return (await ids()).at(-1);};
 const [main]=await ids(),one=await edits('one.txt'),two=await edits('two.txt');
 // The shell was there before the windows, and hears of them.
 assert.deepEqual(await lists(),[main,one,two]);
 assert.equal(await run(`cat /dev/windows/${one}/body`),'hello from one.txt');
-assert.equal(await run('grep -l "from two" /dev/windows/[!1]/body'),`/dev/windows/${two}/body`);
+assert.equal(await run('grep -l "from two.txt" /dev/windows/*/body | grep -v '+main),`/dev/windows/${two}/body`);
 assert.equal(await run(`cat /dev/windows/${one}/body /dev/windows/${two}/body | wc -l`),'2');
 const row=async id=>JSON.parse((await run(`cat /dev/windows/${id}/ctl | tr -d '\\n'`)).replace(/\n/g,''));
 {const {title,file}=await row(one);assert.deepEqual([title,file],['one.txt','one.txt']);}
@@ -21,7 +22,7 @@ await run(`echo place 50% 0 50% 100% > /dev/windows/${one}/ctl`);{const {x,y,wid
 assert.equal(await run('echo $WINDOWID'),String(main));
 const guide=fs.readFileSync(__dirname+'/../../cmd/cosmic/static/desktop/guide.md','utf8'),script=has=>guide.match(/```sh\n[^`]*```/g).find(block=>block.includes(has)).slice(6,-4),box=async id=>{const {x,y,width,height}=await row(id);return [x,y,width,height];};
 const script_runs=async(name,text)=>{await p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);return run('. ./'+name);};
-assert.equal(await script_runs('columns.sh',script('for window')),'');{const all=await Promise.all([box(main)]);assert.equal(all[0][0],0);assert.equal(all[0][3],room.height);const third=Math.round(room.width*.33);assert.deepEqual((await box(one)).slice(0,3),[third,0,third]);}
+assert.equal(await script_runs('columns.sh',script('for window')),'');{const third=Math.round(room.width*.33);for(const [i,id] of [main,one,two].sort().entries()){const [x,y,width,height]=await box(id);assert.deepEqual([x,y,width,height],[Math.round(room.width*i*.33),0,third,room.height]);}}
 const before=await box(main);assert.equal(await script_runs('fills.sh',script('.place')),'');assert.deepEqual(await box(main),[0,0,room.width,room.height]);
 await run('cat .place > /dev/windows/$WINDOWID/ctl');assert.deepEqual(await box(main),before);
 // A label stands behind the title of a window, which stays what it was.
@@ -71,7 +72,7 @@ const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>a
 await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
 assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&kept.ended,JSON.stringify(kept));
 // What runs in a window is told there, and ended there: a line of a terminal, and what was left behind its prompt.
-const other=await p.evaluate(async()=>{await tab.open('another');return Math.max(...tab.desk.windows().map(w=>w.id));}),second=p.locator('.window.front .live .entry');await second.waitFor();
+const other=await p.evaluate(async()=>{await tab.open('another');return tab.desk.windows().find(w=>w.terminal&&!w.main).id;}),second=p.locator('.window.front .live .entry');await second.waitFor();
 for(const [line,runs] of [['sleep 600','sleep 600'],[`cosmic -e 'while true do end' &`,`cosmic -e 'while true`],['sleep 600 & sleep 500','sleep 600 & sleep 500, sleep 600'],['(sleep 600; echo no) &','(']]){
   await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill(line);await second.press('Enter');await p.waitForFunction(([id,runs])=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(', ').startsWith(runs),[other,runs]);
   await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));const read=async()=>JSON.parse(await p.evaluate(async id=>{const agent=tab.kernel.hand();try{return JSON.stringify(agent.look().windows.find(w=>w.window===id));}finally{agent.end();}},other));
@@ -84,11 +85,17 @@ const both=await p.evaluate(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===
 // One that asks is stopped too, and the next line is a command again.
 await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill('cosmic key anthropic');await second.press('Enter');const asks=yes=>p.waitForFunction(yes=>!!document.querySelector('.window.front .live input[type=password]')===yes,yes);await asks(true);
 await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);await asks(false);await p.locator('.window.front .live .entry:visible').fill('echo a$((1+1))b');await p.keyboard.press('Enter');await p.waitForFunction(()=>/^a2b$/m.test(document.querySelector('.window.front .term').innerText));
+await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).node.querySelector('.close').click(),other);
 // Opened again, a text that is edited is the window that it has.
 const were=await ids();await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'one.txt'});}finally{agent.end();}});assert.deepEqual(await ids(),were);
 // Where both stand, the text follows its file, and the editor stays where it is.
 await p.evaluate(async()=>{const write=text=>tab.kernel.write('both.txt',new TextEncoder().encode(text));await write('first');await tab.desk.view('both.txt');await tab.edit('both.txt');tab.desk.front(tab.desk.windows().find(w=>w.main));await write('second');});
 await p.waitForFunction(()=>[...document.querySelectorAll('.window pre.text')].some(one=>/second/.test(one.textContent)),null,{timeout:5000});assert(await p.evaluate(()=>tab.desk.windows()[0].main===true));
 // The label of a window comes back with it.
-await p.evaluate(async window=>{const agent=tab.kernel.hand();try{await agent.act('label',{window,label:'build'});}finally{agent.end();}},main);await p.waitForTimeout(6500);await p.reload();await p.waitForFunction(()=>document.querySelector('.window.first h2')?.textContent==='Terminal (build)',null,{timeout:30000});
+await p.evaluate(async window=>{const agent=tab.kernel.hand();try{await agent.act('label',{window,label:'build'});}finally{agent.end();}},main);
+const held=()=>p.evaluate(()=>tab.desk.windows().filter(w=>!w.agent||w.app).map(w=>`${w.id} ${w.app?w.file:w.page?.url??w.key.replace(/ \d+$/,'')}`).sort());
+await p.evaluate(async()=>{for(const [name,text] of [['page.html','<title>Page</title>hi'],['apps/plain.tl','return {}']])await tab.kernel.write(name,new TextEncoder().encode(text));tab.desk.open('files');await tab.desk.view('page.html');await tab.desk.view('apps/plain.tl');tab.desk.front(tab.desk.windows().find(w=>w.main));});;const stood=await held();
+await p.waitForTimeout(6500);await p.reload();await p.waitForFunction(()=>document.querySelector('.window.first h2')?.textContent==='Terminal (build)',null,{timeout:30000});
+// So does its id, in the shell too, while a new window gets one that was not there.
+await t.idle();await p.waitForFunction(count=>tab.desk.windows().length>=count,stood.length);assert.deepEqual(await held(),stood);assert.equal(await run('echo $WINDOWID'),main);{const before=await ids();await p.evaluate(()=>tab.edit("new.txt"));const now=await ids();assert.equal(now.filter(id=>!before.includes(id)).length,1);}
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});
