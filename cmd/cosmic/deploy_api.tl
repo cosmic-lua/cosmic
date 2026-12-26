@@ -60,13 +60,6 @@ local record Refusal
   errors?: {Trouble}
 end
 local REFUSAL <const> = Shape.record_of("Refusal")
-local record Settings
-  bindings?: {deploy_plan.Bound}
-end
-local record There
-  result: Settings
-end
-local THERE <const> = Shape.record_of("There")
 local record Script
   id: string
   tags?: {string}
@@ -95,13 +88,21 @@ local record Deployed
   result: Deployments
 end
 local DEPLOYED <const> = Shape.record_of("Deployed")
+local record Resources
+  bindings?: {deploy_plan.Bound}
+end
 local record Version
   annotations?: {string:string}
+  resources: Resources
 end
 local record Versioned
   result: Version
 end
 local VERSIONED <const> = Shape.record_of("Versioned")
+local record Running
+  content: string
+  bindings: {deploy_plan.Bound}
+end
 --- A database, which has `uuid` and `name`, or a namespace, which has `id` and `title`.
 local record Store
   uuid?: string
@@ -198,9 +199,9 @@ local function stores(send: api.Send, kind: deploy_plan.Kind): {string:string}?,
   end
 end
 
---- The hash that a deploy left on the version of the Worker `name` that runs, "" where there is none, or nil and why it is not
---- known.
-local function content(send: api.Send, name: string): string?, string
+--- What runs as the Worker `name`: the hash that a deploy left on it, "" where there is none, and what it is given. Or nil and why
+--- that is not known. The Worker's settings tell only of its newest version, and somebody may have gone back to another.
+local function running(send: api.Send, name: string): Running?, string
   local path = "/workers/scripts/" .. name
   local said = api.ask(send, { method = "GET", path = path .. "/deployments" })
   if said.body == nil then return nil, said.why end
@@ -209,15 +210,25 @@ local function content(send: api.Send, name: string): string?, string
     return nil, "Cloudflare's answer about the deployments of " .. name .. ": " .. tostring(unread)
   end
   local newest = read.result.deployments[1]
-  -- Where two versions share the requests, neither is what is there.
-  if newest == nil or #newest.versions ~= 1 then return "", "" end
-  local told = api.ask(send, { method = "GET", path = path .. "/versions/" .. newest.versions[1]!.version_id })
-  if told.body == nil then return nil, told.why end
-  local version, unsaid = VERSIONED:decode_into(told.body)
-  if version == nil then
-    return nil, "Cloudflare's answer about the version of " .. name .. ": " .. tostring(unsaid)
+  if newest == nil then
+    return nil, "Cloudflare says of no version of " .. name .. " that it runs"
   end
-  return (version.result.annotations or {})[api.CONTENT] or "", ""
+  local hash = ""
+  local bindings: mut {deploy_plan.Bound} = {}
+  for _, part in ipairs(newest.versions) do
+    local told = api.ask(send, { method = "GET", path = path .. "/versions/" .. part.version_id })
+    if told.body == nil then return nil, told.why end
+    local version, unsaid = VERSIONED:decode_into(told.body)
+    if version == nil then
+      return nil, "Cloudflare's answer about the version of " .. name .. ": " .. tostring(unsaid)
+    end
+    for _, bound in ipairs(version.result.resources.bindings or {}) do
+      bindings[#bindings + 1] = bound
+    end
+    -- Where two versions share the requests, neither is what is there.
+    hash = if #newest.versions == 1 then (version.result.annotations or {})[api.CONTENT] or "" else "" end
+  end
+  return { content = hash, bindings = bindings }, ""
 end
 
 --- What the account has that `app` is about: the bindings of each Worker of it, and the stores of a kind that it or one of them
@@ -243,21 +254,14 @@ function api.actual(send: api.Send, app: Cloudflare.App, kind?: deploy_plan.Kind
     local bindings: {deploy_plan.Bound} = {}
     local hash, open = "", false
     if kind ~= nil or wanted[script.id] == true or (app.name ~= "" and marks.app == app.name) then
-      local told = api.ask(send, { method = "GET", path = "/workers/scripts/" .. script.id .. "/settings" })
-      local text = told.body
-      if text == nil then return nil, told.why end
-      local settings, unsaid = THERE:decode_into(text)
-      if settings == nil then
-        return nil, "Cloudflare's answer about " .. script.id .. ": " .. tostring(unsaid)
-      end
-      bindings = settings.result.bindings or {}
+      local ran, unknown = running(send, script.id)
+      if ran == nil then return nil, unknown end
+      bindings, hash = ran.bindings, ran.content
     end
     if wanted[script.id] == true then
-      local ran, unknown = content(send, script.id)
-      if ran == nil then return nil, unknown end
       local address, unheard = api.address(send, "/workers/scripts/" .. script.id .. "/subdomain")
       if address == nil then return nil, unheard end
-      hash, open = ran, address.enabled == true
+      open = address.enabled == true
     end
     for _, bound in ipairs(bindings) do
       if bound.type == "d1" then

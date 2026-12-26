@@ -185,7 +185,8 @@ end
 local function put(io: verb.Io, app: Cloudflare.App, step: deploy_plan.Step, content: Content, ids: {string:string}, others: {string}): string
   local worker = step.worker
   local path = "/workers/scripts/" .. worker.name
-  local tags = deploy_plan.tags(app.name, others)
+  -- With none it goes as `[]`, which takes away the old ones, and not as `{}`.
+  local tags = Json.array(deploy_plan.tags(app.name, others))
   local annotations: {string:string} = { [api.CONTENT] = step.content }
   local parts: mut {api.Part} = {}
   local metadata: string? = nil
@@ -231,11 +232,11 @@ local function put(io: verb.Io, app: Cloudflare.App, step: deploy_plan.Step, con
   return if said.body == nil then said.why else "" end
 end
 
---- Opens or closes the address of `worker` on workers.dev: "", or why not.
-local function set_address(io: verb.Io, worker: Cloudflare.Worker): string
-  local said = api.ask(io.send, { method = "POST", path = "/workers/scripts/" .. worker.name .. "/subdomain", content_type = "application/json",
-    body = '{"enabled":' .. tostring(worker.workers_dev ~= false) .. ',"previews_enabled":false}' })
-  return if said.body == nil then worker.name .. " is in place, but its address is not as it should be: " .. said.why .. "; run it again" else
+--- Opens or closes the address of the Worker `name` on workers.dev: "", or why not.
+local function set_address(io: verb.Io, name: string, open: boolean): string
+  local said = api.ask(io.send, { method = "POST", path = "/workers/scripts/" .. name .. "/subdomain", content_type = "application/json",
+    body = '{"enabled":' .. tostring(open) .. ',"previews_enabled":false}' })
+  return if said.body == nil then "the address of " .. name .. " is not " .. (if open then "open" else "closed" end) .. ": " .. said.why else
     "" end
 end
 
@@ -353,14 +354,19 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
   if actual == nil then return undone(unknown) end
   local taken = deploy_plan.refusal(app, actual)
   if taken ~= nil then return undone(taken) end
+  -- Which secrets are missing, and which addresses are open, does not depend on the content.
+  local early = deploy_plan.of(app, actual, {}, asked.anew).steps
   local account, homeless = api.address(io.send, "/workers/subdomain")
   if account == nil then return undone("the account's workers.dev subdomain: " .. homeless) end
   local subdomain = account.subdomain or ""
-  if subdomain == "" then
+  local opens = false
+  for _, step in ipairs(early) do
+    opens = opens or step.open
+  end
+  if subdomain == "" and opens then
     return undone("the account has no workers.dev subdomain: choose one under Workers at Cloudflare")
   end
-  -- Which secrets are missing does not depend on the content.
-  for _, step in ipairs(deploy_plan.of(app, actual, {}, asked.anew).steps) do
+  for _, step in ipairs(early) do
     for _, name in ipairs(step.secrets) do
       -- An empty one is most often one that CI does not have.
       if (io.env[name] or "") == "" then
@@ -400,15 +406,25 @@ local function run(read: verb_spec.Read, io: verb.Io): integer
   for _, step in ipairs(plan.steps) do
     local name = step.worker.name
     local there = actual.workers[name]
+    -- What is to be closed is closed before something new is there to see.
+    if step.address and not step.open and not step.first then
+      local why = set_address(io, name, false)
+      if why ~= "" then return undone(why) end
+    end
     if step.upload then
       local why = put(io, app, step, contents[name]!, ids, if there ~= nil then there.marks.others else {} end)
       if why ~= "" then return undone(why) end
     end
-    if step.address then
-      local why = set_address(io, step.worker)
-      if why ~= "" then return undone(why) end
+    if step.address and (step.open or step.first) then
+      local why = set_address(io, name, step.open)
+      if why ~= "" then return undone(name .. " is in place, but " .. why) end
     end
-    if step.worker.workers_dev == false then continue end
+    if not step.open then
+      if app.name == "" then
+        io.err("deploy: " .. name .. " is in place, but its address is closed: open workers.dev in its settings at Cloudflare for others to reach it")
+      end
+      continue
+    end
     local wrote, lost = io.out("https://" .. name .. "." .. subdomain .. ".workers.dev\n")
     if not wrote then return bare.written(complain, wrote, lost) end
   end
@@ -501,7 +517,7 @@ verb.spec = {
     end
     return run(read, { out = bare.out, err = bare.err, env = env, send = send, file = file, build = built, script = script })
   end,
-  exits = "`deploy` prints the address of each Worker and exits 0 once all are in place, or, with --plan, once it has said what it would do; 2 when it refuses the command line, 4 where a file does not compile, and 5 where a variable is not set, a name is taken, Cloudflare refuses, or this cosmic has no core for wasm.",
+  exits = "`deploy` prints the address of each Worker that has one open and exits 0 once all are in place, or, with --plan, once it has said what it would do; 2 when it refuses the command line, 4 where a file does not compile, and 5 where a variable is not set, a name is taken, Cloudflare refuses, or this cosmic has no core for wasm.",
   passthrough = "it needs an account at Cloudflare, so its own test holds it (cmd/cosmic/deploy_test.tl)",
 }
 

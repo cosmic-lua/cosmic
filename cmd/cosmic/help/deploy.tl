@@ -5,7 +5,7 @@
 --- A Worker that somebody changed by hand, or took back to an older version, is made again as the file says.
 ---
 --- It prints the address of each Worker, `https://<name>.<account's subdomain>.workers.dev`. Anybody can reach that: what is
---- private needs a sign-in of the program's own.
+--- private needs a sign-in of the program's own. A Worker with `workers_dev = false` has none.
 ---
 --- It reads the account from CLOUDFLARE_ACCOUNT_ID and from CLOUDFLARE_API_TOKEN a token that may edit Workers Scripts, and D1 and
 --- Workers KV Storage where the project has any. The value of a secret comes from the variable of that name here, where the

@@ -77,7 +77,7 @@ local class Account
   mut lacks: {string}
   --- What it answers else, by method and path.
   mut answers: {string: Http.Reply}
-  requests: mut {api.Request}
+  mut requests: mut {api.Request}
 
   --- Has the Worker `name`, as an upload with `metadata` left it.
   function put(self, name: string, metadata: Metadata)
@@ -148,14 +148,12 @@ local class Account
       return took('{"result":{"jwt":"complete"}}')
     end
     local name = assert(path:match("^/workers/scripts/([^/]+)"))
-    if path:find("/settings$") ~= nil then
-      local bindings = self.bindings[name]
-      return if bindings == nil then refusal(404, NONE) else took('{"result":{"bindings":' .. bindings .. "}}") end
-    elseif path:find("/deployments$") ~= nil then
+    if path:find("/deployments$") ~= nil then
       return took('{"result":{"deployments":[{"versions":[{"version_id":"v2"}]},{"versions":[{"version_id":"v1"}]}]}}')
     elseif path:find("/versions/v2$") ~= nil then
       local content = self.content[name]
-      return took('{"result":{"id":"v2"' .. (if content ~= nil then ',"annotations":{"workers/tag":"' .. content .. '"}' else "" end) .. "}}")
+      return took('{"result":{"id":"v2"' .. (if content ~= nil then ',"annotations":{"workers/tag":"' .. content .. '"}' else "" end) ..
+          ',"resources":{"bindings":' .. (self.bindings[name] or "[]") .. "}}}")
     elseif path:find("/subdomain$") ~= nil then
       if request.method == "POST" then
         self.open[name] = assert(request.body):find('"enabled":true', 1, true) ~= nil
@@ -240,7 +238,7 @@ local function test_a_first_deploy_makes_the_class_and_opens_the_address()
   assert(ran.out == "https://hello.mine.workers.dev\n", ran.out)
   assert(at:changes() == "PUT /workers/scripts/hello\nPOST /workers/scripts/hello/subdomain", at:changes())
   local request, metadata = upload(at)
-  assert(metadata.main_module == "worker.mjs" and #metadata.tags == 0, "a line with no file is of no app")
+  assert(metadata.main_module == "worker.mjs" and assert(request.body):find('"tags":[]', 1, true) ~= nil, "a line with no file is of no app")
   local made = assert(metadata.migrations)
   assert(#made.new_sqlite_classes == 1 and made.new_sqlite_classes[1] == "Program")
   local bindings = assert(metadata.bindings)
@@ -312,7 +310,7 @@ end
 local function test_the_address_is_as_the_file_says()
   local at = account({ ["POST /workers/scripts/api/subdomain"] = refusal(500, "") })
   local ran = run(at, {}, notes(), { KEY = "k" })
-  assert(ran.code == 5 and ran.err:find("its address is not as it should be", 1, true) ~= nil and ran.out == "", ran.err)
+  assert(ran.code == 5 and ran.err:find("the address of api is not open", 1, true) ~= nil and ran.out == "", ran.err)
   -- A second run goes on from there, with no other upload and no secret.
   at.answers = {}
   local from = #at.requests
@@ -327,6 +325,21 @@ local function test_the_address_is_as_the_file_says()
     assert(at.requests[i]!.method ~= "PUT")
   end
   assert(run(at, { "--plan" }, closed).out == "= worker/api: as it is\n")
+end
+
+local function test_an_address_that_a_line_does_not_speak_of_stays()
+  local at = account()
+  assert(run(at, { "cmd/hello" }).code == 0)
+  at.open["hello"] = false
+  local ran = run(at, { "cmd/hello" })
+  assert(ran.code == 0 and ran.out == "" and ran.err:find("its address is closed", 1, true) ~= nil and at.open["hello"] == false, ran.err)
+  -- What is to be closed is closed before new content goes up, and needs no address of the account's.
+  at = account()
+  assert(run(at, {}, notes(), { KEY = "k" }).code == 0)
+  at.answers = { ["GET /workers/subdomain"] = refusal(404, NONE) }
+  at.requests = {}
+  ran = run(at, {}, (notes():gsub('"copies"', '"workers_dev":false,"copies"'):gsub("there", "you")))
+  assert(ran.code == 0 and at:changes() == "POST /workers/scripts/api/subdomain\nPUT /workers/scripts/api", at:changes() .. ran.err)
 end
 
 local function test_a_program_put_there_by_a_line_can_move_into_a_file()
@@ -362,11 +375,11 @@ local function test_another_worker_is_never_written_over()
   assert(run(at, { "cmd/hello" }).code == 0)
   assert(table.concat(metadata_at(at).tags, " "):find("^mine$") ~= nil)
   -- Nor where Cloudflare does not say what is there.
-  for path, answer in pairs({ ["GET /workers/scripts/hello/deployments"] = refusal(500, "no"), ["GET /workers/scripts/hello/versions/v2"] = refusal(500, "no"),
-      ["GET /workers/scripts/hello/subdomain"] = refusal(500, "no"), ["GET /workers/scripts"] = refusal(500, "no"), ["GET /workers/scripts/hello/settings"] = took("{}") }) do
+  for path, answer in pairs({ ["GET /workers/scripts/hello/deployments"] = refusal(500, "no"),
+      ["GET /workers/scripts/hello/subdomain"] = refusal(500, "no"), ["GET /workers/scripts"] = refusal(500, "no"), ["GET /workers/scripts/hello/versions/v2"] = took("{}") }) do
     local unsure = account({ [path] = answer })
     unsure.tags["hello"], unsure.bindings["hello"] = "[]", ours
-    refused(unsure, run(unsure, { "cmd/hello" }), 5, if answer.status == 500 then "HTTP 500" else "answer about hello" end)
+    refused(unsure, run(unsure, { "cmd/hello" }), 5, if answer.status == 500 then "HTTP 500" else "the version of hello" end)
   end
 end
 
@@ -557,5 +570,5 @@ local function test_a_failure_says_what_failed()
   assert(ran.code == 5 and ran.err:find("too large", 1, true) ~= nil and ran.out == "", ran.err)
   local shut = account({ ["POST /workers/scripts/hello/subdomain"] = refusal(500, "") })
   ran = run(shut, { "cmd/hello" })
-  assert(ran.code == 5 and ran.err:find("is in place, but its address", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("is in place, but the address of hello is not open", 1, true) ~= nil, ran.err)
 end

@@ -3,7 +3,7 @@
 ---
 --- Nothing is kept of an earlier deploy but what each Worker carries: a tag with its app, and on each version that a deploy made
 --- the hash of its content. So Cloudflare is always asked what is there. A version that somebody else made, or an older one that
---- they went back to, has another hash or none.
+--- they went back to, has another hash or none, or is given other things.
 
 local type Cloudflare = require("cosmic.cloudflare")
 
@@ -61,9 +61,11 @@ local record plan
     first: boolean
     --- What differs: nothing where it stays as it is.
     changes: {string}
-    --- Whether it has to go up, and whether its address has to be opened or closed.
+    --- Whether it has to go up.
     upload: boolean
+    --- Whether its address has to be opened or closed, and whether it is open then.
     address: boolean
+    open: boolean
     --- The secrets whose values go with it.
     secrets: {string}
   end
@@ -190,7 +192,7 @@ local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There
     for _, name in ipairs(worker.secrets or {}) do
       secrets[#secrets + 1] = name
     end
-    return { worker = worker, content = content, first = true, changes = { "new" }, upload = true, address = true, secrets = secrets }
+    return { worker = worker, content = content, first = true, changes = { "new" }, upload = true, address = true, open = worker.workers_dev ~= false, secrets = secrets }
   end
   local changes: mut {string} = {}
   if there.marks.app ~= app then changes[1] = "of the app " .. app .. " from now on" end
@@ -220,11 +222,13 @@ local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There
       changes[#changes + 1] = "the secret " .. name
     end
   end
-  local upload, open = #changes > 0, worker.workers_dev ~= false
+  local upload = #changes > 0
+  -- A line that names a program does not say if its address is open: whoever closed it keeps it closed.
+  local open = if app == "" then there.open else worker.workers_dev ~= false end
   if there.open ~= open then
     changes[#changes + 1] = "its address on workers.dev, " .. (if open then "open" else "closed" end)
   end
-  return { worker = worker, content = content, first = false, changes = changes, upload = upload, address = there.open ~= open, secrets = secrets }
+  return { worker = worker, content = content, first = false, changes = changes, upload = upload, address = there.open ~= open, open = open, secrets = secrets }
 end
 
 --- Why `app` cannot be put there, or nil.
@@ -279,6 +283,11 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
   local function leave(what: string)
     if used[what] == true then return end
     used[what] = true
+    -- Somebody else gives a store any name, and this is for a shell.
+    if what:find("[%c']") ~= nil then
+      left[#left + 1] = (what:gsub("%c", "?")) .. ": Cloudflare's dashboard deletes it"
+      return
+    end
     local word = if what:find("^[%w/_-]+$") ~= nil then what else "'" .. what .. "'" end
     left[#left + 1] = what .. ": `cosmic deploy --delete " .. word .. "` deletes it, with all that it holds"
   end

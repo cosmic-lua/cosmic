@@ -64,6 +64,7 @@ local record Cloudflare
     kv?: {string:string}
 
     --- The directory of files that the Worker answers with. Its files `_headers` and `_redirects` are rules of Cloudflare's.
+    --- A link in it, or a name that begins with a dot, but `.well-known`, stops the deploy.
     files?: string
     --- `auto-trailing-slash` when nil.
     html_handling?: HtmlHandling
