@@ -41,7 +41,7 @@
   },
 
   jobs: {
-    # It holds no secret. All it runs from elsewhere is Playwright, and Cloudflare's wrangler for the store, by the digests
+    # It holds no secret. All it runs from elsewhere is Playwright, and Cloudflare's wrangler for the store and for a program as a Worker, by the digests
     # of their lock file, in the Chrome of the runner's image, which is what a visitor has. The program that goes up is made in a job without them (`site`).
     desktop: {
       name: "desktop",
@@ -85,6 +85,12 @@
           "timeout-minutes": 5,
           # reads: desktop/store/test.mjs
           run: "node desktop/store/test.mjs \"$WRANGLER\"",
+        },
+        {
+          name: "run the tests of a program as a Worker",
+          "timeout-minutes": 5,
+          # reads: core/wasm/worker_check.mjs
+          run: "node core/wasm/worker_check.mjs \"$WRANGLER\"",
         },
         {
           name: "run the browser tests",

@@ -179,7 +179,7 @@ export class Shell {
         const got = await tab.meant(words[0], cwd, false);
         return void await tab.edit(got?.kind === 'file' ? got.to : this.path(words[0], cwd), got);
       }
-      case 'hint': io.out(await tab.hint()); return;
+      case 'hint': { const said = await tab.hint(); io.out(said); this.terminal.advises(said); return; }
       case 'install': io.out(await tab.install() + '\n'); return;
       case 'mesg':
         if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw new Error('mesg y|n');

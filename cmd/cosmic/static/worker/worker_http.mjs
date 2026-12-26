@@ -1,0 +1,1 @@
+../../../../core/wasm/worker_http.mjs
