@@ -1,5 +1,6 @@
 --- Holds [`cmd.cosmic.tabos.ways`]: what is private, and where each key goes.
 
+local Json = require("cosmic.json")
 local Ways = require("cmd.cosmic.tabos.ways")
 
 local function test_what_is_never_asked_of_the_public()
@@ -22,8 +23,8 @@ local function test_the_end_of_a_tailnets_names()
 end
 
 --- What is sent for a request with one header, or why none is.
-local function sent(origin: string, method: string, path: string, name: string, value: string, git?: boolean, keyed?: boolean): string
-  local got, why = Ways.send({ origin = origin, method = method, path = path, headers = { { "accept", "a" }, { name, value } }, git = git == true, keyed = keyed == true },
+local function sent(origin: string, method: string, path: string, name: string, value: string, git?: boolean, keyed?: boolean, query?: string): string
+  local got, why = Ways.send({ origin = origin, method = method, path = path, headers = { { "accept", "a" }, { name, value } }, git = git == true, keyed = keyed == true, query = query },
     function(id: string): string return "KEY-" .. id end)
   if got == nil then return why.message end
   local out: mut {string} = { tostring(got.secret) }
@@ -74,6 +75,21 @@ local function test_a_name_that_was_typed_leads_to_its_addresses()
   assert(Ways.host("Nas.:80/x") == "nas" and Ways.host("[fd7a::1]:80") == "fd7a::1" and Ways.host("a?b:c") == "a")
   assert(Ways.host("me:pw@nas:80/x@y") == "nas" and Ways.host("[::ffff:a00:1]") == "10.0.0.1")
   assert(of("me:1@example.com/", false, true) == "https://me:1@example.com/", of("me:1@example.com/", false, true))
+end
+
+--- The GraphQL API could change all that the token may: it is asked for the texts of files alone.
+local function test_the_token_goes_with_a_question_for_texts()
+  local api, bearer = "https://api.github.com", "Bearer " .. Ways.GITHUB
+  local function asks(query: string, git: boolean): boolean
+    local body = assert(Json.encode({ query = query }))
+    return sent(api, "POST", "/graphql", "authorization", bearer, git, false, body) == "true authorization=Bearer KEY-github"
+  end
+  local good = 'query{repository(owner:"o",name:"r.x"){b1:object(oid:"ab12"){...on Blob{text}} b2:object(oid:"cd34"){...on Blob{text}}}}'
+  assert(asks(good, true) and not asks(good, false))
+  for _, wrong in ipairs({ 'query{viewer{login}}', 'mutation{deleteRef(input:{refId:"x"}){clientMutationId}}', good .. " mutation{x}",
+      'query{repository(owner:"o",name:"r"){issues{nodes{body}}}}', 'query{repository(owner:"o",name:"r"){b1:object(oid:"ab"){...on Blob{text}} id}}', "" }) do
+    assert(not asks(wrong, true), wrong)
+  end
 end
 
 local function test_the_token_goes_to_repositories_for_git()

@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 6)
+  assert(version:integer(1) == 8)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())
@@ -36,24 +36,25 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and tostring(why):find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1 to 5 is made version 6, with an empty table pushed, which has no table kept, its sessions as they
+--- A database of version 1 to 6 is made version 8, with an empty table pushed, which has no table kept, its sessions as they
 --- were and its requests none of them a summary.
-local function test_an_older_database_is_made_version_6(tmp: string)
+local function test_an_older_database_is_made_version_8(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
   -- Version 1 had no table kept; version 2 had one, here with a row; from version 4 on it had a table pushed.
-  for version = 1, 5 do
+  for version = 1, 6 do
     local path = tmp .. "/old" .. tostring(version) .. ".db"
     local db = assert(Sessions.open(path))
     local id = assert(Sessions.start(db, "/", "m", 0))
     assert(Sessions.request(db, id, { started = 0, ms = 0, model = "m", effort = "low", max_tokens = 1, betas = "",
       system = "s", status = 200, headers = "{}", shape = "{}" }))
-    assert(db:exec("DROP TABLE allowed; " .. (if version < 5 then "ALTER TABLE requests DROP COLUMN summary; " else "" end) ..
+    assert(db:exec("ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; " ..
+        (if version < 6 then "DROP TABLE allowed; " else "" end) .. (if version < 5 then "ALTER TABLE requests DROP COLUMN summary; " else "" end) ..
         (if version < 4 then "DROP TABLE pushed; " else "" end) .. (if version == 2 then kept else "" end) .. "PRAGMA user_version = " ..
         tostring(version)))
     assert(db:close())
     local again = assert(Sessions.open(path))
-    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 6)
+    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 8)
     assert(#assert(Sessions.allowed(again, id)) == 0)
     assert(assert(assert(again:rows("SELECT summary FROM requests"))[1]):integer(1) == 0)
     assert(assert(Sessions.load(again, id)).model == "m")
@@ -149,60 +150,47 @@ local function test_a_request_keeps_its_shape_build_and_cache_miss()
   assert(db:close())
 end
 
---- A session reads as typed messages: text, thinking, tool calls and results, each reply with its cost.
-local function test_a_session_reads_as_typed_messages()
-  local db = assert(Sessions.open(":memory:"))
-  local id = assert(Sessions.start(db, "/w", "m", 0))
-  assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
-  assert(Sessions.add(db, id, { role = "assistant", content = {
-    { type = "thinking", thinking = "hm" }, { type = "text", text = "ok" },
-    { type = "tool_use", id = "c1", name = "run", input = { code = "1" } } } }, "m"))
-  assert(Sessions.add(db, id, { role = "user", content = {
-    { type = "tool_result", tool_use_id = "c1", content = "out", is_error = true } } }, "m"))
-  assert(Sessions.add(db, id, { role = "assistant", content = { { type = "text", text = "done" } } }, "m"))
-  assert(Sessions.request(db, id, { seq = 2, started = 0, ms = 7, model = "m", effort = "low", max_tokens = 1,
-    betas = "", system = "s", status = 200, headers = "{}", shape = "{}", input_tokens = 3, output_tokens = 4,
-    cache_read = 5, cost = 0.25 }))
-  assert(Sessions.request(db, id, { seq = 4, started = 0, ms = 1, model = "m", effort = "low", max_tokens = 1,
-    betas = "", system = "s", status = 200, headers = "{}", shape = "{}" }))
-  local h = assert(Sessions.read(db, id))
-  assert(h.cwd == "/w" and h.model == "m" and #h.messages == 4 and h.cost == 0.25)
-  local first = assert(h.messages[1])
-  assert(first.role == "user" and #first.parts == 1 and assert(first.parts[1]).text == "hi" and first.usage == nil)
-  local second = assert(h.messages[2])
-  local kinds: mut {string} = {}
-  for _, p in ipairs(second.parts) do
-    table.insert(kinds, p.kind)
-  end
-  assert(table.concat(kinds, ",") == "thinking,text,tool_use")
-  local call = assert(second.parts[3])
-  assert(call.name == "run" and call.call == "c1" and call.input == '{"code":"1"}')
-  local usage = assert(second.usage)
-  assert(usage.ms == 7 and usage.input_tokens == 3 and usage.output_tokens == 4 and usage.cache_read == 5)
-  assert(usage.cost == 0.25)
-  local result = assert(assert(h.messages[3]).parts[1])
-  assert(result.kind == "tool_result" and result.text == "out" and result.is_error == true and result.call == "c1")
-  assert(assert(assert(h.messages[4]).usage).cost == nil)
-  local none, why = Sessions.read(db, 99)
-  assert(none == nil and tostring(why):find("no session 99", 1, true) ~= nil, why)
-  assert(db:close())
+--- A session's messages come in order, each with its time and a reply with its model, from any place on.
+local function test_the_messages_that_came_since()
+  local db <close> = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/", "m", 0))
+  assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m", 5000000))
+  assert(Sessions.add(db, id, { role = "assistant", content = "ok" }, "m", 7000000, "n"))
+  local all = assert(Sessions.since(db, id, 0))
+  assert(#all == 2 and all[1]!.seq == 1 and all[1]!.at == 5000000 and all[1]!.model == nil)
+  assert(all[2]!.at == 7000000 and all[2]!.model == "n")
+  assert(#assert(Sessions.since(db, id, 2)) == 0)
+  assert(Sessions.began(db, id) == 0 and Sessions.began(db, 99) == false)
+  assert(Sessions.add(db, id, { role = "user", content = "more" }, "n"))
+  local more = assert(Sessions.since(db, id, 2))
+  assert(#more == 1 and more[1]!.seq == 3 and more[1]!.at ~= nil)
+  local copy = assert(Sessions.fork(db, id, "/", "m", 1))
+  local copied = assert(Sessions.since(db, copy, 1))
+  assert(#copied == 2 and copied[1]!.at == 7000000 and copied[1]!.model == "n")
 end
 
---- A reply asked for again adds to its message's usage, and the session's cost counts every request.
-local function test_a_message_sums_the_requests_that_made_it()
-  local db = assert(Sessions.open(":memory:"))
+--- What an older cosmic kept gets its times from the requests: a reply and the message that it answers have the time of
+--- the first request that made it, one that failed gives none, and a message that no request tells of has none.
+local function test_an_older_database_gets_times(tmp: string)
+  local path = tmp .. "/data/sessions.db"
+  local db = assert(Sessions.open(path))
   local id = assert(Sessions.start(db, "/", "m", 0))
-  assert(Sessions.add(db, id, { role = "assistant", content = "x" }, "m"))
-  for _ = 1, 2 do
-    assert(Sessions.request(db, id, { seq = 1, started = 0, ms = 5, model = "m", effort = "low", max_tokens = 1,
-      betas = "", system = "s", status = 200, headers = "{}", shape = "{}", input_tokens = 2, output_tokens = 3,
-      cost = 0.5 }))
+  for n, role in ipairs({ "user", "assistant", "user", "user", "assistant", "user" }) do
+    assert(Sessions.add(db, id, { role = role, content = tostring(n) }, "m"))
   end
-  local h = assert(Sessions.read(db, id))
-  local usage = assert(assert(h.messages[1]).usage)
-  assert(usage.ms == 10 and usage.input_tokens == 4 and usage.output_tokens == 6 and usage.cost == 1.0)
-  assert(h.cost == 1.0)
+  -- The message 4 is a summary; the request that failed came first.
+  for _, one in ipairs({ { 2, 500, 529 }, { 2, 1000, 200 }, { 2, 1500, 200 }, { 4, 2000, 200 }, { 5, 3000, 200 } }) do
+    assert(Sessions.request(db, id, { seq = one[1], started = one[2]!, ms = 5, model = "m", effort = "low", max_tokens = 1, betas = "",
+      system = "s", status = one[3]!, headers = "{}", shape = "{}" }))
+  end
+  assert(db:exec("ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; PRAGMA user_version = 6"))
   assert(db:close())
+  local again <close> = assert(Sessions.open(path))
+  local told: mut {string} = {}
+  for _, one in ipairs(assert(Sessions.since(again, id, 0))) do
+    table.insert(told, tostring((one.at or 0) // 1000000) .. (one.model or ""))
+  end
+  assert(table.concat(told, " ") == "1000 1000m 2000 2000 3000m 0", table.concat(told, " "))
 end
 
 --- A session is found by a mark in its first prompt, and not by one that comes later.

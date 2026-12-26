@@ -75,7 +75,7 @@ local function test_a_refused_file_leaves_the_others(tmp: string)
   local saved = assert(files:save({ { path = "b", body = is("its") }, { path = ".old/a", body = is("its") }, { path = ".old", body = is("its") }, { path = ("x"):rep(201), body = is("") },
     { path = ".old/", body = is("") } }, { "a" }, true))
   assert(#saved.lost == 3 and saved.lost[1]!.path == ".old/a" and whose(files) == "a=mine b*=its", whose(files))
-  assert(assert(files:save({ { path = "big", body = is(("x"):rep((24 << 20) + 1)) } }, {}, false)).lost[1]!.why:find("24 MB", 1, true) ~= nil)
+  assert(assert(files:save({ { path = "big", body = is(("x"):rep((64 << 20) + 1)) } }, {}, false)).lost[1]!.why:find("64 MB", 1, true) ~= nil)
   assert(#assert(files:save({}, { "a", "never", ".old/x/" }, true)).lost == 0 and whose(files) == ".old/a=mine b*=its", whose(files))
 end
 

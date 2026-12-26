@@ -16,6 +16,8 @@ export function to64(bytes) {
 const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.openai.com', OPENROUTER_API_KEY: 'openrouter.ai'};
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
+// Those that `Ways.send` (cmd/cosmic/tabos/ways.tl) refuses, changes or leaves out.
+const KEY_HEADERS = /^(authorization|x-api-key|x-github-api-version)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
 const DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
@@ -63,7 +65,7 @@ class Run {
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
-  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), windows: [], files: new Map(), saving: Promise.resolve()}); }
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), routes: new Map(), early: [], dialing: 0, live: new Set(), windows: [], files: new Map(), saving: Promise.resolve()}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -270,7 +272,12 @@ export class Kernel {
   shows(windows) { this.windows = windows; for (const program of this.live) program.give({windows}); }
 
   /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */
-  async route(host, agent = false, git = false) { return (await this.cosmic('way', {host, agent, git})).way; }
+  async route(host, agent = false, git = false) {
+    // Those that ask the same before the answer came share it.
+    const asked = JSON.stringify([host, agent, git]);
+    if (!this.routes.has(asked)) this.routes.set(asked, this.cosmic('way', {host, agent, git}).finally(() => this.routes.delete(asked)));
+    return (await this.routes.get(asked)).way;
+  }
   /** The desktop, for `agent`: a message of MCP a line, each way. */
   desktop(agent, to, on) {
     const text = new TextDecoder();
@@ -385,8 +392,10 @@ export class Kernel {
       // A path that does not begin as one would go on with the host's name.
       if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
       const url = new URL(`https://${host.includes(':') ? `[${host}]` : host}:${port}${path}`), kept = new Headers();
-      // The tab's own program puts a key in, where the program holds the word for one and may send it there.
-      const {headers: sent, secret} = await this.cosmic('request', {origin: url.origin, path: url.pathname, method, git, keyed, headers: headers.filter(([name]) => !OWN_HEADERS.test(name))});
+      const own = headers.filter(([name]) => !OWN_HEADERS.test(name));
+      // The tab's own program puts a key in, where the program holds the word for one and may send it there. A request with none of the
+      // headers that it looks at goes as it is: a clone sends thousands.
+      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, method, query: git && url.pathname === '/graphql' && !url.search ? decoder.decode(body) : undefined, git, keyed, headers: own});
       for (const [name, value] of sent) kept.append(name, value);
       const answer = await fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal,
         credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret || agent ? 'error' : 'follow'});

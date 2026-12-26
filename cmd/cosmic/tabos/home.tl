@@ -47,7 +47,7 @@ local TYPES <const>: {string: string} = {
 }
 
 --- How many bytes a file has at most.
-local MOST <const> = 24 << 20
+local MOST <const> = 64 << 20
 --- Where the version of a file that the person had is kept, once an agent changes it, and how many older ones there are.
 local OLD <const>, VERSIONS <const> = ".old/", 5
 
@@ -218,7 +218,7 @@ local class Files
           local body, unread = one.body()
           if body == nil then return nil, unread end
           if #body > MOST then
-            lose(one.path, "a file here holds 24 MB at most")
+            lose(one.path, "a file here holds 64 MB at most")
             continue
           end
           local there: boolean? = nil
