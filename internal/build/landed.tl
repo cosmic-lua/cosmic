@@ -17,7 +17,7 @@
 ---
 --- Of the core, only what it declares is compared, its C is not: a check that runs on another core with the same
 --- declarations is taken for the same, as a memo takes it outside CI ([`check_memo.core_name`]).
-local CeilingsBase = require("internal.build.ceilings_base")
+local Checkout = require("internal.build.checkout")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local gen_syscalls = require("internal.build.gen_syscalls")
@@ -38,7 +38,7 @@ local class Landed is landed_base.Base
   root: string
   --- The commit HEAD grew from, on main.
   base: string
-  source: CeilingsBase.Source
+  source: Checkout.Source
   --- The files of the base, by path from the root.
   listed: {string: boolean}
   --- Whether each path asked about holds the bytes it held at the base.
@@ -148,13 +148,13 @@ end
 --- The merge base of the tree at `root`, or nil where it has none that can be read, and where the run checks as CI does:
 --- `GITHUB_ACTIONS` is `true`, or `COSMIC_CORE_SALT` is `bytes`, as [`check_memo.core_name`] reads them. `environment`
 --- (the process's by default) and `source` are a test's to give. Nothing is fetched.
-function Landed.at(root: string, environment?: {string: string}, source?: CeilingsBase.Source): Landed?
+function Landed.at(root: string, environment?: {string: string}, source?: Checkout.Source): Landed?
   local function get(name: Env.Name): string?
     if environment ~= nil then return environment[name] end
     return Env.read(name)
   end
   if get("GITHUB_ACTIONS") == "true" or get("COSMIC_CORE_SALT") == "bytes" then return nil end
-  local from = source or CeilingsBase.live(root)
+  local from = source or Checkout.live(root)
   if not from:checkout() then return nil end
   local base = from:merge_base("HEAD", "origin/main")
   if base == nil then return nil end

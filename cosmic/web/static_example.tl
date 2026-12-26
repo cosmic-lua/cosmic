@@ -6,7 +6,8 @@ local Assets = require("cosmic.web.assets")
 local StaticFiles = require("cosmic.web.static")
 local Web = require("cosmic.web")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A mount serves the files of a source under its prefix, named
 --- "static", and `url_for` names a file by its fingerprint: the page that
@@ -48,4 +49,4 @@ function Example.url()
   assert(tostring(why):find("no such asset", 1, true))
 end
 
-return Example -- checked: export_not_declared
+return Example

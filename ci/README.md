@@ -318,7 +318,7 @@ ci.yml, with its leg actions, runs:
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github_reach.tl`]
 - `zig-restat` (fuzz.yml and tailnet-interop.yml run it too): [`ci/zig_restat.tl`]
-- `ceilings-base`: [`ci/ceilings_base.tl`]
+- `merge-base`: [`ci/merge_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
 - `changed-paths`: [`ci/changed_paths.tl`]
 - `jobs`: [`ci/jobs.tl`], over [`ci/train_suites.tl`]
@@ -338,8 +338,8 @@ The other workflows, by job, run:
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-copy.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
 - probe-branches.yml `sweep`: `probe-branches`, [`ci/probe_branches.tl`]
-- desktop.yml `desktop` and `site`: `platform`; `deploy`: `cloudflare-deploy`, [`ci/cloudflare.tl`]
-- bench.yml `bench`: `ceilings-base` and `zig-restat`
+- desktop.yml `desktop` and `site`: `platform`
+- bench.yml `bench`: `merge-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `failed` ([`ci/failed.tl`]: what
@@ -701,11 +701,9 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/build_paths.tl`]: build_paths.tl
 [`ci/cache_trim.tl`]: cache_trim.tl
 [`ci/carry.tl`]: carry.tl
-[`ci/ceilings_base.tl`]: ceilings_base.tl
 [`ci/changed_paths.tl`]: changed_paths.tl
 [`ci/changed_tests.tl`]: changed_tests.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
-[`ci/cloudflare.tl`]: cloudflare.tl
 [`ci/compiles.tl`]: compiles.tl
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
@@ -722,6 +720,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/islands.tl`]: islands.tl
 [`ci/jobs.tl`]: jobs.tl
 [`ci/launch.tl`]: launch.tl
+[`ci/merge_base.tl`]: merge_base.tl
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/prerelease.tl`]: prerelease.tl
 [`ci/prerelease_next.tl`]: prerelease_next.tl

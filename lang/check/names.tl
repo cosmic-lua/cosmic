@@ -62,7 +62,8 @@ local declaration_value = Names.declaration_value
 function Names.module_value(ctx: Ctx, node: Ast.Node, name: string): Type
   local program = ctx.program
   local info = program.modules[name]
-  if info == nil and program.provider ~= nil and program:provider(name) then
+  local provider = program.provider
+  if info == nil and provider ~= nil and provider(name) then
     info = program.modules[name]
   end
   if info == nil then
@@ -147,7 +148,7 @@ local function global_value(ctx: Ctx, node: Ast.Name): Type
       ctx.cands = values
       ctx.cand_node = node
     end
-    return values[1] -- checked: index_may_be_nil
+    return values[1]!
   end
   local entry = program.globals[node.text]
   local decl = if entry ~= nil then entry.decl else nil end

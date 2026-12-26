@@ -11,7 +11,8 @@ local Test = require("cosmic.test")
 --- The server example listens on the worker's own loopback.
 Test.policy{ loopback = { "127.0.0.1" } }
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A key-value store over HTTP: PUT stores a body under its path, GET
 --- (and HEAD) fetches it, 404 when there is none. A HEAD is handled as
@@ -103,4 +104,4 @@ function Example.encoding()
   assert(pick(nil) == "identity" and pick("identity;q=0") == "none")
 end
 
-return Example -- checked: export_not_declared
+return Example

@@ -150,7 +150,7 @@ local record Web
 
   --- A typed key into a request's or an app's state, a table that names
   --- itself: `local SESSION: Web.Key<Session> = Web.key("session")`, then
-  --- `req:set(SESSION, s)` and `req:get(SESSION)`. A module exports the keys
+  --- `req:set(SESSION, s)` and `req:get(SESSION)`; an app has both too. A module exports the keys
   --- it owns; two keys of one name are two keys.
   key: function<T>(name: string): Types.Key<T>
 

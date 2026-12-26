@@ -55,6 +55,13 @@ else
   store = require("internal.cosmic.store")
 end
 
+--- What [`Test.skip`] raises.
+local class Skipped is TestPolicy.Ending
+  function __tostring(self): string
+    return "the test was skipped"
+  end
+end
+
 local record worker
   --- The lines of one module a report names, kept as the text that spells them: a run of the suite reads some
   --- hundred thousand of them, each once ([`worker.decode`]), and a table of every line of each took gigabytes.
@@ -98,7 +105,7 @@ local record worker
     mut deliberate?: string
     --- The violations a checked run's worker met, in the order met, and
     --- how many more it kept no record of ([`worker.install_checks`]).
-    mut violations?: {Violation}
+    mut violations?: mut {Violation}
     mut dropped?: integer
     --- Whether the hooks this process defines are the harness's own: `__fact` and `__cosmic_tc`
     --- are [`worker.fact`] and the parameter hook, not the stub that a wrapped chunk defines where
@@ -359,7 +366,7 @@ local record worker
   --- the Lua of a program with them.
   mut fact: function(v: any, taken: string, place: string, strings?: {string}, classes?: {any}, tag?: string,
                  tags?: {string} | string, at?: string): any
-  violations: function(): {Violation}
+  violations: function(): mut {Violation}
   dropped_violations: function(): integer
   observed: function(): ChildLoads
   fold: function(loads: ChildLoads)
@@ -497,6 +504,7 @@ local record Check
   -- place that sent it, so a repeated one is found without building a key.
   memo: mut {mut {string:mut {string:worker.Violation}}}
 end
+local pcall_note: function(function(Check, integer, any, boolean), Check, integer, any, boolean): (true) | (false, any) = pcall
 
 -- The library the hook runs on, taken as the module loads: a test that
 -- replaces `string.match` or `table.concat` with a wrapper of its own, as
@@ -507,11 +515,13 @@ local lua_type, math_type, math_tointeger = type, math.type, math.tointeger
 local lua_char, lua_error = string.char, error
 local lua_ipairs, lua_remove = ipairs, table.remove
 -- These are overloaded in the library, so each is declared with the one signature the hook calls it by.
-local lua_byte: function(string, integer): integer? = string.byte -- checked: overload_value
-local lua_gsub: function(string, string, any): string, integer = string.gsub -- checked: overload_value
-local lua_tonumber: function(string, integer): number? = tonumber -- checked: overload_value
-local lua_pcall: function(any, ...: any): boolean, any... = pcall -- checked: overload_value
-local lua_select = select -- checked: overload_value
+local lua_byte: function(string, integer): integer? = string.byte
+local lua_gsub: function(string, string, string): string, integer = string.gsub
+local lua_gsub_by: function(string, string, function(string): ((string | number)?)): string, integer = string.gsub
+local lua_tonumber: function(any, integer): integer? = tonumber
+local lua_pcall: function(function(string), string): (true) | (false, any) = pcall
+local lua_count: function(string, ...: any): integer = select
+local lua_select: function(integer, ...: any): any... = select
 local lua_concat, lua_format, lua_sub, lua_tostring, lua_find =
   table.concat, string.format, string.sub, tostring, string.find
 
@@ -549,7 +559,7 @@ local tally = 0
 -- boundary is violated; what is bounded is how many distinct violations one
 -- worker keeps ([`worker.most_kept`]).
 
-local function parse_check(text: string): Check
+local function parse_check(text: string)
   local fields: mut {string} = {}
   for field in gmatch(text .. ";", "([^;]*);") do
     fields[#fields + 1] = field
@@ -610,7 +620,7 @@ local function parse_check(text: string): Check
         end
       end
       if integer and not number then
-        kinds.number = true -- checked: map_field
+        kinds["number"] = true
         check.integral[index] = true
       else
         check.members[index] = nil
@@ -625,7 +635,6 @@ local function parse_check(text: string): Check
     end
   end
   checks[text] = check
-  return check
 end
 
 -- The metatable of a value as the code of a class reads it: `@v`, which gives the metatable whatever its
@@ -739,7 +748,7 @@ local function parse_fact(text: string)
   local at, name, declared = lua_match(text, "^n;([^;]*);([^;]*);([^;]*)$")
   if at == nil or name == nil or declared == nil then error("a fact of no place") end
   local negated = lua_byte(declared, 1) == 126
-  local fact: Fact = { at = (lua_gsub(at, "%%(%x%x)", function(digits: string): string
+  local fact: Fact = { at = (lua_gsub_by(at, "%%(%x%x)", function(digits: string): string
     local byte = lua_tonumber(digits, 16)
     return if byte is integer then lua_char(byte) else "?" end
   end)), name = name, declared = if negated then "not " .. declared:sub(2) else declared end,
@@ -755,9 +764,9 @@ local function parse_fact(text: string)
   end
   if integer and not number then
     if negated then
-      fact.kinds.integer = true -- checked: map_field
+      fact.kinds["integer"] = true
     else
-      fact.kinds.number = true -- checked: map_field
+      fact.kinds["number"] = true
     end
     fact.integral = true
   end
@@ -770,7 +779,7 @@ local function verify(fact: Fact, value: any): any
   local kinds = fact.kinds
   local broken: boolean
   if fact.negated then
-    broken = kinds[kind] == true or (kind == "number" and kinds.integer == true and math_type(value) == "integer") -- checked: map_field
+    broken = kinds[kind] == true or (kind == "number" and kinds["integer"] == true and math_type(value) == "integer")
   else
     broken = kinds[kind] ~= true or (kind == "number" and fact.integral and math_type(value) ~= "integer")
   end
@@ -809,7 +818,8 @@ local function hook(_: integer, text: string, ...: any): any...
     if fact ~= nil then return verify(fact, (...)) end
     if malformed[text] ~= true then
       if lua_byte(text, 1) == 110 then
-        if lua_pcall(parse_fact, text) then
+        local read, _ = lua_pcall(parse_fact, text)
+        if read then
           local parsed = facts[text]
           if parsed == nil then lua_error("a fact spec that parsed is kept in facts", 0) end
           return verify(parsed, (...))
@@ -817,12 +827,15 @@ local function hook(_: integer, text: string, ...: any): any...
         malformed[text] = true
         note_unreadable("a fact spec", text)
       -- A parse that succeeds leaves its check in `checks`.
-      elseif lua_pcall(parse_check, text) then
-        check = checks[text]
       else
-        malformed[text] = true
-        -- "-" is the spec of a boundary the declared types leave nothing to check at, not a spec gone wrong.
-        if text ~= "-" then note_unreadable("a check spec", text) end
+        local read, _ = lua_pcall(parse_check, text)
+        if read then
+          check = checks[text]
+        else
+          malformed[text] = true
+          -- "-" is the spec of a boundary the declared types leave nothing to check at, not a spec gone wrong.
+          if text ~= "-" then note_unreadable("a check spec", text) end
+        end
       end
     end
     -- A spec that does not parse checks nothing and is no failure of the
@@ -832,11 +845,11 @@ local function hook(_: integer, text: string, ...: any): any...
       return ...
     end
   end
-  local given = lua_select("#", ...) -- untyped: call
+  local given = lua_count("#", ...)
   for index = 1, check.n do
     local kinds = check.kinds[index]
     if kinds ~= nil then
-      local value = (lua_select(index, ...)) -- untyped: call
+      local value = (lua_select(index, ...))
       local kind = lua_type(value)
       local members = check.members[index]
       if kinds[kind] ~= true or (kind == "number" and check.integral[index] == true and
@@ -844,7 +857,7 @@ local function hook(_: integer, text: string, ...: any): any...
           (kind == "table" and not among_classes(check.classes[index], value)) then
         -- A check that fails to say so is no failure of the test.
         latest.met = nil
-        local noted = lua_pcall(note, check, index, value, index > given)
+        local noted, _ = pcall_note(note, check, index, value, index > given)
         -- Reachable only when recording runs out of memory; the row keeps the verdict out, which fails safe.
         if not noted then note_unreadable("a violation it could not record", check.at) end
         local met = latest.met
@@ -940,7 +953,7 @@ local function among_joined(tags: string, field: any): boolean
   local set = tag_sets[tags]
   if set == nil then
     local made: mut {string: boolean} = {}
-    lua_gsub(tags, "[^,]+", function(word: string): string?
+    lua_gsub_by(tags, "[^,]+", function(word: string): string?
       made[word] = true
       return nil
     end)
@@ -951,7 +964,7 @@ local function among_joined(tags: string, field: any): boolean
 end
 
 --- Whether the table `v` has one of the fields joined by "," in `names`.
-local function has_one(v: {string:any}, names: string): boolean
+local function has_one(v: {any:any}, names: string): boolean
   -- Most often one: a union narrowed to a member.
   if lua_find(names, ",", 1, true) == nil then return v[names] ~= nil end
   for name in gmatch(names, "[^,]+") do
@@ -975,7 +988,7 @@ local function fact(v: any, taken?: string, name: string, strings?: {string}, cl
       fact_broken(at or raw_errors.where(2) or "?", name, "one of " .. lua_concat(strings, "|"), shown(v))
     end
   end
-  if v is {string:any} then -- checked: is_on_record
+  if v is {any:any} then
     if classes ~= nil and not of_class(v, classes) then
       fact_broken(at or raw_errors.where(2) or "?", name, "a table of one of its classes", "a table of another class")
     end
@@ -1047,7 +1060,7 @@ end
 
 --- The violations this process has met since it installed its checks, in
 --- the order met.
-function worker.violations(): {worker.Violation}
+function worker.violations(): mut {worker.Violation}
   local out: mut {worker.Violation} = {}
   for i, met in ipairs(found) do
     out[i] = met
@@ -1437,7 +1450,7 @@ end
 --- shared with every other report read, so a caller does not change them:
 --- `load_hits` is the one table for every report whose load's lines are the same text ([`decoded_load`]).
 function worker.decode(text: string): worker.Report?, string
-  if text == nil or text == "" then return nil, "no report" end -- checked: compare_disjoint
+  if text == "" then return nil, "no report" end
   local report: worker.Report = {
     loaded = false, passed = false, message = "", elapsed_ns = 0,
     load_hits = {}, test_hits = {}, modules = {}, skipped = "",
@@ -1548,11 +1561,11 @@ function worker.decode(text: string): worker.Report?, string
         if kind == nil or at == nil or target == nil or declared == nil or actual == nil then
           return nil, "a malformed violation: " .. line
         end
-        local met = report.violations or {}
+        local met: mut {worker.Violation} = report.violations or {}
         report.violations = met
         local entry: worker.Violation = { kind = kind, at = at, target = target, declared = declared,
           actual = actual, count = math.tointeger(tonumber(count)) or 1 }
-        met[#met + 1] = entry -- checked: view_written
+        met[#met + 1] = entry
       elseif tag == "child-loads" then
         local processes = math.tointeger(tonumber(rest))
         if processes == nil then return nil, "a malformed child-loads: " .. line end
@@ -1657,13 +1670,16 @@ local function hold_requires(module_path: string, closure: {string:boolean},
   -- hands a wrapper (core/syscalls_test.tl's `raw_behind`) finds none
   -- beside it and asks the next, as it would of a searcher that knew
   -- nothing of the name.
+  local function nothing(raw?: any): any
+    return raw
+  end
   local function gate(name: string): (Found, any)
     local why = refusal(name, module_path, closure, tree)
-    if why == nil then return nil, nil end -- checked: any_use
+    if why == nil then return nil, nothing() end
     return function(_?: string, _?: any): any
       -- Level 3: the caller of `require`, past this loader and it.
       error(why, 3)
-    end, nil -- checked: any_use
+    end, nothing()
   end
   -- A searcher after the gate, handing the loader of a module `refusal` refuses as a loader that raises why, and nothing
   -- beside it: a loop over every searcher finds the loader of the store and calls it, or reads the core's raw table.
@@ -1686,7 +1702,7 @@ local function hold_requires(module_path: string, closure: {string:boolean},
       if refusal(name, module_path, closure, tree) ~= nil then set_aside[name] = value end
     end
     for name in pairs(set_aside) do
-      package.loaded[name] = nil -- checked: view_written
+      package.loaded[name] = nil
     end
     -- The table `require` and a hand-made loop both read is replaced for the call, by the gate and a guarded
     -- copy of each searcher, and put back as it was.
@@ -1699,7 +1715,7 @@ local function hold_requires(module_path: string, closure: {string:boolean},
     local ok, produced = pcall(fn, argument)
     package.searchers = held_searchers
     for name, value in pairs(set_aside) do
-      package.loaded[name] = value -- checked: view_written
+      package.loaded[name] = value
     end
     -- Level 0: the value raised, as it was raised.
     if not ok then error(produced, 0) end
@@ -1808,7 +1824,7 @@ function worker.invocation(given: worker.Invocation): worker.Command
   for name, value in pairs(given.start.env) do
     env[name] = value
   end
-  env.COSMIC_COVERAGE_STARTUP = "1" -- checked: map_field
+  env["COSMIC_COVERAGE_STARTUP"] = "1"
   -- A worker's report says what it read, which its runner takes into its own ([`test_key.judge`]).
   env["COSMIC_COVERAGE_CHILDREN"] = ""
   if given.checks == true then
@@ -3008,10 +3024,7 @@ function worker.run(argv: {string}): integer
   local skip_needs: mut {string} = {}
   -- What [`Test.skip`] raises to end its test. Only this table counts as
   -- a skip; any other error is a failure, and a test cannot make this one.
-  local ended_by_skip: {string:string} = {}
-  setmetatable(ended_by_skip, { -- checked: setmetatable_call -- untyped: call
-    __tostring = function(): string return "the test was skipped" end,
-  })
+  local ended_by_skip: Skipped = {}
   local runner: TestPolicy.Runner = {
     loaded = false,
     deliberate = function(reason: string) handed_over.deliberate = reason end,
@@ -3026,7 +3039,7 @@ function worker.run(argv: {string}): integer
     -- The running test's own directory, where a process of this program
     -- it starts makes its temporary files ([`Test.environment`]).
     directory = tmp,
-    skipped = function(reason: string, need?: string): {string:string}
+    skipped = function(reason: string, need?: string): TestPolicy.Ending
       local seen = false
       for _, given in ipairs(reasons) do
         if given == reason then seen = true end
@@ -3061,8 +3074,8 @@ function worker.run(argv: {string}): integer
   -- no name while the module loads, and written ahead of each test's own output ([`fork_tests`]).
   local kept_output: Kept? = nil
   if forks ~= nil then kept_output = keep_output(Fs.dirname(tmp)) end
-  local loading = confine.call(function(): any -- checked: not_assignable
-    return held(function(): any -- checked: not_assignable
+  local loading = confine.call(function(...: any): any
+    return held(function(...: any): any
       source_run.test = module_path
       local module = load_module.load(module_path)
       -- What the closure's modules do once a process ([`internal.build.warm`]), done here, ahead of the fork, so each copy
@@ -3104,7 +3117,7 @@ function worker.run(argv: {string}): integer
         report.message = report.message .. unseen_note(report.message, loading.unseen)
       end
     else
-      local fn: any = if produced is {string: any} then produced[chosen] else nil end -- checked: is_on_record
+      local fn: any = if produced is {any: any} then produced[chosen] else nil end
       if not (fn is function(...: any): (any...)) then -- checked: is_on_record
         report.message = module_path .. " has no test named " .. chosen
       else

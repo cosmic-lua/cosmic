@@ -5,7 +5,8 @@
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Standard input is an [`Fs.File`] like any other: `Fs.stdin:read(count)`
 --- reads it, and [`Proc.tty`] says whether a person is typing into it.
@@ -202,4 +203,4 @@ function Example.walk()
   assert(Fs.remove_tree(dir))
 end
 
-return Example -- checked: export_not_declared
+return Example

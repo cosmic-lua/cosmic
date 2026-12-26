@@ -9,9 +9,9 @@ local Types = require("lang.types")
 local record Programs
   --- The declarations of [`Programs.fixture`], by the name a type displays with.
   record Fixture
-    decls: {string: Types.Decl}
+    decls: mut {string: Types.Decl}
     --- The names of the declarations without type parameters, and with them.
-    plain: {string}
+    plain: mut {string}
     generic: {string}
   end
 
@@ -40,7 +40,7 @@ end
 
 -- The fixture ----------------------------------------------------------------
 
-local function declare_all(store: Types.Store): {string: Types.Decl}
+local function declare_all(store: Types.Store): mut {string: Types.Decl}
   local d: mut {string: Types.Decl} = {}
   d["Node"] = store:declare("record", "m", { "Node" }, 0)
   d["Tree"] = store:declare("record", "m", { "Tree" }, 0)
@@ -161,7 +161,9 @@ end
 
 local MAX_DEPTH <const> = 4
 
-local build: function(c: Cursor, depth: integer): Types.Type
+--- The makers that others call before they are written.
+local record Build
+end
 
 local function plain_named(c: Cursor): Types.Type
   local names = c.fixture.plain
@@ -212,17 +214,15 @@ local function leaf(c: Cursor): Types.Type
   return plain_named(c)
 end
 
-local function members(c: Cursor, depth: integer, least: integer): {Types.Type} -- checked: not_assigned
+local function members(c: Cursor, depth: integer, least: integer): {Types.Type}
   local out: mut {Types.Type} = {}
   for _ = 1, least + pick(c, 3) do
-    out[#out + 1] = build(c, depth + 1)
+    out[#out + 1] = Build.build(c, depth + 1)
   end
   return out
 end
 
-local a_function: function(c: Cursor, depth: integer): Types.Type
-
-a_function = function(c: Cursor, depth: integer): Types.Type -- checked: not_assigned
+function Build.a_function(c: Cursor, depth: integer): Types.Type
   local store = c.store
   local tparams: mut {Types.TParam} = {}
   for i = 1, pick(c, 3) do
@@ -237,11 +237,11 @@ a_function = function(c: Cursor, depth: integer): Types.Type -- checked: not_ass
   end
   local params: mut {Types.Param} = {}
   for i = 1, pick(c, 4) do
-    params[i] = { type = build(c, depth + 1), omittable = pick(c, 5) == 0 }
+    params[i] = { type = Build.build(c, depth + 1), omittable = pick(c, 5) == 0 }
   end
   local rest: Types.Type?
   if pick(c, 6) == 0 then
-    rest = build(c, depth + 1)
+    rest = Build.build(c, depth + 1)
   end
   local rets: mut {Types.Alt}?
   local listed: mut {Types.Alt} = {}
@@ -252,33 +252,34 @@ a_function = function(c: Cursor, depth: integer): Types.Type -- checked: not_ass
     rets = listed
     local alts = shape - 1
     for k = 1, alts do
-      local alt: Types.Alt = { items = {} }
+      local items: mut {Types.Type} = {}
+      local tail: Types.Type? = nil
       if alts > 1 then
         -- Lists that several are told apart by a position that is `true` in one and `false` in the other.
         local first = store:atom(if k % 2 == 1 then "true" else "false" end)
-        alt.items[1] = first -- checked: view_written
+        items[1] = first
         if alts == 3 then
           local second = store:atom(if k == 3 then "false" else "true" end)
-          alt.items[#alt.items + 1] = second -- checked: view_written
+          items[#items + 1] = second
         end
       end
       -- The grammar spells a list that is empty or ends in `T...` only as the one alternative.
       for _ = 1, pick(c, 3) do
         if depth + 1 < MAX_DEPTH and pick(c, 6) == 0 then
           -- A union of function types, which the grammar writes with parentheses around each.
-          local first = a_function(c, depth + 1)
-          local second = a_function(c, depth + 1)
+          local first = Build.a_function(c, depth + 1)
+          local second = Build.a_function(c, depth + 1)
           local both = store:union({ first, second })
-          alt.items[#alt.items + 1] = both -- checked: view_written
+          items[#items + 1] = both
         else
-          local item = build(c, depth + 1)
-          alt.items[#alt.items + 1] = item -- checked: view_written
+          local item = Build.build(c, depth + 1)
+          items[#items + 1] = item
         end
       end
       if alts == 1 and pick(c, 2) == 0 then
-        alt.tail = build(c, depth + 1) -- checked: field_fixed
+        tail = Build.build(c, depth + 1)
       end
-      listed[#listed + 1] = alt
+      listed[#listed + 1] = { items = items, tail = tail }
     end
   end
   if #tparams > 0 then
@@ -295,7 +296,7 @@ a_function = function(c: Cursor, depth: integer): Types.Type -- checked: not_ass
   return store:fn({ tparams = tparams, params = params, rest = rest, rets = rets })
 end
 
-build = function(c: Cursor, depth: integer): Types.Type
+function Build.build(c: Cursor, depth: integer): Types.Type
   local store = c.store
   if depth >= MAX_DEPTH then
     return leaf(c)
@@ -304,35 +305,35 @@ build = function(c: Cursor, depth: integer): Types.Type
   if n <= 8 then
     return leaf(c)
   elseif n == 9 then
-    return store:array(build(c, depth + 1))
+    return store:array(Build.build(c, depth + 1))
   elseif n == 10 then
-    return store:array(build(c, depth + 1), true)
+    return store:array(Build.build(c, depth + 1), true)
   elseif n == 11 then
     -- A map's key type is never optional: the parser refuses `{K?: V}` with K a bare name (`inline_record`), as
     -- `{integer?: integer}`, so a display of one would not parse.
-    local key = store:non_nil(build(c, depth + 1))
-    return store:map(key, build(c, depth + 1))
+    local key = store:non_nil(Build.build(c, depth + 1))
+    return store:map(key, Build.build(c, depth + 1))
   elseif n == 12 then
-    local key = store:non_nil(build(c, depth + 1))
-    return store:map(key, build(c, depth + 1), true)
+    local key = store:non_nil(Build.build(c, depth + 1))
+    return store:map(key, Build.build(c, depth + 1), true)
   elseif n <= 15 then
     return store:union(members(c, depth, 2))
   elseif n <= 17 then
-    return store:optional(build(c, depth + 1))
+    return store:optional(Build.build(c, depth + 1))
   elseif n == 18 then
-    return store:named(declared(c.fixture.decls, "List"), { build(c, depth + 1) })
+    return store:named(declared(c.fixture.decls, "List"), { Build.build(c, depth + 1) })
   elseif n == 19 then
-    local a = build(c, depth + 1)
+    local a = Build.build(c, depth + 1)
     -- Often the same type twice, which a type that shares its parts is made of.
-    local b = if pick(c, 3) == 0 then a else build(c, depth + 1) end
+    local b = if pick(c, 3) == 0 then a else Build.build(c, depth + 1) end
     return store:named(declared(c.fixture.decls, "Pair"), { a, b })
   end
-  return a_function(c, depth)
+  return Build.a_function(c, depth)
 end
 
 function Programs.generate(store: Types.Store, fixture: Programs.Fixture, draws: {integer}): Types.Type
   local c: Cursor = { values = draws, at = 0, store = store, fixture = fixture, binders = {} }
-  return build(c, 0)
+  return Build.build(c, 0)
 end
 
 function Programs.numbers(text: string): {integer}

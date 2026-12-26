@@ -40,8 +40,8 @@ local record LoadOrder
 
   --- What one function reads of undefined statics, and the functions it mentions.
   record Effects
-    reads: {Read}
-    uses: {Use}
+    reads: mut {Read}
+    uses: mut {Use}
   end
 
   --- What a walk of a module has noted.
@@ -49,13 +49,13 @@ local record LoadOrder
     --- How many statics the walk has yet to pass.
     mut waiting: integer
     --- By the id of the function.
-    effects: {integer: Effects}
+    effects: mut {integer: Effects}
     --- The functions a local holds, by the id of the local.
-    held: {integer: {integer}}
+    held: mut {integer: mut {integer}}
     --- The functions a static of a declaration is, or holds: `function R.m(...)`, a method of a class, `R.m = f`.
-    statics: {Types.Decl: {string: {integer}}}
+    statics: mut {Types.Decl: mut {string: mut {integer}}}
     --- The classes of the module that list an interface, directly or through the interfaces it extends, by the interface.
-    implementers: {Types.Decl: {Types.Decl}}
+    implementers: mut {Types.Decl: mut {Types.Decl}}
     --- The nodes (function literals and names) that only store a function, by id: the place that takes it is mentioned
     --- instead.
     given: mut {integer: boolean}
@@ -96,18 +96,15 @@ end
 
 local function effects_of(state: LoadOrder.State, fn: integer): LoadOrder.Effects
   local effects = state.effects
-  local held = effects[fn]
-  if held == nil then
-    held = { reads = {}, uses = {} }
-    effects[fn] = held -- checked: view_written
-  end
+  local held: LoadOrder.Effects = effects[fn] or { reads = {}, uses = {} }
+  effects[fn] = held
   return held
 end
 
 --- Notes that the function `within` reads a static not yet defined.
 function LoadOrder.read(state: LoadOrder.State, within: integer, read: LoadOrder.Read)
   local reads = effects_of(state, within).reads
-  reads[#reads + 1] = read -- checked: view_written
+  reads[#reads + 1] = read
 end
 
 --- The mention of the function `fn`.
@@ -128,7 +125,7 @@ end
 --- Notes that the function `within` makes `use`.
 function LoadOrder.use(state: LoadOrder.State, within: integer, use: LoadOrder.Use)
   local uses = effects_of(state, within).uses
-  uses[#uses + 1] = use -- checked: view_written
+  uses[#uses + 1] = use
 end
 
 --- Adds `fn` to `list` unless it is there.
@@ -157,12 +154,9 @@ end
 --- Notes that the local `binding` holds the function `fn`.
 function LoadOrder.hold(state: LoadOrder.State, binding: integer, fn: integer)
   local held = state.held
-  local list = held[binding]
-  if list == nil then
-    list = {}
-    held[binding] = list -- checked: view_written
-  end
-  add(list, fn) -- checked: view_as_mut
+  local list: mut {integer} = held[binding] or {}
+  held[binding] = list
+  add(list, fn)
 end
 
 --- Notes that the local `binding` takes `value`: if that is a function, or a local that holds some, the local holds them
@@ -181,34 +175,25 @@ end
 --- Notes that `fn` is the static `name` of `decl`, or a method of it.
 function LoadOrder.define(state: LoadOrder.State, decl: Types.Decl, name: string, fn: integer)
   local statics = state.statics
-  local named = statics[decl]
-  if named == nil then
-    named = {}
-    statics[decl] = named -- checked: view_written
-  end
-  local list = named[name]
-  if list == nil then
-    list = {}
-    named[name] = list -- checked: view_written
-  end
-  add(list, fn) -- checked: view_as_mut
+  local named: mut {string: mut {integer}} = statics[decl] or {}
+  statics[decl] = named
+  local list: mut {integer} = named[name] or {}
+  named[name] = list
+  add(list, fn)
 end
 
 --- Notes that the class `class` lists the interface `interface`: a method called through the interface is the method of
 --- the class.
 function LoadOrder.implement(state: LoadOrder.State, interface: Types.Decl, class: Types.Decl)
   local implementers = state.implementers
-  local list = implementers[interface]
-  if list == nil then
-    list = {}
-    implementers[interface] = list -- checked: view_written
-  end
+  local list: mut {Types.Decl} = implementers[interface] or {}
+  implementers[interface] = list
   for _, held in ipairs(list) do
     if held == class then
       return
     end
   end
-  list[#list + 1] = class -- checked: view_written
+  list[#list + 1] = class
 end
 
 --- Notes that the static `name` of `decl` takes `value`: if that is a function, or a local that holds some, the static is
@@ -298,9 +283,9 @@ function LoadOrder.mention(state: LoadOrder.State, within: integer, node: Ast.No
     LoadOrder.use(state, within, use)
     return
   end
-  local seen: {integer: boolean} = {}
+  local seen: mut {integer: boolean} = {}
   for _, fn in ipairs(followed(state, use)) do
-    local found = search(state, fn, seen, {}) -- checked: view_as_mut
+    local found = search(state, fn, seen, {})
     if found ~= nil then
       state.refuse(node, use.spelled, found)
       return

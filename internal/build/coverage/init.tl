@@ -36,9 +36,9 @@ function coverage.lines_of(db: Sqlite.Handle, m: Module, hits: Coverage.Hits): c
     return nil, trouble
   end
   local hit_lines = hits[m.path] or {}
-  local out: coverage.LineHits = {}
+  local out: mut {integer: boolean} = {}
   for line in pairs(executable) do
-    out[line] = hit_lines[line] == true -- checked: view_written
+    out[line] = hit_lines[line] == true
   end
   return out, ""
 end

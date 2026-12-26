@@ -133,11 +133,11 @@ local record json
   end
   -- How the table `t` encodes, by the rules `encode` applies, by a raw
   -- scan that walks no `__pairs`; a marked array is not scanned.
-  classify: function<K is Key, V>(t: {K: V}): TableLayout
+  classify: function(t: {any: any}): TableLayout
   -- The same, with the keys and the extent cosmic/json.tl's
   -- [`Json.members`] names: a marked array is scanned, and `gaps` asks
   -- for its integer keys when it has a gap. The keys are a new table.
-  classify: function<K is Key, V>(t: {K: V}, members: boolean, gaps: boolean): TableLayout, {string | integer}, integer
+  classify: function(t: {any: any}, members: boolean, gaps: boolean): TableLayout, {string | integer}, integer
   -- The stand-in for JSON `null`: a userdata that encodes as `null`.
   null: Null
   -- How many arrays and objects may nest when the caller names no

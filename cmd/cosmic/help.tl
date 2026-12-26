@@ -357,7 +357,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
   -- candidate database or passing through the stale-tool guard.
   if (asked == "cache" and #(asked_subs or {}) == 0) or (asked == nil and argv[2] == "cache" and argv[3] == nil) then
     local spec = assert(verb_list.find("cache"))
-    log:say(verb_text("cache", spec, reader_width(), verb_help({ "cache" }, reader_width()).cache) .. "\n") -- checked: map_field
+    log:say(verb_text("cache", spec, reader_width(), verb_help({ "cache" }, reader_width())["cache"]) .. "\n")
     return 0
   end
   -- The staleness guard `test` applies: a fingerprint compare when the

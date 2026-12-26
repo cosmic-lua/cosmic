@@ -190,7 +190,7 @@ local record Relation
     sub: Type
     super: Type
     --- The position, for `arity`: the parameter from 1 that the functions disagree on.
-    index?: integer
+    mut index?: integer
     --- For `union_none`, why each member of the target refused (as far as the first
     --- sixteen), and for `return_unmatched`, why each alternative of the function
     --- wanted did. Each has the path from the pair of its own members.
@@ -208,18 +208,18 @@ local record Relation
   --- under them.
   record Scope
     tparams: {Types.TParam}
-    memo: {integer: boolean}
+    memo: mut {integer: boolean}
   end
 
   --- What a declaration lists.
   record Closure
-    set: {integer: boolean}
-    list: {Type}
+    set: mut {integer: boolean}
+    list: mut {Type}
     --- Whether every listing is in `list`: false where `MAX_LISTED` ended it or a listing would
     --- nest past the store's depth.
-    complete: boolean
+    mut complete: boolean
     --- The uses in `list`, by declaration.
-    by_decl: {Types.Decl: {Named}}
+    by_decl: mut {Types.Decl: mut {Named}}
   end
 
   --- What a declaration lists ([`Relation.Judge.listed`]).
@@ -235,15 +235,15 @@ local record Relation
   interface Judge
     store: Store
     --- Pairs of closed types, and pairs of types that mention a variable under no binder.
-    closed: {integer: boolean}
-    free: {integer: boolean}
+    closed: mut {integer: boolean}
+    free: mut {integer: boolean}
     scopes: mut {Scope}
-    closures: {integer: Closure}
+    closures: mut {integer: Closure}
     --- How each declaration uses its type parameters, as bits: 1 read out, 2 passed in.
     variances: mut {Types.Decl: {integer: integer}}
-    sets: {integer: {integer: boolean}}
+    sets: mut {integer: {integer: boolean}}
     --- The reasons built by the request in progress, by pair.
-    explained: {integer: Refusal}
+    mut explained: mut {integer: Refusal}
     --- What a refusal is when no reason is wanted, so that no refusal allocates.
     none: Refusal
     nil_type: Type
@@ -495,23 +495,23 @@ local function closure_of(j: Relation.Judge, n: Named): Relation.Closure
           listed = instantiate_within(j.store, super, x.args)
         end
         if listed == nil then
-          closure.complete = false -- checked: field_fixed
+          closure.complete = false
         elseif (listed.tag == "named") and closure.set[listed.id] ~= true then
           if #closure.list >= MAX_LISTED then
-            closure.complete = false -- checked: field_fixed
+            closure.complete = false
           else
-            closure.set[listed.id] = true -- checked: view_written
-            closure.list[#closure.list + 1] = listed -- checked: view_written
-            local same = closure.by_decl[listed.decl] or {}
-            same[#same + 1] = listed -- checked: view_written
-            closure.by_decl[listed.decl] = same -- checked: view_written
+            closure.set[listed.id] = true
+            closure.list[#closure.list + 1] = listed
+            local same: mut {Named} = closure.by_decl[listed.decl] or {}
+            same[#same + 1] = listed
+            closure.by_decl[listed.decl] = same
             queue[#queue + 1] = listed
           end
         end
       end
     end
   end
-  j.closures[n.id] = closure -- checked: view_written
+  j.closures[n.id] = closure
   return closure
 end
 
@@ -557,7 +557,7 @@ end
 --- The function type `f` with its own variables replaced by `args` and the variables of the binders around it, which
 --- the binder of `f` no longer separates from the code around, numbered one binder nearer.
 local function specialize(store: Store, f: Fn, args: {Type}): Fn
-  local memo: {string: Type} = {}
+  local memo: mut {string: Type} = {}
   local function on_var(v: Var, level: integer): Type
     if v.depth == level then
       local given = args[v.index + 1]
@@ -569,7 +569,7 @@ local function specialize(store: Store, f: Fn, args: {Type}): Fn
     return store:var(v.depth - 1, v.index)
   end
   local function part(t: Type): Type
-    return rewrite(store, t, 0, on_var, memo) -- checked: view_as_mut
+    return rewrite(store, t, 0, on_var, memo)
   end
   local params: mut {Types.Param} = {}
   for i, p in ipairs(f.params) do
@@ -602,14 +602,16 @@ end
 
 -- The relation ---------------------------------------------------------------------------------
 
-local rel: function(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refusal?
+--- The rule of two types, which the rules of their parts call before it is written.
+local record Rules
+end
 
 --- How declarations use their type parameters ([`Variance.args_below`]), defined below the relation.
 local record Variance
 end
 
 --- The memo that a pair may be kept in.
-local function memo_of(j: Relation.Judge, a: Type, b: Type): {integer: boolean}
+local function memo_of(j: Relation.Judge, a: Type, b: Type): mut {integer: boolean}
   if a.open == 0 and b.open == 0 then
     return j.closed
   end
@@ -643,19 +645,19 @@ local function member_set(j: Relation.Judge, u: Union): {integer: boolean}
   for _, m in ipairs(u.members) do
     set[m.id] = true
   end
-  j.sets[u.id] = set -- checked: view_written
+  j.sets[u.id] = set
   return set
 end
 
-local function from_union(j: Relation.Judge, a: Union, b: Type, why: boolean): Relation.Refusal? -- checked: not_assigned
+local function from_union(j: Relation.Judge, a: Union, b: Type, why: boolean): Relation.Refusal?
   for i, m in ipairs(a.members) do
-    local r = rel(j, m, b, why)
+    local r = Rules.rel(j, m, b, why)
     if r ~= nil then
       return through(why, "member", i, r)
     end
   end
   if a.nilable then
-    local r = rel(j, j.nil_type, b, why)
+    local r = Rules.rel(j, j.nil_type, b, why)
     if r ~= nil then
       return through(why, "nil", nil, r)
     end
@@ -702,7 +704,7 @@ local function into_union(j: Relation.Judge, a: Type, b: Union, why: boolean): R
     return nil
   end
   for _, m in ipairs(b.members) do
-    if rel(j, a, m, false) == nil then
+    if Rules.rel(j, a, m, false) == nil then
       return nil
     end
   end
@@ -718,7 +720,7 @@ local function into_union(j: Relation.Judge, a: Type, b: Union, why: boolean): R
     if i > MAX_ALTERNATIVES then
       break
     end
-    local r = rel(j, a, m, true)
+    local r = Rules.rel(j, a, m, true)
     if r ~= nil then
       alternatives[#alternatives + 1] = through(true, "target_alternative", i, r)
     end
@@ -758,7 +760,7 @@ local function from_alias(j: Relation.Judge, a: Type, b: Type, why: boolean): Re
   if a_alias and (b.tag == "union") and member_set(j, b)[a.id] == true then
     return nil
   end
-  local r = rel(j, ua, ub, why)
+  local r = Rules.rel(j, ua, ub, why)
   if r == nil or not why then
     return r
   end
@@ -1083,7 +1085,7 @@ local function shaped(j: Relation.Judge, a: Named, b: Named, why: boolean): Rela
         if mine.type.tag ~= "invalid" and s.type.tag ~= "invalid" and (mine.mut ~= true or mine.type ~= s.type) then
           return refused(field, true)
         end
-      elseif rel(j, if mine.omittable == true then j.store:optional(mine.type) else mine.type end,
+      elseif Rules.rel(j, if mine.omittable == true then j.store:optional(mine.type) else mine.type end,
           if s.omittable then j.store:optional(s.type) else s.type end, false) ~= nil then
         return refused(field, true)
       elseif mine.mut == true and testable(mine.type, {}) then
@@ -1192,7 +1194,7 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       end
       return nil
     end
-    local r = rel(j, part, b.element, why)
+    local r = Rules.rel(j, part, b.element, why)
     if r ~= nil then
       return through(why, "array_part", nil, r)
     end
@@ -1204,7 +1206,7 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       return leaf(j, why, "view_as_mut", a, b)
     end
     if b.key ~= j.store.string then
-      local r = if (b.key.tag == "var") then rel(j, j.store.string, b.key, why) else leaf(j, why, "record_as_map", a, b) end
+      local r = if (b.key.tag == "var") then Rules.rel(j, j.store.string, b.key, why) else leaf(j, why, "record_as_map", a, b) end
       if r ~= nil then
         return through(why, "key", nil, r)
       end
@@ -1215,7 +1217,7 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       if (held.tag == "union") and held.nilable then
         held = j.store:non_nil(held)
       end
-      local r = rel(j, held, b.value, why)
+      local r = Rules.rel(j, held, b.value, why)
       if r ~= nil then
         return through(why, "value", nil, r)
       end
@@ -1240,7 +1242,7 @@ local function from_array(j: Relation.Judge, a: Array, b: Type, why: boolean): R
     end
     return nil
   end
-  local r = rel(j, a.element, b.element, why)
+  local r = Rules.rel(j, a.element, b.element, why)
   if r ~= nil then
     return through(why, "element", nil, r)
   end
@@ -1265,7 +1267,7 @@ local function from_map(j: Relation.Judge, a: Map, b: Type, why: boolean): Relat
     end
     return nil
   end
-  local r = rel(j, a.value, b.value, why)
+  local r = Rules.rel(j, a.value, b.value, why)
   if r ~= nil then
     return through(why, "value", nil, r)
   end
@@ -1291,7 +1293,7 @@ end
 local function arity(j: Relation.Judge, why: boolean, f: Fn, g: Fn, i: integer): Relation.Refusal
   local r = leaf(j, why, "arity", f, g)
   if why then
-    r.index = i -- checked: field_fixed
+    r.index = i
   end
   return r
 end
@@ -1300,7 +1302,7 @@ end
 --- it does in a call ([`Relation.Judge.accepts`]).
 local function parameter_takes(j: Relation.Judge, passed: Type, takes: Type, why: boolean): Relation.Refusal?
   if takes.tag == "any" then return nil end
-  return rel(j, passed, takes, why)
+  return Rules.rel(j, passed, takes, why)
 end
 
 --- Whether `f` accepts every argument list that callers of `g` pass, parameter by parameter.
@@ -1348,27 +1350,28 @@ local function parameters_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean, d
   return nil
 end
 
---- Whether the alternative `fa` of `f` is below the alternative `ga` of `g`: as many values, each
---- below the matching one.
+--- Whether the alternative `fa` of `f` is below the alternative `ga` of `g`: each value below the matching one, and as
+--- many values where `ga` has no tail. A tail (`T...`) is any number of values, so a value past the items of `ga` is
+--- matched with it, and `fa` may have no tail of its own.
 local function alternative_below(
     j: Relation.Judge, f: Fn, g: Fn, fa: Alt, ga: Alt, why: boolean
 ): Relation.Refusal?
-  if #fa.items ~= #ga.items or (fa.tail == nil) ~= (ga.tail == nil) then
+  if #fa.items < #ga.items or (ga.tail == nil and (#fa.items > #ga.items or fa.tail ~= nil)) then
     return leaf(j, why, "return_length", f, g)
   end
   for k, item in ipairs(fa.items) do
-    local other = ga.items[k]
+    local other = ga.items[k] or ga.tail
     if other == nil then
       return leaf(j, why, "return_length", f, g)
     end
-    local r = rel(j, item, other, why)
+    local r = Rules.rel(j, item, other, why)
     if r ~= nil then
       return through(why, "item", k, r)
     end
   end
   local f_tail, g_tail = fa.tail, ga.tail
   if f_tail ~= nil and g_tail ~= nil then
-    local r = rel(j, f_tail, g_tail, why)
+    local r = Rules.rel(j, f_tail, g_tail, why)
     if r ~= nil then
       return through(why, "tail", nil, r)
     end
@@ -1423,7 +1426,7 @@ end
 local function hooks_of(j: Relation.Judge): Generics.Hooks
   return {
     below = function(a: Type, b: Type): boolean
-      return rel(j, a, b, false) == nil
+      return Rules.rel(j, a, b, false) == nil
     end,
     listed = function(n: Named): {Type}
       return closure_of(j, n).list
@@ -1449,13 +1452,13 @@ local function loop_fills(j: Relation.Judge, f: Fn, g: Fn, why: boolean): Relati
   local taken = slot(f, 2)
   if taken == nil or taken.tag == "any" or slot(g, 2) ~= nil then return nil end
   local state, omittable = slot(g, 1)
-  if state ~= nil and not omittable and rel(j, j.store:atom("nil"), state, false) ~= nil then
+  if state ~= nil and not omittable and Rules.rel(j, j.store:atom("nil"), state, false) ~= nil then
     return nil
   end
   for _, alt in ipairs(f.rets) do
     local first = alt.items[1] or alt.tail
     if first ~= nil and first.tag ~= "nil" then
-      if rel(j, j.store:non_nil(first), taken, false) ~= nil then
+      if Rules.rel(j, j.store:non_nil(first), taken, false) ~= nil then
         return leaf(j, why, "loop_fills", f, g)
       end
     end
@@ -1532,7 +1535,7 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
     end
     local bound = tp.bound
     if bound ~= nil then
-      if rel(j, solved, bound, false) ~= nil then
+      if Rules.rel(j, solved, bound, false) ~= nil then
         return leaf(j, why, "generic_function", a, b)
       end
     end
@@ -1570,7 +1573,7 @@ local function from_var(j: Relation.Judge, a: Var, b: Type, why: boolean): Relat
   if bound == nil or (b.tag == "var") then
     return leaf(j, why, "variable", a, b)
   end
-  local r = rel(j, bound, b, why)
+  local r = Rules.rel(j, bound, b, why)
   return if r ~= nil then through(why, "bound", nil, r) else nil end
 end
 
@@ -1603,10 +1606,18 @@ local function into_builtin(j: Relation.Judge, a: Type, b: Type, why: boolean): 
     -- A class that declares `__lt` and `__le` compares two of its values with each of `<`, `<=`, `>` and `>=`.
     return nil
   elseif not Types.builtin_bound(a) and
-      (rel(j, a, j.store.number, false) == nil or rel(j, a, j.store.string, false) == nil) then
+      (Rules.rel(j, a, j.store.number, false) == nil or Rules.rel(j, a, j.store.string, false) == nil) then
     return nil
   end
   return leaf(j, why, "mismatch", a, b)
+end
+
+--- Whether every value of type `t` is a table of Lua: not an interface, which a userdata may be a value of.
+local function is_table(t: Type): boolean
+  if t.tag == "named" then
+    return t.value or t.decl.kind == "record" or t.decl.kind == "class"
+  end
+  return t.tag == "array" or t.tag == "map"
 end
 
 --- `a` below `b` where they are different types, neither `invalid`, `a` is not `never`, and the
@@ -1618,6 +1629,8 @@ local function rule(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation
     return leaf(j, why, "any_source", a, b)
   elseif b.tag == "any" then
     return leaf(j, why, "any_sink", a, b)
+  elseif is_table(a) and Types.any_table(b) then
+    return nil
   elseif Types.builtin_bound(b) and not is_alias(a) then
     return into_builtin(j, a, b, why)
   elseif (a.tag == "union") then
@@ -1642,7 +1655,7 @@ local function rule(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation
   return from_atom(j, a, b, why)
 end
 
-rel = function(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refusal?
+function Rules.rel(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refusal?
   if a == b then
     return nil
   end
@@ -1665,9 +1678,9 @@ rel = function(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refu
     end
   end
   local r = rule(j, a, b, why)
-  memo[key] = r == nil -- checked: view_written
+  memo[key] = r == nil
   if why and r ~= nil then
-    j.explained[key] = r -- checked: view_written
+    j.explained[key] = r
   end
   return r
 end
@@ -1837,9 +1850,9 @@ function Variance.args_below(j: Relation.Judge, decl: Types.Decl, held: {Type}, 
       local r: Relation.Refusal? = nil
       local step: Relation.StepKind = "argument"
       if use == COVARIANT then
-        r = rel(j, x, y, why)
+        r = Rules.rel(j, x, y, why)
       elseif use == CONTRAVARIANT then
-        r, step = rel(j, y, x, why), "argument_in"
+        r, step = Rules.rel(j, y, x, why), "argument_in"
       elseif use == INVARIANT then
         r = leaf(j, why, "invariant_generic", x, y)
       end
@@ -1888,7 +1901,7 @@ end
 function Relation.subtype_known(self: Relation.Judge, a: Type, b: Type): boolean
   owned(self, a)
   owned(self, b)
-  return rel(self, a, b, false) == nil or known_below(self, a, b)
+  return Rules.rel(self, a, b, false) == nil or known_below(self, a, b)
 end
 
 --- Nil where [`Relation.subtype_known`] holds, else why not (the reason of the strict relation).
@@ -1962,22 +1975,22 @@ local class Made is Relation.Judge
   function subtype(self, a: Type, b: Type): boolean
     owned(self, a)
     owned(self, b)
-    return rel(self, a, b, false) == nil
+    return Rules.rel(self, a, b, false) == nil
   end
 
   function refuse(self, a: Type, b: Type): Relation.Refusal?
     owned(self, a)
     owned(self, b)
-    self.explained = {} -- checked: field_fixed
-    local r = rel(self, a, b, true)
-    self.explained = {} -- checked: field_fixed
+    self.explained = {}
+    local r = Rules.rel(self, a, b, true)
+    self.explained = {}
     return r
   end
 
   function accepts(self, argument: Type, param: Type): boolean
     owned(self, argument)
     owned(self, param)
-    return param.tag == "any" or rel(self, argument, param, false) == nil
+    return param.tag == "any" or Rules.rel(self, argument, param, false) == nil
   end
 
   function refuse_argument(self, argument: Type, param: Type): Relation.Refusal?

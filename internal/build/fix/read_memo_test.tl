@@ -1,6 +1,7 @@
 --- A memo of what `cosmic fix` reads off a Teal file ([`internal.build.fix.read_memo`]) gives back what the read made: the
 --- comment blocks, what each line of a block sees declared (its own names, the names every comment sees, its aliases),
 --- the top-level names and the candidates; and a text that is no memo of a read is a miss.
+local LinkText = require("internal.cosmic.link_text")
 local Node = require("internal.build.syntax_node")
 local ReadMemo = require("internal.build.fix.read_memo")
 local SyntaxLinks = require("internal.build.syntax_links")
@@ -56,7 +57,7 @@ local function test_a_read_comes_back_as_it_was_kept()
   for line in pairs(settled.lines) do
     local want, got = facts.known.at(line), kept.known.at(line)
     for _, name in ipairs({ "Box", "Fs", "f", "inner", "b", "Box.n", "nothing" }) do
-      assert((want.names[name] == true) == (got.names[name] == true), name .. " on line " .. tostring(line))
+      assert(LinkText.sees(want, name) == LinkText.sees(got, name), name .. " on line " .. tostring(line))
     end
     assert(want.aliases["Fs"] == got.aliases["Fs"], "the alias of Fs on line " .. tostring(line))
     assert(want.aliases["inner"] == got.aliases["inner"], "the alias of inner on line " .. tostring(line))

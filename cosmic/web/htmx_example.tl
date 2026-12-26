@@ -5,7 +5,8 @@ local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local Web = require("cosmic.web")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- One handler returns a fragment for an htmx request and the whole page
 --- for a browser, a boosted link and a history restore; both responses
@@ -84,4 +85,4 @@ function Example.poll()
   assert(Htmx.path():find(Htmx.version, 1, true) and Htmx.path("sse"):find(Htmx.sse_version, 1, true))
 end
 
-return Example -- checked: export_not_declared
+return Example

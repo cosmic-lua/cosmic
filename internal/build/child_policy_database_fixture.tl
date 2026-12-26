@@ -153,7 +153,7 @@ end
 
 --- `chunk`'s bytecode, with what a stripped dump drops.
 local function dumped(chunk: function(...: any): any...): string
-  return (string.dump(chunk, false)) -- checked: not_assignable
+  return (string.dump(chunk, false))
 end
 
 local attached: boolean = false

@@ -803,6 +803,14 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
     refuse("the metatable tells the class and not its type arguments")
   elseif (tested.tag == "fn") then
     refuse("a function type is tested as `function` and its parameters go unchecked")
+  elseif Types.any_table(tested) or (tested.tag == "array" and tested.element.tag == "any") then
+    -- The tag says all of it, for a value that no other type of table may be: each element is untrusted data too.
+    for _, x in ipairs(members_of(store, value)) do
+      if x.tag ~= "any" and not below(ctx, x, tested) and Tests.lua_kind(x) == "table" then
+        refuse(subject(ctx, value_node) .. " may be a " .. tq(ctx, x) .. ", which is a table or a userdata")
+        break
+      end
+    end
   elseif (tested.tag == "array") or (tested.tag == "map") then
     refuse("the tag says `table` and " .. (if value.tag == "any" then "the contents of untrusted data" else "the elements" end) ..
         " go unchecked")
@@ -865,9 +873,9 @@ function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Ty
       -- No common type, but each arm may be what the position wants.
       local ok = true
       for i, arm in ipairs(node.arms) do
-        ok = expect(ctx, arm.value, types[i], expected, " as an arm of this `if`") and ok -- checked: index_may_be_nil
+        ok = expect(ctx, arm.value, types[i]!, expected, " as an arm of this `if`") and ok
       end
-      local _ = expect(ctx, node.else_value, types[#types], expected, " as an arm of this `if`") -- checked: index_may_be_nil
+      local _ = expect(ctx, node.else_value, types[#types]!, expected, " as an arm of this `if`")
       return expected
     end
     if ctx.united_literals[node.id] == true then
@@ -875,7 +883,7 @@ function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Ty
       return ctx.store:union(types)
     end
     report(ctx, "arms_differ", node, "the arms of this `if` have no common type: " .. listed(type_names(ctx, types)),
-      "type the result: `local name: " .. show(ctx, types[1]) .. " = if ... end`, or make the arms one type") -- checked: index_may_be_nil
+      "type the result: `local name: " .. show(ctx, types[1]!) .. " = if ... end`, or make the arms one type")
     return Context.kept(ctx, node, ctx.store:union(types))
   end
   return both

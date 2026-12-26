@@ -340,8 +340,20 @@ function Archive.open(source: string | Stream.Reader): (Archive.Reader) | (nil, 
   return open_stream(source)
 end
 
-local function listed_open(_e: Archive.Entry): (Stream.Reader) | (nil, Failure)
-  return nil, Failure.new("archive: an entry from Archive.list cannot be opened; walk Archive.open instead")
+--- An entry of [`Archive.list`]. The reader is closed before the list is
+--- returned, so it cannot be opened: it says so, rather than read a closed
+--- reader.
+local class Listed is Stream.ArchiveEntry
+  path: string
+  kind: Stream.EntryKind
+  mode: integer
+  size: integer
+  mtime: integer
+  linkpath: string
+
+  function open(self): (Stream.Reader) | (nil, Failure)
+    return nil, Failure.new("archive: an entry from Archive.list cannot be opened; walk Archive.open instead")
+  end
 end
 
 -- Archive.list of a reader.
@@ -357,10 +369,11 @@ local function list_reader(reader: Archive.Reader): ({Archive.Entry}) | (nil, Fa
       local _, _ = reader:close()
       return out
     end
-    -- The reader is closed before the list is returned, so no entry can be
-    -- opened: say so, rather than read a closed reader.
-    entry.open = listed_open -- checked: field_fixed
-    out[#out + 1] = entry
+    local listed: Listed = {
+      path = entry.path, kind = entry.kind, mode = entry.mode, size = entry.size, mtime = entry.mtime,
+      linkpath = entry.linkpath,
+    }
+    out[#out + 1] = listed
   end
 end
 

@@ -47,15 +47,10 @@
 --- is handled (rule 1), a reason is not parsed (rule 6), an exported function does not return a bare boolean over one (rule
 --- 11), and a function stored into a field of its table is a stand-in. Only a `.d.tl` can claim it, the docs do not show
 --- the line, and a module the program holds under the name of a binding that declares no table is told by name.
---
--- TODO: judge the calls the checker could not type (a call has no callee in [`Checked.callees`] where its callee is `invalid`: a
--- value an error already reported, a call through one; a `-- untyped: call` marker holds each at its line, and the
--- build's compile with the checker ([`internal.build.pipeline`]) refuses a module with a call that has none), once the
--- `-- checked:` markers that leave them untyped are gone. Each of these calls follows from a marked `checked` finding, so
--- the marker is bookkeeping of that one and no gap of its own: each later pull request that removes a `checked` finding
--- removes the `untyped` marker on its line with it. The build's
--- compile declares the bindings of C from the declarations it derives of the headers, as the tree checks do, so their calls are
--- judged.
+---
+--- A call the checker could not type has no callee in [`Checked.callees`], so it is not judged. The compile
+--- ([`internal.build.pipeline`]) refuses one that no marker holds (`-- untyped: call`), and the tree check refuses such a marker
+--- outside the tests ([`internal.build.marked_files`]).
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
 local BuildCodes = require("internal.build.build_codes")

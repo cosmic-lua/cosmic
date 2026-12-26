@@ -177,7 +177,7 @@ same = function(a: any, b: any): boolean -- checked: not_assigned
   if not (a is table) or not (b is table) then
     return rawequal(a, b)
   end
-  local ta, tb = a as {any: any}, b as {any: any} -- declared: key_type*2 -- checked: cast_refused*2
+  local ta, tb = a as {any: any}, b as {any: any} -- checked: cast_refused*2
   for k, v in next, ta do
     if not same(v, rawget(tb, k)) then return false end
   end
@@ -212,7 +212,7 @@ local function fits(v: any, spec: Shape.Node): boolean
     return false
   end
   if not (v is table) then return false end
-  local t = v as {any: any} -- declared: key_type -- checked: cast_refused
+  local t = v as {any: any} -- checked: cast_refused
   if kind == "list" then
     if not Json.is_array(t) then return false end
     local n = 0
@@ -323,23 +323,23 @@ end
 --- `value` with each hole of a list, which a null read without a stand-in
 --- leaves, written as [`Json.null`], so that it encodes.
 local function filled(value: any): any
-  if not (value is {any: any}) then return value end -- declared: key_type
+  if not (value is {any: any}) then return value end
   local top = 0
   local listed = true
-  for k in pairs(value) do -- checked: any_use
+  for k in pairs(value) do
     if k is integer and k > top then top = k elseif not (k is integer) then listed = false end
   end
   local out: mut {any: any} -- declared: key_type
   local marked: {any} = Json.array()
-  if Json.is_array(value) then out = marked as {any: any} else out = {} end -- declared: key_type -- checked: cast_refused
+  if Json.is_array(value) then out = marked as {any: any} else out = {} end -- checked: cast_refused
   if listed then
     for i = 1, top do
-      local v = filled(value[i]) -- checked: any_use
+      local v = filled(value[i])
       if v == nil then v = Json.null end -- checked: any_use
       out[i] = v
     end
   else
-    for k, v in pairs(value) do -- checked: any_use
+    for k, v in pairs(value) do
       out[k] = filled(v)
     end
   end
@@ -387,7 +387,7 @@ end
 local function strictly<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   local strict = typed:strict()
   local spec = strict.node
-  local value = gen_value(r, spec, 4, true) as {any: any} -- declared: key_type -- checked: cast_refused
+  local value = gen_value(r, spec, 4, true) as mut {any: any} -- declared: key_type -- checked: cast_refused
   local fields = assert(spec.fields)
   local extra: any
   local want: string?

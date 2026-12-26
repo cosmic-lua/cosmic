@@ -4,7 +4,8 @@
 
 local Codec = require("cosmic.codec")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- Bytes as lowercase hex, and back again from either case.
 function Example.hex()
@@ -49,4 +50,4 @@ function Example.base64url()
   assert(assert(Codec.unbase64url(text)) == "\xfb\xff?")
 end
 
-return Example -- checked: export_not_declared
+return Example

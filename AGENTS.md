@@ -81,8 +81,8 @@ line it leaves to you, such as those that run on the pinned release.
 
 ## held findings
 
-Each checker finding not yet removed is held where it occurs by a trailing
-marker such as `-- checked: map_field` ([`doc/markers.md`]). A finding with no marker fails, and a new marker is refused.
+Fix each checker finding in the code. A trailing marker such as `-- checked: map_field` lets one stand, and only
+tests and a short list of files may hold one ([`doc/markers.md`]).
 `bin/cosmic fix` removes the stale markers of the files it is given: commit what it wrote. A guide's
 code block and `ci/testdata` hold no markers, so a finding there fails.
 

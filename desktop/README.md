@@ -67,6 +67,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
   for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
+- `desktop.tl` in the home directory is a program of the person's that runs for as long as the desktop is open ([`startup.js`]): it starts once the
+  command line has loaded, and again when the file changes, and what it prints goes to the log. It has the rights of any program there. `/dev/keys` ([`keys.js`])
+  gives it the keys that it asks for, as events of the kind `key`. A start with `?plain`, or after two that failed, leaves it out. [`tests/startup.cjs`] tests this.
 - `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
   change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
   for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
@@ -154,7 +157,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `open`, `edit`, the `open` of an agent, a tap on a phone, and a click with Cmd or Ctrl ([`taps.js`]) all ask it. A name is read first in
   the folder where the line ran that printed it, or in that of the file that shows it, then in the home directory. [`tests/meant.cjs`] tests this.
 - The microphone in a phone's bar ([`speak.js`]) shows what is heard on a sheet, where the person corrects it. It goes to the agent when they
-  press Send, and nowhere before. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
+  press Send, and nowhere before. What is selected as they press the microphone stands above it, and goes along as a quote with its file and line, to the agent of that terminal or chat, or to the chat that they wrote to last, which the sheet names. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
   iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `site.tl` runs it, and draws none that is there.
 - [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
@@ -265,6 +268,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`frames.js`]: ../cmd/cosmic/static/desktop/frames.js
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
+[`keys.js`]: ../cmd/cosmic/static/desktop/keys.js
 [`layout.js`]: ../cmd/cosmic/static/desktop/layout.js
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
@@ -282,6 +286,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
 [`sizes.js`]: ../cmd/cosmic/static/desktop/sizes.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
+[`startup.js`]: ../cmd/cosmic/static/desktop/startup.js
 [`store.js`]: ../cmd/cosmic/static/desktop/store.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
@@ -306,6 +311,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/sizes.cjs`]: tests/sizes.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/speak.cjs`]: tests/speak.cjs
+[`tests/startup.cjs`]: tests/startup.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/tags.cjs`]: tests/tags.cjs

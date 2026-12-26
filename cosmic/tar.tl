@@ -58,7 +58,7 @@ local record Tar
     --- The next entry, or `false` once the archive's two zero blocks
     --- are reached (or the stream simply ends there), or nil and a
     --- Failure. A failure is sticky: every later call returns it again.
-    next: function(Reader): (Entry | false) | (nil, Failure) -- declared: interface_disagrees
+    next: function(Reader): (Entry | false) | (nil, Failure)
     --- Closes the Stream.Reader this one reads from.
     close: function(Reader): (true) | (nil, Failure)
   end
@@ -371,7 +371,7 @@ local class BufferedReader is Stream.Reader
     return buf:sub(at, at + n - 1)
   end
 
-  function skip(self, n: integer): (true) | (nil, Failure) -- declared: interface_disagrees
+  function skip(self, n: integer): (true) | (nil, Failure)
     local avail = #self.buf - self.at + 1
     if n <= avail then
       self.at = self.at + n
@@ -578,7 +578,7 @@ local class EntryReader is Tar.Reader
   --- The current entry's body size, as its header gave it.
   mut size: integer
 
-  function next(self): (Tar.Entry | false) | (nil, Failure) -- declared: interface_disagrees
+  function next(self): (Tar.Entry | false) | (nil, Failure)
     local failed = self.failed
     if failed then return nil, failed end
     if self.closed then return refuse("the reader is closed") end

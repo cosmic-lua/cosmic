@@ -1,8 +1,8 @@
 --- Where a store of Cloudflare's is, and how a request goes to it: what [`cosmic.cloudflare.d1`] and [`cosmic.cloudflare.kv`]
 --- share.
 ---
---- A program that `cosmic deploy` put there finds the store's address in the variable that `cloudflare.tl`
---- names. core/wasm/worker_stores.mjs answers it, in the words of Cloudflare's own API, so the program is the same on
+--- A program at Cloudflare finds the store's address in the variable that its
+--- app names ([`cosmic.cloudflare`]). core/wasm/worker_stores.mjs answers it, in the words of Cloudflare's own API, so the program is the same on
 --- another machine, with the address of that API in the variable.
 
 local Clock = require("cosmic.clock")
@@ -55,8 +55,8 @@ function Store.named(module: string, name: string, env?: {string:string}): (Stor
   local from = env or Env.all()
   local url = from[name]
   if url == nil or url == "" then
-    return nil, Failure.new(module .. ": " .. name .. " is not set: it holds the store's address, which `cosmic deploy` gives a Worker " ..
-        "that has " .. module .. " = { " .. name .. " = \"...\" } in cloudflare.tl")
+    return nil, Failure.new(module .. ": " .. name .. " is not set: it holds the store's address, which cosmic.cloudflare gives a Worker " ..
+        "that has " .. module .. " = { " .. name .. " = \"...\" }")
   end
   local parts, why = Url.parse(url)
   if parts == nil then return nil, Failure.new(module .. ": " .. name .. ": " .. tostring(why)) end

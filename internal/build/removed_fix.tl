@@ -41,15 +41,17 @@ end
 --- of the compiler's identity. The tool's entry loads it ([`cmd/cosmic/dispatch.tl`]); a test that reads what it says requires it.
 local function catalog(): Catalog?
   local loaded = package.loaded["cosmic.removed"]
-  if not (loaded is {string: any}) then -- checked: is_on_record
+  if not (loaded is {any: any}) then
     return nil
   end
   local function strings(key: string): {string: string}?
     local table_of = loaded[key]
-    if table_of is {string: string} then -- checked: is_on_record
-      return table_of
+    if not (table_of is {any: any}) then return nil end
+    local out: mut {string: string} = {}
+    for name, value in pairs(table_of) do
+      if name is string and value is string then out[name] = value end
     end
-    return nil
+    return out
   end
   local names, replacements = strings("names"), strings("replacements")
   local message = loaded["message"]

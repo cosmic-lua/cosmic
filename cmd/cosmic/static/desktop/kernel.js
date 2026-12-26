@@ -70,17 +70,17 @@ class Built {
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
-  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), routes: new Map(), early: [], dialing: 0, live: new Set(), windows: [], files: new Map(), saving: Promise.resolve()}); }
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), routes: new Map(), live: new Set(), windows: [], files: new Map(), saving: Promise.resolve()}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
     const take = this.conns.get(conn);
-    if (take) take(body == null ? null : from64(body), why); else if (this.dialing) this.early.push({conn, body, why});
-    if (take && body == null) this.conns.delete(conn);
+    if (body == null) this.conns.delete(conn);
+    take?.(body == null ? null : from64(body), why);
   }
 
   /** Ends every connection: the tab's node is gone. */
-  cut() { for (const take of this.conns.values()) take(null, 'the tab left the tailnet'); this.conns.clear(); this.early = []; this.dialing = 0; }
+  cut() { for (const take of this.conns.values()) take(null, 'the tab left the tailnet'); this.conns.clear(); }
 
   /** The tab's files, each with its path, a Blob, its mode, when it changed and its number. Each Blob is taken once for each time that it was written. */
   home() {
@@ -359,26 +359,22 @@ export class Kernel {
     to({opened: true});
   }
 
-  /** Sends `bytes` on the connection `conn` of the tab's own program. */
+  /** Has `to` hear the connection `conn` of the tab's own program. That says nothing of it before the answer that gives its number. */
+  heard(conn, to) { this.conns.set(conn, (bytes, why) => to(bytes ? {bytes} : why ? {why} : {end: true})); }
+  /** Sends `bytes` on the connection `conn`. */
   async sends(conn, bytes) { for (let at = 0; at < bytes.length; at += SEND_MOST) await this.cosmic('send', {conn, body: to64(bytes.subarray(at, at + SEND_MOST))}); }
+  /** Ends the connection `conn`. */
+  ends(conn) { this.conns.delete(conn); this.cosmic('send', {conn}).catch(() => {}); }
   /** A connection by the tab's node, to a machine of the tailnet, or through the WireGuard tunnel or the exit node, which speaks TLS there where `tls` is set. */
   tcp(site, to, on, tls = false) {
-    const early = [];
-    let conn, closed = false, turn = Promise.resolve();
-    const send = bytes => { turn = turn.then(() => this.sends(conn, bytes)).catch(error => to({why: error.message})); };
-    on(bytes => conn === undefined ? early.push(bytes) : send(bytes), () => { closed = true; if (conn !== undefined) { this.conns.delete(conn); turn.finally(() => this.cosmic('send', {conn}).catch(() => {})); } });
-    this.dialing++;
-    Measure.timed('connect', 'node', () => this.cosmic('dial', {...site, tls})).then(got => {
-      conn = got.conn;
-      const held = this.early.filter(one => one.conn === conn);
-      if (!--this.dialing) this.early = [];
-      if (closed) return this.cosmic('send', {conn});
-      const take = (bytes, why) => to(bytes ? {bytes} : why ? {why} : {end: true});
-      this.conns.set(conn, take);
-      to({opened: true});
-      for (const one of held) this.conn(one);
-      for (const bytes of early) send(bytes);
-    }, error => { this.dialing = Math.max(0, this.dialing - 1); to({why: error.message}); });
+    const called = Measure.timed('connect', 'node', () => this.cosmic('dial', {...site, tls})), fail = error => to({why: error.message});
+    let closed = false, turn = called;
+    on(bytes => { turn = turn.then(async () => this.sends((await called).conn, bytes)); turn.catch(fail); }, () => {
+      closed = true;
+      // It is heard no more at once, and ends once what was written is on its way.
+      called.then(({conn}) => { this.conns.delete(conn); const ends = () => this.ends(conn); turn.then(ends, ends); }, () => {});
+    });
+    called.then(({conn}) => { if (closed) return; this.heard(conn, to); to({opened: true}); }, fail);
   }
 
   /** An https request, in the words of HTTP/1.1, which the browser makes: one for each stream. */

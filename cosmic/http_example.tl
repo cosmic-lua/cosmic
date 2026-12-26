@@ -10,7 +10,8 @@ local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A small body fetched whole. A status that is not 2xx is a response,
 --- not a failure: check `status`. `script` is a field for tests only,
@@ -125,4 +126,4 @@ function Example.fetch_redirect()
   assert(got.status == 301 and got.headers["location"] == "/new")
 end
 
-return Example -- checked: export_not_declared
+return Example

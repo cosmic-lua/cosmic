@@ -1,6 +1,7 @@
---- The base ci.yml's format check holds the markers of the tree to
---- (internal/build/ceilings_base.tl): the merge base of the run's commit with main,
---- which `driver.tl ceilings-base` finds with the checkout's git alone
+--- The merge base of a run's commit with main, against which ci.yml tells
+--- what the commit changed (ci/changed_paths.tl, ci/jobs.tl, the parsers of
+--- .github/scripts/wuffs-parsers.sh), and bench.yml which commit to compare with:
+--- `driver.tl merge-base` finds it with the checkout's git alone
 --- (SHA, EVENT, REF, and on a pull request
 --- PR_BASE_REF, the branch it is for), from origin with the credentials
 --- actions/checkout keeps. It asks GitHub's API nothing: the API's
@@ -30,21 +31,20 @@
 --- that refusal.
 ---
 --- It writes `sha=<base>` to $GITHUB_OUTPUT (standard output, for a run
---- by hand). A run that must hold a base and finds none fails here,
---- status 1, saying so, and not minutes later in the check, which refuses
---- a change with no base all the same (run the job again); a run of main
---- itself holds none, writes nothing and succeeds.
+--- by hand). A run that must have a base and finds none fails here,
+--- status 1, saying so, rather than pass over what is held against the base (run the job again); a run of main
+--- itself has none, writes nothing and succeeds.
 local ChangedPaths = require("ci.changed_paths")
 local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local StepEnv = require("ci.step_env")
 
-local record CeilingsBase
+local record MergeBase
   --- Writes `sha=<base>` to $GITHUB_OUTPUT: 0, or 1 where the run must
-  --- hold a base and none was found, 2 where the step cannot be read.
-  ceilings_base: function(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
-  --- `driver.tl ceilings-base`, in the process's environment.
-  ceilings_base_command: function(argv: {string}): integer
+  --- have a base and none was found, 2 where the step cannot be read.
+  find: function(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
+  --- `driver.tl merge-base`, in the process's environment.
+  command: function(argv: {string}): integer
 end
 
 local whole <const> = StepEnv.whole
@@ -201,21 +201,21 @@ local function grew_from(git: ChangedPaths.Git, step: StepEnv.Step, fetching: Fe
   return base, "the commit main's history down to " .. ref .. " is cut off at"
 end
 
-function CeilingsBase.ceilings_base(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
+function MergeBase.find(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local seconds, why = whole(env, "FETCH_SECONDS", 60)
   local tries: integer?
   if seconds ~= nil then tries, why = whole(env, "TRIES", 6) end
   if seconds == nil or tries == nil then
-    local _, _ = Descriptor.put(Descriptor.stderr, "ceilings-base: " .. why .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "merge-base: " .. why .. "\n")
     return 2
   end
   local event, ref, sha = env["EVENT"] or "", env["REF"] or "", env["SHA"] or ""
-  -- A run of main itself is held to nothing (its changes were held in a train); a pull request's run, a train's and a
-  -- manual run of a branch each hold the merge base of the commit with main.
+  -- A run of main itself has no base (its changes were tested in a train); a pull request's run, a train's and a
+  -- manual run of a branch each have the merge base of the commit with main.
   local asks = event == "pull_request" or
     ((event == "push" or event == "workflow_dispatch") and ref ~= "refs/heads/main")
   if not asks then
-    step.print("a run of main itself: the markers of the tree are held to no base")
+    step.print("a run of main itself, which has no base")
     return 0
   end
   local base, from = "", ""
@@ -231,20 +231,20 @@ function CeilingsBase.ceilings_base(env: {string:string}, step: StepEnv.Step, gi
     end
   end
   if not ChangedPaths.is_commit(base) then
-    local said = "no base on main found, so the markers of the tree cannot be held to it and the job fails here: " ..
-      "the format check refuses a change with no base rather than let a raised marker through. Run the job again, or merge main into the branch"
+    local said = "no base on main found, so what this commit changed is not known and the job fails here. " ..
+      "Run the job again, or merge main into the branch"
     step.print(said)
     step.summary(said)
     return 1
   end
   step.output("sha=" .. base)
-  step.print("the base the markers are held to: " .. base .. ", " .. from)
+  step.print("the base on main: " .. base .. ", " .. from)
   return 0
 end
 
-function CeilingsBase.ceilings_base_command(_argv: {string}): integer
+function MergeBase.command(_argv: {string}): integer
   local env = Env.all()
-  return CeilingsBase.ceilings_base(env, StepEnv.live(env), ChangedPaths.live_git(env))
+  return MergeBase.find(env, StepEnv.live(env), ChangedPaths.live_git(env))
 end
 
-return CeilingsBase
+return MergeBase

@@ -16,9 +16,11 @@ local record Dump
   dump: function(node: Ast.Node): string
 end
 
-local quoted = Lexer.lua_string
+--- What writes the value of a field, which a list or a node in it calls again.
+local record Values
+end
 
-local write: function(value: any, name: string, out: {string})
+local quoted = Lexer.lua_string
 
 --- Whether `field` is an empty list or a list of no `true` (flags all false), which writes as `_` like a field that is
 --- not there.
@@ -26,7 +28,7 @@ local function is_blank(field: any, name: string): boolean
   if field == nil or (field == false and name ~= "value") then
     return true
   end
-  if not (field is {string: any}) or field.kind ~= nil then -- checked: is_on_record, map_field
+  if not field is {any: any} or field["kind"] ~= nil then
     return false
   end
   for _, item in pairs(field) do
@@ -37,18 +39,18 @@ local function is_blank(field: any, name: string): boolean
   return true
 end
 
-local function write_list(list: any, name: string, out: mut {string}) -- checked: not_assigned
+local function write_list(list: any, name: string, out: mut {string})
   out[#out + 1] = "["
-  if list is {any} then -- checked: is_on_record
+  if list is {any} then
     for i, item in ipairs(list) do
       if i > 1 then out[#out + 1] = " " end
-      write(item, name, out)
+      Values.write(item, name, out)
     end
   end
   out[#out + 1] = "]"
 end
 
-local function write_node(node: {string: any}, kind: string, out: mut {string})
+local function write_node(node: {any: any}, kind: string, out: mut {string})
   out[#out + 1] = "(" .. kind
   local names = assert(Ast.fields[kind], "every node the parser makes has a kind that Ast.fields lists")
   local used = #out
@@ -58,7 +60,7 @@ local function write_node(node: {string: any}, kind: string, out: mut {string})
     if is_blank(field, name) then
       out[#out + 1] = "_"
     else
-      write(field, name, out)
+      Values.write(field, name, out)
       used = #out
     end
   end
@@ -68,7 +70,8 @@ local function write_node(node: {string: any}, kind: string, out: mut {string})
   out[#out + 1] = ")"
 end
 
-write = function(value: any, name: string, out: mut {string}) -- checked: view_as_mut
+--- Writes `value`, the field `name` of a node, at the end of `out`.
+function Values.write(value: any, name: string, out: mut {string})
   if value is string then
     table.insert(out, quoted(value))
   elseif value is boolean then
@@ -79,8 +82,8 @@ write = function(value: any, name: string, out: mut {string}) -- checked: view_a
     end
   elseif value is number then
     table.insert(out, tostring(value))
-  elseif value is {string: any} then -- checked: is_on_record
-    local kind = value.kind -- checked: map_field
+  elseif value is {any: any} then
+    local kind = value["kind"]
     if kind is string then
       write_node(value, kind, out)
     else
@@ -90,8 +93,8 @@ write = function(value: any, name: string, out: mut {string}) -- checked: view_a
 end
 
 function Dump.dump(node: Ast.Node): string
-  local out: {string} = {}
-  write(node, "", out)
+  local out: mut {string} = {}
+  Values.write(node, "", out)
   return table.concat(out)
 end
 

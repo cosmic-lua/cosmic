@@ -2,10 +2,9 @@
 --- word the workflows and actions name it by after `cosmic-ci`
 --- (driver_commands_test.tl holds those words to this table).
 local ChecksSeal = require("ci.checks_seal")
-local Cloudflare = require("ci.cloudflare")
 local Compiles = require("ci.compiles")
 local Carry = require("ci.carry")
-local CeilingsBase = require("ci.ceilings_base")
+local MergeBase = require("ci.merge_base")
 local ChangedPaths = require("ci.changed_paths")
 local Failed = require("ci.failed")
 local Failures = require("ci.failures")
@@ -69,8 +68,8 @@ local commands: {string:Command} = {
     usage = "", handler = GithubReach.command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
     usage = "", handler = ZigRestat.restat_command },
-  ["ceilings-base"] = { about = "name the merge base of this commit with main, which the format check holds the markers to",
-    usage = "", handler = CeilingsBase.ceilings_base_command },
+  ["merge-base"] = { about = "name the merge base of this commit with main",
+    usage = "", handler = MergeBase.command },
   ["leg-host-id"] = { about = "name the leg's host, and its verdict cache, from its container or runner and its kernel",
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
@@ -93,8 +92,6 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.publish_command },
   ["prerelease-next"] = { about = "start a full run of main or retry a failed one where due, and name a green one of main's history to publish",
     usage = "", handler = PrereleaseNext.command },
-  ["cloudflare-deploy"] = { about = "put the desktop at Cloudflare, for desktop.yml",
-    usage = "", handler = Cloudflare.command },
   ["probe-branches"] = { about = "each day, delete the claude/probe-* branches last pushed over a day ago",
     usage = "", handler = ProbeBranches.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",

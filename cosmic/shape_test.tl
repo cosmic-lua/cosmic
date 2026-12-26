@@ -409,12 +409,12 @@ end
 -- its values, and the least such key in an order no address decides is
 -- the one named.
 local function test_a_refused_key_is_named_before_any_value_is_looked_at()
-  local bad: {any: any} = { a = 1, [{}] = true, [print] = true, [true] = 1, [10] = 1, [2] = 1, [1.5] = 1 } -- declared: key_type
+  local bad: {any: any} = { a = 1, [{}] = true, [print] = true, [true] = 1, [10] = 1, [2] = 1, [1.5] = 1 }
   fails(bad, Shape.map(Shape.string), "$: want map, got the float key 1.5")
   fails({ a = 1, [10] = 1, [2] = 1 }, Shape.map(Shape.string), "$: want map, got the integer key 2") -- checked: literal_shape
-  local scalar_and_function: {any: any} = { [true] = 1, [print] = 1, a = 1 } -- declared: key_type
+  local scalar_and_function: {any: any} = { [true] = 1, [print] = 1, a = 1 }
   fails(scalar_and_function, Shape.map(Shape.string), "$: want map, got the boolean key true")
-  local function_only: {any: any} = { [print] = 1, a = 1 } -- declared: key_type
+  local function_only: {any: any} = { [print] = 1, a = 1 }
   fails(function_only, Shape.map(Shape.string), "$: want map, got a function key")
   fails({ [{}] = 1 }, Shape.map(Shape.string), "$: want map, got a table key") -- checked: literal_needs_type
   fails({ "a", x = 1, [0] = 2 }, Shape.list(Shape.integer), "$: want list, got the integer key 0") -- checked: literal_shape
@@ -477,8 +477,8 @@ end
 -- an unmarked table is, and nothing it holds is dropped silently.
 local function test_a_marked_array_with_a_stray_key_is_refused()
   local optional = Shape.sparse_list(Shape.optional(Shape.integer))
-  local function marked(key: any): {any: any} -- declared: key_type
-    local t: mut {any: any} = Json.array({ 1 }) as {any: any} -- declared: key_type*2 -- checked: cast_refused
+  local function marked(key: any): {any: any}
+    local t: mut {any: any} = Json.array({ 1 }) as {any: any} -- declared: key_type -- checked: cast_refused
     t[key] = 2
     return t
   end

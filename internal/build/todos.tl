@@ -573,23 +573,23 @@ local function blame_rows(db: Database, root: string, head: string,
     return 0, ""
   end
   local order: mut {string} = {}
-  local pending: mut {string:{Row}} = {}
+  local pending: mut {string:mut {Row}} = {}
   for _, row in ipairs(rows) do
     if not row.blamed then
       local file = row.todo.file
-      if pending[file] == nil then
-        pending[file] = {}
-        order[#order + 1] = file
-      end
-      table.insert(pending[file], row) -- checked: overload_none -- untyped: call
+      if pending[file] == nil then order[#order + 1] = file end
+      local held = pending[file] or {}
+      pending[file] = held
+      table.insert(held, row)
     end
   end
   local lines: mut {string:{integer}} = {}
   for _, file in ipairs(order) do
-    lines[file] = {}
+    local at: mut {integer} = {}
     for _, row in ipairs((assert(pending[file], "every file in order has pending rows"))) do
-      table.insert(lines[file], row.todo.line) -- checked: overload_none -- untyped: call
+      table.insert(at, row.todo.line)
     end
+    lines[file] = at
   end
   local blamed = blame_files(root, lines, order, run_git)
   for _, file in ipairs(order) do

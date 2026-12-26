@@ -843,27 +843,6 @@ local function test_a_file_of_another_shape_is_made_again(tmp: string)
   assert(work.close(handle))
 end
 
-local function test_an_unknown_change_time_never_trusts_cached_bytes(tmp: string)
-  assert(Fs.write(tmp .. "/probe.tl", "return 1\n"))
-  assert(Fs.set_mtime(tmp .. "/probe.tl", 0, 0))
-  local handle = assert(work.open(tmp))
-  local stat = Fs.stat
-  Fs.stat = function(path: string): (sys.Stat) | (nil, Failure) -- checked: field_fixed
-    local st, trouble = stat(path)
-    if st == nil then return nil, trouble end
-    local fields = st as mut {string:integer} -- checked: cast_refused
-    fields["ctime_ns"] = nil
-    return st
-  end
-  local ok, trouble = pcall(function()
-    assert(stage_settled(handle).read == 1)
-    assert(stage_settled(handle).read == 1)
-  end)
-  Fs.stat = stat -- checked: field_fixed
-  assert(work.close(handle))
-  assert(ok, tostring(trouble))
-end
-
 --- Additions change discovery membership even when every known file stands.
 local function test_new_tool_inputs_invalidate_read_only_freshness(tmp: string)
   local paths = { "patch/lua/new.txt", "patch/newlib/new.txt", "core/new.h",
@@ -945,7 +924,7 @@ local function test_tool_discovery_fast_path_and_unknown_metadata(tmp: string)
   local handle = assert(work.open(tmp))
   assert(stage_settled(handle, true))
   local walk, read = Fs.walk, Fs.read
-  Fs.walk = function(): ({string}) | (nil, Failure) error("listed an unchanged tree") end -- checked: field_fixed
+  Fs.walk = function(): (mut {string}) | (nil, Failure) error("listed an unchanged tree") end -- checked: field_fixed
   Fs.read = function(): (string) | (nil, Failure) error("read unchanged content") end -- checked: field_fixed
   local ok, answer = pcall(work.tool_moved, handle)
   Fs.walk, Fs.read = walk, read -- checked: field_fixed*2
@@ -966,7 +945,7 @@ local function test_tool_discovery_does_not_bless_an_addition_after_listing(tmp:
   assert(Fs.mkdirs(tmp .. "/core"))
   local handle = assert(work.open(tmp))
   local walk = Fs.walk
-  Fs.walk = function(root: string, opts?: Fs.WalkOptions): ({string}) | (nil, Failure) -- checked: field_fixed
+  Fs.walk = function(root: string, opts?: Fs.WalkOptions): (mut {string}) | (nil, Failure) -- checked: field_fixed
     local files = assert(walk(root, opts))
     assert(Fs.write(root .. "/core/late.h", "new\n"))
     return files

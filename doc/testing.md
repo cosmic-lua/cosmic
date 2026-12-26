@@ -1597,10 +1597,10 @@ no later run stands on a row that lacks its lines.
 - Make a failure happen for real rather than stub a library function.
   A test that replaces a function on a module's table (`Sqlite.run`, say)
   stops reaching the code once the API becomes methods (`db:run`), and
-  the stub needs a `field_fixed` marker, which the ceilings refuse. A
+  the stub needs a `field_fixed` marker. A
   real condition holds: a temporary trigger that raises, a reader that
   holds the WAL, `db:limit("attached", 0)`.
-- The ceilings refuse a new marker even in a new test. A test that
+- A test holds a marker only where it passes a wrong value on purpose. One that
   needs a table of mixed keys writes one helper that makes it, held by
   one marker, and passes it to generic functions:
   `local function f<K is Key, V>(t: {K: V})`. It sorts `string |

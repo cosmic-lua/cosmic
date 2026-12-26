@@ -1514,7 +1514,7 @@ end
 
 --- [`Fs.walk`], following links where `follow` is true.
 local function walk(root: string, follow: boolean,
-                    skip?: function(string, string, Fs.Kind): boolean): ({string}) | (nil, Failure)
+                    skip?: function(string, string, Fs.Kind): boolean): (mut {string}) | (nil, Failure)
   local found: mut {string} = {}
   local pending: mut {Pending} = { { relative = "", above = nil } }
   while #pending > 0 do
@@ -1575,7 +1575,7 @@ end
 --- says it is third, a [`Fs.Kind`] as [`Fs.stat`]'s `kind` names it
 --- (`"file"`, `"dir"`, `"link"`, `"socket"` and so on), and may refuse
 --- a whole directory.
-function Fs.walk(root: string, opts?: Fs.WalkOptions): ({string}) | (nil, Failure)
+function Fs.walk(root: string, opts?: Fs.WalkOptions): (mut {string}) | (nil, Failure)
   if opts == nil then return walk(root, false, nil) end
   return walk(root, opts.follow == true, opts.skip)
 end

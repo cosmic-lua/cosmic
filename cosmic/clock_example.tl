@@ -4,7 +4,8 @@
 
 local Clock = require("cosmic.clock")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A millisecond's wait, measured on the monotonic clock, which never
 --- jumps the way the wall clock can.
@@ -104,4 +105,4 @@ function Example.report()
   assert(lines[2] == "parse  12 spans, 35.000 ms wall, 30.000 ms cpu")
 end
 
-return Example -- checked: export_not_declared
+return Example

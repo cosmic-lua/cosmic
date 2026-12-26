@@ -870,7 +870,7 @@ end
 ---     assert(Json.layout({ a = 1 }) == "object")
 ---     assert(Json.layout({ [1] = 1, [3] = 3 }) == "hole")
 ---     assert(Json.layout({ 1, a = 2 }) == "mixed")
-function Json.layout(t: {any:any}): Json.TableLayout -- declared: key_type
+function Json.layout(t: {any:any}): Json.TableLayout
   return raw.classify(t)
 end
 
@@ -884,7 +884,7 @@ end
 --- other layout. Unlike [`Json.layout`], it scans a marked array, to
 --- find that extent and to report "mixed" for one that holds a key
 --- other than a positive integer.
-function Json.members(t: {any:any}, opts?: Json.MembersOptions): Json.Members -- declared: key_type
+function Json.members(t: {any:any}, opts?: Json.MembersOptions): Json.Members
   local layout, keys, extent = raw.classify(t, true, opts ~= nil and opts.gaps == true)
   return { layout = layout, keys = keys, extent = extent }
 end
@@ -951,8 +951,8 @@ local function at_pointer(pointer: string): string
 end
 
 --- `v` as a table, or nil when it is none.
-local function table_of(v: any): {any: any}? -- declared: key_type
-  if v is {any: any} then return v end -- declared: key_type
+local function table_of(v: any): {any: any}?
+  if v is {any: any} then return v end
   return nil
 end
 
@@ -1229,14 +1229,14 @@ local function last_of(m: Json.Members): integer
 end
 
 --- The highest position of the array `t`, as [`last_of`] says of its members.
-local function last_position(t: {any: any}): integer -- declared: key_type
+local function last_position(t: {any: any}): integer
   return last_of(Json.members(t, GAPS))
 end
 
 --- Whether `t` holds an array's elements, as `encode` would write it:
 --- one marked, or keyed 1 up with or without gaps; "mixed" when it is
 --- neither an array nor an object.
-local function container(t: {any: any}): string -- declared: key_type
+local function container(t: {any: any}): string
   local layout = Json.layout(t)
   if layout == "hole" then return "array" end
   return layout
@@ -1774,7 +1774,7 @@ end
 --- The steps to the children of the table `t`, in order: an array's
 --- elements by position, an object's members by name in byte order; nil
 --- for a table with mixed keys.
-local function steps_under(t: {any: any}): {string | integer}? -- declared: key_type
+local function steps_under(t: {any: any}): {string | integer}?
   local m = Json.members(t, GAPS)
   if m.layout == "mixed" then return nil end
   if m.layout == "object" or #m.keys > 0 then return m.keys end

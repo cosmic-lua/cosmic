@@ -11,7 +11,8 @@ local Test = require("cosmic.test")
 --- The TCP and UDP examples bind on the worker's own loopback.
 Test.policy{ loopback = { "127.0.0.1" } }
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- A server on the loopback at a port the kernel chose: `close` (here, the
 --- `<close>` variable going out of scope) closes its listener. Every wait is
@@ -197,4 +198,4 @@ function Example.with_loopback()
   end)
 end
 
-return Example -- checked: export_not_declared
+return Example

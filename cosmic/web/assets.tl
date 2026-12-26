@@ -356,7 +356,7 @@ function Assets.embedded(): Assets.Source
       if asset ~= nil then return asset end
       local rows = payload_query(
         "SELECT data, sha256, type, gzip, zstd " ..
-          "FROM payload WHERE path = ?",
+          "FROM payload WHERE program = '' AND path = ?",
         { { text = path } })
       if rows == nil then return miss(path, "not held") end
       local row = rows[1]
@@ -369,7 +369,7 @@ function Assets.embedded(): Assets.Source
       return asset
     end,
     paths = function(_self: Assets.Source): {string}
-      local rows = payload_query("SELECT path FROM payload ORDER BY path", {})
+      local rows = payload_query("SELECT path FROM payload WHERE program = '' ORDER BY path", {})
       local list: mut {string} = {}
       for i, row in ipairs(rows or {}) do
         list[i] = row:text(1)

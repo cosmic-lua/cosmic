@@ -390,7 +390,7 @@ local function drop(facts: Flow.Facts, doomed: {string}): Flow.Facts
   return { levels = stack.levels, sizes = stack.sizes, roots = stack.roots, count = count }
 end
 
-local function copy_gone(gone: {string: Scopes.Place}): {string: Scopes.Place}
+local function copy_gone(gone: {string: Scopes.Place}): mut {string: Scopes.Place}
   local out: mut {string: Scopes.Place} = {}
   local n = 0
   for k, v in pairs(gone) do
@@ -416,8 +416,9 @@ function Flow.narrow(f: Flow.State, key: string, narrowed: Type, declared: Type)
   local facts = put(f.facts, key, { type = narrowed, declared = declared }, held ~= nil)
   local gone = f.gone
   if gone[key] ~= nil then
-    gone = copy_gone(gone)
-    gone[key] = nil -- checked: view_written
+    local rest = copy_gone(gone)
+    rest[key] = nil
+    gone = rest
   end
   local paths = f.paths
   if held == nil and is_path(key) then
@@ -547,12 +548,13 @@ local function without(f: Flow.State, id: integer, why: Scopes.Place?): Flow.Sta
   end
   local gone = f.gone
   if why == nil and #old > 0 then
-    gone = copy_gone(gone)
+    local rest = copy_gone(gone)
     for _, k in ipairs(old) do
-      gone[k] = nil -- checked: view_written
+      rest[k] = nil
     end
+    gone = rest
   elseif why ~= nil then
-    gone = copy_gone(gone)
+    local more = copy_gone(gone)
     local marked: mut {string} = {}
     for _, k in ipairs(doomed) do
       marked[#marked + 1] = k
@@ -561,8 +563,9 @@ local function without(f: Flow.State, id: integer, why: Scopes.Place?): Flow.Sta
       marked[#marked + 1] = k
     end
     for _, k in ipairs(marked) do
-      gone[k] = why -- checked: view_written
+      more[k] = why
     end
+    gone = more
   end
   return made(f.live, facts, paths, if next(lens) == nil then NO_LENS else lens end, f.unset, f.unsets, gone)
 end
@@ -723,21 +726,23 @@ function Flow.join(a: Flow.State, b: Flow.State, unite: function(Type, Type): Ty
   local unset = a.unset
   local unsets = a.unsets
   if b.unsets > 0 then
+    -- A copy, made when `b` first adds to what `a` holds.
+    local both: mut {integer: boolean}? = nil
     for id in pairs(b.unset) do
-      if unset[id] ~= true then
-        if unset == a.unset then
-          unset = copy_unset(unset)
-        end
-        unset[id] = true -- checked: view_written
+      if a.unset[id] ~= true then
+        local grown: mut {integer: boolean} = both or copy_unset(a.unset)
+        grown[id] = true
+        both = grown
         unsets = unsets + 1
       end
     end
+    unset = both or unset
   end
-  local gone: {string: Scopes.Place} = {}
+  local gone: mut {string: Scopes.Place} = {}
   local function note(key: string, place: Scopes.Place)
     if lookup(facts, key) == nil and lens[key] == nil then
       local held = gone[key]
-      gone[key] = if held ~= nil then earlier(held, place) else place end -- checked: view_written
+      gone[key] = if held ~= nil then earlier(held, place) else place end
     end
   end
   local noted = 0
@@ -750,11 +755,8 @@ function Flow.join(a: Flow.State, b: Flow.State, unite: function(Type, Type): Ty
     noted = noted + 1
   end
   visited = visited + noted
-  if next(gone) == nil then
-    gone = NO_GONE
-  end
   return made(a.live, facts, paths, if next(lens) == nil then NO_LENS else lens end,
-    unset, unsets, gone)
+    unset, unsets, if next(gone) == nil then NO_GONE else gone end)
 end
 
 --- Whether `a` and `b` hold the same places, narrowed to the same types.

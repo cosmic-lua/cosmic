@@ -313,7 +313,7 @@ end
 --- `run` is counting them; nil otherwise, so shrinking and replay count
 --- nothing.
 local record Counting
-  mut reached?: {string: boolean}
+  mut reached?: mut {string: boolean}
 end
 
 local counting: Counting = {}
@@ -325,7 +325,7 @@ local counting: Counting = {}
 --- does nothing.
 function Fuzz.label(name: string)
   local reached = counting.reached
-  if reached ~= nil then reached[name] = true end -- checked: view_written
+  if reached ~= nil then reached[name] = true end
 end
 
 --- Runs `check` on `input` once, under the budget.
@@ -779,7 +779,7 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
       break
     end
     local draws: mut {Draw} = {}
-    local mine: {string: boolean} = {}
+    local mine: mut {string: boolean} = {}
     local case = case_seed or seeds:int(math.mininteger, math.maxinteger)
     local where = if case_name ~= nil then ("FUZZ_CASE=%s:%d"):format(case_name, case) else
       ("seed=%d iteration=%d"):format(seed, i) end

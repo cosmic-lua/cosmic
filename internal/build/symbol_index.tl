@@ -53,14 +53,14 @@ local record symbol_index
   --- its module never hands out.
   record Index
     modules: mut {string: boolean}
-    exact: {string: {Row}}
-    named: {string: {Row}}
-    members: {string: {Row}}
+    exact: mut {string: mut {Row}}
+    named: mut {string: mut {Row}}
+    members: mut {string: mut {Row}}
     first: mut {string: Row}
     values: mut {string: string}
-    types: {string: Row}
+    types: mut {string: Row}
     exported: mut {string: Row}
-    under: {string: {Row}}
+    under: mut {string: mut {Row}}
     bound: mut {string: string}
     kept: mut {string: boolean}
     --- Adds the rows a name is looked up in just before it is.
@@ -102,13 +102,13 @@ local function need(index: symbol_index.Index, module: string)
 end
 
 --- Adds `row` to the list `map` keeps under `key`.
-local function put(map: mut {string: {symbol_index.Row}}, key: string, row: symbol_index.Row)
+local function put(map: mut {string: mut {symbol_index.Row}}, key: string, row: symbol_index.Row)
   local list = map[key]
   if list == nil then
-    list = {}
-    map[key] = list
+    map[key] = { row }
+  else
+    list[#list + 1] = row
   end
-  list[#list + 1] = row -- checked: view_written
 end
 
 --- Whether `a` was read before `b`: by database, then by row.
@@ -129,7 +129,7 @@ local function add(index: symbol_index.Index, row: symbol_index.Row)
   local module, symbol, source = row.module, row.symbol, row.source_symbol
   if row.kind == "record" or row.kind == "interface" or row.kind == "enum" or
       row.signature:match("^type .* = ") ~= nil then
-    keep_first(index.types, module .. "\n" .. source, row) -- checked: view_as_mut
+    keep_first(index.types, module .. "\n" .. source, row)
     -- The module's record hands out its own `Item` (`items.Item`), not a type `Item` its file declares beside it.
     local key = module .. "\n" .. symbol
     local held = index.exported[key]
@@ -143,7 +143,7 @@ local function add(index: symbol_index.Index, row: symbol_index.Row)
   local parent, last = source:match("^(.*)[.:]([^.:]*)$")
   if parent ~= nil and last ~= nil and (row.kind == "metamethod" or (last:sub(1, 1) ~= "_" and
       (row.kind == "field" or row.kind == "value" or row.kind == "method" or alias_members.is_type(row)))) then
-    put(index.under, module .. "\n" .. parent, row) -- checked: view_as_mut
+    put(index.under, module .. "\n" .. parent, row)
   end
   if not row.shown then
     return
@@ -157,20 +157,20 @@ local function add(index: symbol_index.Index, row: symbol_index.Row)
     local value = alias_members.value_record(row.signature)
     if value ~= nil then index.values[module] = value end
   end
-  put(index.exact, symbol, row) -- checked: view_as_mut
-  if source ~= symbol then put(index.exact, source, row) end -- checked: view_as_mut
+  put(index.exact, symbol, row)
+  if source ~= symbol then put(index.exact, source, row) end
   if symbol == "" then
-    put(index.exact, module, row) -- checked: view_as_mut
+    put(index.exact, module, row)
     return
   end
-  put(index.named, symbol, row) -- checked: view_as_mut
+  put(index.named, symbol, row)
   for at in symbol:gmatch("()[.:]") do
-    put(index.named, symbol:sub(at + 1), row) -- checked: view_as_mut
+    put(index.named, symbol:sub(at + 1), row)
   end
   local dotted = symbol:gsub(":", ".")
   local dotted_source = source:gsub(":", ".")
-  put(index.members, module .. "\n" .. dotted, row) -- checked: view_as_mut
-  if dotted_source ~= dotted then put(index.members, module .. "\n" .. dotted_source, row) end -- checked: view_as_mut
+  put(index.members, module .. "\n" .. dotted, row)
+  if dotted_source ~= dotted then put(index.members, module .. "\n" .. dotted_source, row) end
 end
 
 --- The rows of `lists`, in order, each module and symbol once.

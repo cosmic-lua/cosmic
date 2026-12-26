@@ -236,7 +236,8 @@ sed -E 's/.*"x":(-?[0-9]+),"y":([0-9]+),"width":([0-9]+),"height":([0-9]+).*/pla
 echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 ```
 
-`label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens: which window is in front, which one moved, and more.
+`label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens: which window is in front, which one moved, and more. A program of yours in `desktop.tl` runs from the start of the desktop, so it can read them
+and lay out the windows your way, by keys of yours too: `cosmic docs desktop-apps` has one.
 
 A window with a talk in it has two more files. What you write to `in` is a message to the agent there, which says that it came from a line in a terminal, and `session` gives
 each message as JSON, then the next ones as they come:
@@ -281,6 +282,8 @@ Open.run({
 
 A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits in the message box, with the line.
 `cosmic docs cosmic.open` tells more.
+
+On a phone, select text in a page, a file or a terminal, and then press the microphone: what you say goes to the agent with the text, and with its file and line.
 
 Press what is selected, and more is selected: from the word to the text in quotes, the line and the block, and then the word again. On a phone a tap
 selects the word first. What these presses go through is yours too, in the second list of `open.tl`. With this, the whole function comes after the block:

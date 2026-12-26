@@ -625,7 +625,7 @@ local function test_tables_are_classified_by_their_keys()
     "zero key")
   assert(encode_failure({ [{}] = 1 }) == "json: cannot encode a table with a table key", -- checked: literal_needs_type
     "table key")
-  local marked = Json.array({ 1 }) as {any: any} -- declared: key_type -- checked: cast_refused
+  local marked = Json.array({ 1 }) as mut {any: any} -- declared: key_type -- checked: cast_refused
   marked.x = 1
   assert(encode_failure(marked) == "json: cannot encode an array with a string key", "marked with a string key")
   assert(encoded(setmetatable({ x = 1 }, { __index = function(): integer return 2 end })) == '{"x":1}', "another metatable encodes the raw contents") -- checked: setmetatable_call
@@ -1188,7 +1188,8 @@ end
 --- walks over a decoded value each decide by.
 local function test_layout_classifies_a_table_as_encode_does()
   assert(Json.layout({}) == "object", "an unmarked empty table is an object")
-  assert(Json.layout(Json.array()) == "array", "a marked one is an array")
+  local none: {string} = Json.array()
+  assert(Json.layout(none) == "array", "a marked one is an array")
   assert(Json.layout({ 1, 2, 3 }) == "array")
   assert(Json.layout({ b = 1, a = 2 }) == "object")
   assert(Json.layout({ [1] = 1, [3] = 3 }) == "hole")
@@ -1218,11 +1219,12 @@ local function test_members_lists_what_a_walk_visits()
   assert(#dense.keys == 0 and dense.extent == 2, "a marked array with no gap lists no keys")
   local mixed = Json.members({ 1, a = 2 })
   assert(mixed.layout == "mixed" and #mixed.keys == 0 and mixed.extent == 0)
-  assert(Json.members(Json.array()).extent == 0)
+  local none: {string} = Json.array()
+  assert(Json.members(none).extent == 0)
   -- A marked array that holds a key no array has is mixed, as `encode`
   -- refuses it, and only a request for gaps lists a gap's keys.
   for _, stray in ipairs({ "x", 0, -1, 1.5, true }) do
-    local odd: mut {any: any} = Json.array({ 1 }) as {any: any} -- declared: key_type*2 -- checked: cast_refused
+    local odd: mut {any: any} = Json.array({ 1 }) as {any: any} -- declared: key_type -- checked: cast_refused
     odd[stray] = 2
     local m = Json.members(odd)
     assert(m.layout == "mixed" and #m.keys == 0 and m.extent == 0, tostring(stray))
@@ -1234,7 +1236,7 @@ local function test_members_lists_what_a_walk_visits()
   bordered[2] = nil
   bordered[5] = 5
   assert(Json.layout(bordered) == "hole", "a border is not the extent")
-  local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, { gaps = true }) -- declared: key_type -- checked: cast_refused*2
+  local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, { gaps = true }) -- checked: cast_refused*2
   assert(far.layout == "array" and far.extent == (1 << 40) and #far.keys == 1)
 end
 

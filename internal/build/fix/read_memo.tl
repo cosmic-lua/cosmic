@@ -4,10 +4,8 @@
 --- tree checks read of it. A row holds all three as [`internal.build.check_memo`] encodes rows; one that does not decode is a miss.
 ---
 --- What each comment line sees declared is held once for each distinct set of names, since many lines share one, and
---- each set holds only its own names: the names every comment sees (`everywhere`) are held once, and each set inherits
---- them again when it is read ([`SyntaxLinkText.seeing`]).
+--- each set holds only its own names: the names every comment sees (`everywhere`) are held once.
 local LinkText = require("internal.cosmic.link_text")
-local SyntaxLinkText = require("internal.build.syntax_link_text")
 local SyntaxLinks = require("internal.build.syntax_links")
 local check_memo = require("internal.build.check_memo")
 local type near = require("internal.build.fix.near")
@@ -164,11 +162,11 @@ function ReadMemo.decode(text: string, light?: boolean): ReadMemo.Read?
     elseif kind == "set" then
       local id = math.tointeger(tonumber(row[2] or ""))
       if id == nil then return nil end
-      local names = SyntaxLinkText.seeing(everywhere)
+      local names: mut {string: boolean} = {}
       for j = 3, #row do
         names[row[j]] = true
       end
-      sets[id] = { names = names, aliases = {} }
+      sets[id] = { names = names, everywhere = everywhere, aliases = {} }
     elseif kind == "alias" then
       local set = sets[math.tointeger(tonumber(row[2] or "")) or 0]
       if set == nil then return nil end

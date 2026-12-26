@@ -95,11 +95,12 @@ end
 
 --- What a raise leaves for the handler of `xpcall`: an abort as it is, any
 --- other raise as its message and stack.
-local function traced(err: any): any
-  if Response.aborted(err) ~= nil then return err end
+local function traced(err: any): string | Response.Abort
+  local abort = Response.aborted(err)
+  if abort ~= nil then return abort end
   -- A layer below has traced it: the first stack is the one that matters.
-  if err is string and err:find("\nstack traceback:", 1, true) ~= nil then return err end -- checked: any_use
-  return errors.trace(tostring(err), 2) -- checked: any_use
+  if err is string and err:find("\nstack traceback:", 1, true) ~= nil then return err end
+  return errors.trace(tostring(err), 2)
 end
 
 --- The response for the fault `trace`, which `req` raised.

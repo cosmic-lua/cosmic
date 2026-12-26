@@ -11,13 +11,12 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  let r=relay(origin,'127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);console.log(r.said);
  const URL_=`--relay=ws://127.0.0.1:1099/`,t=await L.open(d+'/browser'),{p}=t;await p.goto(base+'your/wireguard-client');await t.idle();assert.match(await t.text(),/no program to install/);
  const put=name=>p.evaluate(([n,s])=>tab.kernel.write(n,new TextEncoder().encode(s)),[name,fs.readFileSync(`${d}/${name}`,'utf8')]);
- const count=()=>p.evaluate(()=>document.querySelector('.term').innerText.split("relay's token: ").length);
- // Types `line`, goes on without a passkey where that is asked, and waits for the question of the token.
- const asks=async line=>{const n=await count();await t.type(line);await p.waitForFunction(n=>document.querySelector('.term').innerText.split("relay's token: ").length>n||/goes on without: $/.test(document.querySelector('.term').innerText.trimEnd()+' '),n);if(await count()===n){await p.keyboard.type('n');await p.keyboard.press('Enter');await p.waitForFunction(n=>document.querySelector('.term').innerText.split("relay's token: ").length>n,n);}};
+ // Types `line`, and waits for the question of the token: what is typed before it may be shown.
+ const asks=async line=>{await t.type(line);await p.waitForFunction(()=>tab.front().asking?.hidden);};
  const up=async(words,typed=token)=>{const was=(await t.text()).length;if(typed===null)await t.type('cosmic wireguard up '+words);else{await asks('cosmic wireguard up '+words);await p.keyboard.type(typed);await p.keyboard.press('Enter');}await t.idle(90000);const said=(await t.text()).slice(was);console.log(said);return said};
  const ways=(...asks)=>p.evaluate(async asks=>{const r=[];for(const [h,a] of asks)r.push(await tab.kernel.route(h,a).catch(e=>e.message));return r.join()},asks);
  assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);assert.match(await t.run('cosmic wireguard up'),/has no tunnel yet/);
- const lets=()=>t.lets('plain 127.0.0.1:1099','plain 127.0.0.1:1098','plain 10.77.0.1:80','plain nas.home.test:80','plain public.example.com:80');
+ const lets=()=>t.lets('plain 127.0.0.1:1099','plain 127.0.0.1:1098','plain 10.77.0.1:80','plain 10.77.0.1:81','plain nas.home.test:80','plain public.example.com:80');
  await put('home.conf');await put('full.conf');
  // The relay is asked for as any host is, the last one that is named, before its token.
  await t.type('cosmic wireguard up home.conf --relay=wss://ok.example/ --relay ws://127.0.0.1:1099/');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]');assert.match(await p.innerText('#ask .text'),/Let this tab connect to 127\.0\.0\.1:1099\?/);
@@ -33,6 +32,16 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.match(await t.run('cosmic fetch http://10.77.0.1/one'),/hello from the far side, at \/one/);
  assert.match(await t.run('cosmic fetch http://nas.home.test/two'),/far side, at \/two/);
  assert.match(await t.run('cosmic fetch http://10.77.0.1/large | wc -c'),/4194304/);
+ // A machine that speaks first, ten times, and each time hears what is written before the connection ends.
+ await p.evaluate(()=>tab.kernel.write('greet.tl',new TextEncoder().encode(`local Net = require("cosmic.net")
+for i = 1, 10 do
+  local conn <close> = assert(Net.connect(Net.tcp("10.77.0.1", 81)))
+  local first, _ = conn:read()
+  assert(conn:write("round " .. tostring(i) .. "\\n"))
+  local said, _ = conn:read()
+  print(first == "welcome\\n", if said is string then said else "nothing" end)
+end`)));
+ {const said=await t.run('cosmic greet.tl');assert.equal(said.split(/true\s+you said round \d+/).length,11,said);}
  assert.equal(await ways(['10.77.0.1',false],['nas.home.test',false],['nas.home.test',true],['elsewhere.example.com',false],['elsewhere.example.com',true]),'node,node,node,browser,browser');
  await p.evaluate(()=>{tab.browse('nas.home.test/three')});await until(()=>p.frames().some(f=>f.parentFrame()));await p.waitForTimeout(2500);
  assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/far side, at \/three/);await p.screenshot({path:d+'/site.png'});
