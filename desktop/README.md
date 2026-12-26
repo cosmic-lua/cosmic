@@ -20,7 +20,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary: the page asks before it opens
-  a site or reaches a host, and the models are the only hosts it has unasked. A yes is for all agents and pages: the secret `hosts` keeps
+  a site or reaches a host, and the models are the only hosts it has unasked. A yes is for all agents and apps: the secret `hosts` keeps
   it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
@@ -29,25 +29,26 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
   and the files' names, and the calls, which are written there once, as types with their descriptions.
 - All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in [`agent.js`]): an agent as
-  the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, a drawing as `cosmic.desk(call, args)`, and a program at the
-  socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
-  `cosmic.on` hear of it.
+  the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
+  socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait`
+  hears of it.
 - [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
   `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. What is written to the `body` of an editor or a
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/3/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
-- A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
-  the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it reach,
-  and the two above; what goes wrong in it is told to the agent, which tries it with
-  `script`. It has the look of the desktop, whose variables every page of a file can use, and so has a page that uses them or has no style. Any other page of a file can do the same. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
-  or the last two starts did not last, and is there again at the start after.
-- An app may be Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
+- A page that an agent draws shows what is in it. Its scripts read nothing else: no file, no site, no command, and none of the calls above.
+  A link asks the person each time, unless its host has a yes. A site of the tailnet or the tunnel then opens in its window, and any other
+  in a tab of the browser. What goes
+  wrong in it is told to the agent, which tries it with `script`. It has the look of the desktop, whose variables every page of
+  a file can use, and so has a page that uses them or has no style.
+- An app is Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
   runs it and draws that, from a closed list of parts, so no markup, style, address or script of the app's comes to the page: its window needs no
   wall, and works in every browser. The program has an agent's rights, whoever wrote it: the person is asked for each host, and
-  what was in a file before it changed it stays in `.old/`. A lock or `cosmic download` starts it again.
+  what was in a file before it changed it stays in `.old/`. A lock or `cosmic download` starts it again. Apps open again with
+  the desktop, unless the address has `?plain` or the last two starts did not last, and are there again at the start after.
   [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
-- Such an app may draw on a canvas ([`Ui.surface`]). The page hands the canvas to the program's worker, where [`surface.js`] draws what the
+- An app may draw on a canvas ([`Ui.surface`]). The page hands the canvas to the program's worker, where [`surface.js`] draws what the
   program says, from a closed list, so a frame waits for nothing that the page does. [`apps/plot.tl`] plots a CSV file with it, and
   [`tests/surface.cjs`] tests it.
   With WebGPU the app may give a shader as well, which [`shader.js`] draws in the same worker. It reaches the bytes of its app alone. The one
@@ -73,20 +74,23 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
   desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
-- [`comment.js`] offers a button for words that the person selects in a talk, a file or a terminal while a chat is open: they
-  stand above the message field with where they are from, and go with the next message.
+- [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
+  the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
 - [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
   key that the tab holds, and the words come into the message field, to be read before they are sent.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
   cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
-  to one another before the person must do something for them, as each costs money. So a page writes to an agent only where
-  the person clicks in it, one `agent` or `tell` for each click, which [`frame.html`] tells and no script of a page can
-  feign. A chat that is closed opens again with
+  to one another before the person must do something for them, as each costs money. So an app writes to an agent only after the
+  person pressed a button in it, or Enter in a field, one `agent` or `tell` for each press, which [`views.js`] tells. A chat that is closed opens again with
   `open chat N`, and its program ends a minute after its last turn, until the next.
 - [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
+- On a phone ([`phone.js`]) one window has the whole screen. Its title bar lies at the bottom, with a button that counts the windows. That
+  button, or a tap on the bar, lists them, and a swipe along the bar goes to the next one. Under a terminal lies a row of buttons ([`taps.js`]):
+  the lines entered last, or, after a tap on a file, a site or a line, what can be done with it, as [`cmd/cosmic/tabos/tap.tl`] says.
+  Each button shows the whole line that it enters. [`tests/phone.cjs`] and [`tests/taps.cjs`] test this.
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
@@ -101,6 +105,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
   its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
+- `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand; `cosmic update`
+  loads the newer one. A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
+  person's to run ([`cmd/cosmic/tabos/commands.tl`]).
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
@@ -111,6 +118,7 @@ A link can bring the key to join a tailnet with ([`invite.js`]):
 with `&control-key=mkey:…` where that server does not let a page read its key. The page names the server and asks first.
 What follows the `#` reaches no server, and the page takes it out of the address bar at once; the browser's history may
 still hold it, so make a key that serves once and ends soon. [`tests/exit.cjs`] tests the link and the exit node.
+`https://use.cosmic.as/#invite=CODE`, which `cosmic store invite NAME` makes, offers to store the desktop.
 
 `cosmic wireguard up home.conf --relay=wss://relay.example.com/` brings up a tunnel to a plain WireGuard peer, with a
 tailnet or without one. A browser sends no UDP, so `cosmic wireguard relay` has to run on a machine that reaches the
@@ -132,10 +140,12 @@ token: those go by the browser. The config and the token lie with the node's key
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
+[`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
+[`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
@@ -145,19 +155,23 @@ token: those go by the browser. The config and the token lie with the node's key
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
+[`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
+[`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/apps.cjs`]: tests/apps.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
+[`tests/phone.cjs`]: tests/phone.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
+[`tests/taps.cjs`]: tests/taps.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`Ui.surface`]: ../cosmic/ui.tl

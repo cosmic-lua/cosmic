@@ -199,7 +199,7 @@ local function test_a_checkout_runs_what_no_shared_verdict_answers_for(tmp: stri
   -- the module's tests ran in this checkout before, as CI's checked
   -- suite does in a checkout the local suite ran in. Where an artifact
   -- runs the tool, the launcher is among the parts it names; and so is
-  -- what every closure store holds alike, by its bytes, which moves the
+  -- what every closure store holds alike, which moves the
   -- key of every test that does not declare `store` when it moves.
   assert(Fs.write(tmp .. "/first/suite/data.txt", "five\n"))
   local asked = said("asked", tmp .. "/first", "4 ran, 1 stood", { "--census" })

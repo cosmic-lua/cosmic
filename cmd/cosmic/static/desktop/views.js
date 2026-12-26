@@ -1,5 +1,5 @@
-// The window of an app that is Teal alone, the file apps/NAME.tl (cosmic/ui.tl). The program runs with an agent's rights, as what
-// a page of an agent's runs does. It says what the window shows as data, a line of JSON for each view, and hears what the person
+// The window of an app that is Teal alone, the file apps/NAME.tl (cosmic/ui.tl). The program runs with an agent's rights. It
+// says what the window shows as data, a line of JSON for each view, and hears what the person
 // does there. Each part is one of PARTS, which this page makes: no markup, style, address or script of the app's comes here, so
 // its window needs no wall as a drawn page does.
 import {plainly} from './agent.js';

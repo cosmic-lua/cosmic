@@ -1,7 +1,8 @@
 // Keeps desktops that their owners sealed: boxes of numbered contents, each with a public key for its name.
 //
 // It can open none of what it holds. Who has a box's private key may read, write and delete it, and no one else learns that it is
-// there. `desk` boxes hold a desktop; `door` boxes hold, sealed by a passkey, the key of one. To make a box takes an invite.
+// there. `desk` boxes hold a desktop; `door` boxes hold, sealed by a passkey, the key of one. To make a box takes an invite. The desk that
+// the first invite made is the owner's: its key makes the other invites, sees how much each holds, and ends them.
 //
 //   POST   /1/KEY              {"invite", "kind"}: makes the box
 //   GET    /1/KEY              the number, time and pieces of what it holds now, and of what it held before
@@ -9,6 +10,13 @@
 //   GET    /1/KEY/piece/HASH
 //   PUT    /1/KEY/NUMBER       {"pieces": [HASH]}: these are now what it holds, where NUMBER is the next one
 //   DELETE /1/KEY              forgets all of it, and KEY makes no other box
+//
+// For the owner's KEY alone:
+//
+//   PUT    /1/KEY/invite/NAME  {"hash"}: an invite by that name, whose code has that SHA-256; it takes the place of one that holds nothing
+//   GET    /1/KEY/invite/NAME  what came of it
+//   DELETE /1/KEY/invite/NAME  ends it, with the boxes that it made
+//   GET    /1/KEY/invites      the first of them by name, and with /NAME those after it
 //
 // Every request says `Authorization: Cosmic TIME HASH SIGNATURE`: milliseconds since 1970, the SHA-256 of the body, and the Ed25519
 // signature by KEY of the text that `signed` makes. All but the time is in hex.
@@ -19,8 +27,10 @@ const PIECE_MOST = 1 << 20, ASK_MOST = 64 << 10, DOOR_MOST = 4096, SKEW_MS = 300
 const PIECES_MOST = 512;
 /** What a box may write in a day: so many times, and so many times its size. All boxes share what the account may write and read in one. */
 const WRITES_MOST = {desk: 6000, door: 100}, DAY_TIMES = 16;
-/** The most boxes that an invite makes in all, those that are gone among them. */
-const MADE_MOST = 100;
+/** What an invite may have: so many desks and doors at a time, and the most bytes that a desk of it holds. */
+const OWNER = {desk: 1, door: 40, bytes: 200e6}, GUEST = {desk: 1, door: 8, bytes: 50e6};
+/** The most boxes that an invite makes in all, those that are gone among them; how long it may make a desk; and how many are told at once. */
+const MADE_MOST = 100, UNUSED_MS = 7 * DAY_MS, PAGE = 100;
 const ORIGINS = /^(https:\/\/(use\.cosmic\.as|cosmic-desktop\.cosmic-as\.workers\.dev)|http:\/\/localhost:\d+)$/;
 
 const encoder = new TextEncoder();
@@ -46,22 +56,18 @@ export default {
   },
 };
 
-/** Every invite is a secret of the Worker, `INVITE_` and a name: {"hash", "desk", "door", "bytes"}. */
-const invites = env => Object.keys(env).filter(name => name.startsWith('INVITE_')).flatMap(name => {
-  try {
-    const {hash, ...most} = JSON.parse(env[name]);
-    if (/^[0-9a-f]{64}$/.test(hash) && ['desk', 'door', 'bytes'].every(what => Number.isSafeInteger(most[what]))) return [{hash, ...most}];
-  } catch { /* The error quotes the secret. */ }
-  console.error(`${name} is no invite`);
-  return [];
-});
+/** The one list of invites. */
+const list = env => env.INVITES.get(env.INVITES.idFromName(''));
+const box_of = (env, key) => env.BOX.get(env.BOX.idFromName(key));
+/** Invites as the owner is told of them. */
+const told = (env, rows) => Promise.all(rows.map(async ({name, until, desk, made}) => ({name, until, made, desk: desk && await box_of(env, desk).brief()})));
 
 /** Lets through what the box's own key signed: nothing else reaches a box. The body is read here, as a box that waits for one costs. */
 async function ask(request, env) {
   const {method, headers} = request;
   if (!(await env.LIMIT.limit({key: headers.get('cf-connecting-ip') ?? ''})).success) return refuse(429, 'too many requests', {wait: 60});
   const {pathname, search, host} = new URL(request.url);
-  const [, key, what, number] = /^\/1\/([0-9a-f]{64})(?:\/(?:piece\/([0-9a-f]{64})|([1-9][0-9]{0,14})))?$/.exec(pathname) ?? [];
+  const [, key, what, number, name, all, after] = /^\/1\/([0-9a-f]{64})(?:\/(?:piece\/([0-9a-f]{64})|([1-9][0-9]{0,14})|invite\/([a-z0-9][a-z0-9-]{0,39})|(invites)(?:\/([a-z0-9][a-z0-9-]{0,39}))?))?$/.exec(pathname) ?? [];
   if (!key || search) return refuse(404, 'no such address');
   const [, time, hash, signature] = /^Cosmic ([0-9]{13}) ([0-9a-f]{64}) ([0-9a-f]{128})$/.exec(headers.get('authorization') ?? '') ?? [];
   if (!time) return refuse(401, 'the request is not signed');
@@ -73,10 +79,31 @@ async function ask(request, env) {
   // The device's clock may be wrong: it learns what time it is here.
   if (Math.abs(Date.now() - Number(time)) > SKEW_MS) return refuse(401, 'the request is of another time', {now: Date.now()});
 
-  const box = env.BOX.get(env.BOX.idFromName(key));
+  const box = box_of(env, key);
+  if (name || all) {
+    if (!await box.owns()) return refuse(403, 'only the owner of the store invites');
+    if (all && method === 'GET') {
+      const rows = await list(env).page(after ?? '');
+      return say(200, {now: Date.now(), invites: await told(env, rows), more: rows.length === PAGE});
+    }
+    if (name && method === 'GET') {
+      const [one] = await told(env, await list(env).one(name));
+      return one ? say(200, {now: Date.now(), ...one}) : refuse(404, 'no such invite');
+    }
+    if (name && method === 'DELETE') {
+      // Where this is cut off, the invite makes no more, and asking again ends it.
+      const one = await list(env).ending(name);
+      if (!one) return refuse(404, 'no such invite');
+      await Promise.all(one.keys.map(key => box_of(env, key).end(key, true)));
+      // By its hash, as another may have the name by now.
+      await list(env).ended(one.hash);
+      return say(200, {});
+    }
+    if (!(name && method === 'PUT')) return refuse(405, 'no such request');
+  }
   if (method === 'GET') return what ? box.give(what) : number ? refuse(405, 'no such request') : box.tell();
   if (method === 'DELETE' && !what && !number) return box.end(key);
-  if (!(method === 'PUT' ? what || number : method === 'POST' && !what && !number)) return refuse(405, 'no such request');
+  if (!(method === 'PUT' ? what || number || name : method === 'POST' && !what && !number)) return refuse(405, 'no such request');
   const length = headers.get('content-length'), most = what ? PIECE_MOST : ASK_MOST;
   if (!length) return refuse(411, 'say how long the body is');
   if (Number(length) > most) return refuse(413, 'the request is too large');
@@ -87,11 +114,14 @@ async function ask(request, env) {
   let said;
   try { said = JSON.parse(new TextDecoder().decode(bytes)); } catch { return refuse(400, 'the body is no JSON'); }
   if (number) return box.hold(Number(number), said?.pieces);
+  if (name) {
+    if (typeof said?.hash !== 'string' || !/^[0-9a-f]{64}$/.test(said.hash)) return refuse(400, 'say the hash of its code');
+    const added = await list(env).add(name, said.hash);
+    return added ? say(201, added) : refuse(409, 'that invite is in use');
+  }
   const {invite, kind} = said ?? {};
   if (typeof invite !== 'string' || (kind !== 'desk' && kind !== 'door')) return refuse(400, 'say the invite, and desk or door');
-  const by = await sha256(encoder.encode(invite)), allows = invites(env).find(one => one.hash === by);
-  if (!allows) return refuse(403, 'no such invite');
-  return box.make(key, kind, by, allows[kind], kind === 'door' ? DOOR_MOST : allows.bytes);
+  return box.make(key, kind, await sha256(encoder.encode(invite)));
 }
 
 /** One box. What it checks and what it then writes are never apart: nothing is awaited between them. */
@@ -113,6 +143,11 @@ export class Box extends DurableObject {
     return this.none(box) ?? say(200, {kind: box.kind, most: box.most, held: this.held()});
   }
 
+  /** Whether this is the owner's desk: `OWNER` is the SHA-256 of the first invite's code, a secret of the Worker. */
+  owns() { const box = this.about(); return Boolean(box && !box.gone && box.kind === 'desk' && box.invite === this.env.OWNER); }
+  /** How large its newest content is and when it came, for the owner: null for no content. */
+  brief() { const box = this.about(), [newest] = box && !box.gone ? this.held() : []; return newest ? {size: newest.size, at: newest.at} : null; }
+
   give(name) {
     const none = this.none(this.about());
     if (none) return none;
@@ -121,12 +156,12 @@ export class Box extends DurableObject {
   }
 
   /** Where this is cut off, the invite has counted a box that is not there: asking again with the same key makes it. */
-  async make(key, kind, invite, count, most) {
+  async make(key, kind, invite) {
     if (this.about()) return refuse(409, 'that key has or had a box');
-    const why = await this.env.INVITE.get(this.env.INVITE.idFromName(invite)).take(key, kind, count);
+    const {why, bytes} = await list(this.env).take(invite, key, kind);
     if (why) return refuse(403, why);
     if (this.about()) return refuse(409, 'that key has or had a box');
-    this.table({kind, invite, most, gone: 0});
+    this.table({kind, invite, most: kind === 'door' ? DOOR_MOST : bytes, gone: 0});
     return say(201, {});
   }
   table({kind, invite, most, gone}) {
@@ -140,13 +175,14 @@ export class Box extends DurableObject {
     });
   }
 
-  /** Where this is cut off, asking again ends it: the box is gone from its first step on. */
-  async end(key) {
+  /** Where this is cut off, asking again ends it: the box is gone from its first step on. With `ever`, one that is about to be made is not. */
+  async end(key, ever) {
     const box = this.about();
+    if (!box && ever) this.table({kind: 'desk', invite: '', most: 0, gone: 2});
     if (!box) return this.none(box);
     if (box.gone === 2) return say(200, {});
     this.ctx.storage.transactionSync(() => this.sql.exec('UPDATE box SET gone = 1; DELETE FROM piece; DELETE FROM held'));
-    await this.env.INVITE.get(this.env.INVITE.idFromName(box.invite)).back(key);
+    await list(this.env).back(key);
     // For the room that they took. That the box was there stays, so that a device that had it hears so.
     await this.ctx.storage.deleteAll();
     if (!this.about()) this.table({...box, gone: 2});
@@ -223,17 +259,59 @@ export class Box extends DurableObject {
   }
 }
 
-/** The boxes that one invite made: a key is one box, of one kind. */
-export class Invite extends DurableObject {
-  /** Counts a box of `kind`, of which there may be `most`: why there may be no more, or undefined. */
-  take(key, kind, most) {
-    const {sql} = this.ctx.storage, one = (text, ...values) => sql.exec(text, ...values).toArray()[0];
-    sql.exec('CREATE TABLE IF NOT EXISTS made (key TEXT PRIMARY KEY, kind TEXT, gone INTEGER)');
-    const made = one('SELECT kind, gone FROM made WHERE key = ?', key);
-    if (made) return made.kind === kind && !made.gone ? undefined : 'that key has or had another box';
-    if (one('SELECT count(*) AS count FROM made WHERE kind = ? AND NOT gone', kind).count >= most) return `the invite has made all the ${kind}s that it may`;
-    if (one('SELECT count(*) AS count FROM made').count >= MADE_MOST) return 'the invite is used up';
-    sql.exec('INSERT INTO made VALUES (?, ?, 0)', key, kind);
+/** All invites, and the boxes that each made: a key is one box, of one kind. */
+export class Invites extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    // `until` is when it stops to make a desk, and `ending` is 1 while it is deleted.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS invite (name TEXT PRIMARY KEY, hash TEXT UNIQUE, until INTEGER, ending INTEGER) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS made (key TEXT PRIMARY KEY, invite TEXT, kind TEXT, gone INTEGER) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS made_by ON made (invite, kind, gone)`);
   }
-  back(key) { this.ctx.storage.sql.exec('UPDATE made SET gone = 1 WHERE key = ?', key); }
+  rows(text, ...values) { return this.sql.exec(text, ...values).toArray(); }
+
+  /** Counts a box of `kind` for the invite whose code has that `hash`: the most bytes of a desk, or why there may be no more. */
+  take(hash, key, kind) {
+    const owner = hash === this.env.OWNER, [invite] = this.rows('SELECT until, ending FROM invite WHERE hash = ?', hash), may = owner ? OWNER : GUEST;
+    if (!owner && (!invite || invite.ending)) return {why: 'no such invite'};
+    const [there] = this.rows('SELECT invite, kind, gone FROM made WHERE key = ?', key);
+    if (there) return there.invite === hash && there.kind === kind && !there.gone ? {bytes: may.bytes} : {why: 'that key has or had another box'};
+    const made = this.rows('SELECT kind, gone FROM made WHERE invite = ?', hash);
+    if (!owner && kind === 'desk' && Date.now() > invite.until) return {why: 'the invite is over: ask for another'};
+    if (!owner && kind === 'door' && !made.some(one => one.kind === 'desk' && !one.gone)) return {why: 'a door needs a desk'};
+    if (made.filter(one => one.kind === kind && !one.gone).length >= may[kind]) return {why: `the invite has made all the ${kind}s that it may`};
+    if (made.length >= MADE_MOST) return {why: 'the invite is used up'};
+    this.sql.exec('INSERT INTO made VALUES (?, ?, ?, 0)', key, hash, kind);
+    return {bytes: may.bytes};
+  }
+  back(key) { this.sql.exec('UPDATE made SET gone = 1 WHERE key = ?', key); }
+
+  /** Makes the invite `name`: whether it `replaced` one, whose code serves no more, or null where that has boxes. */
+  add(name, hash) {
+    const [there] = this.rows('SELECT hash, ending FROM invite WHERE name = ?', name);
+    // The answer to the same request may have been lost.
+    if (there?.hash === hash && !there.ending) return {replaced: false};
+    if (hash === this.env.OWNER || this.rows('SELECT 1 FROM invite WHERE hash = ?', hash).length || (there && (there.ending || this.live(there.hash).length))) return null;
+    if (there) this.ended(there.hash);
+    this.sql.exec('INSERT INTO invite VALUES (?, ?, ?, 0)', name, hash, Date.now() + UNUSED_MS);
+    return {replaced: Boolean(there)};
+  }
+  live(hash) { return this.rows('SELECT key FROM made WHERE invite = ? AND NOT gone', hash).map(({key}) => key); }
+  /** Has the invite make nothing more: its hash and the keys of its boxes, or null where there is no such invite. */
+  ending(name) {
+    const [there] = this.rows('UPDATE invite SET ending = 1 WHERE name = ? RETURNING hash', name);
+    return there ? {hash: there.hash, keys: this.live(there.hash)} : null;
+  }
+  ended(hash) {
+    this.sql.exec('DELETE FROM made WHERE invite = ?', hash);
+    this.sql.exec('DELETE FROM invite WHERE hash = ?', hash);
+  }
+  /** `made` is whether it ever made a desk, and `desk` the key of the one that it has, or null. */
+  told(where, value) {
+    return this.rows(`SELECT name, until, (SELECT key FROM made WHERE invite = hash AND kind = 'desk' AND NOT gone) AS desk,
+      EXISTS (SELECT 1 FROM made WHERE invite = hash AND kind = 'desk') AS made FROM invite WHERE ${where} ORDER BY name LIMIT ${PAGE}`, value).map(row => ({...row, made: row.made === 1}));
+  }
+  one(name) { return this.told('name = ?', name); }
+  page(after) { return this.told('name > ?', after); }
 }

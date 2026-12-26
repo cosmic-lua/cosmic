@@ -1,11 +1,11 @@
 // A remark on words that are selected, in a talk, a file or a terminal: a button beside them puts the words above the message
-// that the person writes, with the place where they stand.
+// that the person writes, with the place where they stand. `LINE | comment WORDS` in a terminal does so with what the line prints.
 const WORDS_MOST = 1500, NAME_MOST = 120;
 
 /** `words` with where they are from, as the message says it. */
-export function quoted({words, from}) {
+export function quoted({words, from, most = WORDS_MOST}) {
   words = words.replace(/\r\n?/g, '\n').replace(/[^\S\n]+$/gm, '').replace(/^\n+|\n+$/g, '');
-  if (words.length > WORDS_MOST) words = words.slice(0, WORDS_MOST * .7) + ' … ' + words.slice(-WORDS_MOST * .3);
+  if (words.length > most) words = words.slice(0, most * .7) + ' … ' + words.slice(-most * .3);
   return words.split('\n').map(line => `> ${line}`).join('\n') + `\n(${from.slice(0, NAME_MOST)})\n`;
 }
 
@@ -24,13 +24,14 @@ async function selected(page) {
     return {words: page.bare(value.slice(start, end)), from: `${JSON.stringify(w.key.replace(/^edit /, ''))}, ${lines(value, start, end)}`, w, at: null, field};
   }
   if (!chosen.rangeCount || chosen.isCollapsed) return null;
-  const range = chosen.getRangeAt(0), of = node => (node.nodeType === 1 ? node : node.parentElement)?.closest('.theirs, .mine, .page, .text, .term');
+  const range = chosen.getRangeAt(0), of = node => (node.nodeType === 1 ? node : node.parentElement)?.closest('.theirs, .mine, .page, .text, .term, .window > .body');
   const within = of(range.startContainer), w = within && page.holds(within), words = chosen.toString();
   // Words of two messages, or of two windows, have no one place.
   if (!w || of(range.endContainer) !== within || !words.trim()) return null;
   const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = from => ({words: page.bare(words), from, w, at});
   if (within.matches('.talk *') && !within.closest('.term')) return said(within.matches('.mine') ? (/^(“[^]*?” says: |From [^]*?:\n\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that') : 'you wrote that');
   if (within.closest('.term')) return said(`in the terminal of window ${w.id}`);
+  if (within.matches('.body')) return said(`in window ${w.id}, ${JSON.stringify(w.name ?? w.heading())}`);
   const path = JSON.stringify(w.key.replace(/^text /, ''));
   if (within.matches('.text')) { const before = range.cloneRange(); before.selectNodeContents(within); before.setEnd(range.startContainer, range.startOffset); const start = before.toString().length; return said(`${path}, ${lines(within.textContent, start, start + words.length)}`); }
   // Rendered: its line is known where the file has the words once.
@@ -39,7 +40,8 @@ async function selected(page) {
 }
 
 /** Puts the button beside each selection. `page` has `holds(node)`, the window around it; `bare(text)`, with no keys in it;
- *  `chat(w)`, the talk that takes a remark on `w`, or none; and `front(w)`. */
+ *  `chat(w)`, the window of the talk that takes a remark on `w`,
+ *  which it opens where there is none; `may(w)`, whether one can; and `front(w)`. */
 export function commenting(page) {
   const button = document.createElement('button');
   Object.assign(button, {id: 'comment', textContent: 'Comment', hidden: true}); document.body.append(button);
@@ -47,7 +49,7 @@ export function commenting(page) {
   const look = async () => {
     const mine = ++turn, got = await selected(page).catch(() => null);
     if (mine !== turn) return;
-    now = got && page.chat(got.w) ? got : null; button.hidden = !now;
+    now = got && page.may(got.w) ? got : null; button.hidden = !now;
     if (!now) return;
     const box = got.field?.getBoundingClientRect(), {offsetWidth: width, offsetHeight: height} = button;
     // A field does not tell where its selection is: the button goes to where the pointer was last, if that is in it.
