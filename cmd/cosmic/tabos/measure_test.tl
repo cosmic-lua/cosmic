@@ -43,8 +43,9 @@ end
 local function test_only_words_of_the_program_are_kept(tmp: string)
   local kept = Measure.at(tmp)
   assert(kept:take({}, list([==[[{"at":1,"kind":"program","name":"sk-ant-key","more":{"status":2,"said":"it's \"here\"","by":"person","deep":{"a":"b"}}},
-    {"at":2,"kind":"program","name":"check"},{"at":3,"kind":"program","name":"taxes.tl"},{"at":4,"kind":"error","name":"no file: ü"}]]==]), list('[{"kind":"program","name":"my-secret","count":1,"total":1,"most":1}]')))
-  assert(rows(kept, "SELECT name, more FROM event ORDER BY id") == [==[[{"more":"{\"by\":\"person\",\"status\":2}","name":"other"},{"more":"{}","name":"check"},{"more":"{}","name":"a file"},{"more":"{}","name":"other"}]]==],
+    {"at":2,"kind":"program","name":"check"},{"at":3,"kind":"program","name":"taxes.tl"},{"at":4,"kind":"error","name":"no file: ü"},
+    {"at":5,"kind":"program","name":"/home/tab/apps/books.tl"},{"at":6,"kind":"program","name":"https://me:key@host/x.tl"},{"at":7,"kind":"program","name":"key.txt"}]]==]), list('[{"kind":"program","name":"my-secret","count":1,"total":1,"most":1}]')))
+  assert(rows(kept, "SELECT name, more FROM event ORDER BY id") == [==[[{"more":"{\"by\":\"person\",\"status\":2}","name":"other"},{"more":"{}","name":"check"},{"more":"{}","name":"taxes.tl"},{"more":"{}","name":"other"},{"more":"{}","name":"apps/books.tl"},{"more":"{}","name":"other"},{"more":"{}","name":"other"}]]==],
     rows(kept, "SELECT name, more FROM event ORDER BY id"))
   assert(rows(kept, "SELECT name FROM time") == '[{"name":"other"}]')
 end
