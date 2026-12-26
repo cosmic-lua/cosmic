@@ -85,7 +85,7 @@ export class Shell {
     if (kind === 'jobs') {
       const lines = new TextDecoder(); let text = '';
       this.ends = () => to({bytes: encoder.encode('\n')}); to({opened: true});
-      on(bytes => { text += lines.decode(bytes, {stream: true}); for (let cut; (cut = text.indexOf('\n')) >= 0; text = text.slice(cut + 1)) this.jobs = JSON.parse(text.slice(0, cut)); }, () => {});
+      on(bytes => { text += lines.decode(bytes, {stream: true}); for (let cut; (cut = text.indexOf('\n')) >= 0; text = text.slice(cut + 1)) { this.jobs = JSON.parse(text.slice(0, cut)); this.terminal.turns(); } }, () => {});
       return true;
     }
     // All that was printed before this has been drawn once it is answered.
