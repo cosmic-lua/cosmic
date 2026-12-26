@@ -2268,6 +2268,11 @@ local function clear(s: Agent.Session): (true) | (nil, Failure)
   -- What the last requests told of the conversation, which none sends again.
   s.read, s.read_to, s.sent_ns, s.last_reply = nil, nil, nil, ""
   s.summary_failures, s.refused, s.holds_audio = 0, false, false
+  local db, id = s.db, s.id
+  if db ~= nil and id ~= nil then
+    local forgot, forget_why = Sessions.forget_allowed(db, id)
+    if not forgot then return nil, forget_why end
+  end
   return mark(s, 0, true)
 end
 
@@ -2334,9 +2339,16 @@ function Agent.new(options: Agent.Options): Agent.Session
   end
   local compacted_at: integer? = nil
   local sounds = false
+  -- Whether the last reply that is kept is of what was said since the last clear.
+  local replied = true
   for i, m in ipairs(held) do
     local message = Json.object_of(m)
     if message ~= nil and begins_anew(message) then compacted_at = i end
+    if cleared(m) then
+      replied = false
+    elseif message ~= nil and message["role"] == "assistant" then
+      replied = true
+    end
     -- No request sends a sound from before a clear.
     sounds = not cleared(m) and (sounds or Attachment.holds_audio({ m }))
   end
@@ -2358,7 +2370,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     worker = options.worker, mcp = options.mcp, github = github,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
-    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = if cleared(held[#held]) then "" else nil end,
+    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = if replied then nil else "" end,
     sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, no_images = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = sounds, summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,

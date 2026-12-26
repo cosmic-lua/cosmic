@@ -172,6 +172,11 @@ function Judge.said(messages: {Json.Value}): integer
   return count
 end
 
+--- How many of `messages` are those of a talk that the person cleared, with its mark.
+function Judge.over(messages: {Json.Value}): integer
+  return #messages - #Agent.since_clear(messages)
+end
+
 --- One line of the record.
 local function line(fields: {string: Json.Value}): (string) | (nil, Failure)
   return Json.encode(fields)
@@ -183,7 +188,7 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
   local sizes: mut {integer: integer} = {}
   local cut: mut {integer: boolean} = {}
   local codes = 0
-  -- What was allowed for the talk before a clear is not allowed for the one after it.
+  -- What the person asked for before a clear is not asked for after it.
   for _, item in ipairs(Agent.since_clear(messages)) do
     local message = Json.object_of(item) or {}
     for _, text in ipairs(words_of(message)) do

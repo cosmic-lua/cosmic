@@ -465,6 +465,13 @@ function Sessions.keep_allowed(db: Sqlite.Handle, id: integer, does: string, giv
   return true
 end
 
+--- Forgets what auto mode let by in session `id`, as the talk that asked for it is over.
+function Sessions.forget_allowed(db: Sqlite.Handle, id: integer): (true) | (nil, Failure)
+  local ok, why = db:run("DELETE FROM allowed WHERE session = ?1", { { integer = id } })
+  if not ok then return nil, why end
+  return true
+end
+
 --- Keeps `message` as the next of session `id`, and `model` as the
 --- session's last, in one transaction. It came at `at`, as [`Clock.now_ns`] gives it; now, with none.
 --- A reply was written by `served`, where that is another model than the one asked.
