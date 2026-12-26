@@ -177,12 +177,10 @@
 ---   asked of the proxy, which reaches its own host's loopback.
 --- - `--grant path[:rwxc]` adds a path. In a `chat` at a terminal, or with
 ---   `--auto`, a snippet can ask for one ([`Host.request_access`]).
---- - Every repository below the working directory is read alone, and one a
----   command makes (`git clone`, `cargo new`) is renamed aside once the
----   command ends. `--uncap dir` leaves those in `dir` and below it to
----   the commands, those of other agents live in the same tree too: git
----   run there obeys the hooks and config they write. A link they make
----   to it from elsewhere is renamed aside.
+--- - A repository in the working directory is theirs to change, `.git`
+---   too. A hook or a setting that they leave there runs with your rights
+---   at your next git command: look before you run git after a run that
+---   you do not trust.
 ---
 --- GitHub (`cosmic docs cosmic.agent.github`): set `GITHUB_TOKEN` (a
 --- fine-grained token with Contents and Pull requests to write), or
@@ -236,9 +234,6 @@ local auto: Flags.Option = { about = "auto mode: a small model judges each other
     "for; chat asks you where it is not sure, the rest refuse. It judges pushes, pull requests and MCP calls too" }
 local grant: Flags.Option = { value = "path[:rwxc]",
   about = "let the tools reach this path too, read alone unless letters say more" }
-local uncap: Flags.Option = { value = "dir",
-  about = "let commands make and change the git repositories in this directory below the working one; " ..
-    "git run there obeys them" }
 local commands: Flags.Option = { about = "let snippets run programs (Host.bash), as the grants below let them; " ..
     "by default none runs" }
 local modules: Flags.Option = { value = "list",
@@ -258,7 +253,6 @@ local function session_spec(): mut {string: Flags.Option}
     ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--auto"] = auto, ["--grant"] = grant, ["--mcp"] = mcp,
-    ["--uncap"] = uncap,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
   }
 end
@@ -322,13 +316,14 @@ local command: Flags.Command = {
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
-        ["--uncap"] = uncap, ["--commands"] = commands } },
+        ["--commands"] = commands } },
     key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
       usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
         ["--app"] = { value = "id", about = "the client id of the GitHub App to sign in by" } } },
     model = { about = "choose the model of fresh sessions, by a name that --model takes; with none, list those there are a key for",
       usage = "[--clear | --json | name]", spec = { ["--clear"] = { about = "forget the choice" },
         ["--json"] = { about = "print a JSON object per model, one a line" } } },
+    outgoing = { about = "reads the repository for a push; the agent starts it", hidden = true },
     worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },

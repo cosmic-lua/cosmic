@@ -488,8 +488,8 @@ local carry_uses <const> =
 --- module's key, and a record-field use only with the compile that found
 --- it, whose key holds the code finding it ([`internal.build.code_identity`]).
 --- A link's row
---- is also a function of the files of the tree it names, which no key
---- holds, so what they said is signed (`?4`, [`internal.build.link_index`]), and
+--- is also a function of the files of the tree, whose paths no key
+--- holds, so they are signed (`?4`, [`internal.build.link_index`]), and
 --- in a project what determines the standard library's docs they may
 --- name ([`link_index.running`]).
 local function signature_sql(metadata?: string): string
@@ -561,9 +561,8 @@ end
 
 --- The links of the tree `handle` holds, waiting for its symbols
 --- ([`link_index.pending`]), with what they may name beside its own.
-local function pending_links(handle: work.Handle, given: link_index.Library?, by: string):
-    link_index.Pending?, string
-  return link_index.pending(handle.db, handle.root, library_for(work.standing(handle).own, given), by)
+local function pending_links(handle: work.Handle, given: link_index.Library?): link_index.Pending?, string
+  return link_index.pending(handle.db, library_for(work.standing(handle).own, given))
 end
 
 --- The signature of `result`'s projection as the writer whose identity
@@ -572,7 +571,7 @@ end
 --- running binary's ([`link_index.running`]).
 function writer.signature(handle: work.Handle, result: importer.Result,
                           binary: string, library?: link_index.Library): string?, string
-  local pending, trouble = pending_links(handle, library, binary)
+  local pending, trouble = pending_links(handle, library)
   if pending == nil then
     return nil, trouble
   end
@@ -731,6 +730,10 @@ local base_key <const> = "projection_base"
 --- were parsed from ([`vendored_digest`]).
 local vendored_key <const> = "projection_vendored"
 
+--- The row of the working database's `meta` that names the projection last
+--- signed and the digest its links were resolved from ([`link_index.Pending`]).
+local linked_key <const> = "projection_links"
+
 --- The signature of a lean write ([`writer.write_result`]'s `lean`) of what `signature` signs whole.
 local function lean_signature(signature: string): string
   return Hash.hex_sha256("lean\n" .. signature)
@@ -739,7 +742,7 @@ end
 --- The keys of `meta` a projection names its core by, which [`reuse`] rewrites: those `project` carries from the working
 --- database, and those it records of this write.
 local carried_meta <const> =
-  "('boot_hash', 'image_hash', 'built_from', 'runtime_basis', 'writer', 'stamper', 'linker')"
+  "('boot_hash', 'image_hash', 'built_from', 'runtime_basis', 'writer', 'stamper')"
 local written_meta <const> = "('projected', 'written_by', 'compiled_by', 'projected_code')"
 
 --- The signature of what is written of a part of the tree ([`writer.part_key`]), of what `signature` signs.
@@ -790,15 +793,23 @@ local function holds(rows: Sqlite.Rows?): boolean
   return says(rows, "1")
 end
 
---- Whether the base's CA tables were made of the files `digest` names: the
---- projection it was signed as is the one the working database recorded
---- them under ([`vendored_key`]).
-local function vendored_stands(db: Sqlite.Handle, digest: string): boolean
+--- Whether the base's rows that `key` is of ([`vendored_key`], [`linked_key`]) were made of what `digest` names: the
+--- projection it was signed as is the one the working database recorded them under.
+local function rows_stand(db: Sqlite.Handle, key: string, digest: string): boolean
   local rows, _ = db:rows(
-    "SELECT count(*) FROM main.meta m, prev.meta p WHERE m.key = '" .. vendored_key ..
+    "SELECT count(*) FROM main.meta m, prev.meta p WHERE m.key = '" .. key ..
       "' AND p.key = 'projected' AND m.value = p.value || char(10) || ?1",
     { text(digest) })
   return holds(rows)
+end
+
+--- Records in the working database that the projection signed `signature` holds rows made of what `digest` names, for
+--- [`rows_stand`], in place of what `key` said.
+local function record(db: Sqlite.Handle, key: string, signature: string, digest: string): boolean, string
+  local noted, trouble = db:run("INSERT OR REPLACE INTO main.meta (key, value) VALUES (?1, ?2 || char(10) || ?3)",
+    { text(key), text(signature), text(digest) })
+  if not noted then return false, tostring(trouble) end
+  return true, ""
 end
 
 --- The CA tables of the base, in the order of its rows, for the rows
@@ -1119,9 +1130,13 @@ local function project(handle: work.Handle,
     end
   end
   if not lean then
-    local linked, link_trouble = link_index.fill(db, pending, "out.")
+    local linked, link_trouble = link_index.fill(db, pending, reusing and rows_stand(db, linked_key, pending.digest))
     if not linked then
       return false, link_trouble
+    end
+    local noted, note_trouble = record(db, linked_key, signature, pending.digest)
+    if not noted then
+      return false, note_trouble
     end
   end
   for _, statement in ipairs(schema.rebuild("out.")) do
@@ -1148,7 +1163,7 @@ local function project(handle: work.Handle,
       return false, fill_trouble
     end
     local digest = vendored_digest(handle.root)
-    local kept = reusing and digest ~= nil and vendored_stands(db, digest)
+    local kept = reusing and digest ~= nil and rows_stand(db, vendored_key, digest)
     if kept then
       for _, statement in ipairs(carry_vendored) do
         local carried_roots, carry_trouble = db:exec(statement)
@@ -1169,9 +1184,8 @@ local function project(handle: work.Handle,
     local noted, note_trouble = db:run(
       "DELETE FROM main.meta WHERE key = '" .. vendored_key .. "'", {})
     if noted == true and digest ~= nil then
-      noted, note_trouble = db:run(
-        "INSERT INTO main.meta (key, value) VALUES ('" .. vendored_key .. "', ?1 || char(10) || ?2)",
-        { text(signature), text(digest) })
+      local kept_as, kept_trouble = record(db, vendored_key, signature, digest)
+      if not kept_as then return false, kept_trouble end
     end
     if not noted then
       return false, tostring(note_trouble)
@@ -1252,16 +1266,6 @@ local function running(handle: work.Handle, identities: identity.Identities,
     return identities.writer, ""
   end
   return Store.meta("writer") or ("boot " .. boot_hash), ""
-end
-
---- The identity of the code that resolves links as this process runs it ([`identity.Identities`]'s `linker`), named as
---- [`running`] names the writer, `by`: the tree's where this process runs the tree's code (`by` is the tree's writer),
---- else the `linker` the running binary carries, or `by` itself for a binary that carries none.
-local function running_linker(identities: identity.Identities, by: string): string
-  if by == identities.writer then
-    return identities.linker
-  end
-  return Store.meta("linker") or by
 end
 
 --- An identity a projection records, as what is said names it: its
@@ -1367,12 +1371,12 @@ local function reusable(handle: work.Handle, out: string, code_signature: string
 end
 
 --- Records in the working database that the projection [`reusable`] found, signed `standing`, now stands for
---- `signature`: the first line of what `project` keeps under [`base_key`] and [`vendored_key`] where it names that
+--- `signature`: the first line of what `project` keeps under [`base_key`], [`vendored_key`] and [`linked_key`] where it names that
 --- projection, so the next write finds its base and roots as a write of the projection would.
 local function rebase(handle: work.Handle, standing: string, signature: string): boolean, string
   local updated, why = handle.db:run(
     "UPDATE main.meta SET value = ?1 || substr(value, length(?2) + 1) " ..
-      "WHERE key IN ('" .. base_key .. "', '" .. vendored_key .. "') AND substr(value || char(10), 1, length(?2) + 1) = ?2 || char(10)",
+      "WHERE key IN ('" .. base_key .. "', '" .. vendored_key .. "', '" .. linked_key .. "') AND substr(value || char(10), 1, length(?2) + 1) = ?2 || char(10)",
     { text(signature), text(standing) })
   if not updated then return false, tostring(why) end
   return true, ""
@@ -1477,7 +1481,7 @@ function writer.write_result(handle: work.Handle, out: string,
   if by == nil then
     return false, by_trouble
   end
-  local pending, pending_trouble = pending_links(handle, library, running_linker(identities, by))
+  local pending, pending_trouble = pending_links(handle, library)
   if pending == nil then
     return false, pending_trouble
   end

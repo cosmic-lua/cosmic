@@ -274,7 +274,7 @@ local binary = assert(databases[#databases])
 assert(binary:rows("SELECT count(*) FROM Uses"))
 assert(binary:rows("SELECT rowid FROM docs_fts WHERE docs_fts MATCH 'json' LIMIT 1"))
 assert(binary:rows("SELECT path FROM modules"))
-assert(Store.meta("linker"))
+assert(Store.meta("stamper"))
 assert(Store.requires("cosmic.xml"))
 assert(Store.stamped())
 assert(require("internal.build.stamp").read("stamp_coded"))
@@ -292,7 +292,7 @@ local function test_a_process_tells_the_other_parts_it_read(tmp: string)
   for _, name in ipairs(loads.modules) do
     read[name] = true
   end
-  for _, name in ipairs({ "table uses", "table docs_fts", "list modules", "meta linker", "meta stamp_coded",
+  for _, name in ipairs({ "table uses", "table docs_fts", "list modules", "meta stamper", "meta stamp_coded",
       "cosmic.xml" }) do
     assert(read[name] == true, name .. " is not among what was read: " .. table.concat(loads.modules, ", "))
   end
@@ -300,6 +300,35 @@ local function test_a_process_tells_the_other_parts_it_read(tmp: string)
       "meta stamp_of" }) do
     assert(read[name] ~= true, name .. ", which nothing read, is among what was read")
   end
+end
+
+--- Starts this program on a script that seals a module with all it requires, names what a module requires by type alone,
+--- and seals a module that nothing else in it reads.
+local function test_starts_one_that_seals_a_closure(tmp: string)
+  local started = Test.cosmic({ "-e", ([[
+local Store = require("cosmic.store")
+assert(Store.seal(Store.closure({ "cosmic.xml" }), %q, { data = false }))
+assert(#Store.closure({ "cosmic.csv" }, { types = true }) > 0)
+assert(Store.seal({ "cosmic.web.htmx" }, %q, { data = false }))
+]]):format(tmp .. "/sealed.db", tmp .. "/alone.db") }, { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- A walk of what modules require and a seal of modules read each of those modules by its name, not every module.
+local function test_a_seal_of_a_closure_tells_its_modules(tmp: string)
+  local loads = assert(report_of(tmp, "test_starts_one_that_seals_a_closure").child_loads)
+  assert(loads.all == "", "a process read every module: " .. loads.all)
+  local read: mut {string:boolean} = {}
+  for _, name in ipairs(loads.modules) do
+    read[name] = true
+  end
+  for _, name in ipairs(Store.closure({ "cosmic.xml" })) do
+    assert(read[name] == true, name .. ", which it sealed, is not among what was read")
+  end
+  assert(read["cosmic.web.htmx"] == true, "a module sealed alone is not among what was read")
+  assert(read["cosmic.csv"] == true and read["list modules"] == true, "what it walked is not among what was read")
+  assert(read["cosmic.web"] ~= true, "cosmic.web, which nothing read, is among what was read")
 end
 
 --- Starts this program on a script that counts the rows two tables share by a column's name, which SQLite reports as a

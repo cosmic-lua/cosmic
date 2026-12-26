@@ -432,6 +432,20 @@ local function test_sessions_are_kept_and_go_on()
   assert(found == 1, tostring(found))
 end
 
+--- A name or an address of the person's that no variable can hold, or that is no person's by its length, does not stop
+--- the start: the commands have none then.
+local function test_a_name_that_no_variable_holds_stops_no_start()
+  home = scratch()
+  assert(Env.with("GIT_AUTHOR_EMAIL", "a@example.com", function()
+    for _, name in ipairs({ "A\tB", ("x"):rep(5000), "Ann" }) do
+      assert(Env.with("GIT_AUTHOR_NAME", name, function()
+        local seen = cli({ "policy" }, KEYED, {})
+        assert(seen.code == 0, seen.err)
+      end))
+    end
+  end))
+end
+
 local function test_the_sandbox_on_the_command_line()
   home = scratch()
   local outside = scratch()
@@ -470,18 +484,6 @@ local function test_the_sandbox_on_the_command_line()
   local held = cli({ "policy" }, { XDG_DATA_HOME = assert(Fs.absolute(".")) .. "/data" }, {})
   assert(held.code == Flags.REFUSED and held.err:find("keeps its sessions", 1, true) ~= nil, held.err)
   assert(not assert(Fs.status(assert(Fs.absolute(".")) .. "/data/cosmic")).exists, "a refused run makes no data directory")
-  -- A session under --sandbox write with no data directory to keep its
-  -- .git's lock and snapshot in is refused: it could take nothing aside at
-  -- its end; `policy` runs no command, and shows the policy.
-  local file = scratch() .. "/file"
-  assert(Fs.write(file, "x"))
-  local nowhere: {string: string} = { ANTHROPIC_API_KEY = "k", XDG_DATA_HOME = file .. "/data" }
-  -- An earlier run here may have left one Policy.of made with no hold (macOS).
-  local had = assert(Fs.status(".git")).exists
-  local unkept = cli({ "ask", "--sandbox", "write", "x" }, nowhere, {})
-  assert(unkept.code == Flags.UNDONE and unkept.err:find("keeps what it takes aside", 1, true) ~= nil, unkept.err)
-  assert(assert(Fs.status(".git")).exists == had, "a refused run leaves no .git it would never take away")
-  assert(cli({ "policy" }, nowhere, {}).out:find("grants", 1, true) ~= nil)
   local before = cli({ "sessions" }, KEYED, {})
   local refused = cli({ "ask", "--grant", "/no/such/path", "x" }, KEYED, {})
   assert(refused.code == Flags.REFUSED and cli({ "sessions" }, KEYED, {}).out == before.out, refused.err)

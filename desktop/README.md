@@ -33,7 +33,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
   `cosmic.on` hear of it.
 - [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
-  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. A browser that cannot pause a program (JSPI) has none of them.
+  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. What is written to the `body` of an editor or a
+  drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
+  `cosmic check > /dev/windows/3/body`, `cat /dev/events | grep opened`
+  (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
   the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it reach,
   and the two above; what goes wrong in it is told to the agent, which tries it with
@@ -67,8 +70,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
   desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
-- [`comment.js`] offers a button for words that the person selects in a talk, a file or a terminal while a chat is open: they
-  stand above the message field with where they are from, and go with the next message.
+- [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
+  the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
 - [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
   key that the tab holds, and the words come into the message field, to be read before they are sent.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
