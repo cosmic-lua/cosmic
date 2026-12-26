@@ -38,7 +38,7 @@ Ui.run{ title = "Canvas", draw = function(): Ui.Node
   return Ui.surface("all", 300, function(pen: Ui.Pen) pen:clear("rgb(${color})") end)
 end }
 `;
- await put('apps/canvas.tl',canvas(RED));await p.evaluate(()=>tab.open('terminal'));await p.locator('.term').first().locator('.live input').fill('open canvas');await p.keyboard.press('Enter');
+ await put('apps/canvas.tl',canvas(RED));await p.evaluate(()=>tab.open('terminal'));await p.locator('.term').first().locator('.live .entry').fill('open canvas');await p.keyboard.press('Enter');
  await p.waitForSelector('.ui-surface canvas',{timeout:15000});await p.waitForTimeout(1500);
  got=await colors(await middle('.ui-surface canvas'),async()=>{for(const color of [BLUE,RED,BLUE]){await put('apps/canvas.tl',canvas(color));await p.waitForTimeout(1800);}});
  ok('a changed app too',got.seen.join(' ')===[RED,BLUE,RED,BLUE].join(' '),got);
@@ -54,7 +54,7 @@ Ui.run{ title = "Named", every = 1, tick = function() count = count + 1 end, dra
   }
 end }
 `);
- await p.locator('.term').first().locator('.live input').fill('open named');await p.keyboard.press('Enter');await p.waitForSelector('.ui-picture',{timeout:15000}).catch(async()=>{throw new Error(await p.locator('.window.front').innerText());});await p.waitForTimeout(500);
+ await p.locator('.term').first().locator('.live .entry').fill('open named');await p.keyboard.press('Enter');await p.waitForSelector('.ui-picture',{timeout:15000}).catch(async()=>{throw new Error(await p.locator('.window.front').innerText());});await p.waitForTimeout(500);
  const own=['200,30,30','30,40,200'];
  for(const [name,of] of [['a canvas with another name','.ui-surface canvas'],['a picture','.ui-picture']]){got=await colors(await middle(of),()=>p.waitForTimeout(3500));ok(name+' is never blank',got.seen.length>2&&got.seen.every(one=>own.includes(one)),got);}
  // What the drawing before had at its left edge is gone where this one has nothing.
@@ -68,7 +68,7 @@ Ui.run{ title = "Moved", draw = function(): Ui.Node
   return Ui.surface("at " .. tostring(count), 200, function(pen: Ui.Pen) pen:clear("rgb(${RED})") end, { pointer = function(_: Ui.Pointer) count = count + 1 end })
 end }
 `);
- await p.locator('.term').first().locator('.live input').fill('open moved');await p.keyboard.press('Enter');const moved='.window.front .ui-surface canvas';
+ await p.locator('.term').first().locator('.live .entry').fill('open moved');await p.keyboard.press('Enter');const moved='.window.front .ui-surface canvas';
  await p.waitForSelector(moved,{timeout:15000});await p.waitForTimeout(700);const there=await p.locator(moved).boundingBox(),label=()=>p.locator(moved).getAttribute('aria-label'),first=await label();
  got=await colors({x:there.x+there.width/2,y:there.y+there.height/2},async()=>{for(let i=0;i<120;i++){await p.mouse.move(there.x+20+i,there.y+20);await p.waitForTimeout(8);}});
  ok('names that come fast leave no gap',got.seen.join(' ')===RED&&await label()!==first,[got,first,await label()]);
