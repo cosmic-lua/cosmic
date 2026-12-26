@@ -891,12 +891,10 @@ local function test_a_lean_tool_runs_nothing_before_it_builds_itself_again(tmp: 
   end)
   assert(code == "3", code)
   assert(said:find("lean", 1, true) ~= nil, said)
-  for _, word in ipairs({ "--version", "version" }) do
-    local version_code, version_said = complaints(function(): string
-      return tostring(reboot.lean_exit({ word }, lean))
-    end)
-    assert(version_code == "nil" and version_said == "", word .. ": " .. version_code .. ": " .. version_said)
-  end
+  local version_code, version_said = complaints(function(): string
+    return tostring(reboot.lean_exit({ "--version" }, lean))
+  end)
+  assert(version_code == "nil" and version_said == "", version_code .. ": " .. version_said)
 end
 
 --- While another run holds the checkout's rebuild lock -- a `cosmic test`

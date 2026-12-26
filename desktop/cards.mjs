@@ -1,6 +1,6 @@
 // The previews of the addresses in chat apps: for each scene of cmd/cosmic/tabos/story.tl, for the bare address and for /invite, a picture of the
 // sky and a terminal with the scene's first line and command, and the tags that name it. `node cards.mjs DIR INDEX`
-// draws what DIR/cards lacks and writes DIR/your/NAME.html for each, and DIR/your-NAME.html for its older address, from the page INDEX, and DIR/invite.html.
+// draws what DIR/cards lacks and writes DIR/your/NAME.html for each, from the page INDEX, and DIR/invite.html.
 //
 // Chat apps keep a picture by its address, so its name says what it shows. The page itself loads none. Playwright draws them.
 import {createHash} from 'crypto'; import fs from 'fs'; import {createRequire} from 'module'; import path from 'path';
@@ -54,5 +54,5 @@ for (const {name, title, line, file} of all) {
     ['property', 'og:url', SITE + name], ['property', 'og:image', SITE + file], ['property', 'og:image:type', 'image/png'], ['property', 'og:image:width', WIDE], ['property', 'og:image:height', TALL],
     ['property', 'og:image:alt', `A terminal under a night sky. ${line}`], ['name', 'twitter:card', 'summary_large_image']];
   const text = page.replace('<title>cosmic</title>', () => [`<title>${safe(title)}</title>`, ...tags.map(([kind, what, says]) => `<meta ${kind}="${what}" content="${safe(String(says))}">`)].join('\n'));
-  for (const at of name ? [name, name.replace('/', '-')] : ['index']) fs.writeFileSync(path.join(to, `${at}.html`), text);
+  fs.writeFileSync(path.join(to, `${name || 'index'}.html`), text);
 }

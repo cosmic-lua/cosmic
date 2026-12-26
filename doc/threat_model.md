@@ -68,8 +68,8 @@ that this host cannot hold fails the start.
   sandbox can lift the hold.
 
 [`Sandbox.restrict`] holds the calling process in the same way, for the
-parts of a policy that a running process can take on. `cosmic run` and
-`cosmic file.tl` hold a script to nothing: the sandbox is opt-in.
+parts of a policy that a running process can take on.
+`cosmic file.tl` holds a script to nothing: the sandbox is opt-in.
 
 ### known limits on both systems
 
