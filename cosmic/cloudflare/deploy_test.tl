@@ -332,7 +332,7 @@ end
 local function test_the_address_is_as_the_file_says()
   local at = account({ ["POST /workers/scripts/api/subdomain"] = refusal(500, "") })
   local ran = run(at, {}, notes(), { KEY = "k" })
-  assert(ran.code == 5 and ran.err:find("the address of api is not open", 1, true) ~= nil and ran.out == "", ran.err)
+  assert(ran.code == 5 and ran.err:find("its address is not as the app says", 1, true) ~= nil and ran.out == "", ran.err)
   -- A second run goes on from there, with no other upload and no secret.
   at.answers = {}
   local from = #at.requests
@@ -592,5 +592,5 @@ local function test_a_failure_says_what_failed()
   assert(ran.code == 5 and ran.err:find("too large", 1, true) ~= nil and ran.out == "", ran.err)
   local shut = account({ ["POST /workers/scripts/hello/subdomain"] = refusal(500, "") })
   ran = run(shut, {}, HELLO)
-  assert(ran.code == 5 and ran.err:find("is in place, but the address of hello is not open", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("is in place, but its address is not as the app says", 1, true) ~= nil, ran.err)
 end

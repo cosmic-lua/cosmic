@@ -36,7 +36,7 @@ The desktop goes on without it.
 
 The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass, and fails after that where the store does not
 refuse who does not sign. The first time, and to give it another `OWNER`, a person puts both there, the page as main's last run of the
-workflow laid it out, with an API token of Cloudflare's as [web-deploy.md] says:
+workflow laid it out (kept for a day; the workflow can be started by hand), with an API token of Cloudflare's as [web-deploy.md] says:
 
     mkdir /tmp/both && sh desktop/store/lay.sh /tmp/both/project
     gh run download RUN -n cloudflare-site -D /tmp/both/site
