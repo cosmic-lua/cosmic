@@ -12,7 +12,7 @@ function runs(name) {
   const said = /^\/\/ run\.mjs: (.*)/.exec(fs.readFileSync(`${here}/${name}.cjs`, 'utf8'))?.[1], [, how, what] = /^(with|parts) (\w+)$/.exec(said ?? '') ?? [];
   if (said === undefined) return [name];
   if (said === 'by hand' || said === 'no test') return [];
-  if (how === 'with') return process.env[what] ? [name] : [];
+  if (how === 'with') { if (process.env[what]) return [name]; console.log(`left out: ${name}, without ${what}`); return []; }
   if (how === 'parts' && what > 0) return Array.from({length: what}, (_, i) => `${name} ${i + 1}`);
   throw new Error(`${name}.cjs: its first line says "${said}", which run.mjs does not know`);
 }
