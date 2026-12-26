@@ -17,6 +17,14 @@
 //   GET    /1/KEY/invite/NAME  what came of it
 //   DELETE /1/KEY/invite/NAME  ends it, with the boxes that it made
 //   GET    /1/KEY/invites      the first of them by name, and with /NAME those after it
+//   PUT    /1/KEY/feedback     {"key"}: what seals feedback to the owner, whose secret half this never sees
+//   GET    /1/KEY/feedback/NUMBER   one, as it was sealed
+//   DELETE /1/KEY/feedback/NUMBER
+//
+// And for every desk:
+//
+//   GET    /1/KEY/feedback     to the owner, what waits; to others, the key to seal it with
+//   POST   /1/KEY/feedback     what that key sealed
 //
 // Every request says `Authorization: Cosmic TIME HASH SIGNATURE`: milliseconds since 1970, the SHA-256 of the body, and the Ed25519
 // signature by KEY of the text that `signed` makes. All but the time is in hex.
@@ -31,6 +39,8 @@ const WRITES_MOST = {desk: 6000, door: 100}, DAY_TIMES = 16;
 const OWNER = {desk: 1, door: 40, bytes: 200e6}, GUEST = {desk: 1, door: 8, bytes: 50e6};
 /** The most boxes that an invite makes in all, those that are gone among them; how long it may make a desk; and how many are told at once. */
 const MADE_MOST = 100, UNUSED_MS = 7 * DAY_MS, PAGE = 100;
+/** How much feedback an invite may send in a day, and how much waits for the owner at most. */
+const SAID_DAY = 10, SAID_MOST = 200;
 const ORIGINS = /^(https:\/\/(use\.cosmic\.as|cosmic-desktop\.cosmic-as\.workers\.dev)|http:\/\/localhost:\d+)$/;
 
 const encoder = new TextEncoder();
@@ -67,7 +77,7 @@ async function ask(request, env) {
   const {method, headers} = request;
   if (!(await env.LIMIT.limit({key: headers.get('cf-connecting-ip') ?? ''})).success) return refuse(429, 'too many requests', {wait: 60});
   const {pathname, search, host} = new URL(request.url);
-  const [, key, what, number, name, all, after] = /^\/1\/([0-9a-f]{64})(?:\/(?:piece\/([0-9a-f]{64})|([1-9][0-9]{0,14})|invite\/([a-z0-9][a-z0-9-]{0,39})|(invites)(?:\/([a-z0-9][a-z0-9-]{0,39}))?))?$/.exec(pathname) ?? [];
+  const [, key, what, number, name, all, after, feedback, which] = /^\/1\/([0-9a-f]{64})(?:\/(?:piece\/([0-9a-f]{64})|([1-9][0-9]{0,14})|invite\/([a-z0-9][a-z0-9-]{0,39})|(invites)(?:\/([a-z0-9][a-z0-9-]{0,39}))?|(feedback)(?:\/([1-9][0-9]{0,14}))?))?$/.exec(pathname) ?? [];
   if (!key || search) return refuse(404, 'no such address');
   const [, time, hash, signature] = /^Cosmic ([0-9]{13}) ([0-9a-f]{64}) ([0-9a-f]{128})$/.exec(headers.get('authorization') ?? '') ?? [];
   if (!time) return refuse(401, 'the request is not signed');
@@ -101,19 +111,43 @@ async function ask(request, env) {
     }
     if (!(name && method === 'PUT')) return refuse(405, 'no such request');
   }
+  let desk;
+  if (feedback) {
+    desk = await box.desk();
+    if (desk?.gone) return box.tell();
+    if (!desk) return refuse(403, 'only a stored desktop has feedback');
+    if ((which || method === 'PUT') && !desk.owner) return refuse(403, 'only the owner of the store reads feedback');
+    if (which) {
+      const body = method === 'GET' ? await list(env).said(Number(which)) : method === 'DELETE' ? await list(env).done(Number(which)) : undefined;
+      if (body === undefined) return refuse(405, 'no such request');
+      return !body ? refuse(404, 'no such feedback') : method === 'GET' ? new Response(body, {headers: {'content-type': 'application/octet-stream'}}) : say(200, {});
+    }
+    if (method === 'GET') return say(200, {now: Date.now(), owner: desk.owner, ...await list(env).waiting(desk.owner)});
+    if (method !== 'PUT' && method !== 'POST') return refuse(405, 'no such request');
+  }
   if (method === 'GET') return what ? box.give(what) : number ? refuse(405, 'no such request') : box.tell();
-  if (method === 'DELETE' && !what && !number) return box.end(key);
-  if (!(method === 'PUT' ? what || number || name : method === 'POST' && !what && !number)) return refuse(405, 'no such request');
-  const length = headers.get('content-length'), most = what ? PIECE_MOST : ASK_MOST;
+  if (method === 'DELETE' && !what && !number && !feedback) return box.end(key);
+  if (!(feedback || method === 'PUT' ? feedback || what || number || name : method === 'POST' && !what && !number)) return refuse(405, 'no such request');
+  const length = headers.get('content-length'), most = what || (feedback && method === 'POST') ? PIECE_MOST : ASK_MOST;
   if (!length) return refuse(411, 'say how long the body is');
   if (Number(length) > most) return refuse(413, 'the request is too large');
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength > most) return refuse(413, 'the request is too large');
   if (what) return what === hash ? box.take(what, bytes) : refuse(400, 'the piece has another name than its hash');
   if (await sha256(bytes) !== hash) return refuse(400, 'the body is not the one that was signed');
+  if (feedback && method === 'POST') {
+    const why = bytes.byteLength ? await list(env).say(desk.invite, bytes) : 'the feedback is empty';
+    // Not 429, at which a desktop saves no more for a while.
+    return why ? refuse(403, why) : say(201, {});
+  }
   let said;
   try { said = JSON.parse(new TextDecoder().decode(bytes)); } catch { return refuse(400, 'the body is no JSON'); }
   if (number) return box.hold(Number(number), said?.pieces);
+  if (feedback) {
+    if (typeof said?.key !== 'string' || !/^[0-9a-f]{2368}$/.test(said.key)) return refuse(400, 'say the key');
+    await list(env).hear(said.key);
+    return say(201, {});
+  }
   if (name) {
     if (typeof said?.hash !== 'string' || !/^[0-9a-f]{64}$/.test(said.hash)) return refuse(400, 'say the hash of its code');
     const added = await list(env).add(name, said.hash);
@@ -143,6 +177,8 @@ export class Box extends DurableObject {
     return this.none(box) ?? say(200, {kind: box.kind, most: box.most, held: this.held()});
   }
 
+  /** The invite of a desk, whether it is the owner's and whether it is deleted; null for no desk. */
+  desk() { const box = this.about(); return box?.kind === 'desk' ? {invite: box.invite, owner: this.owns(), gone: box.gone > 0} : null; }
   /** Whether this is the owner's desk: `OWNER` is the SHA-256 of the first invite's code, a secret of the Worker. */
   owns() { const box = this.about(); return Boolean(box && !box.gone && box.kind === 'desk' && box.invite === this.env.OWNER); }
   /** How large its newest content is and when it came, for the owner: null for no content. */
@@ -267,7 +303,10 @@ export class Invites extends DurableObject {
     // `until` is when it stops to make a desk, and `ending` is 1 while it is deleted.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS invite (name TEXT PRIMARY KEY, hash TEXT UNIQUE, until INTEGER, ending INTEGER) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS made (key TEXT PRIMARY KEY, invite TEXT, kind TEXT, gone INTEGER) WITHOUT ROWID;
-      CREATE INDEX IF NOT EXISTS made_by ON made (invite, kind, gone)`);
+      CREATE INDEX IF NOT EXISTS made_by ON made (invite, kind, gone);
+      CREATE TABLE IF NOT EXISTS owner (key TEXT);
+      CREATE TABLE IF NOT EXISTS sent (invite TEXT, at INTEGER);
+      CREATE TABLE IF NOT EXISTS feedback (number INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, at INTEGER, size INTEGER, body BLOB)`);
   }
   rows(text, ...values) { return this.sql.exec(text, ...values).toArray(); }
 
@@ -312,6 +351,27 @@ export class Invites extends DurableObject {
     return this.rows(`SELECT name, until, (SELECT key FROM made WHERE invite = hash AND kind = 'desk' AND NOT gone) AS desk,
       EXISTS (SELECT 1 FROM made WHERE invite = hash AND kind = 'desk') AS made FROM invite WHERE ${where} ORDER BY name LIMIT ${PAGE}`, value).map(row => ({...row, made: row.made === 1}));
   }
+  /** Has feedback be sealed with `key` from now on. What waits is for the one before, and stays. */
+  hear(key) { this.ctx.storage.transactionSync(() => { this.sql.exec('DELETE FROM owner'); this.sql.exec('INSERT INTO owner VALUES (?)', key); }); }
+  /** The key, and for the `owner` what waits, oldest first. */
+  waiting(owner) {
+    const [is] = this.rows('SELECT key FROM owner');
+    return {key: is?.key ?? null, ...(owner ? {feedback: this.rows('SELECT number, name, at, size FROM feedback ORDER BY number')} : {})};
+  }
+  /** Keeps feedback of the desk that `hash` made: why not, or undefined. What was sent is counted by itself, as the owner deletes it. */
+  say(hash, body) {
+    const now = Date.now();
+    this.sql.exec('DELETE FROM sent WHERE at < ?', now - DAY_MS);
+    if (this.rows('SELECT 1 FROM sent WHERE invite = ?', hash).length >= SAID_DAY) return `that is all for today: ${SAID_DAY} in a day`;
+    if (this.rows('SELECT count(*) AS count FROM feedback')[0].count >= SAID_MOST) return 'too much waits for the owner already: try again in some days';
+    const [from] = this.rows('SELECT name FROM invite WHERE hash = ?', hash);
+    this.sql.exec('INSERT INTO sent VALUES (?, ?)', hash, now);
+    this.sql.exec('INSERT INTO feedback (name, at, size, body) VALUES (?, ?, ?, ?)', from?.name ?? '', now, body.byteLength, body);
+  }
+  /** One, or null; and whether one was there to delete. */
+  said(number) { return this.rows('SELECT body FROM feedback WHERE number = ?', number)[0]?.body ?? null; }
+  done(number) { return this.rows('DELETE FROM feedback WHERE number = ? RETURNING number', number).length > 0; }
+
   one(name) { return this.told('name = ?', name); }
   page(after) { return this.told('name > ?', after); }
 }
