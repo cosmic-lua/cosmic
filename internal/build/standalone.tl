@@ -407,8 +407,8 @@ function standalone.entry(produced: any): standalone.Main?
   if produced is standalone.Main then -- checked: is_on_record
     return produced
   end
-  if produced is {string: any} then -- checked: is_on_record
-    local main: any = produced.main -- checked: map_field
+  if produced is {any: any} then
+    local main: any = produced["main"]
     if main is standalone.Main then -- checked: is_on_record
       return main
     end

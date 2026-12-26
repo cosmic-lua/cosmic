@@ -133,14 +133,14 @@ function tree_docs.unnamed_types(db: Build, files?: {string: boolean}): {string}
   for _, row in ipairs(sources) do
     text[row:text(1)] = row:text(2)
   end
-  local by_module: mut {string:Sqlite.Rows} = {}
+  local by_module: mut {string:mut {Sqlite.Row}} = {}
   local order: mut {string} = {}
   for _, row in ipairs(rows) do
-    if by_module[row:text(1)] == nil then
-      by_module[row:text(1)] = {}
-      order[#order + 1] = row:text(1)
-    end
-    table.insert(by_module[row:text(1)], row) -- checked: overload_none -- untyped: call
+    local module = row:text(1)
+    if by_module[module] == nil then order[#order + 1] = module end
+    local held = by_module[module] or {}
+    by_module[module] = held
+    table.insert(held, row)
   end
   local out: mut {string} = {}
   for _, module in ipairs(order) do

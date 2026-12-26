@@ -364,50 +364,39 @@ end
 local function reached(program: Declarations.Program, module: string): Reached
   local out: Reached = { decls = {}, order = {}, value = "", statics = {} }
   local seen: mut {integer: boolean} = {}
-  local add: function(d: Types.Decl)
-  local function walk(t: Types.Type) -- checked: not_assigned
-    if seen[t.id] == true then
-      return
-    end
-    seen[t.id] = true
-    if (t.tag == "named") then
-      add(t.decl)
-    end
-    for _, part in ipairs(Types.parts(t)) do
-      walk(part)
-    end
-  end
-  add = function(d: Types.Decl)
+  --- Holds `d`, where it is one of `module` not held yet, and returns the types it is made of, in order.
+  local function add(d: Types.Decl): {Types.Type}
+    local made: mut {Types.Type} = {}
     if d.module ~= module or out.decls[d.name] ~= nil then
-      return
+      return made
     end
     out.decls[d.name] = d
     out.order[#out.order + 1] = d.name
     local body = d.body
     if body == nil then
-      return
+      return made
     end
     for _, super in ipairs(body.supers) do
-      walk(super)
+      made[#made + 1] = super
     end
     for _, field in ipairs(body.fields) do
-      walk(field.type)
+      made[#made + 1] = field.type
     end
     for _, method in ipairs(body.methods) do
-      walk(method.type)
+      made[#made + 1] = method.type
     end
     local array = body.array
     if array ~= nil then
-      walk(array)
+      made[#made + 1] = array
     end
     local named = body.alias
     if named ~= nil then
-      walk(named)
+      made[#made + 1] = named
     end
     for _, param in ipairs(body.tparams) do
       local bound = param.bound
       if bound ~= nil then
-        walk(bound)
+        made[#made + 1] = bound
       end
     end
     -- The functions written `function R.f(...)` are members of the declaration used as a value.
@@ -420,10 +409,25 @@ local function reached(program: Declarations.Program, module: string): Reached
     local texts: mut {string: string} = {}
     for _, name in ipairs(names) do
       local static = assert(statics[name], "the names are the keys of statics")
-      walk(static.type)
+      made[#made + 1] = static.type
       texts[name] = Types.encode(static.type)
     end
     out.statics[d.name] = texts
+    return made
+  end
+  local function walk(t: Types.Type)
+    if seen[t.id] == true then
+      return
+    end
+    seen[t.id] = true
+    if (t.tag == "named") then
+      for _, part in ipairs(add(t.decl)) do
+        walk(part)
+      end
+    end
+    for _, part in ipairs(Types.parts(t)) do
+      walk(part)
+    end
   end
   local known = program.modules[module]
   if known ~= nil then
@@ -431,7 +435,9 @@ local function reached(program: Declarations.Program, module: string): Reached
     if export ~= nil then
       local root = export.decl
       if root ~= nil then
-        add(root)
+        for _, part in ipairs(add(root)) do
+          walk(part)
+        end
       end
     end
     local value = known.value

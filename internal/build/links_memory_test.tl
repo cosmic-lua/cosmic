@@ -6,6 +6,7 @@ local Links = require("internal.build.links")
 local Node = require("internal.build.syntax_node")
 local Scopes = require("lang.scopes")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
+local LinkText = require("internal.cosmic.link_text")
 local SyntaxLinks = require("internal.build.syntax_links")
 local Test = require("cosmic.test")
 
@@ -89,12 +90,12 @@ local function test_the_facts_of_a_file_answer_what_a_comment_sees()
   for _, block in ipairs(facts.blocks) do
     local settled, waiting = facts.known.at(block.line), lazy.at(block.line)
     for _, name in ipairs({ "Box1", "f1", "f2", "f120", "a", "b", "missing" }) do
-      assert(settled.names[name] == waiting.names[name], ("line %d, %s"):format(block.line, name))
+      assert(LinkText.sees(settled, name) == LinkText.sees(waiting, name), ("line %d, %s"):format(block.line, name))
     end
     for _, name in ipairs({ "Box1", "f1", "a" }) do
       assert(settled.aliases[name] == waiting.aliases[name], ("line %d, alias %s"):format(block.line, name))
     end
   end
-  assert(assert(facts.blocks[1]).line == 4 and facts.known.at(4).names["Box1"] == true)
-  assert(facts.known.at(4).names["missing"] ~= true)
+  assert(assert(facts.blocks[1]).line == 4 and LinkText.sees(facts.known.at(4), "Box1"))
+  assert(not LinkText.sees(facts.known.at(4), "missing"))
 end

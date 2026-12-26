@@ -175,7 +175,7 @@ local record fix
     --- memo, by `read_salt`, nil where it keeps none.
     facts: {string: links.Facts}
     read_salt?: string
-    ready: {string: {near.Candidate}}
+    ready: mut {string: {near.Candidate}}
     --- How many files it parsed: none of a tree whose files the read memo and the layout memo hold.
     parsed: integer
   end
@@ -1470,14 +1470,14 @@ local record Fix
   -- What the run has found so far ([`start_tally`] onward).
   mut files?: {string}
   mut counted?: integer
-  mut changed?: {string}
+  mut changed?: mut {string}
   --- The changed files whose only change was a link written.
   mut link_only?: {string:boolean}
   --- Of a run that writes nothing: how many rewrites of errors `cosmic fix` would make in the files named.
   mut mendable?: integer
   --- The files checked alone that the checker refuses, as the run named them ([`check_alone`]).
   mut apart_refused?: {string: boolean}
-  mut failures?: {string}
+  mut failures?: mut {string}
   --- The Teal files that are not laid out, which a check fails on ([`lay_out_teal`]).
   mut unlaid?: {string}
   --- For each of those files, what its layout changes, as a unified diff ([`fix.layout_diff`]).
@@ -1490,7 +1490,7 @@ local record Fix
   -- the links read the others back from the memo, by `read_salt` ([`recall_reads`]).
   mut facts?: {string: links.Facts}
   mut read_salt?: string
-  mut ready?: {string: {near.Candidate}}
+  mut ready?: mut {string: {near.Candidate}}
 
   --- What main's checks passed, and whether it was looked for ([`landed_of`]).
   mut landed?: Landed
@@ -1505,7 +1505,7 @@ local record Fix
   mut fresh?: boolean
 
   -- The tree checks ([`run_tree_checks`]).
-  mut findings?: {string}
+  mut findings?: mut {string}
   --- Why their build of the whole tree failed, where it did.
   mut tree_unbuilt?: tree_checks.Unbuilt
   -- Whether a narrowed run's build failed: `unbuilt` is set too where it passed and left out a file apart that the run
@@ -1654,12 +1654,12 @@ local function check_templates(ctx: Fix)
     local source, read_trouble = Fs.read(file)
     if source == nil then
       local said = tostring(read_trouble)
-      failures[#failures + 1] = said -- checked: view_written
+      failures[#failures + 1] = said
     else
       local made, why = template.compile(source, file)
       if made == nil then
         local said = tostring(why)
-        failures[#failures + 1] = said -- checked: view_written
+        failures[#failures + 1] = said
       end
     end
   end
@@ -1678,8 +1678,8 @@ end
 local function lay_out_c(ctx: Fix)
   local picked = assert(ctx.picked)
   local root = assert(ctx.root)
-  local changed: mut {string} = assert(ctx.changed) -- checked: view_as_mut
-  local failures: mut {string} = assert(ctx.failures) -- checked: view_as_mut
+  local changed: mut {string} = assert(ctx.changed)
+  local failures: mut {string} = assert(ctx.failures)
   -- The C is compiled from the root, so a path named from elsewhere is
   -- taken relative to it.
   local c_files: mut {string} = {}
@@ -2615,12 +2615,12 @@ local function check_links(ctx: Fix)
   ctx.link_only = link_only
   for _, file in ipairs(linked_out.rewritten) do
     -- What the notes kept of its parse is of the text before.
-    ready[file] = nil -- checked: view_written
+    ready[file] = nil
     if listed[file] ~= true then
       -- Linking was the file's only change.
       link_only[file] = true
       listed[file] = true
-      changed[#changed + 1] = file -- checked: view_written
+      changed[#changed + 1] = file
     end
   end
   ctx.linked_out = linked_out
@@ -2647,7 +2647,7 @@ local function say_notes(ctx: Fix)
 
   for _, line in ipairs(fix.notes(root, picked.noted or files, Store.databases(), ready)) do
     if fix.note_fails(root, line, own) then
-      findings[#findings + 1] = "near: " .. line -- checked: view_written
+      findings[#findings + 1] = "near: " .. line
     else
       voice.say("note  " .. line)
     end

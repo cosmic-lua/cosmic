@@ -149,8 +149,8 @@ end
 --- the variables of the portable startup's own tests.
 function database_start_fixture.environment(): {string:string}
   local env = Test.environment()
-  env.COSMIC_PORTABLE_STARTUP_TEST_READY = nil -- checked: map_field
-  env.COSMIC_PORTABLE_STARTUP_TEST_GO = nil -- checked: map_field
+  env["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
+  env["COSMIC_PORTABLE_STARTUP_TEST_GO"] = nil
   return env
 end
 

@@ -38,7 +38,7 @@ local function by_key<T>(a: Keyed<T>, b: Keyed<T>): boolean
 end
 
 --- The keys of `set`, ascending.
-local function sorted_lines(set: {integer: any}): {integer}
+local function sorted_lines<T>(set: {integer: T}): {integer}
   local out: mut {integer} = {}
   for line in pairs(set) do
     out[#out + 1] = line
@@ -196,11 +196,11 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
     for _, native in ipairs(sorted_native) do
       local path = native.key
       local hit_here = hits[path] or {}
-      local per_line: coverage_report.LineHits = {}
+      local per_line: mut {integer: boolean} = {}
       for line in pairs(native.value) do
-        per_line[line] = hit_here[line] == true -- checked: view_written
+        per_line[line] = hit_here[line] == true
       end
-      local lines = sorted_lines(per_line) -- checked: any_use
+      local lines = sorted_lines(per_line)
       if #lines > 0 then
         local joined = table.concat(lines, " ")
         local flags, found = flags_of(joined, #lines, per_line)
