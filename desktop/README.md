@@ -34,7 +34,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait`
   hears of it.
 - [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
-  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. What is written to the `body` of an editor or a
+  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
+  terminal's own. What is written to the `body` of an editor or a
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/3/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
@@ -69,6 +70,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
   holds the ways out; it needs Playwright's `chromium` channel, as its headless shell connects ahead for no page.
+- A window that is drawn again does not flash: the page before stays below the new one, seen but `inert`, until [`frame.html`] tells
+  that the new one is painted, for 2 seconds at most. A page of another site leaves at once. The canvas of an app whose program is another now
+  stays in the same way. [`tests/smooth.cjs`] looks at the screen for it.
 - `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
   desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
@@ -167,6 +171,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/models.cjs`]: tests/models.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
+[`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
