@@ -47,6 +47,13 @@ local record run_stamp
   --- links to `links` ([`writer.signed`]). Nil where the write ended with no digest of its rows.
   key_of: function(tool: string, target: string, rows: string, links: string): string?
 
+  --- Keeps the build a stale tool rebuilt itself from as the last good one of the whole project, for the tool made of
+  --- the projection at `projection`: that tool finds the tree built, as itself would have built it. `tool` is what
+  --- compiled it and `signed` what the write signed. The key is of the identities `projection` records, which are those
+  --- the new tool carries. The caller has seen that the build refused nothing and that the tree's own writer wrote it. A
+  --- key for a tool that another compiler makes is no key of that tool, which so builds.
+  leave: function(dir: string, projection: string, tool: string, rows: string, links: string, signature: string)
+
   --- Whether the run whose key is `key` is the last good one of `target` in the tree directory `dir`, and the
   --- projection at `projection` is the one that run left.
   holds: function(dir: string, key: string, target: string, projection: string): boolean
@@ -79,14 +86,32 @@ function run_stamp.own_tool(): string
   return require("internal.build.code_identity").coded()
 end
 
-function run_stamp.key_of(tool: string, target: string, rows: string, links: string): string?
+--- The key of a build of `target` by `tool`, over the digest and the links of its rows and the `identities` of the tool
+--- that finds it: the values of its `boot_hash`, `image_hash`, `runtime_basis` and `writer`.
+local function keyed(tool: string, target: string, rows: string, links: string, identities: {string}): string?
   if rows == "" then return nil end
-  local parts: mut {string} = { tool, target, rows, links }
-  parts[#parts + 1] = Store.meta("boot_hash") or ""
-  parts[#parts + 1] = Store.meta("image_hash") or ""
-  parts[#parts + 1] = Store.meta("runtime_basis") or ""
-  parts[#parts + 1] = Store.meta("writer") or ""
-  return Hash.hex_sha256(table.concat(parts, "\0"))
+  return Hash.hex_sha256(table.concat({ tool, target, rows, links, table.concat(identities, "\0") }, "\0"))
+end
+
+function run_stamp.key_of(tool: string, target: string, rows: string, links: string): string?
+  return keyed(tool, target, rows, links, { Store.meta("boot_hash") or "", Store.meta("image_hash") or "",
+    Store.meta("runtime_basis") or "", Store.meta("writer") or "" })
+end
+
+function run_stamp.leave(dir: string, projection: string, tool: string, rows: string, links: string, signature: string)
+  local db, _ = Sqlite.open(projection)
+  if db == nil then return end
+  local row, _ = db:one("SELECT (SELECT value FROM meta WHERE key = 'boot_hash'), " ..
+      "(SELECT value FROM meta WHERE key = 'image_hash'), (SELECT value FROM meta WHERE key = 'runtime_basis'), " ..
+      "(SELECT value FROM meta WHERE key = 'writer')")
+  local _, _ = db:close()
+  if row == nil then return end
+  local identities: mut {string} = {}
+  for at = 1, 4 do
+    identities[at] = row:as_text(at) or ""
+  end
+  local key = keyed(tool, run_stamp.whole, rows, links, identities)
+  if key ~= nil then run_stamp.mark(dir, key, run_stamp.whole, signature) end
 end
 
 function run_stamp.key(db: Database, own: boolean, tool: string, target: string): string?

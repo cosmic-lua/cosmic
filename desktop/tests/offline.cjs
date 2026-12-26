@@ -37,7 +37,10 @@ const heads=()=>t.p.locator('.window h2').allInnerTexts(),asks=async on=>{await 
 await at('/invite',200);await asks(true);await t.p.waitForTimeout(2500);await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await asks(false);
 await at('/invite#invite='+'a'.repeat(25),200);await t.p.locator('.window h2',{hasText:'Keep your desktop'}).waitFor();await asks(false);
 server.kill();await t.p.goto('http://localhost:8092/try/cosmic.csv.decode');await t.p.getByText('The link did not work').first().waitFor();await t.idle();for(const path of ['/invite','/invite.html']){assert((await t.p.goto('http://localhost:8092'+path)).ok(),path);await asks(true);}await up();
-await t.p.goto(process.env.URL);await t.idle();
+// The page before this one may have the store's files open a moment longer, as `other` has here: this one waits for them.
+fs.writeFileSync(site+'/files.js',`onmessage=async()=>{const root=await navigator.storage.getDirectory(),held=[];for await(const [name,at] of root.entries())if(name.startsWith('tab-os'))for(;;)try{held.push(await(await at.getFileHandle('pool')).createSyncAccessHandle());break}catch(e){await new Promise(r=>setTimeout(r,20))}postMessage(held.length);setTimeout(()=>held.forEach(one=>one.close()),4000)}`);
+const other=await t.ctx.newPage();await other.goto('http://localhost:8092/nothing');await t.p.goto('about:blank');assert.equal(await other.evaluate(()=>new Promise((has,fail)=>{const one=new Worker('/files.js');one.onerror=e=>fail(new Error(e.message));one.onmessage=e=>has(e.data);one.postMessage(0)})),1);
+await t.p.goto(process.env.URL);await t.idle();await other.close();
 // The end of it.
 fs.copyFileSync(tree+page+'/sw-off.js',site+'/sw.js');await t.p.reload();await t.idle();await t.p.waitForFunction(async()=>!(await caches.keys()).length&&!(await navigator.serviceWorker.getRegistrations()).length,null,{polling:200});
 await t.p.reload();await t.idle();assert.match(await t.run('ls'),/sky\.tl/);await t.ctx.close();server.kill();fs.rmSync(v2,{recursive:true})})().catch(e=>{console.log(e);process.exit(1)})
