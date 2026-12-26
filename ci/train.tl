@@ -83,7 +83,7 @@
 --- A pull request that conflicts with main is put off too, with a comment
 --- naming the files, also before its checks ended, as GitHub runs none on it, and so is one that met a bump of the harness's epoch
 --- on main and kept either side's value. One that conflicts only with another in the
---- train waits for the next train.
+--- train waits for the next train, and so does one whose branch holds the head of a draft, until that one is ready or landed.
 ---
 --- A pull request gets a comment of the trains' only where its owner must act, or
 --- where the trains keep a mark on its head: a comment, and an edit of one, wakes
@@ -531,7 +531,9 @@ end
 local function not_landed(c: Train.Context, pulls: {PullItem}): {PullItem}
   local rest: mut {PullItem} = {}
   for _, pull in ipairs(pulls) do
-    if not c.git({ "merge-base", "--is-ancestor", pull.head.sha, MAIN }).ok then rest[#rest + 1] = pull end
+    if not c.git({ "merge-base", "--is-ancestor", pull.head.sha, MAIN }).ok then
+      rest[#rest + 1] = pull
+    end
   end
   return rest
 end
@@ -1340,6 +1342,16 @@ local function by_hand_first(c: Train.Context, on?: string, passed?: boolean): s
   return first
 end
 
+--- The number of a draft of `pulls` whose head the branch of `pull` holds, nil for none.
+local function draft_in(c: Train.Context, pull: PullItem, pulls: {PullItem}): integer?
+  for _, other in ipairs(pulls) do
+    if other.draft and other.number ~= pull.number and c.git({ "merge-base", "--is-ancestor", other.head.sha, pull.head.sha }).ok then
+      return other.number
+    end
+  end
+  return nil
+end
+
 --- Builds and pushes the next trains from `pulls`, beside those that are `going`, and says what it did, and who waits.
 local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): string
   local aboard: mut {integer:boolean} = {}
@@ -1378,7 +1390,12 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
               standing(c, pull.number, pull.head.sha).state ~= "suspect" then
             why = ANOTHER
           else
-            why, stands = waits(c, pull)
+            local draft = if pull.draft then nil else draft_in(c, pull, pulls) end
+            if draft ~= nil then
+              why = "its branch holds #" .. tostring(draft) .. ", a draft"
+            else
+              why, stands = waits(c, pull)
+            end
           end
         end)
         if not called then

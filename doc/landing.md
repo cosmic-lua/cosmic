@@ -28,7 +28,7 @@ opened ready; one still to be reviewed is opened with `--draft`. the trains comm
 where one failed or could not take it, and the
 comment says why. where it puts the head off, push a fix, and it boards
 again. joining a train and landing leave no comment: the train's merge commit names the
-pull request. what is pushed to it while its train runs stays open, and lands with a later one. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects, the change at fault in it is looked for or it stands on another train that still runs, and the others board the next. do not merge it by the button, and do not turn auto-merge
+pull request. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects, the change at fault in it is looked for or it stands on another train that still runs, and the others board the next. do not merge it by the button, and do not turn auto-merge
 on. a next PR may start from this one's branch: once this one has landed, it shows its own changes alone.
 
 main's own line is its first parents, one merge a pull request: read it with `git log --first-parent`, and
@@ -59,9 +59,7 @@ on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
 
 a push to a pull request does not stop the train it is on: the tested commit
-lands, and the pull request stays open for the rest. the action merges
-main into its branch then, and says so in a comment: fetch the branch before
-the next push. to stop a train that would land a fault, make the
+lands, and the pull request stays open for the rest. to stop a train that would land a fault, make the
 pull request a draft.
 
 a train runs every Linux leg's native suite, linux-x86_64's

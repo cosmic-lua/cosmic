@@ -83,6 +83,10 @@ local function context(w: World): Train.Context
         for _, start in ipairs(SILENT) do
           if line:sub(1, #start) == start then return { ok = true, output = "" } end
         end
+        -- No branch holds another's head unless the test makes one.
+        if line:find("^merge%-base %-%-is%-ancestor aa%d+ aa%d+$") ~= nil then
+          return { ok = false, output = "" }
+        end
         -- Outside the step's own pcall, which would take an error raised here.
         w.unknown[#w.unknown + 1] = line
         return { ok = false, output = "" }
@@ -215,6 +219,19 @@ local function test_a_train_is_built_of_the_ready_pull_requests()
   assert(w.ran[#w.ran] == NEW_TRAIN, w.ran[#w.ran])
   assert(#w.pushes == 1 and assert(w.pushes[1])["GIT_CONFIG_VALUE_0"] == "AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46YXBwLXRva2Vu")
   assert(#w.api == 0, "one whose owner need not act was told: " .. table.concat(w.api, "|"))
+end
+
+--- One whose branch holds a draft waits for it: landing would bring the draft's commits to main too.
+local function test_one_that_holds_a_draft_waits()
+  local w = world()
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  open(w, { 1, 2 })
+  w.get["pulls?state=open&base=main&sort=created&direction=asc&per_page=100"] = "[" .. pull(1) .. "," .. pull(2) .. "," ..
+    pull(3):gsub('"draft":false', '"draft":true') .. "]"
+  w.git["merge-base --is-ancestor aa3 " .. MAIN] = "!"
+  w.git["merge-base --is-ancestor aa3 aa1"] = ""
+  local said = step(w)
+  assert(said == "not ready, its branch holds #3, a draft: #1\nnot ready, it is a draft: #3\ntrain/run-77-1 holds 1: #2", said)
 end
 
 --- What put an older head off goes once the pull request boards: the trains' own comments, never another's that quotes
@@ -438,11 +455,40 @@ local function test_a_failed_fetch_keeps_the_train()
   assert(at(w.ran, PUSH) == nil and #w.api == 0, table.concat(w.ran, "\n"))
 end
 
+--- A train that main moved past is built again, whatever its run does, and
+--- a run that goes on is cancelled; one GitHub will not cancel stops nothing.
+local function test_a_train_main_moved_past_is_built_again()
+  for i, ends in ipairs({ { "in_progress", "" }, { "in_progress", "" }, { "queued", "" }, { "completed", "failure" }, { "completed", "success" } }) do
+    local w = world()
+    w.status["POST actions/runs/3/cancel"] = if i == 1 then 202 elseif i == 2 then 409 else 500 end
+    open(w, { 1 })
+    train(w, { 1 }, assert(ends[1]), assert(ends[2]), 1)
+    w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
+    local said = step(w)
+    assert(said:find("train/run-5-1 is built again: main moved\ntrain/run-77-1 holds 1: #1", 1, true) == 1, said)
+    local cancels = at(w.api, "POST actions/runs/3/cancel")
+    assert((cancels ~= nil) == (ends[1] ~= "completed"), table.concat(w.api, "|"))
+    assert(at(w.ran, TO_MAIN) == nil and #w.api == (if cancels ~= nil then 1 else 0 end), table.concat(w.api, "|"))
+  end
+end
+
+--- A push to main that GitHub refuses raises and keeps the train, so the
+--- next step pushes it again.
+local function test_a_refused_push_to_main_keeps_the_train()
+  local w = world()
+  open(w, { 1 })
+  train(w, { 1 }, "completed", "success", 1)
+  w.git[TO_MAIN] = "!"
+  local ok, why = pcall(function() step(w) end)
+  assert(not ok and tostring(why):find("the push to main was refused", 1, true) ~= nil, tostring(why))
+  assert(#w.api == 0 and w.ran[#w.ran]!:find("merge-base", 1, true) == 1, w.ran[#w.ran])
+end
+
 --- A train someone pushed a commit to is dropped, and the next built; so is one with a commit that merges another head
 --- than it names, or none.
 local function test_a_train_with_a_strange_commit_is_dropped()
   for _, text in ipairs({ "0a aa1\nA fix\n\nLanded-from: #1 at aa1\n\nMore.\n", "0a aa2\nA fix\n\nLanded-from: #1 at aa1\n",
-    "0a\nA fix\n\nLanded-from: #1 at aa1\n" }) do
+      "0a\nA fix\n\nLanded-from: #1 at aa1\n" }) do
     local w = world()
     open(w, { 1 })
     train(w, { 1 }, "in_progress", "", 1)

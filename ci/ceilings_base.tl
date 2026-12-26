@@ -232,7 +232,7 @@ function CeilingsBase.ceilings_base(env: {string:string}, step: StepEnv.Step, gi
   end
   if not ChangedPaths.is_commit(base) then
     local said = "no base on main found, so the markers of the tree cannot be held to it and the job fails here: " ..
-      "the format check refuses a change with no base rather than let a raised marker through. Run the job again"
+      "the format check refuses a change with no base rather than let a raised marker through. Run the job again, or merge main into the branch"
     step.print(said)
     step.summary(said)
     return 1
