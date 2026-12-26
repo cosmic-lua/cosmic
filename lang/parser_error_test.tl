@@ -85,7 +85,7 @@ local CASES <const>: {Case} = {
   { code = "old_type_declaration", source = "local type X = record\n  a: integer\nend", y = 1, x = 16,
     says = "`type X = record` is not in the grammar", fix = "write `local record X ... end`" },
   { code = "narrowing_return", source = "local record R\n  f: function(v: any): v is T, integer\nend", y = 2, x = 24,
-    says = "stands with others", fix = "write the narrowing alone" },
+    says = "`v is T` is not in the grammar", fix = "return `boolean`, and test `v` with `is`" },
   { code = "method_path", source = "local class C\n  function C:bump(self) end\nend", y = 2, x = 12,
     says = "`C:bump` names its class", fix = "drop `C:` and write `self`" },
   { code = "unclosed", source = "local record R\n  a: integer\nlocal z = 1", y = 3, x = 1,

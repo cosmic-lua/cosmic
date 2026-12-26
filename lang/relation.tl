@@ -47,9 +47,7 @@
 ---   parameter of the other is below the matching one here, and each return
 ---   alternative here is below one of the other's with as many values. A
 ---   function that never returns has no alternative and is below every function
----   of its parameters. A method has no receiver exemption. A narrowing declaration is met
----   by one with the same parameter and kind: `asserts v is T` takes a narrower `T`, and
----   `v is T` the same `T`, since the checker removes `T` on its false edge.
+---   of its parameters. A method has no receiver exemption.
 --- - A generic function is below a function type that is not generic when its type
 ---   parameters can be taken from it: each from the parameter of the type wanted in its
 ---   place, else from what the type wanted returns, and each meeting its bound
@@ -123,9 +121,6 @@ local record Relation
   ---   `may_return`: the function may return where the target never does. `return_unmatched`:
   ---   none of the alternatives of the target takes an alternative of the source.
   ---   `return_length`: the lists differ in length or in whether one ends in `T...`.
-  ---   `narrows_missing` and `narrows_other`: the target narrows an argument and the source
-  ---   narrows none, or another, or by `asserts` where the other is `is`. `invariant_narrows`:
-  ---   the types of two `v is T` declarations are two types, since the false edge removes T.
   ---   `loop_fills`: a `for` over the target would pass a value that the source answers to the second parameter of the
   ---   source, which the target leaves out and which does not take it.
   enum Code
@@ -152,17 +147,14 @@ local record Relation
     "may_return"
     "return_unmatched"
     "return_length"
-    "narrows_missing"
-    "narrows_other"
-    "invariant_narrows"
     "loop_fills"
   end
 
   --- A part of a type a refusal went into. `argument_in` is a type argument a declaration passes in (a parameter of
   --- its functions), which swaps the roles as a `parameter` step does. `nil` is the nil of a source union, `bound` the
   --- bound of a type variable, `array_part` the array part of a record, `rest` the rest
-  --- parameter of the function wanted, which stands at every position from `index` on,
-  --- `narrows` the type of a narrowing declaration and `tail` the `T...` of a list.
+  --- parameter of the function wanted, which stands at every position from `index` on, and
+  --- `tail` the `T...` of a list.
   enum StepKind
     "element"
     "key"
@@ -178,7 +170,6 @@ local record Relation
     "alternative"
     "item"
     "tail"
-    "narrows"
     "bound"
   end
 
@@ -416,13 +407,9 @@ local function rewrite(
         items[k] = rewrite(store, item, inside, on_var, memo)
       end
       local tail = alt.tail
-      local narrows = alt.narrows
       rets[i] = {
         items = items,
         tail = if tail ~= nil then rewrite(store, tail, inside, on_var, memo) else nil end,
-        narrows = if narrows ~= nil then {
-          param = narrows.param, to = rewrite(store, narrows.to, inside, on_var, memo), asserts = narrows.asserts,
-        } else nil end,
       }
     end
     out = store:fn({
@@ -600,11 +587,9 @@ local function specialize(store: Store, f: Fn, args: {Type}): Fn
       items[k] = part(item)
     end
     local tail = alt.tail
-    local narrows = alt.narrows
     rets[i] = {
       items = items,
       tail = if tail ~= nil then part(tail) else nil end,
-      narrows = if narrows ~= nil then { param = narrows.param, to = part(narrows.to), asserts = narrows.asserts } else nil end,
     }
   end
   local made = store:fn({ tparams = {}, params = params, rest = if rest ~= nil then part(rest) else nil end, rets = rets })
@@ -810,15 +795,7 @@ local function with_receiver(store: Store, f: Fn, receiver: Type): Type
   for i, p in ipairs(f.params) do
     params[i] = { type = if i == 1 then receiver else p.type end, omittable = p.omittable }
   end
-  local rets: mut {Alt} = {}
-  for i, alt in ipairs(f.rets) do
-    local narrows = alt.narrows
-    rets[i] = {
-      items = alt.items, tail = alt.tail,
-      narrows = if narrows ~= nil then { param = narrows.param, to = narrows.to, asserts = narrows.asserts } else nil end,
-    }
-  end
-  return store:fn({ tparams = f.tparams, params = params, rest = f.rest, rets = rets })
+  return store:fn({ tparams = f.tparams, params = params, rest = f.rest, rets = f.rets })
 end
 
 --- `t`, a field's type, with the receiver of a function replaced by `self_type` where it is one of `receivers`.
@@ -1386,20 +1363,10 @@ local function parameters_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean, d
 end
 
 --- Whether the alternative `fa` of `f` is below the alternative `ga` of `g`: as many values, each
---- below the matching one, and the narrowing `ga` declares.
+--- below the matching one.
 local function alternative_below(
     j: Relation.Judge, f: Fn, g: Fn, fa: Alt, ga: Alt, why: boolean
 ): Relation.Refusal?
-  local g_narrows = ga.narrows
-  local f_narrows = fa.narrows
-  if g_narrows ~= nil then
-    if f_narrows == nil then
-      return leaf(j, why, "narrows_missing", f, g)
-    end
-    if f_narrows.param ~= g_narrows.param or f_narrows.asserts ~= g_narrows.asserts then
-      return leaf(j, why, "narrows_other", f, g)
-    end
-  end
   if #fa.items ~= #ga.items or (fa.tail == nil) ~= (ga.tail == nil) then
     return leaf(j, why, "return_length", f, g)
   end
@@ -1418,18 +1385,6 @@ local function alternative_below(
     local r = rel(j, f_tail, g_tail, why)
     if r ~= nil then
       return through(why, "tail", nil, r)
-    end
-  end
-  if f_narrows ~= nil and g_narrows ~= nil then
-    -- `v is T` has a false edge, where the caller removes T from the value: a narrower T in the
-    -- function given would remove too little. `asserts v is T` has only the edge that returns.
-    if g_narrows.asserts then
-      local r = rel(j, f_narrows.to, g_narrows.to, why)
-      if r ~= nil then
-        return through(why, "narrows", nil, r)
-      end
-    elseif f_narrows.to ~= g_narrows.to and f_narrows.to.tag ~= "invalid" and g_narrows.to.tag ~= "invalid" then
-      return through(why, "narrows", nil, leaf(j, why, "invariant_narrows", f_narrows.to, g_narrows.to))
     end
   end
   return nil
@@ -1562,8 +1517,6 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
     end
     local tail = alt.tail
     if tail ~= nil then parts[#parts + 1] = tail end
-    local narrows = alt.narrows
-    if narrows ~= nil then parts[#parts + 1] = narrows.to end
     for _, part in ipairs(parts) do
       for index in pairs(Generics.names(part)) do
         answered[index] = true
@@ -1825,10 +1778,6 @@ function Variance.uses_in(j: Relation.Judge, t: Type, at: integer, level: intege
       local tail = alt.tail
       if tail ~= nil then
         Variance.uses_in(j, tail, at, inside, uses, self_decl, current)
-      end
-      local narrows = alt.narrows
-      if narrows ~= nil then
-        Variance.uses_in(j, narrows.to, INVARIANT, inside, uses, self_decl, current)
       end
     end
   end
