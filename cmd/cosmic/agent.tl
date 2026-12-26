@@ -419,6 +419,24 @@ local record Run
   mut notes?: function(): {Auto.Note}
   --- Where the session runs unheld: the session, once it is there.
   mut judged?: Agent.Session
+  --- Writes a message of the session to the file of `--transcript`.
+  mut transcript?: function(message: Json.Value)
+end
+
+--- The variable that names the descriptor by which a held session writes its transcript, and that descriptor in it.
+local TRANSCRIPT <const> = "COSMIC_AGENT_TRANSCRIPT_FD"
+local TRANSCRIPT_FD <const> = 203
+
+--- The file of `--transcript`, emptied, or false where none is asked for. A held session is given it open, by its starter:
+--- the file may lie where neither the session nor its tools reach.
+local function transcript_file(r: Run, got: Flags.Parsed): (Fs.File | false) | (nil, Failure)
+  local path = got.values["--transcript"]
+  if path == nil then return false end
+  if r.io.env("COSMIC_AGENT_HELD") == "1" and r.io.env(TRANSCRIPT) ~= nil then
+    return Fs.from_fd(TRANSCRIPT_FD)
+  end
+  -- It holds what the tools read, as the sessions do, so it is for its owner alone.
+  return Fs.open_write(path, 0x180)
 end
 
 --- Whether the run is a chat that asks about each host its commands are refused ([`Ask`]): one on a terminal, whose
@@ -1311,7 +1329,28 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
     r.complain(name .. ": " .. stop.why)
     code = stop.code
   else
-    code = go(opened.session)
+    local file, file_why = transcript_file(r, got)
+    if file == nil then
+      r.complain(name .. ": --transcript: " .. tostring(file_why))
+      code = bare.undone
+    else
+      if file ~= false then
+        local lost = false
+        local write = Show.transcript(function(text: string)
+          if lost then return end
+          local ok, write_why = file:write(text)
+          if ok then return end
+          lost = true
+          r.complain(name .. ": --transcript: " .. tostring(write_why) .. "; the session goes on without it")
+        end)
+        for _, message in ipairs(opened.session.messages) do
+          write(message)
+        end
+        r.transcript = write
+      end
+      code = go(opened.session)
+      if file ~= false then local _, _ = file:close() end
+    end
     opened.session:close()
     local lock = opened.lock
     if lock ~= nil then local _, _ = sys.close(lock) end
@@ -1347,7 +1386,11 @@ local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), 
   local held_signals = r.io.hold()
   local held: mut {string} = steers or {}
   local was_on, was_steering, was_stopping = s.on, s.steering, s.stopping
-  s.on = on
+  local write = r.transcript
+  s.on = if write == nil then on else function(event: Agent.Event)
+    if event.kind == "message" then write(event.message) end
+    on(event)
+  end end
   s.steering = function(): {string}
     if poll ~= nil then poll() end
     local out: mut {string} = {}
@@ -2147,7 +2190,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     reads[#reads + 1] = context.path
   end
   -- The secrets go by a descriptor (Auth.hand), not by the environment.
-  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true }
+  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true, [TRANSCRIPT] = true }
   for _, name in ipairs(Auth.SECRETS) do
     kept[name] = true
   end
@@ -2158,6 +2201,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   table.sort(env)
   local set_env: mut {string: string} = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "",
     [GOES_ON] = goes_on(r) }
+  if got.values["--transcript"] ~= nil then set_env[TRANSCRIPT] = tostring(TRANSCRIPT_FD) end
   -- The session makes the tools' policy again, and the person's git config is not there.
   if config.person ~= nil then
     for name, value in pairs(Policy.commits_as(config.person)) do
@@ -2366,7 +2410,21 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
   end
-  local start: Child.Options = { policy = held_to, cwd = here, fds = handed.fds, timeout_ns = Child.FOREVER }
+  local handed_on: mut {integer: integer} = {}
+  for number, fd in pairs(handed.fds) do
+    handed_on[number] = fd
+  end
+  local file, file_why = transcript_file(r, got)
+  if file == nil then
+    handed.release()
+    r.complain(name .. ": --transcript: " .. tostring(file_why))
+    return bare.undone
+  end
+  local _file <close> = Defer.new(function()
+    if file ~= false then local _, _ = file:close() end
+  end)
+  if file ~= false then handed_on[TRANSCRIPT_FD] = file.fd end
+  local start: Child.Options = { policy = held_to, cwd = here, fds = handed_on, timeout_ns = Child.FOREVER }
   local ended: Child.Result? = nil
   local trouble: Failure? = nil
   local command = { program, table.unpack(words) }
@@ -2392,7 +2450,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     judged:moves(talk_now, pipes.note)
     openings.judged = judged
     local fds: mut {integer: integer} = {}
-    for number, fd in pairs(handed.fds) do
+    for number, fd in pairs(handed_on) do
       fds[number] = fd
     end
     for number, fd in pairs(pipes.fds) do

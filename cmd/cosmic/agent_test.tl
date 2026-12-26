@@ -389,6 +389,18 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0, r.err)
   local kept_apart, _ = Json.to_array(sent(a, 1)["messages"])
   assert(kept_apart ~= nil and #kept_apart == 9, "the fork's turn stays out of the session it copied")
+  -- --transcript has the session as Markdown, from its start where it goes on, and replaces what was in the file.
+  local talk = home .. "/talk.md"
+  assert(Fs.write(talk, "old"))
+  r = cli({ "ask", "--continue", "--transcript", talk, "eighth" }, KEYED, { text_reply("eight") })
+  local wrote = assert(Fs.read(talk))
+  assert(r.code == 0 and wrote:find("^## user\n\nfirst\n") ~= nil, r.err .. wrote)
+  assert(wrote:find("\n\n## user\n\neighth\n\n## assistant\n\neight\n$") ~= nil, wrote)
+  r = cli({ "chat", "--transcript", talk }, KEYED, { text_reply("a"), text_reply("b") }, { "x", "y" })
+  wrote = assert(Fs.read(talk))
+  assert(wrote == "## user\n\nx\n\n## assistant\n\na\n\n## user\n\ny\n\n## assistant\n\nb\n", wrote)
+  r = cli({ "ask", "--transcript", home .. "/no/talk.md", "x" }, KEYED, {})
+  assert(r.code == 5 and r.err:find("ask: --transcript: ", 1, true) ~= nil, r.err)
   -- The refusal of --new says what a run does without it.
   for _, sub in ipairs({ "ask", "chat", "rpc", "serve" }) do
     local gone = cli({ sub, "--new" }, KEYED, {})

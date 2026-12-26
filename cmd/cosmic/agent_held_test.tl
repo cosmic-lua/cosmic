@@ -79,7 +79,8 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
 end
 
---- A key that `cosmic agent key` kept signs the requests, of a session held and of one that is not; a snippet of either
+--- A key that `cosmic agent key` kept signs the requests, of a session held and of one that is not, which both write their
+--- `--transcript` where a held one does not reach; a snippet of either
 --- finds no key in its environment.
 local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   local key <const> = "sk-ant-0123456789abcdef"
@@ -101,7 +102,7 @@ local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
       body = agent_fixture.streamed(assert(Json.encode(replies[(#bodies - 1) % 2 + 1]!))) }
   end }, function(address: Net.Address)
     for _, mode in ipairs({ "write", "off" }) do
-      local ran = agent(tmp, { "ask", "--sandbox", mode, "hi" },
+      local ran = agent(tmp, { "ask", "--sandbox", mode, "--transcript", "../" .. mode .. ".md", "hi" },
         { ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
       rans[#rans + 1] = ran
     end
@@ -114,6 +115,11 @@ local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   assert(table.concat(signed, " ") == key .. " " .. key .. " " .. key .. " " .. key, table.concat(signed, " "))
   for _, body in ipairs(bodies) do
     assert(body:find(key, 1, true) == nil, body)
+  end
+  for _, mode in ipairs({ "write", "off" }) do
+    local wrote = assert(Fs.read(base .. "/" .. mode .. ".md"))
+    assert(wrote:find("^## user\n\nhi\n\n## assistant\n\n<details>\n<summary>Ran a program</summary>\n") ~= nil and
+        wrote:sub(-7) == "\ndone\n", wrote)
   end
   assert(bodies[2]!:find("PATH=", 1, true) ~= nil and bodies[4]!:find("HOME=", 1, true) ~= nil, bodies[4])
 end

@@ -223,3 +223,22 @@ local function test_session_holds_no_control_or_forged_heading()
   assert(text:find("Call `x ## user  forged`:", 1, true) ~= nil, text)
   assert(db:close())
 end
+
+--- A transcript has what was said under one heading a side, and each call with its result folded, written as it comes.
+local function test_transcript_folds_what_the_agent_did()
+  local wrote: mut {string} = {}
+  local write = Show.transcript(function(text: string) table.insert(wrote, text) end)
+  write({ role = "user", content = "count" })
+  assert(table.concat(wrote) == "## user\n\ncount\n", table.concat(wrote))
+  write({ role = "assistant", content = { { type = "text", text = "I look.\n```\nopen" },
+    { type = "tool_use", id = "a", name = "run", input = { code = "print(1)", title = "Count  <b> &\nfiles" } } } })
+  write({ role = "user", content = { { type = "tool_result", tool_use_id = "a", content = "</details>\n```" } } })
+  write({ role = "assistant", content = { { type = "thinking", thinking = "a\nb" },
+    { type = "tool_use", id = "b", name = "read", input = { path = "x" } } } })
+  write({ role = "user", content = { { type = "tool_result", tool_use_id = "b", content = "bad", is_error = true } } })
+  write({ role = "assistant", content = { { type = "text", text = "One." } } })
+  local text = table.concat(wrote)
+  assert(text == "## user\n\ncount\n\n## assistant\n\nI look.\n```\nopen\n```\n\n<details>\n<summary>Count &lt;b&gt; &amp; files</summary>\n\n" ..
+      "```teal\nprint(1)\n```\n\n````output\n</details>\n```\n````\n\n</details>\n\n<details>\n<summary>Thought</summary>\n\na\nb\n\n</details>\n\n" ..
+      "<details>\n<summary>read x</summary>\n\n```json\n{\"path\":\"x\"}\n```\n\n```error\nbad\n```\n\n</details>\n\nOne.\n", text)
+end
