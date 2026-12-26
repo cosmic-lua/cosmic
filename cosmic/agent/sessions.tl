@@ -525,10 +525,11 @@ function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil
 end
 
 --- About when the messages of session `id` came, by their place, as [`Clock.now_ns`] gives it: a reply and the message that it answers
---- have the time of the request. The others have none, such as those that a fork copied.
+--- have the time of the request. A summary and the message before it have the
+--- time of its own. The others have none, such as those that a fork copied.
 function Sessions.times(db: Sqlite.Handle, id: integer): ({integer: integer}) | (nil, Failure)
   local out: mut {integer: integer} = {}
-  local made, why = db:map("SELECT seq, started FROM requests WHERE session = ?1 AND seq IS NOT NULL AND summary = 0 ORDER BY seq, id",
+  local made, why = db:map("SELECT seq, started FROM requests WHERE session = ?1 AND seq IS NOT NULL ORDER BY summary, seq, id",
     { { integer = id } }, function(r: Sqlite.Row): {integer}
       return { r:integer(1), r:integer(2) }
     end)
@@ -536,7 +537,7 @@ function Sessions.times(db: Sqlite.Handle, id: integer): ({integer: integer}) | 
   for _, one in ipairs(made) do
     local seq, started = one[1], one[2]
     if seq ~= nil and started ~= nil then
-      -- A request that was made again leaves the first one's time.
+      -- A request that was made again leaves the first one's time. One for a summary is last: where it failed, the next message has its seq.
       for i = math.max(1, seq - 1), seq do
         if out[i] == nil then out[i] = started * Clock.ms(1) end
       end

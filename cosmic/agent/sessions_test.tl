@@ -205,7 +205,7 @@ local function test_a_message_sums_the_requests_that_made_it()
   assert(db:close())
 end
 
---- A reply and the message before it came when its first request was made; no other has a time, nor does a summary give one.
+--- A reply and the message before it came when its first request was made; no other has a time. A summary gives one where no reply does.
 local function test_when_the_messages_came()
   local db <close> = assert(Sessions.open(":memory:"))
   local id = assert(Sessions.start(db, "/", "m", 0))
@@ -216,8 +216,14 @@ local function test_when_the_messages_came()
   local times = assert(Sessions.times(db, id))
   assert(times[1] == 1000000000 and times[2] == times[1] and times[3] == 2000000000 and times[4] == times[3] and times[5] == nil and times[6] == nil and
       times[7] == 4000000000)
-  assert(db:run("UPDATE requests SET summary = 1 WHERE seq = 2"))
-  assert(assert(Sessions.times(db, id))[2] == nil)
+  -- The prompt 3, its summary 4 and the reply 5; then a summary 8 that failed, before the message 8 and the reply 9.
+  assert(db:run("UPDATE requests SET summary = 1 WHERE seq IN (4, 8)"))
+  for seq, started in pairs({ [5] = 3500, [9] = 9000 }) do
+    assert(Sessions.request(db, id, { seq = seq, started = started, ms = 5, model = "m", effort = "low", max_tokens = 1, betas = "",
+      system = "s", status = 200, headers = "{}", shape = "{}" }))
+  end
+  times = assert(Sessions.times(db, id))
+  assert(times[3] == 2000000000 and times[4] == 3500000000 and times[8] == 9000000000 and times[9] == times[8])
 end
 
 --- A session is found by a mark in its first prompt, and not by one that comes later.
