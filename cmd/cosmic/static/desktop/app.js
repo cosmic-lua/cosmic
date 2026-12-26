@@ -987,7 +987,9 @@ function framed(key) {
   const node = $('window').content.firstElementChild.cloneNode(true), head = node.firstElementChild;
   let says = '';
   const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => says,
-    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; head.firstElementChild.textContent = w.label ? `${text} (${w.label})` : text; },
+    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; head.firstElementChild.textContent = w.label ? `${text} (${w.label})` : text; w.warn(''); },
+    /** What the bar says after the title, until the next one. */
+    warned: '', warn: text => { w.warned = head.firstElementChild.dataset.warned = text; },
     // What someone called it, by /dev/windows/N/ctl. No question to the person names it so.
     labels: label => { w.label = label; w.title(says); }};
   return w;
@@ -1010,7 +1012,7 @@ function show(key, title, wide, tall, right = false) {
       if (event.target.closest('button')) return;
       if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true});
     };
-    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
+    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.warn('Not saved. Close it again to drop the change.'); } seeks.gone(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     node.querySelector('.seek').onclick = () => seeks.open(w);
     head.ondblclick = event => { if (!event.target.closest('button') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
