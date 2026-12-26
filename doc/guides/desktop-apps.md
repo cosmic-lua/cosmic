@@ -68,6 +68,8 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
 - To fill in: [`Ui.field`], of one line or several, [`Ui.choice`], and
   [`Ui.slider`], a knob from 0 to 1.
 - To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
+- To show files: [`Ui.image`], a picture, [`Ui.code`], a text in color, and
+  [`Ui.markdown`], a page whose links call your function.
 - To show: [`Ui.meter`], a bar, and [`Ui.picture`], an SVG made with
   [`cosmic.svg`], such as a chart.
 - To draw on: [`Ui.surface`], for what an SVG is too slow for, such as many
@@ -190,12 +192,15 @@ or `desk arrange '{"tile": [1, 2]}'`.
 [`Ui.card`]: ../../cosmic/ui.tl
 [`Ui.check`]: ../../cosmic/ui.tl
 [`Ui.choice`]: ../../cosmic/ui.tl
+[`Ui.code`]: ../../cosmic/ui.tl
 [`Ui.column`]: ../../cosmic/ui.tl
 [`Ui.desk`]: ../../cosmic/ui.tl
 [`Ui.edit`]: ../../cosmic/ui.tl
 [`Ui.field`]: ../../cosmic/ui.tl
 [`Ui.hear`]: ../../cosmic/ui.tl
+[`Ui.image`]: ../../cosmic/ui.tl
 [`Ui.keyed`]: ../../cosmic/ui.tl
+[`Ui.markdown`]: ../../cosmic/ui.tl
 [`Ui.meter`]: ../../cosmic/ui.tl
 [`Ui.open`]: ../../cosmic/ui.tl
 [`Ui.Pen`]: ../../cosmic/ui.tl

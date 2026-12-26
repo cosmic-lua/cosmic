@@ -55,7 +55,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   thing that nothing keeps it from is to hold the graphics card, which all windows share, for one frame; it is not drawn again after that.
   [`apps/darkroom.tl`] changes the colors of a photo so, and [`tests/shader.cjs`] tests it.
 - [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
-- The windows of files, of machines and of the log are such apps as well, [`apps/files.tl`], [`apps/machines.tl`] and [`apps/log.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
+- The windows of files, of machines and of the log are such apps as well, [`apps/files.tl`], [`apps/machines.tl`] and [`apps/log.tl`], and so is what shows a picture, a text or Markdown, [`apps/view.tl`], one program for each file, which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
   was, which says why. The window of files and that of search run before they are opened, but not
@@ -128,6 +128,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`apps/plot.tl`]: apps/plot.tl
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
+[`apps/view.tl`]: apps/view.tl
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl

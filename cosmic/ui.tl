@@ -391,6 +391,23 @@ function Ui.picture(picture: Svg.Node, about: string): Ui.Node
   return { kind = "picture", text = about, value = Svg.render(picture) }
 end
 
+--- The picture in the file `path` of the desktop, a PNG, JPEG, GIF, WebP or SVG, no larger than the window, for which `about` stands
+--- where it is not seen.
+function Ui.image(path: string, about: string): Ui.Node
+  return { kind = "image", text = about, value = path }
+end
+
+--- `text` in the colors of a file called `name`, where cosmic reads its language ([`cosmic.highlight`]).
+function Ui.code(text: string, name: string): Ui.Node
+  return { kind = "code", text = name, value = text }
+end
+
+--- `text`, Markdown, as a page. `go` is called with where a link leads that was pressed: without it, or where it does nothing, nothing
+--- opens. What it opens is by [`Ui.open`].
+function Ui.markdown(text: string, go?: function(to: string)): Ui.Node
+  return { kind = "markdown", value = text, does = if go ~= nil then function(_: string, to: string) go(to) end else nil end }
+end
+
 --- A knob to drag, from 0 to 1, which stands at `value`. `change` is called with where it stands then.
 function Ui.slider(label: string, value: number, change: function(value: number)): Ui.Node
   return {

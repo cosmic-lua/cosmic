@@ -102,7 +102,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
 .window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window.front h2 { color: var(--ink); }
-.window .seek { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body > .picture)) .seek { visibility: hidden; }
+.window .seek { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(.picture)) .seek { visibility: hidden; }
 /* What is looked for in a window, below its body, so that it covers no match. Its marks are the browser's own, and lie over the colors of the text. */
 .find { flex: none; display: flex; align-items: center; gap: 2px; padding: 5px 16px 5px 8px; background: var(--bar); border-top: 1px solid var(--line); font-size: 14px; }
 .find input { flex: 1; min-width: 0; padding: 4px 9px; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; } .find .count { padding: 0 6px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; } .find button { padding: 4px 9px; } .find button:disabled { color: var(--edge); background: none; cursor: default; }
@@ -112,13 +112,12 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window.wide { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; resize: none; }
 .tools { display: flex; gap: 2px; padding: 5px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .tools input { flex: 1; min-width: 0; padding: 4px 10px; font: 14px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; }
-.text, .page { flex: 1; min-height: 0; margin: 0; overflow: auto; padding: 14px 18px 20px; }
 .text { font: 14px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.window .page { padding: 10px 28px 28px; }
+.window .page { padding: 0 12px 14px; }
 .window .page :is(h1, h2, h3) { margin: 1.2em 0 .3em; color: var(--ink); font-size: 17px; white-space: normal; } .window .page h1 { font-size: 24px; } .window .page h2 { font-size: 19px; }
 .page p, .page li { max-width: 40em; } .page :is(a, .link) { color: var(--link); } .link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; } .page code { font: .9em var(--mono); } .page pre { padding: 10px 14px; border-radius: 4px; background: #1c1c1c; overflow-x: auto; }
 .page td, .page th { padding: 3px 14px 3px 0; text-align: left; }
-.picture { flex: 1; min-height: 0; object-fit: contain; }
+.app:has(.picture) { container-type: size; } .ui-image { display: flex; justify-content: center; } .picture { max-width: 100%; max-height: calc(100cqh - 34px); object-fit: contain; }
 .drag #desk { outline: 2px solid var(--blue); outline-offset: -2px; } .drag iframe { pointer-events: none; }
 .still { margin: 0; padding: 4px 12px; font-size: 13px; color: var(--soft); border-top: 1px solid var(--line); }
 iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light; }

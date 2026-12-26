@@ -206,7 +206,7 @@ export class Agent {
   row(w) {
     const {node} = w;
     return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(),
-      ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {}), problems: [...w.problems ?? []]};
+      ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.path ?? w.file ? {file: w.path ?? w.file} : {}), problems: [...w.problems ?? []]};
   }
 
   /** Its turn is over: nobody waits any more, nor asks for what it wanted to do. */
@@ -307,7 +307,7 @@ export class Agent {
       if (w.rest && !had.has(w)) w.opener = this;
       desk.did(this, `opened ${path}`, w); placed(w);
       // What is wrong with an app shows once it runs.
-      const problems = w.app && await w.check();
+      const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems} : {})};
     }
     const url = URL.canParse(what) ? new URL(what) : null;

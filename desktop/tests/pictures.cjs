@@ -14,7 +14,7 @@ const SVG='<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><scrip
  const pic=png(640,400);
  assert(await give('dragover','#desk',[['grad.png',pic]]));assert(await p.evaluate(()=>document.body.classList.contains('drag')));
  assert(await give('drop','#desk',[['grad.png',pic]]));await soon(()=>document.querySelector('.picture')?.naturalWidth===640);
- assert((await heads()).some(h=>h==='grad.png  640 × 400'),await heads());assert(!await p.evaluate(()=>document.body.classList.contains('drag')));await p.screenshot({path:L.dir+'/i1.png'});
+ assert((await heads()).some(h=>h==='grad.png'),await heads());assert(!await p.evaluate(()=>document.body.classList.contains('drag')));await p.screenshot({path:L.dir+'/i1.png'});
  // The same name again, a paste, and names that would hide a file or leave the directory.
  await give('paste','.live input',[['grad.png',pic]]);await kept('grad-2.png');
  await give('drop','#desk',[['.bashrc','x'],['../.root/x','y'],['notes.txt','hello']]);await kept('notes.txt');

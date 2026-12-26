@@ -208,6 +208,23 @@ local function test_the_other_parts()
   assert(parts[6]!.kids[1]!.text == "Title" and #parts[6]!.kids == 2)
 end
 
+local function test_files_are_shown_and_a_link_is_the_apps()
+  local went = ""
+  local window = drawing(function(): Ui.Node
+    return Ui.column({
+      Ui.image("a.png", "a"),
+      Ui.code("local x", "b.tl"),
+      Ui.markdown("[a](b)", function(to: string) went = to end),
+      Ui.markdown("a"),
+    })
+  end)
+  local parts = heard(window, "{}").root.kids
+  assert(parts[1]!.value == "a.png" and parts[2]!.text == "b.tl" and parts[2]!.value == "local x")
+  assert(parts[3]!.id == 1 and parts[4]!.id == nil)
+  heard(window, '{"view": 1, "node": 1, "event": "press", "value": "b", "count": 1}')
+  assert(went == "b")
+end
+
 local function test_bytes_that_are_no_text_are_shown_all_the_same()
   local window = drawing(function(): Ui.Node return Ui.text("a\xffb") end)
   assert(heard(window, "{}").root.text == "a\u{FFFD}b")

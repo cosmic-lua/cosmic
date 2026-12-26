@@ -32,6 +32,11 @@ const field = tag => ({
   },
   set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
 });
+/** Has `node` take what `soon` gives, unless it is told of another meanwhile. */
+function shown(node, soon, take) {
+  if (!soon) return;
+  const mine = node.ready = Promise.resolve(soon).then(got => { if (node.ready === mine) take(got); }).catch(error => { if (node.ready === mine) node.textContent = error.message; });
+}
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
   text: {make: () => el('p'), set: (node, {text}) => { node.textContent = words(text); }},
@@ -65,6 +70,20 @@ const PARTS = {
     set: (node, {text, part}, heard) => { node.firstChild.textContent = words(text); const at = node.lastChild; at.ariaLabel = words(text); if (heard && !node.waits) at.value = Number(part) || 0; },
   },
   picture: {make: () => el('img'), set: (node, {text, value}) => { const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(words(value)); node.alt = words(text); if (node.src !== src) node.src = src; }},
+  // What these three show comes a moment later, by `tell.brings` of the page: `ready` is when.
+  image: {
+    make: () => {
+      const [img, wrong] = [Object.assign(el('img'), {className: 'picture'}), Object.assign(el('p'), {className: 'empty'})], bad = is => { wrong.textContent = is ? 'This picture is damaged, or too large to show.' : ''; img.hidden = is; };
+      img.onload = () => bad(false); img.onerror = () => bad(true);
+      return el('div', img, wrong);
+    },
+    set: (node, {text, value}) => { const img = node.firstChild; img.alt = words(text); shown(node, node.tell.brings?.image(words(value)), src => { if (img.src !== src) img.src = src; }); },
+  },
+  code: {make: () => Object.assign(el('pre'), {className: 'text', tabIndex: 0}), set: (node, {text, value}) => { if (node.textContent !== words(value) || !node.tell.brings) shown(node, node.tell.brings?.code(node, words(value), words(text)), () => {}); }},
+  markdown: {
+    make: () => Object.assign(el('div'), {className: 'page'}),
+    set: (node, {value}) => { const {brings} = node.tell; if (brings && node.was !== words(value)) { node.was = words(value); shown(node, brings.markdown(node.was, to => node.tell(node.does, 'press', to)), all => node.replaceChildren(...all)); } },
+  },
   // The program draws on it by itself (surface.js), so another program gets another canvas.
   surface: {
     make: () => el('div'),
@@ -140,7 +159,7 @@ function fill(at, parts, tell, heard, room) {
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
  *  A changed file is run beside the program that the window has, and takes its place once it shows something: until then, and where it does
  *  not work, the window stays as it is, and says why. */
-export function runs_app(w, kernel, {text, hand, opens, note}) {
+export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
   const made = performance.now();
   let live = null, next = null, turn = 0, first, title = w.name;
@@ -148,8 +167,8 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
   const end = run => { if (!run) return; clearInterval(run.timer); run.over = true; run.program.end(); setTimeout(() => run.program.kill(), END_MS); };
-  /** Resolves once no program of this file runs, but for those of this window where `others`. */
-  const ended = others => Promise.all([...kernel.live].filter(({agent}) => agent?.page?.rest && agent.page.file === w.file && !(others && agent.page === w)).map(({done}) => done));
+  /** Resolves once no program of this window's runs, also of one that was closed, but for those of this window where `others`. */
+  const ended = others => Promise.all([...kernel.live].filter(({agent}) => agent?.page?.rest && agent.page.key === w.key && !(others && agent.page === w)).map(({done}) => done));
   /** Ends what runs here, and resolves once that is so, also for a window of this file that was closed. */
   const rest = async () => { turn++; end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
 
@@ -163,7 +182,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
     const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') { pressed.push(count); its.pressed = Date.now(); } };
-    Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
+    Object.assign(tell, {brings, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
@@ -188,7 +207,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     };
     const fails = why => { errors = why; one.program.kill(1); };
     const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
-    one.program = kernel.start(own ? ['-e', code] : [w.file], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, out: (bytes, fd) => {
+    one.program = kernel.start([...(own ? ['-e', code] : [w.file]), ...(w.path === undefined ? [] : [w.path])], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, out: (bytes, fd) => {
       if (fd === 2) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);
@@ -246,7 +265,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   };
   if (w.app) w.kind = () => 'app';
   // One that is folded away on a phone has no text as it is seen.
-  w.says = async () => ({text: w.body.innerText || w.body.textContent});
+  w.says = async () => { await Promise.all([...top.querySelectorAll('.ui')].map(node => node.ready)); return {text: w.body.innerText || w.body.textContent}; };
   /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */
   w.takes_key = event => {
     const {key, repeat, target} = event;

@@ -666,7 +666,7 @@ function anew(one) {
   if (one.app) { opened(one.app).then(w => placedAs(w, one)).catch(error => note(error.message)); return null; }
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
-  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
+  if (one.key.startsWith('view ')) { view(one.key.slice(5)).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
   else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
   return placedAs(windows.get(one.key), one);
@@ -939,7 +939,7 @@ const apps = {machines: () => own('machines'), files: () => own('files'), search
 function open(name) { if (/^chat \d+$/.test(name)) return void chat(Math.max(1, Number(name.slice(5)))); apps[name]()?.catch?.(error => note(error.message)); }
 /** The windows of the desktop's own that are apps (apps/ beside this file), each with its title and size. The person's file of the same name,
  *  apps/NAME.tl, takes its place. */
-const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340], log: ['Log', 560, 260]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
+const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520], machines: ['Machines', 460, 340], log: ['Log', 560, 260], view: ['View', 640, 520]}, FIRST = ['files', 'search'], own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
 const own_text = file => fetch(new URL(file, import.meta.url)).then(got => { if (!got.ok) throw new Error(`${file} did not load: ${got.status}`); return got.text(); });
 /** The search over all windows and files, for `text` where there is one: it is typed there. */
 async function search(text) {
@@ -972,38 +972,16 @@ let readying, loaded = false;
 const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTimeout(() => readies().catch(error => note(error.message)), ms); };
 /** Ends those that nobody has opened. */
 const unready = () => { for (const w of ahead.values()) w.gone(); ahead.clear(); };
-/** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
- *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
+/** Shows the file `path` in a window, by the app `view`. What is no text and no picture, and a page of HTML, whose scripts run, goes in a frame of its own. */
 async function view(path, agent) {
   if (is_app(path)) return opened(path);
-  const {blob, type: kind} = await cosmic('read', {path}), bytes = new Uint8Array(await blob.arrayBuffer()), type = raster(bytes) ?? (/^image\/svg/.test(kind) ? 'image/svg+xml' : null);
-  if (type) {
-    const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${to64(bytes)}`});
-    const good = await image.decode().then(() => true, () => false);
-    const desk = $('desk'), most = Math.min(1, desk.clientWidth * .55 / image.naturalWidth, desk.clientHeight * .6 / image.naturalHeight);
-    const w = show('picture ' + path, good ? `${path}  ${image.naturalWidth} × ${image.naturalHeight}` : path, Math.max(280, image.naturalWidth * most + 2), Math.max(160, image.naturalHeight * most + 39));
-    w.body.replaceChildren(good ? image : el('p', 'This picture is damaged, or too large to show.', {className: 'empty'}));
-    w.says = async () => ({text: `(a picture, ${type}, ${image.naturalWidth} × ${image.naturalHeight}, the file ${path})`});
-    return shown(w, agent);
-  }
-  const text = /^text|json|javascript|xml/.test(kind) || !bytes.subarray(0, 4096).includes(0);
-  if (/html/.test(kind) || !text) return browse('tab:/' + encodeURIComponent(path), undefined, {agent});
-  const w = shown(show('text ' + path, path, 640, 520), agent);
-  w.says = async () => ({text: decoder.decode(bytes)});
-  if (!/\.md$/i.test(path)) {
-    const text = el('pre', null, {className: 'text', tabIndex: 0});
-    colored(text, decoder.decode(bytes), said => tab.colors(said, path)).catch(error => note(error.message)); w.body.replaceChildren(text);
-    return w;
-  }
-  const page = el('div', null, {className: 'page'});
-  page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
-  linked(page, to => {
-    // An agent may have written it: the address may tell the site what the agent read.
-    const fails = error => w.title(error.message);
-    if (/^https?:/.test(to)) asker.ask(`Go to ${to.slice(0, 1000)} ?`, `The page ${named(w)} has this link.`, {about: w.node}).then(yes => { if (yes) return browseOut(to); }).catch(fails);
-    else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent).catch(fails);
-  });
-  w.body.replaceChildren(page);
+  const {blob, type} = await cosmic('read', {path}), head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer()), picture = !!raster(head) || /^image\/svg/.test(type);
+  if (!picture && (/html/.test(type) || (!/^text|json|javascript|xml/.test(type) && head.includes(0)))) return browse('tab:/' + encodeURIComponent(path), undefined, {agent});
+  const key = 'view ' + path, is_new = !windows.has(key), w = shown(show(key, path, 640, 520), agent);
+  if (!is_new) return w;
+  w.kind = () => picture ? 'picture' : 'text';
+  teal(Object.assign(w, {file: 'apps/view.tl', path, name: path}));
+  if (!picture) w.says = async () => ({text: decoder.decode(await tab.read(path))});
   return w;
 }
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
@@ -1288,7 +1266,10 @@ const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
-  runs_app(w, kernel, {note,
+  runs_app(w, kernel, {note, brings: {
+    async image(path) { const bytes = await kernel.bytes(path) ?? new Uint8Array(); return `data:${raster(bytes) ?? 'image/svg+xml'};base64,${to64(bytes)}`; },
+    code: (node, text, name) => colored(node, text, said => tab.colors(said, name)),
+    async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; linked(page, go); return [...page.childNodes]; }},
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
     opens: async (hand, {what, edit: typing, window, find}) => {
       const at = window === undefined ? await opens(hand, String(what), typing === true) : [...windows.values()].find(w => w.id === window);
@@ -1311,7 +1292,9 @@ async function opens(hand, what, typing) {
     await cosmic('exit', {name: ''}); return looks();
   }
   const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)*\/$/.test(what) ? `http://${what}` : null;
-  if (hand.own && (site || what.endsWith('/'))) return void browse(what);
+  if (hand.own && hand.page.key === 'machines' && (site || what.endsWith('/'))) return void browse(what);
+  // An agent may have written the file with this link: the address may tell the site what the agent read.
+  if (hand.own && site) { if (await asker.ask(`Go to ${site.slice(0, 1000)} ?`, `The page ${named(hand.page)} has this link.`, {about: hand.page.node})) await browseOut(site); return; }
   if (!site) { const there = await names(), file = [path, app_file(path)].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return view(file); }
   await hand.act('open', {what: site});
 }
@@ -1351,9 +1334,6 @@ async function changed(path) {
       if (w.rest) { w.draws(); continue; }
       const bytes = await kernel.bytes(path), html = bytes && decoder.decode(bytes);
       if (bytes && html !== w.html) { w.html = html; w.draws(w.name, html); }
-    } else if ((w.key === 'text ' + path || w.key === 'picture ' + path) && w.node.isConnected) {
-      still.add(w.key);
-      try { if (await kernel.bytes(path)) await view(path, w.agent); } finally { still.delete(w.key); }
     }
   }
 }
