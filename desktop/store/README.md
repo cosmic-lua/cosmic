@@ -22,7 +22,7 @@ public key, and lets in only what that key signed. It has no mail addresses and 
 - Who has no invite asks for one, `cosmic store ask`, with words that are sealed in the same way. The code is made on their device: the server
   gets its hash, and never learns the code before it is used, and the owner says yes to that, `cosmic feedback NUMBER --invite NAME`. The invite then makes a desk for 30 days.
   A network asks 3 times a day, 50 wait at most, each for 30 days, and the server keeps the network's address
-  for one day, to count that. No timer runs there: what has a time of its own goes with the first request after it. Who has very many networks can fill those 50 places: the owner then says no to them, one by one.
+  for one day, to count that. No timer runs there: what has a time of its own goes with the first write after it. Who has very many networks can fill those 50 places: the owner then says no to them, one by one.
 - A desk takes 6000 writes a day, each piece and each new number one, and a door 100. An invite makes 100 boxes in all, those that are gone
   among them.
 - A new number drops every piece that no number has, those of another device too: one that was refused sends its pieces again.

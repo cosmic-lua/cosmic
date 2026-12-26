@@ -134,6 +134,15 @@ local function answer(it: It, by: Key.Secret): string
   return tostring(said["waits"]) .. " " .. tostring(said["yes"])
 end
 
+--- The hash of all that the database has on the disk.
+local function kept(it: It): string
+  local out: mut {string} = {}
+  for _, name in ipairs({ "boxes.db", "boxes.db-wal" }) do
+    out[#out + 1] = if assert(Fs.status(it.dir .. "/" .. name)).exists then assert(Fs.read(it.dir .. "/" .. name)) else "none" end
+  end
+  return Hash.hex_sha256(table.concat(out, "\n"))
+end
+
 local function files(it: It): integer
   return #assert(Fs.list(it.dir .. "/pieces"))
 end
@@ -308,7 +317,7 @@ local function test_a_box_holds_what_came_last_and_before(tmp: string)
   assert(files(it) == there - 1 and ask(it, mine, "GET", "/piece/" .. C).body == c)
   -- What came and was never held goes after a day.
   it.now = it.now + DAY
-  is(ask(it, mine, "GET"), 200)
+  is(invite(it, mine, "sam", "code of sam"), 201)
   assert(files(it) == 2, tostring(files(it)))
   is(ask(it, mine, "DELETE"), 200)
   assert(files(it) == 0)
@@ -339,23 +348,33 @@ local function test_no_body_is_waited_for_in_vain(tmp: string)
   local app = assert(Boxes.app{ dir = it.dir, owner = Hash.hex_sha256(OWNER) })
   local piece = Hash.hex_sha256("a piece")
   -- The head of a request alone, which says that a body comes.
-  local function head(by: Key.Secret): string
-    local path = "/1/" .. Codec.hex(by.public.bytes) .. "/piece/" .. piece
-    return "PUT " .. path .. " HTTP/1.1\r\nHost: store.example\r\nContent-Length: 7\r\nAuthorization: " .. authorization(by, "store.example", "PUT", path, now, piece) .. "\r\n\r\n"
+  local function head(by: Key.Secret, method?: string, at?: string): string
+    local path = "/1/" .. Codec.hex(by.public.bytes) .. (at or ("/piece/" .. piece))
+    return (method or "PUT") .. " " .. path .. " HTTP/1.1\r\nHost: store.example\r\nContent-Length: 7\r\nAuthorization: " .. authorization(by, "store.example", method or "PUT", path, now, piece) .. "\r\n\r\n"
   end
   Web.with_server(app, function(client: Web.LoopbackClient)
     why(assert(client:raw(head(pair()), "PUT")), 404, "no such box")
   end)
   Web.with_server(app, function(client: Web.LoopbackClient)
     local waiting: mut {Net.Conn} = {}
-    for i = 1, 16 do
-      local conn = assert(Net.connect(client.conn:peer()!))
-      assert(conn:write(head(sam)))
-      waiting[i] = conn
+    local function wait(line: function(): string)
+      for _ = 1, 16 do
+        local conn = assert(Net.connect(client.conn:peer()!))
+        assert(conn:write(line()))
+        waiting[#waiting + 1] = conn
+      end
+      -- They are there once a request after them is answered.
+      assert(assert(client:get("/")).status == 404)
     end
-    -- They came once a request after them is answered.
-    assert(assert(client:get("/")).status == 404)
-    why(assert(client:raw(head(sam), "PUT")), 429, "at once")
+    local function stranger(): string
+      return head(pair(), "POST", "/ask")
+    end
+    wait(stranger)
+    why(assert(client:raw(stranger() .. "a piece", "POST")), 429, "at once")
+    -- Who has a box has room all the same.
+    assert(assert(client:raw(head(sam) .. "a piece", "PUT")).status == 201)
+    wait(function(): string return head(sam) end)
+    why(assert(client:raw(head(sam) .. "a piece", "PUT")), 429, "at once")
     for _, conn in ipairs(waiting) do
       assert(conn:close())
     end
@@ -486,9 +505,15 @@ local function test_who_has_no_invite_asks_for_one(tmp: string)
   it.now = it.now + DAY
   is(asking(it, pair(), "six", "please", from), 201)
   is(ask(it, mine, "DELETE", "/feedback/6"), 200)
-  -- Nobody waits for ever, nor is a yes good for ever.
-  it.now = it.now + 29 * DAY + 1
+  -- Nobody waits for ever, nor is a yes good for ever. To say so writes nothing.
+  is(asking(it, pair(), "seven", "please"), 201)
+  local before = kept(it)
+  it.now = it.now + 30 * DAY + 1
   assert(answer(it, others[2]!) == "false false" and answer(it, mia) == "false false")
+  assert(joined(is(ask(it, mine, "GET", "/feedback"), 200), "feedback", "number") == "")
+  is(ask(it, mine, "GET", "/invites"), 200)
+  is(ask(it, mine, "GET"), 200)
+  assert(kept(it) == before, "a request that reads has written")
   is(asking(it, others[2]!, "two2", "please"), 201)
   is(ask(it, mine, "DELETE"), 200)
   assert(is(ask(it, others[2]!, "GET", "/ask"), 200)["key"] == nil)

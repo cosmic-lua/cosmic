@@ -107,8 +107,8 @@ local MADE_MOST <const> = 100
 local ASKED_SIZE <const> = 16 << 10
 --- How often what waits for a time of its own is looked at, where requests come.
 local TIDY_MS <const> = 3600000
---- The bodies that one network may have on their way at a time.
-local COMING_MOST <const> = 16
+--- The bodies that a box, or a network with none, may have on their way at a time, and all networks with none together.
+local COMING_MOST <const>, STRANGERS_MOST <const> = 16, 64
 --- The letters of a key that seals feedback.
 local HEARS <const> = 2368
 local NOBODY <const> = "the store has no owner now who could read it: try again another day"
@@ -315,7 +315,7 @@ local class Store
     self:run("DELETE FROM ask WHERE at < ?1", now - self.limits.asked_ms)
     self:run("UPDATE ask SET network = '' WHERE at <= ?1 AND network <> ''", now - DAY_MS)
   end
-  --- Drops what was sent and never held, and what is to be forgotten: every hour, where requests come. It is whole by itself, before the
+  --- Drops what was sent and never held, and what is to be forgotten: every hour, where someone writes. It is whole by itself, before the
   --- request, as the files that it drops go last, and the request may bring one of them again.
   function tidy(self)
     local now = self.now()
@@ -591,12 +591,12 @@ end
 --- What waits, for the owner, and for others the key to seal more with.
 local function waiting(store: Store, asked: Asked): Web.Response
   return by_desk(store, asked, false, function(box: Box): Web.Response
-    store:forget()
     local owner = store:owns(box)
     local out: mut {string: Json.Value} = { now = store.now(), owner = owner, key = store:hears() or Json.null }
     if owner then
       local list: mut {Json.Value} = {}
-      for i, row in ipairs(store:rows("SELECT number, name, at, size, number IN (SELECT number FROM ask) FROM feedback ORDER BY number")) do
+      for i, row in ipairs(store:rows("SELECT number, name, at, size, number IN (SELECT number FROM ask) FROM feedback " ..
+            "WHERE number NOT IN (SELECT number FROM ask WHERE at < ?1) ORDER BY number", store.now() - store.limits.asked_ms)) do
         list[i] = { number = row:integer(1), name = row:text(2), at = row:integer(3), size = row:integer(4), asks = row:integer(5) == 1 }
       end
       out["feedback"] = Json.array(list)
@@ -677,9 +677,8 @@ end
 
 --- What the key, which may have asked, may know: the owner's key, whether it `waits`, and whether there was a `yes` whose invite still serves.
 local function answer(store: Store, asked: Asked): Web.Response
-  store:forget()
-  local row = store:rows("SELECT number IN (SELECT number FROM feedback), hash IN (SELECT hash FROM invite WHERE until > ?2) FROM ask WHERE key = ?1",
-    asked.key, store.now())[1]
+  local row = store:rows("SELECT number IN (SELECT number FROM feedback), hash IN (SELECT hash FROM invite WHERE until > ?2) FROM ask WHERE key = ?1 AND at >= ?3",
+    asked.key, store.now(), store.now() - store.limits.asked_ms)[1]
   return say(200, { key = store:hears() or Json.null, waits = row ~= nil and row:integer(1) == 1, yes = row ~= nil and row:integer(2) == 1 })
 end
 
@@ -712,8 +711,7 @@ end
 --- room of one program, so nobody is to fill it with bodies that wait.
 local function with_key(store: Store, requests: Attempts.Tally, coming: mut {string: integer}, strangers: boolean, work: function(Store, Asked): Web.Response): Web.Handler
   return function(req: Web.Request): Web.Response
-    local client = Attempts.client_key(req)
-    if requests:add(client, 1) > store.limits.minute then
+    if requests:add(Attempts.client_key(req), 1) > store.limits.minute then
       return refuse(429, "too many requests", { wait = 60 })
     end
     local key = req.params["key"] or ""
@@ -730,21 +728,32 @@ local function with_key(store: Store, requests: Attempts.Tally, coming: mut {str
     if math.abs(store.now() - math.tointeger(tonumber(time))!) > SKEW_MS then
       return refuse(401, "the request is of another time", { now = store.now() })
     end
-    store:tidy()
+    -- What reads alone writes nothing: it is to be answered also on a day in which Cloudflare takes no more.
+    if req.method ~= "GET" then store:tidy() end
     local box = store:box(key)
-    if not strangers and (box == nil or box.gone) then
+    local lives = box ~= nil and not box.gone
+    if not strangers and not lives then
       -- No work goes on without a box, so each says why not.
       return store:whole(function(): Web.Response
         return work(store, { req = req, key = key, body = "" })
       end)
     end
-    if (coming[client] or 0) >= COMING_MOST then
+    -- Who has a box finds room, whatever strangers do.
+    local client = req.client
+    local from = if lives then key else network_of(if client ~= nil then client.host else "" end) end
+    local all = if lives then "boxes" else "strangers" end
+    if (coming[from] or 0) >= COMING_MOST or (not lives and (coming[all] or 0) >= STRANGERS_MOST) then
       return refuse(429, "too many requests at once", { wait = 60 })
     end
-    coming[client] = (coming[client] or 0) + 1
+    local function count(by: integer)
+      for _, name in ipairs({ from, all }) do
+        local now = (coming[name] or 0) + by
+        if now > 0 then coming[name] = now else coming[name] = nil end
+      end
+    end
+    count(1)
     local body, _ = req:bytes()
-    local left = coming[client]! - 1
-    if left > 0 then coming[client] = left else coming[client] = nil end
+    count(-1)
     if body == nil then return refuse(400, "the body did not come") end
     if Hash.hex_sha256(body) ~= hash then
       return refuse(400, "the body is not the one that was signed")
