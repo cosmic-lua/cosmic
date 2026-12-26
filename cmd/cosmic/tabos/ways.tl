@@ -4,6 +4,9 @@
 --- A host and a path are given as the browser reads them, since the browser is what goes there.
 
 local Failure = require("cosmic.failure")
+local HostName = require("internal.cosmic.host_name")
+local Ip = require("internal.cosmic.ip")
+local Packet = require("cosmic.netstack.packet")
 local String = require("cosmic.string")
 
 --- A company whose models `cosmic agent` asks.
@@ -76,26 +79,21 @@ Ways.COMPANIES = {
 Ways.GITHUB = "github-token-kept-by-this-tab"
 local GIT_HOST_API <const> = "https://api.github.com"
 
---- The last names that are never the public's.
-local PRIVATE <const> = { "ts.net", "local", "internal", "localhost" }
-
 --- Whether the public is never asked for `host`: a name or an address of a tailnet, whose names end in `suffix` ("" for
---- none known), or of a private network.
+--- none known), or of a private network. What the browser would read as an address, though it is not written as one
+--- (`2130706433`), may be private. A domain itself, which others' names lie under, is the public's: `example.com` has a
+--- site where a tailnet's names end in it.
 function Ways.own(host: string, suffix: string): boolean
-  if String.contains(host, ":") then
-    return host:find("^f[cd]%x%x:") ~= nil or host:find("^fe[89ab]%x:") ~= nil or host == "::" or host == "::1"
+  local name = Ip.unmap_text(HostName.bare(host))
+  if name == "" or HostName.is_local(name) or Ip.partial(name) then return true end
+  local bytes = Packet.address(name)
+  if bytes ~= nil then return Ip.tailscale(bytes) end
+  for _, domain in ipairs({ "ts.net", "internal", suffix }) do
+    if HostName.under(name, domain) and name ~= HostName.bare(domain) then
+      return true
+    end
   end
-  local first, second = host:match("^(%d+)%.(%d+)%.%d+%.%d+$")
-  local a, b = math.tointeger(tonumber(first or "")), math.tointeger(tonumber(second or ""))
-  if a ~= nil and b ~= nil then
-    return a == 0 or a == 10 or a == 127 or (a == 100 and b >= 64 and b < 128) or (a == 169 and b == 254) or
-      (a == 172 and b >= 16 and b < 32) or (a == 192 and b == 168)
-  end
-  if not String.contains(host, ".") then return true end
-  for _, last in ipairs(PRIVATE) do
-    if String.ends_with(host, "." .. last) then return true end
-  end
-  return suffix ~= "" and String.ends_with(host, "." .. suffix)
+  return false
 end
 
 --- What the names of a tailnet end in, where `dns` is a machine's whole name there; "" where that is one label alone,
