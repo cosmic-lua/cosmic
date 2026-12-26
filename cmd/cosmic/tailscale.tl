@@ -937,7 +937,7 @@ end
 verb.spec = {
   name = "tailscale",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.tailscale_test", "cmd.cosmic.tailnet_test", "cmd.cosmic.tailnet_run_test",
+  tests = { "cmd.cosmic.tailscale_test", "cmd.cosmic.tailnet_test", "cmd.cosmic.tailnet_run_test", "cmd.cosmic.tailnet_tool_test",
     "cmd.cosmic.tailnet_launch_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,

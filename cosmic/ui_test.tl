@@ -254,7 +254,7 @@ local function test_a_surface_is_drawn_when_it_is_asked_for()
     end,
   })
   local asked = '{"surface": "Chart", "question": 7, "gpu": true, "seconds": 1.5, "width": 300, "height": 200}'
-  assert(Ui.hear(window, asked) == '{"marks":[],"moves":false,"question":7}', "a surface of no view")
+  assert(Ui.hear(window, asked) == '{"marks":[],"moves":false,"question":7,"unknown":true}', "a surface of no view")
   local view = Ui.hear(window, "{}")!
   assert(view:find('"height":200', 1, true) ~= nil and view:find("clear", 1, true) == nil, view)
   local answer = Json.decode_object(Ui.hear(window, asked)!)!
