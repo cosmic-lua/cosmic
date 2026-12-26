@@ -76,6 +76,8 @@ local record Session
   ends: mut {integer: integer}
   --- Whether a signal ends the shell.
   mut ended: boolean
+  --- Hears that a job began or ended.
+  mut changed?: function()
 end
 
 --- The commands whose words `name=value` are assignments, whose values are not cut.
@@ -168,7 +170,11 @@ local function shown(node: Syntax.Node): string
       for _, part in ipairs(word) do
         text[#text + 1] = if part.kind == "text" then part.text elseif part.kind == "param" then "$" .. part.name else "$(...)" end
       end
-      words[#words + 1] = table.concat(text)
+      local whole = table.concat(text)
+      -- In quotes again where it needs them, after the `=` of `NAME=value`, so that a password of several words still reads as one.
+      local before, value = whole:match("^([%w_-]+=)(.*)$")
+      local rest = value or whole
+      words[#words + 1] = (before or "") .. (if whole == "" or rest:find("[%s'\"]") ~= nil then Syntax.quote(rest) else rest end)
     end
     return table.concat(words, " ")
   end
@@ -1037,6 +1043,7 @@ local class Shell
       local job = session.jobs[id]
       if job ~= nil then
         job.status = if job.signal ~= nil then 128 + job.signal! else status end
+        if job.signal == nil and session.changed ~= nil then session.changed!() end
       end
       -- What waits for a job asks soon: a script that starts them for ever keeps the last.
       session.over = session.over + 1
@@ -1047,10 +1054,21 @@ local class Shell
     end)
     session.jobs[id] = { id = id, text = shown(node), task = task, tasks = tasks, status = done[1] }
     session.last_job = id
+    if session.changed ~= nil then session.changed!() end
     if self.interactive then
       self:writes(2):write("[" .. tostring(id) .. "] " .. tostring(Jobs.above + id) .. "\n")
       self:writes(2):flush()
     end
+  end
+
+  --- Ends `job` as `signal` would.
+  function end_job(self, job: Job, signal: integer)
+    job.signal = signal
+    for _, task in ipairs(job.tasks) do
+      task:cancel()
+    end
+    job.task:cancel()
+    if self.session.changed ~= nil then self.session.changed!() end
   end
 
   --- Runs `body` with descriptors changed as `redirects` say.
