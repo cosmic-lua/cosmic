@@ -228,17 +228,12 @@ local noted: Host.Noted? = nil
 --- What checks a file's text; nil outside a worker.
 local checks: Host.Checks? = nil
 
---- What the worker's sandbox holds read-only ([`Policy.held_why`]); nil where that is not known.
-local holds: {string}? = nil
-
---- Sends each later call by `through`, tells `changes` each file Host.edit and Host.write change, checks a file for
---- [`Host.check`] by `check`, and tells a write refused beneath one of `held`, what the sandbox holds read-only, as
---- held: the worker calls it before it runs a snippet.
-function Host.connect(through: Host.Transport, changes?: Host.Noted, check?: Host.Checks, held?: {string})
+--- Sends each later call by `through`, tells `changes` each file Host.edit and Host.write change, and checks a file for
+--- [`Host.check`] by `check`: the worker calls it before it runs a snippet.
+function Host.connect(through: Host.Transport, changes?: Host.Noted, check?: Host.Checks)
   transport = through
   noted = changes
   checks = check
-  holds = held
 end
 
 --- The agent's reply to the call `name` with `args`, or why there is none: no agent, a call it does not serve, or
@@ -277,18 +272,6 @@ end
 --- Raises `why` as the failure of the call `name`, at the line of the snippet that called the Host function that
 --- calls this.
 local function raise(name: string, why: Failure | string): never
-  error("host: " .. name .. ": " .. tostring(why), 3)
-end
-
---- Raises `why`, the failure of the call `name` to write `path`, at the snippet's line, as [`raise`] does; where the
---- agent's sandbox holds the path read-only, it says which name holds it and the --grant that reopens it
---- ([`Policy.held_why`]), so the model can tell the person rather than try again.
-local function raise_write(name: string, path: string, why: Failure): never
-  -- The policy module is loaded only for a failed write; where it cannot be, the failure is told as it is.
-  local ok, held = pcall(function(): string?
-    return require("cosmic.agent.policy").held_why(".", path, why, holds)
-  end)
-  if ok and held ~= nil then error("host: " .. name .. ": " .. tostring(why) .. ": " .. held, 3) end
   error("host: " .. name .. ": " .. tostring(why), 3)
 end
 
@@ -585,7 +568,7 @@ end
 ---     Host.edit("notes.md", { { old = "teh", new = "the" }, { old = "## Todo", new = "## Done" } })
 function Host.edit(path: string, edits: {Host.Replacement}): integer
   local made, why = Edit.file(path, edits)
-  if made == nil then raise_write("edit", path, why) end
+  if made == nil then raise("edit", why) end
   local hears = noted
   if hears ~= nil then
     -- A copy, so a list the snippet changes after the call shows what was written.
@@ -799,9 +782,9 @@ function Host.github_pr(pull: Host.NewPull): Host.Pull
 end
 
 --- Asks to have `path`, a file or directory outside the working directory, opened to the snippets: `letters` are of `r`
---- (read), `w` (write), `x` (run) and `c` (create and remove). The user decides, or the judge of auto mode for them. It
---- holds from the next tool call on, not in this snippet, and what this one left running ends. Raises where it stays
---- closed.
+--- (read), `w` (write), `x` (run) and `c` (create and remove). The user decides, or the judge of auto mode for
+--- them, which opens nothing to be written. It holds from the next tool call on, not in this snippet, and what this one left
+--- running ends. Raises where it stays closed.
 --- @entry an agent's snippet calls it by name
 function Host.request_access(path: string, letters: string)
   local got, why = Host.call("access.request", { path = path, letters = letters })
@@ -832,7 +815,7 @@ function Host.write(path: string, text: string | {string})
   -- What goes into a device leaves no file to tell of.
   local device = Fs.in_place(path) == true
   local ok, why = Fs.write_output(path, body)
-  if not ok then raise_write("write", path, why) end
+  if not ok then raise("write", why) end
   local hears = noted
   if hears ~= nil and not device then
     local _, newlines = body:gsub("\n", "")

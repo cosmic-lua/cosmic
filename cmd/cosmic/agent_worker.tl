@@ -51,7 +51,6 @@ local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
-local Sandbox = require("cosmic.sandbox")
 local Store = require("cosmic.store")
 local StandardText = require("internal.build.standard_text")
 local String = require("cosmic.string")
@@ -62,8 +61,6 @@ local LibraryNames = require("internal.cosmic.library_names")
 local record worker
   --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 5 where it could not start.
   --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
-  --- What its sandbox holds read-only, each path a request's `held` names, is told as held where a write there is
-  --- refused ([`Policy.held_why`]).
   main: function(modules?: {string}): integer
 end
 
@@ -754,55 +751,14 @@ local function checks_of(loading: Loading): Host.Checks
   end
 end
 
---- The error a write that the sandbox refuses gives: EROFS on Linux (30, with no name in [`cosmic.sys`]), whose root holds
---- a path read-only by its mount, and EPERM on macOS. EACCES is none: a file's own mode refuses a read by it too.
-local REFUSED <const> = if Sandbox.on_macos() then sys.EPERM else 30 end
-
---- What `value`, which a snippet raised, says: where that is a file and why a write of it was refused, as a call of Fs
---- fails (`cosmic/x.tl: Read-only file system`), and the sandbox holds the file read-only beneath one of `held`, which
---- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]). A rename into or out of
---- what a mount holds fails as one between two file systems does, and still does under a grant of that name alone, so
---- what to do instead is said of each such rename.
-local function raised(value: any, held: {string}): string
+--- What `value`, which a snippet raised, says: of a rename that crosses mounts (`a.tl: rename to /home/b.tl: ...`), as one
+--- between two grants does, what to do instead too.
+local function raised(value: any): string
   local said = text_of(value)
-  local why = Failure.system(REFUSED)
-  local before, crosses: string?, boolean = nil, false
-  for _, errno in ipairs({ REFUSED, sys.EXDEV }) do
-    local ending = ": " .. sys.errno_message(errno)
-    if said:sub(-#ending) == ending then
-      before, crosses = said:sub(1, -#ending - 1), errno == sys.EXDEV
-    end
-  end
-  if before == nil then return said end
-  -- What stands before a path (`error("write: " .. why)`, which adds its line too) is no part of it, though a name may
-  -- hold a colon, or the words of a rename: better no hint than that of another path.
-  local from, to = before:match("^(.-): rename to (.*)$")
-  local paths = { ((from or before):gsub("^.*: ", "")) }
-  if to ~= nil then
-    if to:find(": rename to ", 1, true) ~= nil then return said end
-    paths = { paths[1]!, to }
-  end
-  -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
-  local copies = crosses and to ~= nil
-  local ok, holds = pcall(function(): string
-    local policy = require("cosmic.agent.policy")
-    local told = ""
-    for _, path in ipairs(paths) do
-      local name = policy.held_why(".", path, why, held)
-      if name ~= nil then
-        if told:find(name, 1, true) == nil then told = told .. ": " .. name end
-        -- What no grant reopens takes no copy either.
-        if name:find("running the agent with --grant ", 1, true) == nil then copies = false end
-      end
-    end
-    return told
-  end)
-  if not ok then return said end
-  if not copies then return said .. holds end
-  -- One that names no hold may still be of a path no write reaches (/usr).
-  return said .. holds .. (if holds == "" then ": no rename crosses mounts: where the sandbox lets you write both paths"
-    else "; with a grant of one name alone, a rename into or out of it still fails" end) ..
-    ": write the file at its new path and remove the old one"
+  local ending = ": " .. sys.errno_message(sys.EXDEV)
+  if said:sub(-#ending) ~= ending or said:find(": rename to ", 1, true) == nil then return said end
+  return said .. ": no rename crosses mounts: where the sandbox lets you write both paths, write the file at its new " ..
+    "path and remove the old one"
 end
 
 --- The response line to the request `line` holds, checked by `kept` and its output sent to that of `ends`, its calls sent on `channel`;
@@ -820,16 +776,10 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
   -- Each request starts the calls' state anew: what a cancelled call or a closed task of the last one left goes.
   channel.replies, channel.reading, channel.arrived, channel.waiting = {}, false, nil, 0
   channel.changes = {}
-  -- What the sandbox holds read-only, so a write refused there is told as held, and one a grant reopened is not.
-  local held: mut {string} = {}
-  local named, _ = Json.to_array(request["held"])
-  for _, path in ipairs(named or {}) do
-    if path is string then held[#held + 1] = path end
-  end
   -- Connected anew for each request: a snippet that connects Host itself changes only its own run.
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading), held)
+  end, checks_of(loading))
   local trouble = provide(modules, code)
   if trouble ~= nil then return { id = id, refused = lines_within({ trouble }) } end
   local refusals = unloadable(loading, code)
@@ -874,7 +824,7 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
   -- The agent sends each request an integer id, which marks its output.
   local answer = captured(ends, if id is integer then id else 0 end, function(): Answer
     local done, value = pcall(function(): any return (chunk()) end)
-    if not done then return { ok = false, error = told_within(raised(value, held)) } end
+    if not done then return { ok = false, error = told_within(raised(value)) } end
     if value == nil then return { ok = true } end
     return { ok = true, value = value_of(value) }
   end)
@@ -944,7 +894,7 @@ function worker.main(given?: {string}): integer
     reading = false, waiting = 0, changes = {} }
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading), {})
+  end, checks_of(loading))
   while true do
     local line = line_of(channel)
     if line == nil then break end
