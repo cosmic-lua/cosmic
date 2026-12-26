@@ -1,3 +1,4 @@
+// run.mjs: by hand
 // The exit node and the link that joins, beside .github/scripts/tailnet-interop.sh with a site at example.com that only
 // its exit node, gopeer, reaches. AUTH is a key of that tailnet, CA the site's certificate authority, a file.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
@@ -33,7 +34,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await p.evaluate(u=>{location.hash=u},new URL(address()).hash);await p.waitForTimeout(500);assert.match(await said(),/already/);
  for(const w=p.locator('.window:not(:has(.term)) .close');await w.count();)await w.first().evaluate(b=>b.click());
  // No exit node: the browser refuses the site to the page. With one it is read, in a program and in a window.
- const site='https://example.com/one';
+ const site='https://example.com/one';await t.lets('example.com','plain example.com:80','nothere.example.org');
  assert.match(await t.run('cosmic fetch '+site),/did not reach it/);
  assert.match(await t.run('cosmic tailscale status'),/gopeer.*offers exit node/);
  assert.match(await t.run('cosmic tailscale up --exit-node derppeer'),/is no exit node/);

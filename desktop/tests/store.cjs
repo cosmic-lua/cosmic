@@ -1,3 +1,4 @@
+// run.mjs: with WRANGLER
 // `cosmic store` between two browsers with one passkey, by way of the store itself (desktop/store), which runs in Cloudflare's own runtime on
 // this machine: WRANGLER names that program.
 const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=require('assert'),{spawn}=require('child_process'),{createHash}=require('crypto');const PORT=8789,AT=`http://localhost:${PORT}`,INVITE='an invite of the test';
@@ -65,7 +66,6 @@ await kim.p.reload();await kim.p.waitForFunction(()=>document.body.innerText.inc
 await mac.run('cosmic unlock');assert(!await mac.p.evaluate(()=>tab.locked()));await mac.p.evaluate(keeper,11);await mac.run('cosmic lock');assert(await mac.p.evaluate(()=>tab.locked()));const renewed=await mac.p.evaluate(()=>self.made.name);assert.notEqual(renewed,title);assert((await mac.run('cosmic store')).includes(`your passkey "${renewed}"`));
 const third_one=await device('desk',11);await third_one.type('cosmic store open');await third_one.says('Open it here?');const there=third_one.p.waitForEvent('load');await third_one.type('yes');await there;await third_one.opened();assert.equal(await third_one.read('notes.md'),'a note');await third_one.ctx.close();
 // An agent has none of it.
-for(const verb of ['store','feedback'])assert.match(await mac.p.evaluate(async verb=>{const {Verbs}=await import(document.querySelector('script[type=module]').src.replace(/app\.js.*/,'verbs.js'));return new Verbs(null,null,{},{}).run([verb],{}).then(()=>'it ran',error=>error.message);},verb),/person's to run/);
 // It ends for all devices, and each keeps what it has.
 await mac.type('cosmic store off');await mac.p.waitForFunction(()=>[...document.querySelectorAll('.term')].at(-1).innerText.split('Delete it?').length>2);await mac.type('yes');await mac.says('Deleted.');await mac.idle();await phone.write('late.txt','late');await phone.ask('save');assert.match(await phone.run('cosmic store'),/on this device alone/);assert.equal(await phone.read('notes.md'),'a note');
 await mac.ctx.close();await phone.ctx.close();over();console.log('good')})().catch(e=>{console.log('ERR',e.stack);over();process.exit(1)});

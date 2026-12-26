@@ -41,8 +41,9 @@ local function test_the_command_reads_its_words_before_it_asks_for_a_secret(tmp:
   local keys = assert(Home.open(tmp))
   local tunnel = Tunnels.open(keys, function(_line: string) end, function() end)
   local home = config("10.77.0.0/16")
+  local let: string? = nil
   local function say(words: {string}, token?: string): string
-    local got, why = TunnelCommand.run(tunnel, { words = words, origin = "https://desk.example", token = token,
+    local got, why = TunnelCommand.run(tunnel, { words = words, origin = "https://desk.example", token = token, let = let,
       file = function(name: string): (string) | (nil, Failure)
         if name == "home.conf" then return home end
         if name == "bad.conf" then
@@ -51,7 +52,7 @@ local function test_the_command_reads_its_words_before_it_asks_for_a_secret(tmp:
         return nil, Failure.new("no such file: " .. name)
       end })
     if got == nil then return "refused: " .. why.message end
-    return got.question or got.text
+    return if got.reach ~= nil then "reach " .. got.reach else got.question or got.text end
   end
   assert(say({ "status" }):find("This tab has no tunnel", 1, true) ~= nil)
   assert(say({ "up" }):find("refused: this tab has no tunnel yet", 1, true) ~= nil)
@@ -63,8 +64,13 @@ local function test_the_command_reads_its_words_before_it_asks_for_a_secret(tmp:
   local bad = say({ "up", "bad.conf", "--relay", "wss://r.example/" })
   assert(bad:find("^refused: ") ~= nil and bad:find("secret-and-wrong", 1, true) == nil, bad)
   for _, relay in ipairs({ "wss://r.example/", "ws://127.0.0.1:1081/", "ws://localhost/" }) do
+    let = nil
+    assert(say({ "up", "home.conf", "--relay", relay }) == "reach " .. relay)
+    assert(say({ "up", "home.conf", "--relay=wss://other.example/", "--relay", relay }) == "reach " .. relay, "the last one counts")
+    let = relay
     assert(say({ "up", "home.conf", "--relay", relay }) == "The relay's token: ", relay)
   end
+  let = "wss://r.example/"
   assert(say({ "up", "home.conf", "--relay=wss://r.example/" }, "short"):find("refused: wireguard: the relay's token", 1, true) ~= nil)
   assert(say({ "up", "a", "b" }):find("refused: cosmic wireguard up", 1, true) ~= nil and say({ "sideways" }):find("refused: cosmic", 1, true) ~= nil)
   assert(keys:read("wireguard.config") == false, "nothing of an up that failed is kept")

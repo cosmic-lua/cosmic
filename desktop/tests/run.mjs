@@ -1,13 +1,22 @@
 // Runs the tests of the desktop in Chromium: `node desktop/tests/run.mjs [NAME...]`, after programs.sh. It serves the page
-// at 8090 and the stand-in for GitHub at 8091, for its own time, and needs Playwright; CHROME names another browser than Playwright's own. With no name it runs all that need
-// nothing else. The others say what they need: exit and way a tailnet, wco a real window, first times the start, claude a model, and store Cloudflare's wrangler, which WRANGLER names: with that, it runs too.
+// at 8090 and the stand-in for GitHub at 8091, for its own time, and needs Playwright; CHROME names another browser than Playwright's own. With no name it runs each file here
+// but those whose first line says otherwise: `// run.mjs: by hand` (exit, net and way need a tailnet, wco a real window, first times the start, claude a model), `no test`,
+// `with NAME`, which runs where the environment has that name (WRANGLER, Cloudflare's), or `parts N`, which run beside each other with PART=1 and on.
 import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
 const here = import.meta.dirname, tree = path.resolve(here, '../..'), cosmic = tree + '/bin/cosmic';
 const work = process.env.COSMIC_DESKTOP_WORK = fs.mkdtempSync(os.tmpdir() + '/cosmic-desktop-'), AT_ONCE = 4, MOST_MS = 280_000;
-const ALL = ['chat', 'words', 'ui', 'windows', 'closed', 'apps', 'files', 'edit', 'language', 'ahead', 'wall', 'asks', 'free', 'project', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'pages', 'try 1', 'try 2', 'phone', 'taps', 'meant', 'pictures', 'keys', 'wireguard', 'passkey-forms', 'link', 'stall', 'measure', 'highlight', 'sight', 'find', 'times', 'look', 'picture', 'comment', 'marks', 'hear', 'speak', 'models', 'settings', 'open', 'tags', 'carry', 'guide', 'surface', 'shader', 'smooth', ...(process.env.WRANGLER ? ['store'] : [])];
-const names = process.argv.length > 2 ? process.argv.slice(2) : ALL;
+/** The runs of the test `name`, as its first line says. */
+function runs(name) {
+  const said = /^\/\/ run\.mjs: (.*)/.exec(fs.readFileSync(`${here}/${name}.cjs`, 'utf8'))?.[1], [, how, what] = /^(with|parts) (\w+)$/.exec(said ?? '') ?? [];
+  if (said === undefined) return [name];
+  if (said === 'by hand' || said === 'no test') return [];
+  if (how === 'with') { if (process.env[what]) return [name]; console.log(`left out: ${name}, without ${what}`); return []; }
+  if (how === 'parts' && what > 0) return Array.from({length: what}, (_, i) => `${name} ${i + 1}`);
+  throw new Error(`${name}.cjs: its first line says "${said}", which run.mjs does not know`);
+}
+const names = process.argv.length > 2 ? process.argv.slice(2) : fs.readdirSync(here).filter(file => file.endsWith('.cjs')).flatMap(file => runs(file.slice(0, -4)));
 
 fs.mkdirSync(work + '/hub', {recursive: true});
 const git = (...words) => execFileSync('git', ['-C', work + '/hub', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...words], {stdio: 'ignore'});

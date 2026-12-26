@@ -1,3 +1,4 @@
+// run.mjs: no test
 const chromium=require('playwright')[process.env.BROWSER??'chromium']; const {execSync}=require('child_process'),fs=require('fs'),os=require('os');
 /** Where the tests keep browsers' profiles and pictures. */
 exports.dir=process.env.COSMIC_DESKTOP_WORK??os.tmpdir()+'/cosmic-desktop'; fs.mkdirSync(exports.dir,{recursive:true});
@@ -15,5 +16,7 @@ exports.open=async(prof,{offer,...opt}={})=>{
  const run=async(l,ms=60000)=>{const a=Date.now(),was=(await text()).length;await type(l);await idle(ms).catch(()=>console.log('TIMEOUT'));const t=await text();console.log(`--- ${l} (${Date.now()-a} ms)\n`+t.slice(was).slice(0,+(process.env.MAX||900)));return t.slice(was);};
  /** Waits until the tab is on its tailnet. Here, as waitForFunction takes a promise for a yes. */
  const joined=async()=>{for(let left=200;left--;await p.waitForTimeout(200))if(await p.evaluate(async()=>(await tab.cosmic('hello')).up))return;throw new Error('the tab did not join');};
- return {ctx,p,text,idle,type,run,joined,who:()=>p.evaluate(()=>tab.cosmic('status').then(({dns,name,address})=>`${dns||name}  ${address}`,()=>''))};
+ /** Gives the person's yes for hosts, by their names in `cosmic hosts`. */
+ const lets=(...names)=>p.evaluate(async names=>{for(const name of names)await tab.desk.hosts.add(name);},names);
+ return {ctx,p,text,idle,type,run,joined,lets,who:()=>p.evaluate(()=>tab.cosmic('status').then(({dns,name,address})=>`${dns||name}  ${address}`,()=>''))};
 };

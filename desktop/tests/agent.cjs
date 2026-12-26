@@ -1,3 +1,4 @@
+// run.mjs: no test
 // The agent at the desktop, with a model that is played: each prompt `N` runs the snippet SNIPPETS[N], and its output is
 // what the next request holds. With LIVE=model the prompts of the command line go to that model instead.
 const L=require('./lib.cjs'),fs=require('fs'),{execFile}=require('child_process'),assert=require('assert');

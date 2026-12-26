@@ -361,6 +361,7 @@ cosmic tailscale up             your other machines
 cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
 cosmic lock                     a lock that only your passkey opens
 cosmic download                 all of this, in one file
+cosmic store                    this desktop, for your other devices
 cosmic status                   how this tab stands           (cosmic update)
 
 open files                      more windows                  (open machines, open log)
