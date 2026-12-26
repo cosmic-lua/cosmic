@@ -93,7 +93,8 @@ end
 
 local function unsigned(): {string: string} return {} end
 
---- Answers a judge's request, one for OpenRouter, by a run of Claude Code at `program` with no tools and no settings.
+--- Answers a judge's request, one for OpenRouter, by a run of Claude Code at `program` with no tools and no settings. It
+--- runs in /, as it tells the model where it runs.
 local function by_claude(program: string, model: string, effort: string, rules: string): Agent.Send
   return function(_: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     local body = opts.body
@@ -105,7 +106,7 @@ local function by_claude(program: string, model: string, effort: string, rules: 
     end
     local ran, why = Child.run({ program, "-p", "--model", model, "--effort", effort, "--system-prompt", rules, "--tools", "",
       "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--output-format", "json" },
-      { input = text, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) })
+      { input = text, cwd = "/", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) })
     if ran == nil then return nil, why end
     local said, _ = Json.decode_object(ran.stdout or "")
     local result = if said ~= nil then Json.string_of(said["result"]) else nil end
