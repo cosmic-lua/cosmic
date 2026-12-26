@@ -34,6 +34,8 @@ const CHIP={content:`self.chip=()=>localStorage.chip??'real';Object.defineProper
  // Send does not go without the words that a model which hangs owes.
  slow=10;late=1e6;await again();await p.evaluate(async()=>{(await import('/voice.js')).Recognition.last=800;});await field.fill('First.');await ear.click();await p.waitForSelector('.ear.on');await p.waitForTimeout(1000);
  const sent=await p.locator('.told .page > blockquote').count();await p.locator('.say .main').click();await p.waitForFunction(()=>/did not write down the last words/.test(document.querySelector('.told').innerText));await rests();assert.equal(await field.inputValue(),'First.');assert.equal(await p.locator('.told .page > blockquote').count(),sent);
+ // The next press starts another model.
+ late=50;await field.fill('');await ear.click();await p.waitForFunction(()=>document.querySelector('.say textarea').value==='Draw a clock');await ear.click();await rests();
  // One that the person does not let hear says so.
  await p.evaluate(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('no','NotAllowedError');};});await ear.click();await p.waitForFunction(()=>/allow the microphone for it, beside its address/.test(document.querySelector('.told').innerText));await rests();
  // What the disk has no room for serves all the same.

@@ -51,7 +51,7 @@ export class Ear {
     clearTimeout(late);
     if (this.live === live) {
       this.quits();
-      if (hears.last) { this.failed = true; this.told(`${this.by} did not write down the last words in time.`); }
+      if (hears.last && !this.gone) { hears.resets(); this.failed = true; this.told(`${this.by} did not write down the last words in time.`); }
     }
     return !this.failed && !this.gone;
   }

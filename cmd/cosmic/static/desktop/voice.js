@@ -91,6 +91,8 @@ export class Recognition {
   stop() { setTimeout(() => this.ends(), 150); }
   abort() { this.over = true; this.ends(); }
   ends() { this.stopped = true; this.leaves(); this.wakes?.(); }
+  /** Ends the engine, which did not answer: the next press starts another. */
+  static resets() { engine?.ends('it did not answer'); }
   leaves() { for (const track of this.stream?.getTracks() ?? []) track.stop(); this.context?.close().catch(() => {}); this.stream = this.context = null; }
   async runs() {
     this.stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
@@ -108,11 +110,12 @@ export class Recognition {
     const more = enough => new Promise(done => { const looks = () => { if (this.stopped || enough()) { this.wakes = null; done(); } }; this.wakes = looks; looks(); });
     while (!this.over) {
       await more(() => this.size - seen >= STEP);
+      if (this.over) return;
       const last = this.stopped, piece = this.sound.subarray(from, seen = this.size), began = performance.now();
       if (piece.length > PIECE) { const cut = quietest(piece.subarray(0, PIECE)); heard.push(await words(piece.slice(0, cut))); from += cut; seen = from; continue; }
       const got = await words(piece.slice());
       // The model ends what it reads with a full stop, also where the person has not ended.
-      shows(last ? got : got.replace(/[.,。]$/, ''));
+      shows(last ? got : got.replace(/[.,。]+$/, ''));
       if (last) return;
       const until = performance.now() + (performance.now() - began) * (1 / SHARE - 1), timer = setTimeout(() => this.wakes?.(), until - performance.now());
       await more(() => performance.now() >= until);
