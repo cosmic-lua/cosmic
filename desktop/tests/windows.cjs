@@ -1,9 +1,8 @@
 // The windows as files, /dev/windows/ID: in the shell, in a pipe, in a program, and for an agent.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{
 const d=L.dir+'/windows';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d),{p}=t;await t.idle();
-/** The ids of the windows, in the order in which they came. */
-const came=[],ids=async()=>{const all=await p.evaluate(()=>tab.desk.windows().map(w=>w.id));came.push(...all.filter(id=>!came.includes(id)));return came.filter(id=>all.includes(id));},run=async line=>{await p.locator('.live .entry').first().focus();const said=await t.run(line,20000);return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
-// A hint of the desktop's may stand beside what is printed.
+/** The ids of the windows, in the order in which they came; and what a line prints, without the desktop's own hints beside it. */
+const came=[],ids=async()=>{const all=await p.evaluate(()=>tab.desk.windows().map(w=>w.id));came.push(...all.filter(id=>!came.includes(id)));return came.filter(id=>all.includes(id));},run=async line=>{await p.locator('.live .entry').first().focus();let said=await t.run(line,20000);for(const hint of await p.locator('.term .hint').allInnerTexts())said=said.replace(hint.trim(),'');return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
 const lists=async()=>{const all=/^[a-z][a-z0-9]{3}(\s+[a-z][a-z0-9]{3})*$/m.exec(await run('ls /dev/windows'))[0].split(/\s+/);return came.filter(id=>all.includes(id)).concat(all.filter(id=>!came.includes(id)));};
 const edits=async name=>{await run(`echo 'hello from ${name}' > ${name}`);await p.evaluate(name=>tab.edit(name),name);await p.waitForFunction(name=>document.querySelector(`textarea[data-path="${name}"]`)?.value,name);return (await ids()).at(-1);};
 const [main]=await ids(),one=await edits('one.txt'),two=await edits('two.txt');
@@ -37,7 +36,7 @@ for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such lin
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
 await run(`echo 'local Fs, Proc, Child = require("cosmic.fs"), require("cosmic.proc"), require("cosmic.child") local word = ... if word == "in" then local f = Fs.open_write("/dev/windows/${two}/ctl")! f:write("place 60 70 400 300")! f:close()! print(Fs.read("/dev/windows/${two}/body")!) else local argv, env, fds = Proc.relaunch_command({ "in" }) local ran = Child.run(argv!, { env = env, fds = fds, timeout_ns = 9000000000 })! print(ran.code) end' > child.tl`);
-const childs=await run('cosmic run child.tl');assert.match(childs,/^hello from two[^]*\n0$/,childs);assert.equal((await row(two)).x,60);
+const childs=await run('cosmic child.tl');assert.match(childs,/^hello from two[^]*\n0$/,childs);assert.equal((await row(two)).x,60);
 // The text of an editor is another, in parts as they are written, kept by `save`, and Undo brings the old one back.
 const area=p.locator('textarea[data-path="two.txt"]');
 await run(`(echo 'né w'; echo more) > /dev/windows/${two}/body`);assert.equal(await area.inputValue(),'né w\nmore\n');assert.equal(await run('cat two.txt'),'hello from two.txt');

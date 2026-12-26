@@ -2,7 +2,6 @@
 // owner of the store.
 import {el} from './dom.js';
 import {invitation, stores as invited_to_store} from './invite.js';
-import {to64} from './bytes.js';
 import {covered} from './look.js';
 import {bare} from './terminal.js';
 
@@ -69,20 +68,29 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
   }
   /** `cosmic store ask` in a window: words for the owner of the store, who alone can read them. */
   async function ask_here() {
-    const w = show('ask', 'Ask for an invite', 520, 460), say = text => w.body.replaceChildren(el('p', text, {className: 'empty'})), given = {words: ['store', 'ask']};
-    const first = await tab.store(given).catch(error => ({text: `You cannot ask now: ${error.message}`}));
-    if (!first.question) return say(first.text);
-    say('Your desktop can be kept for your other devices, sealed so that nobody else reads it. There is little room yet, so it takes an invite.');
-    const words = el('textarea', null, {className: 'words', rows: 5, maxLength: 4000, placeholder: first.question.trim()}), wrong = el('p', '', {className: 'empty'}), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
-    send.onclick = async () => {
-      send.disabled = true;
-      try {
-        let got = await tab.store({...given, typed: words.value});
-        if (got.question) got = await tab.store({...given, typed: 'yes', held: got.held});
-        say(got.text);
-      } catch (error) { wrong.textContent = `That did not work: ${error.message}`; send.disabled = false; }
-    };
-    tools.append(send); w.body.append(words, el('p', 'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', {className: 'empty'}), wrong, tools); words.focus();
+    const w = show('ask', 'Ask for an invite', 520, 460), over = new AbortController(), {signal} = over, say = (...parts) => w.body.replaceChildren(...parts.map(one => typeof one === 'string' ? el('p', one, {className: 'empty'}) : one));
+    const words = el('textarea', null, {className: 'words', rows: 5, maxLength: 4000}), wrong = el('p', '', {className: 'empty'}), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
+    const written = () => new Promise(done => { send.disabled = false; send.onclick = () => { send.disabled = true; done(words.value); }; });
+    tools.append(send); w.gone = () => over.abort();
+    for (let typed = null; !signal.aborted;) {
+      let asked = false;
+      const ask = async ({question}) => {
+        // The window has said already what is sent, and to whom.
+        if (asked) return {typed: 'yes'};
+        asked = true;
+        if (typed === null) {
+          words.placeholder = question.trim();
+          say('Your desktop can be kept for your other devices, sealed so that nobody else reads it. There is little room yet, so it takes an invite.', words,
+            'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', wrong, tools);
+          words.focus(); typed = await written();
+        }
+        return {typed};
+      };
+      try { return say(await tab.command(['store', 'ask'], {say() {}, ask}, {signal})); } catch (error) {
+        if (typed === null) return say(`You cannot ask now: ${error.message}`);
+        wrong.textContent = `That did not work: ${error.message}`; typed = await written();
+      }
+    }
   }
   /** Whether a report that is open has words of the person's that are not sent. */
   let reporting = null;
@@ -116,7 +124,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
       wait(true); said.textContent = 'One moment.';
       let text;
       try {
-        ({text} = await tab.store({words: ['feedback'], typed: 'short', held}));
+        text = await tab.command(['feedback'], {say() {}}, {written: held});
         words.remove(); send.remove(); for (const one of more) one.remove();
       } catch (error) { text = `That did not work: ${error.message}`; }
       wait(false); said.textContent = text;
@@ -136,22 +144,26 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
   /** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
   async function keep_here() {
     asking = true;
-    const w = show('invitation', 'Keep your desktop?', 520, 340), say = (...words) => w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))), over = () => { asking = false; w.gone = undefined; };
-    let gone = false, link;
-    w.gone = () => { gone = true; asking = false; tab.unask(); };
-    try { link = invitation(); } catch (error) { over(); return say(`The link that opened this page cannot be used: ${error.message}.`); }
-    if ((await cosmic('store', {what: 'stands'})).on) { over(); return say('This desktop is stored already. The link that opened this page was not used.'); }
+    const w = show('invitation', 'Keep your desktop?', 520, 340), say = (...words) => w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))), over = new AbortController(), {signal} = over;
+    let gone = false, passed = false, link;
+    const ends = () => { asking = false; w.gone = undefined; };
+    // What is closed before a passkey came goes no further, and what ends after that is told all the same.
+    w.gone = () => { gone = true; asking = false; if (!passed) over.abort(); };
+    try { link = invitation(); } catch (error) { ends(); return say(`The link that opened this page cannot be used: ${error.message}.`); }
+    if ((await cosmic('store', {what: 'stands'})).on) { ends(); return say('This desktop is stored already. The link that opened this page was not used.'); }
     if (gone) return;
-    const given = {words: ['store', 'on'], typed: link.code}, no = el('button', 'Not now', {onclick: () => { w.node.querySelector('.close').click(); }}), yes = el('button', 'Keep it, with a passkey', {className: 'main', disabled: true}), tools = el('div', null, {className: 'answers'});
+    const place = {say: ({text}) => say(text), passed() { passed = true; }};
+    const no = el('button', 'Not now', {onclick: () => { w.node.querySelector('.close').click(); }}), yes = el('button', 'Keep it, with a passkey', {className: 'main', disabled: true}), tools = el('div', null, {className: 'answers'});
     yes.onclick = async () => {
-      say('One moment…');
+      say('One moment…'); passed = false;
       try {
-        let got = await tab.store(given);
-        if (got.passkey && !gone) { say(got.text); const {secret, title} = await tab.passkey(got.passkey); Object.assign(given, {secret: to64(secret), title}); if (!gone) got = await tab.store(given); }
-        // What was closed half way goes no further, and what ended then is told all the same.
-        if (gone) return given.secret && !got.passkey ? note(got.text) : undefined;
-        say(got.text); over();
-      } catch (error) { if (gone) return given.secret ? note(`Your desktop may not open elsewhere yet: ${error.message}. \`cosmic store\` says how it stands.`) : undefined; delete given.secret; yes.textContent = 'Try again'; say(`That did not work: ${error.message}`); w.body.append(tools); }
+        const text = await tab.command(['store', 'on'], place, {signal, written: link.code});
+        if (gone) return note(text);
+        say(text); ends();
+      } catch (error) {
+        if (gone) return passed ? note(`Your desktop may not open elsewhere yet: ${error.message}. \`cosmic store\` says how it stands.`) : undefined;
+        yes.textContent = 'Try again'; say(`That did not work: ${error.message}`); w.body.append(tools);
+      }
     };
     say('You are invited to keep this desktop: its files, keys and windows are saved as you work, and your passkey opens it on your other devices.',
       'It is sealed on this device, so nobody else can read it, not even the server. A lost passkey means lost files.',

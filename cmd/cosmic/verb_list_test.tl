@@ -154,13 +154,13 @@ local function test_every_tree_verb_is_listed()
   end
 end
 
---- A hint or a removal named as a verb is would never be read.
+--- A hint or a removal named as a verb is would never be read. `run`, `eval` and `version` are pages of help alone.
 local function test_no_hint_or_removed_name_is_a_verb()
   for word in pairs(verb_list.hints) do
     assert(verb_help.commands[word] == nil and verb_list.removed[word] == nil, word .. " is a verb, or was one")
   end
   for word in pairs(verb_list.removed) do
-    assert(verb_help.commands[word] == nil, word .. " is a verb")
+    assert(verb_list.loads[word] == nil, word .. " is a verb")
   end
 end
 

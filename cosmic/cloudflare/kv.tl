@@ -4,7 +4,7 @@
 ---     assert(cache:put("greeting", "hello", { ttl_seconds = 3600 }))
 ---     print(cache:get("greeting")!) -- hello
 ---
---- `cosmic deploy --near --kv CACHE=<namespace id> cmd/hello` gives a Worker the namespace. On another machine set `CACHE` to
+--- `kv = { CACHE = "notes-cache" }` in the project's `cloudflare.tl` ([`cosmic.cloudflare`]) gives a Worker the namespace. On another machine set `CACHE` to
 --- `https://api.cloudflare.com/client/v4/accounts/<account>/storage/kv/namespaces/<namespace id>`, and CLOUDFLARE_API_TOKEN to
 --- a token that may edit Workers KV.
 ---
