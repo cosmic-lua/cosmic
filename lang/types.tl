@@ -962,7 +962,7 @@ end
 
 function Types.bound_fix(name: string, wanted: string, own: string?): string
   return if own ~= nil then "a type parameter has one bound: bound `" .. name .. "` by `" .. wanted .. "` in place of `" .. own ..
-      "` (`<" .. name .. " is " .. wanted .. ">`), or by an interface that has the fields of both" else
+      "` (`<" .. name .. " is " .. wanted .. ">`), or, where both are interfaces, by one that has the fields of both" else
     "bound `" .. name .. "` by `" .. wanted .. "` where it is declared (`<" .. name .. " is " .. wanted .. ">`)" end
 end
 
