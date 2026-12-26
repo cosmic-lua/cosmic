@@ -164,8 +164,8 @@ local record Ui
     part?: number
     --- how high it is
     height?: integer
-    --- where a caret is at first
-    at?: integer
+    --- where a caret is at first, or below 0 for a text that is shown from its end
+    mut at?: integer
     --- what draws a surface
     draw?: function(pen: Pen, seconds: number)
     --- whether it is drawn all the time
@@ -365,6 +365,13 @@ end
 --- Parts one below the other.
 function Ui.column(parts: {Ui.Node}): Ui.Node
   return { kind = "column", kids = parts }
+end
+
+--- Parts one below the other, of which more come at the end, as in a talk or a log. The window shows its end at first, and a reader who is there
+--- stays there as more come. One who went up stays where they read. Have it be the last part of the window, and give
+--- each part in it a key: see [`Ui.keyed`].
+function Ui.feed(parts: {Ui.Node}): Ui.Node
+  return { kind = "feed", kids = parts }
 end
 
 --- Parts one below the other in a box, with a title where `title` is not "".

@@ -149,6 +149,7 @@ local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Number = require("cosmic.number")
 local String = require("cosmic.string")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
@@ -779,7 +780,7 @@ local function hold_session(r: Run, id: integer): integer?, string
 end
 
 --- A session and the descriptor of its lock ([`hold_session`]), or nil where none was held.
-local type Opened = {session: Agent.Session, lock: integer?}
+local type Opened = {session: Agent.Session, lock: integer?, on: Backend}
 
 --- Where a run sends its conversation, and how it signs.
 local record Backend
@@ -956,6 +957,29 @@ local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function
     if auto_on(r, got) then return judged:decide(host, port) end
     return if asker ~= nil then asker:decide(host, port) else nil end
   end
+end
+
+--- The variable by which the page of a desktop names the socket where it asks a session for its judge ([`Auto.serve`]).
+local JUDGE_AT <const> = "COSMIC_AGENT_JUDGE"
+
+--- Has `s`, a session on `on`, judge for the page of the desktop it runs on, where there is one: the task of it.
+local function judges_for_page(r: Run, s: Agent.Session, on: Backend): Poll.Task?
+  local path = r.io.env(JUDGE_AT)
+  if path == nil or path == "" then return nil end
+  local kept_before = #s.messages
+  return Poll.spawn(function()
+    -- Without a judge the page asks the person.
+    local conn, _ = Net.connect(Net.unix(path), { timeout_ns = Clock.seconds(10) })
+    if conn == nil then return end
+    conn:set_timeout(nil)
+    Auto.serve(conn, kept_before, function(): (Auto.Talk) | (nil, Failure)
+      return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+    end, function(note: Auto.Note)
+      -- The page shows it too, but not in a terminal.
+      if r.io.tty() then local _ = told(r, note) end
+    end)
+    local _, _ = conn:close()
+  end)
 end
 
 --- An act of a snippet that a judge is asked about.
@@ -1286,7 +1310,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     s:close()
     return refused(tostring(settle_why), bare.undone)
   end
-  return { session = s, lock = lock }
+  return { session = s, lock = lock, on = chosen }
 end
 
 --- Runs `go` with a session from `got`: its exit status.
@@ -1360,7 +1384,12 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
     r.complain(name .. ": " .. stop.why)
     code = stop.code
   else
+    local judging = judges_for_page(r, opened.session, opened.on)
     code = go(opened.session)
+    if judging ~= nil then
+      judging:cancel()
+      local _, _ = judging:join()
+    end
     opened.session:close()
     local lock = opened.lock
     if lock ~= nil then local _, _ = sys.close(lock) end
@@ -1627,6 +1656,10 @@ local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
   local rest = line:match("^/auto$") or line:match("^/auto%s+(.*)$")
   if rest == nil then return false end
   local word = if rest == "/auto" then "" else String.trim(rest) end
+  if (r.io.env(JUDGE_AT) or "") ~= "" then
+    r.io.err("cosmic: agent: auto mode is the desktop's here: `cosmic hosts auto on` and `cosmic hosts auto off` in a terminal switch it")
+    return true
+  end
   if not answers(r, got) then
     r.io.err("cosmic: agent: auto mode judges the hosts that the sandbox refuses, and this chat has none to judge")
     return true
@@ -3294,7 +3327,9 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
       if held_code ~= nil then return held_code end
     end
     local go = assert(SUBCOMMANDS[sub])
-    if SESSIONS[sub] ~= true or not answers(r, parsed) then return go(r, parsed) end
+    if SESSIONS[sub] ~= true or not (answers(r, parsed) or (to.env(JUDGE_AT) or "") ~= "") then
+      return go(r, parsed)
+    end
     -- In a run of its own, where the relay of the session's commands is served until their worker ends.
     local ended: integer = bare.undone
     Poll.run(function() ended = go(r, parsed) end)

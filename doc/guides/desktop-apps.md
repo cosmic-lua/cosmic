@@ -68,6 +68,8 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
 - To fill in: [`Ui.field`], of one line or several, [`Ui.choice`], and
   [`Ui.slider`], a knob from 0 to 1.
 - To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
+- For what grows at its end, such as a talk or a log: [`Ui.feed`]. A reader who is
+  at the end stays there.
 - To edit a text: [`Ui.editor`], with colors, a caret and Undo. The app's
   `unsaved` has the window ask before it closes.
 - To show files: [`Ui.image`], a picture, [`Ui.code`], a text in color, and
@@ -222,6 +224,7 @@ or `desk arrange tile=k7f2,b3x9`.
 [`Ui.desk`]: ../../cosmic/ui.tl
 [`Ui.edit`]: ../../cosmic/ui.tl
 [`Ui.editor`]: ../../cosmic/ui.tl
+[`Ui.feed`]: ../../cosmic/ui.tl
 [`Ui.field`]: ../../cosmic/ui.tl
 [`Ui.hear`]: ../../cosmic/ui.tl
 [`Ui.image`]: ../../cosmic/ui.tl

@@ -201,6 +201,7 @@ local function test_the_other_parts()
       Ui.table({ "Name" }, { { Ui.text("a") }, { Ui.text("b", "code") } }),
       Ui.picture(Svg.svg(2, 2, nil, Svg.rect(0, 0, 2, 2)), "a square"),
       Ui.card("Title", { Ui.text("in it") }),
+      Ui.feed({ Ui.keyed("1", Ui.markdown("a")) }),
     })
   end)
   local parts = heard(window, "{}").root.kids
@@ -210,6 +211,7 @@ local function test_the_other_parts()
   assert(lines[3]!.kids[1]!.kids[1]!.tone == "code")
   assert(parts[5]!.text == "a square" and parts[5]!.value!:find("^<svg") ~= nil)
   assert(parts[6]!.kids[1]!.text == "Title" and #parts[6]!.kids == 2)
+  assert(parts[7]!.kind == "feed" and parts[7]!.kids[1]!.key == "1")
 end
 
 local function test_files_are_shown_and_a_link_is_the_apps()
