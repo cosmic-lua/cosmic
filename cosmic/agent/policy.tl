@@ -116,7 +116,8 @@
 ---
 --- The program that runs the agent is read and run: where the working
 --- directory holds it (./bin/cosmic), what holds it there (./bin) is
---- capped to rx, so a snippet cannot change that program.
+--- capped to rx: a running program reads its modules from its file as it
+--- needs them, so a snippet that changed the file would run as the agent.
 ---
 --- A command's process group ends when it ends, times out, or the turn
 --- is stopped; on Linux, so does what it started outside the group,
@@ -192,8 +193,8 @@ local record Policy
     cert_file?: string
     --- The program that runs the agent (Proc.executable). Where a
     --- writable grant holds it, the entry beneath that grant which holds
-    --- it is capped to rx, so a snippet cannot patch what the next run
-    --- runs; where no grant holds it, it is granted rx, so the commands
+    --- it is capped to rx, so a snippet cannot patch the agent as it runs
+    --- (see the module's notes); where no grant holds it, it is granted rx, so the commands
     --- can run `cosmic` by its path.
     executable?: string
   end
