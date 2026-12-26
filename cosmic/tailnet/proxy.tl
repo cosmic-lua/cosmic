@@ -31,6 +31,7 @@
 local Address = require("cosmic.relay.address")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local HostName = require("internal.cosmic.host_name")
 local Html = require("cosmic.html")
 local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
@@ -73,38 +74,6 @@ local function on_tailnet(address: string): boolean
   return bytes ~= nil and Ip.tailscale(bytes) and not Ip.contains(VIA6, bytes)
 end
 
---- The addresses of this machine and of the networks it is on.
-local LOCAL <const>: {Ip.Prefix} = (function(): {Ip.Prefix}
-  local out: mut {Ip.Prefix} = {}
-  for _, cidr in ipairs({
-      "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "::/127", "fe80::/10",
-      "fc00::/7",
-  }) do
-    out[#out + 1] = assert(Ip.prefix(cidr))
-  end
-  return out
-end)()
-
---- Whether `host` is this machine's or its own network's to name: a
---- loopback, link-local or private address, or a name of one label or
---- under `localhost` or `local`. A number of one label (`134744072`) is
---- not, as a resolver may read a public address in it.
-function Proxy.is_local(host: string): boolean
-  -- `fe80::1%eth0`: the zone is no part of the address.
-  local bytes = Packet.address((host:gsub("%%.*$", "")))
-  if bytes ~= nil then
-    for _, prefix in ipairs(LOCAL) do
-      if Ip.contains(prefix, bytes) then return true end
-    end
-    return false
-  end
-  local name = host:lower():gsub("%.+$", "")
-  if name:find(".", 1, true) ~= nil then
-    return name:find("%.localhost$") ~= nil or name:find("%.local$") ~= nil
-  end
-  return name:find("^%d+$") == nil and name:find("^0x%x*$") == nil and name:find(":", 1, true) == nil
-end
-
 -- TODO: subnet routes (a peer's advertised ranges, and their 4via6
 -- addresses) and names the tailnet's own DNS servers answer (split DNS)
 -- are refused; waits on [`cosmic.tailnet`] taking subnet routes and
@@ -129,18 +98,16 @@ function Proxy.dial(node: Proxy.Node, reach?: Proxy.Reach): NetProxy.Dial
     local address = node:lookup(host)
     if address == nil then
       -- The tailnet's own to name, so never looked for elsewhere.
-      local tail = node:suffix()
-      local name = host:lower():gsub("%.+$", "")
-      if tail ~= "" and (name == tail or name:sub(-#tail - 1) == "." .. tail) then
+      if HostName.under(host, node:suffix()) then
         return nil, Failure.new("no node or service of the tailnet is named " .. host)
       end
-      if exit and not Proxy.is_local(name) then
+      if exit and not HostName.is_local(host) then
         return node:dial(host, port, { timeout_ns = timeout_ns })
       end
       return nil, NetProxy.outside(host .. " is no name of the tailnet (" .. OUTSIDE .. ")")
     end
     if not on_tailnet(address) and not (exit and Address.refused(address, {}) == "") then
-      if exit and not Proxy.is_local(address) then
+      if exit and not HostName.is_local(address) then
         return nil, NetProxy.not_carried(address .. " is not public: no exit node carries it")
       end
       return nil, NetProxy.outside(address .. " is no address of the tailnet (" .. OUTSIDE .. ")")
@@ -154,7 +121,7 @@ end
 function Proxy.own_name(node: Tailnet.Node, fallback: string): string
   local map = node:netmap()
   if map == nil then return fallback:lower() end
-  return map.self.name:lower():gsub("%.+$", ""):match("^[^.]+") or fallback:lower()
+  return HostName.bare(map.self.name):match("^[^.]+") or fallback:lower()
 end
 
 --- Whether `host`, as a client asks it of the proxy (any case, a final
@@ -163,8 +130,8 @@ end
 function Proxy.own(node: Tailnet.Node, host: string): boolean
   local map = node:netmap()
   if map == nil then return false end
-  local full = map.self.name:lower():gsub("%.+$", "")
-  local name = host:lower():gsub("%.+$", "")
+  local full = HostName.bare(map.self.name)
+  local name = HostName.bare(host)
   return name ~= "" and (name == full or name == full:match("^[^.]+"))
 end
 
@@ -178,7 +145,7 @@ function Proxy.names(node: Tailnet.Node): {string}
   local tail = "." .. node:suffix()
   local seen: mut {string: boolean} = {}
   local function add(full: string)
-    local name = full:lower():gsub("%.+$", "")
+    local name = HostName.bare(full)
     if #tail > 1 and #name > #tail and name:sub(-#tail) == tail then
       local label = name:sub(1, #name - #tail)
       if label:find(".", 1, true) == nil then seen[label] = true end
