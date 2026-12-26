@@ -193,5 +193,5 @@ self.onmessage = async ({data}) => {
   }
   clearInterval(timer);
   changes();
-  send({exit: status, read: took});
+  send({exit: status, read: took, memory: host.memory?.buffer.byteLength});
 };

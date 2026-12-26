@@ -23,6 +23,7 @@ local Sites = require("cmd.cosmic.tabos.sites")
 local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
+local type Measure = require("cmd.cosmic.tabos.measure")
 local Stream = require("cosmic.stream")
 local type Stored = require("cmd.cosmic.tabos.store")
 local Story = require("cmd.cosmic.tabos.story")
@@ -42,6 +43,8 @@ local WAIT <const> = Clock.seconds(20)
 local MOST <const> = 24 * 1024 * 1024
 --- How long after one look for something to store comes the next.
 local SAVE_EVERY <const> = Clock.seconds(60)
+--- How many of its own works the program notes until the page asks it to keep them.
+local TOOK_MOST <const> = 5000
 
 --- `text` with "?" for each byte past ASCII, where it is not UTF-8.
 local function plain(text: string): string
@@ -112,6 +115,9 @@ local class Desk
   mut split: boolean
   --- Whether the store could not be asked for that, or not be followed: the next save asks again, also where nothing changed here.
   mut unsure: boolean
+  --- What the tab measured, once something is kept of it, and what this did since the last time.
+  mut measured?: Measure.Measures
+  mut took: mut {Measure.Took}
 
   --- A string that the store holds by `name`, "" for none.
   function kept(self, name: string): string
@@ -310,19 +316,19 @@ local class Desk
     end
   end
 
-  --- What the page asks of the store by itself. `stands`: whether the desktop is stored and its passkey opens it. `feedback`: what new feedback its owner is told of. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
+  --- What the page asks of the store by itself. `stands`: whether the desktop is stored and its passkey opens it. `feedback`: what one is told of feedback, and of an invite that was asked for. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
   --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
   --- whether there was one. `door`: the passkey of `secret` opens it too, and `due` comes before
   --- that passkey locks this tab. What the person is to be told is `said`, which a `settle` before a `reload` leaves for the `look` after it.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
-    if self:kept("store.on") == "" then return { on = false } end
-    if what == "stands" then return { on = self:kept("store.due") == "" } end
     if what == "feedback" then
       local said, why = require("cmd.cosmic.tabos.feedback").news(self:store())
       if said == nil then return nil, why end
-      return { on = true, said = said }
+      return { on = self:kept("store.on") ~= "", said = said }
     end
+    if self:kept("store.on") == "" then return { on = false } end
+    if what == "stands" then return { on = self:kept("store.due") == "" } end
     if what == "save" then
       self:save()
       return { on = true }
@@ -436,10 +442,10 @@ local class Desk
           return nil, Failure.new("the passkey gave no secret that this page knows")
         end
       end
-      local got, why = StoreCommand.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), secret = secret,
+      local got, why = StoreCommand.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), held = Json.string_of(ask["held"]), secret = secret,
         locked = ask["locked"] == true, stamp = Json.string_of(ask["stamp"]) or "" }, self.unsaved, self.split)
       if got == nil then return nil, why end
-      return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
+      return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, words = got.words == true, held = got.held or "", passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
     end
     if typed[1] == "feedback" then
       local Feedback = require("cmd.cosmic.tabos.feedback")
@@ -447,7 +453,7 @@ local class Desk
       local got, why = Feedback.run(self:store(), { words = table.move(typed, 2, #typed, 1, {}), typed = Json.string_of(ask["typed"]), held = Json.string_of(ask["held"]),
         about = "cosmic " .. (require("cmd.cosmic.version").build_name() or "of no release") .. (if page ~= "" then ", page " .. page else "" end) .. ", " .. (Json.string_of(ask["browser"]) or "") })
       if got == nil then return nil, why end
-      return { text = got.text, question = got.question or "", held = got.held or "" }
+      return { text = got.text, question = got.question or "", words = true, held = got.held or "" }
     end
     local got, why = Commands.run({ read = function(name: string): string
       return self:kept(name)
@@ -925,6 +931,29 @@ local class Desk
     return out
   end
 
+  --- What the tab measured of itself. It is opened after the first prompt, which so waits for none of it.
+  function measures(self): Measure.Measures
+    local there = self.measured
+    if there ~= nil then return there end
+    local made = require("cmd.cosmic.tabos.measure").at(DATA)
+    self.measured = made
+    return made
+  end
+
+  --- Does what `ask` asks, and notes how long that took.
+  function timed(self, ask: Ask): (Ask) | (nil, Failure)
+    local began, name = Clock.monotonic_ns(), Json.string_of(ask["do"]) or ""
+    local ok, done, why = pcall(self.act, self, ask)
+    -- Nobody may ever ask for them.
+    if name ~= "measured" and #self.took < TOOK_MOST then
+      local one: Measure.Took = { name = name, ms = (Clock.monotonic_ns() - began) / 1000000, ok = ok and done ~= nil }
+      self.took[#self.took + 1] = one
+    end
+    if not ok then return nil, Failure.new(tostring(done)) end
+    if done == nil then return nil, why! end
+    return done
+  end
+
   --- Makes a cosmic with all that is kept here in it, `cosmic` in the directory `work`, where the page put its `launcher` and its
   --- database `cosmic.db`: the key that opens it.
   function download(self, work: string): (Ask) | (nil, Failure)
@@ -1240,6 +1269,24 @@ local class Desk
       local saved, why = self.files:save(put, gone, ask["agent"] == true)
       if saved == nil then return nil, why end
       return self:told(saved)
+    elseif what == "measured" then
+      -- What the page before this one left behind is none of what this did.
+      local took: {Measure.Took} = {}
+      if ask["left"] ~= true then
+        took, self.took = self.took, {}
+      end
+      local ok, why = self:measures():take(took, ask["events"], ask["times"])
+      if ok == nil then return nil, why end
+      return {}
+    elseif what == "measure" then
+      local sql = ask["sql"]
+      local got, why = self:measures():ask(if sql is string then sql else nil end)
+      if got == nil then return nil, why end
+      local rows: mut {Json.Value} = {}
+      for i, row in ipairs(got.rows) do
+        rows[i] = row
+      end
+      return { rows = Json.array(rows), more = got.more }
     elseif what == "undo" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("undo takes a path") end
@@ -1275,7 +1322,7 @@ return function(_argv: {string}): integer
       if say ~= nil then say("tunnel", {}) end
     end)
     local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, login = "", node = nil, site = nil, conns = {}, dialed = 0,
-      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false }
+      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false, measured = nil, took = {} }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then
@@ -1297,11 +1344,9 @@ return function(_argv: {string}): integer
         if ask == nil then return desk:event("log", { text = bad.message }) end
         local given = ask["id"]
         local id: Json.Value = if given ~= nil then given else 0 end
-        local ok, done, why = pcall(desk.act, desk, ask)
-        if not ok then
-          desk:send({ id = id, error = tostring(done) })
-        elseif done == nil then
-          desk:send({ id = id, error = why!.message })
+        local done, why = desk:timed(ask)
+        if done == nil then
+          desk:send({ id = id, error = why.message })
         else
           desk:send({ id = id, ok = true, value = done })
         end
