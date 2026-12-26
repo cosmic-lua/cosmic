@@ -55,7 +55,7 @@ async function selected(page) {
 /** Puts the buttons beside each selection: Open for what names something, Run for a line of the shell, and Comment. `page` has `holds(node)`, the
  *  window around it; `bare(text)`, with no keys in it; `may(w)`, whether a talk can take a remark on `w`; `opens(got)`, which gives what opens the words,
  *  or null; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; and `adds(id, note)` and `sends(id)`.
- *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, and `remarks(got)`, which opens the line for a remark. */
+ *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, `remarks(got)`, which opens the line for a remark, and `chosen()`, what is selected now, or null. */
 export function commenting(page) {
   const row = document.createElement('div'), button = (textContent, id) => Object.assign(document.createElement('button'), {textContent, id});
   const [opens, runs, comments] = [button('Open', 'open'), button('Run', 'run'), button('Comment', 'comment')];
@@ -89,7 +89,7 @@ export function commenting(page) {
   runs.onclick = does(it => page.runs(it));
   const remarks = remarking(page);
   comments.onclick = does(it => { const {left, top} = row.style; getSelection().removeAllRanges(); remarks(it, {left, top}); });
-  return {show, remarks};
+  return {show, remarks, chosen: () => selected(page)};
 }
 
 /** The line in which the person writes a remark on `got`: Enter adds it to the notes that wait, and Send, or Ctrl and Enter, sends them all. */
