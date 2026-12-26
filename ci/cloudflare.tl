@@ -1,10 +1,7 @@
 --- What the `deploy` of desktop.yml does (`driver.tl cloudflare-deploy`): it puts what a wrangler.json names, a folder of files and no
---- code, or one module of code (its `main`), at its `workers.dev` address.
+--- code, at its `workers.dev` address.
 ---
---- Code goes up in one request, and keeps the secrets that it has there. `migrations` in the wrangler.json are
---- not sent, as Cloudflare refuses one that it has already: a person makes a new one with `wrangler deploy`.
----
---- Of a site, Cloudflare takes a list of the files with their hashes, and says which it lacks, in buckets. Each bucket goes up in one
+--- Cloudflare takes a list of the files with their hashes, and says which it lacks, in buckets. Each bucket goes up in one
 --- request with the token of that upload, the last of which answers with the token that the site itself is then made with. So the
 --- site changes in one step, once every file is there. The files `_headers` and `_redirects` are rules, and go with the site.
 ---
@@ -48,26 +45,10 @@ local record Assets
   html_handling: string
   not_found_handling: string
 end
---- A class of durable objects, or with `simple` a limit of requests, by the name that the code has for it.
-local record Bound
-  --- What Cloudflare calls such a thing. The wrangler.json says that by where it stands.
-  type?: string
-  name: string
-  class_name?: string
-  namespace_id?: string
-  simple?: {string: integer}
-end
-local record Objects
-  bindings: {Bound}
-end
 local record Config
   name: string
   compatibility_date: string
-  assets?: Assets
-  --- The module, beside the wrangler.json.
-  main?: string
-  durable_objects?: Objects
-  ratelimits?: {Bound}
+  assets: Assets
 end
 local CONFIG <const> = Shape.record_of("Config")
 
@@ -140,25 +121,6 @@ local function put(c: Cloudflare.Context, config: Config, parts: {Part})
   ask(c, "POST", script .. "/subdomain", c.token, "application/json", json({ enabled = true, previews_enabled = false }))
 end
 
---- Puts the module `main` there.
-local function deploy_code(c: Cloudflare.Context, config: Config, main: string): string
-  local code = assert(Fs.read(Fs.dirname(c.config) .. "/" .. main))
-  local bindings: mut {Bound} = {}
-  local objects = config.durable_objects
-  for _, one in ipairs((objects and objects.bindings) or {}) do
-    bindings[#bindings + 1] = { type = "durable_object_namespace", name = one.name, class_name = assert(one.class_name, one.name .. " names no class") }
-  end
-  for _, one in ipairs(config.ratelimits or {}) do
-    bindings[#bindings + 1] = { type = "ratelimit", name = one.name, namespace_id = assert(one.namespace_id, one.name .. " has no id"), simple = one.simple }
-  end
-  put(c, config, {
-    { name = "metadata", content_type = "application/json", file = false, body = json({ main_module = main,
-      compatibility_date = config.compatibility_date, bindings = bindings, keep_bindings = { "secret_text" } }) },
-    { name = main, content_type = "application/javascript+module", file = true, body = code },
-  })
-  return config.name .. ": " .. tostring(#code) .. " bytes of code"
-end
-
 --- Puts the files of `assets` there.
 local function deploy_site(c: Cloudflare.Context, config: Config, assets: Assets): string
   local root = Fs.dirname(c.config) .. "/" .. assets.directory
@@ -211,9 +173,7 @@ end
 function Cloudflare.deploy(c: Cloudflare.Context): string
   local config = assert(CONFIG:decode_into(assert(Fs.read(c.config))))
   assert(config.name:match("^[a-z0-9][a-z0-9-]*$") ~= nil, "not the name of a Worker: " .. config.name)
-  local main = config.main
-  if main ~= nil then return deploy_code(c, config, main) end
-  return deploy_site(c, config, (assert(config.assets, c.config .. " names neither files nor code")))
+  return deploy_site(c, config, config.assets)
 end
 
 --- The context the job's environment `env` gives.
