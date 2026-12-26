@@ -16,7 +16,7 @@
 
 /** How long a program that the page runs elsewhere may go on once nobody reads what it prints. */
 const UNREAD_MS = 1000;
-const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
+const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CANCELED: 11, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
 const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
@@ -1196,12 +1196,16 @@ export class Host {
   /** Whether the browser can pause a program inside a call of the host's (JSPI). */
   static PAUSES = 'Suspending' in WebAssembly && 'promising' in WebAssembly;
   /** Resolves once `ready()`, for one call that the program is paused in, whatever coroutine or C it is under. All of the
-   *  program stands still meanwhile, its tasks too. */
+   *  program stands still meanwhile, its tasks too, until `breaks` has the call fail. */
   async paused(ready) {
-    while (!this.stopped && !ready()) await new Promise(resolve => { this.wake = resolve; });
+    this.broken = false;
+    while (!this.stopped && !this.broken && !ready()) await new Promise(resolve => { this.wake = resolve; });
     this.wake = null;
     if (this.stopped) throw this.stopped;
+    if (this.broken) refuse(E.CANCELED);
   }
+  /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then. */
+  breaks() { this.broken = true; this.wake?.(); }
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
    *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
    *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told
@@ -1459,7 +1463,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, this.parts(list, count, part => { if (open.number) this.out(open.number, part.slice()); return part.length; }));
         if (open.kind === 'stream') u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
-        if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); });
+        if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); }, error => { open.failed = open.ended = true; open.close(); throw error; });
         if (open.kind === 'stream') return;
         const {node} = this.file(fd, WRITES);
         if (open.flags & 1) open.at = node.bytes.size;

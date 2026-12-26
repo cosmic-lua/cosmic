@@ -19,7 +19,7 @@ const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.ope
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
-const DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
+const MEETS_MS = 30_000, DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
 const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
@@ -263,13 +263,19 @@ export class Kernel {
     return program;
   }
 
-  /** Tells the programs which windows there are, by their ids. */
-  /** Has each program know the machines of the tailnet by their names, or null where the tab is on none. */
+  /** Has each program know the machines of the tailnet by their names, or null where the tab is on none, and looks again while it is on one. A machine
+   *  whose name another has too, or that has only digits for one, goes by its address. */
   async meets() {
-    const {joined, machines} = await this.cosmic('machines'), now = joined ? machines.filter(({address, name}) => address && /^[\w-][\w.-]*$/.test(name)).map(({name}) => name) : null;
-    if (JSON.stringify(now) === JSON.stringify(this.machines)) return;
-    this.machines = now; for (const program of this.live) program.give({machines: now});
+    clearTimeout(this.meeting);
+    const {joined, machines} = await this.cosmic('machines'), now = new Map();
+    if (joined) for (const {name, address} of machines) if (address) now.set(/^[\w-][\w.-]*$/.test(name) && !/^[\d.]+$/.test(name) && !now.has(name) ? name : address, address);
+    if (joined) this.meeting = setTimeout(() => this.meets().catch(() => {}), MEETS_MS);
+    this.peers = now;
+    const names = joined ? [...now.keys()] : null;
+    if (JSON.stringify(names) === JSON.stringify(this.machines)) return;
+    this.machines = names; for (const program of this.live) program.give({machines: names});
   }
+  /** Tells the programs which windows there are, by their ids. */
   shows(windows) { this.windows = windows; for (const program of this.live) program.give({windows}); }
 
   /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */
@@ -289,7 +295,7 @@ export class Kernel {
   /** Opens a program's connection. One that is `held` to it, by a policy of its own, is led to no other host, and to a machine
    *  of the tailnet only where it is `named`. A WebSocket is always the browser's. An agent has the models alone, and what it started has nothing, until the person says
    *  yes to a host: a machine of the tailnet would take it for the person, and any other could be told what it read. */
-  async connect(kind, rest, program, to, on, {held = false, named = true} = {}) {
+  async connect(kind, rest, program, to, on, {held = false, named = true, to: to_host} = {}) {
     const early = [], {agent, inside} = program, gone = new AbortController();
     let write = bytes => early.push(bytes), close = () => { close = null; gone.abort(); };
     on(bytes => write(bytes), () => close?.());
@@ -302,7 +308,7 @@ export class Kernel {
       if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
       await agent.reach(host, port, tls, {signal: gone.signal});
     }
-    const way = await this.route(host, program.guarded, program.git);
+    const way = await this.route(to_host ?? host, program.guarded, program.git);
     if (close === null) return;
     // An exit node's way is refused with that of a machine, as they are one here.
     if (!named && !(tls && way === 'browser')) throw new Error(`${host}: a grant of every host gives none that this tab's network reaches: name it in the grant`);
@@ -316,7 +322,7 @@ export class Kernel {
         made.write(bytes);
         if (made.unsent() > REQUEST_MOST) { made.close(); stream.fail(`more than ${REQUEST_MOST >> 20} MB wait to be sent`); }
       }, made.close);
-    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
+    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, git: program.git}, to, then); else this.tcp({host: to_host ?? host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
@@ -334,16 +340,16 @@ export class Kernel {
     to({opened: true});
   }
 
+  /** Sends `bytes` on the connection `conn` of the tab's own program. */
+  async sends(conn, bytes) { for (let at = 0; at < bytes.length; at += SEND_MOST) await this.cosmic('send', {conn, body: to64(bytes.subarray(at, at + SEND_MOST))}); }
   /** A connection by the tab's node, to a machine of the tailnet, or through the WireGuard tunnel or the exit node, which speaks TLS there where `tls` is set. */
-  /** The connection that the tab's own program makes for `site`, by its request `what`. */
-  tcp(site, to, on, tls = false, what = 'dial') {
+  tcp(site, to, on, tls = false) {
     const early = [];
     let conn, closed = false, turn = Promise.resolve();
-    const send = bytes => { for (let at = 0; at < bytes.length; at += SEND_MOST) piece(bytes.subarray(at, at + SEND_MOST)); };
-    const piece = bytes => { turn = turn.then(() => this.cosmic('send', {conn, body: to64(bytes)})).catch(error => to({why: error.message})); };
+    const send = bytes => { turn = turn.then(() => this.sends(conn, bytes)).catch(error => to({why: error.message})); };
     on(bytes => conn === undefined ? early.push(bytes) : send(bytes), () => { closed = true; if (conn !== undefined) { this.conns.delete(conn); turn.finally(() => this.cosmic('send', {conn}).catch(() => {})); } });
     this.dialing++;
-    Measure.timed('connect', 'node', () => this.cosmic(what, {...site, tls})).then(got => {
+    Measure.timed('connect', 'node', () => this.cosmic('dial', {...site, tls})).then(got => {
       conn = got.conn;
       const held = this.early.filter(one => one.conn === conn);
       if (!--this.dialing) this.early = [];

@@ -10,7 +10,7 @@ let next = 0, agent = false, host, database, surfaces = null;
 function remote(url, stream, held = false, named = true) {
   const id = ++next;
   let unsent = 0;
-  streams.set(id, stream);
+  streams.set(id, stream); stream.breaks = url === 'interrupt:';
   send({open: id, url, held, named});
   return {
     // Of an offered file, whose page says when it has done what was written.
@@ -157,7 +157,7 @@ self.onmessage = async ({data}) => {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();
     if (data.done) stream?.handler.done();
-    if (data.bytes) stream?.push(data.bytes);
+    if (data.bytes) { if (stream?.breaks) host.breaks(); stream?.push(data.bytes); }
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
