@@ -151,7 +151,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   of cosmic takes about 30 s the first time, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
   out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
 - A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
-  its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. It is in the page's memory, so a reload drops it.
+  its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. The person's is on the disk too, beside
+  the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. That is about 600 MB for a clone of cosmic. An agent's is in the page's
+  memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   A desktop has an id of 4 letters, the same on each device. Each passkey is called by that id, when and on what it was made; the locked page
@@ -206,6 +208,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`apps/view.tl`]: apps/view.tl
+[`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
 [`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl

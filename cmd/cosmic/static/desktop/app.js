@@ -64,7 +64,7 @@ function halt() {
   worker?.terminate(); COSMIC.stop(worker); worker = null; joining = up = false;
   waiting?.fail(new Error('the tab started again')); waiting = null;
   for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
-  asked.clear(); kernel.cut();
+  asked.clear(); kernel.cut(); kernel.keeps(null);
 }
 
 // The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null.
@@ -467,7 +467,7 @@ async function followed() {
   } finally { clearTimeout(late); }
 }
 async function desktop(make) {
-  await start(make);
+  await start(make); kernel.keeps(keep.pool, keep.key);
   if (carried()) await arrive();
   await followed().catch(error => note(error.message));
   $('gate').hidden = true; covered('gate', false);
