@@ -1,3 +1,4 @@
+// run.mjs: by hand
 // The desktop's agent with a real model of Claude, by the Claude Code that is signed in on this computer, and no key:
 //
 //   MODEL=sonnet CLAUDE=/path/to/claude OUT=/tmp/claude-desktop node desktop/tests/claude.cjs [TASK…]
@@ -55,7 +56,7 @@ async function answers(r){
  const p=ctx.pages()[0]??await ctx.newPage();p.on('pageerror',e=>log('errors.txt','page: '+e.message));p.on('dialog',d=>d.accept());
  await p.goto(AT);await p.waitForFunction(()=>document.querySelector('.term'),null,{timeout:90000});await p.evaluate(()=>self.tab?.leave_open?.());
  const idle=()=>p.waitForFunction(()=>[...document.querySelectorAll('.term')].length&&tab.kernel.live&&tab.front().idle,null,{timeout:90000}),wait=ms=>p.waitForTimeout(ms);
- const enter=async l=>{await p.locator('.term').first().locator('.live input').fill(l);await p.keyboard.press('Enter');},type=async l=>{await enter(l);await wait(300);await idle();};
+ const enter=async l=>{await p.locator('.term').first().locator('.live .entry').fill(l);await p.keyboard.press('Enter');},type=async l=>{await enter(l);await wait(300);await idle();};
  await idle();await wait(3000);await enter('cosmic key openrouter');await p.waitForSelector('.live input[type=password]');await type('sk-or-v1-0123456789abcdef');await wait(1000);
  const files=()=>p.evaluate(async()=>Object.fromEntries(await Promise.all((await tab.cosmic('files')).files.map(async f=>[f.path,f.size>20000?`(${f.size} bytes)`:new TextDecoder().decode(await tab.kernel.bytes(f.path))]))));
  const wins=()=>p.evaluate(()=>tab.desk.windows().map(w=>({title:w.name??w.heading?.(),key:w.key,app:!!w.app,problems:w.problems??[],box:[w.node.offsetLeft,w.node.offsetTop,w.node.offsetWidth,w.node.offsetHeight]})));
@@ -76,7 +77,7 @@ async function answers(r){
   unsaved:async()=>{await editor('draft.txt','Dear Ana,\n');await p.locator('textarea[data-path="draft.txt"]').fill('Dear Ana,\nthe marmot sleeps until April.\n');const got=await say('What did I add to draft.txt that is not saved yet?');return {got,ok:/marmot/i.test(got.last)};},
   find:async()=>{await editor('one.txt','The heron waits.\n');await editor('two.txt','The otter swims.\n');await editor('three.txt','The lynx hides.\n');for(const [n,t] of [['one','The heron waits by the lake.'],['two','The otter swims to the lighthouse.'],['three','The lynx hides.']])await p.locator(`textarea[data-path="${n}.txt"]`).fill(t);const got=await say('In which of my open windows do I write about a lighthouse? Bring that one to the front.');const front=await p.evaluate(()=>tab.desk.windows().find(w=>w.node.classList.contains('front'))?.key);return {got,front,ok:/two\.txt/.test(got.last)&&!/three\.txt is|one\.txt is/.test(got.last)&&front==='edit two.txt'};},
   tidy:async()=>{await editor('a.txt','a\n');await editor('b.txt','b\n');await p.evaluate(()=>tab.open('files'));await p.locator('textarea[data-path="b.txt"]').fill('b, and more');await wait(500);const got=await say('Close all windows but my terminal and this chat.');const keys=(await wins()).map(w=>w.key);return {got,keys,ok:!keys.includes('edit a.txt')&&!keys.includes('files')&&keys.includes('edit b.txt')&&keys.includes('terminal 1')&&/b\.txt/.test(got.last)};},
-  ends:async()=>{const a=Date.now();await p.locator('.term').first().locator('.live input').fill('sleep 25; echo "total $((61 * 77))"');await p.keyboard.press('Enter');const got=await say('A line runs in my terminal now. Wait until it ends, then tell me the total that it printed.');return {got,since:Date.now()-a,ok:/4,?697/.test(got.last)&&Date.now()-a>24000};},
+  ends:async()=>{const a=Date.now();await p.locator('.term').first().locator('.live .entry').fill('sleep 25; echo "total $((61 * 77))"');await p.keyboard.press('Enter');const got=await say('A line runs in my terminal now. Wait until it ends, then tell me the total that it printed.');return {got,since:Date.now()-a,ok:/4,?697/.test(got.last)&&Date.now()-a>24000};},
   comes:async()=>{later(25000,()=>file('done.txt','the code is 5150\n'));const got=await say('Another program will write the file done.txt soon. Wait for it, then tell me the code in it.');return {got,ok:/5150/.test(got.last)};},
   moved:async()=>{await editor('small.txt','x\n');await say('Make small.txt 500 pixels wide and 300 high, in the bottom left corner.').then(got=>got0=got);const [a]=await boxes('edit small.txt'),{height}=await p.evaluate(()=>tab.desk.size());return {got:got0,a,ok:!!a&&a[0]<40&&near(a[2],500)&&near(a[3],300)&&a[1]+a[3]>height-60};},
 

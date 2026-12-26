@@ -1,3 +1,4 @@
+// run.mjs: no test
 // The agent at the desktop, with a model that is played: each prompt `N` runs the snippet SNIPPETS[N], and its output is
 // what the next request holds. With LIVE=model the prompts of the command line go to that model instead.
 const L=require('./lib.cjs'),fs=require('fs'),{execFile}=require('child_process'),assert=require('assert');
@@ -36,7 +37,7 @@ exports.start=async(dir,opt)=>{
   return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',tool_calls:[{index:0,id:'c'+Date.now(),type:'function',function:{name:'run',arguments:JSON.stringify({...(play.title?{title:play.title}:{}),code:play.by?.(typeof last.content==='string'?last.content:last.content.map(c=>c.text).join(''))??snippets.shift()??'print("none")'})}}]}},{delta:{},finish_reason:'tool_calls'})});
  });
  // The person's terminal is the first; the agent's own comes after it.
- t.type=async l=>{await t.p.locator('.term').first().locator('.live input').fill(l);await t.p.keyboard.press('Enter');};
+ t.type=async l=>{await t.p.locator('.term').first().locator('.live .entry').fill(l);await t.p.keyboard.press('Enter');};
  await t.idle();await t.p.waitForTimeout(3000);await t.idle();
  await t.type('cosmic key openrouter');await t.p.waitForTimeout(200);await t.type('sk-or-v1-0123456789abcdef');await t.idle();
  const ask=()=>t.p.evaluate(()=>document.getElementById('ask')?.hidden??true?null:document.querySelector('#ask .text').textContent);

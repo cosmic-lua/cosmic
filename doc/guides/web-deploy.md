@@ -272,6 +272,34 @@ the variable is not set and which command makes a key.
 On a server, copy `dist/hello` there and set the same variables where the
 service manager keeps a service's environment. It needs no `cosmic` and no source tree.
 
+## at Cloudflare
+
+`cosmic deploy` builds the program for wasm and puts it at Cloudflare as a
+Worker, with no server to look after. It needs the account's id and a token
+that may edit Workers Scripts, and prints the address:
+
+```text
+export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
+export HELLO_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())')
+export HELLO_PROXIES=loopback HELLO_HTTPS=1
+cosmic deploy --env HELLO_KEYS --env HELLO_PROXIES --env HELLO_HTTPS cmd/hello
+```
+
+`cosmic deploy cmd/hello` puts the next build there, and keeps these values
+and the program's files. A program that is to run there as well as on a server
+keeps to this:
+
+- It keeps its files under its working directory, `/data`. A SQLite database
+  works there, and an answer goes out only once what it wrote is kept.
+- It is stopped with no signal when nobody has asked for a while, so
+  the app's `lifespan` does not clean up, and what is in memory alone is lost.
+- A stream of events holds it in memory, and Cloudflare counts that time. A
+  WebSocket does not reach it.
+
+One copy runs for the whole world, as it holds the files. With `--near` each
+of Cloudflare's locations where people come in has a copy of its own, as near to them as
+it hosts them. These keep no file, so what is to stay goes to a store that they share.
+
 ## the tests
 
 The tests check the fingerprint, the settings, and what the proxy and https

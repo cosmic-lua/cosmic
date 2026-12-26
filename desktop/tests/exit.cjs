@@ -1,3 +1,4 @@
+// run.mjs: by hand
 // The exit node and the link that joins, beside .github/scripts/tailnet-interop.sh with a site at example.com that only
 // its exit node, gopeer, reaches. AUTH is a key of that tailnet, CA the site's certificate authority, a file.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');

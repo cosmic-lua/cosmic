@@ -1,3 +1,4 @@
+// run.mjs: no test
 const chromium=require('playwright')[process.env.BROWSER??'chromium']; const {execSync}=require('child_process'),fs=require('fs'),os=require('os');
 /** Where the tests keep browsers' profiles and pictures. */
 exports.dir=process.env.COSMIC_DESKTOP_WORK??os.tmpdir()+'/cosmic-desktop'; fs.mkdirSync(exports.dir,{recursive:true});
@@ -11,7 +12,7 @@ exports.open=async(prof,{offer,...opt}={})=>{
  if(!offer){await p.waitForFunction(()=>document.querySelector('.term')||!gate.hidden,null,{timeout:60000}).catch(()=>{});await p.evaluate(()=>self.tab?.leave_open?.()).catch(()=>{});}
  const text=()=>p.evaluate(()=>{const e=[...document.querySelectorAll('.term')].at(-1);e?.classList.add('whole');const text=e?.innerText??'';e?.classList.remove('whole');return text;});
  const idle=(ms=60000)=>p.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle&&!tab.front().holds,null,{timeout:ms}).catch(async e=>{console.log('no prompt; the page has:',await Promise.race([p.evaluate(()=>document.body.innerText.slice(-600)).catch(e=>e.message),new Promise(r=>setTimeout(r,5000,'no answer'))]));throw e;});
- const type=async l=>{await p.locator('.live input').last().fill(l);await p.keyboard.press('Enter');};
+ const type=async l=>{await p.locator('.live .entry').last().fill(l);await p.keyboard.press('Enter');};
  const run=async(l,ms=60000)=>{const a=Date.now(),was=(await text()).length;await type(l);await idle(ms).catch(()=>console.log('TIMEOUT'));const t=await text();console.log(`--- ${l} (${Date.now()-a} ms)\n`+t.slice(was).slice(0,+(process.env.MAX||900)));return t.slice(was);};
  /** Waits until the tab is on its tailnet. Here, as waitForFunction takes a promise for a yes. */
  const joined=async()=>{for(let left=200;left--;await p.waitForTimeout(200))if(await p.evaluate(async()=>(await tab.cosmic('hello')).up))return;throw new Error('the tab did not join');};

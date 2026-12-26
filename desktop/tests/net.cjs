@@ -1,3 +1,4 @@
+// run.mjs: by hand
 // The tailnet as files, beside a tailscaled named gopeer, whose socket is PEER. AUTH is a key of that tailnet.
 const L=require('./lib.cjs'),fs=require('fs'),net=require('net'),assert=require('assert'),{spawn}=require('child_process');
 (async()=>{const d=L.dir+'/net';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d),{p}=t;await t.idle();

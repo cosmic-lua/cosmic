@@ -46,7 +46,7 @@ local function test_the_page_is_in_the_program()
   assert(sent.status == 307 and sent.headers["location"] == at:gsub("127.0.0.1", "localhost", 1) .. "/your/database?plain")
   local page = get("/")
   assert(page.status == 200 and page.headers["content-type"]!:find("text/html", 1, true) ~= nil and page.body:find("app.js", 1, true) ~= nil)
-  for _, path in ipairs({ "/your", "/your/", "/your/database", "/your/time-machine", "/your-database", "/invite" }) do
+  for _, path in ipairs({ "/your", "/your/", "/your/database", "/your/time-machine", "/your-database", "/invite", "/try/cosmic.csv.decode" }) do
     assert(get(path).body == page.body, path)
   end
   local script = get("/app.js")
@@ -70,6 +70,7 @@ local function test_the_page_is_in_the_program()
   assert(module.status == 200 and module.body:find('<h2 id="Csv.decode">', 1, true) ~= nil)
   assert(code.status == 200 and code.headers["content-type"]!:find("text/markdown", 1, true) ~= nil)
   assert(lost.status == 404 and lost.body == get("/docs").body, "a name with no page has the list, whose script looks for it")
+  assert(get("/try/cosmic.csv.decode.txt").body:find("Csv.decode", 1, true) ~= nil and get("/try/none.txt").status == 404)
   assert(get("/pages.js").status == 200 and get("/names.json").body:find('"Csv.decode"', 1, true) ~= nil)
   local size = get("/cosmic/index.json").body:match('"size":(%d+)')
   assert(size ~= nil and math.tointeger(tonumber(size))! > 1000000)
