@@ -255,6 +255,8 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
   #desk { left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); }
   .window, .window.wide { inset: 0 !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; }
   .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 76px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
+  /* What selected text can do has the place of that row, or of the keys: the browser's own menu stands beside the text. */
+  #selected { left: 0 !important; right: 0; top: calc(var(--seen-top, 0px) + var(--seen, 100%) - var(--thumb) - env(safe-area-inset-bottom, 0px)) !important; transform: translateY(-100%); border-width: 1px 0; border-radius: 0; font-size: 16px; } .typing #selected { top: calc(var(--seen-top) + var(--seen)) !important; } #selected > button { flex: 1; min-height: 48px; }
   .window .close { min-width: 44px; font-size: 22px; } .window .tag { display: none; } .tags button { padding: 8px 12px; font-size: 14px; } .tags input { font-size: 16px; } .window :is(.seek, .pencil) { padding: 13px 11px; } .window .fresh { padding: 12px 10px; }
   body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
   body:not(.typing) #words { display: flex; }

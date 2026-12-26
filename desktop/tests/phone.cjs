@@ -72,6 +72,9 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  // What is chosen in the text has the focus alone: iOS would else bring its keyboard back over it.
  await t.p.evaluate(()=>getSelection().selectAllChildren(document.querySelector('.first .out')));await t.p.waitForFunction(()=>document.activeElement===document.body);
  assert(await t.p.evaluate(()=>getSelection().toString().length>0),'the choice stays');await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();
+ // What selected text can do stands at the end of what is seen: over the keys, and over the bar once the keyboard is gone.
+ const offers=async()=>{await t.p.evaluate(()=>{getSelection().removeAllRanges();getSelection().selectAllChildren(document.querySelector('.first .out'));});await t.p.waitForSelector('#selected:not([hidden])');const b=await box('#selected');await t.p.evaluate(()=>getSelection().removeAllRanges());return [b.x,b.width,b.y+b.height];};
+ assert.deepEqual(await offers(),[0,402,443]);await t.p.evaluate(()=>keyboard(0));const [,,low]=await offers(),bar=await t.p.locator('.front > header').boundingBox();assert.equal(low,bar.y);await t.p.evaluate(()=>keyboard(443,0));await line.focus();
  // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
  await swipe(-80);
  assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['INPUT','Terminal 2']);
