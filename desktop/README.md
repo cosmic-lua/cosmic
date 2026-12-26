@@ -149,7 +149,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it, and draws none that is there.
 - [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
   they stand, and those that were closed, and brings them back.
-- [`store.js`] finds the store in the browser's private files, holds it for one tab, and runs the worker of cosmic that has it open. [`questions.js`] is
+- [`store.js`] runs the worker of cosmic that has the store open. [`questions.js`] is
   what the person is asked about it, and about a tailnet that a link leads to, and how they report that auto mode was wrong.
 - [`sites.js`] is the windows of sites, of files and of drawn pages, each in a frame.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
@@ -164,6 +164,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   its verdicts) goes to the next program as well: the person's to the person's, each agent's to its own. The person's is on the disk too, beside
   the store and sealed by a key that comes from the store's ([`built.js`]): the first program that builds after a reload reads it. That is about 600 MB for a clone of cosmic. An agent's is in the page's
   memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
+- A browser keeps several desktops side by side ([`desks.js`]), each in a directory of its own, with its files, keys and lock, and one tab at a time has
+  it. `/#ID` opens one, `/#new` makes another, and `/#open`, or an id that the browser does not have, brings one from the store. The plain address opens
+  the only one, or has the person pick. `cosmic desktops` lists them.
+  A page from before this erases every desktop but the one it opens: do not take the site back to a version without `desks.js`. [`tests/desks.cjs`] tests this.
 - `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   A desktop has an id of 4 letters, the same on each device. Each passkey is called by that id, when and on what it was made; the locked page
@@ -240,6 +244,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
+[`desks.js`]: ../cmd/cosmic/static/desktop/desks.js
 [`desktop.yml`]: ../.github/workflows/desktop.yml
 [`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
@@ -269,6 +274,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs

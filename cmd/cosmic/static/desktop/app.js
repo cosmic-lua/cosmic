@@ -6,6 +6,7 @@ import {Kernel, from64, to64} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
+import {about, desks, first, fresh, hold, leave, named as addressed, names as address, remove, tidy} from './desks.js';
 import {Agent, Asker, Hosts, named, plainly} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
@@ -14,7 +15,7 @@ import {Terminal, bare} from './terminal.js';
 import {COSMIC, Unloaded, VERSION, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {questions} from './questions.js';
-import {ELSEWHERE, LOCAL, clear, hold, runner, stores} from './store.js';
+import {ELSEWHERE, LOCAL, runner} from './store.js';
 import {frames} from './frames.js';
 import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
@@ -206,6 +207,8 @@ const tab = {
   },
   cancel: verb => { letting[verb]?.abort(); return verb === 'wireguard' ? cosmic('wireguard cancel').catch(() => {}) : undefined; },
   locked: () => !!keep.lock,
+  /** The desktops of this browser: what each is called, its address, and what it is, in words. */
+  desktops: async () => (await desks()).filter(one => one.whole).map(one => ({id: one.id, at: `${location.origin}/#${one.id}`, about: one.name === keep.pool ? 'this one' : about(one)})),
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
   unsealed: () => !!self.PublicKeyCredential && !tab.locked() && !open_said,
   async leave_open() { open_said = true; await word('open', true); },
@@ -344,11 +347,14 @@ async function change(work) {
   try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest && !one.shell).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); ready_soon(); }
 }
 let leaving = false;
+/** Erases the desktop that this tab has, and no other. */
 async function erase() {
-  if (!await hold()) throw new Error(ELSEWHERE);
+  if (!keep.pool || !await hold(keep.pool)) throw new Error(ELSEWHERE);
   halt();
-  Measure.forget(); await clear(); localStorage.clear(); leaving = true;
-  location.reload();
+  await remove(keep.pool);
+  Measure.forget();
+  if (!(await desks()).length) localStorage.clear();
+  leaving = true; address(''); location.reload();
 }
 /** Goes on as the tab was left: on its tailnet, where it was on one. */
 async function resume() {
@@ -357,10 +363,13 @@ async function resume() {
   join(was.control, was.control_key, was.name).catch(error => note(error.message));
 }
 /** What stands before the desktop: a lock, or a stop. */
-function splash(title, text, act, does, more = false) {
+function splash(title, text, act, does, more = false, others = []) {
   covered('gate', true); $('gate').hidden = false; heaven.open(hurry);
   $('title').textContent = title; $('note').textContent = text;
-  $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('over').hidden = !more;
+  $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('act').disabled = false;
+  $('over').hidden = !more; $('over').disabled = false; $('over').textContent = 'Start over'; delete $('over').dataset.sure;
+  for (const one of $('gate').querySelectorAll('.other')) one.remove();
+  $('gate').append(...others.map(([text, does, why]) => { const one = el('button', text, {className: 'other', onclick: does}); if (why) one.append(el('small', why)); return one; }));
 }
 /** Keeps what is typed in the editors before another desktop comes, or fails where one has too much for that. */
 async function typed_kept() {
@@ -443,11 +452,12 @@ async function desktop(make) {
   if (TRY && !invited()) try_here(TRY).catch(error => shellWindow().terminal.say(`The link did not work: ${error.message}\n`, 'hint'));
   TABS.addEventListener('message', ({data}) => {
     // A desktop that has stopped, or asks for its key, takes nothing.
-    if (typeof data?.try !== 'string' || !$('gate').hidden) return;
+    if (typeof data?.try !== 'string' || data.pool !== keep.pool || !$('gate').hidden) return;
     const takes = data.try, says = (more = {}) => TABS.postMessage({takes, ...more});
     says(); try_here(takes).then(() => says({done: true}), error => says({done: true, why: error.message}));
   });
   invitations(() => invite().catch(error => note(error.message)));
+  called().catch(error => note(error.message));
   // For the owner of the store, and for who asked for an invite. One that does not answer is no news.
   cosmic('store', {what: 'feedback'}).then(({said}) => { if (said) shellWindow().terminal.say(said, 'hint'); }).catch(() => {});
   if (carried() && (await tab.secret('carried')).value !== carried()) {
@@ -466,7 +476,7 @@ async function try_here(name) {
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
-  $('over').dataset.sure = 'yes'; $('over').textContent = 'Erase the keys and files?';
+  $('over').dataset.sure = 'yes'; $('over').textContent = 'Erase the keys and files of this desktop?';
 };
 
 // --- as an app --------------------------------------------------------------------------------
@@ -490,6 +500,8 @@ async function install() {
 /** Keeps this version for a start with no network: see sw.js. Only a published page has versions. */
 async function kept() {
   if (!navigator.serviceWorker || !VERSION) return;
+  // Held as long as the page is there: see sw.js.
+  navigator.locks.request('version ' + VERSION, {mode: 'shared'}, () => new Promise(() => {}));
   const registered = await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), {updateViaCache: 'none'});
   // Asked for on each start, so that one that is to end does so then.
   await registered.update().catch(() => {});
@@ -1331,48 +1343,113 @@ const lingered = new Promise(done => {
   setTimeout(done, (hurry ? LINGER_AGAIN : LINGER) - performance.now());
   for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { if (!heaven.opened()) hurry = true; done(); }, {once: true, capture: true});
 });
-/** What the desktop in another tab made of the example `name`: `why` says why it did not open. False where none answers. */
-const handed = name => new Promise(done => {
+/** What the desktop `pool` in another tab made of the example `name`: `why` says why it did not open. False where it does not answer. */
+const handed = (name, pool) => new Promise(done => {
   let none = setTimeout(done, 1500, false);
   TABS.addEventListener('message', ({data}) => { if (data?.takes === name) { clearTimeout(none); if (data.done) done(data); else none = setTimeout(done, 30_000, false); } });
-  TABS.postMessage({try: name});
+  TABS.postMessage({try: name, pool});
 });
+/** Notes beside the desktop what its id is, and that it was used now. The address says it too, where there are others. */
+async function called() {
+  const {id} = await cosmic('store', {what: 'id'});
+  await cosmic('called', {pool: keep.pool, name: id});
+  if (addressed() || (await desks()).length > 1) address(id);
+}
+/** Has the buttons of the gate do nothing while it works, so that no other desktop comes meanwhile, or gives them back. */
+const works = on => { for (const one of $('gate').querySelectorAll('button')) one.disabled = on; };
+/** The desktop that the person picked: its directory, and whether it is yet to be made. */
+let picked = null;
+/** Has the person pick one of the desktops `all`. */
+async function pick(all) {
+  picked = null; await lingered;
+  splash('Your desktops', 'Which one do you want to open?', '', null, false, [
+    ...all.map(one => [one.id || 'A desktop with no id yet', () => { picked = {name: one.name}; address(one.id); begin(); }, about(one)]),
+    ['A new desktop', () => { picked = {name: fresh(), anew: true}; address(''); begin(); }], ['One that you stored', () => { address('open'); begin(); }]]);
+}
+/** Brings the stored desktop that the person's passkey opens: `id`, where the address says which. */
+async function bring(id, all) {
+  await lingered;
+  const others = all.length ? [['Your desktops', () => { address(''); pick(all); }]] : [['Begin with a new one', () => { address(''); begin(); }]];
+  splash(id ? `Desktop ${id}` : 'Your stored desktop', `${!id ? '' : all.some(one => !one.id) ? 'It is not in this browser, or it is one of those that have no id yet. ' : 'It is not in this browser. '}If you stored it, its passkey brings it here.`, 'Use its passkey', async () => {
+    const pool = fresh(), say = text => { $('note').textContent = text; };
+    works(true);
+    try {
+      const passkey = await Lock.ask(), given = {words: ['store', 'open', '--here'], secret: to64(passkey.secret), title: passkey.title, typed: 'yes'};
+      say('Opening…');
+      if (!await hold(pool)) throw new Error(ELSEWHERE);
+      uses(pool);
+      await start('to come');
+      await tab.command({...given, locked: false}); await tab.sealed_by(passkey); await tab.command({...given, locked: true});
+      const came = (await cosmic('store', {what: 'id'})).id, there = all.find(one => one.id === came);
+      if (there) { halt(); await remove(pool); leave(); picked = {name: there.name}; address(came); return begin(); }
+      await cosmic('called', {pool, name: came});
+      address(came); halt();
+      if (id && came !== id) untold += `That passkey opens desktop ${came}, not ${id}.\n`;
+    } catch (error) {
+      if (keep.pool === pool) { halt(); keep.pool = null; await remove(pool).catch(error => note(error.message)); leave(); }
+      say(error.name === 'NotAllowedError' ? NO_PASSKEY : error.message);
+      works(false);
+      return;
+    }
+    // Its program starts anew, on what is there now.
+    await desktop().catch(stopped);
+  }, false, others);
+}
+const NO_PASSKEY = 'No passkey came. That was cancelled, or the password app did not open, or does not have it any more: it may be among the items deleted there.';
 async function land() {
   // The site answers an address that it has no page for with this one.
   if (NAME === null) return splash('Nothing is here', 'No page has this address.', 'To the desktop', () => location.assign('/'));
+  Object.assign(keep, {pool: null, lock: null, key: undefined});
+  const found = await desks(), all = found.filter(one => one.whole), id = addressed();
+  await tidy(found);
+  let store = all.find(one => picked ? one.name === picked.name : id && one.id === id) ?? null;
+  // One that was picked and is gone was erased in another tab.
+  if (!store && picked && !picked.anew) return all.length ? pick(all) : (picked = null, address(''), land());
+  if (!store && !picked && id !== 'new') {
+    if (id) return bring(id === 'open' ? '' : id, all);
+    // An example goes to a desktop that is open.
+    if (all.length > 1) { store = TRY && !invited() ? all.find(one => one.open) ?? null : null; if (!store) return pick(all); }
+    store ??= all[0] ?? null;
+  }
+  const makes = !store && (picked || id === 'new'), pool = store?.name ?? (makes ? picked?.name ?? fresh() : await first()), others = all.length > 1 ? [['Your desktops', () => { address(''); pick(all); }]] : [['Another desktop', () => pick(all)]];
   // Loaded again, since the other tab may have another version of the page, or another store; but a link's key, which is held in
   // this page alone, would be lost.
-  if (!await hold()) {
-    const taken = TRY && !invited() && await handed(TRY), back = () => history.length > 1 ? history.back() : close();
+  if (!pool || !await hold(pool)) {
+    const taken = TRY && !invited() && await handed(TRY, pool), back = () => history.length > 1 ? history.back() : close();
     if (taken) return taken.why ? splash('The link did not work', `The desktop in your other tab says: ${taken.why}.`, 'Back', back)
       : splash('It is in your other tab', 'The desktop is open there, and the example is in a window of it.', 'Back', back);
-    return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
+    return splash('Open in another tab', 'This desktop is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload(), false, others);
   }
   early();
-  const [first] = await stores(), store = first?.whole ? first : null;
-  // What was left where a store was made, or erased, and that was cut off.
-  await clear(store?.name);
-  if (!store) { uses(null); return desktop(true); }
+  // Loaded again, it makes no other.
+  if (id === 'new') address('');
+  // Another tab may have changed its lock before it let go.
+  if (store) {
+    store = (await desks()).find(one => one.name === pool);
+    if (!store) { leave(); picked = null; return land(); }
+  }
+  uses(pool, store);
+  if (!store) return desktop(true);
+  if (store.broken) throw new Error(store.broken);
   // One from before a store had a key.
   if (!store.lock && !store.key) {
     await lingered;
     return splash('A new version', 'The files in this tab are from an older version of the desktop, which this one does not open. Start over erases them, and gives you a new desktop.', '', null, true);
   }
-  uses(store);
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
     let wrong = '';
     // Which passkey to look for, by the desktop that it was made for: an older one has no name of its own.
-    const {title = ''} = keep.lock, called = title && `Its passkey is "${title}".`;
+    const {title = ''} = keep.lock, passkey = title && `Its passkey is "${title}".`;
     if (store.key) await erase_key().catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
     await lingered;
-    return splash('This tab is locked', wrong || called, 'Unlock with your passkey', async () => {
-      $('note').textContent = ''; $('act').disabled = true;
+    return splash(store.id ? `Desktop ${store.id} is locked` : 'This tab is locked', wrong || passkey, 'Unlock with your passkey', async () => {
+      $('note').textContent = ''; works(true);
       try { keep.key = await Lock.open(keep.lock); $('note').textContent = 'Opening…'; await desktop(); } catch (error) {
         if (lives()) return note(error.message);
-        $('note').textContent = `${error.name === 'NotAllowedError' ? 'No passkey came. That was cancelled, or the password app did not open, or does not have it any more: it may be among the items deleted there.' : error.message || 'This passkey does not open the store.'} ${called}`;
-      } finally { $('act').disabled = false; }
-    }, true);
+        $('note').textContent = `${error.name === 'NotAllowedError' ? NO_PASSKEY : error.message || 'This passkey does not open the store.'} ${passkey}`;
+      } finally { works(false); }
+    }, true, others);
   }
   await desktop();
 }
@@ -1389,7 +1466,10 @@ async function arrive() {
   await cosmic('empty');
 }
 let landing = null;
-function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
+const stopped = error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !!keep.pool && !(error instanceof Unloaded), [['Your desktops', async () => { address(''); pick((await desks()).filter(one => one.whole)); }]]);
+function begin() { landing ??= land().catch(stopped).finally(() => { landing = null; }); }
+// Another desktop comes with a page of its own. What the page writes in the address itself is no such event.
+addEventListener('hashchange', () => { if (addressed()) location.reload(); });
 phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {hear, say: says_to_agent}); begin();
 
 dropping({

@@ -11,13 +11,14 @@ const scenes = /^\/(index(\.html)?|invite(\.html)?|try\/[\w.-]+(?<!\.txt)|your[-
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
-/** Keeps the version that `page`, an answer with the page, names, and drops those that are neither it nor `used`. */
+/** Keeps the version that `page`, an answer with the page, names, and drops those that are neither it nor `used`, nor that of any tab. */
 async function keep(page, used) {
   const version = /src="\/([0-9a-f]{10})\/app\.js"/.exec(await page.clone().text())?.[1];
   if (!version) return;
   const cache = await caches.open(KEEP + version);
   if (!await cache.match('/')) await whole(cache, version, page);
-  for (const name of await caches.keys()) if (name.startsWith(KEEP) && name !== KEEP + version && name !== KEEP + used) await caches.delete(name);
+  const open = new Set((await navigator.locks.query()).held.map(({name}) => name));
+  for (const name of await caches.keys()) if (name.startsWith(KEEP) && name !== KEEP + version && name !== KEEP + used && !open.has('version ' + name.slice(KEEP.length))) await caches.delete(name);
 }
 async function whole(cache, version, page) {
   const list = await fetch(`/${version}/files.json`, {cache: 'no-cache'});
@@ -67,6 +68,6 @@ self.addEventListener('fetch', event => {
   else if (VERSION.test(url.pathname) && url.pathname.endsWith('/frame.html') && url.search === '?held') event.respondWith(held(url.origin + url.pathname));
   else if (VERSION.test(url.pathname)) event.respondWith(file(event));
 });
-// The first visit is over before this runs: the page asks it to keep what it has loaded. That page has the tab's store,
-// which one page at a time can have, so no version but its own, `event.data.keep`, is in use.
+// The first visit is over before this runs: the page asks it to keep what it has loaded. No version is dropped that is
+// its own, `event.data.keep`, or that of another tab, which holds a lock of that name.
 self.addEventListener('message', event => { if (event.data.keep) event.waitUntil(fetch('/', {cache: 'no-cache'}).then(fresh => fresh.ok && keep(fresh, event.data.keep)).catch(() => {})); });

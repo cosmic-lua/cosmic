@@ -155,7 +155,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     };
     say('You are invited to keep this desktop: its files, keys and windows are saved as you work, and your passkey opens it on your other devices.',
       'It is sealed on this device, so nobody else can read it, not even the server. A lost passkey means lost files.',
-      'If you have a stored desktop on another device already, type `cosmic store open` in the terminal instead.');
+      'If you have a stored desktop on another device already, `cosmic store open` in the terminal says how to open it here.');
     // Not at once, as an answer that was on its way is none.
     tools.append(no, yes); w.body.append(tools); no.focus(); setTimeout(() => { yes.disabled = false; }, 1000);
   }

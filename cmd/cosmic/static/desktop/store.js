@@ -1,47 +1,11 @@
-// The store of the tab, a folder of the browser's private files, and the worker of cosmic that has it open (worker.js).
+// The worker of cosmic (worker.js), and the store that it has open: a folder of the browser's private files, which desks.js finds.
 import {from64, to64} from './kernel.js';
 import {COSMIC, beside} from './parts.js';
 import * as Measure from './measure.js';
 
-/** The first store, and any later one: see `stores`. */
-const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
 /** Whether this is the loopback, where a test drives the page. */
 export const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
 export const ELSEWHERE = 'This page is open in another tab. Close that tab, then load this one again.';
-let held;
-/** Takes the store for this tab, until it closes: false where another tab has it. */
-export function hold() {
-  return held ??= new Promise(done => navigator.locks.request(BASE, {ifAvailable: true}, lock => {
-    done(!!lock);
-    if (!lock) held = null;
-    return lock && new Promise(() => {});
-  }));
-}
-/** The stores there are, the one to use first: the newest whole one. */
-export async function stores() {
-  const root = await navigator.storage.getDirectory(), all = [];
-  // One that is there and cannot be read is no reason to take the store for less than it is.
-  const text = (at, name) => at.getFileHandle(name).then(file => file.getFile()).then(file => file.text(), error => { if (error.name === 'NotFoundError') return ''; throw error; });
-  // One half written is none: the other is there then.
-  const locked = async at => { try { return JSON.parse(await text(at, 'lock')); } catch (error) { if (error instanceof SyntaxError) return null; throw error; } };
-  for await (const [name, at] of root.entries()) {
-    const [, made] = STORE.exec(name) ?? [];
-    if (at.kind === 'directory' && (made || name === BASE)) all.push({name, made: Number(made ?? 0), whole: !made || await text(at, 'whole') === 'yes', lock: await locked(at), key: await text(at, 'key')});
-  }
-  return all.sort((a, b) => b.whole - a.whole || b.made - a.made);
-}
-/** Removes the stores but `but`, each whole or not at all, and what another version of the page kept, where nothing holds it. */
-export async function clear(but) {
-  const root = await navigator.storage.getDirectory(), names = [];
-  for await (const [name] of root.entries()) if (name !== but) names.push(name);
-  for (const name of names) for (let left = 50; ; left--) {
-    try { await root.removeEntry(name, {recursive: true}); break; } catch (error) {
-      if (error.name === 'NotFoundError' || !STORE.test(name)) break;
-      if (left === 0) throw new Error('The files are in use and were not erased: ' + ELSEWHERE);
-      await new Promise(done => setTimeout(done, 100));
-    }
-  }
-}
 
 /** The worker of cosmic. `hears` is told of what it says unasked, and `halts` when it ends. */
 export function runner({hears, halts}) {
@@ -49,10 +13,9 @@ export function runner({hears, halts}) {
   const asked = new Map();
   /** The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null. */
   const keep = {pool: null, lock: null, key: undefined};
-  /** Has `store`, one of `stores`, be the one in use, or, with none, one that is made now. */
-  function uses(store) {
-    if (!store) Object.assign(keep, {pool: `${BASE}-${Date.now()}`, lock: null, key: crypto.getRandomValues(new Uint8Array(32))});
-    else Object.assign(keep, {pool: store.name, lock: store.lock, key: store.lock ? undefined : from64(store.key)});
+  /** Has the store in the directory `pool` be the one in use: `store`, one of `desks`, or one that is yet to be made. */
+  function uses(pool, store) {
+    Object.assign(keep, {pool, lock: store?.lock ?? null, key: !store ? crypto.getRandomValues(new Uint8Array(32)) : store.lock ? undefined : from64(store.key)});
   }
   /** Erases the key that lies open beside the lock, before the store is opened. */
   const erase_key = () => new Promise((done, fail) => {
