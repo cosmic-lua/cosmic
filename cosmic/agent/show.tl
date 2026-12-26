@@ -397,12 +397,16 @@ end
 --- code. A fence in a list ends with its item.
 local function closed(text: string): string
   local open: string? = nil
+  local item = false
   for line in (text .. "\n"):gmatch("(.-)\n") do
-    if open == nil then
-      open = line:match("^(```+)[^`]*$") or line:match("^~~~+")
-    else
+    if open ~= nil then
       local run = line:match("^ ? ? ?(```+)%s*$") or line:match("^ ? ? ?(~~~+)%s*$")
       if run ~= nil and run:sub(1, #open) == open then open = nil end
+    elseif line:find("^ ? ? ?[-*+]%s") ~= nil or line:find("^ ? ? ?%d+[.)]%s") ~= nil then
+      item = true
+    elseif not item or line:find("^%S") ~= nil then
+      item = false
+      open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
     end
   end
   return if open ~= nil then text .. "\n" .. open else text end
@@ -410,7 +414,7 @@ end
 
 --- What writes each message of a session, as the API takes it, to `out` as Markdown, for a transcript that grows: what is said under a
 --- heading of its role, one for all that comes from one side, and each call with its result in a `<details>` whose summary is the
---- call's title. A call is written once its result is there. An output is cut to `most_lines`. [`cosmic.markdown`] shows such a
+--- call's title. A call is written once its result is there. Its input and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a
 --- text, and [`Show.session`] tells what each request cost too.
 ---
 ---     local write = Show.transcript(function(text: string) io.write(text) end)

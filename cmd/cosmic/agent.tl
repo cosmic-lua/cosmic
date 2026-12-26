@@ -429,26 +429,54 @@ end
 local TRANSCRIPT <const> = "COSMIC_AGENT_TRANSCRIPT_FD"
 local TRANSCRIPT_FD <const> = 203
 
---- The file of `--transcript`, new, or false where none is asked for. A held session is given it open, by its starter:
---- the file may lie where neither the session nor its tools reach.
+--- The file of `--transcript`, or false where none is asked for. A held session is given it open, by its starter:
+--- the file may lie where neither the session nor its tools reach. [`transcribes`] empties it.
 local function transcript_file(r: Run, got: Flags.Parsed): (Fs.File | false) | (nil, Failure)
   local path = got.values["--transcript"]
   if path == nil then return false end
   if r.io.env("COSMIC_AGENT_HELD") == "1" and r.io.env(TRANSCRIPT) ~= nil then
     return Fs.from_fd(TRANSCRIPT_FD)
   end
-  -- It holds what the tools read, as the sessions do, so it is for its owner alone. The old file goes and is not
-  -- emptied: a link that a command left there leads nowhere, and another run goes on writing the file that it has.
-  local there, _ = Fs.lstat(path)
-  local is_new = path:find("^/dev/") == nil and (there == nil or there.kind == "file" or there.kind == "link")
-  if there ~= nil and is_new then
-    local gone, why = Fs.remove(path)
-    if not gone then return nil, why end
+  -- No link that a command may have left there is followed. It is open to be read too: a session that nests is handed no
+  -- file that is open for writing alone, or for appending.
+  local fd, why, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
+  if fd == nil then
+    local link, _ = Fs.lstat(path)
+    if link ~= nil and link.kind == "link" then
+      return nil, Failure.new("it is a link; name the file itself", path)
+    end
+    return nil, Failure.of_errno(errno, why, path)
   end
-  -- To be read too: a session that nests is handed no file that is open for writing alone.
-  local fd, why, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT | (if is_new then sys.O_EXCL else 0 end), 0x180)
-  if fd == nil then return nil, Failure.of_errno(errno, why, path) end
   return Fs.from_fd(fd)
+end
+
+--- Begins the transcript of `s` in `file`, with what was said before, and tells the run to go on with it. The file was left as it
+--- was until here, where the session is sure to start and to be this run's alone.
+local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File)
+  -- A held session that is started again finds the file with all that was said.
+  local there = r.again_id ~= nil and r.io.env("COSMIC_AGENT_HELD") == "1"
+  local lost = false
+  local function loses(why: string)
+    lost = true
+    r.complain(name .. ": --transcript: " .. why .. "; the session goes on without it")
+  end
+  local at, _ = sys.fstat(file.fd)
+  if not there and at ~= nil and at.kind == "file" then
+    -- It holds what the tools read, as the sessions do, so it is for its owner alone.
+    local kept, mode_why = sys.fchmod(file.fd, 0x180)
+    local emptied, why = sys.ftruncate(file.fd, 0)
+    if not kept then loses(mode_why) elseif not emptied then loses(why) end
+  end
+  local write = Show.transcript(function(text: string)
+    if lost or there then return end
+    local ok, why = file:write(text)
+    if not ok then loses(tostring(why)) end
+  end, { most_lines = 40 })
+  for _, message in ipairs(s.messages) do
+    write(message)
+  end
+  there = false
+  r.transcript = write
 end
 
 --- Whether the run is a chat that asks about each host its commands are refused ([`Ask`]): one on a terminal, whose
@@ -1346,22 +1374,7 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
       r.complain(name .. ": --transcript: " .. tostring(file_why))
       code = bare.undone
     else
-      if file ~= false then
-        -- A held session that is started again finds the file with all that was said.
-        local lost, there = false, r.again_id ~= nil and r.io.env("COSMIC_AGENT_HELD") == "1"
-        local write = Show.transcript(function(text: string)
-          if lost or there then return end
-          local ok, write_why = file:write(text)
-          if ok then return end
-          lost = true
-          r.complain(name .. ": --transcript: " .. tostring(write_why) .. "; the session goes on without it")
-        end, { most_lines = 40 })
-        for _, message in ipairs(opened.session.messages) do
-          write(message)
-        end
-        there = false
-        r.transcript = write
-      end
+      if file ~= false then transcribes(r, name, opened.session, file) end
       code = go(opened.session)
       if file ~= false then local _, _ = file:close() end
     end

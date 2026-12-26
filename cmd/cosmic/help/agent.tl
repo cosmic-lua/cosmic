@@ -201,7 +201,8 @@
 --- - `--transcript file` writes the session as Markdown too, for
 ---   `tail -f`, an editor or a viewer: first what was said before, where
 ---   the run goes on with a session, then each part once it is done.
----   What the agent did is in `<details>`, its long outputs cut. The file
+---   What the agent did is in `<details>`, its long programs and outputs
+---   cut (`cosmic agent show --full` has them whole). The file
 ---   holds what the tools read, so you alone can read it.
 --- - A run that ends mid-turn loses nothing: `cosmic agent resume` takes
 ---   the turn up again (`cosmic docs cosmic.agent`).
@@ -246,8 +247,8 @@ local run_text: Flags.Option = { value = "file",
   about = "what the model reads of the run tool, in place of the text `cosmic agent prompt` shows" }
 
 local transcript: Flags.Option = { value = "file",
-  about = "keep the whole session in this file as Markdown, each part added as it is done, what the agent did in <details>; " ..
-    "a file that is there is replaced" }
+  about = "keep the whole session in this file as Markdown, each part added as it is done, what the agent did in <details>, " ..
+    "cut where it is long; a file that is there is replaced" }
 
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}

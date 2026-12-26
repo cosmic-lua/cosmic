@@ -399,13 +399,16 @@ local function test_sessions_are_kept_and_go_on()
   r = cli({ "chat", "--transcript", talk }, KEYED, { text_reply("a"), text_reply("b") }, { "x", "y" })
   wrote = assert(Fs.read(talk))
   assert(wrote == "## user\n\nx\n\n## assistant\n\na\n\n## user\n\ny\n\n## assistant\n\nb\n", wrote)
-  -- A link goes and is not followed, and the file is its owner's alone.
+  -- A session that does not start leaves the file; a link is not followed; and the file is its owner's alone.
+  assert(cli({ "ask", "--transcript", talk, "--session", "999", "x" }, KEYED, {}).code == 5 and Fs.read(talk) == wrote)
+  assert(Fs.chmod(talk, 0x1a4))
+  r = cli({ "ask", "--transcript", talk, "z" }, KEYED, { text_reply("c") })
+  assert(r.code == 0 and (assert(Fs.lstat(talk)).mode & 0x1ff) == 0x180, r.err)
   assert(Fs.write(home .. "/other", "kept"))
   assert(Fs.remove(talk))
   assert(Fs.symlink("other", talk))
   r = cli({ "ask", "--transcript", talk, "z" }, KEYED, { text_reply("c") })
-  assert(r.code == 0 and Fs.read(home .. "/other") == "kept" and assert(Fs.lstat(talk)).kind == "file" and
-      (assert(Fs.lstat(talk)).mode & 0x1ff) == 0x180, r.err)
+  assert(r.code == 5 and r.err:find("it is a link", 1, true) ~= nil and Fs.read(home .. "/other") == "kept", r.err)
   r = cli({ "ask", "--transcript", home .. "/no/talk.md", "x" }, KEYED, {})
   assert(r.code == 5 and r.err:find("ask: --transcript: ", 1, true) ~= nil, r.err)
   -- The refusal of --new says what a run does without it.
