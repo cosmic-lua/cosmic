@@ -24,7 +24,7 @@ export class Chat {
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
     this.text.dataset.path = 'chat.txt';
-    this.quotes = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
+    this.quotes = []; this.unsaid = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
     this.ear = new Ear(this.text, page.hear, why => { this.note(why); this.down(); });
     this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.halt, this.go); body.append(this.log, this.quoting, this.form);
     this.form.onsubmit = event => { event.preventDefault(); this.say(this.text.value); };
@@ -188,8 +188,8 @@ export class Chat {
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     if (!page) this.unasks();
     if (!page && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
-    const steers = this.busy;
-    this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
+    const steers = this.busy; this.unsaid = [];
+    this.sent.push({text, steers, page, node: this.add(el('div', 'mine', text))}); this.down();
     // What a page or another agent says answers no question of the person's.
     this.question?.keeps();
     if (!steers) this.work();
@@ -249,8 +249,10 @@ export class Chat {
       for (const w of open) { const button = el('button', '', w.name ?? w.heading()); button.onclick = () => this.page.front(w); row.append(button); }
       this.add(row);
     }
-    if (!late) for (const {node} of this.sent.splice(0)) node.classList.add('unsaid');
+    if (!late) for (const {node, text, page} of this.sent.splice(0)) { node.classList.add('unsaid'); if (!page) this.unsaid.push(text); }
   }
+  /** What the person wrote that the agent has not heard, with the words it is about. */
+  unsent() { return [...this.unsaid, ...this.quotes.map(quoted), this.text.value].filter(Boolean).join('\n'); }
   bad(text) { this.add(el('p', 'aside bad', text)); }
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
@@ -272,7 +274,7 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  fresh() { this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
+  fresh() { this.unasks(); this.drop(); this.rest(); this.unsaid = []; this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
   shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {

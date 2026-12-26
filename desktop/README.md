@@ -100,7 +100,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
 - `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand, and what runs in
-  each window; `cosmic update` loads the newer one, and asks first where that ends something. `doing` in `app.js` says what runs, for all of these. A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
+  each window; `cosmic update` loads the newer one, and asks first where that ends something. `doing` in `app.js` says what runs, for all of these;
+  the shell of a terminal tells it of its jobs (`&`). A version is the folder that the site's page names, and `programs.sh` writes the commit in the program. Both are the
   person's to run ([`cmd/cosmic/tabos/commands.tl`]).
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish

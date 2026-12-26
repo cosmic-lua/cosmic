@@ -219,9 +219,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
   end
   -- What runs here may print any mark of a prompt, so a page is also told by a stream, which it opens once, for the shell:
   -- `A` and the status before a prompt, with `more` where what was typed is not whole yet and the quote that is open, if one is,
-  -- `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does; `J` before that where a job
-  -- of an earlier line, or of its script, still runs, and `K` before `A` or `L` where what ran left what a
-  -- later line may run.
+  -- `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does.
   local told = if interactive then Programs.page("prompt:") else nil end
   local function tell(mark: string)
     if told == nil then return end
@@ -396,7 +394,8 @@ local function units(text: string): integer
   return count
 end
 
---- Answers what a page asks while its shell runs: Ctrl-C, how a word may go on, and whether a line is an agent's.
+--- Answers what a page asks while its shell runs: Ctrl-C, what runs beside the prompt and its end, how a word may go on, and
+--- whether a line is an agent's.
 local function attend_page(shell: Shell): {Poll.Task}
   local tasks: mut {Poll.Task} = {}
   local function serve(url: string, body: function(Programs.Served))
@@ -407,6 +406,31 @@ local function attend_page(shell: Shell): {Poll.Task}
   end
   serve("interrupt:", function(served: Programs.Served)
     while served.input:read() ~= false do interrupt(shell) end
+  end)
+  -- A line of the shell's lists its jobs, each time that one begins or ends, and a line of the page's ends them all.
+  serve("jobs:", function(served: Programs.Served)
+    local session = shell.session
+    local function running(): mut {Shells.Job}
+      local out: mut {Shells.Job} = {}
+      for id = 1, session.made do
+        local job = session.jobs[id]
+        if job ~= nil and job.status == nil and job.signal == nil then out[#out + 1] = job end
+      end
+      return out
+    end
+    session.changed = function()
+      local texts: mut {string} = {}
+      for i, job in ipairs(running()) do
+        texts[i] = job.text
+      end
+      served.output:write(Json.encode(Json.array(texts))! .. "\n")
+      served.output:flush()
+    end
+    while served.input:line() ~= false do
+      for _, job in ipairs(running()) do
+        shell:end_job(job, 15)
+      end
+    end
   end)
   serve("complete:", function(served: Programs.Served)
     while true do

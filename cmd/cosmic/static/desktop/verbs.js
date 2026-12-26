@@ -104,7 +104,7 @@ export class Verbs {
     }
     const own = works ? tab.agent(this.terminal) : null;
     if (own) Object.assign(own, {sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, window: this.terminal.window, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
     if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));
@@ -117,12 +117,14 @@ export class Verbs {
 
   /** A command that the tab's program reads: what it asks the page to do first, and then what it says. */
   async asked(words, io) {
-    const {tab, terminal} = this, ask = {words, cwd: io.cwd, ...(/^(status|update)$/.test(words[0]) ? {runs: tab.runs(terminal)} : {})}, held = more => this.held(tab.command({...ask, locked: tab.locked(), ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
+    const {tab, terminal} = this, runs = /^(status|update)$/.test(words[0]) ? tab.runs(terminal) : [], ask = {words, cwd: io.cwd, runs}, held = more => this.held(tab.command({...ask, locked: tab.locked(), ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
     let got = await held({});
     // Said at once, as the page keeps what the terminal shows.
     if (got.update) {
       terminal.print(got.text);
       if (got.question && (await this.held(terminal.ask(got.question))).trim() !== 'yes') { io.out('Nothing was changed.\n'); return; }
+      // What began since is told too.
+      if (tab.runs(terminal).some(now => !runs.some(one => one.window === now.window && one.runs === now.runs))) return this.asked(words, io);
       return tab.update(terminal);
     }
     if (got.seal) io.asks?.();

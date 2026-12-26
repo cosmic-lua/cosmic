@@ -204,8 +204,8 @@ export class Agent {
     return w;
   }
   row(w) {
-    const {node} = w, runs = this.desk.runs(w);
-    return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(), ...(runs ? {runs: bare(runs)} : {}),
+    const {node} = w, runs = this.desk.runs(w).join(', ');
+    return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(), ...(runs ? {runs} : {}),
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {}), problems: [...w.problems ?? []]};
   }
 
@@ -239,7 +239,7 @@ export class Agent {
     if (!more) this.desk.did(this, `wrote in “${w.heading()}”`, w);
   }
   /** Ends what runs in a window, as Ctrl-C or its Stop does. */
-  stops({window}) { this.desk.stop(this.window(window)); }
+  stops({window}) { const w = this.window(window); this.desk.stop(w); this.desk.did(this, `stopped what ran in “${w.heading()}”`, w); }
   /** Keeps the text of an editor in its file. */
   async save({window}) {
     const w = this.window(window);

@@ -58,10 +58,13 @@ await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kern
 assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&!kept.waits&&kept.ended,JSON.stringify(kept));
 // What runs in a window is told there, and ended there: a line of a terminal, and what was left behind its prompt.
 const other=await p.evaluate(async()=>{await tab.open('another');return Math.max(...tab.desk.windows().map(w=>w.id));}),second=p.locator('.window.front .live input');await second.waitFor();
-for(const [line,runs] of [['sleep 600','sleep 600'],['cosmic repl &','cosmic repl']]){
-  await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill(line);await second.press('Enter');await p.waitForFunction(([id,runs])=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).startsWith(runs),[other,runs]);
+for(const [line,runs] of [['sleep 600','sleep 600'],[`cosmic -e 'while true do end' &`,'cosmic -e while true'],['sleep 600 & sleep 500','sleep 600 & sleep 500, sleep 600'],['(sleep 600; echo no) &','(']]){
+  await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill(line);await second.press('Enter');await p.waitForFunction(([id,runs])=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(', ').startsWith(runs),[other,runs]);
   await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));const read=async()=>JSON.parse(await p.evaluate(async id=>{const agent=tab.kernel.hand();try{return JSON.stringify(agent.look().windows.find(w=>w.window===id));}finally{agent.end();}},other));
-  assert((await read()).runs.startsWith(runs));await p.evaluate(async id=>{const agent=tab.kernel.hand();try{await agent.act('shell',{line:`echo stop > /dev/windows/${id}/ctl`});}finally{agent.end();}},other);
-  await p.waitForFunction(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id))==='',other);assert.equal((await read()).runs,undefined);
+  const told=await read();assert(told.runs?.startsWith(runs),JSON.stringify(told));await p.evaluate(async id=>{const agent=tab.kernel.hand();try{await agent.act('shell',{line:`echo stop > /dev/windows/${id}/ctl`});}finally{agent.end();}},other);
+  await p.waitForFunction(id=>!tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).length,other);assert.equal((await read()).runs,undefined);
 }
+// One that asks is stopped too, and the next line is a command again.
+await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill('cosmic key anthropic');await second.press('Enter');const asks=yes=>p.waitForFunction(yes=>!!document.querySelector('.window.front .live input[type=password]')?.offsetParent===yes,yes);await asks(true);
+await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);await asks(false);await p.locator('.window.front .live input:visible').fill('echo a$((1+1))b');await p.keyboard.press('Enter');await p.waitForFunction(()=>/^a2b$/m.test(document.querySelector('.window.front .term').innerText));
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});
