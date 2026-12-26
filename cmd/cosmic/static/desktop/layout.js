@@ -8,8 +8,8 @@ const LAYOUT = {name: 'layout', value: 'free', choices: ['free', 'columns']};
 /** At the start the windows that were there come one after another, each with its column, so the first layout waits for them. */
 const START_MS = 2000;
 
-/** Lays out the windows of `stack`. `size()` is that of the desktop, `begins` reads settings, and `cosmic` asks the desktop's node. */
-export function layouts({cosmic, note, stack, size, begins}) {
+/** Lays out the windows of `stack`. `placed_by(w, by)` tells that one moved, `size()` is that of the desktop, `begins` reads settings, and `cosmic` asks the desktop's node. */
+export function layouts({cosmic, note, stack, placed_by, size, begins}) {
   let layout = LAYOUT.value, late, pressed = true, waits = false;
   const columns = () => layout === 'columns';
   /** Reads the setting; at the `start`, windows that came back bring their columns. */
@@ -37,7 +37,7 @@ export function layouts({cosmic, note, stack, size, begins}) {
       if (pressed) { waits = true; return; }
       for (const {id, x, y, width: wide, height: tall, moved} of places) {
         const w = all.find(w => w.id === id);
-        Object.assign(w.node.style, {left: x + 'px', top: y + 'px', width: wide + 'px', height: tall + 'px'});
+        Object.assign(w.node.style, {left: x + 'px', top: y + 'px', width: wide + 'px', height: tall + 'px'}); placed_by(w, 'layout');
         // It stays of the column that it was put in, also while there is room for fewer.
         w.at = {across: moved || !w.at ? (x + wide / 2) / width : w.at.across, down: (y + tall / 2) / height};
       }

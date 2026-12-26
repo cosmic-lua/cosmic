@@ -236,7 +236,7 @@ sed -E 's/.*"x":(-?[0-9]+),"y":([0-9]+),"width":([0-9]+),"height":([0-9]+).*/pla
 echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 ```
 
-`label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
+`label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens: which window is in front, which one moved, and more.
 
 A window with a talk in it has two more files. What you write to `in` is a message to the agent there, which says that it came from a line in a terminal, and `session` gives
 each message as JSON, then the next ones as they come:

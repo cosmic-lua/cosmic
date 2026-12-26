@@ -33,7 +33,7 @@ function read_closed(id, bytes) {
 /** Keeps the windows of `frames` (frames.js) in the secrets of the desktop, which the address called `name`. `opens` has what opens each kind of window,
  *  `tagged` shows the row of commands of one, `shows` tells of another list of them, `over` says whether the page goes, or has no store, and
  *  `layout` (layout.js) has the column of each. */
-export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack, in_front, front, behind, used, expected}, opens, tagged, shows, over, layout}) {
+export function shapes({cosmic, kernel, tab, note, name, frames: {windows, placed_by, stack, in_front, front, behind, used, expected}, opens, tagged, shows, over, layout}) {
   /** The windows as they stand, from the back to the front, with what their terminals show. */
   function shape() {
     // What an agent opened ends with it, or was its drawing: neither comes back as the person's.
@@ -158,7 +158,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
   function placed_as(w, {at, across, wide, label, chosen}) {
     const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
     Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
-    w.node.classList.toggle('wide', wide); layout.came(w, across);
+    w.node.classList.toggle('wide', wide); placed_by(w, 'layout'); layout.came(w, across);
     if (label) w.labels(label);
     if (chosen) { w.chosen = {...chosen}; w.sets?.(); if (chosen.tag !== undefined) tagged(w); }
     return w;
