@@ -1,4 +1,4 @@
--- Text cut into lines, lists sorted by their bytes, hex, base64 and URL percent-escapes coded, as the core
+-- Text cut into lines, hex, base64 and URL percent-escapes coded, as the core
 -- provides them for [`cosmic.shell`] and [`cosmic.codec`].
 --- @kind binding
 
@@ -32,9 +32,6 @@ local record text
   -- Digits past the largest integer read as 0, and distances wrap as
   -- [`Number.wrapping_sub`] does. Every other line is kept as it is.
   packed: function(text: string): string
-  -- A new list of the strings of `list`, sorted by their bytes as
-  -- `LC_ALL=C sort` orders them.
-  sort: function(list: {string}): mut {string}
   -- `bytes` as base64 text: the URL-safe alphabet where `url`, else the
   -- standard one, with `=` padding to a multiple of four characters where
   -- `padded`. No line breaks.

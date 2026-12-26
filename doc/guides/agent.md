@@ -359,7 +359,7 @@ give values in place of text, and raise where they fail:
   file's own variable by its name, with its comment and its lines, from
   the project's `.tl` files.
 - [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once) and [`Host.write`].
-- [`Fetch.request`] (`url, opts?`): an HTTP request to a public address
+- [`Http.fetch`] (`url, opts?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
   redirect.
 - [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`]
@@ -555,7 +555,7 @@ cosmic agent ask 'do the external (http) links in the docs still work?'
 > ...
 > ```teal
 > local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
-> local res, err = Fetch.request(url, { fail_status = false })
+> local res, err = Http.fetch(url, { fail_status = false })
 > if res ~= nil then
 >   print(tostring(res.status))
 > else
@@ -563,7 +563,7 @@ cosmic agent ask 'do the external (http) links in the docs still work?'
 > end
 > ```
 > ```output
-> failed: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: http: cannot connect: www.iana.org:443...
+> failed: http: cannot connect: www.iana.org:443: www.iana.org: Connection refused
 > ```
 > I couldn't check the links from here. The only external link in the docs is in `README.md:12`, to `https://www.iana.org/assignments/media-types/media-types.xhtml`. My request to it failed with "Connection refused" on port 443, so this sandbox appears to have no outbound network access. That means I can't say whether the link works.
 >
@@ -580,7 +580,7 @@ cosmic agent ask --continue --network 'ok, try again'
 > cosmic: agent: going on with session 3 (10 messages, claude-haiku-5-5)
 > ```teal
 > local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
-> local res, err = Fetch.request(url, { fail_status = false })
+> local res, err = Http.fetch(url, { fail_status = false })
 > if res ~= nil then
 >   print(tostring(res.status))
 > else
@@ -845,7 +845,6 @@ the host's root, so do this only on a machine you can lose.
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
-[`Fetch.request`]: ../../cosmic/fetch.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.check`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl
@@ -864,3 +863,4 @@ the host's root, so do this only on a machine you can lose.
 [`Host.uses`]: ../../cosmic/agent/host.tl
 [`Host.write`]: ../../cosmic/agent/host.tl
 [`Host`]: ../../cosmic/agent/host.tl
+[`Http.fetch`]: ../../cosmic/http/init.tl

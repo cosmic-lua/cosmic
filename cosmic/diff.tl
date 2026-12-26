@@ -1,4 +1,4 @@
---- Line diffs of two texts, as hunks and as unified diff text.
+--- Line diffs of two texts, as hunks and as unified diff text, patches read and applied, and three-way merge.
 ---
 ---     local hunks = Diff.lines("a\nb\nc\n", "a\nB\nc\n")
 ---     -- one hunk: -1,3 +1,3, lines " a", "-b", "+B", " c"
@@ -144,6 +144,14 @@ local record Diff
     placed: {Placed}
     --- The hunks it could not place, in order.
     rejects: {Reject}
+  end
+
+  --- What [`Diff.merge`] returns.
+  record Merged
+    --- The merged text. A conflict is written between `<<<<<<<`, `=======` and `>>>>>>>` lines, as `diff3 -m` does.
+    text: string
+    --- How many conflicts the text holds; 0 is a clean merge.
+    conflicts: integer
   end
 end
 
@@ -560,7 +568,8 @@ local function patch_name(rest: string, strip: integer): HeaderName?
     return {}
   end
   for _ = 1, strip do
-    local cut = name:find("/", 1, true)
+    -- Slashes in a row are one.
+    local _, cut = name:find("/+")
     if cut == nil then break end
     name = name:sub(cut + 1)
   end
@@ -895,6 +904,237 @@ function Diff.apply(old: string, hunks: {Diff.Hunk}, opts?: Diff.ApplyOptions): 
     out[#out + 1] = assert(lines[n])
   end
   return { text = table.concat(out), placed = placed, rejects = rejects }
+end
+
+--- A run of base lines `[from, to)` replaced by `lines`.
+local record Change
+  from: integer
+  to: integer
+  lines: mut {string}
+end
+
+--- The line of a hunk as the text holds it.
+local function raw(line: Diff.Line): string
+  if line.no_newline == true then return line.text end
+  return line.text .. "\n"
+end
+
+--- A change that may still move: its lines are those of `lines` from `first` to `last`, so that a move of one line takes
+--- one off an end and puts it at the other, however many there are.
+local record Moving
+  mut from: integer
+  mut to: integer
+  lines: mut {integer: string}
+  mut first: integer
+  mut last: integer
+end
+
+--- Moves `c` up over the lines of `base` that are the same as those at its end, to the line `least` at most: where it only
+--- adds lines or only removes some, that does not change what it makes of the text. Any other change stays.
+local function raise(base: {string}, c: Moving, least: integer)
+  local adds, removes = c.last >= c.first, c.to > c.from
+  if adds and removes then return end
+  while c.from > least do
+    local line = assert(base[c.from - 1])
+    if line ~= (if adds then c.lines[c.last] else base[c.to - 1] end) then return end
+    if adds then
+      c.first, c.last = c.first - 1, c.last - 1
+      c.lines[c.first] = line
+    end
+    c.from, c.to = c.from - 1, c.to - 1
+  end
+end
+
+--- Moves `c` down as [`raise`] moves it up, to before the line `most` at most.
+local function lower(base: {string}, c: Moving, most: integer)
+  local adds, removes = c.last >= c.first, c.to > c.from
+  if adds and removes then return end
+  while c.to < most do
+    local line = assert(base[c.to])
+    if line ~= (if adds then c.lines[c.first] else base[c.from] end) then return end
+    if adds then
+      c.first, c.last = c.first + 1, c.last + 1
+      c.lines[c.last] = line
+    end
+    c.from, c.to = c.from + 1, c.to + 1
+  end
+end
+
+--- `before` and `after`, which begins where `before` ends, as one change. The shorter is copied to the longer.
+local function joined(before: Moving, after: Moving): Moving
+  if before.last - before.first < after.last - after.first then
+    for i = before.last, before.first, -1 do
+      after.first = after.first - 1
+      after.lines[after.first] = assert(before.lines[i])
+    end
+    after.from = before.from
+    return after
+  end
+  for i = after.first, after.last do
+    before.last = before.last + 1
+    before.lines[before.last] = assert(after.lines[i])
+  end
+  before.to = after.to
+  return before
+end
+
+--- The changes that turn `base` into `side`, in order. Where a change could stand at several places (one more of two equal
+--- lines, one less), a diff picks one by what is around it. So each is moved up as far as it goes, where it joins the
+--- change it meets, and then down as far as it goes, as git does it: an edit that both sides make is then at one place on
+--- both, unless the changes around it hold it at two.
+local function changes(base: string, lines: {string}, side: string): {Change}
+  local found: mut {Moving} = {}
+  for _, h in ipairs(Diff.lines(base, side, { context = 0 })) do
+    local added: mut {integer: string} = {}
+    local count = 0
+    for _, l in ipairs(h.lines) do
+      if l.op == "add" then
+        count = count + 1
+        added[count] = raw(l)
+      end
+    end
+    local from = if h.old_count == 0 then h.old_start + 1 else h.old_start end
+    found[#found + 1] = { from = from, to = from + h.old_count, lines = added, first = 1, last = count }
+  end
+  local moved: mut {Moving} = {}
+  for i, change in ipairs(found) do
+    local c = change
+    while true do
+      local before = moved[#moved]
+      raise(lines, c, if before == nil then 1 else before.to end)
+      if before == nil or c.from > before.to then break end
+      table.remove(moved)
+      c = joined(before, c)
+    end
+    local after = found[i + 1]
+    lower(lines, c, if after == nil then #lines + 1 else after.from end)
+    moved[#moved + 1] = c
+  end
+  local out: mut {Change} = {}
+  for _, c in ipairs(moved) do
+    local kept: mut {string} = {}
+    for i = c.first, c.last do
+      kept[#kept + 1] = assert(c.lines[i])
+    end
+    out[#out + 1] = { from = c.from, to = c.to, lines = kept }
+  end
+  return out
+end
+
+--- Whether a change ends in a line with no `\n`, so that nothing may be written right after it.
+local function unended(c: Change): boolean
+  local last = c.lines[#c.lines]
+  return last ~= nil and last:sub(-1) ~= "\n"
+end
+
+--- Whether two changes touch the same base lines, begin at the same point, or meet where the first ends unended.
+local function overlap(a: Change, b: Change): boolean
+  return a.from == b.from or (a.from < b.to and b.from < a.to) or (a.to == b.from and unended(a)) or
+    (b.to == a.from and unended(b))
+end
+
+--- `base[from, to)` appended to `out`.
+local function copy(out: mut {string}, base: {string}, from: integer, to: integer)
+  for k = from, to - 1 do
+    local line = assert(base[k])
+    out[#out + 1] = line
+  end
+end
+
+--- The lines of `base[from, to)` as `group` leaves them.
+local function render(base: {string}, group: {Change}, from: integer, to: integer): {string}
+  local out: mut {string} = {}
+  local at = from
+  for _, c in ipairs(group) do
+    copy(out, base, at, c.from)
+    for _, line in ipairs(c.lines) do
+      out[#out + 1] = line
+    end
+    at = c.to
+  end
+  copy(out, base, at, to)
+  return out
+end
+
+--- Appends `lines` to `out`, ending the last with `\n` so that a marker may follow.
+local function append_ended(out: mut {string}, lines: {string})
+  for _, line in ipairs(lines) do
+    out[#out + 1] = line
+  end
+  local last = lines[#lines]
+  if last ~= nil and last:sub(-1) ~= "\n" then
+    table.remove(out)
+    out[#out + 1] = last .. "\n"
+  end
+end
+
+--- Merges `ours` and `theirs`, two changes of `base`: a change only one side makes is kept; a change both make
+--- the same way is made once; a place both change in different ways is a conflict, written out as `diff3 -m`
+--- does. Two changes that only touch (one ends on the line where the other starts) are not a conflict.
+---
+---     local merged = Diff.merge("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n")
+---     -- "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> theirs\n3\n", with one conflict
+---
+--- Returns the text and the number of conflicts.
+function Diff.merge(base: string, ours: string, theirs: string): Diff.Merged
+  local lines, _ = split(base)
+  local mine, yours = changes(base, lines, ours), changes(base, lines, theirs)
+  local open, close = "<<<<<<< ours\n", ">>>>>>> theirs\n"
+  local out: mut {string} = {}
+  local at, i, j, conflicts = 1, 1, 1, 0
+  while i <= #mine or j <= #yours do
+    local a, b = mine[i], yours[j]
+    if a ~= nil and (b == nil or (a.from <= b.from and not overlap(a, b))) then
+      copy(out, lines, at, a.from)
+      for _, line in ipairs(a.lines) do
+        out[#out + 1] = line
+      end
+      at, i = a.to, i + 1
+    elseif b ~= nil and (a == nil or not overlap(a, b)) then
+      copy(out, lines, at, b.from)
+      for _, line in ipairs(b.lines) do
+        out[#out + 1] = line
+      end
+      at, j = b.to, j + 1
+    else
+      local first, last = assert(a), assert(b)
+      local from, to = math.min(first.from, last.from), math.max(first.to, last.to)
+      local mine_group: mut {Change} = { first }
+      local yours_group: mut {Change} = { last }
+      i, j = i + 1, j + 1
+      local grew = true
+      while grew do
+        grew = false
+        local next_a, next_b = mine[i], yours[j]
+        if next_a ~= nil and next_a.from < to then
+          mine_group[#mine_group + 1] = next_a
+          to, i, grew = math.max(to, next_a.to), i + 1, true
+        end
+        if next_b ~= nil and next_b.from < to then
+          yours_group[#yours_group + 1] = next_b
+          to, j, grew = math.max(to, next_b.to), j + 1, true
+        end
+      end
+      copy(out, lines, at, from)
+      local left, right = render(lines, mine_group, from, to), render(lines, yours_group, from, to)
+      local left_text, right_text = table.concat(left), table.concat(right)
+      if left_text == right_text then
+        for _, line in ipairs(left) do
+          out[#out + 1] = line
+        end
+      else
+        conflicts = conflicts + 1
+        out[#out + 1] = open
+        append_ended(out, left)
+        out[#out + 1] = "=======\n"
+        append_ended(out, right)
+        out[#out + 1] = close
+      end
+      at = to
+    end
+  end
+  copy(out, lines, at, #lines + 1)
+  return { text = table.concat(out), conflicts = conflicts }
 end
 
 return Diff

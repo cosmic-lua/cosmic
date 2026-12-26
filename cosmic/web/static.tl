@@ -354,7 +354,7 @@ end
 --- name. A method but GET or HEAD gets 405; a missing file, a
 --- directory, a dotfile, a link out of its own directory or to a
 --- hidden file, or one past
---- 16 MiB, a 404 through the app's error page ([`Response.abort`]). The
+--- 16 MiB, a 404 through the app's error page ([`Web.abort`]). The
 --- file is read whole, and read and hashed again only once its size or
 --- time changes, or once files served since took its place in memory
 --- ([`Assets.directory`]). `opts` is its Cache-Control and more headers.

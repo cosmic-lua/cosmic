@@ -23,7 +23,7 @@ local type _ = require("cmd.cosmic.verb_list")
 --- What the MCP server script requires, as its standalone run loads it.
 local type _ = require("cosmic.mcp.server")
 --- What a snippet that fetches requires.
-local type _ = require("cosmic.fetch")
+local type _ = require("cosmic.http")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" }, { path = "/usr/bin/sleep", letters = "r" }, { path = "/usr/bin/setsid", letters = "r" } },
   -- CI's suites give a test 10 s. On a loaded macOS runner a worker test started with the suite ran past that
@@ -1016,33 +1016,34 @@ print(tostring(missing))
   worker_close(w)
 end
 
---- A snippet's request that gets no response fails, naming the URL, as one of no http or https URL does. The port is one nothing listens at, so the request fails whether or not the host has a network: a macOS
---- runner's tests may reach the internet, where a Linux one's have no network at all.
+--- A snippet's request that gets no response fails, naming the host, as one of no http or https URL does.
+--- The port is one nothing listens at, so the request fails whether or not the host has a network: a macOS runner's tests
+--- may reach the internet, where a Linux one's have no network at all.
 local function test_a_failed_fetch_raises_in_the_snippet()
   local w = set_of_worker()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
   local context: Tools.Context = { cwd = dir, worker = w }
-  local ran = tools_run("run", { code = "local Fetch = require(\"cosmic.fetch\")\nlocal _, none = Fetch.request(\"http://127.0.0.1:1/\", { timeout_ns = 5000000000 })\n" ..
+  local ran = tools_run("run", { code = "local Http = require(\"cosmic.http\")\nlocal _, none = Http.fetch(\"http://127.0.0.1:1/\", { timeout_ns = 5000000000 })\n" ..
       "print(tostring(none))\n" ..
-      "local _, why = Fetch.request(\"file:///etc/passwd\")\nprint(tostring(why))\n" }, context)
-  assert(not ran.is_error and ran.text:find("^fetch: http://127.0.0.1:1/: ") ~= nil, ran.text)
-  assert(ran.text:find("give an http or https URL", 1, true) ~= nil, ran.text)
+      "local _, why = Http.fetch(\"file:///etc/passwd\")\nprint(tostring(why))\n" }, context)
+  assert(not ran.is_error and ran.text:find("^http: cannot connect: 127.0.0.1:1: ") ~= nil, ran.text)
+  assert(ran.text:find("neither http nor https", 1, true) ~= nil, ran.text)
   worker_close(w)
 end
 
---- A snippet keeps a SQLite file with cosmic.shell and hashes with cosmic.hash, in its own directory, with no program run.
+--- A snippet keeps a SQLite file with cosmic.sqlite and hashes with cosmic.hash, in its own directory, with no program run.
 local function test_a_snippet_uses_sqlite_and_hash()
   local w = set_of_worker()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
   local context: Tools.Context = { cwd = dir, worker = w }
-  local ran = tools_run("run", { code = "local Shell = require(\"cosmic.shell\")\nlocal Hash = require(\"cosmic.hash\")\n" ..
-      "local _ = Shell.sqlite(\"notes.db\", \"create table t (k text, v integer, n); \" ..\n" ..
-      "  \"insert into t values ('a', 1, null)\")!\n" ..
-      "local _ = Shell.sqlite(\"notes.db\", \"insert into t values (?1, ?2, ?3)\", { \"b\", 2, true })!\n" ..
-      "for _, r in ipairs(Shell.sqlite(\"notes.db\", \"select k, v, n from t order by k\")!) do\n" ..
-      "  print(r[\"k\"], r[\"v\"], r[\"n\"] == Json.null)\nend\n" ..
+  local ran = tools_run("run", { code = "local Sqlite = require(\"cosmic.sqlite\")\nlocal Hash = require(\"cosmic.hash\")\n" ..
+      "local db = Sqlite.open(\"notes.db\", { writable = true })!\n" ..
+      "db:exec(\"create table t (k text, v integer, n); insert into t values ('a', 1, null)\")!\n" ..
+      "local _ = db:run(\"insert into t values (?1, ?2, ?3)\", { \"b\", 2, true })!\n" ..
+      "for _, r in ipairs(db:rows(\"select k, v, n from t order by k\")!) do\n" ..
+      "  print(r:text(1), r:integer(2), r:kind(3) == \"null\")\nend\n" ..
       "Host.write(\"x.txt\", \"abc\")\nprint(Hash.hex_file(\"sha256\", \"x.txt\")!)\n" ..
-      "local _, why = Shell.sqlite(\"notes.db\", \"select nope from t\")\nprint(tostring(why))\n" }, context)
+      "local _, why = db:rows(\"select nope from t\")\nprint(tostring(why))\n" }, context)
   assert(not ran.is_error and ran.text:find("^a\t1\ttrue\nb\t2\tfalse\n", 1) ~= nil, ran.text)
   assert(ran.text:find("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", 1, true) ~= nil, ran.text)
   assert(ran.text:find("nope", 1, true) ~= nil, ran.text)

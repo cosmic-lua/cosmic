@@ -23,7 +23,6 @@
 --- [`Web.require_client_cert`] refuses it; nor is one that has expired
 --- since, on a connection kept open. Behind a proxy that ends TLS itself
 --- (`trusted_proxy`, Serve) no request has one, so every one is refused.
---- @public
 
 local Clock = require("cosmic.clock")
 local Response = require("cosmic.web.response")
@@ -44,9 +43,7 @@ function ClientCert.peer(req: Types.Request): Tls.Peer?
   return peer
 end
 
---- Middleware that responds 403 to a request whose client presented no
---- verified certificate, or one `accept` (when given) refuses: put it on
---- the app, a mount or a route.
+--- See [`Web.require_client_cert`].
 function ClientCert.require(accept?: function(peer: Tls.Peer): boolean): Types.Middleware
   return function(inner: Types.Handler): Types.Handler
     return function(req: Types.Request): Types.Response
