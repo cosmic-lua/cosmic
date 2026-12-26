@@ -497,6 +497,7 @@ function elsewhere(news, begun = true) {
   return deciding ??= (async () => {
     const {choose} = await import('./carry.js');
     await choose(news, async theirs => {
+      if (begun && theirs && reporting?.()) throw new Error('Your words on auto mode are not sent yet: press Escape, and send or close them first.');
       const reload = begun && theirs, settle = () => cosmic('store', {what: 'settle', theirs, reload, stamp: stamp()});
       if (!reload) { const {aside, said} = await settle(); if (aside.length) await kernel.next(() => kernel.told(aside)); return put_aside(said); }
       await change(async () => { await typed_kept(); await settle(); leaving = true; });
@@ -627,46 +628,52 @@ async function ask_here() {
   };
   tools.append(send); w.body.append(words, el('p', 'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', {className: 'empty'}), wrong, tools); words.focus();
 }
+/** Whether a report that is open has words of the person's that are not sent. */
+let reporting = null;
 /** Has the person tell the owner of the store that auto mode was wrong, over all windows, where no agent reads, moves or styles it. All that goes
  *  stands in its field, where the person writes, and cuts what they keep to themselves: what it said of `does`, and, where they add them, their
  *  `request` and the agent's `code`. */
 function report_judge({does, answer, why, request, code}) {
-  const short = text => text.length > REPORT_MOST ? text.slice(0, REPORT_MOST) + '\n…' : text;
-  // The site is what it is about. What stands behind it in an address may hold a key.
-  const what = does.replace(/(\bhttps?:\/\/)(?:[^/\s@]*@)?([^/\s]*)(\S*)/g, (all, scheme, site, rest) => scheme + site + bare(rest));
-  const begins = 'What should it have done?\n', first = short(`${begins}\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${what}.\nIts reason: ${why}`);
-  const box = el('dialog', undefined, {id: 'carry'}), words = el('textarea', first, {className: 'words', rows: 10, maxLength: 3 * REPORT_MOST}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
+  const short = text => { const bytes = encoder.encode(text); return bytes.length > REPORT_MOST ? decoder.decode(bytes.slice(0, REPORT_MOST)).replace(/\uFFFD+$/, '') + '\n…' : text; };
+  // The host is what it is about, and stays though it may look like a key.
+  const host = /(?:connect to |:\/\/(?:[^/\s@]*@)?)(\[[^\]\s]*\]|[^/\s:]+)/.exec(does)?.[1], safe = text => host ? text.split(host).map(bare).join(host) : bare(text);
+  const begins = 'What should it have done?\n', first = short(`${begins}\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${safe(does)}.\nIts reason: ${safe(why)}`);
+  const box = el('dialog', undefined, {id: 'carry'}), words = el('textarea', first, {className: 'words', rows: 10, maxLength: REPORT_MOST}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
   const send = el('button', 'Send, sealed', {className: 'main', disabled: true}), shut = el('button', 'Close', {onclick: () => leaves() && box.close()});
   const more = [['Add what I asked for', 'I asked for', request], ["Add the agent's code", "The agent's code", code]].filter(([, , text]) => text).map(([says, head, text]) => {
-    const button = el('button', says, {onclick: () => { button.hidden = true; words.value += `\n\n${head}:\n${bare(short(text))}`; words.scrollTop = words.scrollHeight; }});
+    const button = el('button', says, {onclick: () => { button.hidden = true; sure = false; words.value += `\n\n${head}:\n${safe(short(text))}`; words.scrollTop = words.scrollHeight; }});
     return button;
   });
-  let sure = false, sends = false;
+  let sure = false, sends = false, warned;
   /** Whether it may close: words of theirs go at the second try alone. */
   const leaves = () => {
     if (sends) return false;
-    if (sure || !words.isConnected || words.value === first) return true;
+    if (sure || !reporting?.()) return true;
     sure = true; said.textContent = 'This is not sent. Close it again to drop it.';
     return false;
   };
-  const wait = is => { sends = is; words.readOnly = is; for (const one of [send, shut, ...more]) one.disabled = is; };
+  const wait = is => { sends = is; sure = false; words.readOnly = is; for (const one of [send, shut, ...more]) one.disabled = is; };
   send.onclick = async event => {
-    if (!event.isTrusted || !words.value.trim()) return;
+    const held = words.value;
+    if (!event.isTrusted || event.detail > 1 || !held.trim()) return;
+    if (safe(held) !== held && warned !== held) { warned = held; said.textContent = 'This may hold a key or a password. It is not sent yet. If it holds none, press again.'; return; }
     wait(true); said.textContent = 'One moment.';
     let text;
     try {
-      ({text} = await tab.store({words: ['feedback'], typed: 'short', held: words.value}));
+      ({text} = await tab.store({words: ['feedback'], typed: 'short', held}));
       words.remove(); send.remove(); for (const one of more) one.remove();
     } catch (error) { text = `That did not work: ${error.message}`; }
-    wait(false); said.textContent = text; if (!box.isConnected) note(text);
+    wait(false); said.textContent = text;
+    // The browser may have closed it meanwhile.
+    if (!box.isConnected && box.contains(words)) shows();
   };
   words.oninput = () => { sure = false; };
   box.addEventListener('cancel', event => { if (!leaves()) event.preventDefault(); });
-  box.addEventListener('close', () => { box.remove(); covered('report', false); });
+  const shows = () => { covered('report', true); reporting = () => box.contains(words) && words.value !== first; document.body.append(box); box.showModal(); };
+  box.addEventListener('close', () => { box.remove(); covered('report', false); reporting = null; });
   tools.append(...more, shut, send);
   box.append(el('h1', 'Was auto mode wrong?'), el('p', 'This goes to the owner of the store, and only they can read it. The server sees your invite, the time and the size. Change the text, or cut what you do not want to send.'), words, tools, said);
-  covered('report', true); document.body.append(box); box.showModal();
-  words.focus(); words.setSelectionRange(begins.length, begins.length); words.scrollTop = 0;
+  shows(); words.focus(); words.setSelectionRange(begins.length, begins.length); words.scrollTop = 0;
   // A press that was on its way when it came up sends nothing.
   setTimeout(() => { if (!sends) send.disabled = false; }, 1000);
 }
@@ -1044,7 +1051,7 @@ function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('ag
 const shown = (w, agent) => 'agent' in w ? w : marked(w, agent);
 let shutting = false;
 /** Closes the window in front, but for the terminal that is always there. */
-function shut() { shutting = true; try { (stack().find(w => w.node.classList.contains('front')) ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
+function shut() { if (document.querySelector('dialog:modal')) return; shutting = true; try { (stack().find(w => w.node.classList.contains('front')) ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
 // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
 addEventListener('keydown', event => {
   if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
@@ -1055,7 +1062,7 @@ addEventListener('keydown', event => { if (!event.defaultPrevented && (event.tar
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
+  if (!leaving && (reporting?.() || [...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
 const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log, guide, pen: () => pen.starts(), chat: () => chat(), agent: async () => { if (!talk()) return void chat(); const number = await unused_chat(); try { chat(number, undefined, talk()?.model); } finally { choosing.delete(number); } }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { if (/^chat \d+$/.test(name)) return void chat(Math.max(1, Number(name.slice(5)))); apps[name]()?.catch?.(error => note(error.message)); }
@@ -1534,8 +1541,8 @@ const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 /** The most letters of what a script that an agent tries gives back, and of a message to an agent. */
 const SENT_MOST = 1 << 16;
-/** The most letters of one part of a report, which the store takes three of. */
-const REPORT_MOST = 20000;
+/** The most bytes of one part of a report, which the store takes three of. */
+const REPORT_MOST = 30000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */

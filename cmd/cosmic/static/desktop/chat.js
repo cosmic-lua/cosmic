@@ -24,7 +24,7 @@ export class Chat {
    *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page) {
-    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
+    Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], asked: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
     this.log = el('div', 'talk'); this.log.role = 'log'; this.end = ends(this.log);
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
@@ -209,8 +209,9 @@ export class Chat {
     if (!alone) this.unasks();
     if (!alone && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
     const steers = this.busy;
-    if (steers && !page) this.turn?.asked.push(text);
-    this.sent.push({text, steers, page, node: this.add(el('div', 'mine', text))}); this.down();
+    const own = !page && !answers;
+    if (steers && own) this.asked.push(text);
+    this.sent.push({text, steers, own, answers, node: this.add(el('div', 'mine', text))}); this.down();
     // What a page or another agent says answers no question of the person's.
     this.question?.keeps();
     if (!steers) this.work();
@@ -223,9 +224,12 @@ export class Chat {
   }
   /** The turn begins: its line says what goes on. */
   work() {
+    // An answer to its question goes on with what they asked for before.
+    const own = this.sent.filter(one => one.own).map(one => one.text);
+    if (own.length || !this.sent.at(-1)?.answers) this.asked = own;
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), asked: this.sent.filter(one => !one.page).map(one => one.text), code: ''};
+    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0, began: performance.now(), judged: new Set(), asked: this.asked, code: ''};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */

@@ -137,6 +137,8 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   await p.click('#carry button:text-is("Close")');ok('words are not dropped at the first try',/not sent/.test(await p.locator('#carry').innerText()));
   await p.waitForTimeout(1100);await p.evaluate(()=>document.querySelector('#carry .main').click());ok('a script sends nothing',!await p.evaluate(()=>went.length));
   await p.evaluate(()=>{self.fails=true;});await p.click('text=Send, sealed');await p.waitForSelector('text=That did not work: no way there');ok('what did not go stays',/Let it\./.test(await text()));
+  const before=await p.evaluate(()=>went.length);await field.fill('password: Zq9x7Kp2x7Kp2x7Kp2x7Kp2x7Kp2');await p.click('text=Send, sealed');ok('what may be a key waits',/key or a password/.test(await p.locator('#carry').innerText())&&await p.evaluate(()=>went.length)===before);
+  ok('a page that goes asks first',await p.evaluate(()=>{const event=new Event('beforeunload',{cancelable:true});dispatchEvent(event);return event.defaultPrevented;}));
   await field.fill('Only this.');await p.click('text=Send, sealed');await p.waitForSelector('text=Sent. Thank you.');
   const sent=await p.evaluate(()=>went.at(-1));ok('what stands there is what goes',sent.held==='Only this.'&&sent.typed==='short'&&sent.words.join()==='feedback',sent);
   await p.click('#carry button:text-is("Close")');await p.waitForFunction(()=>!document.querySelector('#carry'),null,{timeout:3000});await p.evaluate(()=>tab.kernel.write('desktop.css',new Uint8Array()));
