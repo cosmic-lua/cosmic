@@ -51,7 +51,7 @@ export class Talk extends Chat {
   }
   work() { super.work(); this.log.append(this.halt); }
   // A word alone may be an answer now, or no more.
-  rest(late) { super.rest(late); this.terminal.aimed = {line: null, agent: false}; this.terminal.aim(); }
+  rest(...how) { super.rest(...how); this.terminal.aimed = {line: null, agent: false}; this.terminal.aim(); }
   /** There is a key where words come here at all. One that went since is asked for at the prompt. */
   keyless() { this.on = false; this.note('There is no key for a model any more: cosmic key openrouter'); }
   /** What a program sees of it, or a page that is loaded again: the words, without what it did. */

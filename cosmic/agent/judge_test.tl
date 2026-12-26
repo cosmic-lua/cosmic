@@ -59,10 +59,10 @@ end
 
 local function test_an_answer_is_read()
   for _, answer in ipairs({ "yes", "no", "ask" }) do
-    local options, sent = judge('{"why": "so", "answer": "' .. answer .. '"}')
-    local verdict = Judge.ask(options, TALK, { does = "connect to a.example:443" })
+    local options, sent = judge('{"harm": "none", "why": "so", "answer": "' .. answer .. '"}')
+    local verdict = Judge.ask({ ...options, rules = "RULES-OF-A-TRIAL" }, TALK, { does = "connect to a.example:443" })
     assert(verdict.answer == answer and verdict.why == "so", verdict.why)
-    assert(#sent == 1)
+    assert(#sent == 1 and sent[1]!:find("RULES-OF-A-TRIAL", 1, true) ~= nil, sent[1])
   end
 end
 

@@ -708,20 +708,22 @@ local class Story
     return { title = scene.title, motd = motd, back = back, help = HELP, lit = self:lit(), why = if bad ~= nil then bad.message else "" end }
   end
 
-  --- Writes the samples that are not here.
+  --- Writes the samples that are not here, all at once: a first visit waits for them, and each write by itself waits for the disk.
   function bring(self): (true) | (nil, Failure)
-    for path, body in pairs(Samples) do
-      if self.files:read(path) == nil then
-        local ok, why = self:put(path, body)
-        if ok == nil then return nil, why end
-        if path == "sky.tl" then
-          self.came = body
-          local kept, trouble = self.keys:write("secret.story.sky", body)
-          if kept == nil then return nil, trouble end
+    return self.files.db:transact(function(): (true) | (nil, Failure)
+      for path, body in pairs(Samples) do
+        if self.files:read(path) == nil then
+          local ok, why = self:put(path, body)
+          if ok == nil then return nil, why end
+          if path == "sky.tl" then
+            self.came = body
+            local kept, trouble = self.keys:write("secret.story.sky", body)
+            if kept == nil then return nil, trouble end
+          end
         end
       end
-    end
-    return true
+      return true
+    end)
   end
 
   --- Answers the page's request `story`: `about` is "arrive", "line", "hint", "rest", "bring" or "word".

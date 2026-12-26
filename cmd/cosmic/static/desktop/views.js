@@ -5,6 +5,7 @@
 import {plainly} from './agent.js';
 import {told} from './look.js';
 import {editor} from './highlight.js';
+import * as Measure from './measure.js';
 
 const LINE_MOST = 8 << 20, TEXT_MOST = 2 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, REST_MS = 150, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
@@ -222,16 +223,17 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
   const run = (code, own, mine, done) => {
     const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(own), problems = [];
     // `pressed`: the presses that no view has answered yet, each of which may open something.
+    const since = performance.now(), asked = [];
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
-    const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
+    const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; asked.push(performance.now()); one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
     const tell = (node, event, value, trusted = true) => { if (one !== live || node === undefined) return; if (event !== 'typed') for (const text of top.querySelectorAll('.ui-editor')) text.sends(); const text = area(); if (text) w.sends?.(text.value); one.send({node, event, value, count: ++count}); if (/^(press|enter|save|run)$/.test(event)) { pressed.push(count); if (trusted) its.pressed = Date.now(); } };
     Object.assign(tell, {brings, typed() { w.unsaved = true; w.sure = false; }, says(what) { note(`${title}: ${what}`); w.title(`${title}: ${what}`); }, gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0, paints: new Map()});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
       if (one !== live && live && (live.owed > 0 || one.owed > 0 || one.late) && performance.now() - began < ANSWER_MS) { drawing = setTimeout(shows, FRAME_MS); return; }
-      last = performance.now();
+      last = performance.now(); one.waited ??= last - since;
       const now = JSON.parse(newest), fresh = one !== live; newest = null;
       // One that shows what no window can has no turn.
       if (fresh) {
@@ -259,13 +261,15 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
       one.keys = now.keys === true;
+      Measure.felt('draw', w.file, performance.now() - last);
+      if (fresh) Measure.event('app', w.file, w.ms = Math.round(one.waited));
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
     };
     const fails = why => { errors = why; one.program.kill(1); };
     const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
-    one.program = kernel.start([...(own ? ['-e', code] : [w.file]), ...(w.path === undefined ? [] : [w.path])], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, paints: id => tell.paints.get(id)?.(), out: (bytes, fd) => {
+    one.program = kernel.start([...(own ? ['-e', code] : [w.file]), ...(w.path === undefined ? [] : [w.path])], {called: w.file, agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, paints: id => tell.paints.get(id)?.(), out: (bytes, fd) => {
       if (fd === 2) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);
@@ -277,6 +281,9 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings}) {
       const lines = (left + out.decode(bytes, {stream: true})).split('\n'); left = lines.pop();
       if (left.length > LINE_MOST) return fails('a view of the app has more than 8 MB');
       for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
+        // The first is known as `app`.
+        const sent = asked.shift();
+        if (began && sent) Measure.felt('view', w.file, performance.now() - sent);
         if (!newest) began ||= performance.now();
         newest = line; one.owed--;
         if (one.again && !one.owed) { one.again = false; one.send({tick: true}); }

@@ -145,7 +145,7 @@ export class Verbs {
       if (got.passkey) { passkey = await this.held(tab.passkey(got.passkey), tab.unask); given.secret = to64(passkey.secret); }
       if (got.seal) await tab.sealed_by(passkey);
       // Words are typed in sight, and several lines of them are one answer.
-      if (got.question && words[0] === 'feedback') given.typed = (await this.held(terminal.ask(got.question, false, true))).trim();
+      if (got.question && got.words) given.typed = (await this.held(terminal.ask(got.question, false, true))).trim();
       else if (got.question) await this.quietly(async () => { given.typed = (await this.held(terminal.ask(got.question, got.hidden))).trim(); });
     }
   }
