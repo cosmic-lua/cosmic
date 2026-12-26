@@ -407,7 +407,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   saves nothing. One that changes a path macos.yml lists runs the native suite of
   `macos-aarch64` too, in a run of its own (`macos`), which a train waits for.
 - **a train** (a push to `train/**`) is a branch on main that holds several
-  reviewed changes, one commit each. Main's ruleset takes only a commit
+  reviewed changes, one merge commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a
   train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64-1of2`, `linux-x86_64-2of2` and `check`; the
   native suites of `linux-aarch64` and, in halves too (whole, one of the two ended last in 11 of 15 trains), `alpine-x86_64`; `product`
