@@ -41,7 +41,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - All use the desktop by the same calls (`open`, `draw`, `shell`, `agent`, … in [`agent.js`]): an agent as
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens,
-  which `/dev/events` tells.
+  which `/dev/events` tells. A window that moved is told once it rests, with who moved it: the person, a program or the desktop's own
+  layout. One that is put where it stands already is no event, so a program that lays out windows by one rule comes to rest.
 - [`windows.js`] gives each window as files, `/dev/windows/ID/ctl` and `body`, with the same rights, and no call does what they do:
   `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/k7f2/ctl`, `echo place 50% 0 50% 100% > /dev/windows/$WINDOWID/ctl`, where `$WINDOWID` is the
   terminal's own. Where something runs in a window, its row says what (`runs`), and `echo stop > …/ctl` ends it, as Ctrl-C does, or Stop
@@ -122,6 +123,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
   sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
   for it.
+- A press on what is selected selects the next larger piece of the text, and after the largest the word again; a press elsewhere inside it selects the word there ([`sizes.js`]).
+  [`cmd/cosmic/tabos/pieces.tl`] says what the pieces are, and `open.tl` can name more, by a pattern each, take the place of these or take them away. On a touch screen the first tap
+  selects the word, but not in a terminal, where it is for the keyboard, nor in a field. The selection is the browser's own. A page in a frame has none of this. [`tests/sizes.cjs`] tests it.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -243,6 +247,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
 [`cmd/cosmic/tabos/meant.tl`]: ../cmd/cosmic/tabos/meant.tl
 [`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
+[`cmd/cosmic/tabos/pieces.tl`]: ../cmd/cosmic/tabos/pieces.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
@@ -275,6 +280,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
+[`sizes.js`]: ../cmd/cosmic/static/desktop/sizes.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
 [`store.js`]: ../cmd/cosmic/static/desktop/store.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
@@ -297,6 +303,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
+[`tests/sizes.cjs`]: tests/sizes.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs
 [`tests/speak.cjs`]: tests/speak.cjs
 [`tests/store.cjs`]: tests/store.cjs

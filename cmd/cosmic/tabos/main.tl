@@ -55,6 +55,7 @@ local class Desk
   mut took: mut {Measure.Took}
   --- What the person's open.tl gave.
   mut rules: {Open.Rule}
+  mut sizes: {Open.Size}
 
   --- Has the browser send a request of the tab's own.
   function browse(self, method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
@@ -106,6 +107,20 @@ local class Desk
     if column ~= nil then told["column"] = column end
     if got.ruled == true then told["ruled"] = true end
     return told
+  end
+
+  --- The piece that a press on what is selected in the page selects next. The text is `before`, what is selected, in two parts, `left` and `right` of the
+  --- place of the press, and `after`. The piece is a pair of lengths from the start of all four, as JavaScript counts them.
+  function sizes_of(self, ask: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
+    local before, left, right, after = ask["before"], ask["left"], ask["right"], ask["after"]
+    if not (before is string) or not (left is string) or not (right is string) or not (after is string) then
+      return nil, Failure.new("sizes takes the texts before, left, right and after")
+    end
+    local Pieces = require("cmd.cosmic.tabos.pieces")
+    local text = before .. left .. right .. after
+    local got = Pieces.next(self.sizes, text, #before + 1, #before + #left + #right, #before + #left + 1, ask["prose"] == true)
+    if got == nil then return {} end
+    return { piece = Json.array({ Pieces.units(text:sub(1, got.start - 1)), Pieces.units(text:sub(1, got.stop)) }) }
   end
 
   --- The words of `sound`, which the page recorded in the form `kind`: by the first company that hears and has a key here.
@@ -369,13 +384,15 @@ local class Desk
         return nil, Failure.new("hear takes a sound and its type")
       end
       return self:hear(sound, kind)
+    elseif what == "sizes" then
+      return self:sizes_of(ask)
     elseif what == "tap" then
       return self:meant("tap", ask)
     elseif what == "meant" then
       return self:meant("meant", ask)
     elseif what == "rules" then
       -- What open.tl printed, or "" where there is none: the rules of the person's from now on.
-      local rules: mut {Open.Rule} = {}
+      local rules, sizes: mut {Open.Rule}, mut {Open.Size} = {}, {}
       for line in (Json.string_of(ask["text"]) or ""):gmatch("[^\n]+") do
         if line:sub(1, 1) == "{" then
           local said, why = Json.decode_object(line)
@@ -385,11 +402,16 @@ local class Desk
             if rule == nil then return nil, wrong end
             rules[#rules + 1] = rule
           end
+          for _, row in ipairs(Json.array_of(said["sizes"]) or {}) do
+            local size, wrong = Shape.record_of("cosmic.open.Size"):into(row)
+            if size == nil then return nil, wrong end
+            sizes[#sizes + 1] = size
+          end
         end
       end
-      local good, bad = Open.check(rules)
+      local good, bad = Open.check(rules, sizes)
       if good == nil then return nil, bad end
-      self.rules = rules
+      self.rules, self.sizes = rules, sizes
       return {}
     elseif what == "measured" then
       -- What the page before this one left behind is none of what this did.
@@ -432,7 +454,7 @@ return function(_argv: {string}): integer
     local page, ca = Page.new(out), Env.get("TAB_CA") or ""
     local network = Network.new(page, keys, files)
     local desk: Desk = { page = page, keys = keys, files = files, filing = Filing.new(page, files), network = network, connections = Connections.new(page, network, ca),
-      browsing = Browsing.new(page, network, keys, ca), saving = Saving.new(page, DATA, keys, files), agents = {}, pkce = nil, measured = nil, took = {}, rules = {} }
+      browsing = Browsing.new(page, network, keys, ca), saving = Saving.new(page, DATA, keys, files), agents = {}, pkce = nil, measured = nil, took = {}, rules = {}, sizes = {} }
     page:event("ready", {})
     if network.tunnel:wanted() then
       Poll.spawn(function() network.tunnel:resume() end)

@@ -23,6 +23,7 @@ import {layouts} from './layout.js';
 import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
 import {commenting, noted} from './comment.js';
+import {sizing} from './sizes.js';
 import {finding} from './find.js';
 import {FILE as MARKS, marking} from './marks.js';
 import {pictured} from './picture.js';
@@ -526,8 +527,8 @@ const frame = frames({
     w.tag = ''; setTimeout(() => { if (w.tagging === undefined) tagged(w).catch(error => note(error.message)); }, 100);
   },
   closes(w) { seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(w.node); if (OWN[w.key]) ready_soon(300); },
-}), {windows, stack, in_front, front, ahead, framed, show, marked, shown} = frame;
-const layout = layouts({cosmic, note, stack, size: () => desk.size(), begins: (...what) => begins(...what)});
+}), {windows, stack, in_front, front, placed_by, ahead, framed, show, marked, shown} = frame;
+const layout = layouts({cosmic, note, stack, placed_by, size: () => desk.size(), begins: (...what) => begins(...what)});
 const {closed, closed_read, contents, reopened, removes, puts_by, keep_shape, reopen, leave_sites, free, comes, placing, tries} = shapes({
   cosmic, kernel, tab, note, name: NAME, frames: frame, layout, tagged, shows, over: () => leaving || !lives(),
   opens: {own: open, app: opened, view, edit, chat, chat_key: () => chat_key(free_chat()), terminal: was => shellWindow(true, was), site: (...what) => browse(...what)},
@@ -571,7 +572,7 @@ const desk = {
   windows: stack,
   /** What the query `sql` finds in what the desktop measured of itself, up to now. */
   async measure(sql) { await Measure.flush(); return cosmic('measure', {sql}); },
-  size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), placed: w => layout.stands_at(w), stacked: () => PHONE.matches, front, picture: w => pictured(stack(), w),
+  size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), placed: w => { placed_by(w, 'program'); layout.stands_at(w); }, stacked: () => PHONE.matches, front, picture: w => pictured(stack(), w),
   open: name => { open(name); return windows.get(name); },
   browse: (url, agent) => browse(url, 'agent', {agent}),
   /** Shows the page `html`, which is kept as a file too: whoever changes the file sees the page change. */
@@ -590,7 +591,7 @@ const desk = {
     if (mine) return mine;
     // The terminal of one that has ended gives its place.
     const old = theirs.find(w => !agents.has(w.agent.id) && w.terminal.idle && !w.terminal.input.value), w = shellWindow(true, undefined, agent);
-    if (old) { for (const side of ['left', 'top', 'width', 'height']) w.node.style[side] = old.node.style[side]; old.shut(); front(w); }
+    if (old) { for (const side of ['left', 'top', 'width', 'height']) w.node.style[side] = old.node.style[side]; placed_by(w, 'layout'); old.shut(); front(w); }
     return w;
   },
   events,
@@ -846,7 +847,7 @@ async function edit(path, draft, typing = false, at = null) {
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, {right: true});
   const area = () => w.body.querySelector('.ui-editor textarea');
   if (is_new) {
-    if (!PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
+    if (!PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; placed_by(w, 'layout'); if (!windows.has('guide')) aside(w); }
     teal(Object.assign(w, {file: 'apps/edit.tl', path, name: path, draft, unsaved: draft !== undefined}));
     const says = w.says;
     w.says = async () => area() ? {text: area().value} : says();
@@ -1067,9 +1068,9 @@ const TERMINAL_LEAST = 540;
 function aside(w) {
   // What stood somewhere goes back there by itself.
   if (placing()) return;
-  const main = windows.get('terminal 1')?.node, edge = w.node.offsetLeft - 16;
+  const first = windows.get('terminal 1'), main = first?.node, edge = w.node.offsetLeft - 16;
   if (!main || PHONE.matches || main.offsetLeft + main.offsetWidth <= edge || edge - 16 < TERMINAL_LEAST) return;
-  main.style.width = Math.min(main.offsetWidth, edge - 16) + 'px'; main.style.left = edge - main.offsetWidth + 'px';
+  main.style.width = Math.min(main.offsetWidth, edge - 16) + 'px'; main.style.left = edge - main.offsetWidth + 'px'; placed_by(first, 'layout');
 }
 /** The names of the person's files. */
 const names = async () => new Set((await tab.files()).map(file => file.path));
@@ -1119,6 +1120,7 @@ const {show: offered_at, remarks} = commenting({
   },
   runs: got => { runs_line(got.raw, folder_of(got), got.w).catch(error => note(error.message)); },
 });
+sizing($('desk'), async texts => { await ruled(); return cosmic('sizes', texts); });
 const pen = marking({
   desk: $('desk'), windows: stack, title: w => bare(w.name ?? w.heading()), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
   read: async () => decoder.decode(await kernel.bytes(MARKS) ?? new Uint8Array()), cosmic: ask => cosmic('marks', {width: $('desk').clientWidth, height: $('desk').clientHeight, ...ask}),

@@ -196,8 +196,8 @@ else
     assert(sys.close(mixed.master))
 
     -- A verb that reads standard input refuses a terminal rather than wait
-    -- for an end that never comes (`cosmic hash` with no file, on a pty).
-    local verb = assert(Child.start_on_pty({ assert(Proc.executable()), "hash" },
+    -- for an end that never comes (`cosmic codec hex` with no file, on a pty).
+    local verb = assert(Child.start_on_pty({ assert(Proc.executable()), "codec", "hex" },
       { timeout_ns = Clock.seconds(30), stdout = "capture", stderr = "capture" }, { streams = { 0 } }))
     local refused = assert(verb.child:wait(Clock.seconds(30)))
     assert(sys.close(verb.master))
