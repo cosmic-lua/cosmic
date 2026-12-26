@@ -17,6 +17,11 @@ const {start}=require('./agent.cjs');
  await t.type('open chat');await p.waitForSelector('.say .ear');await p.waitForTimeout(800);await p.evaluate(()=>{const was=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);self.WAS=MediaRecorder;navigator.mediaDevices.getUserMedia=async x=>self.heard=await was(x);self.MediaRecorder=class{constructor(){throw new Error('no such sound');}};});
  await ear.click();await p.waitForTimeout(500);ok('a recorder that does not start lets the microphone go',await p.evaluate(()=>heard.getTracks().every(track=>track.readyState==='ended')&&!document.querySelector('.ear').disabled)&&/does not record: no such sound/.test(await p.innerText('.talk')));await p.evaluate(()=>{self.MediaRecorder=WAS;});
  ok('a talk that is closed hears no more, and sends nothing',heard.length===2,heard.length);
+ // Send waits for the words of what is being said, and sends nothing where some did not come.
+ const mine=()=>p.locator('.talk .mine').allInnerTexts(),sends=async()=>{await p.fill('.say textarea','First.');await ear.click();await p.waitForSelector('.ear.on');await p.waitForTimeout(700);await p.evaluate(()=>{const form=document.querySelector('.say');form.requestSubmit();form.requestSubmit();});await p.waitForTimeout(1200);};
+ await sends();ok('what did not come whole is not sent',!(await mine()).length&&await p.inputValue('.say textarea')==='First.'&&heard.length===3,[await mine(),heard.length]);
+ status=200;body={text:' Draw a clock. '};await sends();ok('Send takes along what is being said, once',(await mine()).join('|')==='First. Draw a clock.'&&await p.inputValue('.say textarea')===''&&heard.length===4,[await mine(),heard.length]);
+ await p.waitForFunction(()=>document.querySelector('.say .stop').hidden,null,{timeout:20000});
  await t.type('cosmic key openrouter --clear');await t.idle();await t.type('cosmic key anthropic');await p.waitForTimeout(300);await t.type('sk-ant-0123456789abcdef');await t.idle();await t.type('open chat');await p.waitForSelector('.say .ear');await p.waitForTimeout(800);await speak();
  ok('Claude alone does not hear',/models do not hear: sign in with OpenRouter/.test(await p.innerText('.talk')),await p.innerText('.talk'));
  await ctx.close();

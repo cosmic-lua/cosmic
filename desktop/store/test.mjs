@@ -8,7 +8,7 @@ const dir = fs.mkdtempSync(os.tmpdir() + '/cosmic-store-');
 fs.copyFileSync(`${here}/wrangler.json`, `${dir}/wrangler.json`);
 // Less room and less time than there is, so that both end here.
 let code = fs.readFileSync(`${here}/server.js`, 'utf8');
-for (const [is, here] of [['door: 40, bytes: 200e6', 'door: 2, bytes: 3 << 19'], ['UNUSED_MS = 7 * DAY_MS, PAGE = 100', 'UNUSED_MS = 5000, PAGE = 2']]) { assert(code.includes(is), is); code = code.replace(is, here); }
+for (const [is, here] of [['door: 40, bytes: 200e6', 'door: 2, bytes: 3 << 19'], ['UNUSED_MS = 7 * DAY_MS, PAGE = 100', 'UNUSED_MS = 5000, PAGE = 2'], ['SAID_DAY = 10, SAID_MOST = 200', 'SAID_DAY = 2, SAID_MOST = 3']]) { assert(code.includes(is), is); code = code.replace(is, here); }
 fs.writeFileSync(`${dir}/server.js`, code);
 fs.writeFileSync(`${dir}/.dev.vars`, `OWNER=${hash(invite)}\n`);
 const server = spawn(process.argv[2] ?? 'wrangler', ['dev', '--port', PORT], {cwd: dir, detached: true, env: {...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1'}});
@@ -54,10 +54,19 @@ try {
   assert.equal((await about('sam')).desk, null); is(await ask(sam, 'PUT', '/1', {pieces: [await put(sam, randomBytes(500))]}), 201, 'sam saves'); assert.equal((await about('sam')).desk.size, 500);
   for (const [method, at, body] of [['GET', '/invites'], ['PUT', '/invite/x', {hash: hash('x')}], ['DELETE', '/invite/sam'], ['GET', '/invite/sam']]) is(await ask(sam, method, at, body), 403, `sam is no owner: ${method} ${at}`);
   is(await ask(mine, 'PUT', '/invite/Sam', {hash: hash('x')}), 404, 'no such name'); is(await ask(mine, 'PUT', '/invite/x', {hash: 'x'}), 400, 'no hash'); is(await ask(mine, 'POST', '/invites', {}), 405, 'no such request');
+  // Feedback, which the owner alone reads.
+  const mine_said = async () => is(await ask(mine, 'GET', '/feedback'), 200, 'what waits').said, half = 'ab'.repeat(1184), note = randomBytes(300);
+  is(await ask(sams, 'GET', '/feedback'), 403, 'a door has no feedback'); is(await ask(other, 'POST', '/feedback', note), 403, 'nor who has no box'); is(await ask(sam, 'PUT', '/feedback', {key: half}), 403, 'sam is not who hears it');
+  is(await ask(mine, 'PUT', '/feedback', {key: 'ab'}), 400, 'no key'); is(await ask(mine, 'PUT', '/feedback', {key: half}), 201, 'the owner hears'); assert.deepEqual(Object.keys(is(await ask(sam, 'GET', '/feedback'), 200, 'sam gets the key').said), ['now', 'owner', 'key']);
+  is(await ask(sam, 'POST', '/feedback', note), 201, 'sam says'); is(await ask(sam, 'POST', '/feedback', note), 201, 'twice'); is(await ask(sam, 'POST', '/feedback', note), 403, 'and no more today'); is(await ask(sam, 'POST', '/feedback', new Uint8Array(0)), 403, 'nothing at all');
+  assert.deepEqual((await mine_said()).feedback.map(({number, name, size}) => [number, name, size]), [[1, 'sam', 300], [2, 'sam', 300]]); assert(note.equals(is(await ask(mine, 'GET', '/feedback/1'), 200, 'read').bytes));
+  for (const method of ['GET', 'DELETE']) is(await ask(sam, method, '/feedback/1'), 403, `not by sam: ${method}`);
+  is(await ask(mine, 'DELETE', '/feedback'), 405, 'no such request'); is(await ask(mine, 'DELETE', '/feedback/1'), 200, 'done'); is(await ask(mine, 'DELETE', '/feedback/1'), 404, 'once'); is(await ask(mine, 'GET', '/feedback/1'), 404, 'it is gone'); is(await ask(sam, 'POST', '/feedback', note), 403, 'a day is a day');
+  is(await ask(mine, 'POST', '/feedback', note), 201, 'the owner too'); is(await ask(mine, 'POST', '/feedback', note), 201, 'as often'); is(await add('ned', 'code of ned'), 201, 'one more'); const ned = pair(); await make(ned, 'desk', {invite: 'code of ned'}); is(await ask(ned, 'POST', '/feedback', note), 403, 'no more than may wait'); is(await ask(mine, 'DELETE', '/invite/ned'), 200, 'ned goes');
   is(await add('sam', 'a third'), 409, 'sam\'s is in use'); for (const name of ['ann', 'zoe']) await add(name, 'code of ' + name);
   const first = is(await ask(mine, 'GET', '/invites'), 200, 'the list').said, rest = is(await ask(mine, 'GET', '/invites/' + first.invites.at(-1).name), 200, 'and on').said;
   assert.deepEqual([first, rest].map(({invites, more}) => [invites.map(({name}) => name).join(), more]), [['ann,sam', true], ['zoe', false]]); assert(!JSON.stringify(first).includes(sam.name));
-  is(await ask(mine, 'DELETE', '/invite/sam'), 200, 'sam\'s ends'); is(await ask(sam, 'GET'), 410, 'with the desk'); is(await ask(sams, 'GET'), 410, 'and the door'); is(await ask(mine, 'DELETE', '/invite/sam'), 404, 'once'); is(await make(pair(), 'desk', {invite: 'code of sam'}), 403, 'and makes no more');
+  is(await ask(mine, 'DELETE', '/invite/sam'), 200, 'sam\'s ends'); is(await ask(sam, 'GET'), 410, 'with the desk'); is(await ask(sam, 'POST', '/feedback', note), 410, 'which says nothing more'); assert.equal((await mine_said()).feedback[0].name, 'sam'); is(await ask(sams, 'GET'), 410, 'and the door'); is(await ask(mine, 'DELETE', '/invite/sam'), 404, 'once'); is(await make(pair(), 'desk', {invite: 'code of sam'}), 403, 'and makes no more');
   is(await add('sam', 'a third'), 201, 'the name is free again');
   await new Promise(done => setTimeout(done, 5200)); is(await make(pair(), 'desk', {invite: 'code of zoe'}), 403, 'one that waited too long'); is(await add('zoe', 'code of zoe, two'), 201, 'a new one for zoe'); is(await make(other_door, 'desk', {invite: 'code of zoe, two'}), 201, 'which serves');
   await new Promise(done => setTimeout(done, 5200)); is(await make(pair(), 'door', {invite: 'code of zoe, two'}), 201, 'its doors go on'); is(await ask(other_door, 'DELETE'), 200, 'zoe leaves'); is(await make(pair(), 'desk', {invite: 'code of zoe, two'}), 403, 'and the old link makes no other desk');
