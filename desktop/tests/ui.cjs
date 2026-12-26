@@ -100,9 +100,10 @@ print(w.file, table.concat(w.problems, "; "))`;
   const chats=()=>p.locator('.window:has(.talk)').count(),many=await chats();
   await say('bad','print(pcall(d.agent, {say=" "}))\nprint(#d.agents().agents)');await rest();ok('one that says nothing leaves no chat',await chats()===many,await chats());
   // What a terminal says in the sessions of the chat is there after the chat goes on.
-  await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent ask --model x/y between');await wait(700);await t.idle();
-  await say('after','print(1)');await rest();await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent sessions');await wait(500);await t.idle();
-  {const all=(await term()).split('agent sessions').at(-1);ok('chat and terminal lose nothing of each other',/between/.test(all)&&/x\/y\s+\d\d\s.*one2/.test(all),all.slice(-900));}
+  const home=`XDG_DATA_HOME=~/.local/share/windows/${await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').id)} `;
+  await p.evaluate(()=>tab.front().input.focus());await t.type(home+'cosmic agent ask --model x/y between');await wait(700);await t.idle();
+  await say('after','print(1)');await rest();await p.evaluate(()=>tab.front().input.focus());await t.type(home+'cosmic agent sessions');await wait(500);await t.idle();
+  {const all=(await term()).split('agent sessions').at(-1);ok('chat and terminal lose nothing of each other',/between/.test(all)&&/claude-sonnet[^\n]*watch/.test(all),all.slice(-900));}
   // What is unsent stays, whatever the agent does; what works ends with its window.
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});
   ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.act('close',{windows:[id]}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));

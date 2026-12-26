@@ -13,7 +13,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   const chat=p.locator('.window:has(.say)').first(),list=chat.locator('header select.model'),names=()=>list.locator('option').allTextContents(),value=()=>list.inputValue();
   const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say .stop')].some(x=>!x.hidden)),rest=async()=>{await wait(200);await until(async()=>!await busy());await wait(300);};
   const say=async text=>{await chat.locator('.say textarea').fill(text);await p.keyboard.press('Enter');await rest();};
-  const file=()=>p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('.config/cosmic/agent-model')??new Uint8Array()));
+  const file=()=>p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('.config/cosmic/settings')??new Uint8Array()));
 
   await t.type('open chat');await p.waitForSelector('.say textarea');
   ok('the list has the models of the key',await until(async()=>(await names()).length===4)&&(await names()).join()==='anthropic/claude-sonnet-5.6,one/big,two/small,three/other',await names());
@@ -22,24 +22,24 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   await list.selectOption('two/small');await say('and now');
   ok('the one picked answers the next message',asked.at(-1)==='two/small'&&await value()==='two/small',[asked,await value()]);
   ok('in the same talk',(await chat.locator('.talk .mine').allInnerTexts()).join()==='hello,and now',await chat.locator('.talk').innerText());
-  ok('and it is kept',await until(async()=>await file()==='two/small\n'),await file());
+  ok('and it is kept',await until(async()=>await file()==='agent: model two/small\n'),await file());
   // Picked while a turn runs, it is for the turn after.
   t.play.wait=900;const from=asked.length;await chat.locator('.say textarea').fill('slow');await p.keyboard.press('Enter');await wait(500);await list.selectOption('one/big');await wait(300);t.play.wait=0;await rest();
   ok('a turn ends with the model it began with',asked.slice(from).every(x=>x==='two/small'),asked.slice(from));
   await say('next');ok('and the next has the other',asked.at(-1)==='one/big',asked);
-  await until(async()=>await file()==='one/big\n');
-  await chat.locator('.fresh').click();await wait(500);await say('new');ok('a new chat goes on with it',asked.at(-1)==='one/big'&&await value()==='one/big',[asked,await value()]);
+  await until(async()=>await file()==='agent: model one/big\n');
+  await chat.locator('.fresh').click();await wait(500);await chat.locator('.close').click();await wait(300);await say('new');ok('a new chat goes on with it',asked.at(-1)==='one/big'&&await value()==='one/big',[asked,await value()]);
   // Picked and said at once while the program starts, twice; and what the agent left running goes on.
   await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await wait(300);const early=asked.length;
   await list.selectOption('three/other');await chat.locator('.say textarea').fill('quick');await p.keyboard.press('Enter');await chat.locator('.say textarea').fill('more');await p.keyboard.press('Enter');await rest();
   ok('a pick at the start of a program is kept',asked.length>early&&asked.slice(early).every(x=>x==='three/other')&&(await chat.locator('.talk .mine').allInnerTexts()).join()==='new,quick,more',[asked.slice(early),await chat.locator('.talk').innerText()]);
   const program=()=>p.evaluate(()=>{const {program}=tab.desk.windows().find(w=>w.chat&&!w.terminal).chat;program.seen??=Math.random();return program.seen;}),was=await program();
   await list.selectOption('one/big');await say('back');ok('a pick starts no other program',asked.at(-1)==='one/big'&&was===await program(),asked);
-  await until(async()=>await file()==='one/big\n');await wait(300);
+  await until(async()=>await file()==='agent: model one/big\n');await wait(300);
   // The prompt of a terminal, whose words follow what was chosen.
   const words=async text=>{await t.type(text);await wait(300);await until(()=>p.evaluate(()=>![...document.querySelectorAll('.term .talk .stop')].some(x=>!x.hidden)));await wait(300);};
   await words('what is in this folder?');ok('words at the prompt go to it',asked.at(-1)==='one/big',asked);
-  await t.type('cosmic agent model three/other');await wait(300);await t.idle();ok('the command chooses',await until(async()=>await file()==='three/other\n'),await file());
+  await t.type('cosmic agent model three/other');await wait(300);await t.idle();ok('the command chooses',await until(async()=>await file()==='agent: model three/other\n'),await file());
   await words('and what else is there?');ok('and the prompt follows at once',asked.at(-1)==='three/other',asked);
   await say('mine');ok('a chat keeps its own',asked.at(-1)==='one/big',asked);
   await wait(3000);await p.reload();await p.waitForSelector('.talk .mine',{timeout:30000});

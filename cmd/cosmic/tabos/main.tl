@@ -34,6 +34,8 @@ local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Url = require("cosmic.url")
 local Ways = require("cmd.cosmic.tabos.ways")
+local Settings = require("cosmic.settings")
+local Shape = require("cosmic.shape")
 
 local type Ask = {string: Json.Value}
 
@@ -41,6 +43,8 @@ local type Ask = {string: Json.Value}
 local DATA <const> = Env.get("TAB_DATA") or ""
 local WAIT <const> = Clock.seconds(20)
 local MOST <const> = 24 * 1024 * 1024
+--- What new windows begin with, and the model of `cosmic agent`: the lines of [`cosmic.settings`].
+local DEFAULTS <const> = ".config/cosmic/settings"
 --- How long after one look for something to store comes the next.
 local SAVE_EVERY <const> = Clock.seconds(60)
 --- How many of its own works the program notes until the page asks it to keep them.
@@ -1059,6 +1063,56 @@ local class Desk
       local text, why = require("cmd.cosmic.tabos.desktop").said(kind, body)
       if text == nil then return nil, why end
       return { text = text }
+    elseif what == "settings" then
+      -- The text of the settings `list`, or with a `text`, what that sets among them, or with `names`, what a new window of these names
+      -- begins with: what the person's file of defaults gives it, and before that what was `chosen` for it, a value by its name.
+      local list: mut {Settings.Setting} = {}
+      for _, row in ipairs(Json.array_of(ask["list"]) or {}) do
+        local one, wrong = Shape.record_of("cosmic.settings.Setting"):into(row)
+        if one == nil then return nil, wrong end
+        list[#list + 1] = one
+      end
+      local names: mut {string} = {}
+      for _, name in ipairs(Json.array_of(ask["names"]) or {}) do
+        if name is string then names[#names + 1] = name end
+      end
+      if #names > 0 then
+        local found = self.files:read(DEFAULTS)
+        local chosen = Json.object_of(ask["chosen"]) or {}
+        local wanted: mut {Settings.Change} = {}
+        local out, wrong: mut {Json.Value}, mut {Json.Value} = {}, {}
+        local had: mut {string: boolean} = {}
+        for name, value in pairs(chosen) do
+          -- The app may have another now, or none of that name.
+          if value is string and Settings.set(list, { { name = name, value = value } }) ~= nil then
+            wanted[#wanted + 1] = { name = name, value = value }
+            had[name] = true
+          end
+        end
+        for _, one in ipairs(Settings.defaults(if found ~= nil then found else "" end, names)) do
+          if had[one.name] == nil then
+            -- Each by itself: one that is wrong takes no other with it.
+            local set, why = Settings.set(list, { one })
+            if set == nil then wrong[#wrong + 1] = why.message else wanted[#wanted + 1] = one end
+          end
+        end
+        local set, why = Settings.set(list, wanted)
+        if set == nil then return nil, why end
+        for _, one in ipairs(set) do
+          out[#out + 1] = { name = one.name, value = one.value }
+        end
+        return { changes = Json.array(out), wrong = Json.array(wrong) }
+      end
+      local text = Json.string_of(ask["text"])
+      if text == nil then return { text = Settings.text(list) } end
+      local changes, why = Settings.changes(list, text)
+      -- The page tells the message alone, so the line goes in it.
+      if changes == nil then return nil, Failure.new(tostring(why)) end
+      local out: mut {Json.Value} = {}
+      for i, one in ipairs(changes) do
+        out[i] = { name = one.name, value = one.value }
+      end
+      return { changes = Json.array(out) }
     elseif what == "calls" then
       return { text = require("cmd.cosmic.tabos.desktop").calls() }
     elseif what == "answer" then

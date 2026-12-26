@@ -987,7 +987,7 @@ export class Host {
   }
   async instance(module) {
     // Those that may wait for what the page answers of an offered file.
-    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write'].includes(name);
+    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'path_remove_directory'].includes(name);
     const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
     const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
     if (this.stopped) throw this.stopped;
@@ -1228,6 +1228,17 @@ export class Host {
   offer(path, url, lingers = false) {
     this.parents(path);
     this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url}));
+  }
+  /** Lets a program remove the directory `path` of offered files, once it is empty: the page is asked by the stream `url?x`, and
+   *  answers when what it stands for is gone. */
+  offer_removal(path, url) { this.nodes.get(path).url = url; }
+  async removed(path, node) {
+    const stream = Object.assign(this.openUrl(`${node.url}?x`), {url: path, offered: true, flags: 0});
+    try {
+      await this.paused(() => stream.open || stream.ended);
+      if (stream.failed) refuse(E.ACCES);
+    } finally { stream.close(); }
+    if (this.nodes.get(path) === node) this.drop(path, node);
   }
   async answered(path, url, flags, at) {
     const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags});
@@ -1539,6 +1550,7 @@ export class Host {
         if (path === '/' || this.mounts.some(mount => mount.path === path)) refuse(E.INVAL);
         this.changes(path);
         if (this.children(path).length > 0) refuse(E.NOTEMPTY);
+        if (node.url) return this.removed(path, node);
         this.drop(path, node);
       },
       path_unlink_file: (fd, name, length) => {

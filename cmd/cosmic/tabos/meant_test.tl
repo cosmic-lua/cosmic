@@ -102,4 +102,6 @@ local function test_a_whole_text_is_one_name()
   assert(named("sub", "~", true) == "folder sub")
   assert(named("https://a.example/", "~", true) == "site https://a.example/")
   assert(named("", "~", true) == "none")
+  assert(named("/dev/windows/k7f2/settings", "~/sub", false) == "file /dev/windows/k7f2/settings")
+  assert(named("/dev/windows/k7f2/ctl", "~", true) == "none")
 end

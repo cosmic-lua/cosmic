@@ -4,6 +4,11 @@
 //          place X Y WIDTH HEIGHT, in pixels or in percent of the desktop, as 50%, but 280 by 160 pixels at least; whole lines at a time
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
+//   settings  read: a line for each setting of the window, with its name, its value and what it may be; write: such lines, each of
+//          which sets one (cosmic/settings.tl). None of one write is set where one of its lines is wrong.
+//
+// A closed window that held something of its own, as a chat, is there as well, with "open":false in its ctl. It is only read;
+// `open k7f2` brings it back, and `rm -r /dev/windows/k7f2` removes a window, open or closed, with all that it held.
 //
 // and /dev/events has a line of JSON for each thing that happens (events.js), as it comes. It has no end, so it is not among them.
 //
@@ -30,13 +35,16 @@ async function does(hand, window, line) {
 }
 
 async function reads(hand, cosmic, window, name) {
+  if (name === 'settings') return hand.act('settings', {window});
   if (name === 'body') {
     const {text, type, body} = await hand.act('read', {window});
     return text ?? (await cosmic('said', {type, body})).text;
   }
-  const row = (await hand.act('look')).windows.find(row => row.window === window);
-  if (!row) throw new Error('the window is closed');
-  return JSON.stringify(row) + '\n';
+  const row = (await hand.act('look')).windows.find(row => row.window === window), shut = hand.desk.closed.get(window);
+  if (row) return JSON.stringify({...row, open: true}) + '\n';
+  if (!shut) throw new Error('the window is closed');
+  const {kind, title, label, closed} = shut;
+  return JSON.stringify({window, kind, title, ...(label ? {label} : {}), closed, open: false}) + '\n';
 }
 
 /** What is still being done to each window: whoever opens one of its files next finds it done. */
@@ -73,7 +81,9 @@ async function tells(events, agent, to, on) {
 export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'events?r') return tells(hand.desk.events, agent, to, on);
   if (rest.startsWith('events')) return to({why: 'events are only read'});
-  const [, window, name, how] = /^(\w+)\/(ctl|body)\?(r?w?)$/.exec(rest), fail = error => to({why: error.message});
+  const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
+  if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.act('remove', {window: gone})).then(() => to({opened: true}), fail); }
+  const [, window, name, how] = /^(\w+)\/(ctl|body|settings)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (how === 'r') {
     on(() => {}, () => {});
@@ -85,12 +95,13 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   let body, failed = false;
   on(bytes => {
     after(window, async () => {
-      if (body) await body.write(bytes); else for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
+      if (body) await body.write(bytes); else if (name === 'settings') await hand.act('settings', {window, text: decoder.decode(bytes)}); else for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
       to({done: true});
     }).catch(error => { failed = true; fail(error); });
   }, () => { if (body && !failed) after(window, () => body.close()).catch(error => say(`/dev/windows/${window}/body: ${error.message}\n`)); });
   kind.then(kind => {
-    if (name === 'body') { if (!/^(editor|drawing)$/.test(kind)) throw new Error(`the text of ${kind ? `a ${kind}` : 'a closed window'} is only read here`); body = takes(hand, window, kind); }
+    if (!kind) hand.window(window);
+    if (name === 'body') { if (!/^(editor|drawing)$/.test(kind)) throw new Error(`the text of a ${kind} is only read here`); body = takes(hand, window, kind); }
     to({opened: true});
   }).catch(fail);
 }

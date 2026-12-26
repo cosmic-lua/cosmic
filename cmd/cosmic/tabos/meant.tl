@@ -90,6 +90,10 @@ end
 --- The file or folder `name`, read in `at`.
 local function lies(name: string, at: string, all: There, home: boolean): Meant.Target?
   if name == "" then return nil end
+  -- The page says so where there is no such window.
+  if name:find("^/dev/windows/%w+/settings$") ~= nil then
+    return { kind = "file", to = name, name = name, home = false, left = "", right = "" }
+  end
   local path = path_of(name, at)
   if path == nil then return nil end
   if all.files[path] == true then

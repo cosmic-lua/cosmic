@@ -133,6 +133,8 @@ cosmic apps/notes.tl # exits 1
 ```
 
 - `changed` is called with the path of each file that something else changed.
+- `settings` returns what can be set of the app, each a [`Ui.Setting`] with its name, its value and what it may be. The person and any
+  program set it by `echo size 20 > /dev/windows/ID/settings`, and the desktop keeps it with the window.
 - `tick` is called each `every` seconds while the desktop is seen, for a clock or a site that is read
   again.
 - `key` is called with each key that is pressed while the window is in front and
@@ -235,6 +237,7 @@ or `desk arrange tile=k7f2,b3x9`.
 [`Ui.Pen`]: ../../cosmic/ui.tl
 [`Ui.picture`]: ../../cosmic/ui.tl
 [`Ui.row`]: ../../cosmic/ui.tl
+[`Ui.Setting`]: ../../cosmic/ui.tl
 [`Ui.slider`]: ../../cosmic/ui.tl
 [`Ui.surface`]: ../../cosmic/ui.tl
 [`Ui.table`]: ../../cosmic/ui.tl
