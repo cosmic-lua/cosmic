@@ -30,6 +30,8 @@ END
     printf '/%s/frame.html\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable, no-transform\n' "$old"
   done
 } > _headers
+mkdir text; mv try text/
+for kind in docs errors guides help; do mkdir text/$kind; mv $kind/*.md text/$kind/; done
 # A folder's page and an address without .html, as GitHub Pages answers them. `/your/:name` is for a name that has no page of its
 # own, and would take the pages that lie there too.
 {
@@ -38,8 +40,10 @@ END
   [ ! -f voice/index.html ] || echo '/voice /voice/ 301'
   for page in your/*.html; do echo "/$page /$page 200"; done
   echo '/your/:name /index.html 200'
-  printf '/try/:name.txt /try/:name.txt 200\n/try/:name /index.html 200\n'
   # The pages to read are too many for a line each. A name that has none is answered with 404.html of its folder, as 404.
-  for kind in docs errors guides help; do printf '/%s/ /%s 301\n/%s/:name.md /%s/:name.md 200\n/%s/:name /%s/:name.html 200\n' $kind $kind $kind $kind $kind $kind; done
+  # `/docs/:name.md /docs/:name.md` after `/docs/:name` worked in `wrangler dev` and not online, where a rule to itself may be
+  # dropped, or the rules sorted. So the texts lie in text/, and `:a` comes first in both orders.
+  for kind in docs errors guides help; do printf '/%s/ /%s 301\n/%s/:a.md /text/%s/:a.md 200\n/%s/:name /%s/:name.html 200\n' $kind $kind $kind $kind $kind $kind; done
+  printf '/try/:a.txt /text/try/:a.txt 200\n/try/:name /index.html 200\n'
 } > _redirects
 echo "$version"
