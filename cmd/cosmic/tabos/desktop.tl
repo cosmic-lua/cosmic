@@ -39,6 +39,8 @@ local record Window
   front: boolean
   --- whether an agent opened it
   yours: boolean
+  --- true for the window that you answer in
+  here?: boolean
   --- the file that it shows, or that a drawing is kept in
   file?: string
   --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit; empty where all is well
