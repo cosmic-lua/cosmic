@@ -45,6 +45,8 @@ local record deploy
   end
   --- The program `name` for wasm that `from`, the database of a program that `cosmic build` made, carries, or nil and why not.
   carried: function(from: Sqlite.Handle, name: string): string?, string
+  --- Whether this program is `cosmic`, which can build, however it came to run the deploy.
+  in_cosmic: function(): boolean
   --- The options of the line.
   mut command: Flags.Command
 end
@@ -402,13 +404,17 @@ function deploy.carried(from: Sqlite.Handle, name: string): string?, string
   return module, ""
 end
 
+function deploy.in_cosmic(): boolean
+  local mains = own():rows("SELECT value FROM meta WHERE key = 'main'")
+  local main = mains and mains[1]
+  return main ~= nil and main:text(1) == "cmd.cosmic.main"
+end
+
 --- The program `name` at `path` for wasm. One that `cosmic build` made carries it. For one run from its source it is built by the
 --- `cosmic` that runs this one, whose own complaints go to standard error.
 local function build(path: string, name: string): string?, string
-  -- Only `cosmic` can build, however it came to run this: any other program would start itself.
-  local mains = own():rows("SELECT value FROM meta WHERE key = 'main'")
-  local main = mains and mains[1]
-  if main == nil or main:text(1) ~= "cmd.cosmic.main" then return deploy.carried(own(), name) end
+  -- Any other program would start itself.
+  if not deploy.in_cosmic() then return deploy.carried(own(), name) end
   local dir, unmade = Fs.mkdtemp("cosmic-deploy-")
   if dir == nil then return nil, tostring(unmade) end
   local function made(): string?, string

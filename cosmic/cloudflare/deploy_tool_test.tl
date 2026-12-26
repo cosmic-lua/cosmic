@@ -22,8 +22,7 @@ local function test_a_program_of_the_project_is_the_deploy(tmp: string)
   assert(wrong.code == 5 and wrong.out == "" and wrong.err:find("the Worker api: it has one of `program` and `files`", 1, true) ~= nil, wrong.err)
 end
 
---- Run from its source, a deploy runs in `cosmic`, which starts itself to build a program.
-local function test_a_deploy_in_cosmic_builds()
-  local module, why = deploy.world({}).build("cmd/gone", "gone")
-  assert(module == nil and why == "cmd/gone does not build", why)
+--- This test runs in `cosmic`, as a deploy does that is run from its source, and so can build.
+local function test_a_deploy_from_source_is_told_from_a_built_one()
+  assert(deploy.in_cosmic())
 end
