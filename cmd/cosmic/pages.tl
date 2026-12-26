@@ -60,7 +60,7 @@ local KINDS <const>: {{string}} = { { "docs", "Library" }, { "guides", "Guides" 
 --- What a stage of the compiler is called where a person reads of its errors.
 local STAGES <const>: {string: string} = {
   build = "the build", declaration = "declarations", generator = "the code generator", lexer = "the lexer",
-  scope = "scopes", syntax = "the syntax", type = "types", warning = "warnings",
+  scope = "scopes", syntax = "the syntax", type = "types",
 }
 
 --- Where the source of cosmic is to be read.
@@ -445,7 +445,7 @@ local function add_errors(making: Making): (true) | (nil, Failure)
     local address = "errors/" .. code
     making.pages[address] = {
       title = code, about = capital(link_text.unlinked(rule)) .. ".",
-      markdown = "# " .. said(rule) .. "\n\n`" .. code .. "`, " .. (if stage == "warnings" then "a warning" else "an error of " .. stage end) ..
+      markdown = "# " .. said(rule) .. "\n\n`" .. code .. "`, an error of " .. stage ..
         ".\n\n" .. said(reason) .. ".\n\n## How to mend it\n\n" .. said(fix) .. ".\n\n## In a terminal\n\n" .. fenced("cosmic docs " .. code, "sh") .. "\n",
     }
     called(making, code, address)
@@ -455,7 +455,7 @@ local function add_errors(making: Making): (true) | (nil, Failure)
     list[#list + 1] = line
   end
   local sections: mut {{string}} = {}
-  for _, stage in ipairs({ "types", "declarations", "scopes", "the syntax", "the lexer", "the code generator", "the build", "warnings" }) do
+  for _, stage in ipairs({ "types", "declarations", "scopes", "the syntax", "the lexer", "the code generator", "the build" }) do
     sections[#sections + 1] = by[stage] or {}
   end
   making.pages["errors"] = list_page("Errors", "What each error of cosmic means, and how to mend it. An error names its code at the end of its first line.", sections)

@@ -29,15 +29,6 @@ local record plan
     other?: integer
     --- How many bytes the second place spans.
     other_length?: integer
-    --- What the checker files it as: an error, a warning (an unused name) or a hint. A build refuses each; nil is an error.
-    severity?: Severity
-  end
-
-  --- How a finding is shown in an editor.
-  enum Severity
-    "error"
-    "warning"
-    "hint"
   end
 
   --- What [`internal.build.lsp.syntax_read`]'s `plan_of` makes of a document: the plan a build makes of it,

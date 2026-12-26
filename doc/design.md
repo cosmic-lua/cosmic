@@ -1540,8 +1540,7 @@ it:
   [`lang/flow.tl`] decides reachability: which statements end their
   block, and so which narrowings survive an `if`.
   [`lang/check_codes.tl`] lists every code an error can carry.
-  [`lang/truthy.tl`] and [`lang/warnings.tl`] are the rules for
-  conditions and for the things worth a hint.
+  [`lang/truthy.tl`] holds the rules for conditions.
 - [`lang/codegen.tl`] writes the Lua, one file at a time, from the
   tree and what the checker concluded. [`lang/fact_wraps.tl`] adds the
   checks of a checked run (below).
@@ -2325,7 +2324,6 @@ with the status `proposed`.
 [`lang/scopes.tl`]: ../lang/scopes.tl
 [`lang/truthy.tl`]: ../lang/truthy.tl
 [`lang/types.tl`]: ../lang/types.tl
-[`lang/warnings.tl`]: ../lang/warnings.tl
 [`lang/prelude.d.tl`]: ../lang/prelude.d.tl
 [`lang/stdlib.d.tl`]: ../lang/stdlib.d.tl
 [`Proc.exit`]: ../cosmic/proc.tl

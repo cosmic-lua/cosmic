@@ -204,8 +204,8 @@ local function test_a_call_that_may_fail_is_no_statement()
   refused("local _ = pcall(error, \"x\")\n", "failure_ignored")
   refused("local _n: integer? = nil\n_n = parse(\"x\")\n", "failure_ignored")
   -- An unused name is told the discard that stands, not a name that would be refused.
-  local warnings = Programs.run(HEAD .. "local unread = parse(\"x\")\n").result.warnings
-  local warned = warnings[#warnings]
+  local names = Programs.run(HEAD .. "local unread = parse(\"x\")\n").unused
+  local warned = names[#names]
   assert(warned ~= nil and warned.fix:find("`local _, _ = parse(\"x\")`", 1, true) ~= nil, if warned ~= nil then warned.fix else "none" end)
   -- A name that is read keeps the value, and a call of one list has no failure to drop.
   stands("local _n = parse(\"4\")\nprint(_n)\n", "4")

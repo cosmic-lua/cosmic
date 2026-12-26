@@ -2559,7 +2559,7 @@ function Calls.weak_mode(args: {Ast.Exp}): string?
   return nil
 end
 
---- The hint for `r.m(r, ...)`, a call of a method with `.` and its receiver as the first argument. `callee` is the type of the
+--- The refusal of `r.m(r, ...)`, a call of a method with `.` and its receiver as the first argument. `callee` is the type of the
 --- function: a method is a function whose first parameter is the declaration of the object it is read from, and the call
 --- passes a value of that declaration first.
 --- Whether `e` is a name, or a chain of fields of a name: a place that reads the same each time, with no call, method call or
@@ -2588,7 +2588,8 @@ function Calls.method_dot(ctx: Ctx, n: Ast.Call, callee: Type, object: Type)
   end
   -- The receiver named twice: the first argument is the object the method was read from. Only a place that reads the same
   -- twice (a name, or fields of one) is: `mk().get(mk())` makes two objects, and `mk():get()` would make one.
-  if not Calls.plain_place(field.object) then
+  -- A pass that reports nothing is not told of a refusal that no type depends on.
+  if ctx.quiet > 0 or not Calls.plain_place(field.object) then
     return
   end
   local who = text_of(ctx, field.object)
@@ -2603,8 +2604,10 @@ function Calls.method_dot(ctx: Ctx, n: Ast.Call, callee: Type, object: Type)
     end
   end
   local call = who .. ":" .. field.name .. "(" .. table.concat(rest, ", ") .. ")"
-  Tests.warn(ctx, "method_dot", n, quoted(field.name) .. " is a method of " .. tq(ctx, object) .. ", called with `.` and its " ..
+  report(ctx, "method_dot", n, quoted(field.name) .. " is a method of " .. tq(ctx, object) .. ", called with `.` and its " ..
       "receiver as the first argument", "write " .. quoted(call) .. " and pass the receiver once")
+  -- It leaves every type known, so it stays out of the count by which a caller asks if a part of the program was refused.
+  table.insert(ctx.spelled, table.remove(ctx.errors)!)
 end
 
 return Calls
