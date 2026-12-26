@@ -94,13 +94,6 @@ local function test_e_hands_the_words_to_the_chunk_and_exits_with_what_it_return
   assert(r.code == 3 and r.stdout == "2\ta\tb\n", tostring(r.code) .. tostring(r.stdout) .. tostring(r.stderr))
 end
 
---- The child's result for `words`, run in `tmp`.
-local function ran(tmp: string, words: {string}): Child.Result
-  local started = Test.cosmic(words, { env = { COSMIC_STANDALONE = "1" }, cwd = tmp, stdout = "capture",
-    stderr = "capture", timeout_ns = Clock.seconds(30) })
-  return (assert(Child.run(started.argv, started.options)))
-end
-
 --- A chunk the checker refuses does not run at all: nothing it prints, and the checker's own message, with
 --- its code and position, as for a file.
 local function test_e_refuses_a_chunk_the_checker_refuses_and_runs_none_of_it(tmp: string)
