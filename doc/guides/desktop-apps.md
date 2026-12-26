@@ -160,6 +160,22 @@ The window that `open files` shows is such an app as well. A file
 [`Ui.window`] and [`Ui.hear`] run an app with no desktop, a line at a time, so
 a test needs no browser. `cosmic docs Ui.hear` has an example.
 
+## see what is slow
+
+The desktop measures each app, with nothing in the app for that. In a terminal:
+
+    desk measure sql="SELECT kind, count, failed, mean, most FROM summary WHERE name = 'apps/notes.tl'"
+
+- `app` is the time until its first view.
+- `view` is the time from a press, a key or a tick until the app answers with a
+  view: its `draw` and its handlers.
+- `draw` is the time that the page then takes to show that view. Many parts make
+  it long.
+- `program` is a whole run. One that has `failed` ended with an error.
+
+All times are in ms. The table `event` has when each view of 50 ms or more came.
+The numbers stay in this browser.
+
 ## for an agent, and for scripts
 
 An agent on the desktop writes `apps/NAME.tl` and opens it, like you. Where there
