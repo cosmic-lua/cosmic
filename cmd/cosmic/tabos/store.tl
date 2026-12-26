@@ -732,7 +732,7 @@ local record Stored
   ORIGIN: string
 end
 
-Stored.ORIGIN = "https://cosmic-store.cosmic-as.workers.dev"
+Stored.ORIGIN = "https://cosmic-boxes.cosmic-as.workers.dev"
 
 --- The stored desktop of `keys` and `files`, which lie in the directory `dir`; `work` is a directory for files that go again.
 function Stored.of(keys: Home.Keys, files: Home.Files, dir: string, work: string, origin: string, send: Send): Store
