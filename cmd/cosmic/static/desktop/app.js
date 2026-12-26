@@ -14,7 +14,7 @@ import {Terminal, bare} from './terminal.js';
 import {COSMIC, Unloaded, VERSION, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {frames} from './frames.js';
-import {DEVICE, home_of, shapes} from './shape.js';
+import {DEVICE, home_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
 import {commenting, quoted} from './comment.js';
 import {finding} from './find.js';
@@ -683,7 +683,7 @@ async function kept() {
 }
 
 // --- the windows, and what a reload brings back -------------------------------------------------
-const {windows, stack, in_front, front, behind, used, expected, ahead, framed, show, marked, shown} = frames({
+const frame = frames({
   events, loses: w => w.unsaved && (w.unkept?.() === undefined || too_long(w)),
   opens(w) {
     w.node.querySelector('.seek').onclick = () => seeks.open(w);
@@ -692,17 +692,17 @@ const {windows, stack, in_front, front, behind, used, expected, ahead, framed, s
     w.tag = ''; setTimeout(() => { if (w.tagging === undefined) tagged(w).catch(error => note(error.message)); }, 100);
   },
   closes(w) { seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(w.node); if (OWN[w.key]) ready_soon(300); },
-});
-const {closed, closed_read, contents, reopened, removes, puts_by, too_long, keep_shape, reopen, leave_sites, free, comes, placing, tries} = shapes({
-  cosmic, kernel, tab, note, name: NAME, shows, over: () => leaving || !worker, frames: {windows, stack, in_front, front, behind, used, expected},
-  opens: {own: open, app: opened, view, edit, chat, chat_key: () => chat_key(free_chat()), terminal: was => shellWindow(true, was), site: (...what) => browse(...what), tagged},
+}), {windows, stack, in_front, front, ahead, framed, show, marked, shown} = frame;
+const {closed, closed_read, contents, reopened, removes, puts_by, keep_shape, reopen, leave_sites, free, comes, placing, tries} = shapes({
+  cosmic, kernel, tab, note, name: NAME, frames: frame, tagged, shows, over: () => leaving || !worker,
+  opens: {own: open, app: opened, view, edit, chat, chat_key: () => chat_key(free_chat()), terminal: was => shellWindow(true, was), site: (...what) => browse(...what)},
 });
 /** Closes the windows of sites, and has each host asked for anew: the next network may be another's. */
 const leave_network = () => Promise.all([hosts.forget(), leave_sites()]);
 /** Opens the windows as they were, with the person's look over them. */
 async function back() {
-  const {top, name} = await comes();
-  if (name !== undefined && scene.title !== 'cosmic' && name !== NAME) windows.get('terminal 1').terminal.say('\n' + scene.motd, 'hello');
+  const {top, renamed} = await comes();
+  if (renamed && scene.title !== 'cosmic') windows.get('terminal 1').terminal.say('\n' + scene.motd, 'hello');
   pen.fresh();
   if ((await tab.files()).some(file => file.path === LOOK)) await dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message));
   front(top); ((!top.terminal && top.chat?.text) || (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
@@ -889,7 +889,7 @@ async function readies() {
   for (const name of FIRST) if (!windows.has(name) && !ahead.has(name) && !there.has(`apps/${name}.tl`)) ahead.set(name, teal(Object.assign(framed(name), {file: `apps/${name}.tl`, name: OWN[name][0]})));
 }
 let readying, loaded = false;
-/** How long after all of cosmic has loaded they start. */
+/** How long after all of cosmic has loaded those programs start. */
 const AHEAD_MS = 2000;
 const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTimeout(() => readies().catch(error => note(error.message)), ms); };
 /** Ends those that nobody has opened. */

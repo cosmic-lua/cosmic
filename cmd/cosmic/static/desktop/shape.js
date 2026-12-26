@@ -10,8 +10,9 @@ export const DEVICE = /^\/dev\/windows\/(\w+)\/settings$/;
 /** Where the window `id` keeps what is its own: the sessions of its agent, the question that one waits with, and, once it is closed, what it showed. */
 export const home_of = id => `.local/share/windows/${id}/`;
 const shut_file = id => home_of(id) + 'closed.json';
+const DRAFT_MOST = 1 << 20;
 /** Whether the text of `w` that is not saved is not kept with the window either: it is of no file, or has more letters than this. */
-const DRAFT_MOST = 1 << 20, too_long = w => w.unkept?.()?.length > (w.path === undefined ? 0 : DRAFT_MOST);
+export const too_long = w => w.unkept?.()?.length > (w.path === undefined ? 0 : DRAFT_MOST);
 const row_of = ({text, past, entered, draft, body, ...row}) => row;
 /** What the file of the closed window `id` says. Any program may have written it, so it opens no site and no app, and takes no other window's id. */
 function read_closed(id, bytes) {
@@ -24,8 +25,8 @@ function read_closed(id, bytes) {
 }
 
 /** Keeps the windows of `frames` (frames.js) in the secrets of the desktop, which the address called `name`. `opens` has what opens each kind of window,
- *  `shows` tells of another list of them, and `over` says whether the page goes, or has no store. */
-export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack, in_front, front, behind, used, expected}, opens, shows, over}) {
+ *  `tagged` shows the row of commands of one, `shows` tells of another list of them, and `over` says whether the page goes, or has no store. */
+export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack, in_front, front, behind, used, expected}, opens, tagged, shows, over}) {
   /** The windows as they stand, from the back to the front, with what their terminals show. */
   function shape() {
     // What an agent opened ends with it, or was its drawing: neither comes back as the person's.
@@ -147,7 +148,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
     Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
     w.node.classList.toggle('wide', wide);
     if (label) w.labels(label);
-    if (chosen) { w.chosen = {...chosen}; w.sets?.(); if (chosen.tag !== undefined) opens.tagged(w); }
+    if (chosen) { w.chosen = {...chosen}; w.sets?.(); if (chosen.tag !== undefined) tagged(w); }
     return w;
   }
   /** Opens one window as it was. */
@@ -163,9 +164,12 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
     await Promise.all(devices.map(async one => {
       const path = one.key.slice('edit '.length), [, id] = DEVICE.exec(path);
       for (let left = 50; left && ![...windows.values()].some(w => w.id === id); left--) await new Promise(done => setTimeout(done, 200));
+      const top = stack()[0];
       try {
         placing = true; let done; try { done = opens.edit(path, one.draft); } finally { placing = false; }
-        const w = windows.get(one.key); if (w) behind(placed_as(w, one));
+        const w = windows.get(one.key); if (w) placed_as(w, one);
+        // One that the person opened again meanwhile stays where it is.
+        if (w && w !== top) behind(w);
         await done;
       } catch (error) { note(`${path}: ${error.message}`); }
       devices.splice(devices.indexOf(one), 1);
@@ -206,7 +210,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
     tries ||= 1 + Number((await tab.secret('trying')).value);
     await tab.secret('trying', String(tries));
   }
-  /** Opens the windows as they were, or a terminal alone. Gives the one that was on top, and the `name` that the desktop was opened by, where it was. */
+  /** Opens the windows as they were, or a terminal alone. Gives the one that was on top, and whether the desktop was open by another name before. */
   async function comes() {
     let was = {all: []}, top;
     const skip = which => { skipped.push(...was.all.filter(which)); was.all = was.all.filter(one => !which(one)); };
@@ -228,7 +232,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, stack
     show_devices();
     // The tunnel may have come up meanwhile, and told so before there was a window that waits.
     if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
-    return {top: top ?? windows.get('terminal 1'), ...(main ? {name: was.name} : {})};
+    return {top: top ?? windows.get('terminal 1'), renamed: !!main && was.name !== name};
   }
-  return {closed, closed_read: () => closed_read, contents, reopened, removes, puts_by, too_long, keep_shape, reopen, leave_sites, free, comes, placing: () => placing, tries: () => tries};
+  return {closed, closed_read: () => closed_read, contents, reopened, removes, puts_by, keep_shape, reopen, leave_sites, free, comes, placing: () => placing, tries: () => tries};
 }
