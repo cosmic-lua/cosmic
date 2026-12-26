@@ -29,8 +29,6 @@ local record Ask
   from: string
   --- Whether it asks for a page to show, and not for a part of the one that asks. A part comes from its own site alone.
   page: boolean
-  --- Whether it comes from its own site, whichever name `url` has for that: a redirect leads to no other.
-  own: boolean
   --- The page that asks for a part, whose cookies the answer brings.
   at: string?
   --- Whether nothing listened where it asked last.
@@ -87,13 +85,13 @@ local function whole(ways: Tunnels.Ways, url: string): (Url.Parts, string) | (ni
   if not plain(parts.host) then
     return nil, Failure.new("not a name of a machine: " .. parts.host)
   end
-  local suffix = ways:suffix()
-  if parts.scheme == "https" and suffix ~= "" and parts.host:find("[.:]") == nil and ways:lookup(parts.host) ~= nil then
+  local name = if parts.scheme == "https" then ways:full(parts.host) else parts.host end
+  if name ~= parts.host then
     local rest = url:match("^%w+://[^/?#]*(.*)$") or ""
     local port = if parts.port ~= nil and parts.port ~= 443 then ":" .. tostring(parts.port) else "" end
     local given = parts.userinfo
     local user = if given ~= nil then given .. "@" else "" end
-    local full = "https://" .. user .. parts.host:lower() .. "." .. suffix .. port .. rest
+    local full = "https://" .. user .. name .. port .. rest
     local again, bad2 = Url.parse(full)
     if again == nil then return nil, bad2 end
     return again, full
@@ -217,7 +215,6 @@ local class Sites
       if parts == nil then return nil, full end
       url = full
       local site = origin_of(parts)
-      if ask.own and from == "" then from = site end
       local same = from == "" or from == site
       -- Before anything is sent: a page's scripts reach their own site alone, and so does a form.
       if not same and (not ask.page or (method ~= "GET" and method ~= "HEAD")) then
@@ -242,7 +239,7 @@ local class Sites
         dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
           -- So it is too where the request's own time ends first.
           ask.lost = true
-          local conn, why = ways:dial(host, port, { timeout_ns = WAIT })
+          local conn, why = ways.router:dial(host, port, WAIT)
           ask.lost = conn == nil
           if conn == nil then return nil, why end
           return conn

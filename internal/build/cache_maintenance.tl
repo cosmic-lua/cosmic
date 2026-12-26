@@ -120,15 +120,14 @@ end
 local function shapes(): {string:Shape}
   local memory = assert(Sqlite.memory())
   local _scratch <close> = owned(memory)
-  for _, schema in ipairs({ formats.compiles, formats.bridge_statements, formats.verdicts }) do
+  for _, schema in ipairs({ formats.compiles, formats.bridge_statements, formats.verdicts, formats.legacy_verdicts }) do
     for _, sql in ipairs(schema) do
       assert(memory:exec(sql))
     end
   end
-  assert(memory:exec(formats.legacy_verdicts))
   local out: mut {string:Shape} = {}
   for _, name in ipairs({ formats.compiled, formats.parsed, formats.compressed, formats.bridge, formats.declared,
-      formats.stores, formats.observed, "verdicts_v4" }) do
+      formats.observed, "verdicts_v4", "stores_v1" }) do
     local declared = assert(memory:rows(
       "SELECT sql FROM sqlite_schema WHERE name = ?1", { { text = name } }))
     local sql = assert(declared[1], "every format is declared in memory"):text(1)

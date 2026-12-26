@@ -3,7 +3,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=
 const {chromium}=require('playwright');const ctx=await chromium.launchPersistentContext(d,{viewport:{width:1200,height:760}});const p=ctx.pages()[0];
 await p.addInitScript(()=>{const was=AbortSignal.timeout;AbortSignal.timeout=ms=>was.call(AbortSignal,ms/20)});
 let cut=true;await p.route('**/cosmic/index.json',r=>cut?undefined:r.continue());
-await p.goto('http://localhost:8090/');await p.waitForFunction(()=>document.querySelector('#who').innerText==='loading',null,{timeout:20000});await p.waitForFunction(()=>/did not start the network gave no answer in time Load again/.test(document.querySelector('#gate').innerText.replace(/\s+/g,' ')),null,{timeout:30000});
+await p.goto('http://localhost:8090/');await p.waitForFunction(()=>/did not start the network gave no answer in time Load again/.test(document.querySelector('#gate').innerText.replace(/\s+/g,' ')),null,{timeout:30000});
 cut=false;await p.locator('#act').click();await p.waitForFunction(()=>/\$/.test(document.querySelector('.term')?.innerText??''),null,{timeout:20000});console.log('started after');
 // Parts that fail at first come later.
 await ctx.close();const c2=await chromium.launchPersistentContext(d+'b',{viewport:{width:1200,height:760}}),q=c2.pages()[0];let off=true,held=0;await q.route(/\/cosmic\/\d\d+\.wasm/,r=>off?(held++,r.abort()):r.continue());

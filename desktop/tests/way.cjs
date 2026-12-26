@@ -6,6 +6,6 @@ await t.type(`cosmic tailscale up --login-server http://127.0.0.1:8080 --control
 assert.equal(await p.evaluate(async()=>(await tab.cosmic('secret',{name:'suffix'})).value),'tailtest.ts.net');
 console.log((await t.run('cosmic tailscale up --exit-node gopeer',9000)).slice(-260));assert.equal(await ways(),'node,browser,node,node,browser,node,node');
 await p.evaluate(()=>{self.ways=new Set();self.asks=setInterval(async()=>self.ways.add(await tab.kernel.route('example.com')),15)});await t.run('cosmic tailscale up --hostname other',20000);assert.equal(await p.evaluate(()=>{clearInterval(asks);return [...self.ways].join()}),'node');
-await p.reload();await t.idle();for(let i=0;i<5;i++)assert.equal(await p.evaluate(()=>tab.kernel.route('example.com')),'node');await p.waitForFunction(()=>who.classList.contains('up'),null,{timeout:40000});
+await p.reload();await t.idle();for(let i=0;i<5;i++)assert.equal(await p.evaluate(()=>tab.kernel.route('example.com')),'node');await t.joined();
 await t.run('cosmic tailscale up --exit-node=',9000);assert.equal(await ways(),'browser,browser,node,node,browser,node,node');
 await t.run('cosmic tailscale logout',9000);assert.equal(await p.evaluate(async()=>(await tab.cosmic('secret',{name:'suffix'})).value),'');console.log('good');await t.ctx.close()})().catch(e=>{console.log('ERR',e.message);process.exit(1)})

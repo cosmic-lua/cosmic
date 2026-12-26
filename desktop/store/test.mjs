@@ -5,9 +5,12 @@ const PORT = 8788, HOST = `localhost:${PORT}`, here = path.dirname(new URL(impor
 const hash = bytes => createHash('sha256').update(bytes).digest('hex'), invite = 'an invite of the test';
 
 const dir = fs.mkdtempSync(os.tmpdir() + '/cosmic-store-');
-for (const name of ['server.js', 'wrangler.json']) fs.copyFileSync(`${here}/${name}`, `${dir}/${name}`);
-const allow = (name, code, desk) => `INVITE_${name}='${JSON.stringify({hash: hash(code), desk, door: 2, bytes: 3 << 19})}'\n`;
-fs.writeFileSync(`${dir}/.dev.vars`, allow('ONE', invite, 1) + allow('TWO', 'another invite', 1) + allow('WIDE', 'a wrong invite', 'many') + 'INVITE_BAD=a code by mistake\nINVITE_NULL=null\n');
+fs.copyFileSync(`${here}/wrangler.json`, `${dir}/wrangler.json`);
+// Less room and less time than there is, so that both end here.
+let code = fs.readFileSync(`${here}/server.js`, 'utf8');
+for (const [is, here] of [['door: 40, bytes: 200e6', 'door: 2, bytes: 3 << 19'], ['UNUSED_MS = 7 * DAY_MS, PAGE = 100', 'UNUSED_MS = 5000, PAGE = 2']]) { assert(code.includes(is), is); code = code.replace(is, here); }
+fs.writeFileSync(`${dir}/server.js`, code);
+fs.writeFileSync(`${dir}/.dev.vars`, `OWNER=${hash(invite)}\n`);
 const server = spawn(process.argv[2] ?? 'wrangler', ['dev', '--port', PORT], {cwd: dir, detached: true, env: {...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1'}});
 let log = ''; for (const out of [server.stdout, server.stderr]) out.on('data', text => { log += text; });
 const over = why => { try { process.kill(-server.pid); } catch { /* It ended. */ } fs.rmSync(dir, {recursive: true, force: true}); if (why) { console.log(log.slice(-3000)); console.error(why); } process.exit(why ? 1 : 0); };
@@ -35,14 +38,32 @@ try {
   is(await fetch(`http://${HOST}/1/${mine.name}`).then(async got => ({status: got.status, bytes: await got.text()})), 401, 'not signed');
   is(await ask(mine, 'POST', '', {invite: 'no', kind: 'desk'}), 403, 'no invite');
   is(await ask(mine, 'POST', '', {invite: 'constructor', kind: 'desk'}), 403, 'no name of an object either');
-  is(await make(mine, 'desk', {invite: 'a wrong invite'}), 403, 'nor one whose limits are no numbers');
   is(await ask(mine, 'POST', '', {invite, kind: 'desk'}, {sent: {invite, kind: 'door'}}), 400, 'another body than was signed');
   // Boxes.
   // One key is one box, of one kind, also where both are asked for at once.
   const both = (await Promise.all([make(mine, 'desk'), make(mine, 'desk'), make(mine, 'door')])).map(({status}) => status); assert.equal(both.filter(status => status === 201).length, 1, both.join()); assert.equal(is(await ask(mine, 'GET'), 200, 'a desk').said.kind, 'desk');
   is(await make(mine, 'desk'), 409, 'once');
   is(await make(other, 'desk'), 403, 'and no other with that invite');
-  const more = pair(); is(await make(more, 'desk', {invite: 'another invite'}), 201, 'but one with another'); is(await ask(more, 'DELETE'), 200, 'which goes');
+  // Invites, by the owner alone.
+  const add = (name, code, by = mine) => ask(by, 'PUT', '/invite/' + name, {hash: hash(code)}), about = async name => is(await ask(mine, 'GET', '/invite/' + name), 200, 'what came of ' + name).said;
+  const sam = pair(), sams = pair(), other_door = pair();
+  is(await add('sam', 'code of sam', other), 403, 'one with no box invites nobody'); is(await ask(other, 'GET', '/invites'), 403, 'and sees no list'); is(await ask(mine, 'GET', '/invite/sam'), 404, 'there is no sam');
+  is(await add('sam', 'first code'), 201, 'an invite'); is(await add('sam', 'first code'), 201, 'the same again'); is(await add('kim', 'first code'), 409, 'one code, one name'); is(await add('kim', invite), 409, 'nor the owner\'s own');
+  assert.equal(is(await add('sam', 'code of sam'), 201, 'another in its place').said.replaced, true); is(await make(pair(), 'door', {invite: 'code of sam'}), 403, 'no door with no desk'); is(await make(sam, 'desk', {invite: 'first code'}), 403, 'which ends that'); assert.equal((await about('sam')).made, false);
+  is(await make(sam, 'desk', {invite: 'code of sam'}), 201, 'a desk of sam'); is(await make(pair(), 'desk', {invite: 'code of sam'}), 403, 'one alone'); is(await make(sams, 'door', {invite: 'code of sam'}), 201, 'with a door');
+  assert.equal((await about('sam')).desk, null); is(await ask(sam, 'PUT', '/1', {pieces: [await put(sam, randomBytes(500))]}), 201, 'sam saves'); assert.equal((await about('sam')).desk.size, 500);
+  for (const [method, at, body] of [['GET', '/invites'], ['PUT', '/invite/x', {hash: hash('x')}], ['DELETE', '/invite/sam'], ['GET', '/invite/sam']]) is(await ask(sam, method, at, body), 403, `sam is no owner: ${method} ${at}`);
+  is(await ask(mine, 'PUT', '/invite/Sam', {hash: hash('x')}), 404, 'no such name'); is(await ask(mine, 'PUT', '/invite/x', {hash: 'x'}), 400, 'no hash'); is(await ask(mine, 'POST', '/invites', {}), 405, 'no such request');
+  is(await add('sam', 'a third'), 409, 'sam\'s is in use'); for (const name of ['ann', 'zoe']) await add(name, 'code of ' + name);
+  const first = is(await ask(mine, 'GET', '/invites'), 200, 'the list').said, rest = is(await ask(mine, 'GET', '/invites/' + first.invites.at(-1).name), 200, 'and on').said;
+  assert.deepEqual([first, rest].map(({invites, more}) => [invites.map(({name}) => name).join(), more]), [['ann,sam', true], ['zoe', false]]); assert(!JSON.stringify(first).includes(sam.name));
+  is(await ask(mine, 'DELETE', '/invite/sam'), 200, 'sam\'s ends'); is(await ask(sam, 'GET'), 410, 'with the desk'); is(await ask(sams, 'GET'), 410, 'and the door'); is(await ask(mine, 'DELETE', '/invite/sam'), 404, 'once'); is(await make(pair(), 'desk', {invite: 'code of sam'}), 403, 'and makes no more');
+  is(await add('sam', 'a third'), 201, 'the name is free again');
+  await new Promise(done => setTimeout(done, 5200)); is(await make(pair(), 'desk', {invite: 'code of zoe'}), 403, 'one that waited too long'); is(await add('zoe', 'code of zoe, two'), 201, 'a new one for zoe'); is(await make(other_door, 'desk', {invite: 'code of zoe, two'}), 201, 'which serves');
+  await new Promise(done => setTimeout(done, 5200)); is(await make(pair(), 'door', {invite: 'code of zoe, two'}), 201, 'its doors go on'); is(await ask(other_door, 'DELETE'), 200, 'zoe leaves'); is(await make(pair(), 'desk', {invite: 'code of zoe, two'}), 403, 'and the old link makes no other desk');
+  // An end that is asked for twice at once, and beside a box that is being made, leaves none.
+  await add('max', 'code of max'); const late = pair(), all = await Promise.all([make(late, 'desk', {invite: 'code of max'}), ask(mine, 'DELETE', '/invite/max'), ask(mine, 'DELETE', '/invite/max')]);
+  assert(all.slice(1).some(({status}) => status === 200)); assert([404, 410].includes((await ask(late, 'GET')).status), 'a desk that no list has'); console.log('ok   an end beside a beginning');
   is(await make(door, 'door'), 201, 'a door');
   is(await make(pair(), 'door'), 201, 'a second'); is(await make(pair(), 'door'), 403, 'and no third');
   // What it holds.
@@ -65,9 +86,9 @@ try {
   await put(door, b.subarray(0, 50)); await put(door, b.subarray(0, 60));
   assert.deepEqual((await Promise.all([50, 60].map(size => ask(door, 'PUT', '/2', {pieces: [hash(b.subarray(0, size))]})))).map(({status}) => status).sort(), [201, 409]); console.log('ok   of two at once, one');
   // The end of it.
-  is(await ask(mine, 'DELETE'), 200, 'deleted'); is(await ask(mine, 'GET'), 410, 'all of it'); is(await ask(mine, 'GET', '/piece/' + C), 410, 'its pieces too'); is(await ask(mine, 'PUT', '/piece/' + C, c), 410, 'and takes no more');
+  is(await ask(mine, 'DELETE'), 200, 'deleted'); is(await ask(mine, 'GET', '/invites'), 403, 'who has no desk is no owner'); is(await ask(mine, 'GET'), 410, 'all of it'); is(await ask(mine, 'GET', '/piece/' + C), 410, 'its pieces too'); is(await ask(mine, 'PUT', '/piece/' + C, c), 410, 'and takes no more');
   is(await ask(mine, 'DELETE'), 200, 'twice'); is(await make(mine, 'desk'), 409, 'that key makes no other');
-  is(await make(other, 'desk'), 201, 'and the invite may make another'); is(await make(pair(), 'desk'), 403, 'one');
+  is(await make(other, 'desk'), 201, 'and the invite may make another'); is(await ask(other, 'GET', '/invites'), 200, 'the owner\'s now'); is(await make(pair(), 'desk'), 403, 'one');
   // Many small writes, which cost as much as large ones.
   let writes = 0; for (; writes < 200; writes += 20) if ((await Promise.all(Array.from({length: 20}, () => ask(door, 'PUT', '/piece/' + C, c)))).some(({status, said}) => status === 429 && said.wait > 60)) break;
   assert(writes < 120, 'writes without end'); console.log('ok   so many writes in a day');

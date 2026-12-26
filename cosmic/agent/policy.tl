@@ -105,8 +105,10 @@
 --- .git too: they run git, commit, clone and make repositories. So a
 --- command may leave a hook, or a setting such as core.fsmonitor, that
 --- your next git command there runs outside the sandbox, with your
---- rights. Look at .git/hooks and .git/config after a run you do not
---- trust, or run with --sandbox read. In a git worktree, whose .git is a
+--- rights. So does a script or a source that they changed, when you next
+--- run or build the project: in a checkout of cosmic, bin/cosmic builds
+--- itself from them. After a run you do not trust, look at .git/hooks,
+--- .git/config and what changed, or run with --sandbox read. In a git worktree, whose .git is a
 --- file ("gitdir: path"), or a submodule, the git directories it names are
 --- granted as the working directory is, where they are named as git names
 --- them (.git, name.git, .bare, or within one) and name the worktree back;
@@ -114,18 +116,8 @@
 ---
 --- The program that runs the agent is read and run: where the working
 --- directory holds it (./bin/cosmic), what holds it there (./bin) is
---- capped to rx, so a snippet cannot change what the next run runs. In a
---- checkout of cosmic (bin/cosmic-bootstrap is there) the launcher is
---- held too: ./bin and the file that names what the next run starts; and
---- so are the release pin and file list bin/cosmic-bootstrap reads
---- (ci/cosmic-driver.pin, ci/bootstrap-files.txt), and the sources the
---- tool rebuilds itself from (build, cmd, core, cosmic, lang, patch,
---- vendor and build.zig), read and run alone, since the next
---- [`bin/cosmic`] compiles them and runs them outside the sandbox. The rest
---- of the tree (doc, test, ci, eval) is as writable as ever. `--grant cosmic:rwc` (any w or c) reopens one source, and
---- `--grant .:rwxc` all of them, for an agent working on cosmic itself;
---- a grant beneath a source (cosmic/agent) is refused. The launcher
---- stays held either way.
+--- capped to rx: a running program reads its modules from its file as it
+--- needs them, so a snippet that changed the file would run as the agent.
 ---
 --- A command's process group ends when it ends, times out, or the turn
 --- is stopped; on Linux, so does what it started outside the group,
@@ -201,11 +193,9 @@ local record Policy
     cert_file?: string
     --- The program that runs the agent (Proc.executable). Where a
     --- writable grant holds it, the entry beneath that grant which holds
-    --- it is capped to rx, so a snippet cannot patch what the next run
-    --- runs; where no grant holds it, it is granted rx, so the commands
-    --- can run `cosmic` by its path. In a checkout of cosmic, what starts
-    --- it is held too, whatever this is: the launcher and the sources the
-    --- tool rebuilds itself from (see the module's notes).
+    --- it is capped to rx, so a snippet cannot patch the agent as it runs
+    --- (see the module's notes); where no grant holds it, it is granted rx, so the commands
+    --- can run `cosmic` by its path.
     executable?: string
   end
 
@@ -245,22 +235,9 @@ local READS <const>: {string} = { "/etc/ssl", "/etc/ca-certificates", "/etc/pki"
 
 local darwin <const> = Sandbox.on_macos
 
---- What a checkout's launcher is, beneath its root: its `bin`, the file naming what to run, and what
---- bin/cosmic-bootstrap reads: the pin of the release it downloads and runs, and the list of files that
---- release may run.
-local LAUNCHER <const>: {string} = { "bin", "internal/build/paths.tl", "ci/cosmic-driver.pin", "ci/bootstrap-files.txt" }
 --- What of a cosmic cache directory bin/cosmic copies where COSMIC_CACHE_SEED names one: the pinned releases
 --- (bin/cosmic-bootstrap) and the pinned zigs (internal/build/zig_fetch.tl).
 local SEEDS <const>: {string} = { "bootstrap", "zig" }
---- What a checkout's tool rebuilds itself from, beneath its root: every
---- directory that holds the tree's modules, mains, C or vendored code,
---- and the build's own files. The rest is not what the next [`bin/cosmic`]
---- runs: ci/ is not carried by the tool (its launcher files are held
---- apart, [`LAUNCHER`]), and the modules of test/ and eval/, which a
---- rebuild compiles but nothing it carries requires, run when a person
---- runs them, as any project's tests do.
-local SOURCES <const>: {string} = { "internal", "build.zig", "build.zig.zon", "cmd", "core", "cosmic", "lang", "patch",
-  "vendor" }
 
 --- Whether a file is at `path`; false where nothing is, or it cannot be looked at.
 local function is_file(path: string): boolean
@@ -301,46 +278,6 @@ local function in_any(path: string, dirs: {string}): boolean
     if Fs.within(path, dir) then return true end
   end
   return false
-end
-
---- The refusals a sandbox's read-only hold gives a write: a read-only mount (Linux's own root), Landlock's and
---- Seatbelt's refusals.
-local REFUSALS <const>: {string: boolean} = { EROFS = true, EACCES = true, EPERM = true }
-
---- Why a snippet's write of `path` failed with `why`, where the policy [`Policy.of`] made in --sandbox write for the
---- working directory `root` holds that path read-only (a checkout's launcher, or a source the tool rebuilds itself from): which name holds it, why, and the `--grant` that reopens it,
---- where one does. nil where the failure is not a refusal (EROFS, EACCES or EPERM), or nothing told here holds the
---- path. `held` is what the sandbox holds read-only, each cap's `at_most` ([`Sandbox.caps`]): where given, a name is
---- told as held only where one of those holds it, so a source a --grant reopened is not. Where nil, every name is told
---- as held.
-function Policy.held_why(root: string, path: string, why: Failure, held?: {string}): string?
-  if why.errno == 0 or REFUSALS[sys.errno_name(why.errno) or ""] == nil then return nil end
-  local real_root, _ = Fs.absolute(root)
-  if real_root == nil then return nil end
-  local at = reached(if path:sub(1, 1) == "/" then path else real_root .. "/" .. path end)
-  -- Whether the sandbox holds `name` read-only: a cap at it or above it.
-  local function holds(name: string): boolean
-    if held == nil then return true end
-    for _, cap in ipairs(held) do
-      if Fs.within(real_root .. "/" .. name, reached(cap)) then return true end
-    end
-    return false
-  end
-  if not is_file(real_root .. "/bin/cosmic-bootstrap") then return nil end
-  for _, name in ipairs(LAUNCHER) do
-    if Fs.within(at, real_root .. "/" .. name) and holds(name) then
-      return name .. " is the checkout's launcher, which the next bin/cosmic runs outside the sandbox, so a snippet " ..
-        "never writes it, and no --grant reopens it"
-    end
-  end
-  for _, name in ipairs(SOURCES) do
-    if Fs.within(at, real_root .. "/" .. name) and holds(name) then
-      return name .. " is read-only to snippets in a checkout of cosmic, since the next bin/cosmic rebuilds itself " ..
-        "from it; the person reopens it by running the agent with --grant " .. name .. ":rwc (or every source with " ..
-        "--grant .:rwxc)"
-    end
-  end
-  return nil
 end
 
 --- `path` as a name from `root`: itself where it is absolute.
@@ -675,53 +612,6 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
         entry = Fs.dirname(entry)
       end
       if entry ~= held.path then grants[#grants + 1] = { at_most = entry, letters = "rx" } end
-    end
-  end
-  -- A checkout's launcher, and the sources the tool rebuilds itself
-  -- from, run outside the sandbox when the person next runs the tool:
-  -- bin/cosmic, the bootstrap it starts and internal/build/paths.tl that names
-  -- what to run, and the tree the next [`bin/cosmic`] compiles itself
-  -- from. A snippet changes none of them. A --grant of a source with w
-  -- or c (`--grant cosmic:rwc`), or of what holds it, reopens that
-  -- source, so an agent works on cosmic when the person says so; the
-  -- launcher stays held. A grant beneath a source is refused, as its cap
-  -- would cut it.
-  if config.mode == "write" and is_file(root .. "/bin/cosmic-bootstrap") then
-    local function capped(at: string): boolean
-      for _, g in ipairs(grants) do
-        if g is Sandbox.Cap and Fs.within(at, g.at_most) then return true end
-      end
-      return false
-    end
-    for _, name in ipairs(SOURCES) do
-      local at = root .. "/" .. name
-      local status, _ = Fs.status(at)
-      local writes: mut {string} = {}
-      for _, g in ipairs(opened) do
-        local real, _ = Fs.absolute(g.path)
-        if g.letters:find("[wc]") ~= nil then writes[#writes + 1] = real or g.path end
-      end
-      local reopened = false
-      for _, path in ipairs(writes) do
-        if Fs.within(at, path) then reopened = true end
-      end
-      if status ~= nil and status.exists and not reopened then
-        for _, path in ipairs(writes) do
-          if Fs.within(path, at) then
-            return nil, Failure.new("--grant " .. path .. " lies beneath " .. at .. ", which a checkout holds read-only to " ..
-                "snippets, since the next bin/cosmic rebuilds itself from it; grant " .. at .. " itself to reopen " ..
-                "it, or the checkout (--grant .:rwxc) to reopen every source")
-          end
-        end
-        if not capped(at) then grants[#grants + 1] = { at_most = at, letters = "rx" } end
-      end
-    end
-    for _, name in ipairs(LAUNCHER) do
-      local at = root .. "/" .. name
-      local status, _ = Fs.status(at)
-      if status ~= nil and status.exists and not capped(at) then
-        grants[#grants + 1] = { at_most = at, letters = "rx" }
-      end
     end
   end
   local guarded: mut {string} = { root }
