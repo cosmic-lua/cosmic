@@ -16,7 +16,7 @@ const blocks_of = (content, type) => Array.isArray(content) ? content.filter(blo
 
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program; `render(text)`, Markdown as nodes;
-   *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
+   *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page) {
     Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
@@ -148,7 +148,7 @@ export class Chat {
       for (let cut; (cut = text.indexOf('\n')) >= 0; text = text.slice(cut + 1)) {
         let event;
         try { event = JSON.parse(text.slice(0, cut)); } catch { continue; }
-        if (event.type === 'session') { there = true; this.id = event.id; this.page.remember(event.id); if (show) this.give({type: 'history'}); else settle(true); }
+        if (event.type === 'session') { there = true; this.id = event.id; if (show) this.give({type: 'history'}); else settle(true); }
         else if (event.type === 'history') settle(true);
         else this.heard(event);
       }
@@ -179,7 +179,6 @@ export class Chat {
     if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
     // One that comes back with the page learns its session first.
-    await this.opening;
     if (this.closed) throw new Error('that chat is closed');
     const mine = this.epoch; clearTimeout(this.dozing);
     const {length} = await this.page.models();
@@ -273,7 +272,6 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  fresh() { this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
   shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {

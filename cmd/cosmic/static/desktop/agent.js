@@ -202,7 +202,7 @@ export class Agent {
 
   window(id) {
     const w = this.desk.windows().find(w => w.id === id);
-    if (!w) throw new Error(`there is no window ${id}: look() lists them`);
+    if (!w) throw new Error(this.desk.closed.has(id) ? `window ${id} is closed: open ${id} brings it back` : `there is no window ${id}: look() lists them`);
     return w;
   }
   row(w) {
@@ -216,7 +216,7 @@ export class Agent {
   unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, label: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, label: 1, close: 1, remove: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args);
   }
@@ -226,6 +226,8 @@ export class Agent {
   }
   /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
   async read({window}) {
+    const shut = this.desk.closed.get(window);
+    if (shut) { if (!this.own) this.desk.did(this, `read “${shut.title}”`); return {title: shut.title, text: (await this.desk.contents(window)).body}; }
     const w = this.window(window), name = w.name ?? w.heading();
     const got = await w.says();
     // A program of the desktop's own, as the search, reads for the person.
@@ -304,7 +306,8 @@ export class Agent {
       const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems} : {})};
     }
-    const got = await desk.meant(what);
+    const got = await desk.meant(what), back = !got && await desk.reopened(what);
+    if (back) { desk.did(this, `opened “${back.name ?? back.heading()}” again`, back); return placed(back); }
     if (got && got.kind !== 'site') {
       if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder: open a file`);
       const w = await desk.view(got.to, this, got);
@@ -445,6 +448,15 @@ export class Agent {
     for (const w of all) if (w.node.isConnected) { w.sure = true; w.shut(); }
     this.desk.did(this, `closed ${all.length === 1 ? 'a window' : all.length + ' windows'}`);
     return this.look();
+  }
+  /** Removes a window, open or closed, with what it held: a chat with its session. */
+  async remove({window}) {
+    const {desk} = this, title = desk.closed.get(window)?.title;
+    if (title === undefined) await this.close({windows: [window]});
+    // It leaves no old copy, as a file does that an agent changes.
+    else if (!this.quiet && !await this.asker.ask(`Let ${this.from ?? 'the agent'} remove “${plainly(title)}” for good?`, 'You closed that window, and what it held is kept until it is removed.', {by: this})) throw new Error('the person said no');
+    await desk.removes(window);
+    if (title !== undefined) desk.did(this, `removed “${title}”`);
   }
   async shell({line, seconds = 30}) {
     if (/[\n\r]/.test(line)) throw new Error('one line at a time');

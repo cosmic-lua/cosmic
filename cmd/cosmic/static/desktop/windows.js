@@ -5,6 +5,9 @@
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
 //
+// A closed window that held something of its own, as a chat, is there as well, with "open":false in its ctl. It is only read;
+// `open k7f2` brings it back, and `rm -r /dev/windows/k7f2` removes a window, open or closed, with all that it held.
+//
 // and /dev/events has a line of JSON for each thing that happens (events.js), as it comes. It has no end, so it is not among them.
 //
 // They have no more rights than the calls of the same names, which do the work.
@@ -33,9 +36,11 @@ async function reads(hand, cosmic, window, name) {
     const {text, type, body} = await hand.act('read', {window});
     return text ?? (await cosmic('said', {type, body})).text;
   }
-  const row = (await hand.act('look')).windows.find(row => row.window === window);
-  if (!row) throw new Error('the window is closed');
-  return JSON.stringify(row) + '\n';
+  const row = (await hand.act('look')).windows.find(row => row.window === window), shut = hand.desk.closed.get(window);
+  if (row) return JSON.stringify({...row, open: true}) + '\n';
+  if (!shut) throw new Error('the window is closed');
+  const {kind, title, label, closed} = shut;
+  return JSON.stringify({window, kind, title, ...(label ? {label} : {}), closed, open: false}) + '\n';
 }
 
 /** What is still being done to each window: whoever opens one of its files next finds it done. */
@@ -72,7 +77,9 @@ async function tells(events, agent, to, on) {
 export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'events?r') return tells(hand.desk.events, agent, to, on);
   if (rest.startsWith('events')) return to({why: 'events are only read'});
-  const [, window, name, how] = /^(\w+)\/(ctl|body)\?(r?w?)$/.exec(rest), fail = error => to({why: error.message});
+  const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
+  if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.act('remove', {window: gone})).then(() => to({opened: true}), fail); }
+  const [, window, name, how] = /^(\w+)\/(ctl|body)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (how === 'r') {
     on(() => {}, () => {});
@@ -89,7 +96,8 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
     }).catch(error => { failed = true; fail(error); });
   }, () => { if (body && !failed) after(window, () => body.close()).catch(error => say(`/dev/windows/${window}/body: ${error.message}\n`)); });
   kind.then(kind => {
-    if (name === 'body') { if (!/^(editor|drawing)$/.test(kind)) throw new Error(`the text of ${kind ? `a ${kind}` : 'a closed window'} is only read here`); body = takes(hand, window, kind); }
+    if (!kind) hand.window(window);
+    if (name === 'body') { if (!/^(editor|drawing)$/.test(kind)) throw new Error(`the text of a ${kind} is only read here`); body = takes(hand, window, kind); }
     to({opened: true});
   }).catch(fail);
 }

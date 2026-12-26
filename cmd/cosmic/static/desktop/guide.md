@@ -216,7 +216,7 @@ The windows are files too, so a script arranges them, and `$WINDOWID` is the id 
 wide screen this puts them side by side, each 280 pixels wide at least, and `place 50% 0 50% 100%` is the right half:
 
 ```sh
-set -- /dev/windows/*/ctl; i=0
+set -- $(grep -l '"open":true' /dev/windows/*/ctl); i=0
 for window; do echo place $((i * 100 / $#))% 0 $((100 / $#))% 100% > $window; i=$((i + 1)); done
 ```
 
@@ -228,6 +228,10 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 ```
 
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
+
+A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that
+is not saved. `grep -il heron /dev/windows/*/body` finds an old talk, `open k7f2` brings that window back, and `rm -r /dev/windows/k7f2`
+removes it for good. What looks like a key is not shown there.
 
 `open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. To speak of something that you
 see, select it and press Comment, or put `comment` behind a line:
