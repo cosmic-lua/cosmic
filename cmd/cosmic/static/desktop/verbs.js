@@ -31,7 +31,7 @@ Your tailnet sees the other one as a new machine, once you join there.
 `,
   hosts: `usage: cosmic hosts [forget]
 
-Lists the hosts that you let agents and pages reach. You are asked once for each, and a yes is for all of them.
+Lists the hosts that you let agents and apps reach. You are asked once for each, and a yes is for all of them.
 \`cosmic hosts forget\` takes every yes back, and so does another network. What is connected stays so.
 \`plain\` stands before a host whose connection may not be encrypted.
 `,
@@ -63,8 +63,8 @@ export class Verbs {
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
-    if (verb === 'hosts' && rest.length === 1 && rest[0] === 'forget') { await tab.forget_hosts(); io.out('Agents and pages ask you for each host again.\n'); return; }
-    if (verb === 'hosts' && !rest.length) { io.out((await tab.hosts()).map(name => name + '\n').join('') || 'You let no agent and no page reach a host yet.\n'); return; }
+    if (verb === 'hosts' && rest.length === 1 && rest[0] === 'forget') { await tab.forget_hosts(); io.out('Agents and apps ask you for each host again.\n'); return; }
+    if (verb === 'hosts' && !rest.length) { io.out((await tab.hosts()).map(name => name + '\n').join('') || 'You let no agent and no app reach a host yet.\n'); return; }
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no such words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
     if (verb === 'store' || (verb === 'help' && which === 'store')) return this.stored(verb === 'help' ? ['store', '--help'] : words, io);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'serve'].includes(rest[0])) return this.asked(words, io);

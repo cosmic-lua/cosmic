@@ -60,7 +60,7 @@ async function tells(events, agent, to, on) {
   const over = new AbortController(), seen = agent?.heard ?? new Map(KINDS.map(kind => [kind, events.count]));
   on(() => {}, () => over.abort());
   to({opened: true});
-  while (!over.signal.aborted) for (const {n, ...one} of await events.next(KINDS, seen, 3_600_000, over.signal, true)) to({bytes: encoder.encode(JSON.stringify(one) + '\n')});
+  while (!over.signal.aborted) for (const {n, ...one} of await events.next(KINDS, seen, 3_600_000, over.signal)) to({bytes: encoder.encode(JSON.stringify(one) + '\n')});
 }
 
 /** Answers one opening of the file `rest`, as `3/ctl?r`, by `hand`. `cosmic` asks the tab's own program, and `say` prints what
