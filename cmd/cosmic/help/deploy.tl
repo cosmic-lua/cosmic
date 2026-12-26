@@ -36,7 +36,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "put the project at Cloudflare, as its cloudflare.tl says",
+  about = "make Cloudflare agree with cloudflare.tl",
   usage = "[--plan] [--secret <NAME>]... [--delete <kind/name>] [[--name <name>] cmd/<program>]",
   examples = {
     { line = "--plan", about = "say what differs from cloudflare.tl, and change nothing" },
