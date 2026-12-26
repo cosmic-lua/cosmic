@@ -1,4 +1,4 @@
-// A cosmic web server as a Worker at Cloudflare, which `cosmic deploy` puts there: `program.wasm` beside this file is the
+// A cosmic web server as a Worker at Cloudflare, which cosmic/cloudflare/deploy.tl puts there: `program.wasm` beside this file is the
 // program, built for wasm. One Durable Object runs it and keeps its files, and every request goes to it. With COPIES `near`,
 // each of Cloudflare's places that people come in at has an object of its own instead, close to it, and none keeps files.
 //
