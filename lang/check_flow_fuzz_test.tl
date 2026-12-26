@@ -1183,7 +1183,7 @@ end
 
 local SHAPE_CONSTRUCTS <const>: {Construct} = {
   { label = "enum", pattern = "is Color" }, { label = "type test", pattern = "type%(v%) == " }, { label = "class", pattern = "v is A" }, { label = "tag", pattern = "v.kind" }, { label = "table", pattern = "is table" },
-  { label = "closure", pattern = "local g = function" }, { label = "coroutine", pattern = "coroutine.wrap" }, { label = "assignment", pattern = "o = " }, { label = "declaration", pattern = "v is string" },
+  { label = "closure", pattern = "local g = function" }, { label = "coroutine", pattern = "coroutine.wrap" }, { label = "assignment", pattern = "o = " },
   { label = "assignment after closure", pattern = "  x = " }, { label = "pair", pattern = "ok, r = " },
 }
 

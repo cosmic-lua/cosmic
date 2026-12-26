@@ -3451,7 +3451,7 @@ local function check_use(ctx: Ctx, use: Use): boolean
                 quoted(wanted) .. ", and " .. quoted(shown) .. " is a type parameter " ..
                 (if held ~= nil then "bounded by " .. quoted(Types.display(held, use.names)) .. ", which is not below it" else
                   "with no bound" end),
-              Types.bound_fix(shown, wanted, held ~= nil), { shown })
+              Types.bound_fix(shown, wanted, if held ~= nil then Types.display(held, use.names) else nil end), { shown })
           end
         end
         -- A built-in bound holds atoms, named types and type parameters: a union, an optional, a collection or a function

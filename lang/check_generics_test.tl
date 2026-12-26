@@ -1028,10 +1028,10 @@ local function test_a_generic_record_keyed_by_its_parameter_bounds_it_by_key()
   end
   local boxed = Programs.run(set .. "local record Box<T>\n  v: T\nend\nlocal function f<K is Key>(s: Set<Box<K>>) print(s) end\n")
   assert(#boxed.before == 0 and Programs.codes(boxed) == "", table.concat(boxed.before, " ") .. Programs.codes(boxed))
-  -- a parameter bounded otherwise has no place for `Key` beside its bound
+  -- a parameter bounded otherwise has no place for `Key` beside its bound, so the fix puts it in place of that
   local by_ordered = Programs.run(set .. "local function f<K is Ordered>(s: Set<K>) print(s) end\n")
   local o = Array.at(by_ordered.lowered.errors, 1)
-  assert(o.code == "bound_not_met" and o.fix:find("a type parameter has one bound", 1, true) == 1, o.fix)
+  assert(o.code == "bound_not_met" and o.fix:find("a type parameter has one bound: bound `K` by `Key` in place of `Ordered`", 1, true) == 1, o.fix)
   -- a record that passes its parameter on to `Set` bounds it too
   local through = Programs.run(set .. "local record Index<T>\n  set: Set<T>\nend\nlocal i: Index<number>\n")
   assert(table.concat(through.before, " "):find("bound_not_met", 1, true) ~= nil, table.concat(through.before, " "))
@@ -1046,13 +1046,13 @@ local function test_an_expected_type_that_fails_the_bound_does_not_fix_the_param
       "local names: {string | integer} = least({ \"pear\", \"fig\" })\nprint(names[1])\n", "fig")
 end
 
---- A parameter with a bound that is passed on to one with another has no place for a second: the fix does not say to
---- write one.
+--- A parameter with a bound that is passed on to one with another has no place for a second: the fix puts the
+--- wanted one in place of it.
 local function test_a_bounded_parameter_passed_on_to_another_bound_is_not_told_to_add_it()
   local call = Programs.run("local function set<K is Key>(k: K): {K: boolean}\n  return { [k] = true }\nend\n" ..
       "local function wrap<T is Ordered>(t: T): boolean\n  return set(t)[t] == true\nend\nprint(wrap(1))\n")
   local e = Array.at(call.errors, 1)
-  assert(e.code == "bound_unmet" and e.fix:find("a type parameter has one bound", 1, true) == 1, e.fix)
+  assert(e.code == "bound_unmet" and e.fix:find("a type parameter has one bound: bound `T` by `Key` in place of `Ordered`", 1, true) == 1, e.fix)
 end
 
 local SOME_HEAD <const> = "local function first<T is Some>(xs: {T}): (T) | (nil, string)\n" ..

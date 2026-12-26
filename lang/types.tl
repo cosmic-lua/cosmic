@@ -536,9 +536,9 @@ local record Types
   --- What meets the built-in bound `tag`, for a message: "a number type, a string type, or a class that declares `__lt` and `__le`" for `Ordered`.
   bound_meets: function(tag: string): string
 
-  --- The fix of a type parameter shown as `name` that is to meet the bound shown as `wanted`. One that is `bounded`
-  --- otherwise has no place for a second bound.
-  bound_fix: function(name: string, wanted: string, bounded: boolean): string
+  --- The fix of a type parameter shown as `name` that is to meet the bound shown as `wanted`. One that has the
+  --- bound shown as `own` has no place for a second.
+  bound_fix: function(name: string, wanted: string, own: string?): string
 
   --- The names to keep for a generic function type, which `held` already has from another declaration, when a
   --- declaration gives it `names`: `held` where the two agree, none (`{}`, so display writes letters) where two
@@ -960,9 +960,9 @@ function Types.declares_method(t: Type, name: string): boolean
   return false
 end
 
-function Types.bound_fix(name: string, wanted: string, bounded: boolean): string
-  return if bounded then "a type parameter has one bound: write the function over a type that is `" .. wanted .. "` in place of `" ..
-      name .. "`, or bound `" .. name .. "` by an interface that both take" else
+function Types.bound_fix(name: string, wanted: string, own: string?): string
+  return if own ~= nil then "a type parameter has one bound: bound `" .. name .. "` by `" .. wanted .. "` in place of `" .. own ..
+      "` (`<" .. name .. " is " .. wanted .. ">`), or by an interface that has the fields of both" else
     "bound `" .. name .. "` by `" .. wanted .. "` where it is declared (`<" .. name .. " is " .. wanted .. ">`)" end
 end
 

@@ -1187,7 +1187,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
           local scope = if (held.tag == "var") then ctx.bounds[#ctx.bounds - held.depth] else nil end
           local own_param = if scope ~= nil and (held.tag == "var") then scope[held.index + 1] else nil end
           local own = if own_param ~= nil then own_param.bound else nil end
-          report(ctx, "bound_unmet", node, msg, Types.bound_fix(held_name, show(ctx, bound), own ~= nil),
+          report(ctx, "bound_unmet", node, msg, Types.bound_fix(held_name, show(ctx, bound), if own ~= nil then show(ctx, own) else nil end),
             { held_name, show(ctx, bound) })
         elseif loud and builtin then
           report(ctx, "bound_unmet", node, msg,
