@@ -321,7 +321,7 @@ function shows() { kernel.shows([...[...windows.values()].map(w => w.id), ...clo
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { if (path === RULES) rules = rule(); if (path === DEFAULTS) { offered = null; for (const w of windows.values()) w.lists?.(); } for (const w of [...windows.values(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { if (path === RULES) rules = rule(); if (path === DEFAULTS) { offered = null; for (const w of windows.values()) { w.lists?.(); tagged(w).catch(error => note(error.message)); } } for (const w of [...windows.values(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -720,7 +720,7 @@ function record(w) {
     if (w.chat && !w.terminal && w.chat.unsent()) one.draft = w.chat.unsent();
     if (w.label) one.label = w.label;
     // What a chat was set to is its session's once it has answered.
-    const chosen = w.chat && !w.terminal ? w.chat.picked && {model: w.chat.picked} : w.chosen; if (chosen) one.chosen = chosen;
+    const chosen = {...(w.chat && !w.terminal ? {...(w.chosen?.tag === undefined ? {} : {tag: w.chosen.tag}), ...(w.chat.picked ? {model: w.chat.picked} : {})} : w.chosen)}; if (Object.keys(chosen).length) one.chosen = chosen;
     // A part of one would be saved over the whole.
     const draft = w.unkept?.(); if (draft !== undefined && !too_long(w)) one.draft = draft;
     return one;
@@ -840,7 +840,7 @@ function placedAs(w, {at, wide, label, chosen}) {
   Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
   w.node.classList.toggle('wide', wide);
   if (label) w.labels(label);
-  if (chosen) { w.chosen = {...chosen}; w.sets?.(); }
+  if (chosen) { w.chosen = {...chosen}; w.sets?.(); if (chosen.tag !== undefined) tagged(w); }
   return w;
 }
 /** Opens one window as it was. */
@@ -1129,6 +1129,9 @@ function show(key, title, wide, tall, right = false, id = expected.get(key)) {
     };
     head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure && (w.unkept?.() === undefined || too_long(w))) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     node.querySelector('.seek').onclick = () => seeks.open(w);
+    node.querySelector('.tag').onclick = () => types_tags(w);
+    // Once the first prompt is there, and whoever opens it has said what it is.
+    w.tag = ''; setTimeout(() => { if (w.tagging === undefined) tagged(w).catch(error => note(error.message)); }, 100);
     head.ondblclick = event => { if (!event.target.closest('button, select') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
       if (event.target.closest('button, select') || node.classList.contains('wide') || PHONE.matches) return;
@@ -1204,8 +1207,8 @@ const DEVICE = /^\/dev\/windows\/(\w+)\/settings$/;
 /** The settings of the window `w` as a text, or, with a `text`, sets those that it names, and gives what it set. Each kind of window says
  *  what it has by `w.settings()`: rows of cosmic/settings.tl with `change(value)`. */
 async function settings(w, text) {
-  const all = await w.settings?.() ?? [], list = all.map(({change, ...one}) => one), got = await cosmic('settings', {list, text});
-  if (text === undefined) return got.text || '# This window has no settings.\n';
+  const all = [...await w.settings?.() ?? [], {...TAG, value: w.tag, change: value => tags(w, value)}], list = all.map(({change, ...one}) => one), got = await cosmic('settings', {list, text});
+  if (text === undefined) return got.text;
   for (const {name, value} of got.changes) await all.find(one => one.name === name).change(value);
   reread(w);
   return got.changes;
@@ -1215,9 +1218,42 @@ function reread(w) { const path = `/dev/windows/${w.id}/settings`; windows.get('
 /** The settings that a new window called `names` begins with, of those in `list`: what the person's file of defaults gives it, and then what was
  *  `chosen` for it before. */
 async function begins(names, list, chosen = {}) {
-  const {changes, wrong} = await cosmic('settings', {list, names, chosen});
+  const {changes, wrong} = await cosmic('settings', {list: [...list, TAG], names, chosen});
   for (const why of wrong) note(`${DEFAULTS}, for ${names.at(-1)}: ${why}`);
-  return changes;
+  return changes.filter(({name}) => name !== TAG.name);
+}
+/** What the person's file of defaults may call the window `w`. */
+const names_of = w => w.path !== undefined ? [w.kind(), w.path, w.path.replace(/^.*\//, '')] : w.file ? ['app', w.file.slice('apps/'.length, -'.tl'.length)] : [w.kind()];
+/** The setting that each window has: the commands in the row under its title. */
+const TAG = {name: 'tag', value: ''};
+/** Reads that of `w` again, and shows the row, each command as a button that enters just what it shows. */
+async function tagged(w) {
+  const mine = w.tagging = (w.tagging ?? 0) + 1, {changes} = await cosmic('settings', {list: [TAG], names: names_of(w), chosen: w.chosen ?? {}}), tag = changes[0]?.value ?? '';
+  const {commands} = tag ? await cosmic('row', {tag, file: w.path?.replace(/^.*\//, '')}) : {commands: []};
+  if (mine !== w.tagging) return;
+  w.tag = tag;
+  const row = w.node.querySelector('.tags') ?? el('div', null, {className: 'tags'});
+  row.replaceChildren(...commands.map(line => el('button', line, {onclick: () => does_command(w, line).catch(error => note(error.message))})));
+  if (commands.length) w.body.before(row); else row.remove();
+}
+/** Has `value` be the commands of `w` alone. */
+function tags(w, value) { w.chosen = {...w.chosen, tag: value}; return tagged(w).then(() => reread(w)); }
+/** Runs `line`, a command of the row of `w`, or opens the file of its settings. It reads what stands in the editor, so that is saved first. */
+async function does_command(w, line) {
+  if (line === 'Settings') return void await edit(`/dev/windows/${w.id}/settings`, undefined, true);
+  if (w.unsaved && w.saves) await w.saves();
+  await runs_line(line, folder_of({w}), w);
+}
+/** Has the person type the commands of `w` in the place of the row. Enter keeps them, and Escape leaves them as they were. */
+function types_tags(w) {
+  if (w.node.querySelector('.tags input')) return void tagged(w);
+  const row = w.node.querySelector('.tags') ?? el('div', null, {className: 'tags'}), field = el('input', null, {value: w.tag, spellcheck: false, autocapitalize: 'off', autocomplete: 'off', placeholder: w.path === undefined ? 'ls; Settings' : 'wc -w $file; Settings', ariaLabel: 'Commands of this window, with ; between them'});
+  field.onkeydown = async event => {
+    if (event.key === 'Escape') { event.stopPropagation(); return void tagged(w); }
+    if (event.key !== 'Enter' || event.isComposing) return;
+    try { const {changes} = await cosmic('settings', {list: [{...TAG, value: w.tag}], text: `tag ${field.value}`}); if (changes.length) await tags(w, changes[0].value); else await tagged(w); } catch (error) { w.title(error.message); }
+  };
+  row.replaceChildren(field); w.body.before(row); field.focus();
 }
 const DEFAULTS = '.config/cosmic/settings';
 /** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
@@ -1592,7 +1628,7 @@ function picker(w) {
   w.lists = () => offers().then(got => { if (got === rows) return; rows = got; draws(); }).catch(error => note(`The list of models: ${error.message}`));
   w.answers = name => { if (name !== model) { model = name; draws(); } };
   const picks = name => { model = rows.find(row => row.name === name)?.model ?? name; w.chat.picks(name); draws(); reread(w); };
-  w.sets = () => picks(w.chosen.model);
+  w.sets = () => { if (w.chosen.model) picks(w.chosen.model); };
   w.settings = async () => { const names = (await offers()).map(({name}) => name), {value} = list; return names.length ? [{name: 'model', value, choices: names, lists: 'cosmic agent model', change: picks}] : []; };
   list.onchange = () => {
     const {value} = list; picks(value);
@@ -1658,8 +1694,7 @@ const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
-  const names = w.path === undefined ? ['app', file.slice('apps/'.length, -'.tl'.length)] : [w.kind(), w.path, w.path.replace(/^.*\//, '')];
-  runs_app(w, kernel, {note: text => note(text, w.key), begins: list => begins(names, list, w.chosen), chose: (name, value) => { w.chosen = {...w.chosen, [name]: value}; reread(w); }, brings: {colors: (text, name) => tab.colors(text, name),
+  runs_app(w, kernel, {note: text => note(text, w.key), begins: list => begins(names_of(w), list, w.chosen), chose: (name, value) => { w.chosen = {...w.chosen, [name]: value}; reread(w); }, brings: {colors: (text, name) => tab.colors(text, name),
     async image(path) { await kernel.saving; const bytes = await kernel.bytes(path) ?? new Uint8Array(); return `data:${raster(bytes) ?? 'image/svg+xml'};base64,${to64(bytes)}`; },
     code: (node, text, name) => colored(node, text, said => tab.colors(said, name)),
     async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; linked(page, go); return [...page.childNodes]; }},

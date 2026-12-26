@@ -245,6 +245,14 @@ file in an editor, where Save sets them. What new editors and apps begin with is
 echo '*.md: wrap off' >> ~/.config/cosmic/settings
 ```
 
+One setting is there for every window: `tag`, the commands that stand as buttons under its title. A press runs one in a terminal, beside the file of the
+window, whose name is `$file`. The `+` in a title bar lets you type them for that window, with `;` between two, and `Settings` among them opens its settings:
+
+```sh
+echo '*.md: tag wc -w $file; Settings' >> ~/.config/cosmic/settings
+echo '*.tl: tag cosmic check $file; cosmic test $file' >> ~/.config/cosmic/settings
+```
+
 You also say what a text opens. Put rules in the file `open.tl`, and a click with Cmd or Ctrl, a tap on a phone, and `open` go by them first:
 
 ```teal

@@ -28,6 +28,21 @@ local function test_several_wait_at_the_prompt()
   same(told("wc a # the words", "~/sub"), "put wc a # the words")
 end
 
+local function test_a_row_of_commands()
+  local function row(tag: string, file?: string): string
+    return table.concat(Line.row(tag, file), " | ")
+  end
+  same(row("cosmic check $file; cat $file | sort", "a.tl"), "cosmic check a.tl | cat a.tl | sort")
+  same(row('wc -w "$file" ;; ls', "my %1 notes.md"), "wc -w 'my %1 notes.md' | ls")
+  same(row("echo 'a;b' \"c;$files\"; ls", "a"), "echo 'a;b' \"c;$files\" | ls")
+  same(row("wc $file", "-l"), "wc ./-l")
+  same(row("don't; ls"), "don't | ls")
+  -- With no file, or with what nobody would see.
+  same(row("wc $file; ls"), "ls")
+  same(row("ls      ; rm x    ; echo a" .. (" "):rep(9) .. "b"), "ls | rm x")
+  same(row(""), "")
+end
+
 local function test_what_is_no_line_gives_none()
   same(told(" \n"), "none")
   same(told("# only a remark"), "none")
