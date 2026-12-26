@@ -1,7 +1,7 @@
 --- A proxy: a port that takes HTTP CONNECT, plain HTTP to an absolute
 --- `http://` URL and SOCKS5, and reaches each target by a function it is
---- given ([`Proxy.Dial`]): over a tailnet ([`cosmic.tailnet.proxy`]) or a
---- WireGuard tunnel ([`cosmic.wireguard`]), say. A browser uses it by a
+--- given ([`Proxy.Dial`]): over a tailnet, a WireGuard tunnel, or both
+--- ([`cosmic.net.router`]), say. A browser uses it by a
 --- proxy setting or the PAC file it serves, a command line by `curl -x`,
 --- `ssh -o ProxyCommand` or `ALL_PROXY`, and a program by [`Proxy.through`].
 ---
@@ -53,6 +53,10 @@ local Tunnel = require("internal.cosmic.tunnel")
 local Wire = require("internal.cosmic.relay_wire")
 
 local record Proxy
+  --- An address no host has (RFC 5737), which [`Proxy.carries_out`] asks for: a
+  --- [`Proxy.Dial`] fails for it at once, [`Proxy.not_carried`] where it
+  --- carries public hosts and else [`Proxy.outside`].
+  NO_HOST: string
   --- Connects to `host` (a name or a numeric address, as the request
   --- wrote it) at `port`, waiting at most `timeout_ns`: the connection,
   --- or nil and a [`Failure`] whose message the client is shown.
@@ -75,7 +79,7 @@ local record Proxy
 
   --- What [`Proxy.serve`] takes.
   record Options
-    --- How a target is reached: [`cosmic.tailnet.proxy`]'s `dial` of a node, a
+    --- How a target is reached: a [`cosmic.net.router`]'s `dialer`, a
     --- [`cosmic.wireguard`] tunnel's, or any other.
     dial: Dial
     --- The password every connection must present, 1 to 255 bytes (255
@@ -138,8 +142,7 @@ local OUTSIDE_CODE <const> = -403
 --- [`Proxy.through`], which no other answer of the proxy has.
 local NOT_CARRIED_CODE <const> = -421
 local NOT_CARRIED_STATUS <const> = 421
---- An address no host has (RFC 5737), which [`Proxy.carries_out`] asks for.
-local NO_HOST <const> = "192.0.2.1"
+Proxy.NO_HOST = "192.0.2.1"
 
 --- What a [`Proxy.Dial`] fails with for a host that is not its network's to
 --- reach: [`Proxy.or_direct`] then dials it on the machine's own network.
@@ -371,7 +374,7 @@ end
 --- [`Failure`] where it does not answer. It is asked for an address that
 --- no host has, and dials nothing.
 function Proxy.carries_out(dial: Proxy.Dial, timeout_ns: integer): (boolean) | (nil, Failure)
-  local conn, why = dial(NO_HOST, 9, timeout_ns)
+  local conn, why = dial(Proxy.NO_HOST, 9, timeout_ns)
   if conn ~= nil then
     local _, _ = conn:close()
     return true

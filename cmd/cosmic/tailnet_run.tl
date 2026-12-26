@@ -32,7 +32,7 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local HostName = require("internal.cosmic.host_name")
 local NetProxy = require("cosmic.net.proxy")
-local Proxy = require("cosmic.tailnet.proxy")
+local Router = require("cosmic.net.router")
 local Rand = require("cosmic.rand")
 local RelayConfig = require("internal.cosmic.relay_config")
 local Signal = require("cosmic.signal")
@@ -85,7 +85,7 @@ local record shared
     mut why: string
   end
   --- What `run` needs of a node: [`Tailnet.Node`], or a test's.
-  interface Joining is Proxy.Node
+  interface Joining is Router.Node
     up: function(Joining, timeout_ns?: integer): (true) | (nil, Failure)
     close: function(Joining)
   end
@@ -476,7 +476,7 @@ local class Hold is shared.Held
       return false
     end
     if self.of.kept == true then shared.remember(self.of.hostname) end
-    local dial = Proxy.dial(node)
+    local dial = Router.new({ Router.tailnet{ node = node } }):dialer()
     self.dial, self.borrowed = dial, false
     if listener ~= nil then
       -- Once the node is up: until then a command that shares it waits.
