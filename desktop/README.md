@@ -77,8 +77,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
   the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
-- [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
-  key that the tab holds, and the words come into the message field, to be read before they are sent.
+- [`hear.js`] takes what the person says after a press on the microphone. On an iPhone the browser's own recognition hears it, by Apple,
+  and the words come while they are said. Elsewhere, and where an iPhone does not let the page have that, a recording goes to
+  OpenRouter or OpenAI, by the key that the tab holds. The words come into the message field, to be read before they are sent.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
@@ -92,6 +93,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   button, or a tap on the bar, lists them, and a swipe along the bar goes to the next one. Under a terminal lies a row of buttons ([`taps.js`]):
   the lines entered last, or, after a tap on a file, a site or a line, what can be done with it, as [`cmd/cosmic/tabos/tap.tl`] says.
   Each button shows the whole line that it enters. [`tests/phone.cjs`] and [`tests/taps.cjs`] test this.
+- The microphone in a phone's bar ([`speak.js`]) shows what is heard on a sheet, where the person corrects it. It goes to the agent when they
+  press Send, and nowhere before. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
+  iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
@@ -159,6 +163,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
+[`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
@@ -170,6 +175,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/smooth.cjs`]: tests/smooth.cjs
+[`tests/speak.cjs`]: tests/speak.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
