@@ -8,7 +8,7 @@ const one=()=>t.p.waitForFunction(()=>document.querySelectorAll('img.heaven').le
 assert.equal(await lit(),0,'it begins in the dark');
 await said('ls','One of these makes light');
 // The line is written at the prompt by a click, and entered by the visitor.
-await t.p.locator('.types',{hasText:'cosmic sky.tl'}).last().click();assert.equal(await t.p.locator('.live input').inputValue(),'cosmic sky.tl');
+await t.p.locator('.types',{hasText:'cosmic sky.tl'}).last().click();assert.equal(await t.p.locator('.live .entry').inputValue(),'cosmic sky.tl');
 await said('cosmic sky.tl','edit sky.tl');await t.p.waitForSelector('img.heaven');
 await t.type('edit sky.tl');const text=t.p.locator('textarea').first();await text.waitFor();const was=await text.inputValue(),before=await t.p.locator('img.heaven').last().getAttribute('src');
 const run=()=>t.p.getByRole('button',{name:'Run'}).dispatchEvent('click');

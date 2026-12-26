@@ -1,7 +1,7 @@
 // The windows as files, /dev/windows/N: in the shell, in a pipe, in a program, and for an agent.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{
 const d=L.dir+'/windows';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d),{p}=t;await t.idle();
-const ids=()=>p.evaluate(()=>tab.desk.windows().map(w=>w.id).sort((a,b)=>a-b)),run=async line=>{await p.locator('.live input').first().focus();const said=await t.run(line,20000);return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
+const ids=()=>p.evaluate(()=>tab.desk.windows().map(w=>w.id).sort((a,b)=>a-b)),run=async line=>{await p.locator('.live .entry').first().focus();const said=await t.run(line,20000);return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
 // A hint of the desktop's may stand beside what is printed.
 const lists=async()=>/^\d+(\s+\d+)*$/m.exec(await run('ls /dev/windows'))[0].split(/\s+/).map(Number);
 const edits=async name=>{await run(`echo 'hello from ${name}' > ${name}`);await p.evaluate(name=>tab.edit(name),name);await p.waitForFunction(name=>document.querySelector(`textarea[data-path="${name}"]`)?.value,name);return (await ids()).at(-1);};
@@ -30,7 +30,7 @@ assert.equal(await p.locator('.window.first h2').textContent(),'Terminal (build)
 await run('echo label > /dev/windows/$WINDOWID/ctl');assert.equal((await row(main)).label,undefined);assert.equal(await p.locator('.window.first h2').textContent(),'Terminal');
 // `run` asks for the terminal in front, which puts it there, so this line is waited for by its words. Where the terminal begins
 // another part, its text has a line's end more.
-await p.locator('.live input').first().focus();await t.type(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl; echo fronted`);await p.waitForFunction(()=>/^fronted$/m.test(document.querySelector('.term').innerText));
+await p.locator('.live .entry').first().focus();await t.type(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl; echo fronted`);await p.waitForFunction(()=>/^fronted$/m.test(document.querySelector('.term').innerText));
 assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\n+fronted$`,'m'));await t.idle();
 for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/"x" is no size/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${main}/body`,/a terminal is only read here/],[`echo save > /dev/windows/${main}/ctl`,/only an editor is saved/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
 // In a program of its own, and in a child that shares its worker.
@@ -56,7 +56,7 @@ await p.locator('textarea[data-path="one.txt"]').fill('new words');assert.equal(
 assert.equal(await run(`echo close > /dev/windows/${two}/ctl && echo closed`),'closed');assert.deepEqual(await ids(),[main,one]);assert.deepEqual(await lists(),[main,one]);
 // What happens comes as lines, while the shell goes on: the rest of a pipe works, and Ctrl-C ends it.
 await t.type(`cat /dev/events | grep opened | tr a-z A-Z`);await p.waitForTimeout(300);await p.evaluate(()=>tab.edit('three.txt'));await p.waitForFunction(()=>/"WHAT":"OPENED".*THREE.TXT/.test(document.querySelector('.term').innerText));
-await p.locator('.live input').first().focus();await p.keyboard.press('Control+c');await t.idle(5000);assert.equal(await run('echo free'),'free');assert.match(await run('echo x > /dev/events || echo failed'),/failed$/);
+await p.locator('.live .entry').first().focus();await p.keyboard.press('Control+c');await t.idle(5000);assert.equal(await run('echo free'),'free');assert.match(await run('echo x > /dev/events || echo failed'),/failed$/);
 // An agent reads the person's terminal by it, with no key in what it reads.
 await run('echo sk-or-v1-0123456789abcdef0123456789abcdef');
 const said=await p.evaluate(async line=>{const agent=tab.kernel.hand();try{return await agent.act('shell',{line});}finally{agent.end();}},`cat /dev/windows/${main}/body`);
@@ -71,7 +71,7 @@ const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>a
 await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
 assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&kept.ended,JSON.stringify(kept));
 // What runs in a window is told there, and ended there: a line of a terminal, and what was left behind its prompt.
-const other=await p.evaluate(async()=>{await tab.open('another');return Math.max(...tab.desk.windows().map(w=>w.id));}),second=p.locator('.window.front .live input');await second.waitFor();
+const other=await p.evaluate(async()=>{await tab.open('another');return Math.max(...tab.desk.windows().map(w=>w.id));}),second=p.locator('.window.front .live .entry');await second.waitFor();
 for(const [line,runs] of [['sleep 600','sleep 600'],[`cosmic -e 'while true do end' &`,`cosmic -e 'while true`],['sleep 600 & sleep 500','sleep 600 & sleep 500, sleep 600'],['(sleep 600; echo no) &','(']]){
   await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill(line);await second.press('Enter');await p.waitForFunction(([id,runs])=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(', ').startsWith(runs),[other,runs]);
   await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));const read=async()=>JSON.parse(await p.evaluate(async id=>{const agent=tab.kernel.hand();try{return JSON.stringify(agent.look().windows.find(w=>w.window===id));}finally{agent.end();}},other));
@@ -83,7 +83,7 @@ await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other
 const both=await p.evaluate(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(),other);assert(!/correct|horse|battery/.test(both)&&/sleep 601/.test(both),both);await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);
 // One that asks is stopped too, and the next line is a command again.
 await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill('cosmic key anthropic');await second.press('Enter');const asks=yes=>p.waitForFunction(yes=>!!document.querySelector('.window.front .live input[type=password]')===yes,yes);await asks(true);
-await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);await asks(false);await p.locator('.window.front .live input:visible').fill('echo a$((1+1))b');await p.keyboard.press('Enter');await p.waitForFunction(()=>/^a2b$/m.test(document.querySelector('.window.front .term').innerText));
+await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);await asks(false);await p.locator('.window.front .live .entry:visible').fill('echo a$((1+1))b');await p.keyboard.press('Enter');await p.waitForFunction(()=>/^a2b$/m.test(document.querySelector('.window.front .term').innerText));
 // Opened again, a text that is edited is the window that it has.
 const were=await ids();await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'one.txt'});}finally{agent.end();}});assert.deepEqual(await ids(),were);
 // Where both stand, the text follows its file, and the editor stays where it is.
