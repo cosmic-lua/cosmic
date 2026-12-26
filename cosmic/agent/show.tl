@@ -32,8 +32,8 @@ local record Show
   --- the layout `cosmic fix` writes.
   type Arrange = function(code: string): string?
 
-  --- The options of [`Show.session`].
-  record SessionOptions
+  --- The options of [`Show.transcript`].
+  record TranscriptOptions
     --- The most lines shown of one tool result or call input; nil for all of them.
     most_lines?: integer
     --- The zone of the times in a transcript; nil for UTC.
@@ -303,6 +303,16 @@ function Show.text(out: function(line: string), err: function(line: string), lay
   end
 end
 
+--- A message of a session as the object that `cosmic agent show --json` and `ask --json` print of it: `type`, the message as the API
+--- takes it, and, where they are known, `at`, when it came, as RFC 3339 writes it in UTC, and the `model` that wrote it. [`Show.records`]
+--- reads such objects.
+function Show.message(message: Json.Value, at?: integer, model?: string): mut {string: Json.Value}
+  local out: mut {string: Json.Value} = { type = "message", message = message }
+  if at ~= nil then out["at"] = Time.format_rfc3339(at, nil, { digits = 3 }) end
+  if model ~= nil then out["model"] = String.as_utf8(model) end
+  return out
+end
+
 --- The JSON object `cosmic agent ask --json` writes for `e`, or nil for one it writes nothing of (text, which the
 --- message that holds it carries): `{type = "delta", text, index}` for a piece of the model's words (text only) as they arrive,
 --- `{type = "tool", name, input}`, `{type = "result", name, is_error}`, `{type = "blocked", name, caller, reason}`,
@@ -318,7 +328,7 @@ local function object_of(e: Agent.Event): Json.Value?
   if e.kind == "blocked" then
     return { type = "blocked", name = e.name, caller = e.caller, reason = e.reason }
   end
-  if e.kind == "message" then return { type = "message", message = e.message } end
+  if e.kind == "message" then return Show.message(e.message, e.at, e.model) end
   if e.kind == "request" then
     local q = e.request
     local usage: mut {string: Json.Value} = { model = q.served or q.model, status = q.status, ms = q.ms }
@@ -375,54 +385,6 @@ local function fence(text: string, info: string, most?: integer): string
   return mark .. info .. "\n" .. body .. tail .. "\n" .. mark
 end
 
---- Session `history` ([`Sessions.read`]) as Markdown: a heading, then each message under its role with its text, its
---- thinking in a quote, each tool call and each result in a fence, and what a reply cost.
----
----     local db = assert(Sessions.open(":memory:"))
----     local id = assert(Sessions.start(db, "/", "m", 0))
----     assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
----     local history = assert(Sessions.read(db, id))
----     print(Show.session(history)) -- starts with # Session 1
-function Show.session(history: Sessions.History, options?: Show.SessionOptions): string
-  local most = options and options.most_lines
-  local out: mut {string} = {}
-  table.insert(out, "# Session " .. tostring(history.id))
-  table.insert(out, string.format("%s, started %s UTC, %s, $%.3f", safe(history.cwd), history.started,
-    safe(history.model), history.cost))
-  for _, m in ipairs(history.messages) do
-    local title = "## " .. safe(m.role):gsub("%s", " ")
-    local u = m.usage
-    if u ~= nil then
-      local price = ""
-      local spent = u.cost
-      if spent ~= nil then price = string.format(", $%.4f", spent) end
-      title = title .. string.format(" (%s, %d in, %d out, %d cached, %d ms%s)", safe(u.model), u.input_tokens,
-        u.output_tokens, u.cache_read, u.ms, price)
-    end
-    table.insert(out, title)
-    for _, p in ipairs(m.parts) do
-      if p.kind == "text" then
-        table.insert(out, safe(p.text))
-      elseif p.kind == "thinking" then
-        local quoted: mut {string} = {}
-        for _, line in ipairs(lines_of(safe(p.text))) do
-          table.insert(quoted, "> " .. line)
-        end
-        table.insert(out, table.concat(quoted, "\n"))
-      elseif p.kind == "tool_use" then
-        table.insert(out, "Call `" .. safe(p.name or "?"):gsub("[`\n]", " ") .. "`:")
-        table.insert(out, fence(p.input or "{}", "json", most))
-      elseif p.kind == "tool_result" then
-        table.insert(out, if p.is_error == true then "Result (error):" else "Result:" end)
-        table.insert(out, fence(p.text, "", most))
-      else
-        table.insert(out, "(" .. safe(p.kind) .. ")")
-      end
-    end
-  end
-  return table.concat(out, "\n\n") .. "\n"
-end
-
 --- The column after `text`, in which a tab goes on to the next fourth one.
 local function column(text: string): integer
   local at = 0
@@ -472,8 +434,7 @@ local function quoted(text: string): string
 end
 
 --- What takes each message of a session, as the API takes it, with when it came and who answers, where they are known, and gives
---- what happened, in order. A call is given once its result is there. For a program that shows a session in its own way:
---- `cosmic agent --transcript talk.jsonl` writes each as a line of JSON ([`Show.line`]).
+--- what happened, in order. A call is given once its result is there. For a program that shows a session in its own way.
 ---
 ---     local read = Show.records()
 ---     print(read({ role = "user", content = "hi" })[1]!.text) -- hi
@@ -517,28 +478,16 @@ function Show.records(): function(message: Json.Value, at?: integer, model?: str
   end
 end
 
---- `one` as a line of JSON, with no line break. Its time is as RFC 3339 writes it in `zone`, UTC with none.
-function Show.line(one: Show.Record, zone?: Time.Zone): string
-  local out: mut {string: Json.Value} = { kind = one.kind, text = one.text }
-  local at, failed = one.at, one.failed
-  if at ~= nil then out["at"] = Time.format_rfc3339(at, zone or Time.UTC) end
-  if failed ~= nil then out["failed"] = failed end
-  for name, value in pairs({ model = one.model, tool = one.tool, title = one.title, code = one.code, input = one.input }) do
-    out[name] = value
-  end
-  return assert(Json.encode(out))
-end
-
 --- What writes each record of a session to `out` as Markdown, for a transcript that grows: the user's words are a block quote, the
 --- agent's are plain, with its own quotes two levels deep or more, and each call is a `<details>` whose summary is its title. Its input
---- and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text, and [`Show.session`] tells what each request cost too.
+--- and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text.
 ---
 --- A divider, a rule and the time in `zone` as RFC 3339 writes it, stands before the first record that has a time, the first of a new
 --- day, and one that comes an hour or more after the one before.
 ---
 ---     local write = Show.transcript(function(text: string) io.write(text) end)
 ---     write({ kind = "user", text = "hi" }) -- writes > hi
-function Show.transcript(out: function(text: string), options?: Show.SessionOptions): function(one: Show.Record)
+function Show.transcript(out: function(text: string), options?: Show.TranscriptOptions): function(one: Show.Record)
   local most = options and options.most_lines
   local zone = (options and options.zone) or Time.UTC
   local begun = false
@@ -576,7 +525,7 @@ function Show.transcript(out: function(text: string), options?: Show.SessionOpti
       end
       fold(one.title or "", parts)
     else
-      put("> (" .. one.text .. ")")
+      put(quoted("(" .. one.text .. ")"))
     end
   end
 end

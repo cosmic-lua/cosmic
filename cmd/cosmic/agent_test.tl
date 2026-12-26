@@ -364,8 +364,12 @@ local function test_sessions_are_kept_and_go_on()
   assert(cli({ "sessions", "x" }, KEYED, {}).code == Flags.REFUSED)
   -- show prints a kept session as Markdown: by --session, or the newest here.
   local shown = cli({ "show", "--session", id }, KEYED, {})
-  assert(shown.code == 0 and shown.out:find("# Session " .. id .. "\n", 1, true) == 1, shown.out)
-  assert(shown.out:find("## user\n\nfirst\n", 1, true) ~= nil and shown.out:find("## assistant", 1, true) ~= nil, shown.out)
+  local time = "%*%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d[+-]%d%d:%d%d%*"
+  assert(shown.code == 0 and shown.out:find("^" .. time .. "\n\n> first\n\none\n\n> second\n\ntwo\n\n> third\n\nthree$") == 1, shown.out)
+  local lines = cli({ "show", "--session", id, "--json" }, KEYED, {})
+  local reply, _ = Json.decode(assert(lines.out:match("^[^\n]*\n([^\n]*)\n")))
+  local second = Json.object_of(reply) or {}
+  assert(second["type"] == "message" and second["model"] == "claude-sonnet-5-6" and tostring(second["at"]):find("^20%d%d%-.*Z$") == 1, lines.out)
   assert(cli({ "show" }, KEYED, {}).code == 0)
   assert(cli({ "show", "--session", "999" }, KEYED, {}).err:find("no session 999", 1, true) ~= nil)
   assert(cli({ "show", "--session", "x" }, KEYED, {}).code == Flags.REFUSED)
@@ -389,38 +393,6 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0, r.err)
   local kept_apart, _ = Json.to_array(sent(a, 1)["messages"])
   assert(kept_apart ~= nil and #kept_apart == 9, "the fork's turn stays out of the session it copied")
-  -- --transcript has the session as Markdown, from its start where it goes on, and replaces what was in the file.
-  local talk = home .. "/talk.md"
-  assert(Fs.write(talk, "old"))
-  r = cli({ "ask", "--continue", "--transcript", talk, "eighth" }, KEYED, { text_reply("eight") })
-  -- The dividers are left out, as a test may run over midnight.
-  local function read_talk(): string
-    local text, time = assert(Fs.read(talk)), "%*%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d[-+Z:%d]+%*\n\n"
-    assert(text:find(time) ~= nil, text)
-    return (text:gsub("%-%-%-\n\n" .. time, ""):gsub("^" .. time, ""))
-  end
-  local wrote = read_talk()
-  -- It is the fork, whose copied messages have no time: the first divider comes before the first of its own.
-  assert(assert(Fs.read(talk)):find("\n%-%-%-\n\n%*%d[^\n]+%*\n\n> sixth\n") ~= nil and r.code == 0 and wrote:find("^> first\n") ~= nil, r.err .. wrote)
-  assert(wrote:find("\n\n> eighth\n\neight\n$") ~= nil, wrote)
-  r = cli({ "chat", "--transcript", talk }, KEYED, { text_reply("a"), text_reply("b") }, { "x", "y" })
-  wrote = read_talk()
-  assert(wrote == "> x\n\na\n\n> y\n\nb\n", wrote)
-  -- A session that does not start leaves the file; a link is not followed; and the file is its owner's alone.
-  assert(cli({ "ask", "--transcript", talk, "--session", "999", "x" }, KEYED, {}).code == 5 and read_talk() == wrote)
-  assert(Fs.chmod(talk, 0x1a4))
-  r = cli({ "ask", "--transcript", talk, "z" }, KEYED, { text_reply("c") })
-  assert(r.code == 0 and (assert(Fs.lstat(talk)).mode & 0x1ff) == 0x180, r.err)
-  assert(Fs.write(home .. "/other", "kept"))
-  assert(Fs.remove(talk))
-  assert(Fs.symlink("other", talk))
-  r = cli({ "ask", "--transcript", talk, "z" }, KEYED, { text_reply("c") })
-  assert(r.code == 5 and r.err:find("it is a link", 1, true) ~= nil and Fs.read(home .. "/other") == "kept", r.err)
-  local records = home .. "/talk.jsonl"
-  r = cli({ "chat", "--transcript", records }, KEYED, { text_reply("a") }, { "x" })
-  assert(r.code == 0 and assert(Fs.read(records)):find('^{"at":"[^"]+","kind":"user","text":"x"}\n{"at":"[^"]+","kind":"agent","model":"[^"]+","text":"a"}\n$') ~= nil, r.err)
-  r = cli({ "ask", "--transcript", home .. "/no/talk.md", "x" }, KEYED, {})
-  assert(r.code == 5 and r.err:find("ask: --transcript: ", 1, true) ~= nil, r.err)
   -- The refusal of --new says what a run does without it.
   for _, sub in ipairs({ "ask", "chat", "rpc", "serve" }) do
     local gone = cli({ sub, "--new" }, KEYED, {})

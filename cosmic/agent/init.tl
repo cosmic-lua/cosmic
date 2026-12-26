@@ -279,6 +279,10 @@ local record Agent
     kind: MessageKind
     --- The message, as the API takes it.
     message: Json.Value
+    --- When it came, as [`Clock.now_ns`] gives it.
+    at: integer
+    --- The model that wrote it, where it is a reply.
+    model?: string
   end
 
   --- A request to the API ended, as it was kept: its tokens, cost and time.
@@ -749,8 +753,9 @@ end
 --- why, and `s` as it was, where it cannot be kept.
 local function add(s: Agent.Session, message: Json.Value): (true) | (nil, Failure)
   local db, id = s.db, s.id
+  local at = Clock.now_ns()
   if db ~= nil and id ~= nil then
-    local kept, why = Sessions.add(db, id, message, s.model)
+    local kept, why = Sessions.add(db, id, message, s.model, at)
     if not kept then return nil, why end
   end
   local messages = s.messages
@@ -758,7 +763,8 @@ local function add(s: Agent.Session, message: Json.Value): (true) | (nil, Failur
   if not s.holds_audio and Attachment.holds_audio({ message }) then s.holds_audio = true end
   local object = Json.object_of(message)
   if object ~= nil and begins_anew(object) then s.compacted_at = #messages end
-  tell(s, { kind = "message", message = message })
+  tell(s, { kind = "message", message = message, at = at,
+    model = if object ~= nil and object["role"] == "assistant" then s.model else nil end })
   return true
 end
 

@@ -117,7 +117,7 @@
 --- - `{"type":"session","id":7}` names the session. rpc adds
 ---   `unfinished` and `model`, which answers the next prompt.
 --- - `message`: a message joined the conversation, in the form the API
----   takes.
+---   takes, with `at`, when it came, and the `model` of a reply.
 --- - `tool`: a call starts (`name`, `input`).
 --- - `result`: a call ended (`name`, `is_error`).
 --- - `request`: a request ended (its model, status, ms, tokens and cost).
@@ -205,17 +205,12 @@
 ---   message, each tool's whole output, and each request with its usage
 ---   and cost (`cosmic docs cosmic.agent.sessions`). The model reads it
 ---   with Host.output and Host.history in run.
---- - `--transcript file` writes the session as Markdown too, for
----   `tail -f`, an editor or a viewer: first what was said before, where
----   the run goes on with a session, then each part once it is done.
----   Your words are a block quote, the agent's are plain text (a
----   quote of its own is two levels deep), and what it did is in `<details>`,
----   its long programs and outputs
----   cut (`cosmic agent show --full` has them whole). The file
----   holds what the tools read, so you alone can read it. A rule and
----   the time stand at a new day and after an hour's pause. A file named
----   `.jsonl` gets the records instead, one a line and nothing cut
----   ([`cosmic.agent.show`]'s `Record`), for a program that shows them.
+--- - `show` prints a session as Markdown: your words are a block quote,
+---   the agent's are plain text (a quote of its own is two levels deep),
+---   and what it did is in `<details>`, long programs and outputs cut.
+---   A rule and the time stand at a new day and after an hour's pause.
+---   With `--follow` it goes on as the session does, in another
+---   terminal, an editor or a viewer: `cosmic agent show --follow > talk.md`.
 --- - A run that ends mid-turn loses nothing: `cosmic agent resume` takes
 ---   the turn up again (`cosmic docs cosmic.agent`).
 --- - A program runs the loop itself with [`cosmic.agent`].
@@ -258,10 +253,6 @@ local mcp: Flags.Option = { value = "file",
 local run_text: Flags.Option = { value = "file",
   about = "what the model reads of the run tool, in place of the text `cosmic agent prompt` shows" }
 
-local transcript: Flags.Option = { value = "file",
-  about = "keep the whole session in this file as Markdown, each part added as it is done, what the agent did in <details>, " ..
-    "cut where it is long, or, where its name ends in .jsonl, as a JSON object a line; a file that is there is replaced" }
-
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}
   return {
@@ -269,7 +260,6 @@ local function session_spec(): mut {string: Flags.Option}
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--auto"] = auto, ["--grant"] = grant, ["--mcp"] = mcp,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
-    ["--transcript"] = transcript,
   }
 end
 
@@ -326,7 +316,9 @@ local command: Flags.Command = {
     sessions = { about = "the newest sessions in this directory",
       spec = { ["--json"] = { about = "print a JSON object per session, one a line" } } },
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
-      spec = { ["--session"] = { value = "id", about = "show the session of this id" }, ["--full"] = { about = "show every line of each tool result and call input" } } },
+      spec = { ["--session"] = { value = "id", about = "show the session of this id" }, ["--full"] = { about = "show every line of each tool result and call input" },
+        ["--follow"] = { about = "go on, and show each message as it comes, until Ctrl-C" },
+        ["--json"] = { about = "print each message as a line of JSON, as ask --json does, with nothing cut" } } },
     prompt = { about = "what the model reads before a prompt: the system prompt, the MCP servers and the run tool's text",
       spec = { ["--commands"] = commands, ["--modules"] = modules, ["--mcp"] = mcp, ["--run-text"] = run_text } },
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",

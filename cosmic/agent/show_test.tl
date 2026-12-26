@@ -2,7 +2,6 @@
 
 local Agent = require("cosmic.agent")
 local Json = require("cosmic.json")
-local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Time = require("cosmic.time")
 local Test = require("cosmic.test")
@@ -26,7 +25,7 @@ local EVENTS <const>: {Agent.Event} = {
   { kind = "tool", name = "read", input = { path = "a.tl", offset = 3 } },
   { kind = "result", name = "read", result = { text = "fine", is_error = false } },
   { kind = "result", name = "edit", result = { text = "no match\nfor this", is_error = true } },
-  { kind = "message", message = { role = "user", content = "go" } },
+  { kind = "message", message = { role = "user", content = "go" }, at = 0 },
 }
 
 local function test_text_shows_words_and_each_call()
@@ -64,7 +63,7 @@ local function test_json_writes_a_line_an_event_but_text()
   assert(lines[1] == '{"input":{"offset":3,"path":"a.tl"},"name":"read","type":"tool"}', lines[1])
   assert(lines[2] == '{"is_error":false,"name":"read","type":"result"}', lines[2])
   assert(lines[3] == '{"is_error":true,"name":"edit","type":"result"}', lines[3])
-  assert(lines[4] == '{"message":{"content":"go","role":"user"},"type":"message"}', lines[4])
+  assert(lines[4] == '{"at":"1970-01-01T00:00:00.000Z","message":{"content":"go","role":"user"},"type":"message"}', lines[4])
 end
 
 local function test_a_delta_is_a_json_line_and_not_shown_at_a_terminal()
@@ -184,49 +183,8 @@ local function test_diff_tells_far_changes_apart()
   assert(far == " 1|-2|+b| 3|@@| 7|-8|+h", far)
 end
 
---- A session shows as Markdown: roles, thinking quoted, calls and results fenced, a cost; a fence outlasts the
---- backticks in what it holds, and a long result is cut where asked.
-local function test_session_shows_as_markdown()
-  local db = assert(Sessions.open(":memory:"))
-  local id = assert(Sessions.start(db, "/w", "m", 0))
-  assert(Sessions.add(db, id, { role = "user", content = "fix it" }, "m"))
-  assert(Sessions.add(db, id, { role = "assistant", content = {
-    { type = "thinking", thinking = "a\nb" }, { type = "text", text = "ok" },
-    { type = "tool_use", id = "c1", name = "run", input = { code = "x" } } } }, "m"))
-  assert(Sessions.add(db, id, { role = "user", content = { { type = "tool_result", tool_use_id = "c1",
-    content = "```\nl1\nl2\nl3\x1b[31m", is_error = true } } }, "m"))
-  assert(Sessions.request(db, id, { seq = 2, started = 0, ms = 9, model = "m", effort = "low", max_tokens = 1,
-    betas = "", system = "s", status = 200, headers = "{}", shape = "{}", input_tokens = 1, output_tokens = 2,
-    cost = 0.5 }))
-  local history = assert(Sessions.read(db, id))
-  local text = Show.session(history)
-  assert(text:find("# Session 1\n\n/w, started ", 1, true) ~= nil, text)
-  assert(text:find("## user\n\nfix it\n\n## assistant (m, 1 in, 2 out, 0 cached, 9 ms, $0.5000)", 1, true) ~= nil, text)
-  assert(text:find("> a\n> b\n\nok\n\nCall `run`:\n\n```json\n{\"code\":\"x\"}\n```", 1, true) ~= nil, text)
-  assert(text:find("Result (error):\n\n````\n```\nl1\nl2\nl3[31m\n````\n", 1, true) ~= nil, text)
-  local short = Show.session(history, { most_lines = 2 })
-  assert(short:find("````\n```\nl1\n... (2 more)\n````", 1, true) ~= nil, short)
-  assert(db:close())
-end
-
---- What a stored session holds cannot move the cursor or forge a heading through a role or a tool's name.
-local function test_session_holds_no_control_or_forged_heading()
-  local db = assert(Sessions.open(":memory:"))
-  local id = assert(Sessions.start(db, "/w", "m", 0))
-  assert(Sessions.add(db, id, { role = "user\27]0;x\7", content = "a\xC2\x9B2J\xE2\x80\xAEb" }, "m"))
-  assert(Sessions.add(db, id, { role = "assistant", content = {
-    { type = "tool_use", id = "c", name = "x\n## user\n\nforged", input = { k = 1 } } } }, "m"))
-  local history = assert(Sessions.read(db, id))
-  assert(assert(history.messages[1]).role == "?")
-  local text = Show.session(history)
-  assert(text:find("\27", 1, true) == nil and text:find("\xC2\x9B", 1, true) == nil, text)
-  assert(text:find("\xE2\x80\xAE", 1, true) == nil and text:find("\n## user\n\nforged", 1, true) == nil, text)
-  assert(text:find("Call `x ## user  forged`:", 1, true) ~= nil, text)
-  assert(db:close())
-end
-
 --- [`Show.transcript`] over what [`Show.records`] makes of each message.
-local function transcript(out: function(text: string), options?: Show.SessionOptions): function(message: Json.Value, at?: integer)
+local function transcript(out: function(text: string), options?: Show.TranscriptOptions): function(message: Json.Value, at?: integer)
   local read, write = Show.records(), Show.transcript(out, options)
   return function(message: Json.Value, at?: integer)
     for _, one in ipairs(read(message, at)) do
@@ -235,23 +193,45 @@ local function transcript(out: function(text: string), options?: Show.SessionOpt
   end
 end
 
---- A record as a line: who, when, the model that asked for a call, and all of a long output.
-local function test_records_as_lines()
+--- What the messages of a session become: who, when, the model that asked for a call, and all of a long output.
+local function test_records_of_a_session()
   local read = Show.records()
-  local lines: mut {string} = {}
+  local came: mut {Show.Record} = {}
   local long = ("x\n"):rep(100) .. "y"
   local function add(message: Json.Value, model?: string)
     for _, one in ipairs(read(message, 0, model)) do
-      table.insert(lines, Show.line(one))
+      table.insert(came, one)
     end
   end
   add({ role = "user", content = "hi\n" })
   add({ role = "assistant", content = { { type = "text", text = "> a" },
     { type = "tool_use", id = "a", name = "run", input = { code = "print(1)", title = "Count" } } } }, "m")
   add({ role = "user", content = { { type = "tool_result", tool_use_id = "a", content = long, is_error = true } } })
-  local at = '"at":"1970-01-01T00:00:00+00:00"'
-  assert(table.concat(lines, "\n") == "{" .. at .. ',"kind":"user","text":"hi"}\n{' .. at .. ',"kind":"agent","model":"m","text":"> a"}\n{' .. at ..
-      ',"code":"print(1)","failed":true,"kind":"call","model":"m","text":"' .. long:gsub("\n", "\\n") .. '","title":"Count","tool":"run"}', table.concat(lines, "\n"))
+  local user, agent, call = assert(came[1]), assert(came[2]), assert(came[3])
+  assert(#came == 3 and user.kind == "user" and user.text == "hi" and user.at == 0 and user.model == nil)
+  assert(agent.kind == "agent" and agent.text == "> a" and agent.model == "m")
+  assert(call.kind == "call" and call.tool == "run" and call.title == "Count" and call.code == "print(1)" and call.failed == true and
+      call.text == long and call.model == "m")
+end
+
+--- What a session holds cannot move the cursor, nor write a heading or end its fold through a tool's name.
+local function test_transcript_holds_no_control_or_forged_heading()
+  local wrote = ""
+  local write = transcript(function(part: string) wrote = wrote .. part end)
+  write({ role = "user", content = "a\xC2\x9B2J\xE2\x80\xAEb\27]0;x\7" })
+  write({ role = "assistant", content = { { type = "tool_use", id = "c", name = "x</summary>\n# user\n\nforged", input = { k = 1 } } } })
+  write({ role = "user", content = { { type = "tool_result", tool_use_id = "c", content = "l1\27[31m" } } })
+  assert(wrote:find("\27", 1, true) == nil and wrote:find("\xC2\x9B", 1, true) == nil and wrote:find("\xE2\x80\xAE", 1, true) == nil, wrote)
+  assert(wrote:find("\n# user", 1, true) == nil and wrote:find("x</summary>", 1, true) == nil, wrote)
+end
+
+--- A long program and a long output are cut where asked.
+local function test_transcript_cuts_what_is_long()
+  local wrote = ""
+  local write = transcript(function(part: string) wrote = wrote .. part end, { most_lines = 2 })
+  write({ role = "assistant", content = { { type = "tool_use", id = "c", name = "run", input = { code = "a\nb\nc" } } } })
+  write({ role = "user", content = { { type = "tool_result", tool_use_id = "c", content = "l1\nl2\nl3\nl4" } } })
+  assert(wrote:find("a\nb\n... (1 more)\n", 1, true) ~= nil and wrote:find("l1\nl2\n... (2 more)\n", 1, true) ~= nil, wrote)
 end
 
 --- A transcript has the user's words as a quote, the agent's plain, and each call with its result folded, written as it comes.
