@@ -295,7 +295,7 @@ const tab = {
   talking: (home = SESSIONS) => talks().some(w => w.sessions === home && (w.chat.busy || w.due)) || in_terminal(home),
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
   /** What acts at the desktop for a program, an app, or a page that leads elsewhere, as an agent may: whoever takes it ends it. */
-  hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
+  hand() { const agent = tab.agent(null, null); agent.quiet = agent.line = true; working(); return agent; },
   /** Sends the words of `quote` to the chat with `remark`; without one, they wait there for what the person writes next. `terminal` ran the line, which the person `typed`, or a script did. */
   async comment(quote, remark, terminal, typed = true) {
     if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic key openrouter');
@@ -1551,7 +1551,7 @@ async function rule() {
   let said = '', wrong = '';
   try {
     if (await kernel.bytes(RULES)) {
-      const hand = Object.assign(tab.hand(), {from: RULES}), text = [new TextDecoder(), new TextDecoder()];
+      const hand = Object.assign(tab.hand(), {from: RULES, line: false}), text = [new TextDecoder(), new TextDecoder()];
       const program = kernel.start([RULES], {agent: hand, inside: true, env: {HOME: '/home/tab'}, out: (bytes, fd) => { const more = text[fd - 1].decode(bytes, {stream: true}); if (fd === 1) said = (said + more).slice(0, 1 << 20); else wrong = (wrong + more).slice(-2000); }});
       const late = setTimeout(() => { wrong = 'it took too long'; program.kill(); }, RULES_MOST_MS);
       try { if (await program.done) wrong ||= 'it failed'; else wrong = ''; } finally { clearTimeout(late); hand.end(); }
@@ -1777,7 +1777,7 @@ function teal(w) {
       if (window !== undefined) front(at);
       if (at && find !== undefined) seeks.open(at, [...String(find)].slice(0, FIND_MOST).join(''));
     },
-    hand: own => Object.assign(tab.hand(), {page: w, own: own === true, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null})});
+    hand: own => Object.assign(tab.hand(), {page: w, line: false, own: own === true, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null})});
   return w;
 }
 /** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, or a site, which `hand` asks for. */
@@ -1971,7 +1971,7 @@ function browse(url, from, {agent, title, html, id} = {}) {
   };
   /** Who asks the person where a page leads to another site. */
   let helper = null, noes = 0;
-  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`, noes}), rests = () => { helper?.end(); noes = helper?.noes ?? noes; helper = null; };
+  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, line: false, from: `the page ${named(w)}`, noes}), rests = () => { helper?.end(); noes = helper?.noes ?? noes; helper = null; };
   w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
