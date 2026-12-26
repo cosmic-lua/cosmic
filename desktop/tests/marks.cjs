@@ -4,7 +4,7 @@ const ok=(name,cond,seen)=>{console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n
 /** What the tests at a desk and on a phone both do. */
 const hands=p=>{
  const wait=ms=>p.waitForTimeout(ms),press=name=>p.locator('.pens').getByRole('button',{name,exact:true}).click();
- return {wait,press,
+ return {wait,press,middle,
   file:()=>p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('marks.svg')??new Uint8Array())),
   put:(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]),
   begin:()=>p.locator('.window.front .pencil').click(),
@@ -93,6 +93,22 @@ const phone=async()=>{
  ok('phone: a note below the keyboard is seen',field.y+field.height<=450,field);ok('phone: and is on its line',/the note "low" beside .*line 25$/.test((await h.titles()).at(-1)),await h.titles());
  await t.ctx.close();
 };
+/** Marks on the text of a terminal: they are part of what scrolls. */
+const terminal=async()=>{
+ const t=await start(L.dir+'/marks-terminal',{viewport:{width:402,height:812},deviceScaleFactor:2,hasTouch:true,isMobile:true}),{p}=t,h=hands(p),term='.first .term';
+ await p.evaluate(()=>tab.front().print(Array.from({length:90},(_,i)=>`row${i} of some\n`).join('')));await h.wait(300);await h.begin();await h.stroke(h.ring(await h.word(term,'row80')));
+ const at=await h.word(term,'row84');await h.press('Text');await p.touchscreen.tap(at.x+150,at.y+8);await p.keyboard.type('Bii');await p.keyboard.press('Enter');await h.wait(300);await h.press('Done');
+ ok('terminal: marks are where they were drawn',near((await h.seen(term))[0],h.middle(await h.word(term,'row80'))),await h.seen(term));
+ // No scroll event has come yet when both are looked at.
+ const both=await p.evaluate(()=>{const term=document.querySelector('.first .term'),mark=term.querySelector('[data-mark]'),off=()=>Math.round(term.getBoundingClientRect().top+1000-mark.getBoundingClientRect().top),was=off(),from=term.scrollTop;term.scrollTop-=137;return [off()-was,term.scrollTop-from];});
+ ok('terminal: and move with the text at once',both[0]===-137&&both[1]===-137,both);
+ const height=()=>p.evaluate(()=>document.querySelector('.first .term').scrollHeight),high=await height();await p.evaluate(()=>document.querySelector('.first .marks .on-text').parentNode.remove());ok('terminal: they add nothing to scroll',await height()===high,[high,await height()]);
+ await h.put('marks.svg',(await h.file())+' ');await h.wait(400);ok('terminal: what it prints does not have a note in it',!/Bii/.test(await t.text())&&!/Bii/.test(await p.evaluate(async()=>(await tab.desk.windows()[0].says()).text)));
+ await p.evaluate(()=>{document.querySelector('.first .term').scrollTop=0;});await p.locator('.window.front .seek').click();await p.locator('.find input').fill('bii');await h.wait(500);
+ const found=await p.evaluate(()=>{const term=document.querySelector('.first .term').getBoundingClientRect(),note=[...document.querySelectorAll('.first .marks text')].at(-1).getBoundingClientRect();return [document.querySelector('.find .count').textContent,note.top>term.top&&note.bottom<term.bottom];});ok('terminal: a note is found, and comes in sight',found.join()==='1 of 1,true',found);
+ await p.screenshot({path:L.dir+'/marks-found.png'});await p.keyboard.press('Escape');
+ await t.type('clear');await t.idle();await h.wait(300);ok('terminal: a clear leaves nothing to scroll',await p.evaluate(()=>{const term=document.querySelector('.first .term');return term.scrollHeight<=term.clientHeight;}));await t.ctx.close();
+};
 const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let kept=null;self.keyboard=height=>{kept=height?{height,offsetTop:0}:null;to.dispatchEvent(new Event('resize'));};
  for(const name of ['height','offsetTop','scale'])Object.defineProperty(to,name,{get:()=>kept?.[name]??real[name]});Object.defineProperty(self,'visualViewport',{value:to,configurable:true});})()`};
-desk().then(phone).catch(error=>{console.log('FAIL',error);process.exit(1);});
+desk().then(phone).then(terminal).catch(error=>{console.log('FAIL',error);process.exit(1);});
