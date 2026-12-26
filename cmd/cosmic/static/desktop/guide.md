@@ -233,6 +233,13 @@ see, select it and press Comment, or put `comment` behind a line:
 cosmic check 2>&1 | comment what do I do about this
 ```
 
+The pencil in a title bar, or `open pen`, lets you draw and write on a window or over all of them. Ask then takes what you marked to
+the agent. Two fingers zoom while you draw, as Ctrl with the wheel does. All of it is the file `marks.svg`, which says in words what each mark is on, and `rm marks.svg` wipes it off:
+
+```sh
+grep title marks.svg
+```
+
 An agent can also draw an app that stays. Ask one: "Make a side panel app that shows my agents."
 
 An app is a file in `apps`, and it opens again with the desktop. `open NAME` opens one that you closed, and `rm` ends it. If
@@ -244,7 +251,7 @@ Lock what this tab keeps with a passkey:
 cosmic lock
 ```
 
-See the version, and whether the lock and your networks are on. `cosmic update` loads a newer version when there is one:
+See the version, whether the lock and your networks are on, and what runs in your windows. `cosmic update` loads a newer version when there is one:
 
 ```sh
 cosmic status

@@ -19,6 +19,20 @@ export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(----
   .replace(/\b(glpat-|npm_|AIza|sk_live_|sk_test_|rk_live_|hf_|xai-|ya29\.|eyJ)[\w.-]{8,}/g, '$1…').replace(/\b(password|login|account)\s+(?!is\b|for\b|and\b|to\b)\S{6,}/gi, '$1 …')
   .replace(/([\w-]*(?:key|token|secret|pass|passw(?:or)?d|passwd|pwd|passphrase|auth|credential|cookie|signature)[\w-]*["']?(?:\s*[:=]|\s(?:\\\s)?)\s*)("[^"]*"?|'[^']*'?|[^\s,;&|]+)/gi, (all, name) => /[:=]\s*$/.test(name) && !/^(OLD)?PWD=/.test(name) || /^-/.test(name) ? name + '…' : all)
   .replace(/[\w+/=.-]{20,}/g, word => /\d/.test(word) && /[a-z]/i.test(word) && !word.split(/[/.-]/).every(part => /^([a-z]{0,20}|\d{1,4})$/i.test(part)) ? '…' : word);
+/** The parts, [from, to], of each of `nodes`, the text of one block, that `bare` leaves out: also of a word that stands in several, as its colors change. */
+export function barred(nodes) {
+  const whole = nodes.map(node => node.data).join(''), safe = bare(whole), out = new Map(nodes.map(node => [node, []]));
+  if (safe === whole) return out;
+  const words = new Set(safe.split(/\s+/)), gone = [...whole.matchAll(/\S+/g)].filter(([word]) => !words.has(word)).map(({0: word, index}) => [index, index + word.length]);
+  let at = 0, first = 0;
+  for (const node of nodes) {
+    const end = at + node.data.length;
+    while (first < gone.length && gone[first][1] <= at) first++;
+    for (let i = first; i < gone.length && gone[i][0] < end; i++) out.get(node).push([Math.max(gone[i][0], at) - at, Math.min(gone[i][1], end) - at]);
+    at = end;
+  }
+  return out;
+}
 
 /** Whether `text`, which the person wrote, seems to hold a key or a password. */
 const holds_key = text => {
@@ -424,15 +438,20 @@ export class Terminal {
       take();
       this.breaks++; this.later = [];
       if (this.talk?.works() && this.idle && !input.value && !this.holds) return this.talk.stop();
-      this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
-      this.asking = null; this.quiet = false; this.field();
-      this.idle = false; this.shell.interrupt();
+      this.breaks_off();
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
     else if (event.key === 'ArrowUp') { take(); if (this.at > 0) this.show(--this.at); }
     else if (event.key === 'ArrowDown') { take(); if (this.at < this.past.length) this.show(++this.at); }
     else if (event.key === 'Tab' && this.idle && input.value) { take(); this.complete(); }
+  }
+  /** Gives up what is typed, what is asked and the line that runs. */
+  breaks_off() {
+    const {input} = this;
+    this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
+    this.asking = null; this.quiet = false; this.field();
+    this.idle = false; this.shell.interrupt();
   }
   show(at) { this.to = null; this.input.value = this.past[at] ?? ''; this.input.setSelectionRange(this.input.value.length, this.input.value.length); }
   /** Finishes the word before the end of the line: a command, or a file. */

@@ -283,6 +283,8 @@ local class Desk
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
     if what == "feedback" then
+      -- Every start asks this. A desktop that never asked for an invite loads nothing for it: a part of cosmic that cannot load ends the node.
+      if self:kept("store.on") == "" and self:kept("store.ask") == "" then return { on = false } end
       local said, why = require("cmd.cosmic.tabos.feedback").news(self:store())
       if said == nil then return nil, why end
       return { on = self:kept("store.on") ~= "", said = said }
@@ -415,6 +417,11 @@ local class Desk
       if got == nil then return nil, why end
       return { text = got.text, question = got.question or "", words = true, held = got.held or "" }
     end
+    local runs: mut {Commands.Running} = {}
+    for i, one in ipairs(Json.array_of(ask["runs"]) or {}) do
+      local row = Json.object_of(one) or {}
+      runs[i] = { window = Json.string_of(row["window"]) or "", runs = Json.string_of(row["runs"]) or "" }
+    end
     local got, why = Commands.run({ read = function(name: string): string
       return self:kept(name)
     end,
@@ -453,7 +460,7 @@ local class Desk
         if got == nil then return nil, why end
         self.pkce = nil
         return got
-      end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true, page = Json.string_of(ask["page"]) or "" })
+      end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true, page = Json.string_of(ask["page"]) or "", runs = runs })
     if got == nil then return nil, why end
     local out: mut {string: Json.Value} = { text = got.text, seal = got.seal == true, before = got.before or "", link = got.link or "",
       question = got.question or "", begins = got.begins or "", ends = got.ends or "", update = got.update == true }
@@ -1097,6 +1104,8 @@ local class Desk
       local text = ask["text"]
       if not (text is string) then return nil, Failure.new("markdown takes a text") end
       return { html = Html.raw(Markdown.html(text)) }
+    elseif what == "marks" then
+      return require("cmd.cosmic.tabos.marks").answer(ask)
     elseif what == "highlight" then
       local text, name = ask["text"], ask["name"]
       if not (text is string) or not (name is string) then
