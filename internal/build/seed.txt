@@ -18,6 +18,7 @@ internal/build/test_names.tl
 internal/build/withheld.tl
 internal/cosmic/digests.tl
 internal/cosmic/library_names.tl
+internal/cosmic/measured.tl
 internal/cosmic/waits.tl
 lang/ast.tl
 lang/boundaries.tl
