@@ -203,7 +203,7 @@ try {
   echo.close();
   ok('a connection by TCP');
 
-  assert.equal(await text('/d1'), 'integer 7 number 0.5 text é null  blob ff00 | a a | integer n7 3 real 1 null 9223372036854775807 | changes 1 id 1 | refused | nothing of a batch that fails: 1 | stale 1');
+  assert.equal(await text('/d1'), 'integer 7 number 0.5 text é null  blob ff00 | a a | integer n7 3 real i1 null 9223372036854775807 | changes 1 id 1 | refused | nothing of a batch that fails: 1 | stale 1');
   assert.equal(await text('/kv'), 'false | é\0\xff kept | a/b? c0 | false');
   // Whoever has the program ask for an address of theirs reaches no store.
   assert.match(await text('/ask?https://stores.internal/kv/CACHE/values/c0'), /^403 /);

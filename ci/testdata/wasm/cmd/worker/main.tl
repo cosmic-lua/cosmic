@@ -94,7 +94,7 @@ local function d1(): string
     cells[i] = row:kind(i) .. " " .. (if row:kind(i) == "blob" then Codec.hex(row:blob(i)) else row:as_text(i) or "" end)
   end
   -- What is kept is what a file of SQLite keeps: a whole number stays one.
-  local kinds = assert(db:rows("SELECT typeof(?1), 'n' || ?1, 7 / ?2, typeof(?), ?4 = -1e300 * 1e10, typeof(?5), CAST(?6 AS TEXT) -- ?9",
+  local kinds = assert(db:rows("SELECT typeof(?1), 'n' || ?1, (7 / ?2) || '', typeof(?), 'i' || (?4 = -1e300 * 1e10), typeof(?5), CAST(?6 AS TEXT) -- ?9",
     { 7, 2, 2.0, -math.huge, Sqlite.NULL, math.maxinteger }))[1]!:texts()
   -- Two columns of one name are two.
   local same = assert(db:rows("SELECT 'a' AS x, 'a' AS x"))[1]!:texts()
@@ -116,8 +116,9 @@ local function kv(): string
   assert(cache:put("a/b?", "é\0\xc3\xbf", { ttl_seconds = 60 }))
   local kept = cache:get("a/b?")!
   assert(cache:put("c0", "x"))
-  assert(cache:put("big", ("x"):rep(17 << 20)))
-  assert(#(cache:get("big")! or "") == 17 << 20)
+  local big = ("x"):rep(17 << 20)
+  assert(cache:put("big", big))
+  assert(cache:get("big")! == big)
   assert(cache:delete("big"))
   local keys = assert(cache:keys())
   assert(cache:delete("a/b?"))
