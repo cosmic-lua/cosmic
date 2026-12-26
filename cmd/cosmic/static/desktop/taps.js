@@ -14,6 +14,14 @@ const whole = (line, most) => line.length <= most && !/[\p{Cc}\p{Cf}]|\s{3}/u.te
 /** The same for one that was entered, which may hold a key. */
 const shown = (line, most) => whole(line, most) && bare(line) === line;
 
+/** The directory where a terminal ran the line that printed what stands at `node`, `offset`, as `~/sub`; undefined where that is in no terminal. */
+export function ran_in(node, offset) {
+  const term = (node.nodeType === 1 ? node : node.parentElement)?.closest('.term'), all = document.createRange();
+  if (!term) return undefined;
+  all.setStart(term, 0); all.setEnd(node, offset);
+  return [...all.toString().matchAll(RAN)].at(-1)?.[1];
+}
+
 /** The text around the place of `event`, in what a terminal printed or a window shows: {before, after, at, mark(left, right)}, or null where there
  *  is none. `at` is the directory where a terminal ran the line that printed it, and `mark` the range of what was met. */
 function spot_at({clientX: x, clientY: y, target}) {
@@ -25,10 +33,10 @@ function spot_at({clientX: x, clientY: y, target}) {
   const node = at?.offsetNode ?? old?.startContainer, offset = at?.offset ?? old?.startOffset, part = node?.nodeType === 3 && node.parentElement.closest(BLOCKS);
   if (!part) return null;
   const until = from => { const all = document.createRange(); all.setStart(from, 0); all.setEnd(node, offset); return all.toString(); };
-  const start = until(part), text = part.textContent, {data} = node, term = part.closest('.term');
+  const start = until(part), text = part.textContent, {data} = node;
   return {
     before: start.slice(start.lastIndexOf('\n') + 1), after: text.slice(start.length).split('\n', 1)[0],
-    at: term ? [...until(term).matchAll(RAN)].at(-1)?.[1] : undefined,
+    at: ran_in(node, offset),
     // The mark stays in the piece that was met: a word is seldom in two colors.
     mark: (left, right) => {
       const range = document.createRange();
@@ -53,8 +61,8 @@ export function follow(desk, go) {
   });
 }
 
-/** Keeps the row in the terminal in front: `front()` is its window, `ruled()` whether the person has rules, which a word with a digit or a sign may be for, and `offer({before, after, at, line, now})` what a word gives, {word, lines, left, right}. */
-export function taps(desk, {front, offer, ruled}) {
+/** Keeps the row in the terminal in front: `front()` is its window, `ruled()` whether the person has rules, which a word with a digit or a sign may be for, and `offer({before, after, at, line, now})` what a word gives, {word, lines, left, right}. `remark(w)` is what takes a remark on a line in `w`, where a talk can. */
+export function taps(desk, {front, offer, ruled, remark}) {
   const row = Object.assign(document.createElement('div'), {id: 'words'});
   let offered = null, count = 0;
   const mark = range => { if (!self.CSS?.highlights) return; if (range) CSS.highlights.set('tapped', new Highlight(range)); else CSS.highlights.delete('tapped'); };
@@ -75,7 +83,7 @@ export function taps(desk, {front, offer, ruled}) {
     if (offered?.terminal !== terminal) { offered = null; mark(); }
     const last = [...new Set([...terminal.entered].reverse())].filter(line => shown(line, LONG)).slice(0, LINES_MOST);
     row.replaceChildren(...(offered
-      ? [...offered.lines.map(line => button(line, () => enters(terminal, line))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : [])]
+      ? [...offered.lines.map(line => button(line, () => enters(terminal, line))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : []), ...(remark(w) ? [button('Comment', () => remark(w)(offered.met))] : [])]
       : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line)))));
     row.classList.toggle('waits', !terminal.idle); row.scrollLeft = 0;
     if (row.parentNode !== w.body) w.body.append(row);
@@ -96,7 +104,7 @@ export function taps(desk, {front, offer, ruled}) {
       if (mine !== count || !terminal.idle) return;
       if (typing) { if (got.word) puts(terminal, got.word); return; }
       got.lines = got.lines.filter(one => whole(one, LONGEST));
-      offered = got.lines.length ? {...got, terminal} : null; mark(offered && met.mark(got.left.length, got.right.length)); draw();
+      offered = got.lines.length ? {...got, terminal, met: met.line} : null; mark(offered && met.mark(got.left.length, got.right.length)); draw();
     }).catch(() => {});
   }, true);
 }

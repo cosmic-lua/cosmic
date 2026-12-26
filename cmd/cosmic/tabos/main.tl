@@ -1110,6 +1110,13 @@ local class Desk
       local text, why = require("cmd.cosmic.tabos.desktop").said(kind, body)
       if text == nil then return nil, why end
       return { text = text }
+    elseif what == "line" then
+      local text, folder, at = ask["words"], ask["folder"], ask["at"]
+      if not (text is string and folder is string and at is string) then
+        return nil, Failure.new("line takes words, a folder and where the prompt stands")
+      end
+      local line = require("cmd.cosmic.tabos.line").of(text, folder, at)
+      return if line ~= nil then { line = line.text, runs = line.runs } else {} end
     elseif what == "settings" then
       -- The text of the settings `list`, or with a `text`, what that sets among them, or with `names`, what a new window of these names
       -- begins with: what the person's file of defaults gives it, and before that what was `chosen` for it, a value by its name.

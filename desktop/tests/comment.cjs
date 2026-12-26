@@ -38,5 +38,17 @@ const {start}=require('./agent.cjs');
  await t.type('open files');await p.waitForSelector('.window .ui-rows, .window[class*=apps], .window .body');await wait(1500);
  if(await select('.window:last-of-type .body','plan.md')){await comment('this one');ok('words of an app',/in window \w+, "Files"/.test(await mine()),await mine());}else ok('words of an app',false);
  const model=await p.evaluate(()=>getSelection().isCollapsed);ok('the selection is gone',model);
+ // Run enters one line, in the folder of its file, and leaves several at the prompt. Open is there for what names something.
+ const there=async()=>{await wait(500);return p.evaluate(()=>[...document.querySelectorAll('#selected:not([hidden]) button:not([hidden])')].map(one=>one.textContent).join());};
+ await p.evaluate(()=>{const w=(name,text)=>tab.kernel.write(name,new TextEncoder().encode(text));return Promise.all([w('my dir/how.txt','wc -w how.txt\nls\n'),w('page.html','<p>the grebe dives</p>')]);});
+ await p.evaluate(()=>tab.desk.view('my dir/how.txt'));const how='.window:has(h2[title^="my dir"]) pre.text, .window.front pre.text';await p.waitForSelector(how);
+ await select(how,'wc -w how.txt');ok('a line can run',await there()==='Run,Comment',await there());await p.click('#run');await wait(700);await t.idle();ok('and does so beside its file',/\(cd ~\/'my dir' && wc -w how\.txt\)\s+4 how\.txt/.test(await t.text()),(await t.text()).slice(-300));
+ await p.evaluate(how=>{const w=tab.desk.windows().find(w=>w.path==='my dir/how.txt');tab.desk.front(w);const e=w.body.querySelector('pre.text');getSelection().selectAllChildren(e);},how);await there();await p.click('#run');await wait(500);
+ ok('two lines wait at the prompt',await p.locator('.window.first .live input').inputValue()==="(cd ~/'my dir' && wc -w how.txt; ls)",await p.locator('.window.first .live input').inputValue());await p.locator('.window.first .live input').fill('');
+ await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.path==='my dir/how.txt')));await select(how,'how.txt');ok('a name can be opened',/^Open/.test(await there()),await there());
+ // A page in a frame tells what is selected there. It cannot have it run.
+ await p.evaluate(()=>tab.desk.view('page.html'));let inner;for(let i=0;i<100&&!inner;i++){await wait(100);for(const f of p.frames())if(f!==p.mainFrame()&&await f.evaluate(()=>/grebe/.test(document.body?.innerText)&&!document.querySelector('iframe')).catch(()=>false))inner=f;}
+ await inner.locator('p').click();await inner.evaluate(()=>getSelection().selectAllChildren(document.querySelector('p')));ok('words of a page in a frame',await there()==='Comment',await there());await p.click('#comment');await wait(300);
+ ok('and where they are from',await p.locator('.quotes p span').innerText()==='the grebe dives');
  await t.ctx.close();
 })().catch(e=>{console.log('FAIL',e);process.exit(1);});
