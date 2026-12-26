@@ -1661,7 +1661,7 @@ local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
   local tell = r.tell_auto
   if tell ~= nil then tell(on) end
   local unasked = "pushes, pull requests and MCP calls are made with no question"
-  r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model judges each new host and path, push, pull request and MCP call"
+  r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model judges each new host, path to read, push, pull request and MCP call"
     elseif asks(r, got) then "off: you are asked about each new host and path, and " .. unasked
     else "off: each new host stays closed, and " .. unasked end))
   return true
@@ -2333,7 +2333,7 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   end
   if gives(open) then return nil, real ~= nil and gives(covered(now, real)) end
   -- A grant below another takes its place there, so it gives what that one gave too.
-  local wanted, why = AgentGrant.wanted(request.path, request.letters .. (open or ""), here, r.io.env("HOME"), r.io.env("PATH"))
+  local wanted, why = AgentGrant.wanted(request.path, request.letters .. (open or ""), here, r.io.env("HOME"))
   if wanted == nil then return tostring(why), false end
   local grant = wanted.path .. ":" .. wanted.letters
   local refused_before = openings.refused[grant]
@@ -2367,7 +2367,8 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   end
   local function person(left?: string): string?, boolean
     if asker == nil then
-      return no("nobody is there to ask: tell the user, who can start the session with --grant " .. grant .. ".")
+      return no("nobody is there to ask: tell the user, who can start the session with --grant " .. grant .. "." ..
+          (if judged ~= nil and left == AgentGrant.WRITTEN then ' Auto mode may open it to read ("r"), not to write.' else "" end))
     end
     local said = asker:once("the agent wants to " .. wanted.does,
       "Open it until this chat ends? What the agent left running then ends.", left)

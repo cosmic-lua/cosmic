@@ -511,11 +511,11 @@ These flags change it:
   say more. A snippet can also ask for a path as the session runs, with
   `Host.request_access(path, "r")`: a `chat` at a terminal asks you, and
   `--auto` asks the judge. A directory opens with all that is in it,
-  hidden files too. The judge decides alone only on a path in your home
-  with no hidden name in the path itself, and on writing only where no
-  git repository is and no program of your `PATH`, nor what a link there leads to; the rest it leaves to
-  you. After a yes the session starts again with the path open, and goes
-  on with the same turn: programs that a snippet left running end, MCP
+  hidden files too. The judge decides alone only on a path to read (or
+  to run programs of) in your home, with no hidden name in the path
+  itself. The rest, and each path to be written, it leaves to you.
+  After a yes the session starts again with the path open, and goes on
+  with the same turn: programs that a snippet left running end, MCP
   servers start anew, and so does a `--budget`. One run opens at most 16
   paths. After a no the same request is not heard again until you
   write, and after three none is.
@@ -684,8 +684,8 @@ these, so its counts differ:
   `--session <id>` another.
 - `--transcript talk.md` writes the session to a file as Markdown while
   it runs, for `tail -f`, an editor or a viewer. Each part is added at
-  the end once it is done, and what the agent did is folded in
-  `<details>`. With `--continue` the file begins with what was said
+  the end once it is done. Your words are a block quote, the agent's
+  are plain text, and what it did is folded in `<details>`. With `--continue` the file begins with what was said
   before. A file that is there is replaced.
 - A tool output too long to give the model is cut, and a note atop it
   names the output's id. In a `run` program, `Host.output(id)` reads

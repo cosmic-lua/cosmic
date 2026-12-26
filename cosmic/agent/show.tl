@@ -412,36 +412,38 @@ local function closed(text: string): string
   return if open ~= nil then text .. "\n" .. open else text end
 end
 
---- What writes each message of a session, as the API takes it, to `out` as Markdown, for a transcript that grows: what is said under a
---- heading of its role, one for all that comes from one side, and each call with its result in a `<details>` whose summary is the
---- call's title. A call is written once its result is there. Its input and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a
---- text, and [`Show.session`] tells what each request cost too.
+--- `text` as a block quote, whose marks also hold in it a fence or an element that it leaves open.
+local function quoted(text: string): string
+  return "> " .. text:gsub("\n", "\n> "):gsub("> \n", ">\n")
+end
+
+--- What writes each message of a session, as the API takes it, to `out` as Markdown, for a transcript that grows: the user's words are
+--- a block quote, the agent's are plain, and each call with its result is a `<details>` whose summary is the call's title. A call is
+--- written once its result is there. Its input and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text, and
+--- [`Show.session`] tells what each request cost too.
 ---
 ---     local write = Show.transcript(function(text: string) io.write(text) end)
----     write({ role = "user", content = "hi" }) -- writes ## user, an empty line and hi
+---     write({ role = "user", content = "hi" }) -- writes > hi
 function Show.transcript(out: function(text: string), options?: Show.SessionOptions): function(message: Json.Value)
   local most = options and options.most_lines
-  local speaker = ""
+  local begun = false
   local calls: mut {string: Sessions.Part} = {}
-  local function put(role: string, text: string)
-    if role ~= speaker then
-      out((if speaker == "" then "" else "\n" end) .. "## " .. safe(role) .. "\n")
-      speaker = role
-    end
-    out("\n" .. text .. "\n")
+  local function put(text: string)
+    out((if begun then "\n" else "" end) .. text .. "\n")
+    begun = true
   end
   local function fold(summary: string, parts: {string})
     local line = safe(summary):gsub("%s+", " "):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
-    put("assistant", "<details>\n<summary>" .. line .. "</summary>\n\n" .. table.concat(parts, "\n\n") .. "\n\n</details>")
+    put("<details>\n<summary>" .. line .. "</summary>\n\n" .. table.concat(parts, "\n\n") .. "\n\n</details>")
   end
   return function(message: Json.Value)
     for _, m in ipairs(Sessions.messages({ message })) do
       for _, p in ipairs(m.parts) do
         local words = String.trim(safe(p.text))
         if p.kind == "text" then
-          if words ~= "" then put(m.role, closed(words)) end
+          if words ~= "" then put(if m.role == "user" then quoted(words) else closed(words) end) end
         elseif p.kind == "thinking" then
-          if words ~= "" then fold("Thought", { "> " .. words:gsub("\n", "\n> ") }) end
+          if words ~= "" then fold("Thought", { quoted(words) }) end
         elseif p.kind == "tool_use" then
           calls[p.call or ""] = p
         elseif p.kind == "tool_result" then
@@ -456,7 +458,7 @@ function Show.transcript(out: function(text: string), options?: Show.SessionOpti
           end
           fold(Show.title(input) or (if name == "run" then "Ran a program" else name .. " " .. Show.input(input) end), parts)
         else
-          put(m.role, "(" .. safe(p.kind) .. ")")
+          put((if m.role == "user" then "> (" else "(" end) .. safe(p.kind) .. ")")
         end
       end
     end

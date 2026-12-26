@@ -108,11 +108,6 @@ local record shared_verdicts
     used: mut {string}
     --- Keys the run failed under, whose rows go.
     failed: mut {string}
-    --- The digest of the bytes of each closure store the run keyed a
-    --- test by, by the store's address ([`internal.build.closure_store`]'s
-    --- `address`): kept, or stamped as relied on, so a checkout without
-    --- the store keys its tests without writing it ([`store_digest`]).
-    stores?: mut {string:string}
     --- What the tests that ran the program and passed read, and the `rest_key` of each that did not pass or whose
     --- reads are not known, whose row goes.
     mut reads?: mut {Read}
@@ -155,14 +150,6 @@ local kept_ns <const> = shared_sqlite.KEPT_NS
 --- the file never empties this one's; nor does this one empty the
 --- tables observation-keyed runs shared (`prepare`).
 local declared <const> = cache_formats.declared
-
---- The table of what each closure store's bytes digest to, by its
---- address: `stores_v1`. An address digests everything a store's bytes
---- follow from -- its rows, the code that writes it and the runtime that
---- runs that code ([`internal.build.test_key`]'s `address_stores`) -- so one address
---- names one store's bytes wherever it is written, and a checkout can
---- key a test by a store it has not written. Bounded as `declared` is.
-local stores <const> = cache_formats.stores
 
 --- The table of what each test that runs the program read of its modules: `observed_v1`. A row names the verdict it
 --- was reached with, and is stamped as relied on whenever that is, so the two are kept and dropped together.
@@ -241,9 +228,9 @@ end
 local function prepare(db: Sqlite.Handle): boolean, string
   local rows, trouble = db:rows(
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('" .. declared ..
-      "', '" .. stores .. "', '" .. observed .. "')")
+      "', '" .. observed .. "')")
   if rows == nil then return false, shared_sqlite.unsettled("list the tables", trouble) end
-  if #rows > 2 then
+  if #rows > 1 then
     local named, named_trouble = has_parts(db)
     if named == nil then return false, named_trouble end
     if named then return true, "" end
@@ -306,17 +293,6 @@ end
 function shared_verdicts.holds_reads(cache: shared_verdicts.Cache): boolean
   local rows, _ = cache.db:rows("SELECT 1 FROM " .. observed .. " LIMIT 1")
   return rows == nil or #rows > 0
-end
-
---- The digest of the bytes of the closure store at `address`, as a run
---- that had it kept it (`settle`), or nil.
-function shared_verdicts.store_digest(cache: shared_verdicts.Cache,
-                                      address: string): string?, string
-  local rows, trouble = cache.db:rows(
-    "SELECT digest FROM " .. stores .. " WHERE address = ?1", { text(address) })
-  if rows == nil then return nil, tostring(trouble) end
-  if rows[1] == nil then return nil, "" end
-  return rows[1]:text(1), ""
 end
 
 --- How many rows the cache holds, and how many are of a test in
@@ -478,25 +454,7 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
         { text(read.rest_key), { blob = names }, text(read.digest), text(read.verdict), { integer = now_ns } })
       if not ok then return false, shared_sqlite.unsettled("keep reads", trouble) end
     end
-    local stored = owed.stores or {}
-    local addresses: mut {string} = {}
-    for address in pairs(stored) do
-      addresses[#addresses + 1] = address
-    end
-    table.sort(addresses)
-    -- A digest here that differs from the run's for the same address
-    -- was reported by the run as an error ([`internal.build.test_key`]'s
-    -- `mismatched`), which says the run's replaces it.
-    for _, address in ipairs(addresses) do
-      -- `addresses` holds the keys of `stored`, which nothing changes here.
-      local digest = assert(stored[address], "an address listed from the keys of stored has a digest")
-      local ok, trouble = db:run("INSERT OR REPLACE INTO " .. stores ..
-          " (address, digest, used_ns) VALUES (?1, ?2, ?3)",
-        { text(address), text(digest), { integer = now_ns } })
-      if not ok then return false, shared_sqlite.unsettled("keep a store's digest", trouble) end
-    end
-    local bounds: {Bound} = { { name = declared, key = "key" }, { name = stores, key = "address" },
-      { name = observed, key = "rest_key" } }
+    local bounds: {Bound} = { { name = declared, key = "key" }, { name = observed, key = "rest_key" } }
     for _, bound in ipairs(bounds) do
       local name, key = bound.name, bound.key
       local aged, age_trouble = db:run("DELETE FROM " .. name .. " WHERE used_ns < ?1",

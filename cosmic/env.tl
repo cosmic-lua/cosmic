@@ -93,8 +93,6 @@ local record Env
     "COSMIC_TEST_SANDBOX"
     --- For a test of the runner alone: "1" fails each copy that writes closure stores.
     "COSMIC_TEST_STORE_COPIES_FAIL"
-    --- For a test of the runner alone: the core the store is keyed to.
-    "COSMIC_TEST_STORE_RUNTIME"
     --- For a test of the runner alone: salts the store key.
     "COSMIC_TEST_STORE_SALT"
     --- The seconds a test may run.

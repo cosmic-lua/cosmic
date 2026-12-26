@@ -118,7 +118,7 @@ local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   end
   for _, mode in ipairs({ "write", "off" }) do
     local wrote = assert(Fs.read(base .. "/" .. mode .. ".md"))
-    assert(wrote:find("^## user\n\nhi\n\n## assistant\n\n<details>\n<summary>Ran a program</summary>\n") ~= nil and
+    assert(wrote:find("^> hi\n\n<details>\n<summary>Ran a program</summary>\n") ~= nil and
         wrote:sub(-6) == "\ndone\n", wrote)
   end
   assert(bodies[2]!:find("PATH=", 1, true) ~= nil and bodies[4]!:find("HOME=", 1, true) ~= nil, bodies[4])
@@ -772,7 +772,8 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
     'local ok, why = pcall(Host.request_access, "../home/.hidden", "r")\nprint(ok, why)',
     'Host.request_access("../home/data", "r")\nprint((require("cosmic.fs").read("../home/data/a.txt")))',
     'local Fs = require("cosmic.fs")\nprint((Fs.read("../home/data/a.txt")), (Fs.write("../home/data/b.txt", "b")), (Fs.read("../home/other/a.txt")))',
-    'Host.request_access("../home/other", "rwc")\nHost.reply("ANSWER")',
+    'print(pcall(Host.request_access, "../home/other", "rwc"))\nprint(pcall(Host.request_access, "../home/data", "rwc"))',
+    'Host.reply("ANSWER")',
   }
   local judges: mut {string} = {}
   local seen: mut {string} = {}
@@ -785,8 +786,8 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
     return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(#seen), name = "run",
       input = { code = steps[#seen] or "" } } }, stop_reason = "tool_use" }))
   end)
-  assert(ran.code == 0 and #seen == 4 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. " " .. tostring(#seen) .. ": " .. ran.err)
-  assert(#judges == 2 and judges[1]:find("read the directory", 1, true) ~= nil and judges[1]:find("/home/data", 1, true) ~= nil and
+  assert(ran.code == 0 and #seen == 5 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. " " .. tostring(#seen) .. ": " .. ran.err)
+  assert(#judges == 1 and judges[1]:find("read the directory", 1, true) ~= nil and judges[1]:find("/home/data", 1, true) ~= nil and
       judges[1]:find("PERSON-WORDS", 1, true) ~= nil, judges[1])
   local second, third, fourth = seen[2], seen[3], seen[4]
   assert(second:find("nobody is there to ask", 1, true) ~= nil, second)
@@ -795,8 +796,15 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
   -- The transcript goes on in the file that the first start had.
   local talk = assert(Fs.read(base .. "/talk.md"))
-  assert(select(2, talk:gsub("PERSON%-WORDS", "")) == 1 and select(2, talk:gsub("\n<details>\n", "")) == 4 and
-      select(2, talk:gsub("\n</details>\n", "")) == 4 and talk:find("INSIDE\tnil\tnil", 1, true) ~= nil, talk)
+  assert(select(2, talk:gsub("PERSON%-WORDS", "")) == 1 and select(2, talk:gsub("\n<details>\n", "")) == 5 and
+      select(2, talk:gsub("\n</details>\n", "")) == 5 and talk:find("INSIDE\tnil\tnil", 1, true) ~= nil, talk)
+  -- One to be written is the person's to open, whatever the judge would say, one that is open to read too.
+  for _, dir in ipairs({ "other", "data" }) do
+    assert(seen[5]!:find("--grant " .. base .. "/home/" .. dir .. ":rwc", 1, true) ~= nil, seen[5])
+  end
+  -- That reading would do is said only where the judge may open it, and it is closed.
+  assert(second:find("Auto mode may open", 1, true) == nil, second)
+  assert(select(2, seen[5]!:gsub("Auto mode may open", "")) == 1, seen[5])
   assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
 end
 

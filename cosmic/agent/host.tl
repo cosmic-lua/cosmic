@@ -799,9 +799,9 @@ function Host.github_pr(pull: Host.NewPull): Host.Pull
 end
 
 --- Asks to have `path`, a file or directory outside the working directory, opened to the snippets: `letters` are of `r`
---- (read), `w` (write), `x` (run) and `c` (create and remove). The user decides, or the judge of auto mode for them. It
---- holds from the next tool call on, not in this snippet, and what this one left running ends. Raises where it stays
---- closed.
+--- (read), `w` (write), `x` (run) and `c` (create and remove). The user decides, or the judge of auto mode for
+--- them, which opens nothing to be written. It holds from the next tool call on, not in this snippet, and what this one left
+--- running ends. Raises where it stays closed.
 --- @entry an agent's snippet calls it by name
 function Host.request_access(path: string, letters: string)
   local got, why = Host.call("access.request", { path = path, letters = letters })
