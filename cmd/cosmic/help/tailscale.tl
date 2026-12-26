@@ -46,7 +46,7 @@
 --- own, in this process, and serves a proxy into it on the loopback. A
 --- machine with no Tailscale installed (no root, no TUN device, no
 --- route or DNS change) reaches the tailnet's nodes and services through
---- it. A program does the same with [`cosmic.tailnet.proxy`].
+--- it. A program does the same with [`cosmic.net.router`].
 ---
 --- The first run prints a URL to sign the node in. Open it and sign in
 --- as the user the tailnet should see. The node keeps its keys in
