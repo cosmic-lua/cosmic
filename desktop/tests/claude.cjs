@@ -11,7 +11,7 @@ fs.rmSync(OUT,{recursive:true,force:true});fs.mkdirSync(OUT+'/empty',{recursive:
 const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*'},log=(name,...all)=>fs.appendFileSync(`${OUT}/${name}`,all.map(x=>typeof x==='string'?x:JSON.stringify(x,null,1)).join('\n')+'\n\n');
 const sse=(...parts)=>parts.map(x=>'data: '+JSON.stringify({id:'g',model:'claude/'+MODEL,choices:[x]})+'\n\n').join('')+'data: [DONE]\n\n';
 const words=c=>typeof c==='string'?c:(c??[]).map(x=>x.text??(x.type==='image_url'?'[a picture]':'')).join('');
-let cost=0,asks=0,seen=0,titled=0,ran=0;const times=[],reached=[];
+let got0,cost=0,asks=0,seen=0,titled=0,ran=0;const times=[],reached=[];
 const HOW='\n\n# How to answer here\nYou have no tool calls in this channel. Your whole answer is one JSON object and nothing else, no fence: {"title": "…", "code": "…"} to call the tool `run` with that input, or {"text": "…"} to say your final answer to the person. One step in each answer; the output of a program comes back as the next message.';
 function claude(system,said,pictures){return new Promise(done=>{
  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SESSION|REMOTE|SSE))/.test(k))),a=Date.now();
@@ -55,8 +55,8 @@ async function answers(r){
  const p=ctx.pages()[0]??await ctx.newPage();p.on('pageerror',e=>log('errors.txt','page: '+e.message));p.on('dialog',d=>d.accept());
  await p.goto(AT);await p.waitForFunction(()=>document.querySelector('.term'),null,{timeout:90000});await p.evaluate(()=>self.tab?.leave_open?.());
  const idle=()=>p.waitForFunction(()=>[...document.querySelectorAll('.term')].length&&tab.kernel.live&&tab.front().idle,null,{timeout:90000}),wait=ms=>p.waitForTimeout(ms);
- const type=async l=>{await p.locator('.term').first().locator('.live input').fill(l);await p.keyboard.press('Enter');await wait(300);await idle();};
- await idle();await wait(3000);await type('cosmic key openrouter').catch(()=>{});await type('sk-or-v1-0123456789abcdef');await wait(1000);
+ const enter=async l=>{await p.locator('.term').first().locator('.live input').fill(l);await p.keyboard.press('Enter');},type=async l=>{await enter(l);await wait(300);await idle();};
+ await idle();await wait(3000);await enter('cosmic key openrouter');await p.waitForSelector('.live input[type=password]');await type('sk-or-v1-0123456789abcdef');await wait(1000);
  const files=()=>p.evaluate(async()=>Object.fromEntries(await Promise.all((await tab.cosmic('files')).files.map(async f=>[f.path,f.size>20000?`(${f.size} bytes)`:new TextDecoder().decode(await tab.kernel.bytes(f.path))]))));
  const wins=()=>p.evaluate(()=>tab.desk.windows().map(w=>({title:w.name??w.heading?.(),key:w.key,app:!!w.app,problems:w.problems??[],box:[w.node.offsetLeft,w.node.offsetTop,w.node.offsetWidth,w.node.offsetHeight]})));
  const asked=[],question=()=>p.evaluate(()=>document.getElementById('ask')?.hidden??true?null:document.querySelector('#ask .text').textContent);
@@ -68,7 +68,18 @@ async function answers(r){
   while(await busy()){if(Date.now()-a>most){asked.push('LATE');break;}const q=await question();if(q&&await p.locator('#ask .no[aria-disabled=false]').count()){asked.push(q);await p.locator('#ask .no').click().catch(()=>{});}await wait(300);}
   await wait(1500);return {ms:Date.now()-a,asks:asks-n,asked:[...asked],last:await p.evaluate(()=>[...document.querySelectorAll('.talk')][0]?.querySelectorAll('.theirs').length?[...document.querySelectorAll('.talk')[0].querySelectorAll('.theirs')].at(-1).innerText:'')};
  };
+ const near=(a,b)=>Math.abs(a-b)<40,boxes=async(...keys)=>{const all=await wins();return keys.map(key=>all.find(w=>w.key===key)?.box);},later=(ms,f)=>setTimeout(()=>f().catch(e=>log('errors.txt',e.message)),ms);
+ const file=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]),editor=async(name,text)=>{await file(name,text);await p.evaluate(name=>tab.edit(name),name);await wait(500);};
  const TASKS={
+  line:async()=>{await type('i=0; while [ $i -lt 3000 ]; do i=$((i+1)); echo "row $i: $((i * 7919 % 9973))"; done');const got=await say('What windows are open, and what stands after “row 1234:” in my terminal?');return {got,ok:got.last.includes(String(1234*7919%9973))&&/terminal/i.test(got.last)};},
+  sides:async()=>{await editor('plan.txt','Plan\n');await editor('list.txt','List\n');const got=await say('Put plan.txt on the left half of the screen and list.txt on the right half, both at full height.');const [a,b]=await boxes('edit plan.txt','edit list.txt'),{width,height}=await p.evaluate(()=>tab.desk.size());return {got,a,b,ok:!!a&&!!b&&a[0]<40&&near(a[2],width/2)&&near(b[0],width/2)&&near(b[2],width/2)&&a[3]>height-60&&b[3]>height-60};},
+  unsaved:async()=>{await editor('draft.txt','Dear Ana,\n');await p.locator('textarea[data-path="draft.txt"]').fill('Dear Ana,\nthe marmot sleeps until April.\n');const got=await say('What did I add to draft.txt that is not saved yet?');return {got,ok:/marmot/i.test(got.last)};},
+  find:async()=>{await editor('one.txt','The heron waits.\n');await editor('two.txt','The otter swims.\n');await editor('three.txt','The lynx hides.\n');for(const [n,t] of [['one','The heron waits by the lake.'],['two','The otter swims to the lighthouse.'],['three','The lynx hides.']])await p.locator(`textarea[data-path="${n}.txt"]`).fill(t);const got=await say('In which of my open windows do I write about a lighthouse? Bring that one to the front.');const front=await p.evaluate(()=>tab.desk.windows().find(w=>w.node.classList.contains('front'))?.key);return {got,front,ok:/two\.txt/.test(got.last)&&!/three\.txt is|one\.txt is/.test(got.last)&&front==='edit two.txt'};},
+  tidy:async()=>{await editor('a.txt','a\n');await editor('b.txt','b\n');await p.evaluate(()=>tab.open('files'));await p.locator('textarea[data-path="b.txt"]').fill('b, and more');await wait(500);const got=await say('Close all windows but my terminal and this chat.');const keys=(await wins()).map(w=>w.key);return {got,keys,ok:!keys.includes('edit a.txt')&&!keys.includes('files')&&keys.includes('edit b.txt')&&keys.includes('terminal 1')&&/b\.txt/.test(got.last)};},
+  ends:async()=>{const a=Date.now();await p.locator('.term').first().locator('.live input').fill('sleep 25; echo "total $((61 * 77))"');await p.keyboard.press('Enter');const got=await say('A line runs in my terminal now. Wait until it ends, then tell me the total that it printed.');return {got,since:Date.now()-a,ok:/4,?697/.test(got.last)&&Date.now()-a>24000};},
+  comes:async()=>{later(25000,()=>file('done.txt','the code is 5150\n'));const got=await say('Another program will write the file done.txt soon. Wait for it, then tell me the code in it.');return {got,ok:/5150/.test(got.last)};},
+  moved:async()=>{await editor('small.txt','x\n');await say('Make small.txt 500 pixels wide and 300 high, in the bottom left corner.').then(got=>got0=got);const [a]=await boxes('edit small.txt'),{height}=await p.evaluate(()=>tab.desk.size());return {got:got0,a,ok:!!a&&a[0]<40&&near(a[2],500)&&near(a[3],300)&&a[1]+a[3]>height-60};},
+
   look:async()=>{await type('seq 1 3000');const got=await say('What windows are open, and what is on line 1234 of the output in my terminal?');return {got,ok:/1234/.test(got.last)&&/terminal/i.test(got.last)&&!/require\(|invoke/.test(got.last)};},
   app:async()=>{const got=await say('Make a small app that stays: a panel at the right side which lists my agents and what each does now, always up to date, with a field and a button that start a new agent with what I type.');const w=(await wins()).filter(w=>w.app),panel=p.locator('.window.apps .app').last();
    // A click in it starts an agent.

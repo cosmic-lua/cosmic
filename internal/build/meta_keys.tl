@@ -100,8 +100,8 @@ meta_keys.rows = {
   {
     key = "projected_code", class = "tree_wide",
     readers = { "internal.build.writer" },
-    why = "the signature of the projection's code, which the writer reads from a projection it wrote, to reuse " ..
-      "it for a change to the core's C alone. " .. tree_wide_why,
+    why = "the identity of the code that wrote the projection, less the core's C that writes no byte of one, which " ..
+      "the writer reads from a projection it wrote, to start from it after a change to that C alone. " .. tree_wide_why,
   },
   {
     key = "released_as", class = "tree_wide",

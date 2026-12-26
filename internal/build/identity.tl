@@ -755,7 +755,7 @@ end
 --- (`tool`: the Teal of the writer and checker, the build of the core, the vendored pins and patches, the records of the
 --- bill of materials) but the core's own C (`core_sources`), and of the core C a projection's bytes pass through
 --- (`projection_core`). Two writes whose code identities are the same differ at most in core C that writes no byte of a
---- projection ([`internal.build.writer`]'s `reusable`); nil and why where it cannot be taken.
+--- projection ([`internal.build.writer`]'s `usable_base`); nil and why where it cannot be taken.
 function identity.writer_code(db: Database): string?, string
   return identity.hash_over(db, "NOT " .. core_sources .. " OR " .. projection_core)
 end
