@@ -63,7 +63,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.equal(await ways(['nas.home.test',true]),'node'); // For an agent that is a refusal, and no question to the public DNS.
  assert.equal(await ways(['public.example.com',false],['public.example.com',true]),'node,browser');assert.match(await t.run('cosmic fetch http://public.example.com/eight',90000),/tunnel|not up|relay/);
  assert.match(await t.run('cosmic wireguard status'),/not up/);
- assert.match(await up('',null),/took no WebSocket/);await t.type('open log');await p.waitForTimeout(500);await quiet();
+ assert.match(await up('',null),/took no WebSocket/);await t.type('open log');await p.waitForTimeout(2000);await quiet();
  // The relay comes back, and with no word the tunnel and the window of its site do.
  r=relay(origin,'127.0.0.1:51899');await until(async()=>/at \/back/.test(await t.run('cosmic fetch http://public.example.com/back')),70000);await until(()=>p.frames().some(f=>f.parentFrame()));
  assert.match(await t.run('cosmic wireguard down --forget'),/erased/);assert(!p.frames().some(f=>f.parentFrame()));r.kill();await p.waitForTimeout(500);assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);assert.equal(await ways(['public.example.com',false]),'browser');
