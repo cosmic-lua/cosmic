@@ -1,6 +1,7 @@
 // The pen: what the person draws or writes over a window, or over the whole desktop. A mark on a window goes where it goes, and one
 // on its text scrolls with that. All are one file, marks.svg, which says in words what each is on (cmd/cosmic/tabos/marks.tl): an
 // agent reads it, and what it or a program writes there shows here. Without the file there are no marks.
+import {made} from './dom.js';
 import {bare, barred} from './terminal.js';
 
 export const FILE = 'marks.svg';
@@ -8,7 +9,6 @@ export const FILE = 'marks.svg';
 const STEP = 2, AROUND = 70, LINE = 600, FINGER = 9, EDGE = 20, SAMPLES = 60, ZOOM_MOST = 6, WORDS_MOST = 400, UNDO_MOST = 50, TRIES = 5;
 const SCROLLS = '.term, .text, .page, .talk, .guide, .app:not(:has(.ui-editor)), .out, textarea';
 const drawn = (name, attributes = {}, ...parts) => { const node = document.createElementNS('http://www.w3.org/2000/svg', name); for (const key in attributes) node.setAttribute(key, attributes[key]); node.append(...parts); return node; };
-const made = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
 const holds = (box, x, y) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 const meets = (one, other) => one.left <= other.right && one.right >= other.left && one.top <= other.bottom && one.bottom >= other.top;
 

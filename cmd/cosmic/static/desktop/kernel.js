@@ -1,17 +1,11 @@
 // The page's part of a program's system calls: it starts programs, joins their streams to the tailnet, to the browser's
 // own fetch or to one another, and keeps their files.
 import {quoted} from './agent.js';
+import {LINK, from64, to64} from './bytes.js';
 import {netted} from './net.js';
 import {windowed} from './windows.js';
 import * as Measure from './measure.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
-export const from64 = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), c => c.charCodeAt(0));
-export function to64(bytes) {
-  if (bytes.toBase64) return bytes.toBase64();
-  let text = '';
-  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  return btoa(text);
-}
 /** The companies whose models `cosmic agent` asks (cmd/cosmic/tabos/ways.tl): where they are, and the variable of a program that holds
  *  a word in place of the key. */
 const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.openai.com', OPENROUTER_API_KEY: 'openrouter.ai'};
@@ -28,8 +22,6 @@ const BUILT_MOST = 1 << 30;
 const BUILDING = /^(build|cache|check|compile|docs|fix|lsp|pack|profile|sql|test|todos|uses)$|\.tl$/;
 const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20;
 
-/** The mode of a symbolic link (program.js). */
-const LINK = 0o120777;
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
 export const models = host => Object.values(MODELS).includes(host);
 

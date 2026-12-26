@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
@@ -158,10 +158,10 @@ function change(pool, model) {
 }
 
 /** A pool holds what the program wrote, over many openings. */
-async function agrees(name, how) {
+async function agrees() {
   const model = new Map();
   for (let opening = 0; opening < 12; opening++) {
-    const pool = await PrivateFiles.open(name, how);
+    const pool = await PrivateFiles.open('sealed', sealed);
     assert.deepEqual(new Map(pool.list().map(({path, bytes}) => [path, contents(bytes)])), model);
     for (let i = 0; i < 60; i++) {
       change(pool, model);
@@ -207,10 +207,12 @@ async function refusals() {
     await assert.rejects(PrivateFiles.open(name, how), error => error.message.includes(words) || assert.fail(error.message));
     for (const file of pools.get(name)?.values() ?? []) assert(!file.held, 'a refused opening holds a file');
   };
-  await refused('sealed', {}, 'are sealed');
+  await refused('sealed', {}, '32 bytes');
   await refused('sealed', {key: new Uint8Array(32), module}, 'another key');
   await refused('sealed', {key: new Uint8Array(3), module}, '32 bytes');
-  await refused('plain', {key, module}, 'no mark of a key');
+  (await PrivateFiles.open('unmarked', sealed)).close();
+  pools.get('unmarked').get('pool').bytes = new Uint8Array();
+  await refused('unmarked', sealed, 'no mark of a key');
   const pool = await PrivateFiles.open('sealed', sealed);
   await assert.rejects(PrivateFiles.open('sealed', sealed), /open in another tab/);
   await assert.rejects(PrivateFiles.open('sealed', {...sealed, wait: 60}), /open in another tab/);
@@ -343,8 +345,15 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
 async function parts() {
   const folder = mkdtempSync(`${tmpdir()}/host-check-`);
   try {
-    execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), program, folder]);
-    const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(readFileSync(`${folder}.core.wasm`));
+    // The program is its core with the database in memory and a record of where (internal/build/wasm_program.tl): with none there it is bare.
+    const bytes = readFileSync(program), whole = await WebAssembly.compile(bytes), none = {};
+    for (const {module, name} of WebAssembly.Module.imports(whole)) (none[module] ??= {})[name] = () => 0;
+    const {memory, cosmic_wasm_program: {value: at}} = new WebAssembly.Instance(whole, none).exports, record = Buffer.from(memory.buffer, at, 8);
+    writeFileSync(`${folder}/program.db`, new Uint8Array(memory.buffer, record.readUInt32LE(0), record.readUInt32LE(4)));
+    bytes.fill(0, bytes.lastIndexOf(record), bytes.lastIndexOf(record) + 8);
+    writeFileSync(`${folder}/core.wasm`, bytes);
+    execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), `${folder}/core.wasm`, `${folder}/program.db`, folder]);
+    const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(bytes);
     const run = async (env, missing, words = [], beside) => {
       const said = [], blobs = [];
       for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/${at}.wasm`));
@@ -461,7 +470,6 @@ sandbox: restrict: a web page holds a child to a policy, not the running program
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
   } finally {
     rmSync(folder, {recursive: true});
-    rmSync(`${folder}.core.wasm`, {force: true});
   }
 }
 
@@ -522,7 +530,7 @@ function policies() {
 /** Calls that no libc makes: each is refused, or does no more than it may. */
 async function calls() {
   const box = new Host({files: {'/secret': new Uint8Array(4)}, policies: [new Policy('{"paths":[{"path":"/data/box","letters":"rwc"},{"path":"/up","letters":"rwc"}]}')]});
-  const pool = await PrivateFiles.open('calls', {});
+  const pool = await PrivateFiles.open('calls', sealed);
   box.mount('/data/box', pool);
   box.parents('/up/a/mount/');
   box.mount('/up/a/mount', {list: () => []});
@@ -637,8 +645,7 @@ function blobs() {
   globalThis.Blob = Blob; delete globalThis.FileReaderSync;
 }
 
-await agrees('plain', {spare: 8});
-await agrees('sealed', sealed);
+await agrees();
 await refusals();
 await tampering();
 mounts();
