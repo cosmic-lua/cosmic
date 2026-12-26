@@ -23,8 +23,9 @@
 --- A file a build reads no module from ([`analysis_schema.is_module_file`]:
 --- a `testdata` directory's, a site's static files) publishes nothing,
 --- and an open one is no module a `require` reads; nor does one in a tree
---- of its own inside cosmic's (`eval/`), nor any of a root that is no
---- project, whose modules no build has found ([`source.outside`]), nor
+--- of its own inside cosmic's (`eval/`), nor one that requires another
+--- than `cosmic.*` in a root that is no project, whose modules no build
+--- has found ([`source.outside`], [`check.alone`]), nor
 --- a document that is no file below the root (another directory's, an
 --- `untitled:` one, `<root>/../x.tl`), which no build at the root reads.
 --- A file below the root that the stage does not list yet, one new and
@@ -42,6 +43,7 @@
 
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
+local CodeText = require("internal.build.code_text")
 local Driver = require("internal.build.driver")
 local type Derivation = require("internal.build.syntax_derivation")
 local Hash = require("cosmic.hash")
@@ -766,6 +768,17 @@ local function staged(checker: Checker): boolean
   return true
 end
 
+--- Whether `document` is checked where no build was started, by the binary's own modules: its text requires no other by a
+--- literal name, as that of a script does, or does not lex, which its check says. `cosmic check` takes such a file there too.
+--- A template is not: it names its modules in a way of its own.
+function check.alone(document: Document): boolean
+  if document.name:match("%.tmpl$") ~= nil then return false end
+  for _, name in ipairs(CodeText.requires(document.text, document.name) or {}) do
+    if name:sub(1, 7) ~= "cosmic." then return false end
+  end
+  return true
+end
+
 --- The diagnostics of `document`, each encoded, its positions counted in
 --- `encoding`'s units.
 function check.diagnose(checker: Checker, document: Document, encoding: string): {string}
@@ -774,7 +787,7 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
     document.published = none
     return none
   end
-  if not staged(checker) then
+  if not staged(checker) and not check.alone(document) then
     document.published = none
     return none
   end
@@ -840,13 +853,13 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
 end
 
 --- What the check of `document` read of it ([`check.diagnose`] checks it, and the last check is read where the text and the
---- program are those it was of), or nil where nothing was: a file no build reads, a root with no build, a template (whose
+--- program are those it was of), or nil where nothing was: a file no build reads, one that needs a build where none was, a template (whose
 --- places are in its Teal), a text that does not parse or whose `require`s are refused. The result outlives the check of
 --- another document: a replacement in the program ([`Driver.Build.replace`]) begins another and leaves an outcome
 --- returned before as it was.
 function check.read(checker: Checker, document: Document): check.Reading?
   if unread(document) or document.name:match("%.tmpl$") ~= nil then return nil end
-  if not staged(checker) then return nil end
+  if not staged(checker) and not check.alone(document) then return nil end
   refresh_program(checker)
   local checked = checked_now(checker, document)
   local found = checked.outcome
