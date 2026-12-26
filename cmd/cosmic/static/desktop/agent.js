@@ -308,7 +308,7 @@ export class Agent {
       desk.did(this, `opened ${path}`, w); placed(w);
       // What is wrong with an app shows once it runs.
       const problems = w.app && await w.check();
-      return {...this.row(w), ...(problems ? {problems} : {})};
+      return {...this.row(w), ...(problems ? {problems, ms: w.ms} : {})};
     }
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');

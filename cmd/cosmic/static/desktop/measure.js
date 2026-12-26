@@ -5,9 +5,9 @@
 //   time(kind, name, ms, failed)  how long some work took: many are counted, and only that is kept
 //
 // Names and values are words of this code and numbers. What a person typed, what a file or a host is called and what an error
-// says stay out, as any of it may be a secret. The one exception is the first word of a program, which the tab's own program
-// turns into a command that it knows, or into "other", before it is kept.
-const EVERY_MS = 10_000, HOLDS_MS = 300_000, EVENTS_MOST = 500, MINUTE_MOST = 30, LEFT = 'measured', SHIFT_LEAST = 0.02, INPUT_LEAST = 200;
+// says stay out, as any of it may be a secret. The one exception is what a person's own programs and apps are called: the tab's
+// own program keeps the name of a .tl file, and turns any other first word into a command that it knows, or into "other".
+const EVERY_MS = 10_000, HOLDS_MS = 300_000, EVENTS_MOST = 500, MINUTE_MOST = 30, LEFT = 'measured', SHIFT_LEAST = 0.02, INPUT_LEAST = 200, FELT_LEAST = 50;
 /** What a jump may have happened in, the narrowest first. */
 const SPOTS = ['.talk', '.term', '.app', '.tools', '.body', '.window'];
 let events = [], times = new Map(), keep = null, started = false, handed = null, minute = 0, many = new Map();
@@ -31,6 +31,8 @@ export function event(kind, name, ms, more = {}) {
   if (many.get(kind) > MINUTE_MOST || events.length >= EVENTS_MOST) return;
   events.push({at, kind, name, ms: short(ms), more: Object.fromEntries(Object.entries(more).map(([name, value]) => [name, short(value)]))});
 }
+/** Notes that work of the kind `kind` took `ms`, and, where that is long enough to be felt, when. */
+export function felt(kind, name, ms) { if (ms < FELT_LEAST) time(kind, name, ms); else event(kind, name, ms); }
 /** Does `work`, notes how long it took as `time` does, and gives what it gives. */
 export async function timed(kind, name, work) {
   const began = performance.now();
@@ -112,11 +114,11 @@ export function begin(take, more, counts) {
   // A worker may not hear any more of a page that goes.
   addEventListener('pagehide', put_by);
 }
-/** Leaves what is noted here for the next start. That is no sealed place, so the words that a person typed first stay out. */
+/** Leaves what is noted here for the next start. That is no sealed place, so what a person's programs are called stays out. */
 function put_by() {
   if (!events.length && !times.size) return;
   if (!started) start(undefined, {});
-  const bare = one => one.kind === 'program' ? {...one, name: 'other'} : one, before = left();
+  const bare = one => ({...one, ...(/^(program|app|view|draw)$/.test(one.kind) ? {name: 'other'} : {}), ...(one.more ? {more: {...one.more, app: undefined}} : {})}), before = left();
   const batch = {events: [...before?.events ?? [], ...events.map(bare)].slice(-EVENTS_MOST), times: [...before?.times ?? [], ...[...times.values()].map(bare)].slice(-EVENTS_MOST)};
   events = []; times = new Map();
   try { localStorage[LEFT] = JSON.stringify(batch); } catch { /* No room. */ }

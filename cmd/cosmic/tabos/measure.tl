@@ -2,8 +2,8 @@
 --- took. The page tells most of it (cmd/cosmic/static/desktop/measure.js), and whoever may use the desktop asks for it
 --- in SQL (`desk measure`). It stays in this browser, and does not come along with `cosmic download` or `cosmic store`.
 ---
---- It holds words of the program's own alone: no line that was typed, no name of a file or a host, no text of an error, as
---- each may be or hold a secret. [`Measures.take`] leaves out what has no such form.
+--- It holds words of the program's own alone: no line that was typed, no name of a host or of a file but a program's
+--- (apps/NAME.tl), no text of an error, as each may be or hold a secret. [`Measures.take`] leaves out what has no such form.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -80,9 +80,12 @@ local function word(value?: Json.Value): string?
   return if value is string and #value <= WORD_MOST and value:find("^[%w][%w ._:/+-]*$") ~= nil then value else nil end
 end
 
---- What is known of a program by its first word, which a person typed: a verb of cosmic, or none.
-local function verb(name: string): string
-  return if VerbList.verbs[name] ~= nil then name elseif name:find(".", 1, true) ~= nil then "a file" else "other" end
+--- What a program is called, by its first word, which a person typed: a verb of cosmic, or the path of a Teal file at home, or
+--- else "other".
+local function program(typed?: Json.Value): string
+  local first = Json.string_of(typed) or ""
+  local name = word((first:gsub("^/home/tab/", ""):gsub("^%./", ""))) or ""
+  return if VerbList.verbs[name] ~= nil or name:find("^[%w._/-]+%.tl$") ~= nil then name else "other" end
 end
 
 --- `more` with its numbers, its yes or no, and its words alone.
@@ -148,7 +151,7 @@ local class Measures
         local one = Json.object_of(value) or {}
         local kind, name, at = word(one["kind"]), word(one["name"]), Json.integer_of(one["at"])
         if kind == nil or at == nil then continue end
-        local known = if kind == "program" then verb(name or "") else name or "other" end
+        local known = if kind == "program" then program(one["name"]) else name or "other" end
         local more, unwritten = Json.encode(plain(one["more"]))
         if more == nil then return nil, unwritten end
         local done, why3 = db:run("INSERT INTO event (start, at, kind, name, ms, more) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -171,7 +174,7 @@ local class Measures
         local kind, most = word(one["kind"]), Json.number_of(one["most"]) or 0
         if kind == nil then continue end
         local name = word(one["name"]) or "other"
-        local done, why3 = count({ kind = kind, name = if kind == "program" then verb(name) else name end, under = under(most), count = Json.integer_of(one["count"]) or 1,
+        local done, why3 = count({ kind = kind, name = if kind == "program" then program(one["name"]) else name end, under = under(most), count = Json.integer_of(one["count"]) or 1,
           failed = Json.integer_of(one["failed"]) or 0, total = Json.number_of(one["total"]) or most, most = most })
         if done == nil then return nil, why3 end
       end

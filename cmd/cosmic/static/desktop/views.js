@@ -136,8 +136,6 @@ function fill(at, parts, tell, heard, room) {
   for (const node of all) if (node === next) next = next.nextElementSibling; else if (node.parentNode === at && at.moveBefore) at.moveBefore(node, next); else at.insertBefore(node, next);
 }
 
-/** The name of the desktop's own app in `w`, whose file is apps/NAME.tl. */
-const own_name = w => /(\w+)\.tl$/.exec(w.file)?.[1] ?? 'app';
 /** Has the window `w` be the app that is the file `w.file`. `text()` gives the program, `{text, own}`: `own` is one that the desktop has itself, as
  *  there is no such file, and null where it has none either. `hand(own)` gives what acts for it, and
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
@@ -160,10 +158,10 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   const run = (code, own, mine, done) => {
     const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(own), problems = [];
     // `pressed`: the presses that no view has answered yet, each of which may open something.
-    const since = performance.now(), kind = own ? own_name(w) : 'one more';
+    const since = performance.now(), asked = [];
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
-    const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
+    const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; asked.push(performance.now()); one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
     const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') { pressed.push(count); its.pressed = Date.now(); } };
     Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
     const show = () => {
@@ -184,15 +182,15 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
       one.keys = now.keys === true;
-      Measure.time('draw', kind, performance.now() - last);
-      if (fresh) Measure.event('app', kind, one.waited);
+      Measure.felt('draw', w.file, performance.now() - last);
+      if (fresh) Measure.event('app', w.file, w.ms = Math.round(one.waited));
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
     };
     const fails = why => { errors = why; one.program.kill(1); };
     const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
-    one.program = kernel.start(own ? ['-e', code] : [w.file], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, out: (bytes, fd) => {
+    one.program = kernel.start(own ? ['-e', code] : [w.file], {called: w.file, agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, out: (bytes, fd) => {
       if (fd === 2) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);
@@ -204,6 +202,9 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       const lines = (left + out.decode(bytes, {stream: true})).split('\n'); left = lines.pop();
       if (left.length > LINE_MOST) return fails('a view of the app has more than 4 MB');
       for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
+        // The first is known as `app`.
+        const sent = asked.shift();
+        if (began) Measure.felt('view', w.file, performance.now() - sent);
         if (!newest) began ||= performance.now();
         newest = line; one.owed--;
         // Each view may be passed over but for what it opens, once for a press, and no more than a few.

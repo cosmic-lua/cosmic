@@ -167,8 +167,9 @@ export class Kernel {
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
    *  `typed`: the shell of a terminal starts it, for the person.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
-   *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false}) {
+   *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures.
+   *  `called`: what it is named where the desktop measures itself. */
+  start(words, {out, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false, called = words[0] ?? 'repl'}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false, printed = 0;
     const began = performance.now(), took = {};
@@ -185,7 +186,7 @@ export class Kernel {
         worker.terminate(); this.command.stop(worker);
         for (const close of closers.values()) close();
         for (const run of runs.values()) run.end();
-        Measure.event('program', words[0] ?? 'repl', performance.now() - began, {...took, status, printed, ok: status === 0 || status === 130, by: agent || guarded ? 'agent' : typed ? 'person' : 'page'});
+        Measure.event('program', called, performance.now() - began, {...took, status, printed, ok: status === 0 || status === 130, by: agent || guarded ? 'agent' : typed ? 'person' : 'page'});
         finish(status);
       },
     };
@@ -390,7 +391,7 @@ export class Kernel {
       took.ok = answer.ok; to({end: true});
     } catch (error) {
       if (!signal.aborted) to({why: error instanceof TypeError ? `${host}: the browser did not reach it, or the site does not let other pages read it (CORS)${agent ? ', or it leads elsewhere' : ''}` : error.message});
-    } finally { Measure.event('request', models(host) ? host : 'a site', performance.now() - began, {...took, ok: took.ok || signal.aborted, stopped: signal.aborted}); }
+    } finally { Measure.event('request', models(host) ? host : 'a site', performance.now() - began, {...took, app: agent?.page?.file, ok: took.ok || signal.aborted, stopped: signal.aborted}); }
   }
 }
 

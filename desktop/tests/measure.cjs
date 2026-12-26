@@ -15,6 +15,15 @@ assert(ran.some(one=>one.name==='other'&&one.status!==0),JSON.stringify(ran));
 assert.equal((await ask("SELECT count(*) AS n FROM event WHERE kind = 'frame' AND ms > 100"))[0].n>0,true);
 const kinds=(await ask('SELECT DISTINCT kind FROM summary')).map(one=>one.kind);
 for(const kind of ['start','ask','node','program','app','draw','frame','call'])assert(kinds.includes(kind),`${kind}: ${kinds}`);
+// An app of the person's has its own name, with nothing in it for that. One of its views is slow.
+const app=await p.evaluate(async()=>{const agent=tab.kernel.hand();try{
+  await tab.kernel.drawn('apps/mine.tl',new TextEncoder().encode(`local Clock = require("cosmic.clock")\nlocal Ui = require("cosmic.ui")\nlocal n = 0\nUi.run({ title = "Mine", draw = function(): Ui.Node\n  if n == 1 then Clock.sleep(Clock.ms(120))! end\n  return Ui.button("Go " .. tostring(n), function() n = n + 1 end)\nend })\n`));
+  return await agent.act('open',{what:'mine'});}finally{agent.end();}});
+assert.deepEqual(app.problems,[]);assert(app.ms>0,JSON.stringify(app));
+await p.locator('.apps button',{hasText:'Go 0'}).click();await p.locator('.apps button',{hasText:'Go 1'}).waitFor();
+const mine=Object.fromEntries((await ask("SELECT kind, count, most FROM summary WHERE name = 'apps/mine.tl'")).map(one=>[one.kind,one]));
+assert(mine.app.count===1&&mine.view.count===1&&mine.view.most>=120&&mine.draw.count===2,JSON.stringify(mine));
+assert.equal((await ask("SELECT ms FROM event WHERE kind = 'view' AND name = 'apps/mine.tl' AND ms > 100")).length,1);
 // The rows of both tables, whole.
 const all=JSON.stringify([await ask('SELECT * FROM event'),await ask('SELECT * FROM time')]);assert(!/zebra/i.test(all),all.slice(0,3000));
 // A person asks in the terminal, and what an app may not change stays.
