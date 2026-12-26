@@ -62,6 +62,13 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await t.p.evaluate(()=>{const at=document.activeElement;for(const one of ['echo ','\u201c','a','\u201d',' ','\u2014'])document.execCommand('insertText',false,one)});
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
+ // A long press selects the word there while the keyboard is open, which iOS does not do by itself, and the tap after it is none.
+ const press=async(ms,far=0)=>t.p.evaluate(async([ms,far])=>{const out=document.querySelector('.first .out'),walk=document.createTreeWalker(out,4);let node;while((node=walk.nextNode()))if(/cosmic/.test(node.data))var last=node;
+  const range=document.createRange(),i=last.data.indexOf('cosmic');range.setStart(last,i);range.setEnd(last,i+6);last.parentElement.scrollIntoView({block:'center'});const {x,y}=range.getBoundingClientRect(),target=last.parentElement;
+  const send=(name,x)=>target.dispatchEvent(new TouchEvent(name,{bubbles:true,cancelable:true,touches:name==='touchend'?[]:[new Touch({identifier:1,target,clientX:x+9,clientY:y+6})]}));
+  send('touchstart',x);if(far)send('touchmove',x+far);await new Promise(done=>setTimeout(done,ms));return [!send('touchend',x),getSelection().toString(),document.activeElement===document.body];},[ms,far]);
+ await line.focus();assert.deepEqual(await press(100),[false,'',false],'a tap stays one');assert.deepEqual(await press(600,30),[false,'',false],'and a swipe');
+ const held=await press(600);assert(held[0]&&held[2]&&/cosmic/.test(held[1]),JSON.stringify(held));await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();
  // What is chosen in the text has the focus alone: iOS would else bring its keyboard back over it.
  await t.p.evaluate(()=>getSelection().selectAllChildren(document.querySelector('.first .out')));await t.p.waitForFunction(()=>document.activeElement===document.body);
  assert(await t.p.evaluate(()=>getSelection().toString().length>0),'the choice stays');await t.p.evaluate(()=>getSelection().removeAllRanges());await line.focus();
