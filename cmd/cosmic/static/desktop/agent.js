@@ -128,7 +128,7 @@ export class Asker {
   }
 }
 
-// Where the browser does not hold the connections of a page: `holds` in app.js.
+// Where the browser does not hold the connections of a page: `holds` in sites.js.
 const STANDS = 'In this browser a page runs no scripts unless the person lets it: d.script and d.picture work in none. So draw what stands still, draw it anew to change it, and ask with d.ask. ';
 // Where the browser cannot pause a program: `PAUSES` in core/wasm/host.mjs.
 const UNPAUSED = 'This browser is too old for the files of the windows: /dev/windows and /dev/events are not there, so go by d.picture, and by what d.open and d.draw give. ';
