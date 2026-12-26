@@ -16,7 +16,10 @@ await wait(2500);await p.reload();await t.idle();await until(three);
 // It goes where the person lets go of it, and the column that it leaves takes another.
 const drag=async(name,x,y)=>{const at=await p.locator('.window',{has:p.locator(`h2:text-is("${name}")`)}).locator('header h2').boundingBox();await p.mouse.move(at.x+20,at.y+at.height/2);await p.mouse.down();await p.mouse.move(x,y,{steps:4});await p.mouse.up();await wait(300);};
 await drag('a.txt',200,10);await drag('b.txt',200,850);const pair=await shown();for(const name of ['a.txt','b.txt','a.txt']){await p.evaluate(name=>tab.desk.front(tab.desk.windows().find(w=>w.path===name)),name);await wait(300);assert.equal(await shown(),pair);}
-await drag('b.txt',1000,850);assert.match(await shown(),/b\.txt$/,await shown());await drag('b.txt',300,5);assert.match(await shown(),/^b\.txt/,await shown());
+// What the desktop makes of a move is told as that of who moved, once, and what others make room for as the layout's.
+const placed=async act=>{const from=await p.evaluate(()=>tab.desk.events.count);await act();await wait(600);return p.evaluate(from=>tab.desk.events.all.get('placed').filter(({n})=>n>from).map(({window,by})=>[tab.desk.windows().find(w=>w.id===window).key.split(/[ /]/).at(-1),by]),from);};
+{const by=await placed(()=>drag('b.txt',1000,850));assert.deepEqual(by.find(([name])=>name==='b.txt'),['b.txt','person'],JSON.stringify(by));assert(by.length>1&&by.every(([name,who])=>name==='b.txt'||who==='layout'),JSON.stringify(by));}
+assert.match(await shown(),/b\.txt$/,await shown());await drag('b.txt',300,5);assert.match(await shown(),/^b\.txt/,await shown());
 // An agent that places one has it stand in a column too, and one that closes leaves its room.
 await p.evaluate(()=>tab.desk.windows().find(w=>w.path==='b.txt').shut());for(let i=0;i<60&&!/^\S+ \| \S+$/.test(await shown());i++)await wait(100);await wait(300);const left=await shown();assert.match(left,/^\S+ \| \S+$/);
 // A press on the one or the other leaves each in its column.
