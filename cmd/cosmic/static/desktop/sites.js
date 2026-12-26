@@ -23,6 +23,8 @@ const DRAWN = 'tab:/drawn', SELECTED_MOST = 4000, STREAMS_MOST = 6, ASKING_MOST 
 const wears = html => /var\(--|<c-/.test(html) || !/<style|\sstyle\s*=|stylesheet/i.test(html);
 /** How long a page may take to measure itself, and to draw its picture. */
 const MEASURE_MS = 2500, PICTURE_MS = 10_000;
+/** How long is waited for a page that is on its way, before that. */
+const COMES_MS = 10_000;
 /** The headers that a frame's page asked for, as text. */
 const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 40).map(([name, value]) => [name, String(value).slice(0, 8192)]));
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
@@ -83,7 +85,7 @@ export function sites({cosmic, kernel, tab, hosts, asker, windows, shows, finds,
     const waits = new Map(), asks = (what, ms) => {
       if (!waits.has(what)) {
         let done; const answer = new Promise(to => { done = to; }).finally(() => waits.delete(what));
-        waits.set(what, {answer, done}); settled.then(() => { port_now?.postMessage({[what]: true}); setTimeout(() => done(null), ms); });
+        waits.set(what, {answer, done}); setTimeout(() => done(null), COMES_MS + ms); settled.then(() => { port_now?.postMessage({[what]: true}); setTimeout(() => done(null), ms); });
       }
       return waits.get(what).answer;
     };
