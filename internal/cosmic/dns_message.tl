@@ -52,7 +52,7 @@ local record DnsMessage
     --- The property's tag, 1 to 255 bytes, such as `issue`, `issuewild` or `iodef`.
     tag: string
     --- The property's value: the bytes after the tag, to the end of the data.
-    value: string
+    value: Codec.Bytes
   end
 
   --- The data of an SVCB or HTTPS record (RFC 9460): where a service is reached, and the params of a connection to
@@ -85,7 +85,7 @@ local record DnsMessage
     --- One or more IPv6 addresses of the endpoint, to use until its AAAA records are known.
     ipv6hint?: {string}
     --- The bytes of each other param by its key, from 7 to 65535; nil where there is none.
-    others?: {integer: string}
+    others?: {integer: Codec.Bytes}
   end
 
   --- One question of a message.
@@ -132,7 +132,7 @@ local record DnsMessage
     --- The character strings of a TXT record, in order, each of 0 to 255 bytes. [`cosmic.dns.decode`] reads data of
     --- no bytes as one empty string, and [`cosmic.dns.encode`] writes an empty list as one. [`cosmic.dns.attributes`] reads
     --- the strings as keys and values.
-    txt?: {string}
+    txt?: {Codec.Bytes}
     --- The data of an SRV record.
     srv?: DnsMessage.Srv
     --- The data of an SOA record.

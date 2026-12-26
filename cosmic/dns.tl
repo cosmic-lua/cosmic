@@ -208,8 +208,8 @@ end
 --- the first stands, as the RFC has it. A string with no `=` is a key whose value is "", which a string that ends
 --- in `=` gives too: a caller that must tell them apart reads `txt`. A string with no key, empty or starting with
 --- `=`, is left out.
-function Dns.attributes(txt: {string}): {string: string}
-  local out: mut {string: string} = {}
+function Dns.attributes(txt: {Codec.Bytes}): {string: Codec.Bytes}
+  local out: mut {string: Codec.Bytes} = {}
   for _, text in ipairs(txt) do
     local equals = text:find("=", 1, true)
     local key = (if equals ~= nil then text:sub(1, equals - 1) else text end):lower()

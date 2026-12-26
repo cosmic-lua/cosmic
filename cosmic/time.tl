@@ -30,6 +30,7 @@
 --- calendar without a zone.
 
 local Array = require("cosmic.array")
+local type Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -1192,7 +1193,7 @@ end
 --- a [`Failure`] when they are no TZif file cosmic reads. `name` is written by
 --- [`format_rfc3339`]'s `zone_name` when it is a zone name RFC 9557 can
 --- write.
-function Time.zone_from_tzif(data: string, name: string): (Time.Zone) | (nil, Failure)
+function Time.zone_from_tzif(data: Codec.Bytes, name: string): (Time.Zone) | (nil, Failure)
   local rules, why = parse_tzif(data)
   if rules == nil then return refuse(why) end
   rules.named = writable(name)
