@@ -27,3 +27,12 @@ local function test_a_choice_is_kept_and_forgotten(tmp: string)
     assert(none == nil and tostring(why):find("settings", 1, true) ~= nil, bad)
   end
 end
+
+local function test_a_file_behind_a_link_stays_there(tmp: string)
+  local real, path = tmp .. "/dotfiles", tmp .. "/settings"
+  assert(Fs.write(real, "# mine\neditor: wrap off", 0x1a4))
+  assert(Fs.symlink(real, path))
+  assert(Choice.keep(path, "haiku"))
+  assert(assert(Fs.read(real)) == "# mine\neditor: wrap off\nagent: model haiku\n")
+  assert(assert(Fs.lstat(path)).kind == "link" and (assert(Fs.stat(real)).mode & 0x1ff) == 0x1a4)
+end

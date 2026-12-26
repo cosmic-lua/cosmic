@@ -1024,7 +1024,7 @@ local class Desk
       return { text = text }
     elseif what == "settings" then
       -- The text of the settings `list`, or with a `text`, what that sets among them, or with `names`, what a new window of these names
-      -- begins with: what the person's file of defaults gives it, and then the lines of `chosen`.
+      -- begins with: what the person's file of defaults gives it, and before that what was `chosen` for it, a value by its name.
       local list: mut {Settings.Setting} = {}
       for _, row in ipairs(Json.array_of(ask["list"]) or {}) do
         local one, wrong = Shape.record_of("cosmic.settings.Setting"):into(row)
@@ -1037,21 +1037,26 @@ local class Desk
       end
       if #names > 0 then
         local found = self.files:read(DEFAULTS)
-        local lines: mut {string} = {}
-        for _, one in ipairs(Settings.defaults(if found ~= nil then found else "" end, names)) do
-          lines[#lines + 1] = one.name .. " " .. one.value
-        end
-        for _, line in ipairs(Json.array_of(ask["chosen"]) or {}) do
-          if line is string then lines[#lines + 1] = line end
-        end
+        local chosen = Json.object_of(ask["chosen"]) or {}
+        local wanted: mut {Settings.Change} = {}
         local out, wrong: mut {Json.Value}, mut {Json.Value} = {}, {}
-        for _, line in ipairs(lines) do
-          -- Each by itself: one that is wrong takes no other with it.
-          local set, why = Settings.changes(list, line)
-          if set == nil then wrong[#wrong + 1] = why.message end
-          for _, one in ipairs(set or {}) do
-            out[#out + 1] = { name = one.name, value = one.value }
+        for _, one in ipairs(Settings.defaults(if found ~= nil then found else "" end, names)) do
+          if chosen[one.name] == nil then
+            -- Each by itself: one that is wrong takes no other with it.
+            local set, why = Settings.set(list, { one })
+            if set == nil then wrong[#wrong + 1] = why.message else wanted[#wanted + 1] = one end
           end
+        end
+        for name, value in pairs(chosen) do
+          -- The app may have another now, or none of that name.
+          if value is string and Settings.set(list, { { name = name, value = value } }) ~= nil then
+            wanted[#wanted + 1] = { name = name, value = value }
+          end
+        end
+        local set, why = Settings.set(list, wanted)
+        if set == nil then return nil, why end
+        for _, one in ipairs(set) do
+          out[#out + 1] = { name = one.name, value = one.value }
         end
         return { changes = Json.array(out), wrong = Json.array(wrong) }
       end

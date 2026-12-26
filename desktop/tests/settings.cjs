@@ -29,8 +29,14 @@ Ui.run({ title = "Dial", draw = function(): Ui.Node return Ui.text("size " .. to
   end })
 `)));await run('open dial');await p.getByText('size 14',{exact:true}).waitFor();const dial=await p.evaluate(()=>tab.desk.windows().find(w=>w.app).id);
 await run(`echo size 20 > /dev/windows/${dial}/settings`);await p.getByText('size 20',{exact:true}).waitFor();assert.match(await run(`echo size 40 > /dev/windows/${dial}/settings`),/10 to 30/);assert.match(await run(`cat /dev/windows/${dial}/settings`),/^size 20 +# 10 to 30$/);
-// What was set of it is there after a reload, and the person's file has what a new window begins with.
-await wait(3000);await p.reload();await t.idle();await p.getByText('size 20',{exact:true}).waitFor();
+// Two writes at once, and one that goes back to what it had before; and an editor of the file follows.
+assert.equal(await p.evaluate(async id=>{const {EDIT}={EDIT:'/dev/windows/'+id+'/settings'};await tab.edit(EDIT);return document.querySelector(`[data-path="${EDIT}"]`).value.slice(0,7);},dial),'size 20');
+const shows=()=>p.evaluate(id=>document.querySelector(`[data-path="/dev/windows/${id}/settings"]`).value.slice(0,7),dial);
+await run(`echo size 25 > /dev/windows/${dial}/settings; echo size 14 > /dev/windows/${dial}/settings`);assert.match(await run(`cat /dev/windows/${dial}/settings`),/^size 14/);await wait(300);assert.equal(await shows(),'size 14');
+await p.locator(`textarea[data-path="/dev/windows/${dial}/settings"]`).fill('size 20');await p.keyboard.press('Control+s');await wait(500);assert.equal(await shows(),'size 20');
+// What was set of it is there after a reload, also where it is what the app has by itself, and the editor of its settings too; the person's file has what a new window begins with.
+await wait(3000);await p.reload();await t.idle();await p.getByText('size 20',{exact:true}).waitFor();await p.locator(`textarea[data-path="/dev/windows/${dial}/settings"]`).waitFor({timeout:15000});await wait(800);assert.equal(await shows(),'size 20');await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings')).shut());
+await run(`echo size 14 > /dev/windows/${dial}/settings`);await p.evaluate(()=>tab.kernel.write('.config/cosmic/settings',new TextEncoder().encode('dial: size 12\n')));await wait(3000);await p.reload();await t.idle();await wait(2500);assert.match(await run(`cat /dev/windows/${dial}/settings`),/^size 14/);
 await p.evaluate(()=>tab.kernel.write('.config/cosmic/settings',new TextEncoder().encode('*.tl: wrap off\n*.tl: numbers maybe\neditor: numbers on\ndial: size 12\n# agent: model one/big\n')));
 await p.evaluate(()=>tab.desk.windows().find(w=>w.app).shut());await p.evaluate(()=>tab.edit('b.tl'));await wait(500);assert.deepEqual(await p.evaluate(()=>{const e=document.querySelector('[data-path="b.tl"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];}),[true,true]);
 await p.evaluate(()=>tab.edit('c.txt'));await wait(500);assert.deepEqual(await p.evaluate(()=>{const e=document.querySelector('[data-path="c.txt"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];}),[false,true]);
@@ -40,4 +46,6 @@ await run('open chat');await p.waitForSelector('.say textarea');await wait(1500)
 await run(`echo model two/small > /dev/windows/${chat}/settings`);assert.equal(await p.locator('header select.model').inputValue(),'two/small');assert.equal(await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').chat.next),'two/small');
 await run('cosmic agent model three/other');assert.match(await run('cat .config/cosmic/settings'),/dial: size 12\n# agent: model one\/big\nagent: model three\/other/);
 assert.match(await run(`echo model four > /dev/windows/${chat}/settings`),/model is one of/);
+// It lasts with no word said.
+await wait(3000);await p.reload();await t.idle();await wait(2000);assert.match(await run(`cat /dev/windows/${chat}/settings`),/^model two\/small/);
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

@@ -170,7 +170,9 @@ export function runs_app(w, kernel, {text, hand, opens, note, begins, keeps}) {
     // `pressed`: the presses that no view has answered yet, each of which may open something.
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
-    const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
+    const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, asked: [], send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); },
+      /** Sets its setting `name`, and resolves once it shows a view after that, or has ended. */
+      sets(name, value) { if (one.over) return; one.send({setting: name, value}); return new Promise(done => one.asked.push({left: one.owed, done})); }};
     const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') { pressed.push(count); its.pressed = Date.now(); } };
     Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0, paints: new Map()});
     const show = () => {
@@ -191,10 +193,12 @@ export function runs_app(w, kernel, {text, hand, opens, note, begins, keeps}) {
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
       one.keys = now.keys === true;
+      const answered = one.asked.filter(ask => ask.left <= 0); one.asked = one.asked.filter(ask => ask.left > 0);
       const had = settings; settings = Array.isArray(now.settings) ? now.settings : [];
       // It begins with what it had, or with the person's defaults. What is another later, also by a button of its own, is kept.
       if (fresh && settings.length) begins(settings).then(all => { for (const {name, value} of all) if (one === live) one.send({setting: name, value}); }).catch(error => note(`${title}: ${error.message}`));
       else if (!fresh) for (const {name, value} of settings) if (had.some(one => one.name === name && one.value !== value)) keeps(name, value);
+      for (const {done} of answered) done();
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
@@ -214,7 +218,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, begins, keeps}) {
       if (left.length > LINE_MOST) return fails('a view of the app has more than 4 MB');
       for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
         if (!newest) began ||= performance.now();
-        newest = line; one.owed--;
+        newest = line; one.owed--; for (const ask of one.asked) ask.left--;
         if (one.again && !one.owed) { one.again = false; one.send({tick: true}); }
         // Each view may be passed over but for what it opens, once for a press, and no more than a few.
         if (pressed.length && line.includes('"open":')) try { const now = JSON.parse(line); if (now.open && now.count >= pressed[0]) { pressed = pressed.filter(at => at > now.count); for (const what of now.open.slice(0, 5)) Promise.resolve(opens(its, what)).catch(error => note(`${title}: ${error.message}`)); } } catch {}
@@ -226,7 +230,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, begins, keeps}) {
     // Where cosmic itself is still to load, a first view takes its time.
     if (live) setTimeout(() => { if (one === next) { next = null; end(one); over('It showed nothing in 20 seconds.'); done(); } }, FIRST_MS);
     one.program.done.then(status => {
-      its.end(); clearTimeout(drawing); clearTimeout(one.late); clearInterval(one.timer); done();
+      its.end(); for (const {done} of one.asked) done(); clearTimeout(drawing); clearTimeout(one.late); clearInterval(one.timer); done();
       if (one.over) return;
       one.over = true;
       const why = errors.trim();
@@ -258,7 +262,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, begins, keeps}) {
     } catch (error) { if (mine === turn) over(error.message); } finally { done?.(); }
   };
   if (w.app) w.kind = () => 'app';
-  w.settings = () => live ? settings.map(({name, value, choices, least, most}) => ({name, value, choices, least, most, change: value => live.send({setting: name, value})})) : [];
+  w.settings = async () => { await first; return live ? settings.map(({name, value, choices, least, most}) => ({name, value, choices, least, most, change: value => live?.sets(name, value)})) : []; };
   // One that is folded away on a phone has no text as it is seen.
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
   /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */

@@ -60,15 +60,12 @@ end
 function Choice.read(path: string): (string | false) | (nil, Failure)
   local text, why = text_of(path)
   if text == nil then return nil, why end
-  for _, one in ipairs(Settings.defaults(text, { "agent" })) do
-    if one.name == "model" then
-      if not is_name(one.value) then
-        return nil, Failure.new("the line agent: model of " .. path .. " does not hold the name of a model")
-      end
-      return one.value
-    end
+  local name = Settings.kept(text, "agent", "model")
+  if name == nil then return false end
+  if not is_name(name) then
+    return nil, Failure.new("the line agent: model of " .. path .. " does not hold the name of a model")
   end
-  return false
+  return name
 end
 
 --- Keeps the model `name` in the file `path`, or with none forgets the one there. Its other lines stay.
@@ -80,7 +77,13 @@ function Choice.keep(path: string, name?: string): (true) | (nil, Failure)
   if now == text then return true end
   local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, made_why end
-  return Fs.save(path, now, 0x180)
+  -- The person may keep it elsewhere, behind a link, and lets others read it or not.
+  local status, status_why = Fs.status(path)
+  if status == nil then return nil, status_why end
+  if status.stat == nil then return Fs.save(path, now, 0x180) end
+  local real, real_why = Fs.absolute(path)
+  if real == nil then return nil, real_why end
+  return Fs.save(real, now, status.stat.mode & 0x1ff)
 end
 
 return Choice

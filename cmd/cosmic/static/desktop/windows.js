@@ -5,7 +5,7 @@
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
 //   settings  read: a line for each setting of the window, with its name, its value and what it may be; write: such lines, each of
-//          which sets one (cosmic/settings.tl). None is set where one line is wrong.
+//          which sets one (cosmic/settings.tl). None of one write is set where one of its lines is wrong.
 //
 // A closed window that held something of its own, as a chat, is there as well, with "open":false in its ctl. It is only read;
 // `open k7f2` brings it back, and `rm -r /dev/windows/k7f2` removes a window, open or closed, with all that it held.

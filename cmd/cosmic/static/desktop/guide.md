@@ -230,7 +230,7 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
 
 `cat /dev/windows/k7f2/settings` shows what can be set of a window, and `echo wrap off > /dev/windows/k7f2/settings` sets one of them; `open` shows that
-file in an editor, where Save sets them. What new windows begin with is in a file of yours, by their kind or by the name of the file or the app:
+file in an editor, where Save sets them. What new editors and apps begin with is in a file of yours, by the name of the file or the app, or for each `editor`:
 
 ```sh
 echo '*.md: wrap off' >> ~/.config/cosmic/settings
