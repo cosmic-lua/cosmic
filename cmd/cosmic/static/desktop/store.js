@@ -51,7 +51,7 @@ export function runner({hears, halts}) {
       if (data.event) return happens(data);
       const [done, fail, what, began] = asked.get(data.id) ?? [];
       asked.delete(data.id);
-      if (what && what !== 'measured') Measure.time('ask', what, performance.now() - began, !data.ok);
+      if (what && what !== 'measured' && what !== 'command') Measure.time('ask', what, performance.now() - began, !data.ok);
       if (data.ok) done?.(data.value); else fail?.(new Error(data.error));
     };
     mine.onerror = event => { if (mine === worker) happens({event: 'broken', why: event.message || 'the worker did not start'}); };
