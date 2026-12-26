@@ -35,8 +35,8 @@
 ---   backslash escapes, hard breaks, `[text](url "title")` links and
 ---   `<https://...>` autolinks.
 --- - A time as RFC 3339 writes it, with its zone (`2026-12-25T18:11:05-08:00`),
----   is a `<time>`, for a page to show in its own way. Not so in code or in a
----   link's text.
+---   is a `<time>`, for a page to show in its own way. Not so in code, in a
+---   link's text or as a part of a longer word.
 --- - Left out: link reference definitions, other raw HTML, entities, bare URLs
 ---   and e-mail addresses turned into links, task-list boxes, footnotes,
 ---   and "lazy" lines (a line of a quote or an item needs its `>` or its
@@ -308,7 +308,9 @@ local function timed(text: string): string
     if zone == nil then
       _, zone = text:find("^[+-]%d%d:%d%d%f[^%w]", whole + 1)
     end
-    if zone ~= nil then
+    -- One that is part of a longer word, as a file's name or a URL, is that word's.
+    if zone ~= nil and (text:find("^[/=&?+%%@#~._-]", first - 1) == nil or first == 1) and
+        text:find("^[/=&?+%%@#~_-]", zone + 1) == nil and text:find("^[.:]%w", zone + 1) == nil then
       local time = text:sub(first, zone)
       table.insert(out, esc(text:sub(pos, first - 1)) .. '<time datetime="' .. time .. '">' .. time .. "</time>")
       pos = zone + 1
