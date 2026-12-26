@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
@@ -343,8 +343,15 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
 async function parts() {
   const folder = mkdtempSync(`${tmpdir()}/host-check-`);
   try {
-    execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), program, folder]);
-    const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(readFileSync(`${folder}.core.wasm`));
+    // The program is its core with the database in memory and a record of where (internal/build/wasm_program.tl): with none there it is bare.
+    const bytes = readFileSync(program), whole = await WebAssembly.compile(bytes), none = {};
+    for (const {module, name} of WebAssembly.Module.imports(whole)) (none[module] ??= {})[name] = () => 0;
+    const {memory, cosmic_wasm_program: {value: at}} = new WebAssembly.Instance(whole, none).exports, record = Buffer.from(memory.buffer, at, 8);
+    writeFileSync(`${folder}/program.db`, new Uint8Array(memory.buffer, record.readUInt32LE(0), record.readUInt32LE(4)));
+    bytes.fill(0, bytes.lastIndexOf(record), bytes.lastIndexOf(record) + 8);
+    writeFileSync(`${folder}/core.wasm`, bytes);
+    execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), `${folder}/core.wasm`, `${folder}/program.db`, folder]);
+    const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(bytes);
     const run = async (env, missing, words = [], beside) => {
       const said = [], blobs = [];
       for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/${at}.wasm`));
@@ -461,7 +468,6 @@ sandbox: restrict: a web page holds a child to a policy, not the running program
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
   } finally {
     rmSync(folder, {recursive: true});
-    rmSync(`${folder}.core.wasm`, {force: true});
   }
 }
 
