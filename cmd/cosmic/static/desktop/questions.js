@@ -7,14 +7,12 @@ import {covered} from './look.js';
 import {bare} from './terminal.js';
 
 const decoder = new TextDecoder(), encoder = new TextEncoder();
-/** The control server of Tailscale. */
-export const TAILSCALE = 'https://controlplane.tailscale.com';
 /** The most bytes of one part of a report, which the store takes three of. */
 const REPORT_MOST = 30000;
 
 /** The questions of a desktop. `show` and `windows` are its frames.js, `opens(name)` opens an app of its own, and `joining` says whether the tab joins
- *  a tailnet. */
-export function questions({cosmic, tab, note, show, windows, opens, joining}) {
+ *  a tailnet. A link that names no control server means `TAILSCALE`. */
+export function questions({cosmic, tab, note, show, windows, opens, joining, TAILSCALE}) {
   /** Whether a link's question waits for its answer, or for the tailnet. */
   let asking = false;
   /** Asks whether to join the tailnet that a link brought a key for: whoever made the link may be anyone. */

@@ -145,7 +145,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
   they stand, and those that were closed, and brings them back.
 - [`store.js`] finds the store in the browser's private files, holds it for one tab, and runs the worker of cosmic that has it open. [`questions.js`] is
-  what the person is asked about it, and about a tailnet that a link leads to.
+  what the person is asked about it, and about a tailnet that a link leads to, and how they report that auto mode was wrong.
 - [`sites.js`] is the windows of sites, of files and of drawn pages, each in a frame.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says

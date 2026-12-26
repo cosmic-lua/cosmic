@@ -1,4 +1,4 @@
-// The desktop: what its windows show, the store and its lock. The tailnet and the files are cosmic's work, in worker.js; what the
+// The desktop: how it begins, and what its windows show. The tailnet and the files are cosmic's work, in worker.js; what the
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
 import {invitations, waiting as invited} from './invite.js';
 import {$, el} from './dom.js';
@@ -13,8 +13,8 @@ import {Talk} from './prompt.js';
 import {Terminal, bare} from './terminal.js';
 import {COSMIC, Unloaded, VERSION, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
-import {TAILSCALE, questions} from './questions.js';
-import {ELSEWHERE, LOCAL, clear, erase_key, fresh, hold, kept_so, runner, stores} from './store.js';
+import {questions} from './questions.js';
+import {ELSEWHERE, LOCAL, clear, hold, runner, stores} from './store.js';
 import {frames} from './frames.js';
 import {DEVICE, home_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
@@ -34,7 +34,9 @@ Measure.reached('page');
 
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
 
-// The public key of TAILSCALE, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
+/** The control server of Tailscale. */
+const TAILSCALE = 'https://controlplane.tailscale.com';
+// Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
 /** What the page's address names, such as `database`: see cmd/cosmic/tabos/story.tl. */
 const NAME = spoken(location.pathname);
@@ -53,7 +55,7 @@ if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 
 // --- cosmic, by requests and events -----------------------------------------------------------
-const {cosmic, start, halt, keep, relock, lives, begun, fails} = runner({
+const {cosmic, start, halt, keep, uses, erase_key, relock, lives} = runner({
   hears: data => on[data.event]?.(data),
   halts() {
     joining = up = false;
@@ -78,7 +80,7 @@ async function limited(answer) {
 }
 let looking = null;
 const on = {
-  ready() { Measure.reached('node'); begun(); },
+  ready() { Measure.reached('node'); },
   login({url}) {
     link = url;
     if (waiting) return waiting.login(url);
@@ -119,7 +121,7 @@ const on = {
     }, 150);
   },
   log({text}) { note(text); },
-  broken({why}) { note(why); Measure.broken(); halt(); fails(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); },
+  broken({why}) { note(why); Measure.broken(); halt(); splash('The tab stopped', why, 'Load again', () => location.reload()); },
 };
 
 // --- the tailnet ------------------------------------------------------------------------------
@@ -502,7 +504,7 @@ async function back() {
 }
 const seeks = finding(in_front, text => search(text));
 
-const {invite, ask_here, report_judge, reporting} = questions({cosmic, tab, note, show, windows, opens: open, joining: () => joining});
+const {invite, ask_here, report_judge, reporting} = questions({cosmic, tab, note, show, windows, opens: open, joining: () => joining, TAILSCALE});
 
 // --- the agents of the terminals ----------------------------------------------------------------
 const agents = new Map(), asker = new Asker($('ask'));
@@ -1322,22 +1324,19 @@ async function land() {
   const [first] = await stores(), store = first?.whole ? first : null;
   // What was left where a store was made, or erased, and that was cut off.
   await clear(store?.name);
-  if (!store) {
-    Object.assign(keep, fresh());
-    return desktop(true);
-  }
+  if (!store) { uses(null); return desktop(true); }
   // One from before a store had a key.
   if (!store.lock && !store.key) {
     await lingered;
     return splash('A new version', 'The files in this tab are from an older version of the desktop, which this one does not open. Start over erases them, and gives you a new desktop.', '', null, true);
   }
-  Object.assign(keep, kept_so(store));
+  uses(store);
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
     let wrong = '';
     // Which passkey to look for, by the desktop that it was made for: an older one has no name of its own.
     const {title = ''} = keep.lock, called = title && `Its passkey is "${title}".`;
-    if (store.key) await erase_key(keep.pool).catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
+    if (store.key) await erase_key().catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
     await lingered;
     return splash('This tab is locked', wrong || called, 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
