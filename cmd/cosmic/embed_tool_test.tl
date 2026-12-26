@@ -2690,6 +2690,9 @@ local function test_a_worker_that_requires_the_app_is_the_same_both_ways(tmp: st
   assert(Fs.write(tmp .. "/deploy.db", assert(artifact.split(assert(Fs.read(bin .. "/deploy")))).database))
   local database <close> = assert(Sqlite.open(tmp .. "/deploy.db"))
   assert(assert(deploy.carried(database, "api")) == module, "another module")
+  -- What only has the definition carries nothing, and so needs no core for wasm.
+  local native = build_on(host_only_tool({}), tmp, { "build", "--host", "cmd/api" })
+  assert(native.code == 0, native.stderr)
   local lacking = build_on(host_only_tool({}), tmp, { "build", "--host", "cmd/deploy" })
   assert(lacking.code == 5 and assert(Fs.status(bin .. "/deploy")).exists, lacking.stderr)
 end

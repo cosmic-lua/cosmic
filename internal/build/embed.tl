@@ -41,7 +41,9 @@ local clock = require("internal.build.clock")
 local artifact = require("internal.build.artifact")
 local commit_stamp = require("internal.build.commit_stamp")
 local type raw_store = require("internal.cosmic.store")
+local Ast = require("lang.ast")
 local PagesNamed = require("internal.build.pages_named")
+local SyntaxNode = require("internal.build.syntax_node")
 local importer = require("internal.build.importer")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local shared_compiles = require("internal.build.shared_compiles")
@@ -635,19 +637,51 @@ local function named_in(out: Sqlite.Handle, sources: Sqlite.Rows, field: string)
   return named, nil
 end
 
+--- Whether the module file `file`, of text `source`, has the `main` of [`cosmic.cloudflare`]. A module that has only an app's
+--- definition may be one of a Worker's own program, which deploys nothing.
+local function runs_deploy(source: string, file: string): boolean
+  if source:find("cosmic.cloudflare", 1, true) == nil then return false end
+  local chunk, _ = SyntaxNode.parse(source, file, "tl")
+  if chunk == nil then return false end
+  local function required(value: Ast.Exp): boolean
+    if value.kind ~= "Call" or value.callee.kind ~= "Name" or value.callee.text ~= "require" then
+      return false
+    end
+    local name = value.args[1]
+    return name ~= nil and name.kind == "String" and name.value == "cosmic.cloudflare"
+  end
+  local locals: mut {string:boolean} = {}
+  SyntaxNode.walk(chunk, function(node: Ast.Node)
+    if node.kind == "Local" then
+      for index, binding in ipairs(node.bindings) do
+        local value = node.values[index]
+        if value ~= nil and required(value) then locals[binding.name] = true end
+      end
+    end
+  end)
+  local found = false
+  SyntaxNode.walk(chunk, function(node: Ast.Node)
+    if node.kind == "Field" and node.name == "main" then
+      local object = node.object
+      found = found or required(object) or (object.kind == "Name" and locals[object.text] == true)
+    end
+  end)
+  return found
+end
+
 --- Puts into `out`, whose modules are a program's, what [`Cloudflare.main`] uploads where the program carries it: each program
 --- that a [`Cloudflare.Worker`] names, built for wasm on the core that `wasm` gives, and the scripts that go up beside it, which
---- `binary` has. A program with no module of the project's that requires [`cosmic.cloudflare`] gets none. "", or why not.
+--- `binary` has. A program that deploys nothing ([`runs_deploy`]) gets none. "", or why not.
 local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project: string, wasm: embed.CoreFor): string
-  -- A program that requires the store carries the whole library, so what counts is a module of the project's that asks for it.
-  local deploys, trouble = out:rows("SELECT 1 FROM main.imports i JOIN project.modules p ON p.path = i.path " ..
-      "WHERE i.requires = 'cosmic.cloudflare' LIMIT 1")
-  if deploys == nil then return tostring(trouble) end
-  if #deploys == 0 then return "" end
   local sources, unread = out:rows(
     "SELECT m.path, p.file, CAST(inflate(p.source) AS TEXT) FROM main.modules m JOIN project.modules p " ..
       "ON p.path = m.path WHERE length(p.source) > 0 ORDER BY m.path")
   if sources == nil then return tostring(unread) end
+  local deploys = false
+  for _, row in ipairs(sources) do
+    deploys = deploys or runs_deploy(row:text(3), row:text(2))
+  end
+  if not deploys then return "" end
   local named, unnamed = named_in(out, sources, "program")
   if named == nil then return tostring(unnamed) end
   local programs: mut {string} = {}
