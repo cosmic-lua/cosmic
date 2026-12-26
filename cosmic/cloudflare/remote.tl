@@ -302,7 +302,7 @@ end
 
 --- Makes a store: its id, or nil and why not.
 function remote.make(send: remote.Send, kind: plan.Kind, name: string): string?, string
-  -- A name of a store has no character that JSON escapes ([`Cloudflare.check`]).
+  -- A name of a store has no character that JSON escapes ([`definition.check`]).
   local said = remote.ask(send, { method = "POST", path = AT[kind]!, content_type = "application/json",
     body = '{"' .. (if kind == "d1" then "name" else "title" end) .. '":"' .. name .. '"}' })
   local body = said.body

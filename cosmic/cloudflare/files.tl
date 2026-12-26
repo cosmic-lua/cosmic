@@ -50,7 +50,7 @@ function files.read(root: string): files.Site?, string
     -- What a site shows by accident is most often one of these: .env, .git.
     local why = if name:sub(1, 1) == "." and name ~= ".well-known" then "a name that begins with a dot does not go there, but .well-known" elseif
       kind ~= "file" and kind ~= "dir" then "it is no file, but a " .. kind else nil end
-    if why ~= nil and refused == "" then refused = (path) .. ": " .. why end
+    if why ~= nil and refused == "" then refused = path .. ": " .. why end
     return why ~= nil
   end })
   if names == nil then return nil, tostring(unlisted) end
@@ -63,7 +63,7 @@ function files.read(root: string): files.Site?, string
     local body, unread = Fs.read(root .. "/" .. name)
     if body == nil then return nil, tostring(unread) end
     if #body > FILE_MOST then
-      return nil, (name) .. " has " .. tostring(#body) .. " bytes, and a file there has at most " .. tostring(FILE_MOST)
+      return nil, name .. " has " .. tostring(#body) .. " bytes, and a file there has at most " .. tostring(FILE_MOST)
     end
     -- The name's extension too, as a file is kept with its Content-Type.
     local hash = Hash.hex_sha256(Mime.of(name) .. "\n" .. body):sub(1, 32)
@@ -105,7 +105,7 @@ function files.send(send: remote.Send, name: string, site: files.Site): string?,
     for i, hash in ipairs(bucket) do
       local file = site.at[hash]
       if file == nil then
-        return nil, "Cloudflare asks for a file that is not of the site: " .. (hash)
+        return nil, "Cloudflare asks for a file that is not of the site: " .. hash
       end
       local body, unread = Fs.read(site.root .. "/" .. file)
       if body == nil then return nil, tostring(unread) end

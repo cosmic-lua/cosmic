@@ -195,8 +195,9 @@ local function account(answers?: {string: Http.Reply}): Account
   return new
 end
 
---- Runs `words` at `at` for the app that `json` says. No program builds where `broken` is true.
-local function run(at: Account, words: {string}, json: string, env?: {string:string}, broken?: boolean): Ran
+--- Runs `words` at `at` for the app that `json` says. No program builds where `broken` is true, and
+--- nothing goes to standard output where `full` is.
+local function run(at: Account, words: {string}, json: string, env?: {string:string}, broken?: boolean, full?: boolean): Ran
   local variables: mut {string:string} = { CLOUDFLARE_ACCOUNT_ID = "0a1b", CLOUDFLARE_API_TOKEN = "the-token" }
   for name, value in pairs(env or {}) do
     variables[name] = value
@@ -204,7 +205,11 @@ local function run(at: Account, words: {string}, json: string, env?: {string:str
   local app = assert(definition.check(assert(WRITTEN:strict():decode_into('{"app":' .. json .. "}")).app))
   local out, err = "", ""
   local code = deploy.run(app, words, { env = variables,
-    out = function(line: string) out = out .. line .. "\n" end,
+    out = function(line: string): string
+      if full == true then return "no space left" end
+      out = out .. line .. "\n"
+      return ""
+    end,
     err = function(line: string) err = err .. line .. "\n" end,
     send = function(request: remote.Request): Http.Reply?, string return at:answer(request), "" end,
     build = function(path: string, name: string): string?, string
@@ -272,7 +277,7 @@ local function test_an_app_is_made_whole_and_then_left_as_it_is()
   local new = "+ d1/notes: new\n+ kv/cache: new\n+ worker/api: new\n"
   assert(plan.code == 0 and plan.out == new and at:changes() == "", plan.out .. plan.err)
   local ran = run(at, {}, notes(), { KEY = "a \"b\"" })
-  assert(ran.code == 0 and ran.err == new and ran.out == "https://remote.mine.workers.dev\n", ran.err)
+  assert(ran.code == 0 and ran.err == new and ran.out == "https://api.mine.workers.dev\n", ran.err)
   local bindings = assert(metadata_at(at).bindings)
   local said: mut {string} = {}
   for _, bound in ipairs(bindings) do
@@ -284,7 +289,7 @@ local function test_an_app_is_made_whole_and_then_left_as_it_is()
   local before = at:changes()
   -- The secret is there, so nobody has to have it.
   ran = run(at, {}, notes())
-  assert(ran.code == 0 and ran.err == "= worker/api: as it is\n" and ran.out == "https://remote.mine.workers.dev\n", ran.err)
+  assert(ran.code == 0 and ran.err == "= worker/api: as it is\n" and ran.out == "https://api.mine.workers.dev\n", ran.err)
   assert(at:changes() == before, at:changes())
 end
 
@@ -329,7 +334,7 @@ local function test_the_address_is_as_the_file_says()
   at.answers = {}
   local from = #at.requests
   ran = run(at, {}, notes())
-  assert(ran.code == 0 and ran.err == "~ worker/api: its address on workers.dev, open\n" and ran.out == "https://remote.mine.workers.dev\n", ran.err)
+  assert(ran.code == 0 and ran.err == "~ worker/api: its address on workers.dev, open\n" and ran.out == "https://api.mine.workers.dev\n", ran.err)
   assert(at.open["api"] == true)
   local closed = notes():gsub('"copies"', '"workers_dev":false,"copies"')
   ran = run(at, {}, closed)
@@ -556,8 +561,17 @@ local function test_a_line_it_cannot_do_is_refused()
   refused(at, run(at, {}, HELLO, { CLOUDFLARE_ACCOUNT_ID = "../x" }), 5, "no account's id")
 end
 
+--- A test has no `cosmic` around it, as a program that `cosmic build` made has none.
+local function test_a_built_program_does_not_start_itself_to_build()
+  local world = deploy.world({})
+  local none, why = world.build("cmd/hello", "hello")
+  assert(none == nil and why:find("only `cosmic` carries", 1, true) ~= nil, why)
+end
+
 local function test_a_failure_says_what_failed()
   local at = account()
+  local cut = run(at, { "--plan" }, HELLO, nil, nil, true)
+  assert(cut.code == 5 and cut.err:find("standard output: no space left", 1, true) ~= nil, cut.err)
   refused(at, run(at, {}, HELLO, nil, true), 5, "hello: cmd/hello does not build")
   for path, asked in pairs({ ["/workers/scripts"] = "Workers Scripts", ["/d1/database?per_page=100&page=1"] = "D1", ["/storage/kv/namespaces?per_page=100&page=1"] = "Workers KV Storage" }) do
     local shut = account({ ["GET " .. path] = refusal(403, '{"errors":[{"code":10000,"message":"Authentication error"}]}') })

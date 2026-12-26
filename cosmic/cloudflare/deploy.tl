@@ -30,8 +30,8 @@ local record deploy
   --- What a run reads and does: what a test stands in for.
   record Io
     env: {string:string}
-    --- Writes a line to standard output, and to standard error.
-    out: function(line: string)
+    --- Writes a line to standard output: "", or why it did not go; and one to standard error.
+    out: function(line: string): string
     err: function(line: string)
     --- Sends a request to Cloudflare: the response, or nil and why none came.
     send: remote.Send
@@ -255,10 +255,18 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
     complain(why)
     return Flags.UNDONE
   end
+  local lost = ""
+  local function say(line: string)
+    local why = io.out(line)
+    if lost == "" then lost = why end
+  end
+  local function done(): integer
+    return if lost ~= "" then undone("standard output: " .. lost) else 0 end
+  end
   local spec = command.spec!
   if Flags.asks_help(argv, 1, spec) then
-    io.out(Flags.help(command, "deploy"))
-    return 0
+    say(Flags.help(command, "deploy"))
+    return done()
   end
   local line, wrong = Flags.parse(argv, 1, spec)
   if line == nil then return refused(tostring(wrong)) end
@@ -274,8 +282,8 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
   if what ~= nil then
     local why = delete(io, app, what)
     if why ~= "" then return undone(why) end
-    io.out("- " .. what .. ": deleted")
-    return 0
+    say("- " .. what .. ": deleted")
+    return done()
   end
 
   -- What stops a deploy is asked before the build, which takes longer.
@@ -315,9 +323,9 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
   local lines = plan.lines(difference)
   if asked.plan then
     for _, one in ipairs(lines) do
-      io.out(one)
+      say(one)
     end
-    return 0
+    return done()
   end
   for _, one in ipairs(lines) do
     io.err(one)
@@ -352,13 +360,30 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
         return undone(name .. " is in place, but " .. why .. "; run it again")
       end
     end
-    if step.open then io.out("https://" .. name .. "." .. subdomain .. ".workers.dev") end
+    if step.open then say("https://" .. name .. "." .. subdomain .. ".workers.dev") end
   end
-  return 0
+  return done()
+end
+
+--- The script `name` that the `cosmic` that runs this one carries.
+local function script(name: string): string?, string
+  local databases = Store.databases()
+  -- The desktop's page has the host too, and one copy does for both.
+  local path = (if name == "host.mjs" then "desktop/" else "worker/" end) .. name
+  -- The binary's own database is always the last of them.
+  local rows = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = path } })
+  local row = rows and rows[1]
+  if row == nil then
+    return nil, "only `cosmic` carries what a Worker needs: run this from its source, as `cosmic cmd/deploy/main.tl`"
+  end
+  return row:bytes(1), ""
 end
 
 --- Builds the program `name` at `path` with the `cosmic` that runs this one, whose own complaints go to standard error.
 local function build(path: string, name: string): string?, string
+  -- A program that `cosmic build` made has no `cosmic` to start, and would start itself here.
+  local carried, why_not = script(SCRIPTS[1]!)
+  if carried == nil then return nil, why_not end
   local dir, unmade = Fs.mkdtemp("cosmic-deploy-")
   if dir == nil then return nil, tostring(unmade) end
   local function made(): string?, string
@@ -378,21 +403,6 @@ local function build(path: string, name: string): string?, string
   return bytes, ""
 end
 
---- The script `name` that the `cosmic` that runs this one carries.
-local function script(name: string): string?, string
-  local databases = Store.databases()
-  -- The desktop's page has the host too, and one copy does for both.
-  local path = (if name == "host.mjs" then "desktop/" else "worker/" end) .. name
-  -- The binary's own database is always the last of them.
-  local rows, why = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = path } })
-  if rows == nil then return nil, tostring(why) end
-  local row = rows[1]
-  if row == nil then
-    return nil, "only `cosmic` carries what a Worker needs: run this from its source, as `cosmic cmd/deploy/main.tl`"
-  end
-  return row:bytes(1), ""
-end
-
 --- The world as it is, for a run with the variables `env`.
 function deploy.world(env: {string:string}): deploy.Io
   local function send(request: remote.Request): Http.Reply?, string
@@ -404,8 +414,11 @@ function deploy.world(env: {string:string}): deploy.Io
     if reply == nil then return nil, tostring(why) end
     return reply, ""
   end
-  local std = Flags.std_io()
-  return { env = env, out = std.out, err = std.err, send = send, build = build, script = script }
+  local function out(line: string): string
+    local wrote, why = Fs.stdout:write(line .. "\n")
+    return if wrote == nil then tostring(why) else "" end
+  end
+  return { env = env, out = out, err = Flags.std_io().err, send = send, build = build, script = script }
 end
 
 return deploy
