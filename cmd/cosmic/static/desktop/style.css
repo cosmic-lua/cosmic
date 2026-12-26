@@ -101,7 +101,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window.front { border-color: var(--edge); }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
 .window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.window.front h2 { color: var(--ink); }
+.window.front h2 { color: var(--ink); } .window h2:not([data-warned=""])::after { content: '  ' attr(data-warned); font-weight: 400; color: var(--bad); }
 .window :is(.seek, .pencil) { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body .picture)) .seek, .window:not(.front) .pencil { visibility: hidden; }
 /* The pen, and what it drew: marks.js. A question of the page lies under no mark. */
 #marks, .marks { user-select: none; -webkit-user-select: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; font-family: var(--sans); stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 1px #000); } #marks { z-index: 2147481000; } body:is(.asking, .gazing) :is(#marks, .marks), .whole .marks { display: none; } .term { position: relative; } .marks text::highlight(found-now) { fill: #ffde80; }
@@ -234,7 +234,7 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
 .sheet { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: var(--text); background: rgb(0 0 0 / .5); } .sheet:popover-open { display: flex; flex-direction: column; justify-content: end; }
 .sheet > div { max-height: 80%; overflow-y: auto; padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--edge); border-radius: 14px 14px 0 0; background: var(--bar); }
 #windows p { display: flex; margin: 0; border-bottom: 1px solid var(--line); } #windows p > button { min-height: 52px; } #windows .to { display: flex; align-items: center; flex: 1; min-width: 0; text-align: left; font-weight: 600; color: var(--ink); white-space: nowrap; } #windows .to span { overflow: hidden; text-overflow: ellipsis; }
-#windows .to small { flex: none; margin-left: 10px; font-size: 13px; font-weight: 400; color: var(--link); } #windows .now { border-radius: 8px; background: var(--pick); } #windows .off { width: 52px; font-size: 22px; color: var(--soft); }
+#windows .to span small { display: block; margin: 0; color: var(--bad); white-space: normal; } #windows .to small { flex: none; margin-left: 10px; font-size: 13px; font-weight: 400; color: var(--link); } #windows .now { border-radius: 8px; background: var(--pick); } #windows .off { width: 52px; font-size: 22px; color: var(--soft); }
 #speak { display: none; position: fixed; z-index: 2147482000; right: calc(8px + env(safe-area-inset-right, 0px)); bottom: calc(5px + env(safe-area-inset-bottom, 0px)); width: 62px; height: calc(var(--thumb) - 10px); padding: 0; border-radius: 21px; background: var(--blue); color: #0a0a0a; } :is(#speak, #said .ear) svg { width: 18px; height: 21px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 #said { inset: var(--seen-top, 0px) 0 auto; height: var(--seen, 100%); } #said > div { padding: 14px 14px calc(12px + env(safe-area-inset-bottom, 0px)); }
 #said textarea { display: block; width: 100%; min-height: 62px; max-height: 40vh; padding: 4px; border: 0; outline: 0; resize: none; font: 20px/1.4 var(--sans); color: var(--ink); background: none; } #said .bad { margin: 0 4px 10px; font-size: 14px; color: var(--bad); } #said .bad:empty { display: none; }
@@ -249,7 +249,7 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
      The others lie behind it as large as it is, so nothing in them is laid out anew; `@layer` above hides them. */
   #desk { left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); }
   .window, .window.wide { inset: 0 !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; }
-  .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 76px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
+  .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 76px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; } .window h2:not([data-warned=""])::after { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 1.2; }
   .window .close { min-width: 44px; font-size: 22px; } .window :is(.seek, .pencil) { padding: 13px 11px; } .window .fresh { padding: 12px 10px; }
   body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
   body:not(.typing) #words { display: flex; touch-action: pan-x; }
