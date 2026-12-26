@@ -148,7 +148,7 @@ cosmic apps/notes.tl # exits 1
   and the yes is kept for all apps and agents.
   A public site answers only where it lets pages of a browser read it.
 
-- [`Ui.desk`] makes the calls that an agent has, all but `ask`, `script` and `picture`: `Ui.desk("shell", { line = "ls" })`
+- [`Ui.desk`] makes the calls that an agent has, all but `ask` and `picture`: `Ui.desk("shell", { line = "ls" })`
   runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
   works once after each press of a button, of Enter in a field, or of Ctrl-S in
@@ -209,9 +209,9 @@ or `desk app name=files`.
   closes one, and `cat /dev/events` tells what happens.
 - `open` opens a window, `app` gives the source of an app, and `shell` runs a
   line in a terminal.
-- `draw` shows a page of HTML that an agent wrote, such as a chart. Its scripts
-  reach no file, command or site, so what it shows is in it. `script` and
-  `picture` try such a page.
+- `draw` shows a page of HTML that an agent wrote, such as a chart. It runs no
+  scripts and loads nothing, so what it shows is in it. What moves is an app,
+  with a [`Ui.surface`]. `picture` shows the agent what the person sees.
 - `style` changes the look: `desktop.css` is a file of yours, over the
   desktop's own style.
 - `agent`, `tell` and `agents` start and reach other

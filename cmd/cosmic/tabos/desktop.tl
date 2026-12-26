@@ -45,7 +45,7 @@ local record Window
   here?: boolean
   --- the file that it shows, or that a drawing is kept in
   file?: string
-  --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit; empty where all is well
+  --- of a page: what of it is not there; of an app: what it raised; just drawn, also what does not fit; empty where all is well
   problems: {string}
   --- of an app: how long its first view took
   ms?: integer
@@ -111,7 +111,7 @@ end
 
 local record Draw
   title: string
-  --- The page: HTML with its styles and scripts within it. It reaches no network and no file, so put the data in it.
+  --- The page: HTML with its styles within it. It reaches no network and no file, so put the data in it.
   html: string
   --- a drawing of yours to draw anew; a new window without it
   window?: string
@@ -144,22 +144,6 @@ end
 local record Asked
   --- what to do now
   next: string
-end
-
-local record Script
-  --- the window of a drawing of yours
-  window: string
-  --- the body of an async function; `await press("ArrowRight")` in it presses a key
-  js: string
-end
-
-local record Tried
-  --- what it returned, as JSON
-  value?: string
-  --- what the page shows then
-  text: string
-  --- what the page's scripts raised, since it was drawn
-  problems: {string}
 end
 
 local record Picture
@@ -338,7 +322,50 @@ Ui.run({
 })
 ]=])
 print(table.concat(d.open({ what = "books" }).problems, "\n"))
-draw gives the whole window, and is called at the start and after each thing that happened, a changed file too. The parts: Ui.text(text, tone?), tone "title" (large), "strong", "soft", "bad", "code" or "done"; Ui.button(label, press, {main?, off?}?); Ui.field(label, value, {hint?, long?, change?, enter?}), long for several lines; Ui.check(label, on, change); Ui.choice(label, options, value, change); Ui.slider(label, value, change), from 0 to 1; Ui.meter(label, part), a bar from 0 to 1; Ui.row(parts), Ui.column(parts), Ui.feed(parts), a list whose window stays at its end as more come, Ui.card(title, parts), Ui.table(heads, rows); Ui.picture(svg, about), a node of cosmic.svg; Ui.surface(about, height, draw, {moves?, pointer?}?), to draw on, as for a game; Ui.keyed(key, part) for the parts of a list that change. Ui.run also takes tick, called each `every` seconds, a whole number, and key, called with each key such as "ArrowLeft" that no field takes. Ui.open(what) and Ui.edit(path), at a press, open a window. Ui.desk("app", { name = "files" }) makes any of these calls but ask, script and picture from the app, and gives its answer or nil and a failure; agent and tell need a press of the person's for each. Http.get(url, { timeout_ns = Clock.seconds(20) }) of cosmic.http reaches a site, for whose host the person is asked once. `cosmic docs cosmic.ui` has the rest.
+draw gives the whole window, and is called at the start and after each thing that happened, a changed file too. The parts: Ui.text(text, tone?), tone "title" (large), "strong", "soft", "bad", "code" or "done"; Ui.button(label, press, {main?, off?}?); Ui.field(label, value, {hint?, long?, change?, enter?}), long for several lines; Ui.check(label, on, change); Ui.choice(label, options, value, change); Ui.slider(label, value, change), from 0 to 1; Ui.meter(label, part), a bar from 0 to 1; Ui.row(parts), Ui.column(parts), Ui.feed(parts), a list whose window stays at its end as more come, Ui.card(title, parts), Ui.table(heads, rows); Ui.picture(svg, about), a node of cosmic.svg; Ui.surface(about, height, draw, {moves?, pointer?}?), to draw on, of which below; Ui.keyed(key, part) for the parts of a list that change. Ui.run also takes tick, called each `every` seconds, a whole number, and key, called with each key such as "ArrowLeft" that no field takes. Ui.open(what) and Ui.edit(path), at a press, open a window. Ui.desk("app", { name = "files" }) makes any of these calls but ask and picture from the app, and gives its answer or nil and a failure; agent and tell need a press of the person's for each. Http.get(url, { timeout_ns = Clock.seconds(20) }) of cosmic.http reaches a site, for whose host the person is asked once. `cosmic docs cosmic.ui` has the rest.
+What moves or is drawn point by point, such as a game or a live chart, is a surface: with moves = true its draw is called for each picture on the screen, with the seconds since some moment, so move things there by the time that went by, and write what changes, as a score, with pen:text. A game waits for the first key or press. For example, a ball to keep up:
+Fs.mkdirs("apps")!
+Host.write("apps/ball.tl", [=[
+local Ui = require("cosmic.ui")
+
+local R <const>, HIGH <const> = 12, 320
+local x, y, fall, score, last = 160.0, 60.0, 0.0, 0, 0.0
+local on, held = false, false
+
+local function kick()
+  if on then score = score + 1 else on, y, score = true, 60, 0 end
+  fall = -260
+end
+
+local function field(pen: Ui.Pen, now: number)
+  local passed = math.min(now - last, 0.05)
+  last, x = now, pen.width / 2
+  if on then
+    fall = fall + 500 * passed
+    y = math.max(R, y + fall * passed)
+    if y > HIGH - R then on = false end
+  end
+  pen:clear("paper")
+  pen:circle(x, y, R, "link")
+  pen:text(12, 24, "Score " .. tostring(score), "text", 16)
+  if not on then pen:text(pen.width / 2, HIGH / 2, "Space, or a press, begins", "soft", 16, "center") end
+end
+
+Ui.run({
+  title = "Ball",
+  key = function(key: string) if key == " " then kick() end end,
+  draw = function(): Ui.Node
+    return Ui.surface("the ball", HIGH, field, {
+      moves = true,
+      pointer = function(at: Ui.Pointer)
+        if at.down and not held then kick() end
+        held = at.down
+      end,
+    })
+  end,
+})
+]=])
+The pen has pen.width and pen.height, and counts pixels from the upper left corner: clear(color?), rect(x, y, width, height, color), circle(x, y, radius, color), line({x1, y1, x2, y2, ...}, color, width?), shape({x1, y1, ...}, color), filled, and text(x, y, words, color, size?, align?), align "left", "center" or "right". A color is one of CSS or a name of the desktop's: "paper", "bar", "line", "ink", "text", "soft", "faint", "blue", "link", "bad", "star".
 The desktop measures each app with no work of yours. Where one feels slow, look before and after you change it: d.measure({ sql = "SELECT kind, count(*) AS count, max(ms) AS most FROM event WHERE name = 'apps/books.tl' AND id >= (SELECT max(id) FROM event WHERE kind = 'app' AND name = 'apps/books.tl') GROUP BY kind" }) has what took over 50 ms since it last started: `view` is time in its draw and handlers, `draw` is too many parts. For a part of your own: local _ <close> = Measure.span("parse"), with require("cosmic.measure"), which is then the name 'apps/books.tl parse'.]==]
 
 --- What the model is told of the files that are the windows (windows.js), before the calls.
@@ -361,16 +388,13 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
     asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
       "The source of an app, also of a window that is one of the desktop's own, such as \"files\". Write it changed to its file, and that takes its place."),
     asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
-      "Shows a page that you write, with its scripts and styles in it: a chart, a table, a drawing that moves. `problems` is empty where all is well: script errors, and what " ..
+      "Shows a page that you write, with its styles in it: a chart, a table, a report. `problems` is empty where all is well: what is not in the page, and what " ..
         "does not fit; mend them. The page has the colors and letters of the desktop from the start, also as the variables that style names below, so use " ..
-        "var(--paper) and set colors of your own only where the page needs them. A game waits for the first key or click before it moves. " ..
+        "var(--paper) and set colors of your own only where the page needs them. " ..
         "Tags stand for parts that all pages have in one look: <c-card title=\"Orders\"><c-stat value=\"17\" label=\"open\"/><c-bar label=\"May\" value=\"3\" " ..
         "max=\"9\"/></c-card>, and <c-note>…</c-note>. Write one of your own as the file components/NAME.html, a comment that says what it is and its slots, then " ..
         "markup with {{slot}} and {{body}}, and its style as components/NAME.css; each page with <c-NAME slot=\"…\"> shows it. " ..
-        "Its scripts reach no file, no command and no site, so what it shows is in it: draw it anew to change it. What reads or keeps something, or is to stay, is an app."),
-    asks(ask, "script", Shape.record_of("Script"), Shape.record_of("Tried"),
-      "Runs JavaScript in a drawing of yours, to try it: js is the body of an async function, value is what it returns, as JSON, and text what the page shows then; " ..
-        "press(\"ArrowRight\") in it presses a key. After you tried a game, draw it anew, so that the person finds it at its start."),
+        "It stands still: it runs no scripts, so what it shows is in it, a chart as SVG, and you draw it anew to change it. What moves, answers a press, reads or keeps something, or is to stay, is an app, which `open` tells of."),
     McpServer.tool(Shape.record_of("Picture"), {
       name = "picture",
       description = "Host.show(d.picture({window})) shows you a window as the person sees it now, with what they drew over it, and Host.show(d.picture()) the whole desktop: " ..

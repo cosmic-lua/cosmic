@@ -8,8 +8,6 @@ rm -rf out; mkdir out
 cp -r "$site"/* out
 # What is there for GitHub alone.
 rm -rf out/CNAME out/README.md out/source
-# Versions from before publish.sh cut it in parts have it whole, and a file may have 25 MiB there at most.
-rm -f out/??????????/builds.db
 large=$(find out -type f -size +26214400c)
 [ -z "$large" ] || { echo "too large for Cloudflare: $large" >&2; exit 1; }
 cd out
