@@ -71,6 +71,7 @@
 --- 0700: it holds what the tools read. Read it with sqlite3, and
 --- delete it to forget every session.
 
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
@@ -521,6 +522,28 @@ function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil
     out[#out + 1] = m
   end
   return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }
+end
+
+--- About when each message of session `id` came, by its place among them, as [`Clock.now_ns`] gives it: when the request
+--- was made that answered it or read it first. One that no request read, and those that a fork copied, have none.
+function Sessions.times(db: Sqlite.Handle, id: integer): ({integer: integer}) | (nil, Failure)
+  local out: mut {integer: integer} = {}
+  local made, why = db:map("SELECT seq, started FROM requests WHERE session = ?1 AND seq IS NOT NULL ORDER BY seq, id",
+    { { integer = id } }, function(r: Sqlite.Row): {integer}
+      return { r:integer(1), r:integer(2) }
+    end)
+  if made == nil then return nil, why end
+  local from = 1
+  for _, one in ipairs(made) do
+    local seq, started = one[1], one[2]
+    if seq ~= nil and started ~= nil then
+      for i = from, seq do
+        out[i] = started * Clock.ms(1)
+      end
+      from = math.max(from, seq + 1)
+    end
+  end
+  return out
 end
 
 --- Keeps the whole output of a tool's call in session `id`: its id,

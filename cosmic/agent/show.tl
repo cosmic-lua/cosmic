@@ -22,6 +22,8 @@ local type AgentEdit = require("cosmic.edit")
 local Diff = require("cosmic.diff")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
+local Clock = require("cosmic.clock")
+local Time = require("cosmic.time")
 local Sessions = require("cosmic.agent.sessions")
 local Tools = require("cosmic.agent.tools")
 
@@ -34,6 +36,8 @@ local record Show
   record SessionOptions
     --- The most lines shown of one tool result or call input; nil for all of them.
     most_lines?: integer
+    --- The zone of the times in a transcript; nil for UTC.
+    zone?: Time.Zone
   end
 end
 
@@ -446,13 +450,29 @@ end
 --- written once its result is there. Its input and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text, and
 --- [`Show.session`] tells what each request cost too.
 ---
+--- What it returns takes a message and, where it is known, when it came, as [`Clock.now_ns`] gives it. A divider, a rule and the time in
+--- `zone` as RFC 3339 writes it, stands before the first message, the first of a new day, and one that comes an hour or more after the one before.
+---
 ---     local write = Show.transcript(function(text: string) io.write(text) end)
 ---     write({ role = "user", content = "hi" }) -- writes > hi
-function Show.transcript(out: function(text: string), options?: Show.SessionOptions): function(message: Json.Value)
+function Show.transcript(out: function(text: string), options?: Show.SessionOptions): function(message: Json.Value, at?: integer)
   local most = options and options.most_lines
+  local zone = (options and options.zone) or Time.UTC
   local begun = false
   local calls: mut {string: Sessions.Part} = {}
+  -- When the message came that is written, and the one before it.
+  local came: integer? = nil
+  local last: integer? = nil
   local function put(text: string)
+    local time, before = came, last
+    if time ~= nil then
+      if before == nil or time - before >= Clock.hours(1) or Time.format_date(before, zone) ~= Time.format_date(time, zone) then
+        -- A rule at the very start would open front matter.
+        out((if begun then "\n---\n\n" else "" end) .. "*" .. Time.format_rfc3339(time - time % Clock.seconds(1), zone) .. "*\n")
+        begun = true
+      end
+      last = time
+    end
     out((if begun then "\n" else "" end) .. text .. "\n")
     begun = true
   end
@@ -460,7 +480,8 @@ function Show.transcript(out: function(text: string), options?: Show.SessionOpti
     local line = safe(summary):gsub("%s+", " "):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
     put("<details>\n<summary>" .. line .. "</summary>\n\n" .. table.concat(parts, "\n\n") .. "\n\n</details>")
   end
-  return function(message: Json.Value)
+  return function(message: Json.Value, at?: integer)
+    came = at
     for _, m in ipairs(Sessions.messages({ message })) do
       for _, p in ipairs(m.parts) do
         -- The first line keeps its indent, which may be that of code.

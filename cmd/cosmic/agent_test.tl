@@ -393,14 +393,20 @@ local function test_sessions_are_kept_and_go_on()
   local talk = home .. "/talk.md"
   assert(Fs.write(talk, "old"))
   r = cli({ "ask", "--continue", "--transcript", talk, "eighth" }, KEYED, { text_reply("eight") })
-  local wrote = assert(Fs.read(talk))
+  -- A transcript begins with its time. The dividers are left out, as a test may run over midnight.
+  local function read_talk(): string
+    local text, time = assert(Fs.read(talk)), "%*%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d[-+Z:%d]+%*\n\n"
+    assert(text:find("^" .. time) ~= nil, text)
+    return (text:gsub("%-%-%-\n\n" .. time, ""):gsub("^" .. time, ""))
+  end
+  local wrote = read_talk()
   assert(r.code == 0 and wrote:find("^> first\n") ~= nil, r.err .. wrote)
   assert(wrote:find("\n\n> eighth\n\neight\n$") ~= nil, wrote)
   r = cli({ "chat", "--transcript", talk }, KEYED, { text_reply("a"), text_reply("b") }, { "x", "y" })
-  wrote = assert(Fs.read(talk))
+  wrote = read_talk()
   assert(wrote == "> x\n\na\n\n> y\n\nb\n", wrote)
   -- A session that does not start leaves the file; a link is not followed; and the file is its owner's alone.
-  assert(cli({ "ask", "--transcript", talk, "--session", "999", "x" }, KEYED, {}).code == 5 and Fs.read(talk) == wrote)
+  assert(cli({ "ask", "--transcript", talk, "--session", "999", "x" }, KEYED, {}).code == 5 and read_talk() == wrote)
   assert(Fs.chmod(talk, 0x1a4))
   r = cli({ "ask", "--transcript", talk, "z" }, KEYED, { text_reply("c") })
   assert(r.code == 0 and (assert(Fs.lstat(talk)).mode & 0x1ff) == 0x180, r.err)

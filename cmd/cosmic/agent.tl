@@ -152,6 +152,7 @@ local Show = require("cosmic.agent.show")
 local Stream = require("cosmic.stream")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local Time = require("cosmic.time")
 local TerminalText = require("internal.build.terminal_text")
 local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
@@ -430,12 +431,15 @@ local record Run
   --- Where the session runs unheld: the session, once it is there.
   mut judged?: Agent.Session
   --- Writes a message of the session to the file of `--transcript`.
-  mut transcript?: function(message: Json.Value)
+  mut transcript?: function(message: Json.Value, at?: integer)
 end
 
 --- The variable that names the descriptor by which a held session writes its transcript, and that descriptor in it.
 local TRANSCRIPT <const> = "COSMIC_AGENT_TRANSCRIPT_FD"
 local TRANSCRIPT_FD <const> = 203
+
+--- The variable that names the zone of the times in it.
+local TRANSCRIPT_ZONE <const> = "COSMIC_AGENT_TRANSCRIPT_ZONE"
 
 --- The file of `--transcript`, or false where none is asked for. A held session is given it open, by its starter:
 --- the file may lie where neither the session nor its tools reach. [`transcribes`] empties it.
@@ -458,9 +462,16 @@ local function transcript_file(r: Run, got: Flags.Parsed): (Fs.File | false) | (
   return Fs.from_fd(fd)
 end
 
+--- The zone of the person's clock, or UTC where it is not known. A held session finds no /etc/localtime, so its starter names it.
+local function zone_of(r: Run): Time.Zone
+  local tz = r.io.env("TZ") or r.io.env(TRANSCRIPT_ZONE)
+  local zone, _ = Time.local_zone({ tz = tz, unset = tz == nil })
+  return zone or Time.UTC
+end
+
 --- Begins the transcript of `s` in `file`, with what was said before, and tells the run to go on with it. The file was left as it
 --- was until here, where the session is sure to start and to be this run's alone.
-local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File)
+local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File, times: {integer: integer})
   -- A held session that is started again finds the file with all that was said.
   local there = r.again_id ~= nil and r.io.env("COSMIC_AGENT_HELD") == "1"
   local lost = false
@@ -479,9 +490,9 @@ local function transcribes(r: Run, name: string, s: Agent.Session, file: Fs.File
     if lost or there then return end
     local ok, why = file:write(text)
     if not ok then loses(tostring(why)) end
-  end, { most_lines = 40 })
-  for _, message in ipairs(s.messages) do
-    write(message)
+  end, { most_lines = 40, zone = zone_of(r) })
+  for i, message in ipairs(s.messages) do
+    write(message, times[i])
   end
   there = false
   r.transcript = write
@@ -1408,7 +1419,11 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
       r.complain(name .. ": --transcript: " .. tostring(file_why))
       code = bare.undone
     else
-      if file ~= false then transcribes(r, name, opened.session, file) end
+      if file ~= false then
+        -- With no times the transcript has no dividers for what was said before.
+        local times, _ = Sessions.times(db, opened.session.id or 0)
+        transcribes(r, name, opened.session, file, times or {})
+      end
       code = go(opened.session)
       if file ~= false then local _, _ = file:close() end
     end
@@ -1449,7 +1464,7 @@ local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), 
   local was_on, was_steering, was_stopping = s.on, s.steering, s.stopping
   local write = r.transcript
   s.on = if write == nil then on else function(event: Agent.Event)
-    if event.kind == "message" then write(event.message) end
+    if event.kind == "message" then write(event.message, Clock.now_ns()) end
     on(event)
   end end
   s.steering = function(): {string}
@@ -2292,7 +2307,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     reads[#reads + 1] = context.path
   end
   -- The secrets go by a descriptor (Auth.hand), not by the environment.
-  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true, [TRANSCRIPT] = true }
+  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true, [TRANSCRIPT] = true, [TRANSCRIPT_ZONE] = true }
   for _, name in ipairs(Auth.SECRETS) do
     kept[name] = true
   end
@@ -2303,7 +2318,9 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   table.sort(env)
   local set_env: mut {string: string} = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "",
     [CHOSEN] = r.io.env(CHOSEN) or "", [GOES_ON] = goes_on(r) }
-  if got.values["--transcript"] ~= nil then set_env[TRANSCRIPT] = tostring(TRANSCRIPT_FD) end
+  if got.values["--transcript"] ~= nil then
+    set_env[TRANSCRIPT], set_env[TRANSCRIPT_ZONE] = tostring(TRANSCRIPT_FD), zone_of(r).name or ""
+  end
   -- The session makes the tools' policy again, and the person's git config is not there.
   if config.person ~= nil then
     for name, value in pairs(Policy.commits_as(config.person)) do

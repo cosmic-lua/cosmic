@@ -118,7 +118,7 @@ local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   end
   for _, mode in ipairs({ "write", "off" }) do
     local wrote = assert(Fs.read(base .. "/" .. mode .. ".md"))
-    assert(wrote:find("^> hi\n\n<details>\n<summary>Ran a program</summary>\n") ~= nil and
+    assert(wrote:find("^%*[-+T:Z%d]+%*\n\n> hi\n\n<details>\n<summary>Ran a program</summary>\n") ~= nil and
         wrote:sub(-6) == "\ndone\n", wrote)
   end
   assert(bodies[2]!:find("PATH=", 1, true) ~= nil and bodies[4]!:find("HOME=", 1, true) ~= nil, bodies[4])
@@ -796,6 +796,8 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
   -- The transcript goes on in the file that the first start had.
   local talk = assert(Fs.read(base .. "/talk.md"))
+  local _, rules = talk:gsub("\n%-%-%-\n\n%*%d+%-", "")
+  assert(rules <= 1 and talk:find("^%*%d+%-") ~= nil, talk)
   assert(select(2, talk:gsub("PERSON%-WORDS", "")) == 1 and select(2, talk:gsub("\n<details>\n", "")) == 5 and
       select(2, talk:gsub("\n</details>\n", "")) == 5 and talk:find("INSIDE\tnil\tnil", 1, true) ~= nil, talk)
   -- One to be written is the person's to open, whatever the judge would say, one that is open to read too.

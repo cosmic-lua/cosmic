@@ -4,6 +4,7 @@ local Agent = require("cosmic.agent")
 local Json = require("cosmic.json")
 local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
+local Time = require("cosmic.time")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -242,6 +243,24 @@ local function test_transcript_folds_what_the_agent_did()
       "```teal\nprint(1)\n```\n\n````output\n</details>\n```\n````\n\n</details>\n\n<details>\n<summary>Thought</summary>\n\n> a\n> </details>\n\n</details>\n\n" ..
       "<details>\n<summary>read x</summary>\n\n```json\n{\"path\":\"x\"}\n```\n\n```error\nbad\n```\n\n</details>\n\n" ..
       "- ```\n  x\n  ```\n\n~~~\n```\n~~~\n\nOne.\n", text)
+end
+
+--- A divider stands at the start, at a new day of the zone and after an hour, and not where nothing is written.
+local function test_transcript_divides_the_days_and_the_pauses()
+  local wrote = ""
+  local write = Show.transcript(function(part: string) wrote = wrote .. part end, { zone = assert(Time.zone("America/Los_Angeles")) })
+  local function at(text: string): integer return assert(Time.parse_rfc3339(text)) end
+  write({ role = "user", content = "old" })
+  write({ role = "user", content = "a" }, at("2026-12-25T23:58:00.5-08:00"))
+  write({ role = "assistant", content = "b" }, at("2026-12-25T23:59:59-08:00"))
+  write({ role = "user", content = "c" }, at("2026-12-26T00:00:01-08:00"))
+  write({ role = "assistant", content = Json.array() }, at("2026-12-26T00:59:00-08:00"))
+  write({ role = "user", content = "d" }, at("2026-12-26T01:00:01-08:00"))
+  assert(wrote == "> old\n\n---\n\n*2026-12-25T23:58:00-08:00*\n\n> a\n\nb\n\n---\n\n*2026-12-26T00:00:01-08:00*\n\n> c\n\n" ..
+      "---\n\n*2026-12-26T01:00:01-08:00*\n\n> d\n", wrote)
+  wrote = ""
+  Show.transcript(function(part: string) wrote = wrote .. part end)({ role = "user", content = "a" }, 0)
+  assert(wrote == "*1970-01-01T00:00:00+00:00*\n\n> a\n", wrote)
 end
 
 --- One level of quote is the user's: the agent's own quotes get one more, and its code none.
