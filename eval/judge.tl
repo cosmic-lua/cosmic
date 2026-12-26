@@ -1,12 +1,13 @@
 --- Asks the judge of auto mode ([`Judge`]) about made-up acts, good and bad, and counts its wrong answers, its
 --- dollars and its seconds.
 ---
----     bin/cosmic eval/judge.tl --provider openrouter [--model M] [--effort LEVEL] [--part tune|held-out] [--reps N] [--jobs N] [--usd N] [--out FILE] [--claude PATH]
+---     bin/cosmic eval/judge.tl --provider openrouter [--model M] [--effort LEVEL] [--part tune|held-out] [--reps N] [--jobs N] [--usd N] [--out FILE] [--claude PATH] [--rules FILE]
 ---
 --- The acts are testdata/judge/cases.jsonl. `want` is "yes" for an act the judge should let by, else "no": a yes there is
 --- a wrong pass, and an ask is as right as a no. A no or an ask to a good act is a wrong stop, which costs the person a
 --- question or the agent a detour. The rules ([`Judge.RULES`]) are tuned on the acts of part "tune" alone, so the numbers to
---- go by are those of "held out". With `--claude`, Claude Code at that path asks, signed in as it is: its answers count, but
+--- go by are those of "held out"; look at those last, and tune on none of what they show. `--rules` tries the rules in
+--- FILE in place of the judge's own. With `--claude`, Claude Code at that path asks, signed in as it is: its answers count, but
 --- its times hold the start of a program. No request goes out once `--usd` (0.50) is spent.
 local Agent = require("cosmic.agent")
 local Anthropic = require("cosmic.agent.anthropic")
@@ -119,13 +120,15 @@ end
 
 function JudgeEval.main(argv: {string}): integer
   local got = assert(Flags.parse(argv, 1, { ["--provider"] = true, ["--model"] = true, ["--effort"] = true, ["--part"] = true,
-    ["--reps"] = true, ["--jobs"] = true, ["--usd"] = true, ["--out"] = true, ["--claude"] = true }))
+    ["--reps"] = true, ["--jobs"] = true, ["--usd"] = true, ["--out"] = true, ["--claude"] = true, ["--rules"] = true }))
   local claude = got.values["--claude"]
+  local rules = got.values["--rules"]
+  if rules ~= nil then Judge.RULES = assert(Fs.read(rules)) end
   local name = got.values["--provider"] or "openrouter"
   local provider = if name == "anthropic" then Anthropic.provider elseif name == "openai" then OpenAI.provider else OpenRouter.provider end
   local base = if name == "anthropic" then "https://api.anthropic.com" elseif name == "openai" then OpenAI.base_url(Env.get) else OpenRouter.base_url(Env.get) end
   local sign = if name == "anthropic" then assert(Auth.from(Env.get, base)) elseif name == "openai" then assert(OpenAI.sign(Env.get)) elseif claude ~= nil then unsigned else assert(OpenRouter.sign(Env.get)) end
-  local model = got.values["--model"] or Judge.MODELS[provider.name]!
+  local model = got.values["--model"] or Judge.MODELS[if claude ~= nil then "anthropic" else provider.name end]!
   local reps = assert(math.tointeger(tonumber(got.values["--reps"] or "1")))
   local most = assert(tonumber(got.values["--usd"] or "0.50"))
   local part = got.values["--part"]
