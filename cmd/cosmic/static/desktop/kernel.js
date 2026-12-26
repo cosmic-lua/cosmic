@@ -167,11 +167,11 @@ export class Kernel {
    *  `typed`: the shell of a terminal starts it, for the person.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false}) {
+  start(words, {out, serve, exec, policies = [], env: own = {}, agent = null, window = 0, inside = false, guarded = false, typed = false, draws, terminal = false}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false;
     const missed = [], runs = new Map(), git = typed && !agent && !inside && words[0] === 'git';
-    const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
+    const program = {git, words, window, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: (message, moved) => { if (live) worker.postMessage(message, moved); else waiting.push([message, moved]); },
       // Ctrl-D: what is read ends once, for whichever program reads.

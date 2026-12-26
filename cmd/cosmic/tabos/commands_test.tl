@@ -14,7 +14,7 @@ local function standing(exit: string): {string: Json.Value}
 end
 
 --- What `words` do with the store `kept`: the answer's text, or why there is none.
-local function run(kept: mut {string: string}, words: {string}, typed?: string, status?: {string: Json.Value}, page?: string): string, Commands.Answer?
+local function run(kept: mut {string: string}, words: {string}, typed?: string, status?: {string: Json.Value}, page?: string, runs?: {Commands.Running}): string, Commands.Answer?
   local got, why = Commands.run({ read = function(name: string): string return kept[name] or "" end,
     write = function(name: string, value: string): (true) | (nil, Failure)
       kept[name] = value
@@ -38,7 +38,7 @@ local function run(kept: mut {string: string}, words: {string}, typed?: string, 
     signed_in = function(pasted: string): (string) | (nil, Failure)
       if pasted == "no-code" then return nil, Failure.new("status 400") end
       return if pasted == "a-code" then "sk-or-v1-9876543210" else pasted end
-    end }, { words = words, again = typed ~= nil, typed = typed or "", locked = kept["locked"] ~= nil, page = page or "" })
+    end }, { words = words, again = typed ~= nil, typed = typed or "", locked = kept["locked"] ~= nil, page = page or "", runs = runs or {} })
   if got == nil then return why.message, nil end
   return got.text, got
 end
@@ -104,6 +104,7 @@ lock       off: `cosmic lock` has your passkey open this tab
 tailnet    off: `cosmic tailscale up` joins one
 wireguard  off
 store      off: this desktop is on this device alone
+runs       nothing
 ]])
   assert(run({ site = new, locked = "yes", tunnel = "up", ["store.on"] = "yes" }, { "status" }, nil, standing("nas"), old) == [[
 version    20261225-abc, page 0123456789
@@ -112,6 +113,7 @@ lock       on: your passkey opens this tab
 tailnet    cosmic.tail1.ts.net, 100.64.0.9, with the exit node nas; its machines see the files of this tab
 wireguard  up
 store      on: your other devices can open this desktop
+runs       nothing
 ]])
   local function says(kept: mut {string: string}, line: string, status?: {string: Json.Value})
     local said = run(kept, { "status" }, nil, status, old)
@@ -135,6 +137,11 @@ local function test_an_update_is_loaded_where_there_is_one()
   assert(said == "There is a newer version.\n" and got!.update == true)
   said, got = run({ site = old }, { "update" }, nil, nil, old)
   assert(said == "This is the newest version.\n" and got!.update ~= true)
+  local runs: {Commands.Running} = { { window = "“Chat”", runs = "an agent at work" }, { window = "“Terminal 2”", runs = "cat |\n wc" } }
+  said, got = run({ site = new }, { "update" }, nil, nil, old, runs)
+  assert(said == "There is a newer version. The update ends what runs:\n\n  “Chat”: an agent at work\n  “Terminal 2”: cat | wc\n\n" and got!.question ~= nil)
+  assert(run({ site = old }, { "update" }, nil, nil, old, runs) == "This is the newest version.\n")
+  assert(run({ site = new }, { "status" }, nil, nil, old, runs):find("runs       “Chat”: an agent at work\n           “Terminal 2”: cat | wc\n", 1, true) ~= nil)
   assert(run({}, { "update" }, nil, nil, old) == "x did not answer")
   assert(run({ site = new }, { "update" }):find("start a newer cosmic there", 1, true) ~= nil)
   assert(run({ site = new }, { "update", "now" }, nil, nil, old) == "cosmic update takes no words")

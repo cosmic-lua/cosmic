@@ -395,6 +395,11 @@ local class Desk
       if got == nil then return nil, why end
       return { text = got.text, at = got.at or 0, question = got.question or "", hidden = got.hidden == true, passkey = got.passkey or "", seal = got.seal == true, reload = got.reload == true }
     end
+    local runs: mut {Commands.Running} = {}
+    for i, one in ipairs(Json.array_of(ask["runs"]) or {}) do
+      local row = Json.object_of(one) or {}
+      runs[i] = { window = Json.string_of(row["window"]) or "", runs = Json.string_of(row["runs"]) or "" }
+    end
     local got, why = Commands.run({ read = function(name: string): string
       return self:kept(name)
     end,
@@ -433,7 +438,7 @@ local class Desk
         if got == nil then return nil, why end
         self.pkce = nil
         return got
-      end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true, page = Json.string_of(ask["page"]) or "" })
+      end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true, page = Json.string_of(ask["page"]) or "", runs = runs })
     if got == nil then return nil, why end
     local out: mut {string: Json.Value} = { text = got.text, seal = got.seal == true, before = got.before or "", link = got.link or "",
       question = got.question or "", begins = got.begins or "", ends = got.ends or "", update = got.update == true }

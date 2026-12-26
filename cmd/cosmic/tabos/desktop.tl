@@ -27,6 +27,8 @@ local record Window
   kind: string
   --- its title
   title: string
+  --- what runs there now, in words: a terminal's line, an agent's turn or a page's commands
+  runs?: string
   --- its left edge, in pixels from the desktop's; none of the four where the windows are stacked
   x?: integer
   --- its top edge

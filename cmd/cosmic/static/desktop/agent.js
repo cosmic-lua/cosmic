@@ -204,8 +204,8 @@ export class Agent {
     return w;
   }
   row(w) {
-    const {node} = w;
-    return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(),
+    const {node} = w, runs = this.desk.runs(w);
+    return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(), ...(runs ? {runs: bare(runs)} : {}),
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {}), problems: [...w.problems ?? []]};
   }
 
@@ -215,7 +215,7 @@ export class Agent {
   /** `by_hand`: the person clicked for it. */
   async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, stops: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args, by_hand);
   }
@@ -238,6 +238,8 @@ export class Agent {
     w.writes(text, more, this.typed || this.from ? null : this);
     if (!more) this.desk.did(this, `wrote in “${w.heading()}”`, w);
   }
+  /** Ends what runs in a window, as Ctrl-C or its Stop does. */
+  stops({window}) { this.desk.stop(this.window(window)); }
   /** Keeps the text of an editor in its file. */
   async save({window}) {
     const w = this.window(window);

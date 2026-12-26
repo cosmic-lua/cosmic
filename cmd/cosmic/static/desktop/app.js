@@ -236,10 +236,14 @@ const tab = {
   /** Locks this tab with a passkey that was given. */
   sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret)),
   again: () => { leaving = true; location.reload(); },
-  /** Loads the page anew, which brings the newest version. What is typed and the windows come back. */
-  async update() {
-    const w = talks().find(w => !w.terminal && w.chat.text.value.trim());
-    if (w) throw new Error(`${named(w)} has a message that is not sent: send it or clear it first`);
+  /** What runs in each window, but for the line in the terminal `but`. */
+  runs: but => [...windows.values()].map(w => ({window: named(w), runs: doing(w, but)})).filter(({runs}) => runs),
+  /** Ends what runs, and loads the page anew, which brings the newest version. What is typed and the windows come back. `but` is the terminal that asks. */
+  async update(but) {
+    for (let left = 3; left && tab.runs(but).length; left--) {
+      for (const w of windows.values()) stops(w, but);
+      for (const end = Date.now() + 1500; Date.now() < end && tab.runs(but).length;) await new Promise(done => setTimeout(done, 50));
+    }
     await change(async () => { await typed_kept(); leaving = true; });
     location.reload();
   },
@@ -630,6 +634,7 @@ function shape() {
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
     if (w.chat && !w.terminal) one.name = w.name;
+    if (w.chat && !w.terminal && w.chat.text.value) one.draft = w.chat.text.value;
     // A part of one would be saved over the whole.
     if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= 1 << 20) one.draft = value; }
     return one;
@@ -667,7 +672,7 @@ function anew(one) {
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
   if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
-  else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
+  else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) { const {text} = chat(Number(one.key.slice(5) || 1), one.name).chat; if (one.draft) { text.value = one.draft; text.dispatchEvent(new Event('input')); } } else return null;
   return placedAs(windows.get(one.key), one);
 }
 /** Whether the tab is on no tailnet that a window of a site would wait for. */
@@ -732,7 +737,7 @@ async function dressed(css) {
   return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node).concat($('all')));
 }
 const desk = {
-  hosts,
+  hosts, runs: doing, stop: stops,
   /** The look of the desktop, or with `css` another one, which is a file of the person's. */
   async style(css) {
     if (css === undefined) return {css: await look(), variables: variables(), base: base(), problems: []};
@@ -838,6 +843,19 @@ let unasked = 0;
 const runs = w => !!w.terminal && [...agents.values()].some(agent => agent.terminal === w.terminal);
 /** What the agent of `w` does. One that ran in a terminal is over, though words at its prompt may go on. */
 const state_of = w => asker.waiting.some(({by}) => by && ((w.chat && by.talk?.w === w) || (w.terminal && by.terminal === w.terminal))) ? 'asks' : w.chat?.busy || runs(w) ? 'working' : !talked_in(w) || w.ran ? 'over' : w.chat.question ? 'asks' : 'idle';
+/** What runs in `w`, in words, or "": a line of a terminal, an agent's turn, or what its page runs. An app is no such thing, as it comes
+ *  back with the desktop. `but` is a terminal whose own line does not count. */
+function doing(w, but) {
+  if (w.chat?.works?.() ?? w.chat?.busy) return 'an agent at work';
+  if (w.terminal?.began && !w.terminal.idle && w.terminal !== but) return (w.terminal.whole ?? w.terminal.ran_line ?? '').trim();
+  return [...kernel.live].filter(program => program.window === w.id).map(({words}) => words[0] === 'sh' ? words[2] : ['cosmic', ...words].join(' ')).join(', ');
+}
+/** Ends that, as Ctrl-C or Stop does. A line that does not answer it is ended by the next. */
+function stops(w, but) {
+  if (w.chat?.works?.() ?? w.chat?.busy) w.chat.stop();
+  else if (w.terminal?.began && !w.terminal.idle && w.terminal !== but) w.terminal.shell.interrupt();
+  else for (const program of [...kernel.live]) if (program.window === w.id) program.kill();
+}
 /** Tells of each agent whose state is another. */
 function states() {
   for (const w of windows.values()) if (talked_in(w) || runs(w) || (w.terminal && w.state)) {
@@ -1525,7 +1543,7 @@ function browse(url, from, {agent, title, html} = {}) {
     let program;
     try {
       let output = ''; const of = new TextDecoder();
-      program = kernel.start(['sh', '-c', line], {agent: mine, inside: true, env: {HOME: '/home/tab'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
+      program = kernel.start(['sh', '-c', line], {agent: mine, window: w.id, inside: true, env: {HOME: '/home/tab'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
       running.add(program); program.end();
       const late = setTimeout(() => program.kill(124), RUN_MS), status = await program.done;
       clearTimeout(late); await kernel.saving;
