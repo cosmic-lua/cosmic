@@ -77,6 +77,7 @@ function quietest(sound) {
 /** What hears on this computer, with the parts of a browser's SpeechRecognition that hear.js uses. */
 export class Recognition {
   static by = 'This computer';
+  static missing = missing;
   /** How long the last words may take: the model may have to be made ready first. */
   static last = 60_000;
   start() { this.sound = new Float32Array(MOST); this.size = 0; this.runs().catch(error => { if (!this.over) this.onerror({error: error.name === 'NotAllowedError' ? 'not-allowed' : error.message}); }).finally(() => { this.leaves(); if (!this.over) this.onend(); this.over = true; }); }

@@ -135,13 +135,12 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   While the pen is out, two fingers, or Ctrl and the wheel, show the desktop up to six times as large, and the pen draws finer.
   They may write the file too: the page draws a short list of shapes from it, and none of its markup. A new mark is added to the end of what
   is there; the eraser writes the file anew, with those shapes alone. [`tests/marks.cjs`] tests this.
-- [`hear.js`] takes what the person says after a press on the microphone. On an iPhone the browser's own recognition hears it, by Apple,
-  and the words come while they are said. Elsewhere, and where an iPhone does not let the page have that, a recording goes to
-  OpenRouter or OpenAI, by the key that the tab holds. The words come into the message field, to be read before they are sent.
-- A computer with a graphics chip that its browser lends to pages can write down speech by itself, and the words come while they are said ([`voice.js`]). The chat offers that
-  beside the first recording, and what it takes, some 310 to 330 MB, is loaded only at a press there: Cohere Transcribe 2 Nano, by Hugging Face, and ONNX Runtime, which runs it.
+- [`hear.js`] takes what the person says after a press on the microphone, and the words come into the message field while they are said, to be
+  read before they are sent. On an iPhone the browser's own recognition hears it, by Apple. A computer hears by itself where its browser lends pages a graphics chip
+  ([`voice.js`]). Anything else has no microphone here.
+- What a computer hears by is loaded only when the person presses "Load" in the chat, some 300 MB: Cohere Transcribe 2 Nano, from Hugging Face, and ONNX Runtime, which runs it.
   The program of that runtime is not in the page, so [`voice-worker.js`] runs it only if it has the sum that `voice.js` names, as with every file. It reads what was said last
-  again each 0.3 s, as Earshot (github.com/rjwittams/earshot) does, so a word may still change after it is shown. A phone does without: the model takes about 1 GB of its memory.
+  again each 0.3 s, as Earshot (github.com/rjwittams/earshot) does, so a word may still change after it is shown.
   [`tests/voice.cjs`] plays the worker, and [`tests/voice-chip.cjs`] measures the real one, by hand.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
@@ -159,8 +158,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `open`, `edit`, the `open` of an agent, a tap on a phone, and a click with Cmd or Ctrl ([`taps.js`]) all ask it. A name is read first in
   the folder where the line ran that printed it, or in that of the file that shows it, then in the home directory. [`tests/meant.cjs`] tests this.
 - The microphone in a phone's bar ([`speak.js`]) shows what is heard on a sheet, where the person corrects it. It goes to the agent when they
-  press Send, and nowhere before. What is selected as they press the microphone stands above it, and goes along as a quote with its file and line, to the agent of that terminal or chat, or to the chat that they wrote to last, which the sheet names. On an iPhone the browser's own recognition writes it down, so it needs no key; an installed page of an older
-  iOS refuses that, and the recording goes the way of `hear.js`. [`tests/speak.cjs`] plays the recognition: no test has the real one.
+  press Send, and nowhere before. What is selected as they press the microphone stands above it, and goes along as a quote with its file and line, to the agent of that terminal or chat, or to the chat that they wrote to last, which the sheet names. An installed page of an older iOS refuses the recognition,
+  and the sheet then says so. [`tests/speak.cjs`] plays the recognition: no test has the real one.
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `site.tl` runs it, and draws none that is there.
 - [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
   they stand, and those that were closed, and brings them back.
