@@ -7,7 +7,7 @@ const secret=(t,name)=>t.p.evaluate(async name=>(await tab.cosmic('secret',{name
 /** Runs `cosmic download`, and saves its file: its key. */
 const download=async t=>{await t.type('cosmic download');await t.p.waitForSelector('#carry',{timeout:60000});const key=await t.p.textContent('#carry code');assert.match(key,/^([a-z0-9]{5}-){4}[a-z0-9]{5}$/);const [file]=await Promise.all([t.p.waitForEvent('download'),t.p.click('#carry .main')]);assert.equal(file.suggestedFilename(),'my-cosmic');await file.saveAs(FILE);await t.p.click('#carry button:text("Done")');await t.idle();assert.match(await t.text(),/Saved\. Where you want/);assert(!(await t.text()).includes(key.slice(0,11)));return key;};
 /** Serves the page of the file, which came with no mode that lets it run. */
-const serve=async()=>{fs.chmodSync(FILE,0o644);execFileSync('sh',[FILE,'hash',FILE]);served=spawn('sh',[FILE,'desktop','--listen',AT],{stdio:['ignore','ignore','pipe']});await new Promise((done,fail)=>{served.stderr.on('data',text=>/the desktop is at/.test(text)&&done());served.on('exit',code=>fail(new Error('it stopped: '+code)));});};
+const serve=async()=>{fs.chmodSync(FILE,0o644);execFileSync('sh',[FILE,'time','now']);served=spawn('sh',[FILE,'desktop','--listen',AT],{stdio:['ignore','ignore','pipe']});await new Promise((done,fail)=>{served.stderr.on('data',text=>/the desktop is at/.test(text)&&done());served.on('exit',code=>fail(new Error('it stopped: '+code)));});};
 const ended=()=>new Promise(done=>{served.removeAllListeners('exit');served.on('exit',done);served.kill();});
 
 let t=await fresh('from');await t.idle();

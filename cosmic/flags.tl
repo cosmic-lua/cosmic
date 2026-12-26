@@ -192,7 +192,7 @@ local record Flags
     --- it starts, say, whose options are not its options. Given the line and the slot of its first word after
     --- the command; nil where the line holds none. They are the `rest` of what `run` is given.
     rest?: function(argv: {string}, from: integer): integer?
-    --- The command's own commands, by the word that names each (`time add`, `rand uuid`): each a command as
+    --- The command's own commands, by the word that names each (`time add`, `cache clean`): each a command as
     --- this one is, with its own `spec`, `usage`, `about` and `run`. [`Flags.dispatch`] runs the one the word
     --- after this command names, reads the line with its spec alone, and refuses a line with that one's usage;
     --- `prog help cmd sub` and `prog cmd sub --help` show its help. This command's help lists them under
