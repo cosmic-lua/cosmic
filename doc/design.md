@@ -216,9 +216,11 @@ request with a key or a body that is led elsewhere fails. [`Net.listen`] opens
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no
 peer's port or user, and close both directions or neither. `PrivateFiles` keeps files in the browser's private storage.
-A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
-lays its database out in parts, the pages a start reads first, and
-`PartedBytes` loads each part when SQLite reads a page of it.
+A large program need not come whole before it starts: `cosmic pack --page`
+lays its database out in parts, what a start loads first
+([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
+SQLite reads a page of it. The order comes from the program's own import graph
+and not from a run, so nothing runs a program to pack it.
 
 A page can also offer a file whose bytes it makes when a program asks
 (`Host.offer`). To open it opens a stream, and an open, a read or a write
@@ -2263,6 +2265,7 @@ with the status `proposed`.
 [`internal/build/key_parts.tl`]: ../internal/build/key_parts.tl
 [`internal/build/link_index.tl`]: ../internal/build/link_index.tl
 [`internal/build/meta_keys.tl`]: ../internal/build/meta_keys.tl
+[`internal/build/page_parts.tl`]: ../internal/build/page_parts.tl
 [`internal/build/patch.tl`]: ../internal/build/patch.tl
 [`internal/build/pipeline.tl`]: ../internal/build/pipeline.tl
 [`internal/build/rebuild_lock.tl`]: ../internal/build/rebuild_lock.tl
@@ -2370,7 +2373,6 @@ with the status `proposed`.
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
-[`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs

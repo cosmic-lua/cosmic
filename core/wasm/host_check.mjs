@@ -7,18 +7,16 @@
 // It stops the storage in RUNS runs, 200 unless told, each from a seed of its
 // own, and prints the seed of what fails.
 // PROGRAM is ci/testdata/wasm/cmd/page built with `--arch wasi-wasm32`: it is
-// run too, twice over the same files, and once from the parts that
-// core/wasm/parts.mjs lays it out in.
+// run too, twice over the same files, and once from parts of it, as
+// internal/build/page_parts.tl lays a database out.
 
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
-import {fileURLToPath} from 'node:url';
 import {deflateSync} from 'node:zlib';
-import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, loadProgram, partPlaces} from './host.mjs';
 import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
@@ -345,6 +343,29 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
   'plain GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["/bin/page","agent","worker","--modules","none"] false,false,false  print(${i})\n`).join('') +
   `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol worker\nheld true ["/bin/page","agent","worker","--modules","none"] false,false,false 0 print(1)\nvisits ${visit}\n`;
 
+/** The program in `folder` loads from an address, whole but for a part that is cut short there, which is left to be loaded again. */
+async function loads(folder, database) {
+  const server = createServer((asked, answer) => {
+    if (!existsSync(folder + asked.url)) return answer.writeHead(404).end();
+    const body = readFileSync(folder + asked.url), cut = server.cuts && asked.url === '/program/1.wasm';
+    answer.writeHead(200, {'Content-Type': asked.url.endsWith('.wasm') ? 'application/wasm' : 'application/json'});
+    answer.end(cut ? body.subarray(1) : body);
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`, whole = await loadProgram(url), into = Buffer.alloc(database.length);
+    assert(whole.module instanceof WebAssembly.Module);
+    await whole.rest;
+    assert.equal(whole.bytes.read(into, 0), database.length);
+    assert(into.equals(database));
+    server.cuts = true;
+    const cut = await loadProgram(url);
+    await cut.rest;
+    assert.deepEqual(Object.keys(cut.bytes.parts).map(Number), Object.keys(whole.bytes.parts).map(Number).filter(at => at !== 1));
+    await assert.rejects(loadProgram(`${url}/none`));
+  } finally { server.close(); server.closeAllConnections(); }
+}
+
 /** A program laid out in parts runs on the bare core, in the directory PWD names. */
 async function parts() {
   const folder = mkdtempSync(`${tmpdir()}/host-check-`);
@@ -356,11 +377,18 @@ async function parts() {
     writeFileSync(`${folder}/program.db`, new Uint8Array(memory.buffer, record.readUInt32LE(0), record.readUInt32LE(4)));
     bytes.fill(0, bytes.lastIndexOf(record), bytes.lastIndexOf(record) + 8);
     writeFileSync(`${folder}/core.wasm`, bytes);
-    execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), `${folder}/core.wasm`, `${folder}/program.db`, folder]);
-    const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(bytes);
+    // Any pages may lead.
+    const database = readFileSync(`${folder}/program.db`), index = {size: database.length, page: 4096, per: 64, start: 1, first: [9, 0, 3]};
+    const laid = Buffer.alloc(database.length);
+    partPlaces(index).forEach((place, page) => database.copy(laid, place * 4096, page * 4096, (page + 1) * 4096));
+    mkdirSync(`${folder}/program`);
+    for (let at = 0; at * 64 * 4096 < laid.length; at++) writeFileSync(`${folder}/program/${at}.wasm`, laid.subarray(at * 64 * 4096, (at + 1) * 64 * 4096));
+    writeFileSync(`${folder}/program/index.json`, JSON.stringify(index));
+    const bare = await WebAssembly.compile(bytes);
+    await loads(folder, database);
     const run = async (env, missing, words = [], beside) => {
       const said = [], blobs = [];
-      for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/${at}.wasm`));
+      for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/program/${at}.wasm`));
       const bytes = new PartedBytes({...index, url: 'none'}, blobs, text => said.push(Buffer.from(text)));
       const host = hosted(said, {args: ['page', '--database', '/bin/page', ...words], env, files: {'/bin/page': bytes}});
       host.parents('/data/');
