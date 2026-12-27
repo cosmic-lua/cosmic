@@ -45,7 +45,8 @@
         },
       ],
     },
-    # It holds no secret. All it runs from elsewhere is wrangler, by the digests of its lock file.
+    # It holds no secret. All it runs from elsewhere is wrangler, by the digests of its lock file, and that on a pull request
+    # alone: what `publish` runs with the token is made here on main.
     js: {
       name: "js",
       needs: "release",
@@ -85,10 +86,12 @@
         },
         {
           name: "fetch wrangler",
+          if: "github.event_name == 'pull_request'",
           run: "mkdir \"$RUNNER_TEMP/wrangler\" && cp core/wasm/worker_check/package.json core/wasm/worker_check/package-lock.json \"$RUNNER_TEMP/wrangler\" && cd \"$RUNNER_TEMP/wrangler\" && npm ci --ignore-scripts --no-audit --no-fund",
         },
         {
           name: "run the tests of a program as a Worker",
+          if: "github.event_name == 'pull_request'",
           "timeout-minutes": 5,
           # reads: core/wasm/worker_check.mjs
           run: "node core/wasm/worker_check.mjs \"$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler\"",
