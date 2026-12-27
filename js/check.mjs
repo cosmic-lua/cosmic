@@ -3,9 +3,13 @@ import assert from 'node:assert/strict'; import crypto from 'node:crypto'; impor
 
 const dir = path.resolve(process.argv[2] ?? import.meta.dirname + '/out'), load = file => import(pathToFileURL(`${dir}/${file}.js`));
 const all = Object.assign({}, ...await Promise.all(readdirSync(dir).filter(file => file.endsWith('.js')).map(file => load(file.slice(0, -3)))));
-const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, CosmicError, files} = all;
+const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, Http, Net, Tailnet, CosmicError, files} = all;
 const bytes = text => new TextEncoder().encode(text), text = data => new TextDecoder().decode(data), same = (a, b) => assert.deepEqual(new Uint8Array(a), new Uint8Array(b));
 const fails = (work, kind, words) => assert.throws(work, error => error instanceof CosmicError && error.kind === kind && words.test(error.message) || assert.fail(`${error?.name} ${error?.kind}: ${error?.message}`));
+
+/** Has the browser's part answer, as `answers(url)` says, while `work` runs. */
+const served = async (answers, work) => { const own = globalThis.fetch; globalThis.fetch = async (url, how) => answers(url, how); try { return await work(); } finally { globalThis.fetch = own; } };
+const after = (ms, value) => new Promise(done => setTimeout(done, ms, value));
 
 const tests = {
   'the program is the one that a browser is to hold it to'() {
@@ -145,6 +149,35 @@ const tests = {
     const one = Stream.collect(), two = Stream.collect(), both = Stream.tee(one, two); both.write('q'); both.close(); both[end](); assert.equal(text(one.result()) + text(two.result()), 'qq');
     const stays = Stream.create('/kept'); stays.write('x'); stays.close(); stays[end](); assert.equal(text(files.read('/kept')), 'x');
   },
+  async 'a call that waits gives a promise, and holds up no other'() {
+    const order = [], ns = 5e9;
+    await served(async url => { if (url.endsWith('/slow')) await after(60); return new Response(new Uint8Array([255, +url.endsWith('/slow')])); }, async () => {
+      const slow = Http.fetch('https://a.example/slow').then(got => { order.push('slow'); return got; }), quick = Http.get('https://a.example/quick', {timeout_ns: ns}).then(got => { order.push('quick'); return got; });
+      assert(slow instanceof Promise); assert.equal(Codec.hex('a'), '61'); order.push('direct');
+      const got = await slow; assert.equal(got.status, 200); same(got.body, [255, 1]); same((await quick).body, [255, 0]);
+    });
+    assert.deepEqual(order, ['direct', 'quick', 'slow']);
+    await assert.rejects(served(() => new Response('no', {status: 404}), () => Http.fetch('https://a.example/')), error => error instanceof CosmicError && error.kind !== 'raised' && /status 404: no/.test(error.message));
+    await assert.rejects(Http.get('https://a.example/', {timeout_ns: 0}), error => error.kind === 'raised'); await assert.rejects(Http.get('https://a.example/', {}), /timeout_ns: want an integer/);
+    await assert.rejects(served(() => after(1000, new Response('late')), () => Http.fetch('https://a.example/', {timeout_ns: 30e6})), error => error.kind === 'timeout');
+  },
+  async 'a call that is direct and waits says so, and the next ones work'() {
+    await served(() => new Response(new ReadableStream({async start(to) { await after(20); to.enqueue(bytes('late')); to.close(); }})), async () => {
+      const [one, two] = await Promise.all([1, 2].map(() => Http.open('https://a.example/', {timeout_ns: 5e9}))); assert.equal(one.status, 200);
+      fails(() => Stream.read_all(one), 'raised', /Stream\.read_all waits for something, and gives no promise/);
+      const db = Sqlite.memory(), word = Regex.compile('.'); assert.throws(() => word.replace_with('x', () => { db.exec('CREATE TABLE t(a)'); return Stream.read_all(one); }), CosmicError);
+      assert.equal(Codec.hex('a'), '61'); assert.deepEqual(word.replace_with('ab', m => m.text + '-'), ['a-b-', 2]);
+      same(await two.read(), bytes('late')); assert.equal(await two.read(), null); await two.close();
+    });
+  },
+  async 'what waits calls functions of the page, which may be async'() {
+    const mine = new Error('mine'), asked = [], ns = 5e9;
+    for (const dial of [async (host, port) => { await after(5); asked.push(host, port, Codec.hex('a')); throw mine; }, () => { throw mine; }]) await assert.rejects(Http.get('http://peer:81/', {timeout_ns: ns, dial}), error => error === mine || /mine/.test(error.message));
+    assert.deepEqual(asked, ['peer', 81, '61']); await assert.rejects(Http.get('http://peer/', {timeout_ns: ns, dial: async () => 1}), /what the function gave: want Net\.Conn, got number 1/);
+    const node = await Tailnet.new({ephemeral: true, control_url: 'https://control.example', log: () => {}}); assert.deepEqual(await node.addresses(), []);
+    await assert.rejects(node.dial('peer', 80), CosmicError); assert.equal(node[Symbol.dispose ?? Symbol.for('Symbol.dispose')], undefined);
+    await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await assert.rejects(node.addresses(), /released/);
+  },
   'every module loads and gives its values'() {
     let count = 0;
     for (const [name, module] of Object.entries(all)) if (/^[A-Z]\w+$/.test(name) && typeof module === 'object') for (const one of Object.keys(module)) { void module[one]; count++; }
@@ -152,5 +185,5 @@ const tests = {
   },
 };
 let bad = 0;
-for (const [name, test] of Object.entries(tests)) try { const began = performance.now(); test(); console.log(`ok   ${name}, ${Math.round(performance.now() - began)} ms`); } catch (error) { bad++; console.log(`FAIL ${name}: ${error.stack}`); }
+for (const [name, test] of Object.entries(tests)) try { const began = performance.now(); await test(); console.log(`ok   ${name}, ${Math.round(performance.now() - began)} ms`); } catch (error) { bad++; console.log(`FAIL ${name}: ${error.stack}`); }
 process.exit(bad ? 1 : 0);

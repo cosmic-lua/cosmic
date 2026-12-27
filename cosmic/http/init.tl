@@ -95,7 +95,7 @@ local class OneRead is Stream.Reader
   mut cut: boolean
   skip?: function(OneRead, n: integer): (true) | (nil, Failure)
 
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+  function read(self, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
       error("http: read's max_bytes must be positive", 2)
     end
@@ -152,7 +152,7 @@ local class Response is Stream.Reader
   --- once this one is read to its end, so it is refused. A read that a
   --- raise or the end of its task cut short is the last: the next one
   --- closes the response and says so.
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+  function read(self, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     return self.body:read(max_bytes)
   end
 
@@ -680,7 +680,7 @@ local record Http
     --- The final response's HTTP status code, after any redirect taken.
     status: integer
     --- The whole body, as bytes.
-    body: string
+    body: Codec.Bytes
     --- The response headers, keyed by lower-case name, as [`Response.headers`].
     headers: {string:string}
     --- Of [`Http.fetch`] alone: whether the body was longer than the most it reads, and cut there. The others refuse
@@ -798,7 +798,7 @@ local class DecodingReader is Stream.Reader
     return out
   end
 
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+  function read(self, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     local failed = self.failed
     if failed ~= nil then return nil, failed end
     while true do
