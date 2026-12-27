@@ -331,7 +331,7 @@ function Machine.call(events: Stream.Reader, requests: Stream.Writer, call: Mach
       elseif refused ~= nil then
         put, unput = call.output(2, "cosmic: machine: " .. refused .. "\n")
       end
-      if put == nil then trouble = unput end
+      if put == nil then trouble = trouble or unput end
       status = event.exit
     end
   end

@@ -122,6 +122,7 @@ end
 
 --- A signal is the program's, and input that cannot be read is told, not taken for its end.
 local function test_exec_passes_a_signal_and_tells_of_lost_input()
+  if sys.disposition(sys.SIGINT) == "ignore" then Test.skip("SIGINT is ignored here") end
   -- A machine in this process would hear the signal too, so this one is played.
   local function played(conn: Net.Conn)
     if conn:write('{"id":"1","output":"b24K","fd":1}\n') == nil then return end

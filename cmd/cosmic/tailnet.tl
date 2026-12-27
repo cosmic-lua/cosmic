@@ -908,7 +908,8 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
       return refuse(complain, "exec takes a host and the words of a cosmic command, such as sh -c 'make test'", sub)
     end
     -- A node the line names is another than the proxy's, perhaps.
-    local names_node = parsed.values["--hostname"] ~= nil or parsed.values["--state"] ~= nil or parsed.values["--control-url"] ~= nil
+    local names_node = parsed.values["--hostname"] ~= nil or parsed.values["--state"] ~= nil or parsed.values["--control-url"] ~= nil or
+      parsed.values["--control-key"] ~= nil
     if sub == "exec" and not names_node and to.proxied(host!) then
       return to.exec(nil, host!, port, words, err)
     end

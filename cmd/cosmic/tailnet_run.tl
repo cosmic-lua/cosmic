@@ -772,6 +772,12 @@ local class Typed is Stream.Reader
   function close(self): (true) | (nil, Failure) return true end
 end
 
+--- Whether the descriptor `fd` is one to read. Standard input may be closed, or write-only, as nohup makes it.
+local function can_read(fd: integer): boolean
+  local status, _ = sys.fd_status(fd)
+  return status ~= nil and (status & (sys.O_WRONLY | sys.O_RDWR)) ~= sys.O_WRONLY
+end
+
 --- Runs the program `words` of cosmic on the machine that `cosmic tailscale machine` serves at `port` of `host`, with
 --- `out`'s input and output and `complaints`' output for its own (this process's where nil), and returns its status; 5
 --- where the machine is not reached, or is lost. It goes through the proxy that the environment names where `of` is nil
@@ -818,7 +824,7 @@ function shared.exec(of: shared.Node?, host: string, port: integer, words: {stri
       runs = true
       local typed: Typed = { io = here, skip = nil }
       local ended, why = Machine.call(conn, conn, {
-        start = { words = words }, input = typed, signals = signals,
+        start = { words = words }, input = if out ~= nil or can_read(0) then typed else nil end, signals = signals,
         output = function(fd: integer, bytes: string): (true) | (nil, Failure)
           local put, unput = (if fd == 2 then beside else here end).write(bytes)
           if not put then return nil, Failure.new(unput) end
