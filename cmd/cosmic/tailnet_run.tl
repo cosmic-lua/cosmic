@@ -1,8 +1,9 @@
 --- The parts of `cosmic tailscale` that share one node between commands
 --- ([`cmd/cosmic/tailnet.tl`] reads the command line): the unix socket
 --- a running proxy also listens at, `run`, which gives a program the
---- proxy's variables, `connect`, a pipe to one port, and `forward`, which
---- joins ports of the loopback to ports of the tailnet.
+--- proxy's variables, `connect`, a pipe to one port, `forward`, which
+--- joins ports of the loopback to ports of the tailnet, and `exec`, which
+--- runs a program on another machine.
 ---
 --- THE SOCKET is `proxy.sock` in the node's state, a directory of its
 --- user's alone (0700), so it asks for no password. One process at a
@@ -22,11 +23,14 @@
 
 local Failure = require("cosmic.failure")
 local Child = require("cosmic.child")
+local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local HttpProxy = require("cosmic.http.proxy")
+local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -37,7 +41,9 @@ local Router = require("cosmic.net.router")
 local Rand = require("cosmic.rand")
 local RelayConfig = require("internal.cosmic.relay_config")
 local Signal = require("cosmic.signal")
+local Stream = require("cosmic.stream")
 local Tailnet = require("cosmic.tailnet")
+local Url = require("cosmic.url")
 local bare = require("internal.build.bare")
 local sys = require("cosmic.sys")
 local pipe = require("internal.build.sandbox_connect")
@@ -99,7 +105,7 @@ local record shared
   idle_ns: integer
 end
 
---- How long `connect` waits for the far side to take the connection.
+--- How long `connect` and `exec` wait for the far side to take the connection.
 local CONNECT_NS <const> = Clock.seconds(30)
 
 shared.idle_ns = Clock.hours(7 * 24)
@@ -723,6 +729,127 @@ function shared.connect(state: string?, host: string, port: integer, err: functi
     status = bare.ok
   end)
   if here.restore ~= nil then here.restore() end
+  if not ok then error(raised, 0) end
+  return status
+end
+
+--- The dial to `host` through a proxy on this machine that the environment names: that of a `proxy`, of a `run` or of a
+--- sandbox. Nil for none, and for a proxy elsewhere, which knows no tailnet of this user's.
+local function near(host: string): NetProxy.Dial?
+  local chosen, _ = HttpProxy.of("http", host)
+  if chosen == nil or chosen.scheme == "https" or not Url.loopback(chosen.host) then return nil end
+  return function(to: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    local deadline = Clock.monotonic_ns() + timeout_ns
+    local conn, gone = Net.dial(chosen.host, chosen.port, { timeout_ns = timeout_ns })
+    if conn == nil then
+      return nil, Failure.within(gone, "the proxy that " .. chosen.variable .. " names")
+    end
+    local made, why = HttpProxy.tunnel(conn, chosen, to, port, deadline)
+    if made == nil then
+      local _, _ = conn:close()
+      return nil, Failure.within(why, "the proxy that " .. chosen.variable .. " names")
+    end
+    conn:set_timeout(nil)
+    return conn
+  end
+end
+
+--- Whether the environment names a proxy on this machine that reaches `host`.
+function shared.proxied(host: string): boolean
+  return near(host) ~= nil
+end
+
+--- What a program of another machine reads: `io`'s input.
+local class Typed is Stream.Reader
+  io: pipe.Io
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    local bytes, why = self.io.read()
+    if bytes == nil then return nil, Failure.new(why) end
+    if bytes == "" then return false end
+    return bytes
+  end
+
+  function close(self): (true) | (nil, Failure) return true end
+end
+
+--- Runs the program `words` of cosmic on the machine that `cosmic tailscale machine` serves at `port` of `host`, with
+--- `out`'s input and output and `complaints`' output for its own (this process's where nil), and returns its status; 5
+--- where the machine is not reached, or is lost. It goes through the proxy that the environment names where `of` is nil
+--- ([`shared.proxied`]), and else through the node, found as [`shared.run`] finds it. A SIGHUP, SIGINT or SIGTERM is
+--- passed to the program. `make` stands in for a test's node.
+function shared.exec(of: shared.Node?, host: string, port: integer, words: {string}, err: function(line: string),
+                     make?: shared.Make, out?: pipe.Io, complaints?: pipe.Io): integer
+  local say = shared.sayer(err)
+  local guard, unguarded = Signal.guard()
+  if guard == nil then
+    say(tostring(unguarded))
+    return bare.undone
+  end
+  local here, beside = out or pipe.standard_io(0, 1), complaints or pipe.standard_io(0, 2)
+  local status: integer = bare.undone
+  local hold = if of ~= nil then shared.hold(of, err, make) else nil end
+  local ok, raised = pcall(Poll.within, function()
+    local signals: Channel.Queue<integer> = Channel.new({ capacity = math.maxinteger })
+    local runs = false
+    local working = Poll.spawn(function()
+      local dial: NetProxy.Dial? = nil
+      if hold == nil then
+        dial = near(host)
+      elseif hold:take() then
+        dial = function(to: string, at: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+          return hold:reach(to, at, timeout_ns)
+        end
+      end
+      if dial == nil then
+        if guard:count() == 0 then
+          say(if hold ~= nil then hold.why else "no proxy reaches " .. host end)
+        end
+        return
+      end
+      local where = host .. ":" .. tostring(port)
+      local made, unmade = dial(host, port, CONNECT_NS)
+      if made == nil then
+        if guard:count() == 0 then say(where .. ": " .. tostring(unmade)) end
+        return
+      end
+      local conn <close> = made
+      runs = true
+      local typed: Typed = { io = here, skip = nil }
+      local ended, why = Machine.call(conn, conn, {
+        start = { words = words }, input = typed, signals = signals,
+        output = function(fd: integer, bytes: string): (true) | (nil, Failure)
+          local put, unput = (if fd == 2 then beside else here end).write(bytes)
+          if not put then return nil, Failure.new(unput) end
+          return true
+        end,
+      })
+      if ended == nil then
+        say(where .. ": " .. tostring(why))
+      else
+        status = ended
+      end
+    end)
+    local watching = Poll.spawn(function()
+      while true do
+        local signal, _ = guard:wait()
+        if signal == nil then return end
+        if runs then
+          local _, _ = signals:send(signal)
+        else
+          status = 128 + signal
+          working:cancel()
+        end
+      end
+    end)
+    local _, _ = working:join()
+    watching:cancel()
+    if hold ~= nil then hold:close() end
+  end)
+  for _, io in ipairs({ beside, here }) do
+    if io.restore ~= nil then io.restore() end
+  end
+  local _, _ = guard:release()
   if not ok then error(raised, 0) end
   return status
 end

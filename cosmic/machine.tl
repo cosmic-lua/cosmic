@@ -22,6 +22,15 @@
 --- Bytes are base64, as a program may write any. The programs run in the directory of the machine and with its
 --- environment. All of them end with it, but for what a shell of this computer left in the background, and it ends where
 --- its requests do.
+---
+--- The streams may cross a network: `cosmic tailscale machine` serves one to a tailnet, a machine for each connection.
+--- [`Machine.call`] is a client that runs one program, at the other end of a [`cosmic.net.Conn`] say:
+---
+---     local conn <close> = assert(node:dial("hub", Machine.PORT))
+---     local status = assert(Machine.call(conn, conn, {
+---       start = { words = { "sh", "-c", "uname" } },
+---       output = function(_: integer, bytes: string): (true) | (nil, Failure) return Stream.stdout:write(bytes) end,
+---     }))
 
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
@@ -76,7 +85,26 @@ local record Machine
     --- Why a request was refused. Where that was a start, the `exit` of the program follows, but for one whose `id` runs.
     error?: string
   end
+
+  --- What [`Machine.call`] runs, and where its bytes go.
+  record Call
+    --- The program.
+    start: Machine.Start
+    --- What the program reads; nil for nothing. A read must wait as one of [`Machine.serve`] does.
+    input?: Stream.Reader
+    --- Takes what the program writes to `fd`, and why the machine refused a request, as a line of `fd` 2. A failure ends the call.
+    output: function(fd: integer, bytes: string): (true) | (nil, Failure)
+    --- Signals to send the program, by number.
+    signals?: Channel.Queue<integer>
+  end
+
+  --- The port of a tailnet node that `cosmic tailscale machine` serves at, where it is given none.
+  PORT: integer
 end
+
+Machine.PORT = 2676
+
+local EVENT <const> = Shape.record_of("Machine.Event")
 
 local REQUEST <const> = Shape.record_of("Machine.Request")
 
@@ -265,6 +293,80 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (n
   local trouble = lines:failure()
   if trouble ~= nil then return nil, trouble end
   return true
+end
+
+--- Runs one program on the machine whose requests go to `requests` and whose events come from `events`, and returns its
+--- status, as a shell has it. Nil and a [`Failure`] where the events end or fail before the program does, or `call.output`
+--- fails; the program ends once the caller closes the streams.
+function Machine.call(events: Stream.Reader, requests: Stream.Writer, call: Machine.Call): (integer) | (nil, Failure)
+  local ID <const> = "1"
+  local status: integer? = nil
+  local trouble: Failure? = nil
+  Poll.within(function()
+    local turn = Poll.lock("machine: outside a task")
+    -- One that cannot be sent has a stream that is over, and the events say so.
+    local function ask(request: Machine.Request): boolean
+      local text = assert(Json.encode_any(request))
+      if turn:acquire() == nil then return false end
+      local _ <close> = Defer.new(function() turn:release() end)
+      return requests:write(text .. "\n") ~= nil
+    end
+    local asking = Poll.spawn(function()
+      if not ask({ id = ID, start = call.start }) then return end
+      local input = call.input
+      while input ~= nil do
+        local bytes = input:read()
+        if bytes == nil or bytes == false then break end
+        if not ask({ id = ID, input = Codec.base64(bytes) }) then return end
+      end
+      local _ = ask({ id = ID, eof = true })
+    end)
+    local signalling = Poll.spawn(function()
+      local signals = call.signals
+      while signals ~= nil do
+        local signal = signals:receive()
+        if signal == nil or signal == false or not ask({ id = ID, signal = signal }) then return end
+      end
+    end)
+    local lines = Stream.lines(events, math.maxinteger)
+    while status == nil and trouble == nil do
+      local line, lost = lines:next()
+      if line == nil then
+        trouble = lost
+        break
+      end
+      if line == false then
+        trouble = Failure.new("the machine ended before the program did")
+        break
+      end
+      local event, unread = Shape.decode_into(line, EVENT.spec)
+      if event == nil then
+        trouble = Failure.within(unread, "no machine answers there")
+        break
+      end
+      local output, refused = event.output, event.error
+      local put, unput: true?, Failure? = true, nil
+      if output ~= nil then
+        local bytes, garbled = Codec.unbase64(output)
+        if bytes == nil then
+          trouble = garbled
+          break
+        end
+        put, unput = call.output(event.fd or 1, bytes)
+      elseif refused ~= nil then
+        put, unput = call.output(2, "cosmic: machine: " .. refused .. "\n")
+      end
+      if put == nil then trouble = unput end
+      status = event.exit
+    end
+    for _, task in ipairs({ asking, signalling }) do
+      task:cancel()
+      ended(task)
+    end
+  end)
+  local why = trouble
+  if why ~= nil then return nil, why end
+  return assert(status)
 end
 
 return Machine

@@ -7,6 +7,7 @@ local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
+local TailKey = require("cosmic.tailnet.key")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -32,6 +33,8 @@ local record Host
   last?: string
   --- Whether the command is in a `run`.
   inside?: boolean
+  --- Whether the environment names a proxy of this machine.
+  proxied?: boolean
   --- What the node complains of once it runs.
   peer_says?: string
 end
@@ -71,6 +74,17 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
         line = line .. (" %d=%s %d"):format(r.at, r.host, r.port)
       end
       said[#said + 1] = line
+      return bare.ok
+    end,
+    proxied = function(_: string): boolean return h.proxied == true end,
+    exec = function(node: shared.Node?, to: string, port: integer, words: {string}, _: function(line: string)): integer
+      local by = if node ~= nil then node.hostname else "the proxy" end
+      said[#said + 1] = ("exec by %s %s %d %s"):format(by, to, port, table.concat(words, "|"))
+      return 7
+    end,
+    machine = function(node: shared.Node, port: integer, _: function(line: string)): integer
+      said[#said + 1] = ("machine %s %d %s %s"):format(node.hostname, port, node.state or "no state",
+        if node.control_key ~= nil then "with a key" else "with no key" end)
       return bare.ok
     end,
     serve = function(plan: tailnet.Plan, err: function(line: string)): integer
@@ -224,6 +238,42 @@ local function test_connect_in_a_run()
   assert(named == "join /s hub 22", named)
   local _, _, other = run({ "tailscale", "connect", "--hostname", "other", "hub", "22" }, nil, host)
   assert(other:find("/other hub 22$") ~= nil, other)
+end
+
+local function test_exec_leaves_the_commands_words_alone()
+  local host: Host = { last = "laptop" }
+  local lines: {{string}} = {
+    { "exec", "mack", "sh", "-c", "a b", "--", "--port" }, { "exec", "mack", "--", "sh", "-c", "a b", "--", "--port" },
+  }
+  for _, line in ipairs(lines) do
+    local code, _, said = run({ "tailscale", table.unpack(line) }, nil, host)
+    assert(code == 7 and said == "exec by laptop mack 2676 sh|-c|a b|--|--port", said)
+  end
+  local _, _, dash = run({ "tailscale", "exec", "--port", "99", "mack", "-" }, nil, host)
+  assert(dash == "exec by laptop mack 99 -", dash)
+  local beside: Host = { last = "laptop", proxied = true }
+  local _, _, near = run({ "tailscale", "exec", "mack", "sh" }, nil, beside)
+  assert(near == "exec by the proxy mack 2676 sh", near)
+  local _, _, named = run({ "tailscale", "exec", "--hostname=other", "mack", "sh" }, nil, beside)
+  assert(named == "exec by other mack 2676 sh", named)
+  local wrong: {{string}} = { {}, { "mack" }, { "mack", "--" }, { "", "sh" }, { "--port", "0", "mack", "sh" }, { "--bogus", "mack", "sh" } }
+  for _, words in ipairs(wrong) do
+    local code, _, said = run({ "tailscale", "exec", table.unpack(words) }, nil, host)
+    assert(code == bare.refused and said:find("usage: cosmic tailscale exec", 1, true) ~= nil, said)
+  end
+end
+
+local function test_machine_takes_a_node_and_a_port()
+  local code, _, said = run({ "tailscale", "machine", "--hostname", "mack" })
+  assert(code == 0 and said == "machine mack 2676 /home/u/.local/share/cosmic/tailnet/mack with no key", said)
+  local key = TailKey.public_text("machine", Key.generate("x25519").public)
+  local _, _, short = run({ "tailscale", "machine", "--ephemeral", "--port", "7", "--control-key", key })
+  assert(short == "machine cosmic-proxy 7 no state with a key", short)
+  local wrong: {{string}} = { { "mack" }, { "--port", "x" }, { "--control-key", "x" }, { "--ephemeral", "--state", "/s" } }
+  for _, words in ipairs(wrong) do
+    local code2, _, said2 = run({ "tailscale", "machine", table.unpack(words) })
+    assert(code2 == bare.refused and said2:find("usage: cosmic tailscale machine", 1, true) ~= nil, said2)
+  end
 end
 
 local function test_forward_takes_ports()
