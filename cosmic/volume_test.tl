@@ -251,6 +251,7 @@ local function test_long_names_and_far_times(tmp: string)
   assert(volume:mount(tmp .. "/v"))
   local root = tmp .. "/v/"
   assert(Fs.write(root .. ("n"):rep(255), "a"))
+  assert(table.concat(assert(Fs.list(root)), " ") == ("n"):rep(255))
   local _, _, errno = sys.open(root .. ("n"):rep(256), sys.O_WRONLY | sys.O_CREAT)
   assert(errno == Socket.ENAMETOOLONG)
   local _, _, path_errno = sys.stat(root .. ("d/"):rep(2100))

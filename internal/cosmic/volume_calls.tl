@@ -531,11 +531,14 @@ local function calls_open_temporary(path: string, mode?: integer): (sys.Temporar
   while true do
     temporaries = temporaries + 1
     local ending = (".writing.%d.%d"):format(sys.getpid(), temporaries)
-    local made, make_why, make_errno = files:make(at.path .. ending, "file", masked(mode or 0x1a4))
+    -- One beside a name with no room for more takes the place of its last bytes.
+    local dropped = if too_long(path .. ending) then math.min(#ending, #(path:match("[^/]*$") or "")) else 0 end
+    local kept = -dropped - 1
+    local made, make_why, make_errno = files:make(at.path:sub(1, kept) .. ending, "file", masked(mode or 0x1a4))
     if made ~= nil then
-      local fd, open_why, open_errno = open_node(files, at.path .. ending, made, sys.O_RDWR, nil)
+      local fd, open_why, open_errno = open_node(files, at.path:sub(1, kept) .. ending, made, sys.O_RDWR, nil)
       if fd == nil then return nil, open_why, open_errno end
-      return { fd = fd, path = path .. ending }
+      return { fd = fd, path = path:sub(1, kept) .. ending }
     end
     if make_errno ~= sys.EEXIST then return nil, make_why, make_errno end
   end
