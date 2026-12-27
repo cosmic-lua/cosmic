@@ -63,7 +63,8 @@
 ---   which keys are set. `key github` signs in to GitHub, by the code of
 ---   cosmic's GitHub App: enter the code it shows on GitHub's page, and
 ---   choose the App's repositories at the address it names. `--app ID` signs
----   in by an App of yours with that client id, once named. A run keeps
+---   in by an App of yours with that client id, and later sign-ins go on
+---   with it until `--clear`. A run keeps
 ---   the token that it begins with, which GitHub ends 1 to 8 hours later,
 ---   unless the App's "Expire user authorization tokens" is off.
 --- - `model [name]` chooses the model of fresh sessions, by a name that

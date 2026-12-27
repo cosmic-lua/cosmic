@@ -59,8 +59,8 @@ function GithubSignIn.client(kept: string): string?
 end
 
 --- Signs in by the App whose client id is `client`: `show` is given the code and the page where the person enters it, and
---- this waits until they have, or the code ends, 15 minutes later. `goes_on` is asked before each look at whether they have, and
---- its failure ends the wait. Returns the text to keep.
+--- this waits until they have, or the code ends, 15 minutes later. `goes_on` is asked before and after each look at whether they
+--- have, and its failure ends the wait. Returns the text to keep.
 function GithubSignIn.ask(client: string, opts: GithubDevice.Options, show: function(code: string, url: string),
                           goes_on?: function(): (true) | (nil, Failure)): (string) | (nil, Failure)
   local code, why = GithubDevice.start(client, opts)
@@ -76,16 +76,20 @@ function GithubSignIn.ask(client: string, opts: GithubDevice.Options, show: func
       local on, given_up = goes_on()
       if on == nil then return nil, given_up end
     end
-    -- A request that did not get through is made again: the person may be at the page.
+    -- A request that did not get through, or came too soon after others, is made again: the person may be at the page.
     local reached = true
     local got, refused = GithubDevice.poll(client, code.device_code, { ...opts,
       request = function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
         local reply, unsent = (opts.request or Http.request)(method, url, how)
-        reached = reply ~= nil and reply.status < 500
+        reached = reply ~= nil and reply.status < 500 and reply.status ~= 429
         if reply == nil then return nil, unsent end
         return reply
       end })
     lost = refused
+    if goes_on ~= nil then
+      local on, given_up = goes_on()
+      if on == nil then return nil, given_up end
+    end
     if got ~= nil then
       local token = got.token
       if token ~= nil then return kept_as(client, token) end

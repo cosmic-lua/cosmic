@@ -390,11 +390,8 @@ local function keyed(keys: Home.Keys, theirs: boolean): (integer, {string}) | (n
     end
   end
   local services: mut {string} = {}
-  local all: mut {string} = {}
   for _, one in ipairs(Ways.COMPANIES) do
-    all[#all + 1] = one.id
-  end
-  for _, id in ipairs(all) do
+    local id = one.id
     local name = "secret." .. id
     local held, now = lost[name] or "", out[name] or ""
     if held == "" or held == now or common[name] == Hash.hex_sha256(held) then continue end

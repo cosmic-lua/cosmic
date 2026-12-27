@@ -25,7 +25,7 @@ end
 
 --- What `words` do with the store `kept`: the output and the complaint; and what the page did for it. The person
 --- is `person`, or types `typed` at the first question.
-local function run(kept: mut {string: string}, words: {string}, typed?: string, status?: {string: Json.Value}, page?: string, person?: TalkFixture.Person, replies?: {GithubFixture.Reply}): string, {string}
+local function run(kept: mut {string: string}, words: {string}, typed?: string, status?: {string: Json.Value}, page?: string, person?: TalkFixture.Person, replies?: {GithubFixture.Reply}, by_agent?: boolean): string, {string}
   local played = TalkFixture.play(person or { typed = if typed ~= nil then { typed } else {} end, locked = kept["locked"] ~= nil })
   local said = Verbs.run(words, function(read: verb_spec.Read): (string) | (nil, Failure)
     return Commands.run({ read = function(name: string): string return kept[name] or "" end,
@@ -56,7 +56,7 @@ local function run(kept: mut {string: string}, words: {string}, typed?: string, 
       github = function(): GithubDevice.Options
         local fake = GithubFixture.fake(replies or {}, {})
         return { timeout_ns = fake.timeout_ns, request = fake.request }
-      end }, { read = read, page = page or "", talk = played.talk })
+      end }, { read = read, page = page or "", by_hand = by_agent ~= true, talk = played.talk })
   end)
   return said.out .. said.err, played.did
 end
@@ -115,6 +115,9 @@ local function test_github_is_signed_in_to_by_a_code()
   assert(run(kept, { "agent", "key", "github", "--clear" }) == "Forgotten.\n" and kept["secret.github"] == "")
   said = run(kept, { "agent", "key", "github" }, nil, nil, nil, nil, { start, { status = 200, body = '{"error":"access_denied"}' } })
   assert(said:find("the sign-in was cancelled; nothing is kept", 1, true) ~= nil and kept["secret.github"] == "", said)
+  -- An agent signs nobody in.
+  said, did = run(kept, { "agent", "key", "github" }, nil, nil, nil, nil, { start, token }, true)
+  assert(said:find("only a person signs in", 1, true) ~= nil and #did == 0 and kept["secret.github"] == "", said)
   -- Who gives the command up is not signed in by a code that is entered later.
   said = run(kept, { "agent", "key", "github" }, nil, nil, nil, { refuses = { state = "stopped" } }, { start, token })
   assert(said:find("stopped", 1, true) ~= nil and kept["secret.github"] == "", said)

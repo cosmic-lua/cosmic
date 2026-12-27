@@ -49,6 +49,8 @@ local record Asked
   read: verb_spec.Read
   --- The version of the page that runs, "" where it was not published as one.
   page: string
+  --- Whether the person typed the line, which no script and no agent did.
+  by_hand: boolean
   talk: Talk.Conversation
 end
 
@@ -275,7 +277,13 @@ local function key(desk: Desk, asked: Asked): (string) | (nil, Failure)
     end
     return KeyWords.FORGOTTEN
   end
-  if id == Keys.GITHUB then return github(desk, asked.talk) end
+  if id == Keys.GITHUB then
+    -- An agent or a script could have the person enter a code at a time, or for an account, that they did not choose.
+    if not asked.by_hand then
+      return Talk.declined("key: only a person signs in to GitHub: type `cosmic agent key github` in a terminal")
+    end
+    return github(desk, asked.talk)
+  end
   local typed, unkept = given(desk, asked.talk, id)
   if typed == nil then return nil, unkept end
   local fault = Keys.fault(id, typed)

@@ -1,6 +1,6 @@
 # The store of sealed desktops
 
-[`boxes.tl`] is a web server that keeps [desktops](../README.md) which their owners sealed. [`../../cmd/deploy/main.tl`] puts it at Cloudflare as the Worker `cosmic-boxes`, and it runs anywhere else as well. It holds boxes, each named by a
+[`boxes.tl`] is a web server that keeps [desktops](../README.md) which their owners sealed. [`../../cmd/deploy/main.tl`] puts it at Cloudflare as the Worker `cosmic-boxes`, beside `cosmic-sign-in` ([`../sign_in/relay.tl`]) and the page, and it runs anywhere else as well. It holds boxes, each named by a
 public key, and lets in only what that key signed. It has no mail addresses and no passwords, no names but those that its owner gave the invites, and no key that opens what it holds.
 
 - A `desk` box holds a desktop, and a `door` box holds, sealed by a passkey, the key of one.
@@ -35,7 +35,7 @@ the 100,000 rows that all programs of the account may write in a day: a piece of
 The desktop goes on without it.
 
 The workflow "desktop" puts it at Cloudflare with the page, just before it, where its tests pass, and fails after that where the store does not
-refuse who does not sign. The first time, and to give it another `OWNER`, a person puts both there, the page as main's last run of the
+refuse who does not sign. The first time, and to give it another `OWNER`, a person puts all of them there, the page as main's last run of the
 workflow laid it out (kept for a day; the workflow can be started by hand), with an API token of Cloudflare's as [web-deploy.md] says:
 
     mkdir /tmp/both && sh desktop/store/lay.sh /tmp/both/project
@@ -47,6 +47,7 @@ started. [`boxes_test.tl`] tests it, and [`../tests/store.cjs`] with two browser
 Cloudflare's own runtime where WRANGLER names that program.
 
 [`../../cmd/deploy/main.tl`]: ../../cmd/deploy/main.tl
+[`../sign_in/relay.tl`]: ../sign_in/relay.tl
 [`../tests/store.cjs`]: ../tests/store.cjs
 [`boxes.tl`]: boxes.tl
 [`boxes_test.tl`]: boxes_test.tl

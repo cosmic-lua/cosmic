@@ -290,8 +290,8 @@ token: those go by the browser. The config and the token lie with the node's key
 [`questions.js`]: ../cmd/cosmic/static/desktop/questions.js
 [`session.js`]: ../cmd/cosmic/static/desktop/session.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
-[`sign_in/relay.tl`]: sign_in/relay.tl
 [`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
+[`sign_in/relay.tl`]: sign_in/relay.tl
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
 [`sizes.js`]: ../cmd/cosmic/static/desktop/sizes.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
@@ -305,8 +305,8 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
-[`tests/git.cjs`]: tests/git.cjs
 [`tests/find.cjs`]: tests/find.cjs
+[`tests/git.cjs`]: tests/git.cjs
 [`tests/layout.cjs`]: tests/layout.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs

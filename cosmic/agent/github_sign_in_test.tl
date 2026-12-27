@@ -45,7 +45,8 @@ end
 
 local function test_ask_goes_on_where_a_request_is_lost()
   local tries = 0
-  local answered = fake({ { status = 200, body = START }, { status = 200, body = TOKEN } }, {})
+  local busy: GithubFixture.Reply = { status = 429, body = '{"error":"too many requests: wait a minute"}' }
+  local answered = fake({ { status = 200, body = START }, busy, { status = 200, body = TOKEN } }, {})
   local function lossy(most: integer): GithubDevice.Options
     return { timeout_ns = 1, request = function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       tries = tries + 1
@@ -56,7 +57,7 @@ local function test_ask_goes_on_where_a_request_is_lost()
   local _held <close> = ClockTesting.hold()
   local function show(_: string, _: string) end
   assert(GithubSignIn.ask(CLIENT, lossy(3), show))
-  assert(tries == 4)
+  assert(tries == 5)
   tries = 0
   answered = fake({ { status = 200, body = START } }, {})
   local got, why = GithubSignIn.ask(CLIENT, lossy(100000), show)
@@ -77,10 +78,19 @@ local function test_ask_ends_where_it_is_given_up()
   local _held <close> = ClockTesting.hold()
   local got, why = GithubSignIn.ask(CLIENT, opts, function(_: string, _: string) end, function(): (true) | (nil, Failure)
     looks = looks + 1
-    if looks > 1 then return nil, Failure.new("given up") end
+    if looks > 2 then return nil, Failure.new("given up") end
     return true
   end)
   assert(got == nil and why.message == "given up" and #sent == 2, "a token that came later is not fetched")
+  -- Nor kept, where it came as they gave up.
+  looks = 0
+  got, why = GithubSignIn.ask(CLIENT, fake({ { status = 200, body = START }, { status = 200, body = TOKEN } }, {}), function(_: string, _: string)
+  end, function(): (true) | (nil, Failure)
+    looks = looks + 1
+    if looks > 1 then return nil, Failure.new("given up") end
+    return true
+  end)
+  assert(got == nil and why.message == "given up" and looks == 2)
 end
 
 local function test_cosmics_own_app_has_a_client_id()
