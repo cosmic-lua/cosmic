@@ -13,43 +13,48 @@ token lives in a [session](web-sessions.md).
 
 ## csrf
 
-A cookie is sent by the browser whoever made the page, so a form on another
-site could post to yours. [`Csrf.middleware`] checks every request whose
-method changes state, with two layers:
+The browser sends a cookie regardless of which site made the page, so a
+form on another site can post to yours. [`Csrf.middleware`] checks every
+request whose method changes state with two layers:
 
-- **Where it came from.** The `Origin` header (the `Referer`'s origin where
-  there is none) must be the app's own, or one of `trusted_origins`;
-  `Origin: null` is refused unless `"null"` is listed, and so is
-  `Sec-Fetch-Site: cross-site`, unless the `Origin` is one of `trusted_origins`.
-  A request with neither header (curl, a server) passes this layer.
+- **Where it came from.** The `Origin` header (or the `Referer` header's
+  origin when `Origin` is absent) must match the app's origin or one of
+  `trusted_origins`. `Origin: null` is refused unless `"null"` is
+  listed. `Sec-Fetch-Site: cross-site` is also refused unless `Origin`
+  is in `trusted_origins`. A request with neither header (curl, a
+  server) passes this layer.
 - **A synchronizer token.** A masked token kept in the session must come
-  back in the `X-CSRF-Token` header or the `csrf_token` field of the form.
+  back in the `X-CSRF-Token` header or the `csrf_token` field of the
+  form.
 
 GET and TRACE are never checked, so a GET must not change anything. The
-middleware sits inside the session middleware. `trusted_origins` is for a
-page on another origin that is meant to post to this one; it still needs
-its token, and [the API guide](web-api.md) says how it differs from CORS.
+middleware sits inside the session middleware. `trusted_origins` is for
+a page on another origin that is meant to post to this one. That page
+still needs a token, and [the API guide](web-api.md) explains how
+`trusted_origins` differs from CORS.
 
-A page carries the token two ways. `Csrf.hx_headers(req)` is a JSON value
-for `<body hx-headers='...'>`: every htmx request below the element sends
-the header, so no form needs to remember it. [`Csrf.field`] is the hidden
-input of a plain form, and [`Csrf.meta`] a `<meta>` tag for a script that
-sets the header itself. A urlencoded form's token must lie in the first 16
-KiB of the body, and a multipart form's must be its first part: put the
-field first. `session:regenerate()` drops the secret, so tokens seen before
-a login stop working; a boosted login should end with `HX-Redirect`, which
-loads a fresh page.
+A page carries the token two ways. `Csrf.hx_headers(req)` returns a JSON
+value for `<body hx-headers='...'>`, so every htmx request below that
+element sends the header and no form needs to include it. [`Csrf.field`]
+is the hidden input of a plain form, and [`Csrf.meta`] is a `<meta>` tag
+for a script that sets the header itself. A urlencoded form's token must
+lie in the first 16 KiB of the body, and a multipart form's token must
+be its first part, so put the field first. `session:regenerate()` drops
+the secret, so tokens seen before a login stop working. End a boosted
+login with `HX-Redirect` to load a fresh page.
 
-The `HX-Request` header exempts nothing. A request with `Authorization:
-Bearer` skips the token layer by default, since a cross-site page cannot
-set that header without a preflight. For an API, it is better that no
-cookie authenticates it, as [the API guide](web-api.md) shows.
+The `HX-Request` header exempts nothing. A request with
+`Authorization: Bearer` skips the token layer by default, because a
+cross-site page cannot set that header without a preflight. For an API,
+avoid authenticating with a cookie, as [the API guide](web-api.md)
+shows.
 
 ## the page
 
-The layout carries the token for htmx in `hx-headers`, and the index has a
-plain form with the field and a button that posts with htmx. The head is
-[`Htmx.head`]'s, for the reason [the first guide](web.md) gives.
+The layout carries the token for htmx in `hx-headers`. The index has a
+plain form with the field and a button that posts with htmx. The head
+comes from [`Htmx.head`], for the reason [the first guide](web.md)
+gives.
 
 ```teal file=pages/data.tl
 local Html = require("cosmic.html")
@@ -134,35 +139,36 @@ return Site
 
 ## security headers
 
-[`Headers.middleware`] sets, on every response that passes out through it:
-`X-Content-Type-Options: nosniff`, `Referrer-Policy`,
+[`Headers.middleware`] sets these headers on every response that passes
+out through it: `X-Content-Type-Options: nosniff`, `Referrer-Policy`,
 `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy` and a
-`Permissions-Policy` that turns the camera, the microphone and geolocation
-off. A header the handler already set stays. It also holds the two that an
-app chooses:
+`Permissions-Policy` that turns the camera, the microphone and
+geolocation off. A header the handler already set stays.
+[`Headers.middleware`] also supports two headers that an app chooses:
 
-- **`csp`**, a Content-Security-Policy, which is off until asked for.
-  [`Csp.htmx_default()`] of [`cosmic.web.csp`] lets an htmx app load its own
-  scripts, styles, images and connections and nothing else. Try a new policy
-  with `csp_report_only = true` first.
-- **`hsts`**, `Strict-Transport-Security`, sent on https requests only. A
-  browser keeps it for the whole `max_age_seconds`, so an app turns it on only once
-  the site is https for good. The app below takes it as an
+- **`csp`**, a Content-Security-Policy, is off unless you set it.
+  [`Csp.htmx_default()`] of [`cosmic.web.csp`] lets an htmx app load its
+  own scripts, styles, images and connections and nothing else. Try a
+  new policy with `csp_report_only = true` first.
+- **`hsts`**, `Strict-Transport-Security`, sent on https requests only.
+  A browser keeps it for the whole `max_age_seconds`, so an app turns it
+  on only once the site is https for good. The app below takes it as an
   option, and [the deployment guide](web-deploy.md) reads it from the
   environment.
 
-With `nonce = true` each request draws a nonce, `req:get(Headers.NONCE)`
-reads it, and a `{nonce}` source in a directive becomes `'nonce-<value>'`.
-The nonce is for an inline script the layout carries; pass it to
-[`Htmx.head`] too, as `site.tl` does, so htmx's tags and its own inline use
-carry it. A page with a nonce is not for a shared cache, and the response is
-marked private.
+With `nonce = true`, each request draws a nonce.
+`req:get(Headers.NONCE)` reads the nonce, and a `{nonce}` source in a
+directive becomes `'nonce-<value>'`. The nonce is for an inline script
+the layout carries. Pass it to [`Htmx.head`] too, as `site.tl` does, so
+htmx's tags and its own inline use carry it. A page with a nonce is not
+for a shared cache, so the middleware marks the response private.
 
 ## the app
 
-The middleware list is stacked in order, the first outermost: the headers
-(so errors get them too), then the session and the CSRF check. `trusted_hosts`
-and `trusted_proxy` are the app's own words about where it runs, below.
+Middleware runs in list order, with the first entry outermost: the
+headers first (so errors get them too), then the session and the CSRF
+check. `trusted_hosts` and `trusted_proxy` declare where the app runs,
+as described below.
 
 ```teal file=guestbook.tl
 --- The guestbook app: the pages behind sessions, CSRF and security headers.
@@ -215,63 +221,70 @@ return Guestbook
 ## failed attempts
 
 A password or a one-time code can be guessed, so a login limits wrong
-guesses. [`Attempts.limiter`] counts failures per key in memory: after
-`limit` of them within `window_ns`, the key is refused until the oldest is
-`window_ns` old. The handler asks before it checks the secret, records a
-failure, and forgets the key after a success; [`Attempts.too_many`]
-returns a 429 with `Retry-After`. Read the form first and do not wait on
-anything between asking and recording, or concurrent guesses each see the
-count from before the others failed. [`Password.verify`] waits: record the
-failure before it, and reset the key once the password is right.
+guesses. [`Attempts.limiter`] counts failures per key in memory. After
+`limit` failures within `window_ns`, the limiter refuses the key until
+the oldest failure is `window_ns` old. The handler checks the limiter
+before checking the secret, records a failure, and forgets the key after
+a success. [`Attempts.too_many`] returns a 429 with `Retry-After`. Read
+the form first and do not wait on anything between checking and
+recording. Otherwise, concurrent guesses each see the count from before
+the others failed. [`Password.verify`] waits, so record the failure
+before calling it and reset the key once the password is right.
 
-The key is the choice that matters. One key for everyone stops a guesser
-however many addresses it has, but anyone can lock everyone out; it suits
-an app with a few known users. A key per client address,
-[`Attempts.client_key`], locks out the guesser alone. It counts an IPv6
-client by its /64, which one host commonly holds whole, so do not key by
-`req.client.host`. All clients of one /64, such as a home network, then
-share one count. Behind a proxy every request comes from the proxy, so
-there is one key for all, unless the app sets `trusted_proxy` (the next
-section). A key per account name lets anyone lock that account out. The
-limiter keeps at most `max_keys` keys.
-A flood of new keys (made-up names, many addresses) pushes out old keys
-that are not refused; a refused key stays. When nearly every kept key is
-refused, the limiter is full and refuses every new key, a client that never
-failed too, until the first refusal ends. Filling it takes about `limit`
-times `max_keys` failures in a window, so raise `max_keys` past what a
-guesser can send in one. The counts live in memory, so a restart forgets them and each
-process of an app keeps its own.
+The key is the choice that matters:
+
+- One key for everyone stops a guesser however many addresses it has,
+  but anyone can lock everyone out. It suits an app with a few known
+  users.
+- A key per client address, [`Attempts.client_key`], locks out the
+  guesser alone. It counts an IPv6 client by its /64, which one host
+  commonly holds whole, so do not key by `req.client.host`. All clients
+  of one /64, such as a home network, then share one count. Behind a
+  proxy every request comes from the proxy, so there is one key for all
+  unless the app sets `trusted_proxy` (the next section).
+- A key per account name lets anyone lock that account out.
+
+The limiter keeps at most `max_keys` keys. A flood of new keys (made-up
+names or many addresses) pushes out old keys that are not refused. A
+refused key stays. When nearly every kept key is refused, the limiter is
+full and refuses every new key, even a client that never failed, until
+the first refusal ends. Filling the limiter takes about `limit` times
+`max_keys` failures in a window, so raise `max_keys` past what a guesser
+can send in one window. The counts live in memory, so a restart clears
+them and each process of an app keeps its own.
 
 ## behind a proxy
 
 A proxy that ends TLS makes every request arrive as plain http from the
-proxy's address. `trusted_proxy` names where the proxy connects from, and
-the app believes what a request from there says: the scheme, host and
-client then come from `X-Forwarded-Proto`, `X-Forwarded-Host` and
-`X-Forwarded-For`. Each entry is an address (`"10.0.0.2"`), a prefix
-(`"10.0.0.0/8"`), `"loopback"` for a proxy on the same machine, or `"unix"`
-for one that connects to a unix-socket listener. Then the CSRF origin check
-compares https origins and HSTS is sent. The session cookie is `Secure` and
-named `__Host-session` either way, whatever scheme the app sees ([the
-sessions guide](web-sessions.md)). Without it every https `Origin` looks
-foreign to CSRF.
+proxy's address. `trusted_proxy` lists where the proxy connects from.
+For requests from those peers, the app trusts `X-Forwarded-Proto`,
+`X-Forwarded-Host` and `X-Forwarded-For` for the scheme, host and
+client. Each entry is an address (`"10.0.0.2"`), a prefix
+(`"10.0.0.0/8"`), `"loopback"` for a proxy on the same machine, or
+`"unix"` for one that connects to a unix-socket listener. With
+`trusted_proxy` set, the CSRF origin check compares https origins and
+the app sends HSTS. The session cookie is `Secure` and named
+`__Host-session` either way, whatever scheme the app sees ([the sessions
+guide](web-sessions.md)). Without `trusted_proxy`, every https `Origin`
+looks foreign to CSRF.
 
 A request from any other peer keeps its own scheme, host and address,
-whatever headers it sends. So a client that reaches the app past the proxy
-cannot pass for https, another host or another address. Only the last
-entry of `X-Forwarded-Proto` and `X-Forwarded-Host` is read, the one the
-proxy added. The client is the right-most entry of `X-Forwarded-For` that
-is none of the proxy's addresses, since every entry left of it is the
-client's own to write. Where there is none, the client is the proxy itself.
-Name the proxy alone: a prefix wider than the proxy
-lets every address in it say what it likes.
+whatever headers it sends. So a client that reaches the app past the
+proxy cannot pass for https, another host or another address. The app
+reads only the last entry of `X-Forwarded-Proto` and `X-Forwarded-Host`,
+which is the one the proxy added. The client is the right-most entry of
+`X-Forwarded-For` that is not one of the proxy's addresses, because the
+client can write every entry to its left. If none remains, the client is
+the proxy itself. List only the proxy. A prefix wider than the proxy
+lets every address in that prefix spoof those headers.
 
-"The one the proxy added" holds only where the proxy sets each of the three
-headers on every request. One that passes a header on as the client sent it
-leaves its last entry to the client. nginx sets none of them unless told, so
-its configuration names all three. The first two replace what the client
-sent. The third appends the client's address to what the client sent, and
-the app reads that last entry. `$http_host` keeps a port the client named.
+"The one the proxy added" holds only where the proxy sets each of the
+three headers on every request. A proxy that passes a header through as
+the client sent it leaves the last entry to the client. nginx sets none
+of these headers by default, so configure all three. The first two
+replace what the client sent. The third appends the client's address to
+what the client sent, and the app reads that last entry. `$http_host`
+keeps a port the client named.
 
 ```text
 proxy_set_header X-Forwarded-Proto $scheme;
@@ -281,12 +294,13 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 Caddy's `reverse_proxy` and Tailscale Serve set all three already.
 
-`trusted_hosts` lists the hosts the app responds to. A request for another
-host, at any port, is a 400. The `Host` header is the client's. So an app
-that builds absolute links from it, or that sits behind a proxy forwarding
-any host, should name its own hosts. Otherwise a forged `Host` can put an
-attacker's name in a password-reset link. It also makes `req:base_url()`
-available for building absolute links.
+`trusted_hosts` lists the hosts the app responds to. A request for
+another host, at any port, gets a 400. The client controls the `Host`
+header. Set `trusted_hosts` if your app builds absolute links from
+`Host` or sits behind a proxy that forwards any host. Otherwise, a
+forged `Host` can put an attacker's name in a password-reset link.
+Setting `trusted_hosts` also makes `req:base_url()` available for
+building absolute links.
 
 ## the tests
 
@@ -378,21 +392,21 @@ end
 
 Most of the safety is that the unsafe thing is not the easy one:
 
-- A template escapes each slot for the place it lands, and refuses a slot
-  where no escaping is right; [`Web.html`] takes only markup that was made
-  safe, never a string.
+- A template escapes each slot for the place it lands, and refuses a
+  slot where no escaping is right. [`Web.html`] takes only markup that
+  was made safe, never a string.
 - A redirect target from the client (a referer, a `?next=`) goes through
   [`Web.safe_next`], which keeps a local path only.
-- A fault gets a 500 with nothing of it shown; `debug` is false unless
-  set, and is never read from the environment.
-- The session cookie is `HttpOnly` and `SameSite=Lax`, and keys come from
-  the environment, never from source.
-- The files htmx needs are served from the binary with integrity values, and
-  the htmx configuration allows no `eval`, no script in swapped HTML and
-  only same-origin requests.
+- A fault returns a 500 with nothing of it shown. `debug` is false
+  unless set, and is never read from the environment.
+- The session cookie is `HttpOnly` and `SameSite=Lax`, and keys come
+  from the environment, never from source.
+- The files htmx needs are served from the binary with integrity values,
+  and the htmx configuration allows no `eval`, no script in swapped HTML
+  and only same-origin requests.
 
-`cosmic test` builds the project and runs the file. `--quiet` leaves out the
-figures of a run that passes.
+`cosmic test` builds the project and runs the file. `--quiet` leaves out
+the figures of a run that passes.
 
 ```sh
 cosmic test --quiet
@@ -405,13 +419,14 @@ test: 6 tests passed
 ## passwords
 
 Keep what [`Password.hash`] returns, never the password.
-[`Password.verify`] is true for the password it was made from, and fails
-with kind "mismatch" for another. Both take some
-tenths of a second of CPU time on purpose, a millisecond at a time, so the
-other visitors do not wait. For a name with no account, pass nil as the kept
-text: that is a mismatch too, after the same work, so its time does not tell
-which names exist. Hashes take turns, and one that would wait behind 32 others
-fails at once with kind "timeout": send a 503 for it.
+[`Password.verify`] returns true for the password it was made from, and
+fails with kind "mismatch" for another. Both take some tenths of a
+second of CPU time on purpose, a millisecond at a time, so the other
+visitors do not wait. For a name with no account, pass nil as the kept
+text. [`Password.verify`] still does the same work and fails with kind
+"mismatch", so response time does not reveal which names exist. Hashes
+take turns. A hash that would wait behind 32 others fails at once with
+kind "timeout", so send a 503 for it.
 
 ```teal
 local Password = require("cosmic.password")

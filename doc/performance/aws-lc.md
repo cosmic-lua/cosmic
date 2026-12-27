@@ -17,14 +17,14 @@ TLS (an ML-KEM hybrid key exchange and ML-DSA certificates) cost?
   -DDISABLE_GO=ON -DDISABLE_PERL=ON
   ```
 
-  macOS also needs `-DDISABLE_CPU_JITTER_ENTROPY=ON` (the jitter entropy
-  source includes `CoreServices.h`, which zig's macOS headers lack; the
-  cosmic build turns it off on every target, so the kernel seeds the
-  DRBG, as the section on entropy below says) and
-  `-DCMAKE_INSTALL_NAME_TOOL=/bin/true`. The compiler wrapper adds
+  macOS also needs `-DDISABLE_CPU_JITTER_ENTROPY=ON` and
+  `-DCMAKE_INSTALL_NAME_TOOL=/bin/true`. The jitter entropy source
+  includes `CoreServices.h`, which zig's macOS headers lack. The cosmic
+  build disables it on every target so the kernel seeds the DRBG (see
+  the section on entropy below). The compiler wrapper adds
   `-fno-sanitize=undefined`, drops the `-Wp,` prefix that zig rejects,
-  and spells AWS-LC's `-march=armv8.4-a+sha3` (set on its SHA-3 files
-  only) as `-mcpu=generic+v8.4a+sha3`.
+  and rewrites AWS-LC's `-march=armv8.4-a+sha3` (set on its SHA-3 files
+  only) to `-mcpu=generic+v8.4a+sha3`.
 - Mbed TLS 4.1.2: 63 of its source files, configured for what cosmic
   needs of a TLS library, at `-O3`, unpatched except for the
   `_DARWIN_C_SOURCE` define on macOS. So the arm64 times include its

@@ -14,17 +14,20 @@ from the shell, and then shows a sandboxed tool and a server behind OAuth.
 
 ## a server
 
-A server is a spec given to [`McpServer.new`]. [`McpServer.tool`] makes a tool
-from a record of its arguments. The record gives the tool's `inputSchema`, with
-each field's doc comment as its description, and the handler gets the record.
-So write that comment for the client's model: do not put a private note there.
-The server checks the arguments against the schema before the handler runs.
-`limits` adds what a type cannot say, such as `minLength`.
-[`McpServer.structured_tool`] takes a record of the result too, which gives the
-tool's `outputSchema`. A tool whose arguments are known only as the program
-runs is a [`McpServer.ToolSpec`], with a schema written by hand. A resource template names a family of resources, and `read` reads one
-of them by its URI. A prompt fills in messages from its arguments, and
-`complete` suggests values for an argument while a person types it.
+Pass a server spec to [`McpServer.new`]. [`McpServer.tool`] makes a tool
+from a record of its arguments. The record defines the tool's
+`inputSchema`, with each field's doc comment as its description, and the
+handler receives that record. Write each field's doc comment for the
+client's model, and do not put private notes there. The server checks
+arguments against the schema before the handler runs. `limits` adds
+constraints a type cannot express, such as `minLength`.
+
+[`McpServer.structured_tool`] also takes a result record to define the
+tool's `outputSchema`. For a tool whose arguments are known only at run
+time, use [`McpServer.ToolSpec`] with a hand-written schema. A resource
+template names a family of resources, and `read` fetches one by its URI.
+A prompt fills in messages from its arguments, and `complete` suggests
+values for an argument while a person types it.
 
 ```teal file=notes.tl
 --- An MCP server of notes: a tool to add one and a tool to count them, each note a resource, and a prompt that
@@ -107,11 +110,11 @@ end
 return Notes
 ```
 
-The program's main serves the server: [`McpServer.Instance.main`] serves
-stdio. `--http host:port` serves Streamable HTTP instead, with
-`--token-env NAME` naming the variable that holds the bearer token each
-request must carry, at least 16 bytes (or `--anyone`, on a loopback host only).
-`--help` lists the options.
+[`McpServer.Instance.main`] runs the server over stdio by default.
+`--http host:port` serves Streamable HTTP instead. Pass
+`--token-env NAME` to name the environment variable holding the bearer
+token that each request must carry (at least 16 bytes), or pass
+`--anyone` on a loopback host only. `--help` lists the options.
 
 ```teal file=main.tl
 local Notes = require("notes")
@@ -186,17 +189,17 @@ test: 2 tests passed
 {"content":[{"text":"the arguments do not hold to the tool's inputSchema: /text: the string is shorter than 1 (minLength)","type":"text"}],"isError":true}
 ```
 
-The server keeps its notes only while it runs, so each command starts with
-none. Arguments that do not hold to the schema are an error result, the
-handler is not called, and the command exits 1. `--quiet` leaves out the
-figures of a test run that passes.
+The server keeps its notes only while it runs, so each command starts
+with none. When arguments do not match the schema, the server returns an
+error result without calling the handler, and the command exits 1.
+`--quiet` leaves out the figures of a test run that passes.
 
 ## give it to cosmic agent
 
 [`cosmic agent`](agent.md#mcp-servers) calls the servers that
 `~/.config/cosmic/mcp.json` lists, or the file that its `--mcp` option
-names. A server is a program by its absolute path, outside every directory
-that the agent's tools may write, or a `url`:
+names. Each server is either a `url` or a program given by its absolute
+path, outside every directory that the agent's tools may write:
 
 ```text
 {"servers": {
@@ -207,10 +210,10 @@ that the agent's tools may write, or a `url`:
 
 The program starts in `/`, and runs in a sandbox that reaches only
 itself, the system's files and what a `policy` beside its `command`
-grants. A `url` server is asked with no credential: the file takes no
-token and no OAuth sign-in.
-`cosmic docs cosmic.agent.mcp` has the whole form, and
-`cosmic agent prompt` shows the servers as the model reads them.
+grants. Requests to a `url` server carry no credentials: the file takes
+no token and no OAuth sign-in. `cosmic docs cosmic.agent.mcp` has the
+whole form, and `cosmic agent prompt` shows the servers as the model
+reads them.
 
 ## ask it from a program
 
@@ -235,17 +238,18 @@ assert(session:close())
 
 ## a tool in a sandbox
 
-[`McpServer.command`] makes a tool of a program. The program reads the
-call's arguments, a JSON object, on stdin, and what it prints is the
-result. It runs under a sandbox policy: what the policy does not grant, the
-program cannot reach, the server's files, sockets and environment among
-them. The `system` profile grants the host's programs and libraries,
-and the few files under /etc a libc reads to start (passwd and group among
-them). A call that runs past its time, or writes too much, is an
-error result. So is a call made while `concurrency` calls (4 by default) run.
-When the program exits with a non-zero status, the error result's text is
-its stderr (or its stdout), up to 16 KiB, and the client reads it. So a
-program must print nothing that it would not show the client.
+[`McpServer.command`] makes a tool from a program. The program reads the
+call's arguments as a JSON object on stdin, and what it prints becomes
+the result. It runs under a sandbox policy that blocks everything it
+does not grant, including the server's files, sockets and environment.
+The `system` profile grants the host's programs and libraries, plus the
+few files under /etc a libc reads to start (such as passwd and group).
+
+A call returns an error result if it runs past its time limit, writes
+too much, or arrives while `concurrency` calls (4 by default) are
+already running. When the program exits with a non-zero status, the
+error result's text is its stderr (or its stdout), up to 16 KiB, and the
+client reads it. Do not print anything you would not show the client.
 
 ```teal
 local Mcp = require("cosmic.mcp")
@@ -321,16 +325,23 @@ true
 
 ## over HTTP, behind OAuth
 
-With `oauth` in place of `authorize`, the endpoint is an OAuth 2.1 resource
-server. A request needs an access token that `verify` takes. A request
-with no token gets HTTP 401, with a challenge that says where the
-authorization server is. [`McpServer.jwt`] takes a JWT access token only
-when the authorization server's keys signed it, its `iss` is that server,
-its `aud` holds this endpoint, its `typ` is `at+jwt`, it has a `sub` and an
-`exp`, and it is within its time. A tool's `scopes` are the scopes that a
-call of it needs. A token without them gets HTTP 403, and the client signs
-in again for them. The endpoint here listens on loopback, behind a proxy
-that ends TLS for `https://notes.example.com`.
+With `oauth` in place of `authorize`, the endpoint is an OAuth 2.1
+resource server. Each request needs an access token that `verify`
+accepts. A request with no token gets HTTP 401 with a challenge that
+says where the authorization server is.
+
+[`McpServer.jwt`] accepts a JWT access token only when:
+
+- the authorization server's keys signed it
+- its `iss` is that server
+- its `aud` holds this endpoint
+- its `typ` is `at+jwt`
+- it has a `sub` and an `exp`, and it is within its time
+
+A tool's `scopes` list the scopes a call needs. A token without them
+gets HTTP 403, and the client signs in again for them. The endpoint here
+listens on loopback, behind a proxy that ends TLS for
+`https://notes.example.com`.
 
 ```teal
 local Failure = require("cosmic.failure")
