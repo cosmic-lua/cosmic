@@ -576,6 +576,7 @@ pub const used = [_][]const u8{
     "sqlite3_value_type",
     "sqlite3_vfs_find",
     "sqlite3_vfs_register",
+    "sqlite3_vfs_unregister",
     "sqlite3_vmprintf",
     "sqlite3_vtab_config",
     "wuffs_adler32__hasher__initialize",

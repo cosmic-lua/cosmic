@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local type Failure = require("cosmic.failure")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
@@ -64,8 +65,8 @@ local class Client
   end
 end
 
-local function machine(tmp: string): Client
-  local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+local function machine(tmp: string, disk?: string): Client
+  local started = Test.cosmic(if disk ~= nil then { "machine", disk } else { "machine" } end, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
   local child = assert(Child.start(started.argv, started.options))
   return { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
 end
@@ -84,6 +85,30 @@ local function test_a_client_writes_checks_and_runs_a_program(tmp: string)
   client:ask({ id = "run", start = { words = { "hello.tl" } } })
   assert(client:status("run") == 0)
   assert(client.said["run:1"] == "hello 42\n")
+end
+
+--- The files of a machine with a disk are in one file, which another machine goes on with. A program that is built there
+--- runs, and has them too.
+local function test_a_machine_keeps_its_files_on_its_disk(tmp: string)
+  do
+    -- A git of the system, which does not see the disk.
+    assert(Fs.mkdirs(tmp .. "/sys"))
+    assert(Fs.write(tmp .. "/sys/git", "#!/none\n", 0x1ed))
+    local client <close> = machine(tmp, "disk.db")
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "pwd; mkdir -p bin p/cmd/made; cat > p/cmd/made/main.tl; cd p && cosmic build --host cmd/made -o ~/bin; cd; git init r && ls -A r" }, env = { PATH = "/machine/bin:" .. tmp .. "/sys:" .. (Env.read("PATH") or "") } } })
+    client:types("sh", 'local Fs = require("cosmic.fs")\nreturn function(): integer assert(Fs.write("wrote", "by it")) return 0 end\n')
+    client:ask({ id = "sh", eof = true })
+    local built = client:status("sh")
+    assert(built == 0, client.said["sh:2"])
+    assert(client.said["sh:1"]!:sub(1, 9) == "/machine\n")
+    -- That is `cosmic git`.
+    assert(client.said["sh:1"]!:sub(-6) == "\n.git\n", client.said["sh:1"])
+  end
+  assert(Fs.stat(tmp .. "/p") == nil)
+  local client <close> = machine(tmp, "disk.db")
+  client:ask({ id = "sh", start = { words = { "sh", "-c", "made && cat wrote" } } })
+  assert(client:status("sh") == 0, client.said["sh:2"])
+  assert(client.said["sh:1"] == "by it")
 end
 
 --- Two outputs come apart, but for a terminal, which has both in their order.

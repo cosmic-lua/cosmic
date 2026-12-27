@@ -148,6 +148,7 @@ const core_sources = [_][]const u8{
     "sandbox_root.c",
     "sandbox_rules.c",
     "scrypt.c",
+    "sealed_vfs.c",
     "spawn.c",
     "syscalls.c",
     "syscalls_basic.c",

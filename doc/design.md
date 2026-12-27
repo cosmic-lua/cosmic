@@ -237,6 +237,10 @@ a volume, with SQLite's locks taken on a system file beside the volume's
 own. A program started by [`cosmic.child`] mounts its parent's volumes
 from an environment variable before its main module runs.
 
+A database that [`cosmic.sqlite`] opens with a key has another VFS under
+SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
+the log and the journal, as it goes to disk, bound to its place.
+
 A large program does not need to download in full before it starts.
 `cosmic pack --page` splits its database into parts, placing what
 startup loads first ([`internal/build/page_parts.tl`]), and
@@ -2439,6 +2443,7 @@ with the status `proposed`.
 [`core/jsontape.wuffs`]: ../core/jsontape.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
+[`core/sealed_vfs.c`]: ../core/sealed_vfs.c
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/volume_vfs.c`]: ../core/volume_vfs.c
