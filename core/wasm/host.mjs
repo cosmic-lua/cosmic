@@ -1002,6 +1002,7 @@ export class Host {
     if (!this.signals || ![1, 2, 15].includes(signal)) return false;
     this.stamp = (Math.floor((this.stamp ?? 0) / STAMP_UNIT) + 1) * STAMP_UNIT + signal;
     this.signals.push(new Uint8Array([signal]));
+    this.breaks();
     return true;
   }
   /** Ends the program where it waits, by the signal `signal`. */
