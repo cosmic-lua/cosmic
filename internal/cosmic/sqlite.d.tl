@@ -275,7 +275,8 @@ local record sqlite
   --- and a text. Nil or false, or an error, is a failure. `open`, `delete` and `access` answer -1 for a file that is in no
   --- volume.
   record FileCalls
-    --- `flags` has the SQLite flags for writing (2), making (4) and only making (16).
+    --- `flags` has the SQLite flags for writing (2), making (4) and only making (16). It answers -2 where a file is to be made
+    --- and nothing can be.
     open: function(fd: integer, flags: integer, at: integer, path: string): integer?
     --- "r" for a file that nothing changes, "m" for one of this process alone, and "s" with the path of a file that takes
     --- its locks for others.
@@ -290,6 +291,8 @@ local record sqlite
     lock: function(fd: integer, level: integer): integer?
     --- Whether some connection means to write, as 1 or 0.
     reserved: function(fd: integer): integer?
+    --- Whether `path` is another file by now, as 1 or 0.
+    moved: function(fd: integer, flags: integer, at: integer, path: string): integer?
     delete: function(fd: integer, flags: integer, at: integer, path: string): integer?
     access: function(fd: integer, flags: integer, at: integer, path: string): integer?
     --- The whole path of one in a volume after a "v", or a path for the system to complete after an "s".
