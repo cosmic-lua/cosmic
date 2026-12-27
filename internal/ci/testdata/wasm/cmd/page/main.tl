@@ -128,7 +128,8 @@ local function two_writers(): integer
   assert(takes(db))
   local argv, env, fds, cwd = Proc.relaunch_command({ "turn" })
   if argv == nil then error(tostring(env)) end
-  local started <close> = assert(Child.start(argv, { stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
+  local options: Child.Options = { stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }
+  local started <close> = assert(Child.start(argv, options))
   local said = Stream.lines(assert(started.stdout_stream))
   assert(said:next() == "asks")
   assert(Clock.sleep(Clock.ms(50)))
@@ -136,8 +137,11 @@ local function two_writers(): integer
   print("the child's turn " .. tostring(said:next()!) .. " " .. tostring(assert(started:wait()).code))
   -- One that sleeps in C ends by a signal too.
   assert(takes(db))
-  local slept = child("turn", { stdout = "capture", timeout_ns = Clock.ms(200) })
-  print("stopped " .. tostring(slept.timed_out))
+  local slept <close> = assert(Child.start(argv, options))
+  assert(Stream.lines(assert(slept.stdout_stream)):next() == "asks")
+  assert(Clock.sleep(Clock.ms(50)))
+  assert(slept:stop(sys.SIGINT))
+  print("stopped " .. tostring(Child.shell_status(assert(slept:wait()))))
   return 0
 end
 

@@ -1477,6 +1477,8 @@ export class Host {
   }
   async instance(module) {
     if (this.shared.worker) return this.seated(module);
+    // One that a page starts by itself, with `calls()`, is paused in no call.
+    this.pauses = Host.PAUSES;
     // Those that may wait for what the page answers of an offered file, and a sleep.
     const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'path_remove_directory', 'poll_oneoff'].includes(name);
     const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
@@ -1742,12 +1744,13 @@ export class Host {
     if (this.broken) refuse(E.CANCELED);
   }
   /** Resolves once `left()`, in milliseconds, is 0, for a sleep in C that the program is paused in: the others run meanwhile, as one of them may
-   *  hold the lock that this one sleeps for. Only the program's end cuts it short: C looks for a signal after each sleep. */
+   *  hold the lock that this one sleeps for. Only the program's end cuts it short: a wait for a lock is many short sleeps,
+   *  and C looks for a signal after each. */
   async sleeps(left) {
     for (let ms; !this.stopped && (ms = left()) > 0;) {
       await new Promise(resolve => {
         const timer = setTimeout(resolve, Math.min(ms, 0x7fffffff));
-        this.wake = () => { if (this.stopped) { clearTimeout(timer); resolve(); } };
+        this.wake = () => { clearTimeout(timer); resolve(); };
       });
     }
     this.wake = null;
@@ -2013,7 +2016,7 @@ export class Host {
         const write = () => u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
         if (open.side === 'writer' && !open.writable()) {
           if (open.flags & NONBLOCK) refuse(E.AGAIN);
-          if (this.shared.worker || Host.PAUSES) return this.paused(() => open.writable()).then(write, error => { throw error.errno ? new Refusal(E.INTR) : error; });
+          if (this.shared.worker || this.pauses) return this.paused(() => open.writable()).then(write, error => { throw error.errno ? new Refusal(E.INTR) : error; });
         }
         if (open.kind === 'stream') write();
         if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); }, error => { open.failed = open.ended = true; open.close(); throw error; });
@@ -2146,7 +2149,7 @@ export class Host {
         if (node.kind !== 'link') refuse(E.INVAL);
         u32(at, node.bytes.read(this.bytes(to, size), 0));
       },
-      // Asked by poll(2) of what is ready now, and by a sleep in C. That pauses the program, or holds the thread where the browser can pause none.
+      // Asked by poll(2) of what is ready now, and by a sleep in C. That pauses the program, or holds the thread where it cannot be paused.
       poll_oneoff: (list, to, count, at) => {
         const view = this.view, events = [];
         let first = null;
@@ -2178,7 +2181,7 @@ export class Host {
           events.push({said: first.said, tag: 0, errno: 0, bytes: 0, closed: false});
           const left = () => Number(first.until - now(first.clock)) / 1e6;
           // One in a worker sleeps there, before it asks.
-          if (!this.shared.worker && Host.PAUSES && left() > 0) return this.sleeps(left).then(answer);
+          if (this.pauses && left() > 0) return this.sleeps(left).then(answer);
           // In a Worker no clock moves while the thread is held: the sleep is over then, as it would never be.
           for (let last = 0n, still = 0; !this.shared.worker && last < first.until && still < 1e6;) {
             const at = now(first.clock);
