@@ -34,11 +34,9 @@ local build_paths = require("internal.build.paths")
 local work_schema = require("internal.build.work_schema")
 local c_functions = require("internal.build.c_functions")
 local Ceilings = require("internal.build.ceilings")
-local CeilingsBase = require("internal.build.ceilings_base")
 local check_memo = require("internal.build.check_memo")
 local Clock = require("cosmic.clock")
 local docs_checks = require("internal.build.docs_checks")
-local Env = require("cosmic.env")
 local example_checks = require("internal.build.example_checks")
 local fanout = require("internal.build.compile_fanout")
 local Fs = require("cosmic.fs")
@@ -50,6 +48,7 @@ local voice = require("internal.build.fix_voice")
 local Sqlite = require("cosmic.sqlite")
 local tree_build = require("internal.build.tree_checks.build")
 local tree_checked = require("internal.build.tree_checks.checked")
+local MarkedFiles = require("internal.build.marked_files")
 local tree_ci = require("internal.build.tree_checks.ci")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
@@ -281,11 +280,6 @@ function tree_checks.core_digest(): string?, string
   return tree_checked.core_digest()
 end
 
---- Says what the tree checks are doing, as a line of the run's log.
-local function tree_say(line: string)
-  voice.say("tree checks: " .. line)
-end
-
 --- When the run began, in nanoseconds of the monotonic clock, and the part of it running now.
 local record TreeTiming
   run_began: integer
@@ -454,7 +448,7 @@ end
 function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local root = given.root
   local findings: mut {string} = {}
-  -- The markers hold the findings. They only fall, and a run that mends removes the stale ones.
+  -- The markers hold the findings. A run that mends removes the stale ones.
   local sink: Ceilings.Sink = { unmarked = {}, stale = {}, mend = given.mends }
   local _whole <close> = Clock.phase("tree checks")
   local step <close> = Clock.phase("tree checks")
@@ -571,22 +565,11 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   for _, line in ipairs(tree_scans.run(root, memo, declared)) do
     findings[#findings + 1] = line
   end
-  for _, line in ipairs(tree_ci.ci_requires(root)) do
-    findings[#findings + 1] = "ci requires: " .. line
-  end
-  local marks_began = Clock.monotonic_ns()
-  local marks = tree_checked.markers(root, memo)
-  for _, line in ipairs(marks.lines) do
+  for _, line in ipairs(MarkedFiles.absent(root)) do
     findings[#findings + 1] = "markers: " .. line
   end
-  -- The markers only fall: each file's are held to its merge base with main.
-  local held = CeilingsBase.check(root, Env.all(), CeilingsBase.live(root), marks.counts)
-  for _, line in ipairs(held.lines) do
-    findings[#findings + 1] = "ceilings: " .. line
-  end
-  if held.note ~= "" then
-    tree_say("ceilings: " .. held.note .. ", read in " ..
-        tostring((Clock.monotonic_ns() - marks_began) // 1000000) .. " ms")
+  for _, line in ipairs(tree_ci.ci_requires(root)) do
+    findings[#findings + 1] = "ci requires: " .. line
   end
   if memo ~= nil then
     local _, _ = memo:close()

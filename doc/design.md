@@ -1735,11 +1735,11 @@ still make a finding in the tree. the stages are `scoped`, `declared`,
 `checked`, and `untyped` (for the calls whose callee the checker could
 not type). such a finding is held where it occurs, by a trailing
 comment such as `-- checked: map_field` ([`internal/build/markers.tl`]). the
-examples a reader copies hold theirs the same way. a module is refused
+tests hold any, where they pass a wrong value on purpose, and a few files
+hold the codes [`internal/build/marked_files.tl`] names, with the reason. a
+marker in any other file is refused. a module is refused
 for a finding with no marker. a tree check fails for a marker whose
-finding is gone, and `cosmic fix` removes such a marker. the markers
-of a file only fall against the merge base, so a new violation is
-refused. a project outside the tree has no markers: every error
+finding is gone, and `cosmic fix` removes such a marker. a project outside the tree has no markers: every error
 refuses.
 
 a build refuses a Teal `global` declaration in every source it holds:
@@ -2436,6 +2436,7 @@ with the status `proposed`.
 [`internal.cosmic.resolver`]: ../internal/cosmic/resolver.tl
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
+[`internal/build/marked_files.tl`]: ../internal/build/marked_files.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/positions.tl`]: ../internal/build/positions.tl
 [`internal/build/seed.tl`]: ../internal/build/seed.tl

@@ -31,8 +31,8 @@
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
 --- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
---- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named, and the docs searches -- and holds their
---- markers to the merge base.
+--- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named, and the docs searches -- and tells the
+--- markers of a file that may hold none ([`internal.build.marked_files`]).
 ---
 --- `--changed` names the paths that changed since the whole tree passed
 --- (`cosmic check --changed $(git diff --name-only main)`): it checks only those, yet reports as a run over the whole
@@ -92,9 +92,9 @@ local template = require("cosmic.template")
 local tree = require("internal.build.tree")
 local tree_checks = require("internal.build.tree_checks")
 local Ceilings = require("internal.build.ceilings")
-local CeilingsBase = require("internal.build.ceilings_base")
 local Verdict = require("internal.build.fix.verdict")
 local Proc = require("cosmic.proc")
+local MarkedFiles = require("internal.build.marked_files")
 local Markers = require("internal.build.markers")
 local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
@@ -2268,20 +2268,6 @@ local function make_rewrites(ctx: Fix)
   find_unbuilt(ctx)
 end
 
---- Where the build refused a run over some paths of cosmic's own tree, tells each finding it refused on a line that lost a
---- marker HEAD holds ([`CeilingsBase.lost_markers`]), with the marker to put back.
-local function tell_lost_markers(ctx: Fix)
-  local unbuilt = ctx.unbuilt
-  if unbuilt == nil or assert(ctx.picked).whole or not assert(ctx.standing).own then return end
-  local refusal: mut {string} = {}
-  for line in (unbuilt .. "\n"):gmatch("([^\n]*)\n") do
-    refusal[#refusal + 1] = line
-  end
-  for _, line in ipairs(CeilingsBase.lost_markers(assert(ctx.root), refusal)) do
-    voice.say(line)
-  end
-end
-
 --- The text of `file`, the tree at `root`'s, written with `edit` made to it; the file is listed in `changed` where its
 --- text changed. A file that cannot be read or written is a failure.
 local function edit_marked(root: string, file: string, edit: function(text: string): string, changed: mut {string},
@@ -2339,31 +2325,18 @@ function fix.named_checks(root: string, standing: tree.Standing, named: {string:
   return lines
 end
 
---- A run of some paths in cosmic's own tree holds the markers of the Teal files it names to the merge base with main, as a
---- run over the whole tree holds every file's ([`internal.build.ceilings_base`]): a marker only falls. The check reads only the text
---- of those files and of the same files at the base, so it costs a narrowed run little, and a marker that rose fails here
---- and not minutes later in CI's check of the tree. The other tree checks still need the whole tree.
-local function hold_named_markers(root: string, files: {string}, findings: mut {string})
-  local env = Env.all()
-  -- CI holds the markers in its check of the tree, which names the base; a narrowed run there has none to name.
-  if env["GITHUB_ACTIONS"] == "true" and (env["COSMIC_CEILINGS_BASE"] or "") == "" then return end
-  local counts: mut {string: {string: integer}} = {}
+--- Adds to `findings` what is wrong with the markers of `files` in cosmic's own tree, by which files may hold one
+--- ([`internal.build.marked_files`]).
+local function tell_marked(root: string, files: {string}, findings: mut {string})
   for _, file in ipairs(files) do
-    -- The base's files are named from the root, as the whole tree's are.
     local named = under(root, file)
-    local path = if named ~= nil then (named:gsub("/+", "/")) else nil end
     local source, _ = Fs.read(file)
-    if path ~= nil and path ~= "" and source ~= nil and Markers.mentions(source) then
-      local held = Markers.counts(source, path)
-      if next(held) ~= nil then counts[path] = held end
+    if named ~= nil and source ~= nil then
+      for _, line in ipairs(MarkedFiles.refused((named:gsub("/+", "/")), source)) do
+        findings[#findings + 1] = "markers: " .. line
+      end
     end
   end
-  if next(counts) == nil then return end
-  local held = CeilingsBase.check(root, env, CeilingsBase.live(root), counts)
-  for _, line in ipairs(held.lines) do
-    findings[#findings + 1] = "ceilings: " .. line
-  end
-  if held.note ~= "" then voice.say("ceilings: " .. held.note) end
 end
 
 --- Each of `files` by its path under `root`, the real path with no `..` left, which is the name the whole tree's checks
@@ -2426,8 +2399,8 @@ local function run_tree_checks(ctx: Fix)
         findings[#findings + 1] = line
       end
     end
-    -- Counted once the stale ones are gone.
-    hold_named_markers(root, picked.files, findings)
+    -- Read once the stale ones are gone.
+    tell_marked(root, picked.files, findings)
   end
   ctx.failures = failures
   if #edited > 0 then
@@ -2912,7 +2885,7 @@ local function whole_key(ctx: Fix): string?
   if standing == nil or not standing.own then return nil end
   local tool, _ = Proc.executable()
   if tool == nil then return nil end
-  local git = ignored.answer(root) .. "\n" .. CeilingsBase.inputs(root, environment, CeilingsBase.live(root))
+  local git = ignored.answer(root)
   local key, _ = Verdict.key({ root = root, argv = ctx.argv, environment = environment, tool = tool, git = git })
   return key
 end
@@ -3034,7 +3007,6 @@ local function fix_verb(asked: fix.Asked, checking: boolean): integer
   check_alone(ctx)
   find_unbuilt(ctx)
   make_rewrites(ctx)
-  tell_lost_markers(ctx)
   run_tree_checks(ctx)
   phase:next("fix: links")
   stage("resolving the links")

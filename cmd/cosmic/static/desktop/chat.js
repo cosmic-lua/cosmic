@@ -21,7 +21,7 @@ const ANSWERED = '(What was pressed and filled in, in your question. You wrote i
 
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program;
-   *  `models()`; `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
+   *  `models()`; `load(told)`, which loads what this computer hears by (voice.js); `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page) {
     Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], wanted: [], verdicts: [], turn: null, spoken: false, mine: '', question: null, starting: null, epoch: 0, picked: null, session: new Session()});
@@ -29,8 +29,8 @@ export class Chat {
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'});
     this.text.dataset.path = 'chat.txt';
     this.notes = []; this.unsaid = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
-    this.ear = new Ear(this.text, page.hear, why => { this.note(why); });
-    this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.go); body.append(this.quoting, this.form);
+    this.ear = new Ear(this.text, why => { this.note(why); }, size => this.offers(size));
+    this.form.append(this.text, this.ear.node, this.go); body.append(this.quoting, this.form);
     this.form.onsubmit = event => { event.preventDefault(); this.sends(); };
     this.text.oninput = () => this.fit();
     this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
@@ -38,8 +38,21 @@ export class Chat {
   /** Sends the message, once what is being said stands in it. */
   async sends() {
     if (this.sending) return;
-    if (this.ear.node && this.ear.state !== 'rests') { this.sending = true; try { if (!await this.ear.ends()) return; } finally { this.sending = false; } }
+    if (this.ear.state !== 'rests') { this.sending = true; try { if (!await this.ear.ends()) return; } finally { this.sending = false; } }
     return this.say(this.text.value);
+  }
+  /** Offers, above the message, to load the `size` bytes that this computer needs to hear. */
+  offers(size) {
+    if (this.offer) return;
+    const label = `Load ${Math.ceil(size / 1e6)} MB`, node = this.offer = el('div', 'hearer'), load = el('button', 'main', label), off = el('button', '', 'Not now');
+    const says = el('p', '', 'This computer can write down what you say, while you say it, and the sound goes to nobody. For that it needs a model of Cohere, which comes from Hugging Face once and is kept in this browser. It takes about 1 GB of memory while you speak.');
+    const over = () => { node.remove(); this.offer = null; };
+    load.type = off.type = 'button'; node.append(says, load, off); this.form.before(node); off.onclick = over;
+    load.onclick = async () => {
+      load.disabled = true; off.hidden = true;
+      try { await this.page.load(part => { load.textContent = `${Math.floor(part * 100)}%`; }); over(); this.note('The model is here: press the microphone, and speak.'); }
+      catch (error) { load.disabled = off.hidden = false; load.textContent = label; this.note(`It did not load: ${error.message}`); }
+    };
   }
   /** Keeps `text`, which cannot be sent now, in the field, after what stands there. */
   keeps(text) { const {value} = this.text; if (value !== text) { this.text.value = value ? `${value} ${text}` : text; this.fit(); } }

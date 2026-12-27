@@ -1,5 +1,5 @@
 --- A tree with a merge base that answers from fields, for the tests of what main's checks passed ([`internal.build.landed`]).
-local type CeilingsBase = require("internal.build.ceilings_base")
+local type Checkout = require("internal.build.checkout")
 local Fs = require("cosmic.fs")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Landed = require("internal.build.landed")
@@ -12,7 +12,7 @@ local _ = require("internal.build.landed_base")
 local _ = require("internal.build.module")
 
 --- A checkout whose base holds `files`, by path.
-local class LandedFixture is CeilingsBase.Source
+local class LandedFixture is Checkout.Source
   mut base?: string
   mut files: mut {string: string}
   --- Whether it says of every path that the tree holds what the base does, whatever either holds.
@@ -25,10 +25,6 @@ local class LandedFixture is CeilingsBase.Source
     return true
   end
   function merge_base(self, _a: string, _b: string): string? return self.base end
-  function has(self, _base: string): boolean return true end
-  function fetch(self, _base: string): string? return "nothing is fetched" end
-  function shallow(self): boolean return false end
-  function ancestor(self, _base: string): boolean return true end
   function paths(self, _base: string): {string: boolean}?
     local out: mut {string: boolean} = {}
     for path in pairs(self.files) do
@@ -36,7 +32,6 @@ local class LandedFixture is CeilingsBase.Source
     end
     return out
   end
-  function blobs(self, _base: string, _paths: {string}): {string: string}? return nil end
   function same(self, _base: string, root: string, paths: {string}): {string: boolean}
     local out: mut {string: boolean} = {}
     for _, path in ipairs(paths) do

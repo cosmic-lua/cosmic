@@ -68,13 +68,13 @@
           with: {leg: "${{ inputs.platform }}", shell: "sh"},
         },
 
-        # The commit the branch left main at (ci/ceilings_base.tl).
+        # The commit the branch left main at (ci/merge_base.tl).
         {
           name: "find where the branch left main",
           id: "base",
           if: "inputs.against == ''",
           env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}"},
-          run: "cosmic-ci ceilings-base",
+          run: "cosmic-ci merge-base",
         },
 
         # What the inputs say reaches the scripts in the environment alone, so

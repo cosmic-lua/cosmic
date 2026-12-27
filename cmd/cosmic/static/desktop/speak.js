@@ -4,11 +4,11 @@ import {made as make} from './dom.js';
 import {Ear} from './hear.js';
 import {sheet} from './phone.js';
 
-/** `hear` is that of hear.js, `chosen()` gives what is selected or lit, as comment.js has it, or null, `gets(about)` says who gets words about it, `{w, name}`, and `say(words, about)` gives them to the agent. */
-export function speaks(desk, {hear, chosen, gets, say}) {
+/** `chosen()` gives what is selected or lit, as comment.js has it, or null, `gets(about)` says who gets words about it, `{w, name}`, and `say(words, about)` gives them to the agent. */
+export function speaks(desk, {chosen, gets, say}) {
   const text = make('textarea', {rows: 1, ariaLabel: 'What you said'}), why = make('p', {className: 'bad', role: 'status'}), who = make('p', {className: 'who'});
-  const ear = new Ear(text, hear, said => { why.textContent = said; });
-  if (!ear.node) return;
+  const ear = new Ear(text, said => { why.textContent = said; });
+  if (!ear.by) return ear.drop();
   const what = make('span'), none = make('button', {textContent: '×', ariaLabel: 'Leave the selected text out'}), over = make('p', {className: 'about', hidden: true}, what, none);
   const send = make('button', {className: 'main', textContent: '✦ Send to the agent'}), off = make('button', {textContent: 'Cancel'});
   const said = sheet('said', make('div', {}, over, text, why, make('p', {className: 'do'}, off, ear.node, send), who)), open = make('button', {id: 'speak', ariaLabel: 'Speak to the agent'}, ear.node.firstChild.cloneNode(true));

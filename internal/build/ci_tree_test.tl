@@ -81,13 +81,6 @@ local sets_what_it_reads: {string:{string:boolean}} = {
     COSMIC_CI_PRODUCTS = true, COSMIC_CI_FORMAT_CHANGED = true,
     GITHUB_OUTPUT = true, GITHUB_ENV = true,
     RUNNER_TEMP = true },
-  -- The check that the markers only fall reads the run's own variables, in the tool's `cosmic check` and not in a suite's
-  -- worker; its test gives them to the check as a table.
-  ["internal/build/ceilings_base.tl"] = { COSMIC_CEILINGS_BASE = true, COSMIC_CI_BASE_SHA = true, COSMIC_CI_EVENT = true, GITHUB_EVENT_NAME = true,
-    GITHUB_REF = true, GITHUB_ACTIONS = true },
-  -- A narrowed `cosmic check` skips the markers in CI when CI names no base, as the tree's check would fail without one;
-  -- a suite's worker, where it is unset, runs the check as a local run does.
-  ["internal/build/fix/init.tl"] = { GITHUB_ACTIONS = true, COSMIC_CEILINGS_BASE = true },
   -- A check memo names the core by its bytes on CI, in the tool's `cosmic check`; a suite's worker, where it is unset,
   -- names it as a local run does. Its test hands the variables in as a table; cosmic/env.tl only names it.
   ["internal/build/check_memo.tl"] = { GITHUB_ACTIONS = true },
@@ -120,8 +113,6 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["cmd/cosmic/help/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   -- A round of eval/agent keeps every variable with these prefixes from a task's check; it reads none of them.
   ["eval/agent.tl"] = { GITHUB_ = true, ACTIONS_ = true },
-  ["internal/build/ceilings_base_test.tl"] = { COSMIC_CEILINGS_BASE = true, COSMIC_CI_BASE_SHA = true, COSMIC_CI_EVENT = true, GITHUB_EVENT_NAME = true,
-    GITHUB_REF = true, GITHUB_ACTIONS = true },
 }
 
 --- The names of variables a suite forgets that `text`, a source,
