@@ -35,6 +35,8 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local type Key = require("cosmic.key")
+local TailKey = require("cosmic.tailnet.key")
 local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
 local Router = require("cosmic.net.router")
@@ -65,6 +67,7 @@ local record verb
     kept?: boolean
     password?: string
     control_url?: string
+    control_key?: Key.Public
     --- The exit node the proxy carries public hosts through; nil for none.
     exit_node?: string
     --- For `proxy`: the config of a WireGuard tunnel that the proxy goes through too; nil for none.
@@ -352,7 +355,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   local say = shared.sayer(err)
   local node = shared.node({
     hostname = plan.hostname, state = plan.state, ephemeral = plan.ephemeral, control_url = plan.control_url,
-    exit_node = plan.exit_node,
+    control_key = plan.control_key, exit_node = plan.exit_node,
   }, err)
   local out = plan.exit_node ~= nil
   local config = plan.wireguard
@@ -708,6 +711,15 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
           ", whose AllowedIPs take most addresses", code = bare.refused }
     end
   end
+  local control_key: Key.Public? = nil
+  local key_text = parsed.values["--control-key"]
+  if key_text ~= nil then
+    local read, bad = TailKey.parse_public("machine", key_text)
+    if read == nil then
+      return nil, { why = "--control-key: " .. tostring(bad), code = bare.refused }
+    end
+    control_key = read
+  end
   local file = parsed.values["--password-file"]
   if file == "" then
     return nil, { why = "--password-file: an empty file name", code = bare.refused }
@@ -729,7 +741,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   end
   return {
     listen = at.address, shown = at.shown, hostname = hostname,
-    state = state, ephemeral = ephemeral, password = password, control_url = parsed.values["--control-url"],
+    state = state, ephemeral = ephemeral, password = password, control_url = parsed.values["--control-url"], control_key = control_key,
     kept = node.kept, browser = browser, profile = profile, exit_node = exit_node, wireguard = config,
   }, { why = "", code = bare.ok }
 end

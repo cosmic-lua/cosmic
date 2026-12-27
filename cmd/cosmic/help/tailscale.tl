@@ -394,6 +394,7 @@ local command: Flags.Command = {
         ["--wireguard"] = { value = "file", about = "the config of a WireGuard tunnel to go through too (default none)" },
         ["--exit-node"] = { value = "name", about = "a node of the tailnet to reach public hosts through (default none)" },
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
+        ["--control-key"] = { value = "key", about = "that server's public key, mkey:…, which a program in a web page cannot ask it for" },
       },
     },
   },
