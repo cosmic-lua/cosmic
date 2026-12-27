@@ -7,56 +7,56 @@ programs. They are Teal files: typed Lua, documented at
 <https://teal-language.org>. This guide builds a small project,
 `tally`, that counts the words in a file, and shows where each kind of
 file goes. Run the first build or test at the project's root, the
-directory that holds the files below. After that, a verb run from a
-directory inside the project uses the root's tree, where the last build
-at the root read Teal or Markdown in that directory or beneath it. In any
-other directory, such as one made since that build or one that holds only
-scripts, a verb takes the directory as a project of its own, where a
-`require` of the project's modules finds nothing. Run it at the root.
+directory that holds the files below. After that, a verb run in a
+subdirectory uses the root's tree if the last root build read Teal or
+Markdown there or beneath it. In any other directory, such as one
+created since that build or one with only scripts, a verb treats that
+directory as its own project. There, a `require` of the project's
+modules finds nothing, so run the verb at the root.
 
 ## the files
 
 A file's name says what it is.
 
-- `name.tl` is a library module, `require("name")`. A directory
-  `name/` holding an `init.tl` is the same module, `require("name")`,
-  with room for files of its own beside it: a package, whose other
-  files only its own may require ([a package](#a-package)).
+- `name.tl` is a library module loaded with `require("name")`. A
+  directory `name/` holding an `init.tl` is the same module, called a
+  package ([a package](#a-package)). Only files inside that package can
+  require its other files.
 - `name.tmpl` is a typed template ([`cosmic.template`]), built into the
-  module `require("name")` with a `render` function: `pages/home.tmpl`
-  is `pages.home`, `pages/init.tmpl` is `pages`. Nothing generated is
-  kept, and an error carries the template's own line (its column is the
-  generated code's).
-- `name_test.tl` holds tests: each top-level `local function test_*`
-  is one test. Nothing is returned or registered.
+  module `require("name")` with a `render` function. For example,
+  `pages/home.tmpl` is `pages.home`, and `pages/init.tmpl` is `pages`.
+  Nothing generated is kept. An error reports the template's line and
+  the generated code's column.
+- `name_test.tl` holds tests: each top-level `local function test_*` is
+  one test. Nothing is returned or registered.
 - `name_example.tl` holds worked examples: it returns a record named
   `Example`, with one function per example.
 - `cmd/<name>/main.tl` is a program: it returns a function of `argv`,
   the words after the file on the command line.
 
-`cosmic docs cosmic.layout` and `cosmic docs cosmic.entrypoint` say
-the same in full.
+`cosmic docs cosmic.layout` and `cosmic docs cosmic.entrypoint` say the
+same in full.
 
-A module shares a value by returning it for another to `require`. A
-build refuses `global` (`global x`, `global function`, `global record`)
-and a `function f()` with no local `f` in scope, at the line and column
-of the declaration: put the value in a module and require it. It refuses
-them in a `.d.tl` file too.
+A module shares a value by returning it for another module to `require`.
+The build refuses `global` (`global x`, `global function`,
+`global record`) and any `function f()` with no local `f` in scope,
+reporting the declaration's line and column. It refuses them in `.d.tl`
+files too. Put shared values in a module and require them.
 
-A `.d.tl` declares a module implemented in C, and says so with the line
-`--- @kind binding` in its leading comment. A build refuses a `.d.tl` that
-does not, naming the file: a file of types or code is a `.tl`, which is checked
-and real at run time.
+A `.d.tl` file declares a module implemented in C and must include
+`--- @kind binding` in its leading comment. The build refuses any
+`.d.tl` file without that line and names the file. Put regular types or
+code in a `.tl` file, which is checked and exists at run time.
 
 ## a library module
 
-The first line comment of a module, and the comment above each
-function, are what `cosmic docs` shows for it. A doc is the run of
-comment lines directly above a declaration, a record's field or an
-enum's value: its `---` lines where it has any, else its `--` lines,
-less TODO lines. A trailing comment is none, nor is a comment inside
-a table constructor: a table's entries are documented by the record
-that types it.
+`cosmic docs` shows the leading comment of a module and the comment
+above each function. A doc comment is the block of comment lines
+directly above a declaration, a record field or an enum value. It uses
+the `---` lines if there are any, otherwise the `--` lines, excluding
+TODO lines. Trailing comments and comments inside a table constructor
+are not doc comments. Document a table's entries on the record that
+types it.
 
 ```teal file=tally.tl
 --- Counting words in text.
@@ -110,12 +110,12 @@ return Example
 
 ## a class with methods
 
-A class is how a module makes values that carry methods. Its methods are
-declared inside it, with `self` as the first parameter, and a value is a
-table literal typed as the class: there is no metatable to set, and a
+A class is how a module makes values that carry methods. Declare its
+methods inside the class, with `self` as the first parameter. A value is
+a table literal typed as the class. There is no metatable to set, and a
 method is always found. A module that offers such values declares what
-they do in an interface and returns a record that names it, so another
-module never sees the class itself.
+they do in an interface and returns a record that names that interface.
+Another module never sees the class itself.
 
 ```teal file=counts.tl
 --- How many times each word appears in some text.
@@ -186,20 +186,20 @@ end
 return Counts
 ```
 
-`Counts.open` shows the usual shape of a constructor that can fail: it
-returns `(Counts.Tally) | (nil, Failure)`, the value alone or nil and a
-[`cosmic.failure`] that says why, and the class value may be returned
-straight from it. A caller that cannot go on without it writes
-`assert(Counts.open(path))`; one that can tests the failure's `kind` or
-`errno`.
+`Counts.open` shows the usual shape of a constructor that can fail. It
+returns `(Counts.Tally) | (nil, Failure)`: either the value alone, or
+nil and a [`cosmic.failure`] that says why. The constructor can return
+the class value directly. A caller that cannot go on without the value
+writes `assert(Counts.open(path))`. A caller that can handle the failure
+tests its `kind` or `errno`.
 
 A record declared inside another, like `Entry` here, is `Counts.Entry`
-to every module; `record Counts.Entry` written outside the record's body
-is refused. Another module names the types through the same `require`:
-`local Counts = require("counts")` is the module, `Counts.Tally` the type
-of a value `Counts.new()` makes, and `Counts.Entry` the nested one. A
-module that only names the types, and calls nothing, writes `local
-type Counts = require("counts")`.
+to every module. Writing `record Counts.Entry` outside the record's body
+is refused. Another module names the types through the same `require`.
+`local Counts = require("counts")` is the module, `Counts.Tally` is the
+type of a value `Counts.new()` makes, and `Counts.Entry` is the nested
+record. A module that only names the types and calls nothing writes
+`local type Counts = require("counts")`.
 
 ```teal file=counts_test.tl
 local Counts = require("counts")
@@ -216,12 +216,12 @@ end
 
 ## a fixture for a test
 
-A literal gives every field of its record a value, so a test that needs
-a record with many fields does not write the literal each time. A
-function of the test file builds a whole one, with a plain value for
-each field and a parameter for each field the tests are about; a test
-then names only what it checks. A field declared `mut` may be assigned
-after.
+A literal gives every field of its record a value. When tests need a
+record with many fields, do not write the literal in each test. A
+function in the test file builds a whole record. It sets a plain value
+for each field and takes a parameter for each field the tests are about.
+A test then names only what it checks. The test can assign to a `mut`
+field of that record.
 
 ```teal file=order_test.tl
 --- An order, as a module of the project would declare it.
@@ -256,20 +256,26 @@ end
 ## a program with commands
 
 [`cosmic.flags`] reads the command line. The program's first word is a
-command, `words` or `top`, and [`Flags.dispatch`] runs the one it names
-with the words after it: `got.words[1]` is the file, not the command.
-Each command's spec names its options and whether each takes a value,
-and they may come before the file or after it; any other option is
-refused, so a typo is never read as a file name. A refused option or
-command that is near one the program has names it: `tally top --limt 2`
-is told "did you mean --limit?". `tally --help`, and `tally top --help`,
-print help written from the same descriptions. A command may also give
-`examples`, lines to type with what each does, and `see`, the commands
-beside it, for its own help, and a `group`, the section it is listed
-under in the program's. A program with no commands parses its options
-with `Flags.parse(argv, 1, spec)` instead. [`cosmic.log`] writes what
-went wrong to standard error under the program's name. The function's
-result is the exit code.
+command, `words` or `top`, and [`Flags.dispatch`] runs that command with
+the words after it. `got.words[1]` is the file, not the command.
+
+Each command's spec lists its options and whether each option takes a
+value. Options can come before the file or after it. Any other option is
+refused, so a typo is never read as a file name. If a refused option or
+command is close to a known one, the error suggests it:
+`tally top --limt 2` prints "did you mean --limit?".
+
+`tally --help` and `tally top --help` print help built from the same
+descriptions. A command can also set three fields for its help:
+
+- `examples`: lines to type and what each does.
+- `see`: the commands beside it.
+- `group`: the section it is listed under in the program's help.
+
+A program with no commands parses its options with
+`Flags.parse(argv, 1, spec)` instead. [`cosmic.log`] writes what went
+wrong to standard error under the program's name. The function's result
+is the exit code.
 
 ```teal file=cmd/tally/main.tl
 local Counts = require("counts")
@@ -354,37 +360,47 @@ end
 the cat saw the dog
 ```
 
-A program with more to say of a command than one line writes it as it
-writes of its code: in a doc comment. Move the commands into a module of
-their own, `commands.tl`, as the fields of the record it returns, each a
-[`Flags.Command`] under a `---` comment that says what a reader of `tally
-help top` should know. The program hands them on by name, and says which
-module documents them: `Flags.dispatch(argv, 1, { words = Commands.words,
-top = Commands.top }, "tally", { pages = "commands" })`. Then `tally help
-top` ends with the comment on the `top` field, and the program responds to
-`tally docs <words>` too: a name it documents, or a search of its doc
-comments and its guides (`doc/guides/*.md`), a misspelled word put right,
-as `cosmic docs` does for the standard library. `groups`, beside
-`pages`, orders the sections of the program's help.
+When a command needs more than one line of help, write it in a doc
+comment. Move the commands into their own module, `commands.tl`, as
+fields of the record it returns. Make each field a [`Flags.Command`]
+under a `---` comment that says what a reader of `tally help top` needs
+to know. Pass the commands by name and name the module that documents
+them:
+`Flags.dispatch(argv, 1, { words = Commands.words, top = Commands.top }, "tally", { pages = "commands" })`.
 
-`cosmic build` puts into each program the modules its main requires,
-directly or through another module, and every module under its own
-`cmd/<name>/` but a test or an example, and the module a table literal
-names by a string as its `pages` (`{ pages = "commands" }`), and no other: one
-program does not carry another's main or what only that one requires. It puts
-in the documentation of those of them that any module may require, of those
-under the program's own `cmd/<name>/`, and of its pages module, so the built
-file serves its documentation alone; a
-module under `internal/`, or one a directory other than its own keeps to
-itself, stays out of it. Of the standard library it carries the modules those
-require, directly or not; a program with a module of yours that requires
-[`cosmic.store`], which reads modules by name, carries all of them. It carries the guides under `doc/guides/`, and a
-guide under `cmd/<name>/doc/guides/` in place of the one of the same name.
-Run from its source (`cosmic cmd/tally/main.tl docs`), the program
-takes its documentation from the project's last build, for what it would carry built and
-no other program. A test that asks for a command's help or for `docs`
-reads the documentation of the modules it requires, and says so with
-`Test.policy { store_text = true }`.
+Then `tally help top` ends with the comment on the `top` field. The
+program also responds to `tally docs <words>`, matching a documented
+name or searching its doc comments and guides (`doc/guides/*.md`). Like
+`cosmic docs` for the standard library, it corrects misspelled words.
+`groups`, beside `pages`, orders the sections of the program's help.
+
+`cosmic build` bundles three sets of project modules into each program
+and no others:
+
+- modules its main requires, directly or through another module
+- every module under its own `cmd/<name>/`, except tests and examples
+- the module a table literal names by a string as its `pages`
+  (`{ pages = "commands" }`)
+
+One program does not carry another program's main or modules that only
+the other program requires. From the standard library, a program carries
+the modules that its own modules require, directly or indirectly. If one
+of your modules requires [`cosmic.store`], which reads modules by name,
+the program carries all standard library modules.
+
+The built file includes documentation for those of its modules that any
+module can require, for modules under its own `cmd/<name>/`, and for its
+`pages` module, so it serves its own documentation alone. Modules under
+`internal/`, and modules private to another directory, stay out of its
+documentation. The program carries the guides under `doc/guides/`. A
+guide under `cmd/<name>/doc/guides/` replaces the guide of the same
+name.
+
+When run from source (`cosmic cmd/tally/main.tl docs`), the program
+takes its documentation from the project's last build, for what it would
+carry built and no other program. A test that asks for a command's help
+or for `docs` reads the documentation of the modules it requires, and
+declares this with `Test.policy { store_text = true }`.
 
 ## the verbs
 
@@ -397,34 +413,53 @@ cosmic build                              write the tally program
 cosmic docs tally                         what your own module offers
 ```
 
-`cosmic fix` rewrites each file in canonical layout, in place: run it
-after editing. `cosmic check` fails on what it would change, for a CI job. `cosmic test` builds the tree, then runs each test, and
-skips one whose code and inputs have not changed since it last passed.
-`cosmic cmd/tally/main.tl words words.txt` runs the program from source. `cosmic
-build` writes `tally` in the project's build directory, outside the project
-(`~/.cache/cosmic/trees/<key>/bin/tally`; `COSMIC_BUILD_HOME` moves it), and
-prints its path on a line of its own; `cosmic build cmd/tally` writes only that one, and `cosmic build -o dist` also copies each program to `dist/<name>`, a path a Makefile can name. A file that does not compile does not stop a program that does not need it from being written; the build then exits 4, names the file, and removes the earlier executable of any program it could not write. `cosmic docs` lists your own modules with the standard library's, and
-`cosmic docs Tally.words` shows a function with the examples that call it.
+- `cosmic fix` rewrites each file in canonical layout, in place. Run it
+  after editing.
+- `cosmic check` fails on what `cosmic fix` would change, for a CI job.
+- `cosmic test` builds the tree, runs each test, and skips any test
+  whose code and inputs have not changed since it last passed.
+- `cosmic cmd/tally/main.tl words words.txt` runs the program from
+  source.
+- `cosmic build` writes `tally` in the project's build directory,
+  outside the project (`$XDG_CACHE_HOME/cosmic/trees/<key>/bin/tally`,
+  or `~/.cache/cosmic/trees/<key>/bin/tally`). `COSMIC_BUILD_HOME` moves
+  the `<key>` directories. `cosmic build` prints the executable's path
+  on a line of its own.
+- `cosmic build cmd/tally` writes only that program.
+- `cosmic build -o dist` also copies each program to `dist/<name>`, a
+  path a Makefile can name.
+- `cosmic docs` lists your own modules with the standard library's.
+  `cosmic docs Tally.words` shows a function with the examples that call
+  it.
 
-That `tally` is the whole program: copy that one file to a Linux host (x86-64
-mainstream cores from Intel Haswell or AMD Excavator on, not Atom-class,
-Pentium or Celeron parts without AVX2; or arm64 from Cortex-A55 or
-Neoverse N1 on, a Raspberry Pi 5 but not a 4) or an arm64 macOS host
-with no cosmic on it and it runs, even with an empty environment
-(`env -i ./tally`). On a CPU without what its core needs, the launcher
-refuses and names the missing features. `file` calls it a shell script because it starts as
-one: a /bin/sh launcher with a core for each supported system and the program
-appended. On a host's first run the
-launcher copies that host's core into a private cache
-(`~/.cache/cosmic/cores`, `~/Library/Caches/cosmic/cores` on macOS, or
-`/tmp/cosmic-cores-<uid>` with no `HOME`; `cosmic help build` lists the
-rest) and runs it from there; the launcher then `exec`s the core, so the process
-you start is the program's own and signals reach it directly. The file
-is in the project's build directory, `$XDG_CACHE_HOME/cosmic/trees/<key>/bin/tally`
-(`~/.cache/cosmic/trees/<key>/bin/tally`; `COSMIC_BUILD_HOME` moves the
-`<key>` directories), and `cosmic build` prints its path. `cosmic build
---host` writes instead a native executable for this system alone, which
-needs no shell and writes no cache: the choice for a container with no
+A file that does not compile does not stop a program that does not need
+it from being written. The build then exits 4, names the file, and
+removes the earlier executable of any program it could not write.
+
+That `tally` is the whole program. Copy that one file to a supported
+host with no cosmic on it, and it runs, even with an empty environment
+(`env -i ./tally`). Supported hosts are:
+
+- Linux x86-64: mainstream cores from Intel Haswell or AMD Excavator on,
+  not Atom-class, Pentium or Celeron parts without AVX2
+- Linux arm64: from Cortex-A55 or Neoverse N1 on (a Raspberry Pi 5, not
+  a 4)
+- macOS arm64
+
+On a CPU without what its core needs, the launcher refuses and names the
+missing features.
+
+`file` calls `tally` a shell script because it starts as one: a /bin/sh
+launcher with a core for each supported system and the program appended.
+On a host's first run, the launcher copies that host's core into a
+private cache: `~/.cache/cosmic/cores`, `~/Library/Caches/cosmic/cores`
+on macOS, or `/tmp/cosmic-cores-<uid>` with no `HOME`.
+(`cosmic help build` lists the rest.) The launcher then `exec`s the core
+from there, so the process you start is the program's own and signals
+reach it directly.
+
+`cosmic build --host` writes a native executable for this system alone,
+which needs no shell and writes no cache. Use it for a container with no
 /bin/sh, or a host with nowhere to write. It writes the same
 `bin/tally`, replacing the launcher build.
 
@@ -504,12 +539,12 @@ tally (tally.tl)
 A module that grows past one file becomes a package: a directory whose
 `init.tl` is the module, with the files only it uses beside it.
 `store/init.tl` is `require("store")`, and `store/query.tl` is
-`require("store.query")`, which only a file inside `store/` may
-require, its test included. Split a module this way rather than into
-flat files that share a prefix (`store.tl` beside `store_query.tl`):
-every file at the root is the whole project's, while a file of a
-package is the package's own, so it can change without a caller
-outside to keep.
+`require("store.query")`. Only a file inside `store/`, its test
+included, can require `store.query`. Split a module this way instead of
+using flat files that share a prefix (`store.tl` beside
+`store_query.tl`). Every file at the root belongs to the whole project.
+A file inside a package belongs to the package alone, so it can change
+without breaking callers outside.
 
 ```teal file=store/init.tl
 --- Notes, and a search over them.
@@ -572,15 +607,14 @@ local function test_find()
 end
 ```
 
-A module outside the package that requires `store.query` is refused,
-and the refusal names the entry to require instead; `cosmic docs`
-marks such a module `(private to store/)` beside its first sentence.
-A member meant for every module says so with the line `--- @public`
-in the comment that opens it, which the docs leave out. This adds
-`report.tl`, a module outside the package that requires
-`store.query`, then opens `store/query.tl` to it.
-`cosmic docs cosmic.layout.require` has the whole rule, an
-`internal/` directory's included.
+A module outside the package that requires `store.query` is refused, and
+the error names the entry to require instead. `cosmic docs` marks a
+private module `(private to store/)` beside its first sentence. A member
+meant for every module adds `--- @public` to its opening comment, and
+`cosmic docs` omits that line. This example adds `report.tl`, a module
+outside the package that requires `store.query`, and then opens
+`store/query.tl` to it. `cosmic docs cosmic.layout.require` has the full
+rule, including for an `internal/` directory.
 
 ```teal
 local Child = require("cosmic.child")
@@ -641,11 +675,11 @@ store.query  The words a search matches in a note.
 ## a module that only computes
 
 A module that reads bytes from outside has no use for a file, a process
-or the network. The line `--- @computes`, in the comment that opens the
-module, says so, and the build holds the module to it: each module it
-requires says the line too, as [`cosmic.html`] and [`cosmic.cbor`] do,
-and it uses no `print`, `load` or other global that does more than
-compute. The docs leave the line out.
+or the network. The line `--- @computes` in the module's opening comment
+says so, and the build holds the module to it. Each module it requires
+must have `--- @computes` too, as [`cosmic.html`] and [`cosmic.cbor`]
+do. The module cannot use `print`, `load` or any other global that does
+more than compute. The docs leave the line out.
 
 ```text
 --- The title of a note.
@@ -659,10 +693,10 @@ more than compute (more_than_computes): take what it gives as a
 parameter, or move the code that needs it to a module of its own; ...
 ```
 
-The cure here is a function that takes the text, with the read left to
+The fix here is a function that takes the text, with the read left to
 the caller. The line is a claim about the module's own code. A function
 that a caller passes in does what the caller's code does, and a memory
-fault in the C below is not contained: hold a process that you do not
+fault in the C below is not contained. Hold a process that you do not
 trust with [`cosmic.sandbox`].
 
 ## discarding a failure on purpose
@@ -697,19 +731,26 @@ assert(add(db, "a"))
 
 ## what the checker holds a project to
 
-The checker holds a project outside the tree to every rule, with no ceiling. So fix each finding; do not count it. A
-cast or an `any` is not a fix. A finding names the file, the line and, for most forms, what to write instead. Code
-written for Teal's own checker meets one form with no finding: `-a ^ b` is read as Lua reads it, `-(a ^ b)`. Write the
+The checker holds a project outside the tree to every rule, with no
+ceiling. Fix each finding rather than counting it. A cast or an `any` is
+not a fix. A finding names the file, the line and, for most forms, what
+to write instead. Code written for Teal's own checker meets one form
+with no finding: `-a ^ b` is read as Lua reads it, `-(a ^ b)`. Write the
 parentheses the program means.
 
-A value reaches `any` only as an argument to a parameter declared `any` (`Json.encode_any(v)`); stored in a field, a
-map or a local of `any`, it is `any_use`. A table literal given to such a parameter is checked item by item, each
-item as given to `any` itself, and its items need no common type: `Json.encode_any({ "x", 1, true })` and
-`Json.encode_any({ rows = { { id = 1 }, { id = "b" } } })` pass. Each item is still checked on its own (a call's
-arguments, a nested literal's shape), and an item that may be nil is still refused (`array_of_optional`), except
-one typed `any`. A literal of mixed items given to `any` anywhere else is `any_use`, as any other value is.
-A function with an `any` parameter takes every value, so it is passed where a function of a narrower parameter is
-wanted: `tostring` is a `function(integer): string`.
+A value reaches `any` only as an argument to a parameter declared `any`
+(`Json.encode_any(v)`). Storing a value in a field, a map or a local
+typed `any` produces `any_use`. A table literal passed to an `any`
+parameter is checked item by item, as if each item were passed to `any`.
+Its items need no common type, so `Json.encode_any({ "x", 1, true })`
+and `Json.encode_any({ rows = { { id = 1 }, { id = "b" } } })` pass.
+Each item is still checked on its own, including a call's arguments and
+a nested literal's shape. An item that may be nil is still refused
+(`array_of_optional`), except one typed `any`. A literal of mixed items
+given to `any` anywhere else is `any_use`, as any other value is. A
+function with an `any` parameter takes every value, so you can pass it
+where a narrower parameter is expected. For example, `tostring` works as
+a `function(integer): string`.
 
 [`cosmic.cbor`]: ../../cosmic/cbor.tl
 [`cosmic.child`]: ../../cosmic/child/init.tl
