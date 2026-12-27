@@ -104,7 +104,8 @@ read -s -p 'Token: ' TOKEN; export TOKEN
 
 What is exported goes to each program that you start from that shell, an
 agent too: `unset TOKEN` ends that. For one program alone, leave the
-`export` out and write `TOKEN="$TOKEN" program`. A program in Teal asks by
+`export` out and write `TOKEN="$TOKEN" program`. A terminal keeps no more
+than 4095 bytes of a line, on macOS 1024. A program in Teal asks by
 itself with [`Terminal.secret`].
 
 ## what a command does not do

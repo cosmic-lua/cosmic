@@ -149,7 +149,7 @@ local function test_what_is_read_in_secret_is_not_shown()
   local on = start(Fs.temp_dir())
   local shown = typed(on.master, {
     { after = "% ", keys = "read -s -p 'key: ' v; echo \"=${v%ret}=\"\r" },
-    { after = "\27[?2004lkey: ", keys = "wrong\21hidreu\127t\r" },
+    { after = "\27[?2004lkey: ", keys = "\28\26\21wrong\21hidreu\127t\r" },
     { after = "=hid=\r\n", keys = "" },
     { after = "% ", keys = "read -s -n 1 -p 'one: ' v; echo \"=$v$v=\"\r" },
     { after = "\27[?2004lone: ", keys = "x" },

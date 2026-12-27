@@ -42,7 +42,7 @@ local function asked(keys: string): string, Child.Result
 end
 
 local function test_a_secret_is_not_shown_and_what_follows_it_is_left()
-  local shown, _ = asked("wrong\21hux\127sh\rnext\n")
+  local shown, _ = asked("\28\26\21wrong\21hux\127sh\rnext\n")
   assert(shown:find("^key%? \r\n=hush=\r\n") ~= nil and shown:find("+next+", 1, true) ~= nil, ("%q"):format(shown))
 end
 
