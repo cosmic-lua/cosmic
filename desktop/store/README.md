@@ -14,7 +14,7 @@ public key, and lets in only what that key signed. It has no mail addresses and 
   the old owner's desk stays, and invites nobody. The desk that it made invites others, with `cosmic desktop store invite NAME`, sees how large each
   one's desk is and when it was saved, and ends an invite with the boxes that it made. The names are the owner's own, and the server can read
   them.
-- Each desk may send the owner feedback, `cosmic desktop feedback`: 10 a day, and 200 wait at most. It stays until the owner deletes it, with the name of the invite. It is sealed to an ML-KEM-768 key of the owner's
+- Each desk may send the owner feedback, `cosmic desktop feedback`, the owner's own too: 10 a day, and 200 wait at most. It stays until the owner deletes it, with the name of the invite. It is sealed to an ML-KEM-768 key of the owner's
   desk, so what the server keeps tells it who sent it, when and how much. Which key that is, the server says: whoever runs it could give
   another one and read what comes after.
 - With the owner's desk goes its key: what waited for the owner is deleted, as nothing opens it, and nobody can send more until there is another

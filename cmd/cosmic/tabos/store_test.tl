@@ -66,6 +66,8 @@ local record Server
   --- The key that feedback is sealed with, and what was sent.
   mut hears?: string
   feedback: mut {integer: string}
+  --- Which of it the owner sent.
+  own: mut {integer: boolean}
   mut told: integer
   --- The hash that who asks for an invite sent, and whether the owner said yes.
   mut wish?: string
@@ -75,7 +77,7 @@ local record Server
 end
 
 local function server(): Server
-  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false, hears = nil, feedback = {}, told = 0, wish = nil, yes = false, askers = {} }
+  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false, hears = nil, feedback = {}, own = {}, told = 0, wish = nil, yes = false, askers = {} }
 end
 
 local function answer(status: integer, value: {string: Json.Value}): Stored.Reply
@@ -122,7 +124,7 @@ local function served(it: Server, method: string, url: string, headers: {string:
     for i = 1, it.told do
       local one = it.feedback[i]
       if one ~= nil then
-        all[#all + 1] = { number = i, name = "sam", at = now - 180000, size = #one }
+        all[#all + 1] = { number = i, name = if it.own[i] == true then "" else "sam" end, at = now - 180000, size = #one }
       end
     end
     return answer(200, { now = now, owner = not it.guest, key = it.hears or Json.null, feedback = if it.guest then Json.null else Json.array(all) end })
@@ -131,7 +133,7 @@ local function served(it: Server, method: string, url: string, headers: {string:
     return answer(201, {})
   elseif rest == "/feedback" then
     it.told = it.told + 1
-    it.feedback[it.told] = body
+    it.feedback[it.told], it.own[it.told] = body, not it.guest
     return answer(201, {})
   end
   local nth = rest:match("^/feedback/(%d+)$")
@@ -612,13 +614,21 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
     assert(run(mac, { "2" }):find("> all good\n$") ~= nil)
     assert(run(mac, { "1", "--done" }) == "Deleted.\n")
     refused("no such feedback", mac, { "1" })
-    refused("gives one number", mac, { "good", "work" })
+    refused("gives one number", mac, { "good", "--done" })
+    refused("gives one number", mac, { "0" })
     it.feedback[2] = it.feedback[2]!:sub(1, -2) .. string.char(it.feedback[2]!:byte(-1)! ~ 1)
     refused("not sealed for this desktop", mac, { "2" })
     -- What the page sends for the owner comes to them too, also where the server has no key of theirs yet.
     it.hears = nil
     assert(run(mac, {}, nil, "my own"):find("^Sent") ~= nil)
     assert(run(mac, { "3" }):find("> my own\n$") ~= nil)
+    -- So do their words in a terminal, after a yes, and they are no news to them.
+    assert(run(mac, { "note", "this" }, { "no" }) == "nothing was sent" and it.told == 3)
+    said, did = run(mac, { "note", "2", "this" }, { "yes" })
+    assert(said:find("^Sent") ~= nil and did:find("^say This is sent.*note 2 this\n\ncosmic 1, a browser") ~= nil, did)
+    assert(run(mac, { "bug" }, { "s" }):find("^Sent") ~= nil)
+    assert(news(phone) == "" and run(phone, {}):find("\n   4  you, 3 minutes ago\n   5  you, 3 minutes ago\n$") ~= nil)
+    assert(run(phone, { "4" }):find("4  you, 3 minutes ago.*> note 2 this\n") ~= nil)
   end)
 end
 

@@ -48,6 +48,7 @@
 --- `feedback <words>` sends words to the owner of that server, from a desktop that is stored there. It shows all that is sent, and asks first.
 --- Only the owner can read them; the server sees the invite, the time and the size. The owner lists them with `feedback`, prints
 --- one with `feedback <number>`, deletes it with `--done`, and answers one that asks for an invite with `--invite <name>`.
+--- What the owner sends stands in the same list, as from `you`.
 ---
 --- It listens at 127.0.0.1:8088. Another machine reaches the page only over https, since a browser gives a page over plain
 --- http no storage of its own: put a server with a certificate in front, or `tailscale serve` of Tailscale's own program.

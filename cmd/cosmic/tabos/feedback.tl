@@ -1,5 +1,5 @@
 --- `cosmic desktop feedback`: words from who has a stored desktop to the owner of the store ([`cmd.cosmic.tabos.store`]), who reads them with the
---- same command. They are sealed to a key of the owner's desktop, so the server knows who sent something, when and how much, and not
+--- same command, and sends their own with it too. They are sealed to a key of the owner's desktop, so the server knows who sent something, when and how much, and not
 --- what. Which key that is, the server says. In the same way anyone may ask the owner for an invite, `cosmic desktop store ask`, whose code is
 --- made here: the server has its hash, to which the owner says yes, and never learns the code before it is used.
 
@@ -197,9 +197,14 @@ function Feedback.run(store: Stored.Store, asked: Asked): (string) | (nil, Failu
   local there, why = stands(store)
   if there == nil then return nil, why end
   local sent = asked.written
-  -- What they wrote in a window, the owner tells themself.
-  if there.owner and sent == nil then return read(store, asked.line, there.notes) end
-  if asked.line.values["--invite"] ~= nil or asked.line.set["--done"] == true then
+  local line = asked.line
+  local words = line.words
+  local answers = line.values["--invite"] ~= nil or line.set["--done"] == true
+  -- Other words of the owner go to the same list, as does what they wrote in a window.
+  if there.owner and sent == nil and (answers or #words == 0 or (#words == 1 and words[1]!:find("^%d+$") ~= nil)) then
+    return read(store, line, there.notes)
+  end
+  if answers then
     return nil, Failure.new("feedback: --done and --invite are for the owner of the store")
   end
   local key = there.key
@@ -207,7 +212,7 @@ function Feedback.run(store: Stored.Store, asked: Asked): (string) | (nil, Failu
     return nil, Failure.new("feedback: the owner of the store cannot receive any yet")
   end
   if sent == nil then
-    local text = table.concat(asked.line.words, " ")
+    local text = table.concat(words, " ")
     if text == "" then
       local typed, over = asked.talk:ask("Feedback: ", { words = true })
       if typed == nil then return nil, over end
@@ -298,7 +303,7 @@ function Feedback.ask(store: Stored.Store, talk: Talk.Conversation): (string) | 
   return "Sent. The desktop says so when you are invited. Without an answer in 30 days, ask again.\n"
 end
 
---- What one is told as the desktop opens, "" for nothing new: the owner of new feedback, and who asked for an invite that there is one. A desktop that is known to be another's asks nothing.
+--- What one is told as the desktop opens, "" for nothing new: the owner of new feedback of others, and who asked for an invite that there is one. A desktop that is known to be another's asks nothing.
 function Feedback.news(store: Stored.Store): (string) | (nil, Failure)
   if not store:on() then
     local code, why = Feedback.granted(store)
@@ -311,7 +316,7 @@ function Feedback.news(store: Stored.Store): (string) | (nil, Failure)
   local heard = math.tointeger(tonumber(store.keys:kept("store.heard"))) or 0
   local count = 0
   for _, one in ipairs(there.notes) do
-    if one.number > heard then count = count + 1 end
+    if one.number > heard and (one.asks or one.name ~= "") then count = count + 1 end
   end
   return if count == 0 then "" else tostring(count) .. " new feedback: `cosmic desktop feedback` lists it\n" end
 end
