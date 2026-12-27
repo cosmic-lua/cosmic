@@ -66,10 +66,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. A piece such as `open files` that names a window
   or an app opens it with no terminal. [`tests/tags.cjs`] tests this.
 - A press beside the windows opens the menu of the desktop ([`menu.js`]), which stands below the list of windows on a phone. [`cmd/cosmic/tabos/menu.tl`] says what it holds: the commands of
-  `desktop: tag`, the desktop's windows, and the person's apps. No window has to stay: with none, the desktop is bare but for a button that opens the menu, and is so again after a reload. Only a start that leaves something out,
-  as with `?plain`, opens a terminal by itself. [`tests/menu.cjs`] tests this.
+  `desktop: tag`, the desktop's windows, and the person's apps. No window has to stay: with none, the desktop is bare but for a button that opens the menu, and is so again after a reload. Only the first start of a desktop, and one that leaves something out,
+  as with `?plain`, open a terminal by themselves. [`tests/menu.cjs`] tests this.
 - A program writes in the bars: a line to `/dev/windows/ID/bar` stands beside the title of that window, and one to `/dev/bar` in the desktop's own bar ([`bar.js`]), which is there only while
-  it holds a text. There each window has a text of its own, by the `WINDOWID` of the program or the agent that wrote it, until the window closes. A program without a window, as `desktop.tl`, has one until it
+  it holds a text. There each window has a text of its own, by the `WINDOWID` of the program or the agent that wrote it, until the window closes or the page is loaded again. A program without a window, as `desktop.tl`, has one until it
   ends. [`tests/bar.cjs`] tests this with a clock.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question

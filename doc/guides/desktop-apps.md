@@ -367,8 +367,8 @@ cosmic clock.tl # exits 1
 ```
 
 Each window has one text of its own in the desktop's bar, so two apps do not
-write over each other. It goes when the window closes, and that of `desktop.tl`
-when the program ends. In a terminal, `cosmic test && echo passed > /dev/bar`
+write over each other. It goes when the window closes or the page is loaded
+again, and that of `desktop.tl` when the program ends. In a terminal, `cosmic test && echo passed > /dev/bar`
 leaves a word there.
 
 ## for an agent, and for scripts

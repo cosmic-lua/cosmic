@@ -96,7 +96,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .main { padding: 8px 16px; background: var(--blue); color: #0a0a0a; font-weight: 600; }
 .main:hover { background: #69b1ff; color: #0a0a0a; } .main:disabled { opacity: .6; cursor: default; }
 
-.window { position: absolute; display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 14px 40px rgb(0 0 0 / .6); overflow: hidden; resize: both; min-width: 280px; min-height: 160px; }
+.window { position: absolute; max-height: 100%; display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 14px 40px rgb(0 0 0 / .6); overflow: hidden; resize: both; min-width: 280px; min-height: 160px; }
 /* A window that an agent opened says so in a place its content cannot reach. */
 .window.apps > header::before { content: "App"; }
 .window.agents > header::before { content: "Agent"; }

@@ -85,7 +85,15 @@ function switches(desk, {all, front, items, does}) {
     row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { if (all().includes(w)) w.shut(); if (all().includes(w)) goes(w); else draw(); }}));
     return row;
   }), more);
-  list.addEventListener('beforetoggle', event => { if (event.newState === 'open') { draw(); items().then(got => more.replaceChildren(...got.map(item => make('button', {textContent: item.text, onclick: () => { list.hidePopover(); does(item); }})))); } });
+  // It opens once it is whole, as a list that grows then moves its rows from under the finger.
+  let whole = false;
+  list.addEventListener('beforetoggle', async event => {
+    if (event.newState !== 'open') return;
+    if (whole) { whole = false; return draw(); }
+    event.preventDefault();
+    more.replaceChildren(...(await items()).map(item => make('button', {textContent: item.text, onclick: () => { list.hidePopover(); does(item); }})));
+    whole = true; list.showPopover();
+  });
   // One may have closed since the list was drawn.
   const goes = w => { if (!all().includes(w)) return draw(); list.hidePopover(); front(w); };
   let from = null;

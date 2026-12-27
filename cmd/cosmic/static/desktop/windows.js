@@ -118,6 +118,7 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'keys?w') return asks_keys(hand.desk.keys(), to, on);
   if (rest === 'bar?w') return bars(text => hand.desk.bars(hand, text), to, on);
   if (rest === 'bar?r') { on(() => {}, () => {}); to({opened: true}); to({bytes: encoder.encode(hand.desk.bar())}); return to({end: true}); }
+  if (rest.startsWith('bar')) return to({why: 'open it to read or to write, not both'});
   if (rest.startsWith('keys')) return to({why: 'keys are only written, and /dev/events tells of a press'});
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];

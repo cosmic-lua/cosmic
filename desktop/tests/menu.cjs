@@ -28,6 +28,10 @@ await begin.click();await menu.getByRole('menuitem',{name:'terminal',exact:true}
 // `exit` ends the last one as well, and what was done there is kept.
 const id=await p.evaluate(()=>tab.desk.windows()[0].id);await t.run('echo otter');await t.type('exit');await until(keys,'');await until(()=>p.evaluate(id=>tab.desk.closed.has(id),id),true);
 await press('terminal');await until(keys,'terminal 1');await t.idle();await t.type(`open ${id}`);await until(keys,'terminal 1 | terminal 2');await p.waitForFunction(id=>/otter/.test(tab.desk.windows().find(w=>w.id===id)?.body.innerText),id);
+// So does a line that closes or removes it.
+for(const line of ['echo close > /dev/windows/$WINDOWID/ctl','rm -r /dev/windows/$WINDOWID']){await closes();await until(keys,'');await press('terminal');await t.idle();await t.type(line);await until(keys,'');}
+// The first command of a bare desktop is entered as it stands in the menu.
+await press('echo from-the-menu');await until(keys,'terminal 1');await wait(800);await t.idle();assert.match(await t.text(),/~ \$ echo from-the-menu\s+from-the-menu/);
 // A shell that is killed as it does not answer begins again, in the same window.
 await closes();await until(keys,'');await press('terminal');await t.idle();await p.evaluate(()=>tab.desk.windows()[0].terminal.shell.break=null);await p.evaluate(()=>tab.desk.windows()[0].terminal.shell.interrupt());await wait(500);await t.idle();assert.equal(await keys(),'terminal 1');assert.match(await t.run('echo again'),/again/);
 // The other windows come back without a terminal, and so does the page where it has something to say.
