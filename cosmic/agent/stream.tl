@@ -7,7 +7,7 @@
 --- input, and the message's `bad_calls` says why, by the call's id, so
 --- the agent tells the model rather than fail the turn.
 ---
---- The parts that any provider's stream needs are here too, for the readers of [`cosmic.agent.openai`] and
+--- The parts that any provider's stream needs are here too, for the readers of [`cosmic.agent.openai`], [`cosmic.agent.gemini`] and
 --- [`cosmic.agent.openrouter`]: its events ([`Stream.events`]), a call's input, a count of tokens and an error's words.
 ---
 ---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)

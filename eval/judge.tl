@@ -22,6 +22,7 @@ local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Sessions = require("cosmic.agent.sessions")
 local Judge = require("cosmic.agent.judge")
+local Gemini = require("cosmic.agent.gemini")
 local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Poll = require("cosmic.poll")
@@ -133,9 +134,9 @@ function JudgeEval.main(argv: {string}): integer
   local rules_file = got.values["--rules"]
   local rules = if rules_file ~= nil then assert(Fs.read(rules_file)) else Judge.RULES end
   local name = got.values["--provider"] or "openrouter"
-  local provider = if name == "anthropic" then Anthropic.provider elseif name == "openai" then OpenAI.provider else OpenRouter.provider end
-  local base = if name == "anthropic" then "https://api.anthropic.com" elseif name == "openai" then OpenAI.base_url(Env.get) else OpenRouter.base_url(Env.get) end
-  local sign = if name == "anthropic" then assert(Auth.from(Env.get, base)) elseif name == "openai" then assert(OpenAI.sign(Env.get)) elseif claude ~= nil then unsigned else assert(OpenRouter.sign(Env.get)) end
+  local provider = if name == "anthropic" then Anthropic.provider elseif name == "openai" then OpenAI.provider elseif name == "gemini" then Gemini.provider else OpenRouter.provider end
+  local base = if name == "anthropic" then "https://api.anthropic.com" elseif name == "openai" then OpenAI.base_url(Env.get) elseif name == "gemini" then Gemini.base_url(Env.get) else OpenRouter.base_url(Env.get) end
+  local sign = if name == "anthropic" then assert(Auth.from(Env.get, base)) elseif name == "openai" then assert(OpenAI.sign(Env.get)) elseif name == "gemini" then assert(Gemini.sign(Env.get)) elseif claude ~= nil then unsigned else assert(OpenRouter.sign(Env.get)) end
   local model = got.values["--model"] or Judge.MODELS[if claude ~= nil then "anthropic" else provider.name end]!
   local reps = assert(math.tointeger(tonumber(got.values["--reps"] or "1")))
   local most = assert(tonumber(got.values["--usd"] or "0.50"))

@@ -196,7 +196,7 @@ local STEPS <const>: {Step} = {
   { name = "guide", door = true, words = "All of this is one file, and it runs on your computer, too.", line = "open guide home", by = { "^open guide" } },
   { name = "git", door = true, words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
     by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
-  { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic agent key openrouter", by = { "^cosmic agent key %l" },
+  { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic, OpenAI or Google.", line = "cosmic agent key openrouter", by = { "^cosmic agent key %l" },
     when = function(now: Now): boolean return not now.model end, did = function(now: Now): boolean
       return now.model
     end,

@@ -31,9 +31,9 @@
 --- whose attachments would pass that is refused, and a fresh session (or
 --- a prompt without them) goes on. [`cosmic.agent.openrouter`] sends an
 --- image as an `image_url` of a data URL; a model there that takes no images is
---- refused by the provider, and the error says so. Only OpenRouter takes
---- sound: the Messages API takes none, so a session on it refuses a prompt
---- that carries one.
+--- refused by the provider, and the error says so. OpenRouter and
+--- Google ([`cosmic.agent.gemini`]) take sound: the Messages API takes none, so a
+--- session on it refuses a prompt that carries one.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")

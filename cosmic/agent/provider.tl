@@ -19,7 +19,8 @@
 ---   sum up where that is not known.
 ---
 --- [`cosmic.agent.anthropic`] is the Messages API,
---- [`cosmic.agent.openai`] is OpenAI's Responses API, and
+--- [`cosmic.agent.openai`] is OpenAI's Responses API,
+--- [`cosmic.agent.gemini`] is Google's Gemini API, and
 --- [`cosmic.agent.openrouter`] is OpenRouter, which serves many models
 --- through the chat completions API. `cosmic agent` picks one with
 --- `--provider`; a program sets `provider` of [`cosmic.agent.Options`].
@@ -79,8 +80,8 @@ local record Provider
   name: string
   --- The API's root, unless one is given.
   base_url: string
-  --- Where a request goes, after the root.
-  path: string
+  --- Where a request to `model` goes, after the root.
+  path: function(model: string): string
   --- The beta features a request asks for, kept with it; "" for none.
   betas: string
   --- Whether a request that asks for no reply keeps the conversation in the provider's cache.
