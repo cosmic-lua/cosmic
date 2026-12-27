@@ -360,7 +360,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
     };
     const fails = why => { errors = why; one.program.kill(1); };
     const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
-    one.program = kernel.start([...(own ? ['-e', code] : [w.file]), ...(w.path === undefined ? [] : [w.path])], {called: w.file, agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, paints: id => tell.paints.get(id)?.(), out: (bytes, fd) => {
+    one.program = kernel.start([...(own ? ['-e', code] : [w.file]), ...(w.path === undefined ? [] : [w.path])], {called: w.file, agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1', ...(w.id ? {WINDOWID: w.id} : {})}, paints: id => tell.paints.get(id)?.(), out: (bytes, fd) => {
       if (fd === 2) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);

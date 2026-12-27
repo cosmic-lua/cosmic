@@ -24,6 +24,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
+- `read -s NAME` in the shell and [`cosmic.terminal`] in a program ask for a secret: while they have the stream `hidden:` open, the terminal has its field for a password,
+  and what is typed there goes to the program alone, not to the text, the history or an agent. [`tests/secret.cjs`] tests this.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary, for every program and whoever started it: `connect` in `kernel.js`
   has the person say yes to a host before the first connection there, and the page asks before an agent opens a site. `cosmic agent` alone has the hosts of its models
   unasked, and with the keys that the tab keeps: what an agent starts spends none. A redirect that a program meets is asked about too, once for each host that leads elsewhere,
@@ -65,12 +67,19 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Each window has the setting `tag`: commands with a `;` between two, of which the page makes a row of buttons under the title. A button shows the
   whole command that it enters, with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]), and it runs in the folder of that file. An
   editor is saved first. The
-  word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. [`tests/tags.cjs`] tests this.
+  word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. A piece such as `open files` that names a window
+  or an app opens it with no terminal. [`tests/tags.cjs`] tests this.
+- A press beside the windows opens the menu of the desktop ([`menu.js`]), which stands below the list of windows on a phone. [`cmd/cosmic/tabos/menu.tl`] says what it holds: the commands of
+  `desktop: tag`, the desktop's windows, and the person's apps. No window has to stay: with none, the desktop is bare but for a button that opens the menu, and is so again after a reload. Only the first start of a desktop, and one that leaves something out,
+  as with `?plain`, open a terminal by themselves. [`tests/menu.cjs`] tests this.
+- A program writes in the bars: a line to `/dev/windows/ID/bar` stands beside the title of that window, and one to `/dev/bar` in the desktop's own bar ([`bar.js`]), which is there only while
+  it holds a text. There each window has a text of its own, by the `WINDOWID` of the program or the agent that wrote it, until the window closes or the page is loaded again. A program without a window, as `desktop.tl`, has one until it
+  ends. [`tests/bar.cjs`] tests this with a clock.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
   for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
 - `desktop.tl` in the home directory is a program of the person's that runs for as long as the desktop is open ([`startup.js`]): it starts once the
-  command line has loaded, and again when the file changes, and what it prints goes to the log. It has the rights of any program there. `/dev/keys` ([`keys.js`])
+  command line has loaded, and again when the file changes, and what it prints goes to the log. A version that the checker refuses does not run, and the one before goes on. It has the rights of any program there. `/dev/keys` ([`keys.js`])
   gives it the keys that it asks for, as events of the kind `key`. A start with `?plain`, or after two that failed, leaves it out. [`tests/startup.cjs`] tests this.
 - `/dev/clipboard` ([`clipboard.js`]) is the clipboard of the person's computer: what is written there is copied, and a read gives what they copied last. The page asks
   only where the browser wants a press of theirs first; of several copies, the newest alone waits for it. Auto mode reviews an agent's read as it does a connection. [`tests/clipboard.cjs`] tests this.
@@ -256,6 +265,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`apps/view.tl`]: apps/view.tl
+[`bar.js`]: ../cmd/cosmic/static/desktop/bar.js
 [`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
@@ -270,6 +280,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
 [`cmd/cosmic/tabos/meant.tl`]: ../cmd/cosmic/tabos/meant.tl
 [`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
+[`cmd/cosmic/tabos/menu.tl`]: ../cmd/cosmic/tabos/menu.tl
 [`cmd/cosmic/tabos/pieces.tl`]: ../cmd/cosmic/tabos/pieces.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
@@ -277,6 +288,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic.agent.github_sign_in`]: ../cosmic/agent/github_sign_in.tl
 [`cosmic.measure`]: ../cosmic/measure.tl
+[`cosmic.terminal`]: ../cosmic/terminal.tl
 [`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
@@ -296,6 +308,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
+[`menu.js`]: ../cmd/cosmic/static/desktop/menu.js
 [`message.js`]: ../cmd/cosmic/static/desktop/message.js
 [`net.js`]: ../cmd/cosmic/static/desktop/net.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
@@ -318,6 +331,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/bar.cjs`]: tests/bar.cjs
 [`tests/clipboard.cjs`]: tests/clipboard.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
@@ -330,12 +344,14 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
+[`tests/menu.cjs`]: tests/menu.cjs
 [`tests/models.cjs`]: tests/models.cjs
 [`tests/net.cjs`]: tests/net.cjs
 [`tests/open.cjs`]: tests/open.cjs
 [`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/same.cjs`]: tests/same.cjs
+[`tests/secret.cjs`]: tests/secret.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/sizes.cjs`]: tests/sizes.cjs

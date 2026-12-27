@@ -80,7 +80,9 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => says,
       says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; head.firstElementChild.textContent = w.label ? `${text} (${w.label})` : text; },
       // What someone called it, by /dev/windows/ID/ctl. No question to the person names it so.
-      labels: label => { w.label = label; w.title(says); }};
+      labels: label => { w.label = label; w.title(says); },
+      // What a program wrote in its bar, by /dev/windows/ID/bar.
+      bar: '', bars: text => { head.querySelector('.bar').textContent = w.bar = text; }};
     return w;
   }
   /** The window `key`, made where there is none, with the id `id`, `right` at the right edge. It comes to the front, or, `still`, lies on top without the
@@ -127,7 +129,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('agents', !!agent); return w; }
   /** Marks `w` as `agent`'s, unless the person had it open. */
   const shown = (w, agent) => 'agent' in w ? w : marked(w, agent);
-  /** Closes the window in front, but for the terminal that is always there. */
+  /** Closes the window in front. */
   function shut() { if (document.querySelector('dialog:modal')) return; shutting = true; try { (in_front() ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
   // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
   addEventListener('keydown', event => {

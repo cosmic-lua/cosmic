@@ -93,6 +93,21 @@ What is pasted with its end of line, or comes all at once, is the shell's, and s
 lines of a text that goes on. `set -o nowords`, or `cosmic sh -o nowords`, leaves
 the prompt to commands alone.
 
+## a key or a password
+
+`read -s` reads a line and shows nothing of it, so a secret is neither in the
+terminal's text nor in the history:
+
+```text
+read -s -p 'Token: ' TOKEN; export TOKEN
+```
+
+What is exported goes to each program that you start from that shell, an
+agent too: `unset TOKEN` ends that. For one program alone, leave the
+`export` out and write `TOKEN="$TOKEN" program`. A terminal keeps no more
+than 4095 bytes of a line, on macOS 1024. A program in Teal asks by
+itself with [`Terminal.secret`].
+
 ## what a command does not do
 
 A command refuses an option that it does not have, and `help NAME` lists
@@ -108,3 +123,5 @@ those that it has. Some faces differ from the GNU ones:
 A cosmic program built as WebAssembly has the same shell. What the page's
 system does not have, a command says: files there have no links or owners,
 there is no `umask`, and `ps` and `free` have nothing to read.
+
+[`Terminal.secret`]: ../../cosmic/terminal.tl

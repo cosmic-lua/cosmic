@@ -30,9 +30,20 @@ await file('desktop.tl',write('assert(keys:write("ctrl+shift+left\\nf6\\n"))\nlo
 await until(async()=>(await log('keys')).some(one=>/"h" is a key that types/.test(one)),true);
 const told=()=>p.evaluate(()=>tab.desk.events.all.get('key').map(one=>one.key)),before=(await told()).length,since=async()=>(await told()).slice(before);
 await p.waitForTimeout(500);await main.click();for(const key of ['F6','Control+Shift+ArrowLeft','Alt+j','F7'])await p.keyboard.press(key);await until(since,['f6','ctrl+shift+left']);await until(async()=>(await log('got')).length,2);
+// A version that does not check is told of, and the one before goes on with its keys, until one that does.
+const has=await p.evaluate(()=>tab.kernel.bytes('desktop.tl').then(bytes=>new TextDecoder().decode(bytes)));
+await file('desktop.tl','local x: integer = "a"\nif x then print("ran") end\n');await until(async()=>(await log('the one before goes on')).length,1);assert((await log('desktop.tl: ')).some(one=>/:1:20: .*not_assignable/.test(one)));assert.equal((await log('desktop.tl: ran')).length,0);assert.equal(await runs(),1);
+await p.keyboard.press('F6');await until(since,['f6','ctrl+shift+left','f6']);await until(async()=>(await log('got')).length,3);
+// One that only writes a file takes the place of the one before too.
+const clock=word=>`local Clock = require("cosmic.clock")\nlocal Fs = require("cosmic.fs")\nfor i = 1, 1000 do\n  Fs.write("now.txt", "${word} " .. tostring(i))!\n  Clock.sleep(Clock.ms(200))!\nend\n`,now=()=>p.evaluate(()=>tab.kernel.bytes('now.txt').then(bytes=>new TextDecoder().decode(bytes??new Uint8Array()).split(' ')[0]));
+await file('desktop.tl',clock('old'));await until(now,'old');await file('desktop.tl',clock('new'));await until(now,'new');await until(runs,1);await p.waitForTimeout(1500);assert.equal(await now(),'new');await file('desktop.tl',has);await until(async()=>(await log('asked')).length,2);
+// One that a run alone refuses, and one that ends with a function, or requires a file beside it.
+await file('desktop.tl','local a = #arg > 5\nlocal b = a and 1 or 2\nprint("ran", b)\n');await until(async()=>(await log('the one before goes on')).length,2);assert.equal((await log('desktop.tl: ran')).length,0);
+await file('side.tl','local record Side\nend\nfunction Side.says(): string return "from beside" end\nreturn Side\n');await file('desktop.tl','#!/usr/bin/env cosmic\nlocal Side = require("side")\nreturn function(argv: {string}): integer\n  print("ended", Side.says(), #argv)\n  return 0\nend\n');await until(async()=>(await log('ended\tfrom beside')).length,1);
+await file('desktop.tl',has);await until(async()=>(await log('asked')).length,3);await p.waitForTimeout(500);const again=(await since()).length;
 // While the page asks something, no key is told, and none of a field for a secret.
-await p.evaluate(()=>{self.hand=tab.kernel.hand();hand.reach('example.com',443,true).catch(()=>{});});await p.waitForFunction(()=>document.body.classList.contains('asking'));await p.keyboard.press('F6');await p.evaluate(()=>hand.end());await p.waitForFunction(()=>!document.body.classList.contains('asking'));assert.equal((await since()).length,2);
-await t.type('cosmic agent key openrouter');await p.waitForFunction(()=>document.activeElement.type==='password');await p.keyboard.press('F6');await p.keyboard.press('Control+c');await t.idle();assert.equal((await since()).length,2);
+await p.evaluate(()=>{self.hand=tab.kernel.hand();hand.reach('example.com',443,true).catch(()=>{});});await p.waitForFunction(()=>document.body.classList.contains('asking'));await p.keyboard.press('F6');await p.evaluate(()=>hand.end());await p.waitForFunction(()=>!document.body.classList.contains('asking'));assert.equal((await since()).length,again);
+await t.type('cosmic agent key openrouter');await p.waitForFunction(()=>document.activeElement.type==='password');await p.keyboard.press('F6');await p.keyboard.press('Control+c');await t.idle();assert.equal((await since()).length,again);
 // It keeps nothing from being copied or replaced, and goes on after that.
 await p.evaluate(()=>tab.whole.idle());const saw=await p.evaluate(()=>tab.whole.still(async()=>[...tab.kernel.live].filter(one=>one.words[0]==='desktop.tl').length));assert.equal(saw,0);await until(runs,1);
 // After two starts that did not come up it is left out, and the log says so.
@@ -42,4 +53,6 @@ await p.evaluate(()=>tab.kernel.remove('desktop.tl'));await until(runs,0);await 
 // From the shell they are held as long as the file is open.
 await t.run('echo alt+j > /dev/keys');await p.keyboard.press('Alt+j');await p.waitForTimeout(200);assert.equal((await told()).length,count);
 assert.match(await t.run('echo alt+nothing > /dev/keys'),/is no key/);assert.match(await t.run('cat /dev/keys'),/only written/);
+// A task goes on while another reads the events.
+await file('desktop.tl','local Clock = require("cosmic.clock")\nlocal Fs = require("cosmic.fs")\nlocal Poll = require("cosmic.poll")\nPoll.run(function()\n  Poll.spawn(function() for i = 1, 3 do print("tick", i) Clock.sleep(Clock.ms(100))! end end)\n  local events <close> = Fs.open_read("/dev/events")!\n  while events:read(1000)! ~= false do end\nend)\n');await until(async()=>(await log('tick')).length,3);
 await t.ctx.close();console.log('ok');})().catch(e=>{console.log('FAIL',e);process.exit(1);});

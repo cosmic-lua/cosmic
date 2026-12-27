@@ -169,18 +169,19 @@ export class Kernel {
    *  `exec(asked, run)` runs what a terminal's shell starts, and gives its status. `policies` are the texts of those that hold the program.
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
+   *  `opens()` hears of each stream that it opens and of what it writes to files, before that is done.
    *  `typed`: the shell of a terminal starts it, for the person.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
    *  `paints(id)` hears that it has painted a canvas of its window for the first time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures.
    *  `called`: what it is named where the desktop measures itself. */
-  start(words, {out, paints, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false, called = words[0] ?? 'repl'}) {
+  start(words, {out, paints, serve, opens, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false, hides, called = words[0] ?? 'repl'}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let exits = false;
     let finish, live = false, over = false, printed = 0;
     const began = performance.now(), took = {};
     const missed = [], runs = new Map();
-    const program = {words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
+    const program = {words, window: own.WINDOWID, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: (message, moved) => { if (live) worker.postMessage(message, moved); else waiting.push([message, moved]); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -201,7 +202,7 @@ export class Kernel {
     const keeper = agent ?? (program.guarded ? null : this);
     // What it starts by itself, as an agent does its worker: held as it is.
     exec ??= ({args: [, ...list], env: {TERM_PROGRAM, COSMIC_WINDOW, ...env}, terminal: [types, shows], policies}, run) => {
-      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, policies, out: (bytes, fd) => run.said(fd, bytes)});
+      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, hides: types ? hides : undefined, policies, out: (bytes, fd) => run.said(fd, bytes)});
       run.begun(child);
       return child.done;
     };
@@ -214,6 +215,7 @@ export class Kernel {
       if (data.out) { took.first ??= performance.now() - began; printed += data.out.length; return void out(data.out, data.fd); }
       if (data.measured) return Measure.from(called, data.measured);
       if (data.painted) return void paints?.(data.painted);
+      if (data.put) opens?.();
       if (data.put) return void this.save(data.put, data.gone, say, program);
       if (data.built && keeper) keeper.built = data.built.reduce((sum, [, blob]) => sum + (blob?.size ?? 0), 0) > BUILT_MOST ? null : data.built;
       // What was kept is read before it is written over.
@@ -233,7 +235,10 @@ export class Kernel {
       const id = data.open, to = message => { if (!over) worker.postMessage({stream: id, ...message}); };
       const fail = why => to({why}), url = String(data.url), [kind] = url.split(':', 1), rest = url.slice(kind.length + 1);
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
+      opens?.();
       if (serve?.(kind, rest, to, on)) return;
+      // What is typed at the terminal is not shown while this is open (internal/cosmic/unseen.tl).
+      if (kind === 'hidden' && hides) { hides(true); on(() => {}, () => hides(false)); return to({opened: true}); }
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if ((kind === 'window' || kind === 'net' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
@@ -309,7 +314,7 @@ export class Kernel {
   /** What asks the person for `program`: its agent, or a hand of its own, where the person or a program of theirs started it. */
   hand_of(program) {
     if (program.agent || program.hand) return program.agent ?? program.hand;
-    const hand = program.hand = this.hand(); hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
+    const hand = program.hand = this.hand(); hand.within = program.window; hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
     program.done.then(() => hand.end());
     return hand;
   }

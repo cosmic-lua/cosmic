@@ -102,6 +102,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   -- The descriptor is checked before the opaque terminal state's length.
   tcsetattr = function(_: integer, fd: integer) local _, _ = sys.tcsetattr(fd, "") end,
   tcraw = function(_: integer, fd: integer) local _, _ = sys.tcraw(fd) end,
+  tcsilent = function(_: integer, fd: integer) local _, _ = sys.tcsilent(fd) end,
   tcflush = function(_: integer, fd: integer) local _, _ = sys.tcflush(fd) end,
   winsize = function(_: integer, fd: integer) local _, _ = sys.winsize(fd) end,
   setwinsize = function(_: integer, fd: integer) local _, _ = sys.setwinsize(fd, 24, 80) end,

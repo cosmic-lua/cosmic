@@ -217,6 +217,13 @@ Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a mod
 cosmic agent key openrouter
 ```
 
+Give a key only where it is asked for. The key above is not shown, and no agent sees it. `read -s` does the same for a key of your own, which the
+programs that you start in that terminal then have, an agent too, until `unset TOKEN`:
+
+```sh
+read -s -p 'Token: ' TOKEN; export TOKEN
+```
+
 The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. Before it opens a site or reaches a host, a small model weighs that by what you asked for (auto mode), and you are asked where it is not sure; `cosmic desktop hosts auto off` has you asked each time. If your desktop is stored, “Was this wrong?” beside a decision tells the owner of the store, who alone can read what you send. The rest of the desktop is free to it. A text that you had not saved stays with its window when that closes, and what was in a file before it changed it stays in `.old/`:
 
 ```sh
@@ -240,6 +247,13 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens: which window is in front, which one moved, and more. A program of yours in `desktop.tl` runs from the start of the desktop, so it can read them
 and lay out the windows your way, by keys of yours too: `cosmic docs desktop-apps` has one.
+
+A line that a program writes to `/dev/windows/$WINDOWID/bar` stands beside the title of that window, and one to `/dev/bar` in the bar of the desktop itself. An empty line takes it out. `cosmic docs desktop-apps`
+has a clock for your `desktop.tl`:
+
+```sh
+date > /dev/bar
+```
 
 A window with a talk in it has two more files. What you write to `in` is a message to the agent there, which says that it came from a line in a terminal, and `session` gives
 each message as JSON, then the next ones as they come:
@@ -269,6 +283,14 @@ window, whose name is `$file`. The `+` in a title bar lets you type them for tha
 ```sh
 echo '*.md: tag wc -w $file; Settings' >> ~/.config/cosmic/settings
 echo '*.tl: tag cosmic check $file; cosmic test $file' >> ~/.config/cosmic/settings
+```
+
+`open` with the name of a window or an app, such as `open files`, opens that at once, and needs no terminal. The desktop has a `tag` too: press beside the windows, and a menu opens that
+begins with those commands and goes on with the windows and your apps. On a phone the menu is below the list of windows. You may close every window, the last terminal
+too; the menu brings one back:
+
+```sh
+echo 'desktop: tag cosmic desktop status; Settings' >> ~/.config/cosmic/settings
 ```
 
 A line in the same file has the windows stand in columns that share the whole desktop, whatever is in them. A window that you drag goes to the

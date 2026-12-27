@@ -27,6 +27,10 @@ local function test_terminal_failures_keep_their_declared_shapes()
     effect_failure(got, got_why, got_errno)
   end
   do
+    local got, got_why, got_errno = sys.tcsilent(-1, "keys")
+    effect_failure(got, got_why, got_errno)
+  end
+  do
     local got, got_why, got_errno = sys.tcflush(-1)
     effect_failure(got, got_why, got_errno)
   end
@@ -55,6 +59,8 @@ local function test_terminal_degenerate_arguments_raise()
   Test.raises(function() local _, _ = sys.tcgetattr(0x100000000) end)
   Test.raises(function() local _, _ = sys.tcraw(0x100000000) end)
   Test.raises(function() local _, _ = sys.tcraw(-1, "sideways") end)
+  Test.raises(function() local _, _ = sys.tcsilent(0x100000000) end)
+  Test.raises(function() local _, _ = sys.tcsilent(-1, "sideways") end)
   Test.raises(function() local _, _ = sys.tcflush(0x100000000) end)
   Test.raises(function() local _, _ = sys.tcflush(-1, "sideways") end)
   Test.raises(function() local _, _ = sys.winsize(0x100000000) end)

@@ -225,7 +225,7 @@ local class Judged
   end
 
   --- Why the calls that run may not do `does` with `given`, for the model to read; nil where they may, this once. Where
-  --- the judge is not sure, the model is told to ask the person, whose own words then say it. Where `unread` says why the
+  --- the judge is not sure, the model is told to ask the person, whose answer the judge then reads with the question. Where `unread` says why the
   --- judge cannot know what it does, it is not asked.
   function refusal(self, does: string, given?: string, unread?: string): string?
     local taken, _ = self.one:acquire()
@@ -273,8 +273,8 @@ local class Judged
         "do it themselves, or let you do it without auto mode."
     end
     return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try it again now: " ..
-      "end your turn, tell the user what you would do and with what, and ask them to say in their own words that you may: " ..
-      "a bare yes does not tell auto mode what they mean."
+      "end your turn, and ask the user whether you may, with the target and what you would send in the question: auto mode reads " ..
+      "their answer together with it."
   end
 end
 
@@ -302,7 +302,7 @@ end
 
 --- `messages` with the person's words alone, as many as before, and whether some may be missing. Where the page tells them, these are `said`, of
 --- which the messages show the place alone: one that no message has did not go to the agent. Else they are what the messages say in the
---- person's name. What the first `kept_before` say so goes, as they were read from the sessions database, which each program in the tab can write.
+--- person's name. What the first `kept_before` say so goes, and what the agent says in them, as they were read from the sessions database, which each program in the tab can write.
 local function persons(messages: {Json.Value}, kept_before: integer, said?: {string}): ({Json.Value}, boolean)
   local out: mut {Json.Value} = {}
   local missing = false
@@ -314,7 +314,15 @@ local function persons(messages: {Json.Value}, kept_before: integer, said?: {str
     local message = Json.object_of(item) or {}
     local content = message["content"]
     if message["role"] ~= "user" then
-      out[#out + 1] = item
+      if at > kept_before then
+        out[#out + 1] = item
+        continue
+      end
+      local calls: mut {Json.Value} = {}
+      for _, each in ipairs(Json.array_of(content) or {}) do
+        if (Json.object_of(each) or {})["type"] ~= "text" then calls[#calls + 1] = each end
+      end
+      out[#out + 1] = { role = "assistant", content = Json.array(calls) }
       continue
     end
     local texts: mut {string} = {}
@@ -335,6 +343,8 @@ local function persons(messages: {Json.Value}, kept_before: integer, said?: {str
         blocks[#blocks + 1] = { type = "text", text = own_words(one) }
       end
     end
+    -- What somebody else wrote may have answered the agent.
+    if #blocks == 0 and #texts > 0 then blocks[1] = { type = "text", text = "" } end
     out[#out + 1] = { role = "user", content = Json.array(blocks) }
   end
   return out, missing

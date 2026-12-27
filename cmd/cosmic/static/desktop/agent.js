@@ -548,7 +548,6 @@ export class Agent {
    *  of it is kept. */
   close({window, lost = false}) {
     const w = this.window(window), title = w.name ?? w.heading();
-    if (w.main) throw new Error('the first terminal stays: it cannot close');
     if (!lost && this.desk.loses(w)) throw new Error(`window ${window}, ${plainly(title)}, holds a change that is not saved and cannot be kept with it: save it first, or drop it by \`rm -r /dev/windows/${window}\``);
     this.free(w);
     Object.assign(w, {sure: true, lost}); w.shut();
