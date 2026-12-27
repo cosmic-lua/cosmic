@@ -249,7 +249,7 @@ export class Policy {
 /** What each call is given, for a program in a worker of its own: `n` a number and `N` one of 64 bits; `s` the place and length of bytes that
  *  go in, and `b` of those that come back; a number the size of what comes back at one place; `w` and `r` a list of parts and how many, which go in
  *  or come back; `p` what poll_oneoff is given. A call that is not here is one that no host has. */
-const SHAPES = {wait: [], fd_close: ['n'], fd_renumber: ['n', 'n'], fd_fdstat_get: ['n', 24], fd_fdstat_set_flags: ['n', 'n'], fd_sync: ['n'], fd_datasync: ['n'],
+const SHAPES = {settle: [], wait: [], fd_close: ['n'], fd_renumber: ['n', 'n'], fd_fdstat_get: ['n', 24], fd_fdstat_set_flags: ['n', 'n'], fd_sync: ['n'], fd_datasync: ['n'],
   fd_advise: ['n', 'N', 'N', 'n'], fd_allocate: ['n', 'N', 'N'], fd_filestat_get: ['n', 64], fd_filestat_set_size: ['n', 'N'], fd_filestat_set_times: ['n', 'N', 'N', 'n'],
   path_filestat_set_times: ['n', 'n', 's', 'N', 'N', 'n'], fd_prestat_get: ['n', 8], fd_prestat_dir_name: ['n', 'b'], fd_seek: ['n', 'N', 'n', 8], fd_tell: ['n', 8],
   fd_read: ['n', 'r', 4], fd_pread: ['n', 'r', 'N', 4], fd_write: ['n', 'w', 4], fd_pwrite: ['n', 'w', 'N', 4], fd_readdir: ['n', 'b', 'N', 4],
@@ -261,13 +261,18 @@ const CALL_MOST = 1 << 20, CALL_BESIDE = 1 << 16;
 /** A program's worker, which runs this function's text alone. The program's calls go to its host: the bytes that they name are laid out in memory that
  *  both share, and the thread stands still until the host has answered. */
 function seat() {
-  let shapes, names, flags, words, bytes, memory, origin;
+  let shapes, names, flags, words, bytes, memory, origin, program;
+  /** The files that this program has sought in, which are plain files; and those of them, by their descriptors, that are its own database, whose bytes are here. */
+  const plain = new Set(), read_here = new Set();
+  /** The last seek, which the host is told of with the next call: `fd` is -1 for none. */
+  const sought = {fd: -1, at: 0};
   const now = () => performance.now() + performance.timeOrigin - origin, idle = new Int32Array(new SharedArrayBuffer(4));
   const heap = () => new Uint8Array(memory.buffer), u32 = (at, value) => new DataView(memory.buffer).setUint32(at, value, true);
   const u64 = (at, value) => new DataView(memory.buffer).setBigUint64(at, BigInt(value), true);
   /** Has the host do `name`: what goes in is before `middle`, and what comes back after it up to `end`. */
   const asked = (name, values, middle, end) => {
     values.forEach((value, i) => { words[i] = BigInt(value); });
+    flags[5] = sought.fd; words[11] = BigInt(sought.at); sought.fd = -1;
     flags[1] = 0; flags[2] = middle; flags[3] = end; flags[4] = names.indexOf(name);
     Atomics.store(flags, 0, 1);
     postMessage(0);
@@ -332,6 +337,40 @@ function seat() {
       Atomics.wait(idle, 0, 0, Math.min(5, until - now()));
     }
   };
+  /** Most of what a program asks is to read somewhere in a file, so the seek waits for the read, which for the program's own database needs no host. */
+  const seek = (fd, by, from, at) => {
+    if (from !== 0 || by < 0n || !plain.has(fd)) {
+      const errno = call('fd_seek', [fd, by, from, at]);
+      if (!errno) plain.add(fd);
+      return errno;
+    }
+    if (sought.fd !== -1 && sought.fd !== fd) asked('settle', [], 0, 0);
+    sought.fd = fd; sought.at = Number(by);
+    u64(at, by);
+    return 0;
+  };
+  const read = (fd, list, count, at) => {
+    if (sought.fd !== fd || !read_here.has(fd)) return call('fd_read', [fd, list, count, at]);
+    const view = new DataView(memory.buffer), to = heap(), start = sought.at;
+    for (let one = list; one < list + 8 * count; one += 8) {
+      const part = program.subarray(sought.at, sought.at + view.getUint32(one + 4, true));
+      to.set(part, view.getUint32(one, true));
+      sought.at += part.length;
+    }
+    u32(at, sought.at - start);
+    return 0;
+  };
+  const open = (...given) => {
+    const errno = call('path_open', given);
+    if (!errno && flags[6]) read_here.add(new DataView(memory.buffer).getUint32(given.at(-1), true));
+    return errno;
+  };
+  /** A descriptor that names nothing now, or something else. */
+  const gone = (name, ...fds) => {
+    const errno = call(name, fds);
+    for (const fd of fds) { plain.delete(fd); read_here.delete(fd); }
+    return errno;
+  };
   const run = async ({module, args, env}) => {
     const sizes = list => (count, size) => { u32(count, list.length); u32(size, list.reduce((sum, one) => sum + one.length, 0)); return 0; };
     const copy = list => (at, to) => { for (const one of list) { u32(at, to); heap().set(one, to); at += 4; to += one.length; } return 0; };
@@ -339,7 +378,8 @@ function seat() {
       clock_res_get: (clock, at) => { u64(at, 1000); return 0; },
       clock_time_get: (clock, precision, at) => { u64(at, clock === 0 ? BigInt(Math.floor(origin)) * 1000000n + BigInt(Math.round((origin % 1 + now()) * 1e6)) : BigInt(Math.round(now() * 1e6))); return 0; },
       random_get: (at, length) => { for (let i = 0; i < length; i += 65536) crypto.getRandomValues(heap().subarray(at + i, at + Math.min(i + 65536, length))); return 0; },
-      proc_exit: status => { throw {exit: status}; }, poll_oneoff: poll};
+      proc_exit: status => { throw {exit: status}; }, poll_oneoff: poll,
+      fd_seek: seek, fd_read: read, path_open: open, fd_close: fd => gone('fd_close', fd), fd_renumber: (from, to) => gone('fd_renumber', from, to)};
     const calls = new Proxy(own, {get: (own, name) => own[name] ?? (shapes[name] ? (...given) => call(name, given) : () => 52)});
     const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
     memory = exports.memory;
@@ -356,10 +396,11 @@ function seat() {
     return status;
   };
   globalThis.onmessage = ({data}) => {
-    ({shapes, origin} = data);
+    ({shapes, origin, program} = data);
     names = Object.keys(shapes);
     flags = new Int32Array(data.shared, 0, 8); words = new BigInt64Array(data.shared, 32, 12); bytes = new Uint8Array(data.shared, 128);
-    run(data).then(exit => postMessage({exit}), error => postMessage(error.exit === undefined ? {error: String(error.stack ?? error)} : {exit: error.exit}));
+    const ends = exit => { if (sought.fd !== -1) asked('settle', [], 0, 0); postMessage({exit}); };
+    run(data).then(ends, error => error.exit === undefined ? postMessage({error: String(error.stack ?? error)}) : ends(error.exit));
   };
 }
 /** A worker that runs `text`. */
@@ -1020,6 +1061,14 @@ export class Host {
     this.shared.module = module;
     if (this.args[1] === '--database') this.program = this.resolve('/', this.args[2] ?? '');
     for (const one of this.policies) one.program = this.program;
+    const own = this.nodes.get(this.program)?.bytes;
+    if (this.shared.worker && own?.constructor === MemoryBytes) {
+      // Every program reads it, each in its own worker.
+      const bytes = new Uint8Array(new SharedArrayBuffer(own.size));
+      bytes.set(own.bytes.subarray(0, own.size));
+      own.bytes = bytes;
+      this.shared.own = own;
+    }
     try {
       return (await this.live()).code;
     } finally {
@@ -1129,13 +1178,16 @@ export class Host {
           if (this.stopped) return;
           const name = names[flags[4]], values = [];
           ours.set(theirs.subarray(0, flags[2]));
+          const sought = this.descriptors.get(flags[5]);
+          if (sought) sought.at = Number(words[11]);
           for (const kind of SHAPES[name]) for (let i = {s: 2, b: 2, r: 2, w: 2, p: 4}[kind] ?? 1; i > 0; i--) values.push(kind === 'N' ? words[values.length] : Number(words[values.length]));
           try {
-            const came = name === 'wait' ? this.wait(0).then(() => E.OK) : calls[name](...values);
+            const came = name === 'wait' ? this.wait(0).then(() => E.OK) : name === 'settle' ? E.OK : calls[name](...values);
+            if (name === 'path_open') flags[6] = came === E.OK && this.descriptors.get(new DataView(ours.buffer).getUint32(values.at(-1), true)).node?.bytes === shared.own ? 1 : 0;
             if (came.then) came.then(answer).catch(failed); else answer(came);
           } catch (error) { failed(error); }
         };
-        held.postMessage({module, shared: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
+        held.postMessage({module, program: shared.own?.bytes, shared: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
       });
     } finally {
       this.unseat = null;
