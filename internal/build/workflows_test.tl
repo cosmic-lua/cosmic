@@ -1250,11 +1250,11 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
   got = refusal({ sparse("/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"), { uses = DRIVER } })
   assert(got:find("does not hold bin/cosmic-bootstrap, which .github/scripts/cosmic-driver.sh reads", 1, true), got)
   -- One that does not say is refused, in a sparse checkout alone.
-  local silent = { run = "sh .github/scripts/root-tests.sh" }
+  local silent = { run = "sh .github/scripts/address-sanitizer.sh" }
   got = refusal({ sparse("/.github/\n"), silent })
-  assert(got:find(".github/scripts/root-tests.sh runs from a sparse checkout and its `# reads:` lines name nothing", 1, true), got)
+  assert(got:find(".github/scripts/address-sanitizer.sh runs from a sparse checkout and its `# reads:` lines name nothing", 1, true), got)
   assert(refusal({ { uses = CHECKOUT }, silent }) == "")
-  assert(refusal({ sparse("/.github/\n"), { env = { KEY = "${{ hashFiles('.github/scripts/root-tests.sh') }}" } } }) == "")
+  assert(refusal({ sparse("/.github/\n"), { env = { KEY = "${{ hashFiles('.github/scripts/address-sanitizer.sh') }}" } } }) == "")
   -- A list in the workflow's env is read as one in the step.
   local whole = "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"
   assert(refusal({ sparse(whole), { uses = DRIVER } }) == "")
@@ -1975,41 +1975,12 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
   end
 end
 
---- `leg-shell --admin` runs a step as root in the leg's container that
---- holds CAP_SYS_ADMIN (.github/scripts/leg-container.sh): the root tests
---- alone, which make idmapped mounts, and no other step of any workflow.
-local function test_only_the_root_tests_run_in_the_admin_container()
-  local admins: mut {string} = {}
-  local function look(where: string, steps: {Step}, shell: string)
-    for _, step in ipairs(steps) do
-      if step.run ~= nil and (step.shell or shell):find("--admin", 1, true) ~= nil then
-        local line = where .. ": " .. tostring(step.run)
-        admins[#admins + 1] = line
-      end
-    end
-  end
-  for path, workflow in pairs(decoded_workflows()) do
-    for name, job in pairs(workflow.jobs) do
-      local shell = ""
-      for _, defaults in ipairs(run_defaults(job, workflow)) do
-        if shell == "" then shell = defaults["shell"] or "" end
-      end
-      look(path .. " " .. name, job.steps, shell)
-    end
-  end
-  for _, path in ipairs(action_paths()) do
-    look(path, read_as(ACTION, path, (assert(Fs.read(path)))).runs.steps, "")
-  end
-  assert(#admins == 1 and admins[1]:find(" platform: sh .github/scripts/root-tests.sh", 1, true) ~= nil,
-    "steps that run with CAP_SYS_ADMIN: " .. table.concat(admins, "; "))
-end
-
 --- Each leg that runs a suite (the platform legs of a light and a full run,
---- the checked job, the root caller's tests, and tailnet-interop.yml's job, which runs
+--- the checked job, and tailnet-interop.yml's job, which runs
 --- cosmic/tailnet/interop_test.tl) has an entry in ci/capabilities.json,
 --- and each entry is such a leg: a renamed or mistyped leg would promise
---- nothing, silently. The test step of tailnet-interop.yml, and root-tests.sh, give
---- `cosmic test` their entry's list themselves.
+--- nothing, silently. The test step of tailnet-interop.yml gives
+--- `cosmic test` its entry's list itself.
 local function test_every_leg_has_its_promises_and_no_other_does()
   local record Capabilities
     legs: {string: {string}}
@@ -2042,11 +2013,6 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   ran[interop_leg] = true
   assert(run_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs[interop_leg] or {}, ","),
     "tailnet-interop.yml's COSMIC_TEST_PROMISES is not capabilities.json's " .. interop_leg)
-  local root_tests = assert(Fs.read(".github/scripts/root-tests.sh"))
-  local root_leg = assert(root_tests:match("\nCOSMIC_TEST_LEG=(%S+) \\\n"), "root-tests.sh names no COSMIC_TEST_LEG")
-  ran[root_leg] = true
-  assert(root_tests:match("\nCOSMIC_TEST_PROMISES=(%S+) \\\n") == table.concat(loaded.legs[root_leg] or {}, ","),
-    "root-tests.sh's COSMIC_TEST_PROMISES is not capabilities.json's " .. root_leg)
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end
@@ -2359,10 +2325,6 @@ local function test_a_train_runs_each_part_in_a_job()
   end
   assert(step_named(steps, "run runtime, launcher, rebuild, and identity regressions")["if"] == PRODUCT_PART,
     "the regressions run other than in a whole leg or `product`")
-  for _, name in ipairs({ "name the built tool for the root tests", "run the root caller's tests as root" }) do
-    assert(step_named(steps, name)["if"] == "matrix.leg == 'linux-x86_64' && " .. CHECK_PART,
-      name .. " runs other than in a whole leg or `check`")
-  end
   for _, name in ipairs({ "checked" }) do
     assert(job_of(jobs, name)["if"] == REF_CHECKED .. " && " .. PR_SKIPS .. " && (github.event_name != 'push' || github.ref != 'refs/heads/main')", name .. " is skipped on a train")
   end
