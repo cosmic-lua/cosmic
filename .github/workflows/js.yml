@@ -5,7 +5,7 @@
 
   # The library as JavaScript modules (js/README.md). A pull request that changes how they are made has them made, and held to what
   # Node says, as a program that runs as a Worker is to Cloudflare's own runtime, and a train boards none whose newest check here did not pass. What else changes the library is held by the types alone (js/js_tool_test.tl),
-  # and by the day's run. That one, or one by hand, does the same for the newest release, with the js/ of that release, and puts them at
+  # and by the day's run. That one, or one by hand, makes and holds those of the newest release, with the js/ of that release, and puts them at
   # run.cosmic.as/VERSION/, with the name that a pin of the release has, to stay there as they are.
   "on": {
     pull_request: {
