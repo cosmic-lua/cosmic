@@ -34,6 +34,7 @@ Test.policy{
     { path = "ci/run_local_proof.tl", letters = "r" },
     { path = "ci/runtime_setup.tl", letters = "r" },
     { path = "ci/testdata/portable/", letters = "r" },
+    { path = "ci/testdata/wasm/", letters = "r" },
   },
 }
 
