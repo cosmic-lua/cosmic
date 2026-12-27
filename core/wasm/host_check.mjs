@@ -15,6 +15,7 @@ import {once} from 'node:events';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
+import {Worker} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
 import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, loadProgram, partPlaces} from './host.mjs';
 import {fetching} from './worker_http.mjs';
@@ -315,6 +316,17 @@ const tls = (url, stream) => {
   }, close() {}};
 };
 const ends = [];
+/** Node's worker, as a browser's is. */
+const inWorker = text => {
+  const worker = new Worker(`const {parentPort} = require('node:worker_threads'); globalThis.postMessage = what => parentPort.postMessage(what);
+    parentPort.on('message', data => globalThis.onmessage({data}));${text}`, {eval: true});
+  const one = {postMessage: what => worker.postMessage(what), terminate: () => worker.terminate()};
+  worker.on('message', data => one.onmessage({data}));
+  worker.on('error', error => one.onerror(error));
+  return one;
+};
+/** Whether the programs of the hosts that are made now have a worker each. */
+let workers = false;
 /** The worker of an agent, which the page runs elsewhere: it answers each request it reads, and prints on another stream. */
 const away = ({args, policies, terminal}) => args[2] === 'worker' && (({said}) => ({input: bytes => {
   const {id, code} = JSON.parse(Buffer.from(bytes).toString()), mark = kind => `\0\0cosmic agent worker: ${kind} ${id}\0\0`;
@@ -330,7 +342,7 @@ const seen = {wss: url => ({write() {}, close: () => { ends.push(url.replace(/=.
 /** The host of cmd/page, given `more` options, with all that program asks for. */
 function hosted(said, {env, ...more}) {
   ends.length = 0;
-  const host = new Host({away, schemes: {echo, tcp, tls, ...seen}, env,
+  const host = new Host({workers, away, schemes: {echo, tcp, tls, ...seen}, env,
     out: (fd, bytes) => fd === 1 && said.push(bytes), ...more});
   setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
   return host;
@@ -423,6 +435,7 @@ made in the directory that moved true
 in one that is gone ENOENT
 run without its mode EACCES
 `]);
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['pipes']), [0, 'pipes of 3\n']);
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
     // The page's own request, once the program has printed that it waits for one.
@@ -648,12 +661,20 @@ async function offered() {
       setTimeout(() => { if (`${Buffer.from(bytes)}` === 'no') return stream.fail('not that'); word += ` ${Buffer.from(bytes)}`; unsent--; stream.host.shared.changed(); }, 5);
     }};
   };
-  const host = new Host({args: ['page', 'offered'], schemes: {late}, out: (fd, bytes) => (fd === 1 ? said : told).push(bytes)});
+  const host = new Host({workers, args: ['page', 'offered'], schemes: {late}, out: (fd, bytes) => (fd === 1 ? said : told).push(bytes)});
   for (const name of ['word', 'gone', 'never']) host.offer(`/offered/${name}`, `late:${name}`);
   host.offer('/offered/news', 'late:news', true); host.offer_numbers('/offered/ports', 'late:ports');
   assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(told).toString());
   assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\nport late twice, 0 listed, none past the last: true\nlingers as a fifo\nnothing yet true\nnews came\nothers ran true\ncut short true by 2, then late twice\n');
   assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
+}
+
+/** A program that computes ends by a signal, where it has a worker. */
+async function computes() {
+  const said = [], host = new Host({workers: inWorker, args: ['page', 'computes'], out: (_, bytes) => { said.push(bytes); setTimeout(() => host.stop(2), 20); }});
+  await host.run(await WebAssembly.compile(readFileSync(program)));
+  assert.equal(host.stopped.signal, 2);
+  assert.equal(Buffer.concat(said).toString(), 'computes\n');
 }
 
 /** What a Blob held is gone once it is cut to nothing, whether it was read before or not, and what is cut in part stays. */
@@ -743,9 +764,13 @@ blobs();
 await calls();
 await kept();
 if (program) {
-  await programs();
-  await parts();
-  if (Host.PAUSES) await offered(); else console.log('host_check: files that the page answers were not tried: this Node cannot pause a program');
+  for (workers of [false, inWorker]) {
+    pools.delete('program');
+    await programs();
+    await parts();
+    if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers were not tried in one worker: this Node cannot pause a program');
+  }
+  await computes();
 }
 for (let seed = 1; seed <= Number(runs); seed++) {
   try { await stops(seed); } catch (error) {
