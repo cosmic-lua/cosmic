@@ -1,11 +1,15 @@
 # reading a spreadsheet
 
-An `.xlsx` file is a zip of XML parts: the workbook names its sheets, a
-relationships part says where each one is, a shared strings part holds
-the text of the cells, and each sheet holds its rows. This guide reads one
-with [`cosmic.zip`], [`cosmic.xml`], [`cosmic.url`] and [`cosmic.time`],
-in about 130 lines, dates included, and shows where a fuller
-reader would go on from there.
+An `.xlsx` file is a zip of XML parts:
+
+- The workbook lists its sheets.
+- A relationships part says where each one is.
+- A shared strings part holds the text of the cells.
+- Each sheet holds its rows.
+
+This guide reads an `.xlsx` file in about 130 lines, including dates,
+using [`cosmic.zip`], [`cosmic.xml`], [`cosmic.url`] and
+[`cosmic.time`]. It also shows where a fuller reader goes from there.
 
 ## a workbook to read
 
@@ -62,19 +66,20 @@ local book = assert(Zip.open_string(out:result()))
 
 ## parts and relationships
 
-A part is named by its path from the package's root, `/xl/workbook.xml`,
-and [`Zip.Reader`]'s `entry` opens it by that path less its first `/`,
-whatever its case, as part names match: here the workbook is stored as
-`xl/Workbook.xml`. Small parts are read whole with [`Xml.tree`].
+A part's path starts from the package's root, such as
+`/xl/workbook.xml`. [`Zip.Reader`]'s `entry` opens it without the
+leading `/` and ignores case, because part names match
+case-insensitively. Here the workbook is stored as `xl/Workbook.xml`.
+Small parts are read whole with [`Xml.tree`].
 
-A part's relationships sit beside it, in `_rels/<name>.rels`. Each
-names a target relative to the part, which [`Url.resolve`] resolves as a
-link is followed from a page. They are kept here in two maps: by id,
-which a sheet names, and by the last word of their type, which is how
-the workbook and the shared strings part are found. One that says
-`TargetMode="External"` names a URL outside the package, such as a
-hyperlink's, and is left out. The package's own relationships, at
-`/_rels/.rels`, say where the workbook is.
+A part's relationships sit beside it, in `_rels/<name>.rels`. Each gives
+a target relative to the part, which [`Url.resolve`] resolves as a link
+is followed from a page. This code stores them in two maps. One maps by
+id, which a sheet references, and the other maps by the last word of the
+type, which finds the workbook and the shared strings part. A
+relationship with `TargetMode="External"` points to a URL outside the
+package, such as a hyperlink, and is left out. The package's own
+relationships, at `/_rels/.rels`, say where the workbook is.
 
 ```teal continue
 local function part(name: string): Xml.Element
@@ -108,11 +113,11 @@ local rels = relationships(workbook_path)
 
 ## shared strings
 
-A cell of text holds the index of its string in the shared strings
-part, counted from 0. A string is one `t`, or runs of formatting, each
-`r` holding a `t`. A string may also carry a phonetic reading in `rPh`,
-which is not its text, so the `t` elements are joined by hand rather
-than with [`Xml.text`], which would take in the reading and any
+A cell of text holds the index of its string in the shared strings part,
+counted from 0. A string is one `t`, or runs of formatting, each `r`
+holding a `t`. A string may also carry a phonetic reading in `rPh`,
+which is not part of its text. The code joins the `t` elements by hand
+instead of using [`Xml.text`], which would include the reading and any
 whitespace between runs. A workbook with no text in its cells has no
 shared strings part.
 
@@ -141,26 +146,26 @@ end
 ## dates
 
 A date is a number, the days since 1899-12-30, with the time of day as
-its fraction; only its cell's style says it is a date. A cell's `s`
-indexes the `xf` elements of `cellXfs` in the styles part, and an `xf`'s
-`numFmtId` names its number format: one built in, of which 14 to 22, 45
-and 47 are dates and times, or one of the part's own `numFmt`s. One of
-those is a date when its code holds `d`, `m`, `y`, `h` or `s` outside
-its quoted text, its escaped (`\d`) and padding (`_d`, `*d`) characters
-and its `[...]` sections; one with `[h]`, `[m]` or `[s]`, as built-in 46
-is, shows elapsed time, a duration and no date. A cell is read as a date
-only when it holds a number: an error, such as `#N/A`, or a formula's
-text is written as it is. The time of day has no zone, so it is written
-without one.
+its fraction. Only a cell's style says it is a date. A cell's `s`
+indexes the `xf` elements of `cellXfs` in the styles part, and each
+`xf`'s `numFmtId` identifies its number format. Built-in formats 14 to
+22, 45 and 47 are dates and times, or the id can refer to one of the
+part's own `numFmt`s. A custom format is a date when its code holds `d`,
+`m`, `y`, `h` or `s` outside quoted text, escaped (`\d`) and padding
+(`_d`, `*d`) characters, and `[...]` sections. A format with `[h]`,
+`[m]` or `[s]`, like built-in 46, shows elapsed time, which is a
+duration and not a date. A cell is read as a date only when it holds a
+number. An error such as `#N/A`, or a formula's text, is written as it
+is. The time of day has no zone, so it is written without one.
 
-The days count from 1899-12-30, or, where the workbook's `workbookPr`
-says `date1904`, from 1904-01-01; [`Time.parse_date`] gives the first
-moment of either. Excel counts 1900 as a leap year, as Lotus 1-2-3 did:
-so a serial before 60 counts from a day later, and 60 itself is a
-February 29 that never was, which is written as Excel shows it. A
-serial under 1 is a time of day with no date, written as the time
-alone, and one under 0 is no date at all, written as its number, as
-Excel shows neither as a date.
+The days count from 1899-12-30, or from 1904-01-01 when the workbook's
+`workbookPr` says `date1904`. [`Time.parse_date`] gives the first moment
+of either. Excel counts 1900 as a leap year, as Lotus 1-2-3 did. Because
+of that, a serial before 60 counts from a day later, and 60 itself is a
+February 29 that never was, which is written as Excel shows it. A serial
+under 1 is a time of day with no date and is written as the time alone.
+A serial under 0 is not a date and is written as its number. Excel shows
+neither as a date.
 
 ```teal continue
 local date_styles: mut {integer: boolean} = {}
@@ -212,12 +217,17 @@ assert(date(132000, false) == "2261-05-26" and date(2958465, false) == "2958465"
 
 ## cells
 
-A cell's `r` names its place, `B2`: its letters are the column. Its
-`t` says what its `v` holds: `s` an index into the shared strings, `b`
-a boolean as 0 or 1, `inlineStr` text in an `is` element, and none at
-all a number, which its style may say is a date. A cell left empty is left out of its row, so a row is
-filled to each cell's column; a cell without an `r`, which a writer may
-leave out, is in the column after the one before it.
+A cell's `r` gives its place, such as `B2`, where the letters are the
+column. Its `t` says what the cell holds:
+
+- `s`: an index into the shared strings in `v`.
+- `b`: a boolean in `v`, as 0 or 1.
+- `inlineStr`: text in an `is` element.
+- No `t`: a number in `v`, which its style may say is a date.
+
+Empty cells are left out of their row, so the reader fills each row up
+to the cell's column. A writer may also leave out `r`, in which case the
+cell is in the column after the previous one.
 
 ```teal continue
 local function column(ref: string): integer
@@ -243,17 +253,21 @@ end
 
 ## rows
 
-A sheet can hold a great many rows, so it is read a row at a time:
-[`Xml.subtrees`] returns each `row` whole as the parser reaches its
-end, from the sheet's body read in chunks. Each row is written as CSV with
-[`Csv.encode`], which quotes a cell that holds a comma, a quote or a line
-break (Alt-Enter puts one in a cell), so the columns stay where they were.
-It ends the record with a line break, which `print` would double, so that
-is taken off. An empty row is left out as an empty cell is, so each
-record starts with the row's number, its `r`, and the rows left out
-between, or holding no cells, are records of their number alone. A row
-without an `r` is the one after the row before it, and one numbered at
-or before the row before it is refused, since a sheet's rows ascend.
+A sheet can hold many rows, so the reader processes it a row at a time.
+It reads the sheet's body in chunks, and [`Xml.subtrees`] returns each
+`row` whole as the parser reaches its end.
+
+Each row is written as CSV with [`Csv.encode`], which quotes any cell
+that holds a comma, a quote or a line break (Alt-Enter puts one in a
+cell) so the columns stay aligned. [`Csv.encode`] ends each record with
+a line break, which `print` would double, so that line break is
+stripped.
+
+Empty rows are left out like empty cells, so each record starts with the
+row's number (`r`). Rows left out in between, or holding no cells,
+become records of their number alone. A row without an `r` follows the
+previous row. A row numbered at or before the previous row is refused,
+because a sheet's rows ascend.
 
 ```teal continue
 for _, sheet in ipairs(Xml.children(assert(Xml.child(workbook, "sheets")), "sheet")) do

@@ -2,36 +2,38 @@
 
 <!-- policy: cpu_features = true -->
 
-Search a pile of text by meaning: embed each passage with a model, store
-the vectors in SQLite beside the text, and rank passages by distance to
-the embedding of the question. This guide builds that end to end with
-[`cosmic.sqlite`] and [`cosmic.vector`], from the provider's API call
-to a measured fast path. The SQL functions it uses are listed in the
-[SQL functions guide](sql.md#vector-search).
+To search text by meaning, embed each passage with a model, store the
+vectors in SQLite beside the text, and rank passages by distance to the
+question's embedding. This guide builds that pipeline end to end with
+[`cosmic.sqlite`] and [`cosmic.vector`], from the provider's API call to
+a measured fast path. The SQL functions it uses are listed in the [SQL
+functions guide](sql.md#vector-search).
 
 The examples run offline. A provider needs a key and the network, so a
-toy embedding stands in for it: each word gets one of 64 dimensions and
-a sign, both from its digest. Texts that share words point the same way. It knows
-nothing about meaning, but everything after the call is the real thing.
+toy embedding stands in for it. Each word gets one of 64 dimensions and
+a sign, both from its digest, so texts that share words point the same
+way. The toy embedding knows nothing about meaning, but everything after
+the call is the real thing.
 
 ## embeddings from an API
 
 An OpenAI-compatible `/v1/embeddings` endpoint takes a model name and a
-list of texts, and responds with one embedding per text. Ask for
-`encoding_format: "base64"`: the embedding then arrives as the base64 of
-its little-endian 32-bit floats, which is the blob [`cosmic.vector`]
+list of texts, and returns one embedding per text. Ask for
+`encoding_format: "base64"`. Each embedding then arrives as the base64
+of its little-endian 32-bit floats, which is the blob [`cosmic.vector`]
 and the SQL functions store. [`cosmic.http`] sends the request,
-[`cosmic.json`] writes and reads its JSON, and [`cosmic.codec`] decodes
-the embedding straight into one, with no list of numbers in between.
+[`cosmic.json`] writes and reads the JSON, and [`cosmic.codec`] decodes
+each embedding straight into that blob, with no list of numbers in
+between.
 
 A provider caps the number of texts in one request, so `embed_all` sends
-them in batches. A server that ignores `encoding_format` sends back float
-arrays; the shape check then fails with its message instead of storing
-garbage.
+them in batches. A server that ignores `encoding_format` sends back
+float arrays. The shape check then fails with its message instead of
+storing garbage.
 
-This example is compiled but not run, since it calls a provider, so the
-request has not been tried against a live one. Check the field names
-against the provider's documentation.
+This example is compiled and not run, because it calls a provider. The
+request has not been tried against a live provider, so check the field
+names against the provider's documentation.
 
 ```teal
 local Clock = require("cosmic.clock")
@@ -142,23 +144,23 @@ Keep the model name and the dimension count with the vectors. Two
 models' embeddings are unrelated even when they have the same length, so
 a distance between them is a number with no meaning. Distances between
 vectors of different lengths are refused, but only the model column
-stops the silent mistake. The schema below has one, and every search
-filters on it.
+stops the silent mistake. The schema below has a model column, and every
+search filters on it.
 
 Some models, such as OpenAI's `text-embedding-3` family, are trained so
-that the first dimensions of an embedding stand alone. A shorter vector
-for a smaller table comes from the client, `subvector(embedding, 1, 256)`
-re-normalized, or from the server: the request's `dimensions` parameter
-asks it to truncate. Either way, record the shortened length as that
-model's dimensions.
+that the first dimensions of an embedding stand alone. You can shorten a
+vector for a smaller table on the client or on the server. On the
+client, re-normalize `subvector(embedding, 1, 256)`. On the server, pass
+the `dimensions` parameter in the request. Either way, record the
+shortened length as that model's dimensions.
 
 ## chunking
 
-Embed passages, not whole files: a model sees a limited input, and an
+Embed passages, not whole files. A model sees a limited input, and an
 embedding of a long text blurs its parts. This chunker joins paragraphs
-(split at blank lines) up to a size limit. A passage keeps its
-byte offsets into the source, so a hit can be shown in place. A single
-paragraph longer than the limit stays whole; a program with such
+(split at blank lines) up to a size limit. A passage keeps its byte
+offsets into the source, so a hit can be shown in place. A single
+paragraph longer than the limit stays whole. A program with such
 paragraphs splits them at sentences.
 
 ```teal
@@ -206,23 +208,23 @@ end
 
 Four tables hold a corpus.
 
-- `embedding_models` names each model once, with its dimensions.
-- `chunks` holds a passage, where it came from (`doc`, `start`,
-  `stop`), the model that embedded it and the embedding. A `NULL`
-  embedding is a passage not yet embedded.
-- `chunks_fts` is an FTS5 index of the text, for keyword search. It
-  keeps no second copy of the text: `content='chunks'` reads it from
-  the table.
-- `chunk_bits` holds a bit vector of every embedding, in a table of
-  its own. A 768-dimension embedding is 3 KB, about a whole page of the
-  file, so a scan of `chunks` reads a page per row whichever column it
-  asks for. A bit vector is 96 bytes, which packs about 40 rows to a
-  page, so the first pass of a binary search never touches the floats.
+- `embedding_models` lists each model once, with its dimensions.
+- `chunks` holds a passage, where it came from (`doc`, `start`, `stop`),
+  the model that embedded it and the embedding. A `NULL` embedding is a
+  passage not yet embedded.
+- `chunks_fts` is an FTS5 index of the text for keyword search. It keeps
+  no second copy of the text. `content='chunks'` reads the text from
+  `chunks`.
+- `chunk_bits` holds a bit vector of every embedding in a table of its
+  own. A 768-dimension embedding is 3 KB, about one database page, so a
+  scan of `chunks` reads a page per row whichever column it asks for. A
+  bit vector is 96 bytes, which packs about 40 rows to a page, so the
+  first pass of a binary search never touches the floats.
 
-Triggers keep the last two in step with `chunks`, so inserting a chunk
-is one statement, and so is embedding a passage later or editing one.
-The embedding is normalized as it is stored, which makes the
-inner product the cosine, so either ranks the rows.
+Triggers keep `chunks_fts` and `chunk_bits` in step with `chunks`.
+Inserting a chunk, editing a chunk, or embedding a passage later is one
+statement. Each embedding is normalized as it is stored, which makes the
+inner product equal to the cosine, so either ranks the rows.
 
 The toy embedding comes first, then the schema and a first corpus of
 three documents.
@@ -327,8 +329,8 @@ print("chunks", ids(db, "SELECT count(*) FROM chunks", {})[1])
 
 SQLite does not check the dimensions `embedding_models` records. Give
 each search its model's id, as the queries below do. A program that
-keeps vectors of two models in one table indexes `model`; one that
-keeps many may use a table for each.
+keeps vectors of two models in one table indexes `model`. A program that
+keeps many models may use a table for each.
 
 ## queries
 
@@ -353,14 +355,16 @@ local in_space = ids(db, [[
 print("nearest", table.concat(nearest, " "), "in space", table.concat(in_space, " "))
 ```
 
-The binary first pass keeps the 200 chunks whose bit vectors are
-nearest in Hamming distance, then ranks only those by their floats. The
-stored vectors are normalized, so the inner product of a normalized
-query ranks them as the cosine does. The pass is approximate: measure
-its recall, as the last section shows. Measured once on a
-4-core 2.1 GHz Xeon, with a synthetic corpus of 100,000 chunks of 768
-dimensions (no benchmark in the tree repeats it), it took 10 ms, where ranking all the floats by inner product took 91 ms, and by
-cosine 120 ms.
+The binary first pass keeps the 200 chunks whose bit vectors are nearest
+in Hamming distance, then ranks only those by their floats. The stored
+vectors are normalized, so the inner product of a normalized query ranks
+them as the cosine does. The pass is approximate. Measure its recall, as
+the last section shows.
+
+On a synthetic corpus of 100,000 chunks of 768 dimensions on a 4-core
+2.1 GHz Xeon, this pass took 10 ms. Ranking all the floats took 91 ms by
+inner product and 120 ms by cosine. This was measured once, and no
+benchmark in the tree repeats it.
 
 ```teal continue
 local by_bits = ids(db, [[
@@ -395,15 +399,16 @@ assert(db:run("UPDATE chunks SET embedding = l2_normalize(?1) WHERE id = ?2",
 print("late", before, nearest_bits() == late_id)
 ```
 
-Hybrid search blends meaning with keywords: a rare word or a name is
-what keywords find, and an embedding blurs. Reciprocal rank fusion
-needs no common scale. Each list gives a chunk `1 / (60 + rank)`, and
-the chunk with the most in total wins, so one that is high in both lists
-beats one that leads a single list. FTS5's `rank` orders its matches by
-`bm25`, and the full-text index knows no models, so the keyword list
-keeps only the rows of this one. A `LIMIT` over a window function keeps
-rows in no guaranteed order, so each list sorts by its position before
-it cuts.
+Hybrid search blends meaning with keywords. Keywords find a rare word or
+a name that an embedding blurs. Reciprocal rank fusion needs no common
+scale. Each list gives a chunk `1 / (60 + rank)`, and the chunk with the
+highest total wins. A chunk that ranks high in both lists beats a chunk
+that leads only one.
+
+FTS5's `rank` orders its matches by `bm25`. The full-text index knows no
+models, so the keyword list keeps only the rows for the chosen model. A
+`LIMIT` over a window function keeps rows in no guaranteed order, so
+each list sorts by its position before the `LIMIT`.
 
 ```teal continue
 local hybrid = ids(db, [[
@@ -444,33 +449,34 @@ print("like 1", table.concat(like, " "))
 ## the corpus in memory
 
 Scanning a table reads a page per row. For a corpus that is searched
-many times, load it once with [`Vector.load`], which keeps every embedding
-in one buffer, and search that. A search then scores contiguous floats
-and keeps the best `k` in a small heap, with no SQLite in the loop. A tie
-goes to the lower id, so a result is stable.
+many times, load it once with [`Vector.load`], which keeps every
+embedding in one buffer, and search the buffer. A search then scores
+contiguous floats and keeps the best `k` in a small heap, with no SQLite
+in the loop. A tie goes to the lower id, so a result is stable.
 
 [`Vector.load`] runs the query and reads each row as an id and a vector
 blob. When the query returns no rows, `load` returns nil with a message,
 because a corpus takes its dimensions from its first vector. The query
-keeps `embedding IS NOT NULL` because a passage not yet embedded has no
-blob, and `load` refuses a row without one rather than skip it.
+includes `embedding IS NOT NULL` because a passage not yet embedded has
+no blob, and `load` refuses a row without a blob rather than skipping
+it.
 
-On 100,000 chunks of 768 dimensions (a 300 MB buffer), on a 4-core
-Xeon at 2.1 GHz, best of five:
+On 100,000 chunks of 768 dimensions (a 300 MB buffer), on a 4-core Xeon
+at 2.1 GHz, best of five:
 
-- an exact search by inner product takes 57 ms, by cosine 66 ms. The
+- An exact search takes 57 ms by inner product and 66 ms by cosine. The
   same search in SQL took 91 ms and 120 ms. The scan is bound by memory
-  bandwidth;
-- with `candidates = 200` the corpus first picks that many by their
-  sign bits, which it builds once and keeps, then scores only those:
-  4.1 ms by inner product and 2.5 ms by cosine.
+  bandwidth.
+- With `candidates = 200`, the corpus first picks 200 rows by their sign
+  bits, which it builds once and keeps. It then scores only those rows,
+  taking 4.1 ms by inner product and 2.5 ms by cosine.
 
-`search` ranks by inner product unless `metric` says `"cosine"` or
-`"l2"`, so store normalized vectors, as above. `allow` takes the ids a
-SQL `WHERE` chose, for the filters SQL is good at. The corpus is a
-snapshot: it does not see later inserts or deletes, so add new chunks
-with `corpus:add` and reload after deletes, or filter a stale one with
-`allow`.
+`search` ranks by inner product unless `metric` is `"cosine"` or `"l2"`,
+so store normalized vectors, as above. `allow` takes the ids a SQL
+`WHERE` chose, for the filters SQL is good at. The corpus is a snapshot
+and does not see later inserts or deletes. Add new chunks with
+`corpus:add`. After deletes, reload the corpus or filter out stale ids
+with `allow`.
 
 ```teal continue
 local corpus = assert(Vector.load(db,
@@ -485,17 +491,17 @@ print("corpus", table.concat(exact.ids, " "), "candidates", table.concat(quick.i
 
 ## smaller storage
 
-A corpus holds its vectors as 32-bit floats unless `storage` says
-otherwise, to [`Vector.load`] or [`Vector.corpus`]. `"f16"` keeps 16-bit
-floats and `"int8"` keeps one signed byte per dimension with a scale per
-vector. `corpus:add` converts the f32 vector it is given, and
-the query stays f32. Every option of `search` works as before. A scan
-reads fewer bytes, so it is faster.
+A corpus holds its vectors as 32-bit floats unless you pass `storage` to
+[`Vector.load`] or [`Vector.corpus`]. `"f16"` keeps 16-bit floats, and
+`"int8"` keeps one signed byte per dimension with a scale per vector.
+`corpus:add` converts the f32 vector it receives, and the query stays
+f32. Every option of `search` works as before. A scan reads fewer bytes,
+so it is faster.
 
-On 100,000 chunks of 768 dimensions on the Xeon above, with clustered
-synthetic vectors and 20 queries, best of five (the buffers double as a
-corpus grows, so a corpus built by many adds holds up to twice its
-rows' size, and these held 100,000 of 131,072):
+The table below measures 100,000 chunks of 768 dimensions on the Xeon
+above, with clustered synthetic vectors and 20 queries, best of five.
+Buffers double as a corpus grows, so a corpus built by many adds holds
+up to twice its rows' size. These corpora held 100,000 of 131,072 slots:
 
 | storage | held per vector | exact search, inner product | top-10 shared with f32 |
 | ------- | --------------- | --------------------------- | ---------------------- |
@@ -504,7 +510,7 @@ rows' size, and these held 100,000 of 131,072):
 | `"int8"`| 1,159 bytes     | 4 to 8 ms (12 to 18 without VNNI) | 97.5% to 98%     |
 
 The f16 and int8 corpora fit this processor's 260 MB cache and the f32
-one does not, so part of their lead is the machine's.
+corpus does not, so part of their lead is the machine's.
 
 Choose by what the corpus costs and what a missed neighbour costs:
 
@@ -512,26 +518,29 @@ Choose by what the corpus costs and what a missed neighbour costs:
   program ranks by a score it shows to the digit, or when its numbers
   are large (see f16).
 - **`"f16"`** halves the memory and finds the same neighbours. A half
-  has 11 significant bits, which an embedding rarely needs. It holds magnitudes up to 65504, and `add` raises on a
-  number of 65520 or more instead of storing infinity, as pgvector's
-  `halfvec` refuses it. Numbers under 2.9e-8 become zero. It is the usual
-  choice for a corpus that is too big for f32.
-- **`"int8"`** is a quarter of the memory and the fastest scan, and
-  loses a few of the top 10. Each vector is stored as `round(x / scale)`
-  with `scale = max|x| / 127`, so its error is under half a scale in each
-  number, and the query is quantized the same way. Scores are then close
-  to f32's but not equal (the cosine of a vector with itself is 1 to
-  about six digits). Use it for a corpus that must fit in memory or for
-  speed, and measure the recall on real queries (next sections). When a
-  missed neighbour matters, ask it for several times the `k` and rank
-  those rows again in SQL with `inner_product(embedding, ?1)` on the
-  f32 blobs, which `WHERE id IN (...)` limits to a few rows.
+  has 11 significant bits, which an embedding rarely needs. It holds
+  magnitudes up to 65504. `add` raises on a number of 65520 or more
+  instead of storing infinity, as pgvector's `halfvec` refuses it.
+  Numbers under 2.9e-8 become zero. It is the usual choice for a corpus
+  that is too big for f32.
+- **`"int8"`** uses a quarter of the memory and has the fastest scan,
+  and loses a few of the top 10. Each vector is stored as
+  `round(x / scale)` with `scale = max|x| / 127`, so its error is under
+  half a scale per number. The query is quantized the same way. Scores
+  are close to f32's but not equal (the cosine of a vector with itself
+  is 1 to about six digits). Use it for a corpus that must fit in memory
+  or for speed, and measure the recall on real queries (next sections).
+  When a missed neighbour matters, ask `search` for several times `k`
+  rows. Then rank those rows again in SQL with
+  `inner_product(embedding, ?1)` on the f32 blobs, limited by
+  `WHERE id IN (...)`.
 
-A corpus of `"f16"` or `"int8"` makes the bit vectors of `candidates`
-when a row is added, from the f32 vector, because it keeps no f32 vector
-to make them from later. They take one bit per dimension (96 bytes at 768
-dimensions) in every row, where an f32 corpus builds them on the first
-search that asks. [`Vector.kmeans`] clusters a corpus of any storage.
+An `"f16"` or `"int8"` corpus builds the bit vectors for `candidates`
+from the f32 vector when a row is added. It cannot build them later
+because it keeps no f32 vector. These bit vectors take one bit per
+dimension (96 bytes at 768 dimensions) in every row, whereas an f32
+corpus builds them on the first search that asks. [`Vector.kmeans`]
+clusters a corpus of any storage.
 
 ```teal continue
 local small = assert(Vector.load(db,
@@ -543,19 +552,22 @@ print("int8", table.concat(approx.ids, " "), small.storage)
 
 ## packed rows
 
-A scan of `chunks` reads a page per row, and [`Vector.load`] reads rows one
-at a time, so a program pays seconds of load before its first search.
-A packed row holds many vectors: `vector_block` packs the rows of a
-group into one blob, a block, and `vector_block_search` returns the
-nearest rows of each block, so a search straight from the database reads
-a row for a few dozen vectors and the arithmetic is nearly all that is
-left. [`Vector.load_blocks`] fills a corpus from the blocks, without
-reading the vectors one by one. The [SQL functions guide](sql.md#packed-rows)
-documents both and the layout of a block.
+A scan of `chunks` reads a page per row, and [`Vector.load`] reads rows
+one at a time. Because of that, a program pays seconds of load time
+before its first search.
 
-On 100,000 chunks of 768 dimensions on the Xeon above, in memory with a
-warm page cache, best of five. Every packed number is for the block size
-the next paragraphs recommend:
+A packed row (a block) holds many vectors in one blob. `vector_block`
+packs the rows of a group into a block, and `vector_block_search`
+returns the nearest rows of each block. A search straight from the
+database then reads one row for a few dozen vectors, so the arithmetic
+is nearly all that remains. [`Vector.load_blocks`] fills a corpus from
+blocks without reading vectors one by one. The [SQL functions
+guide](sql.md#packed-rows) documents both functions and the layout of a
+block.
+
+The table below shows the best of five runs on 100,000 chunks of 768
+dimensions on the Xeon above, in memory with a warm page cache. Each
+packed number uses the block size that the next paragraphs recommend:
 
 | storage | block size, 4 KB pages / 64 KB pages | per-row SQL scan | packed SQL scan | corpus search | [`Vector.load`] | [`Vector.load_blocks`] |
 | ------- | ------------------------------------ | ---------------- | --------------- | ------------- | ------------- | -------------------- |
@@ -563,45 +575,49 @@ the next paragraphs recommend:
 | `"f16"` | 16 / 32 vectors                      | (f32 only)       | 46 ms / 34 ms   | 21 ms         | 1.4 s         | 0.32 s               |
 | `"int8"`| 32 / 64 vectors                      | (f32 only)       | 26 ms / 19 ms   | 9 ms          | 1.2 s         | 0.17 s               |
 
-The per-row scan is `ORDER BY inner_product(embedding, ?1) DESC LIMIT 10` on
-4 KB pages (77 ms on 64 KB pages); `cosine_distance` takes 122 ms, and
-`vector_block_search` the same time for either metric. [`Vector.load`] is from
-the same f32 rows into a corpus of the storage in the row.
+The per-row scan runs
+`ORDER BY inner_product(embedding, ?1) DESC LIMIT 10` on 4 KB pages (77
+ms on 64 KB pages). `cosine_distance` takes 122 ms, and
+`vector_block_search` takes the same time for either metric.
+[`Vector.load`] reads those same f32 rows into a corpus that uses the
+storage listed in the row.
 
-- The per-row SQL scan can only hold f32, so it is the baseline of every
-  row. The SQL scan of packed `int8` is about 3.3 to 4 times faster
-  than it, `f16` 1.9 to 2.3 times, and `f32` no faster: the scan
-  is then bound by copying 300 MB out of the page cache, which packing
-  does not shrink. Pack f16 or int8 for a search in SQL; pack f32 only
-  to load it faster.
-- The corpus is still the fastest search. Packed rows cost a copy of
-  the blocks out of the page cache on top of the same arithmetic, and
-  the corpus keeps its vectors where it can reach them.
-- `load_blocks` is 4 to 7 times faster than `load` in every storage: it copies a block's buffers into the
-  corpus whole where `load` converts and appends a vector at a time. A
-  corpus from blocks makes the bit vectors of `candidates` from the
-  numbers the blocks hold, so in an `int8` corpus its first pass can keep
-  other rows than one `load` makes from the f32 vectors: a small positive
-  number that its code rounds to 0 has a 0 bit.
+- The per-row SQL scan only supports f32, so it is the baseline for
+  every row. Compared to it, a packed SQL scan is about 3.3 to 4 times
+  faster for `int8`, 1.9 to 2.3 times faster for `f16`, and no faster
+  for `f32`. An `f32` scan is bound by copying 300 MB out of the page
+  cache, which packing does not shrink. Pack f16 or int8 to search in
+  SQL. Pack f32 only to load it faster.
+- The corpus is still the fastest search. Packed rows copy the blocks
+  out of the page cache on top of the same arithmetic, while the corpus
+  keeps its vectors where it can reach them.
+- `load_blocks` is 4 to 7 times faster than `load` in every storage. It
+  copies a block's buffers into the corpus whole, whereas `load`
+  converts and appends one vector at a time. A corpus from blocks builds
+  the bit vectors for `candidates` from the numbers in the blocks. In an
+  `int8` corpus, the first pass can keep different rows than a corpus
+  that `load` builds from f32 vectors, because a small positive number
+  that rounds to 0 gets a 0 bit.
 
-A block is read into a buffer of its own before it is searched, and how
-SQLite does that decides the size to pack:
+SQLite reads each block into its own buffer before searching it, and how
+SQLite manages that buffer decides the block size:
 
-- A value that fits in the page it is stored on is copied into a buffer
-  the statement keeps and reuses, so an `int8` block of 64 vectors of 768
-  dimensions (50 KB) in a database of 64 KB pages scans fastest.
-  `PRAGMA page_size = 65536` before the first table, or in a database of
-  its own, `ATTACH 'blocks.db' AS packed` then `PRAGMA packed.page_size =
-  65536`, which leaves `chunks` in 4 KB pages.
-- In 4 KB pages a block spans overflow pages and each read allocates a
-  fresh buffer. Blocks of 12 to 25 KB scanned fastest there (16 to 32 `int8`
-  vectors of 768 dimensions, 8 to 16 `f16`); at 50 KB a scan took twice
-  as long.
+- When a value fits in the page it is stored on, SQLite copies it into a
+  buffer that the statement keeps and reuses. An `int8` block of 64
+  vectors of 768 dimensions (50 KB) in a database of 64 KB pages scans
+  fastest. Run `PRAGMA page_size = 65536` before creating the first
+  table. You can also put blocks in their own database with
+  `ATTACH 'blocks.db' AS packed` and `PRAGMA packed.page_size = 65536`,
+  which leaves `chunks` in 4 KB pages.
+- In 4 KB pages, a block spans overflow pages and each read allocates a
+  fresh buffer. Blocks of 12 to 25 KB scan fastest there (16 to 32
+  `int8` vectors of 768 dimensions, or 8 to 16 `f16` vectors). At 50 KB,
+  a scan takes twice as long.
 
-Measured sizes are in the table. Use the largest block that stays within
-the limit of its page size. A bigger block is not slower to search, but
-a rebuild after a change writes it all again, and a smaller block lets
-a `WHERE` on the block table drop more of the corpus.
+The table gives the measured sizes. Use the largest block that stays
+within the limit of its page size. A bigger block is not slower to
+search, but a rebuild after a change rewrites the whole block. A smaller
+block also lets a `WHERE` on the block table drop more of the corpus.
 
 ```teal continue
 -- Four passages to a block by id range, so a change to one passage
@@ -658,17 +674,19 @@ local loaded = assert(Vector.load_blocks(db,
 print("loaded", loaded:count(), loaded.storage, assert(loaded:search(asked, 1)).ids[1] == newest)
 ```
 
-The blocks are a copy: `chunks` stays the table of record, and a block
-can be thrown away and made again from it at about a second per 100,000
-vectors of `int8`. A program that never changes a corpus packs it once.
-One that does keeps the unpacked rows in the query above and packs
-them in the background; the query is exact over both. A filter on a
-column of `chunks` that is not in the block table (a `doc`) cannot be
-applied to a block: put the column into the block table and group by it
-(`GROUP BY model, doc, id / 4`), as the SQL guide's example does with a
-tenant. The first-pass `candidates` of a corpus has no packed form: the
-blocks scan every vector they hold, which at these sizes costs less than
-the first pass saved.
+The blocks are a copy, so `chunks` stays the table of record. You can
+discard a block and rebuild it from `chunks` at about a second per
+100,000 `int8` vectors. A program that never changes a corpus packs it
+once. A program that updates the corpus keeps the unpacked rows in the
+query above and packs them in the background. The query is exact over
+both.
+
+You cannot filter a block by a column of `chunks` that is not in the
+block table (such as `doc`). Put that column into the block table and
+group by it (`GROUP BY model, doc, id / 4`), as the SQL guide's example
+does with a tenant. Packed blocks have no first-pass `candidates`
+option. Instead, a block scan checks every vector it holds, which at
+these sizes costs less than the first pass saves.
 
 ## a large corpus
 
@@ -825,16 +843,16 @@ for _, candidates in ipairs({ 100, 200, 400 }) do
 end
 ```
 
-Use queries the program will see, not rows of the corpus: a stored row
-is its own nearest neighbour, and flatters the result. The toy
-embedding's 64 sparse dimensions leave the sign bits little to go on,
-which is why `candidates` must be so large above, and its scores tie
-heavily, so a neighbour that ties the cut-off may fall either side of it
-and counts as a miss. The recall on a real model's embeddings is for
-the caller to measure. A recall of 0.95 for the top 10 means about one
-in twenty true neighbours is missed, and the missed ones tend to be the
-lower-ranked. Raise `candidates` or the probes until the recall meets
-the program's target, and time the search at that setting.
+Use queries the program will see, not rows of the corpus. A stored row
+is its own nearest neighbour and flatters the result. The toy
+embedding's 64 sparse dimensions give the sign bits little to go on,
+which is why `candidates` must be so large above. Its scores also tie
+heavily, so a neighbour that ties the cut-off can fall on either side
+and count as a miss. Measure recall on a real model's embeddings. A
+recall of 0.95 for the top 10 means about one in twenty true neighbours
+is missed, and the missed ones tend to be lower-ranked. Raise
+`candidates` or the probes until recall meets the program's target, then
+time the search at that setting.
 
 Running the examples above, in order, prints:
 
