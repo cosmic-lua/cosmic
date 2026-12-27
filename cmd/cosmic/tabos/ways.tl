@@ -4,8 +4,8 @@
 --- A host and a path are given as the browser reads them, since the browser is what goes there.
 
 local Failure = require("cosmic.failure")
-local HostName = require("internal.cosmic.host_name")
-local Ip = require("internal.cosmic.ip")
+local HostName = require("cosmic.net.host_name")
+local Ip = require("cosmic.net.ip")
 local Packet = require("cosmic.netstack.packet")
 local String = require("cosmic.string")
 

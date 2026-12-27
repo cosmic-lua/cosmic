@@ -1,6 +1,6 @@
---- Holds [`internal.cosmic.host_name`]: which hosts are this machine's or its own network's, and which names lie under a domain.
+--- Holds [`cosmic.net.host_name`]: which hosts are this machine's or its own network's, and which names lie under a domain.
 
-local HostName = require("internal.cosmic.host_name")
+local HostName = require("cosmic.net.host_name")
 
 local function test_what_is_this_machines_or_its_networks()
   for _, host in ipairs({ "nas", "NAS.", "localhost", "a.localhost", "printer.local.", "0.0.0.0", "10.1.2.3", "10.0.0.1.", "127.0.0.1.", "127.0.0.2", "169.254.169.254",

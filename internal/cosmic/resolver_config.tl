@@ -6,7 +6,7 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Rand = require("cosmic.rand")
 local sys = require("cosmic.sys")
 

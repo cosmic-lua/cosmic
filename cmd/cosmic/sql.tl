@@ -50,7 +50,7 @@ local dataset = require("internal.build.dataset")
 local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local work = require("internal.build.work")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local plural = require("internal.build.plural")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")

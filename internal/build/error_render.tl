@@ -22,7 +22,7 @@ local RemovedFix = require("internal.build.removed_fix")
 local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local symbols = require("internal.cosmic.symbols")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 
 local record ErrorRender
   --- The databases a pointer looks a name up in, and whether each is read as the public standard library, asked for only

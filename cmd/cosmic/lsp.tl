@@ -1,7 +1,7 @@
 --- The `lsp` verb: its command line, which says where [`internal.build.lsp`]'s server listens.
 
 local Flags = require("cosmic.flags")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Net = require("cosmic.net")
 local Verb = require("cmd.cosmic.help.lsp")
 local bare = require("internal.build.bare")

@@ -2,7 +2,7 @@
 --- its summary start with it, whichever module of the run says them.
 
 local logger = require("internal.build.logger")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 
 local record voice
   --- The verb that runs.

@@ -1,7 +1,7 @@
 --- The prefix table: the longest prefix holding an address gives its
 --- value, and one taken out leaves the others, whatever shares its length.
 
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local PrefixTable = require("internal.cosmic.prefix_table")
 
 local function prefix(text: string): Ip.Prefix

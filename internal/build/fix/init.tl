@@ -98,7 +98,7 @@ local MarkedFiles = require("internal.build.marked_files")
 local Markers = require("internal.build.markers")
 local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 
 local logger = require("internal.build.logger")
 local progress = require("internal.build.progress")

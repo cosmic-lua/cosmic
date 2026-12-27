@@ -14,7 +14,7 @@ local Key = require("cosmic.key")
 local Rand = require("cosmic.rand")
 local Stored = require("cmd.cosmic.tabos.store")
 local Talk = require("cmd.cosmic.tabos.talk")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 
 --- What the page gives.
 local record Asked

@@ -6,7 +6,7 @@
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 
 --- The lines `log:say` was given while they are held ([`logger.hold`]), or nil where they are written.
 local record Holding

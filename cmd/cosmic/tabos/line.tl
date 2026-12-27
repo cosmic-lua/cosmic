@@ -2,7 +2,7 @@
 
 local Complete = require("internal.shell.complete")
 local Syntax = require("internal.shell.syntax")
-local Whose = require("internal.shell.whose")
+local Prompt = require("cosmic.prompt")
 
 --- The most bytes that make a line.
 local MOST <const> = 2000
@@ -154,10 +154,10 @@ function Line.pieces(commands: {string}, programs: string, folder: string, paths
     local path = if home ~= nil then home elseif at ~= nil then at .. "/" .. name else name end
     return there[path:gsub("^%./", ""):gsub("/%./", "/"):gsub("/$", "")] == true
   end
-  local place: Whose.Place = { names = Complete.everywhere(programs), own = {}, file = file, replies = false }
+  local place: Prompt.Place = { names = Complete.everywhere(programs), own = {}, file = file, replies = false }
   for i, line in ipairs(commands) do
     local starred = line:match("^✦%s*(.+)$")
-    pieces[i] = if starred ~= nil then { line = starred, words = true } else { line = line, words = Whose.agents(line, place) } end
+    pieces[i] = if starred ~= nil then { line = starred, words = true } else { line = line, words = Prompt.for_agent(line, place) } end
   end
   return pieces
 end

@@ -20,7 +20,7 @@
 
 local Cipher = require("cosmic.cipher")
 local Failure = require("cosmic.failure")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Rand = require("cosmic.rand")
 
 local MAGIC <const> = "TS\xf0\x9f\x92\xac"

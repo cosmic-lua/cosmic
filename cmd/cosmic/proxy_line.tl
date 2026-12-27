@@ -2,7 +2,7 @@
 --- the files it reads its secrets from.
 
 local Fs = require("cosmic.fs")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Net = require("cosmic.net")
 
 local record ProxyLine

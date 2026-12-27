@@ -80,7 +80,7 @@ local AllowedIps = require("cosmic.wireguard.device.allowedips")
 local Noise = require("cosmic.wireguard.device.noise")
 local Replay = require("cosmic.wireguard.device.replay")
 local Heap = require("internal.cosmic.heap")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Tickers = require("internal.cosmic.ticker")
 
 local SECOND <const> = 1000000000

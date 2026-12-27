@@ -21,7 +21,7 @@ local Shells = require("internal.shell.shell")
 local Signal = require("cosmic.signal")
 local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local type Words = require("internal.shell.words")
 local sys = require("cosmic.sys")
 

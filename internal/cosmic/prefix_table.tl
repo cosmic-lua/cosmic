@@ -1,7 +1,7 @@
 --- A table of IP prefixes, each with a value, that finds the longest one
 --- holding an address: what WireGuard's AllowedIPs route by, and a
 --- tailnet node's packet filter tests addresses against. A prefix is
---- [`internal.cosmic.ip`]'s.
+--- [`cosmic.net.ip`]'s.
 ---
 --- A lookup tries each prefix length in use, longest first, as one table
 --- lookup each, so it costs the number of distinct lengths, not of
@@ -12,7 +12,7 @@
 ---     PrefixTable.put(table, assert(Ip.prefix("10.0.0.0/8")), "a")
 ---     assert(PrefixTable.lookup(table, "\10\1\2\3") == "a")
 
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 
 local record PrefixTable
   --- One family's prefixes.

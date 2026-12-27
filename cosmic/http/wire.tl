@@ -15,7 +15,7 @@
 
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Number = require("cosmic.number")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")

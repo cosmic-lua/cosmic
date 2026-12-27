@@ -1,10 +1,17 @@
---- Whether a line typed at a prompt is a command or words for an agent, at a prompt that takes both.
+--- @public
+--- Whether a line typed at a prompt is a command or words for an agent, at a prompt that takes both, as that of `cosmic sh`
+--- does where an agent listens.
 ---
 --- What the shell can run stays the shell's, and so does what was meant for it: a line with syntax or an option, and a
---- name that is one letter off. So a slip of a key costs nothing. The caller shows the answer before the line is
+--- name that is one letter off. So a slip of a key costs nothing. Show the answer before the line is
 --- entered, as no rule reads every line right.
+---
+---     local place: Prompt.Place = { names = { cat = true, wc = true }, own = {}, replies = false,
+---       file = function(name: string): boolean return name == "notes.md" end }
+---     assert(Prompt.for_agent("what does this folder hold?", place))
+---     assert(not Prompt.for_agent("cat notes.md | wc -l", place))
 
-local record Whose
+local record Prompt
   --- What the shell knows of where the line is typed.
   record Place
     --- Whether the shell runs something by this name.
@@ -95,7 +102,7 @@ local function slip(first: string, names: {string: boolean}, short: boolean): bo
 end
 
 --- Whether `line` is words for the agent, and no command.
-function Whose.agents(line: string, place: Whose.Place): boolean
+function Prompt.for_agent(line: string, place: Prompt.Place): boolean
   local text = (line:match("^%s*(.-)%s*$") or ""):gsub("\u{2019}", "'")
   -- An address holds signs that mean nothing in it.
   local bare = text:gsub("%f[%w]%a+://%S+", "address")
@@ -166,4 +173,4 @@ function Whose.agents(line: string, place: Whose.Place): boolean
   return joins > 0 or asks or (files == 0 and #words > 3)
 end
 
-return Whose
+return Prompt

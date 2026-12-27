@@ -2,7 +2,7 @@
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local invoke = require("cmd.cosmic.invoke")
 
 --- Sets a terminal's title, turns the text around, and starts a control sequence in one character.

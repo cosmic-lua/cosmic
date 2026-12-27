@@ -37,7 +37,7 @@
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")

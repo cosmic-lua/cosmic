@@ -1,4 +1,4 @@
---- The words for an agent that a shell's prompt at a terminal takes beside commands: whose a line is ([`internal.shell.whose`]),
+--- The words for an agent that a shell's prompt at a terminal takes beside commands: whose a line is ([`cosmic.prompt`]),
 --- and the `cosmic agent ask` that a line of words runs, in one session for each shell.
 
 local Auth = require("cosmic.agent.auth")

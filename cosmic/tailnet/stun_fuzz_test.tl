@@ -8,7 +8,7 @@ local Fuzz = require("cosmic.fuzz")
 local Stun = require("cosmic.tailnet.stun")
 local Test = require("cosmic.test")
 local fuzz_fixture = require("internal.build.fuzz_fixture")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 
 Test.policy{}
 

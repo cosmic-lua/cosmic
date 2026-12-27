@@ -23,7 +23,7 @@
 --- @computes
 
 local Failure = require("cosmic.failure")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local raw = require("internal.cosmic.text")
 local String = require("cosmic.string")
 

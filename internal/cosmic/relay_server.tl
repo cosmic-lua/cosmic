@@ -131,7 +131,7 @@
 
 local Clock = require("cosmic.clock")
 local Hash = require("cosmic.hash")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Log = require("cosmic.log")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")

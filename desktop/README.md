@@ -21,7 +21,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   the question is kept in the window's folder until they say something. The list in its bar holds the models that
   `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
 - [`prompt.js`] has a terminal's prompt take plain words for the agent beside commands, once there is a key. The shell says whose
-  a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
+  a line is ([`prompt.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one.
 - `read -s NAME` in the shell and [`cosmic.terminal`] in a program ask for a secret: while they have the stream `hidden:` open, the terminal has its field for a password,
@@ -326,6 +326,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
 [`program.js`]: ../cmd/cosmic/static/desktop/program.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
+[`prompt.tl`]: ../cosmic/prompt.tl
 [`questions.js`]: ../cmd/cosmic/static/desktop/questions.js
 [`session.js`]: ../cmd/cosmic/static/desktop/session.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
@@ -389,5 +390,4 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js
 [`voice-worker.js`]: ../cmd/cosmic/static/desktop/voice-worker.js
 [`voice.js`]: ../cmd/cosmic/static/desktop/voice.js
-[`whose.tl`]: ../internal/shell/whose.tl
 [`windows.js`]: ../cmd/cosmic/static/desktop/windows.js

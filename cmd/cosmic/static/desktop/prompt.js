@@ -1,4 +1,4 @@
-// A talk with the agent at the prompt of a terminal: plain words go to it, and commands to the shell (internal/shell/whose.tl
+// A talk with the agent at the prompt of a terminal: plain words go to it, and commands to the shell (cosmic/prompt.tl
 // says which is which). What it says stands below the line that asked, as a part of the terminal, and not as a program's output.
 import {Chat, blocks_of, words_of} from './chat.js';
 import {classed as el} from './dom.js';

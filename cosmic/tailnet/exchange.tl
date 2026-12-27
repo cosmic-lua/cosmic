@@ -5,7 +5,7 @@
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Message = require("cosmic.http.message")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")

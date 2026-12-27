@@ -27,9 +27,9 @@
 --- @public
 
 local Clock = require("cosmic.clock")
-local HostName = require("internal.cosmic.host_name")
+local HostName = require("cosmic.net.host_name")
 local Html = require("cosmic.html")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Json = require("cosmic.json")
 local NetProxy = require("cosmic.net.proxy")
 local Poll = require("cosmic.poll")
