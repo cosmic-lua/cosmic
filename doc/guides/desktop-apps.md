@@ -370,6 +370,32 @@ cosmic desktop.tl # exits 1
 ```output
 ```
 
+To do something by the clock as well, run it as a task beside the loop. While one
+task waits, the other goes on. This one writes the time to a file each minute:
+
+```teal
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
+local Time = require("cosmic.time")
+
+Poll.run(function()
+  Poll.spawn(function()
+    while true do
+      local now = Time.civil(Clock.now_ns(), Time.local_zone()!)
+      Fs.write("now.txt", string.format("%02d:%02d\n", now.hour, now.minute))!
+      Clock.sleep(Clock.minutes(1))!
+    end
+  end)
+  local events <close> = Fs.open_read("/dev/events")!
+  while true do
+    local lines = events:read(100000)!
+    if lines == false then break end
+    -- What happened is in `lines`, as in the program above.
+  end
+end)
+```
+
 `by` in an event `placed` says who moved the window: the `person`, a `program`,
 or the `layout` of the desktop itself. Leave out the setting `layout columns`
 where a program does this. An address that ends in `?plain` opens the desktop
