@@ -56,7 +56,7 @@ local command: Flags.Command = {
       spec = { ["--json"] = { about = "print a JSON object per cache, one a line: {name, path, bytes}" } } },
     clean = { about = "remove the caches named, or this project's build directory and the shared caches",
       usage = "[name...]" },
-    -- What CI's cache steps run ([`ci/cache_trim.tl`]), on the pinned release: the formats are this binary's.
+    -- What CI's cache steps run ([`internal/ci/cache_trim.tl`]), on the pinned release: the formats are this binary's.
     trim = {
       about = "trim the cache files named",
       usage = "<compiles|verdicts> ...",

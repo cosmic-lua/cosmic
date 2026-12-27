@@ -21,7 +21,7 @@
 --- verdicts that side earned without the other's change (the shared
 --- verdict cache is keyed without the tree's location): set it to "" and
 --- run internal/build/harness_epoch_test.tl, which fails and prints a fresh
---- value. A train puts off a change that kept one (ci/train.tl's `epoch_kept`).
+--- value. A train puts off a change that kept one (internal/ci/train.tl's `epoch_kept`).
 ---
 --- The rule the harness keeps, which `library` and its test hold it to.
 --- Its modules are:

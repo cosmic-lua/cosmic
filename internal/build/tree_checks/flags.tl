@@ -11,8 +11,8 @@ local record tree_flags
 end
 
 --- The functions that still take a flag by its place, by `<module> <symbol>`.
--- TODO: take `script` and `held` in an options record once ci/cosmic-driver.pin names a release with one, since
--- ci/build_paths.tl runs on that release.
+-- TODO: take `script` and `held` in an options record once internal/ci/cosmic-driver.pin names a release with one, since
+-- internal/ci/build_paths.tl runs on that release.
 local placed: {string} = { "cosmic.proc relaunch_command" }
 
 --- The optional boolean parameters of the function of `signature`, by name; none where it is no function.

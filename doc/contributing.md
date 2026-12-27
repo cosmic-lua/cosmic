@@ -47,8 +47,8 @@ every change:
   what changed. a documentation-only edit needs `fix` alone; comments
   follow [`doc/writing.md`].
 - `bin/cosmic check .` where it touches what the whole-tree checks read, or
-  a stdlib API that `ci/` or a file of [`ci/bootstrap-files.txt`] uses: it
-  checks `ci/` on the pinned release too. 1 to 2 minutes where main's
+  a stdlib API that `internal/ci/` or a file of [`internal/ci/bootstrap-files.txt`] uses: it
+  checks `internal/ci/` on the pinned release too. 1 to 2 minutes where main's
   checks stand ([`internal/build/landed.tl`]), 3 to 11 where the checking
   code changed (`timeout 2400`). with `COSMIC_CORE_SALT=bytes` it takes no
   verdict from main, as in CI.
@@ -60,26 +60,26 @@ and, by what it changes:
 - C: the checklist in [`doc/c.md`], and `bin/cosmic test --checked FILE`,
   which runs the tests that reach the C on the checked core.
 - `.github/`: `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`.
-- `ci/`: `bin/cosmic test ci` and `bin/cosmic check .`.
+- `internal/ci/`: `bin/cosmic test internal/ci` and `bin/cosmic check .`.
 - how the running tool rebuilds itself (`internal/build/reboot`,
   `internal/build/identity`, the seed, the startup handshake):
-  `ci/run-local boot self-rebuild`, about 2 minutes after the boot.
+  `internal/ci/run-local boot self-rebuild`, about 2 minutes after the boot.
 - the artifact format, the launcher or `cosmic build`:
   `bin/zig build boot -Dboot-cores=all` first, so that the tests that need
-  every core (`all_cores`) run, and `ci/run-local boot assemble portable`,
+  every core (`all_cores`) run, and `internal/ci/run-local boot assemble portable`,
   some 30 minutes: no pull request and no train runs the portable suite.
 - what macOS may handle otherwise (the launcher, vendored C, the zig pin, code
   that names macOS): a run of CI there before it lands, since no train runs
   macOS, and a pull request only for changes to how a program starts, spawns
   or is sandboxed ([`doc/landing.md`]).
 
-no other change needs [`ci/run-local`]. the rest of what it runs (55 minutes
+no other change needs [`internal/ci/run-local`]. the rest of what it runs (55 minutes
 in all) a pull request's CI or its train runs too on linux-x86_64, and only
 the daily run on the other platforms. it is for a failure
-there that you want to see here: `ci/run-local fixtures` runs edited
-`ci/fixtures/` again ([`ci/README.md`]). the launcher fixture's core is a
+there that you want to see here: `internal/ci/run-local fixtures` runs edited
+`internal/ci/fixtures/` again ([`internal/ci/README.md`]). the launcher fixture's core is a
 stand-in that checks nothing: a case about the real core belongs in
-[`ci/fixtures/runtime_test.tl`].
+[`internal/ci/fixtures/runtime_test.tl`].
 
 a scripted edit (`sed`, a string replace) says nothing where its text is
 not found, and `cosmic fix` may have laid that text out anew since you
@@ -123,8 +123,8 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
 
 ## open the PR
 
-`bin/cosmic ci/driver.tl hand-over --title "area: summary" --body FILE`
-([`ci/hand_over.tl`]), once its review is done and its findings are fixed. it
+`bin/cosmic cmd/ci/main.tl hand-over --title "area: summary" --body FILE`
+([`internal/ci/hand_over.tl`]), once its review is done and its findings are fixed. it
 merges main, checks the tree, runs the changed tests with `--check-types` and
 the whole suite, pushes the branch and opens the PR, ready for a train; with
 `--draft` too, a draft. where a check fails it says which lines failed and
@@ -147,7 +147,7 @@ again and push. never skip or disable a test to get green.
 [`doc/landing.md`] says what each job and train runs, how to test on macOS or
 another platform before landing, and how a change under
 `.github/workflows/`, which no train takes, lands by hand
-(`bin/cosmic ci/driver.tl train-by-hand NUMBER...`).
+(`bin/cosmic cmd/ci/main.tl train-by-hand NUMBER...`).
 
 once it has merged, `git worktree remove <path>`, `git branch -d <branch>`,
 and delete the worktree's build
@@ -155,8 +155,8 @@ directory ([`internal/build/paths.tl`] names it).
 
 ## moving the driver pin
 
-[`bin/zig`], [`bin/vendor`], `ci/` and the standalone scripts run on the
-release [`ci/cosmic-driver.pin`] names, and a boot compiles its first compiler
+[`bin/zig`], [`bin/vendor`], `internal/ci/` and the standalone scripts run on the
+release [`internal/ci/cosmic-driver.pin`] names, and a boot compiles its first compiler
 with it. so what a change adds reaches them only once the pin moves, which it
 can once a prerelease holds the change. [`doc/landing.md`] says how to move it,
 and the pin of the vendored libraries.
@@ -164,12 +164,6 @@ and the pin of the vendored libraries.
 [`AGENTS.md`]: ../AGENTS.md
 [`bin/vendor`]: ../bin/vendor
 [`bin/zig`]: ../bin/zig
-[`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
-[`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/fixtures/runtime_test.tl`]: ../ci/fixtures/runtime_test.tl
-[`ci/hand_over.tl`]: ../ci/hand_over.tl
-[`ci/README.md`]: ../ci/README.md
-[`ci/run-local`]: ../ci/run-local
 [`doc/c.md`]: c.md
 [`doc/design.md`]: design.md
 [`doc/landing.md`]: landing.md
@@ -179,4 +173,10 @@ and the pin of the vendored libraries.
 [`internal/build/landed.tl`]: ../internal/build/landed.tl
 [`internal/build/paths.tl`]: ../internal/build/paths.tl
 [`internal/build/seeded_boot.tl`]: ../internal/build/seeded_boot.tl
+[`internal/ci/bootstrap-files.txt`]: ../internal/ci/bootstrap-files.txt
+[`internal/ci/cosmic-driver.pin`]: ../internal/ci/cosmic-driver.pin
+[`internal/ci/fixtures/runtime_test.tl`]: ../internal/ci/fixtures/runtime_test.tl
+[`internal/ci/hand_over.tl`]: ../internal/ci/hand_over.tl
+[`internal/ci/README.md`]: ../internal/ci/README.md
+[`internal/ci/run-local`]: ../internal/ci/run-local
 [`Proc.find`]: ../cosmic/proc.tl

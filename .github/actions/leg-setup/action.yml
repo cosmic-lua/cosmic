@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 #
 # What each of ci.yml's leg jobs, and macos.yml's, (platform, and checked in both phases) does
 # before its verdicts: bootstrap the pinned CI driver, restore the leg's
@@ -42,7 +42,7 @@
     using: "composite",
     steps: [
       # First, on the host: all that follows may run Teal on it. `cosmic-ci`
-      # compiles ci/, some 6 s of it, so no step runs it before the compiles
+      # compiles internal/ci/, some 6 s of it, so no step runs it before the compiles
       # are restored, nor before the run's start is named, which their trim
       # counts from.
       {
@@ -71,15 +71,14 @@
       },
       # A Linux leg's container, started by a step (not `container:`) so
       # the host can be set up for spawn's sandbox first
-      # (ci/leg_container.tl, ci/README.md's "the Linux
+      # (internal/ci/leg_container.tl, internal/ci/README.md's "the Linux
       # legs' container").
       {
         name: "start the leg's container",
         if: "inputs.image != ''",
-        "working-directory": ".",
         shell: "sh",
         env: {IMAGE: "${{ inputs.image }}", TOKEN: "${{ github.token }}", ACTOR: "${{ github.actor }}"},
-        run: "cosmic-driver --standalone ci/leg_container.tl start \"$IMAGE\"",
+        run: "cosmic-driver --standalone internal/ci/leg_container.tl start \"$IMAGE\"",
       },
       # As root in the container: `runner` takes the workspace's owner's
       # uid, so it owns what the host's actions write. The ubuntu image
@@ -153,7 +152,7 @@
       # the daily run) wrote over that very entry for this core, where the
       # entry is of another core: a core change saves no whole entry
       # (ci.yml's "save zig build outputs"), so without it every run
-      # compiles and links the core again (ci/zig_core_delta.tl).
+      # compiles and links the core again (internal/ci/zig_core_delta.tl).
       {
         name: "restore zig build outputs of this core",
         id: "zig-core-restore",
@@ -167,7 +166,6 @@
       {
         name: "lay the outputs of this core over the entry",
         if: "steps.zig-core-restore.outputs.cache-hit == 'true'",
-        "working-directory": ".",
         shell: "sh",
         run: "cosmic-ci zig-core-delta apply \"$RUNNER_TEMP/zig-build\" \"$RUNNER_TEMP/zig-core\"",
       },

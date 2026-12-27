@@ -54,7 +54,7 @@
 --- - `env:<NAME>`: the run's environment holds the variable NAME, which
 ---   the module passes to its workers (`env` of [`Test.policy`]). A
 ---   module that tests what a run of another program prepares for it (a
----   fixture of ci/, whose variables say where its inputs are) requires
+---   fixture of internal/ci/, whose variables say where its inputs are) requires
 ---   each variable it reads, so its tests are `na` in a run that is not
 ---   that one, with no worker started.
 ---

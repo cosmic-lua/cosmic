@@ -1,7 +1,7 @@
 --- The checks of the tree that read its sources as text, run together over sources read once, with what they said kept in
 --- the check memo ([`internal.build.check_memo`]). What the checks of one file at a time said is kept by the file's path and
 --- text, so a run lexes and parses for them only the files that changed. Two are kept whole: the copied helpers, looked
---- for again in every test and fixture once one of those changed, and the Teal under `ci/testdata`, all compiled again once
+--- for again in every test and fixture once one of those changed, and the Teal under `internal/ci/testdata`, all compiled again once
 --- a file of it changed.
 local type Sqlite = require("cosmic.sqlite")
 local _ = require("internal.build.reads.all")
@@ -57,7 +57,7 @@ local function kept_lines(memo: Sqlite.Handle?, key: string, made: function(): {
 end
 
 --- What the checks that read the tree's sources as text find under `root`, each line after the word of its check, kept
---- in `memo` where it is given. `declared` names what the standard library declares, which the Teal under `ci/testdata` is
+--- in `memo` where it is given. `declared` names what the standard library declares, which the Teal under `internal/ci/testdata` is
 --- compiled against; without it, that Teal is compiled each run.
 function tree_scans.run(root: string, memo?: Sqlite.Handle, declared?: string): {string}
   local kept: Sqlite.Handle? = nil

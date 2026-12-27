@@ -276,7 +276,7 @@ local function state_of(handle: work.Handle, seen?: reboot.Seen): reboot.State?,
 end
 
 --- A digest of every file a stage of `handle` hashed: a rebuild may be refused for one the tool does not carry, a program
---- under `ci/` or [`bin/cosmic-bootstrap`] say, which its fingerprint leaves out. The sources under `vendor/` and the modes
+--- under `internal/ci/` or [`bin/cosmic-bootstrap`] say, which its fingerprint leaves out. The sources under `vendor/` and the modes
 --- of files are not in it, so a checkout mended there waits for `RETRY_NS`.
 local function staged_state(handle: work.Handle): string?, string
   local rows, trouble = handle.db:rows("SELECT lower(hex(sha256(group_concat(path || ' ' || sha256, char(10) " ..
@@ -383,7 +383,7 @@ end
 --- Whether the running binary carries the tree's code: every module of
 --- the tree in `handle`, open and staged, that a tool carries (its
 --- modules and its main, not its tests, examples, declarations or what
---- is under `ci/`: [`stale_reason.moved`]) is one the binary carries, with the same source, and so is the Teal
+--- is under `internal/ci/`: [`stale_reason.moved`]) is one the binary carries, with the same source, and so is the Teal
 --- compiler the tree holds (`vendor.tl`, origin 'vendor'). A tool that a
 --- stale tool rebuilt from this tree does, though it may still be stale
 --- by its own code, its fingerprint having been taken by the older
@@ -1543,7 +1543,7 @@ end
 --- tool on, finds no module in the one and no docs in the other. `sql`
 --- shows the rows as stored, taking them to mean nothing.
 ---
---- Where the tree is not cosmic's own (a project, or `ci/`), the tool is
+--- Where the tree is not cosmic's own (a project, or `internal/ci/`), the tool is
 --- held instead to the checkout it was built from, when it is that
 --- checkout's own tool ([`checkout_of`]): [`bin/cosmic`] runs it from any
 --- directory, and a project run with a tool older than its checkout would

@@ -11,12 +11,12 @@ on main's tip that holds several reviewed changes, one merge commit each. its
 push runs the train's tests once for all of them ([`.github/workflows/ci.yml`]);
 when they pass, main moves to that very commit. GitHub then marks each pull request in
 it as merged, so one that is closed did not land. train.yml builds and lands the trains, from the pull requests
-that are ready and whose checks passed ([`ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
+that are ready and whose checks passed ([`internal/ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
 a pull request runs four jobs. `check` runs `cosmic check` of what it
 changed, with the checks spanning files over the whole tree, and what of the change's tests the native suite does not say
-([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
+([`internal/ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
 with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
 regressions, and those tests of the checked core that load what the change changed.
 `linux-x86_64-1of2` and `linux-x86_64-2of2` run a half each of the native suite, which stands on main's verdicts and
@@ -38,8 +38,8 @@ a change under .github/workflows/ is put off with a comment, since the App that
 pushes a train may not push one. land it by hand, from a clone, as someone who may
 push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
 
-    bin/cosmic ci/driver.tl train-by-hand 123 124
-    bin/cosmic ci/driver.tl train-by-hand train/hand-123-124-1797912345
+    bin/cosmic cmd/ci/main.tl train-by-hand 123 124
+    bin/cosmic cmd/ci/main.tl train-by-hand train/hand-123-124-1797912345
 
 the first builds a train of the ready, green pull requests it names, on the
 running train if no test of it has failed and it holds no suspects of a failed one, pushes it, which starts its tests, and prints
@@ -65,7 +65,7 @@ a train runs every Linux leg's native suite, linux-x86_64's
 assemble and regressions, and the format check of
 what its changes touched. of the checked suite and the checked narrowing run
 it runs one share of four, the next train the next, and the whole checked
-suite where a change reaches the core's build ([`ci/train_suites.tl`]). the
+suite where a change reaches the core's build ([`internal/ci/train_suites.tl`]). the
 other legs' regressions and the product suite run in the daily run and before
 a prerelease. a pull request that changes how a program
 starts, spawns a child or is sandboxed (the paths
@@ -113,13 +113,13 @@ report. a flake or a runner's loss is not this: find its cause as above.
 
 ## moving the driver pin
 
-[`bin/zig`], [`bin/vendor`], `ci/` and the standalone scripts run on the
-release [`ci/cosmic-driver.pin`] names, not on the tree. what a change
+[`bin/zig`], [`bin/vendor`], `internal/ci/` and the standalone scripts run on the
+release [`internal/ci/cosmic-driver.pin`] names, not on the tree. what a change
 adds reaches them only once the pin moves, and it can only move after
 the change merges and a prerelease that holds it is published. main
 publishes one, `<YYYYMMDD>-<commit>`, from its daily scheduled run and
 from a manual run of `ci` on main, not from each merge
-([`.github/workflows/prerelease.yml`], [`ci/README.md`]). a green push
+([`.github/workflows/prerelease.yml`], [`internal/ci/README.md`]). a green push
 starts a manual run where none started in the last six hours, so the
 newest is some hours behind main, and it may name a later commit than
 the merge's own.
@@ -140,7 +140,7 @@ the pin to it with `cosmic release`, giving the commit main merged it as
 newest):
 
 ```text
-bin/cosmic release pin --commit <commit> ci/cosmic-driver.pin
+bin/cosmic release pin --commit <commit> internal/ci/cosmic-driver.pin
 ```
 
 it writes the pin's three lines (commit, URL and SHA-256) only once the
@@ -183,11 +183,6 @@ the tool named can be older than the tree's generator.
 [`bin/vendor`]: ../bin/vendor
 [`bin/verify-codesign`]: ../bin/verify-codesign
 [`bin/zig`]: ../bin/zig
-[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
-[`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/README.md`]: ../ci/README.md
-[`ci/train.tl`]: ../ci/train.tl
-[`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`core/bridge.lua`]: ../core/bridge.lua
 [`doc/contributing.md`]: contributing.md
 [`internal.build.boot`]: ../internal/build/boot.tl
@@ -195,4 +190,9 @@ the tool named can be older than the tree's generator.
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/seed.txt`]: ../internal/build/seed.txt
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
+[`internal/ci/changed_tests.tl`]: ../internal/ci/changed_tests.tl
+[`internal/ci/cosmic-driver.pin`]: ../internal/ci/cosmic-driver.pin
+[`internal/ci/README.md`]: ../internal/ci/README.md
+[`internal/ci/train.tl`]: ../internal/ci/train.tl
+[`internal/ci/train_suites.tl`]: ../internal/ci/train_suites.tl
 [`lang/codegen.tl`]: ../lang/codegen.tl

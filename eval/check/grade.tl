@@ -248,7 +248,7 @@ local function step(g: Grade, label: string, work: function(out: integer): boole
   g.steps = g.steps + 1
   local log = g.logs .. "/check-" .. tostring(g.steps) .. ".out"
   -- TODO: open through Fs.open_write, and write to Fs.stdout, once
-  -- ci/cosmic-driver.pin names a release whose Fs.File has write:
+  -- internal/ci/cosmic-driver.pin names a release whose Fs.File has write:
   -- this file runs on the pinned release.
   local out, trouble = sys.open(log, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
   if out == nil then

@@ -45,7 +45,7 @@ if [ -z "${COSMIC_BOOTSTRAP:-}${COSMIC_BOOTSTRAP_VERIFY:-}" ] && [ "$root" != / 
     base=${COSMIC_BUILD_HOME:-$cache/trees}
     digest=
     { IFS= read -r digest && IFS= read -r digest && IFS= read -r digest; } \
-      2>/dev/null < "$root/ci/cosmic-driver.pin" || record=
+      2>/dev/null < "$root/internal/ci/cosmic-driver.pin" || record=
   fi
 fi
 
@@ -124,7 +124,7 @@ if [ ! -x "$tool" ]; then
     if [ "$status" -lt 128 ] &&
         "$root/bin/cosmic-bootstrap" check --standalone "$root/internal/build/zig.tl" 2>/dev/null |
           grep -Eq ':[0-9]+:[0-9]+: '; then
-      printf 'bin/cosmic: internal/build/zig.tl is in ci/bootstrap-files.txt, so it runs on the release ci/cosmic-driver.pin names, not on the tree, and that release'\''s checker refuses it (bin/cosmic-bootstrap check --standalone internal/build/zig.tl lists what; the check is stricter than a run): where the tree changed an API it uses, keep the old call, or a shape both the pinned release and the tree accept, until the pin moves (doc/contributing.md, "moving the driver pin")\n' >&2
+      printf 'bin/cosmic: internal/build/zig.tl is in internal/ci/bootstrap-files.txt, so it runs on the release internal/ci/cosmic-driver.pin names, not on the tree, and that release'\''s checker refuses it (bin/cosmic-bootstrap check --standalone internal/build/zig.tl lists what; the check is stricter than a run): where the tree changed an API it uses, keep the old call, or a shape both the pinned release and the tree accept, until the pin moves (doc/contributing.md, "moving the driver pin")\n' >&2
     fi
     [ "$status" -ge 128 ] || status=3
     exit "$status"

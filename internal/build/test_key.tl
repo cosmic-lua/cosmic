@@ -805,7 +805,7 @@ end
 --- startup, and a run of several of them on a loaded runner passed the
 --- run's 10 s while the same test took 2 s alone.
 --- The limits are a test's on the reference host, a four-core x86-64
---- one; a slower host (CI's macOS and linux-aarch64 legs, ci.orchestration's
+--- one; a slower host (CI's macOS and linux-aarch64 legs, internal.ci.orchestration's
 --- `slowdowns`) multiplies them all, a declared limit too, so a test that
 --- takes 2 s here is not ended at 10 s there, and every limit
 --- still says the test's cost on one host. A `cosmic test` a test starts

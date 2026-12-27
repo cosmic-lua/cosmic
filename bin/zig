@@ -15,7 +15,7 @@
 # the tool that rebuilds them:
 #
 #   bin/cosmic-bootstrap fetches, verifies and runs the release
-#   ci/cosmic-driver.pin names, or $COSMIC_BOOTSTRAP when set (see it).
+#   internal/ci/cosmic-driver.pin names, or $COSMIC_BOOTSTRAP when set (see it).
 #
 # zig itself always runs in the caller's working directory.
 set -eu

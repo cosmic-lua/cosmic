@@ -7,7 +7,7 @@
 --- A core is a function of the C it is built from and of nothing else of
 --- the tree, and a release's core is the bytes zig builds here from the
 --- same C. So where the tree's C is the C of the release
---- ci/cosmic-driver.pin names, the boot takes that release's core for the
+--- internal/ci/cosmic-driver.pin names, the boot takes that release's core for the
 --- host and runs the bridge on it ([`internal/build/boot.tl`]'s `--stage` and `--assemble`), as
 --- build.zig does once zig has built one. The fetch of zig and every
 --- compile of C are skipped: 108 s of a cold boot's 237 s on a four-core
@@ -227,10 +227,10 @@ end
 
 --- The pinned release's core, where it is the tree's, or nil and why not.
 local function matching_core(root: string, work: string, plan: SeededBoot.Plan): Match?, string
-  local pin, _ = Fs.read(root .. "/ci/cosmic-driver.pin")
+  local pin, _ = Fs.read(root .. "/internal/ci/cosmic-driver.pin")
   local pinned = (pin or ""):match("^(%x+)\n")
   local core = own_core()
-  if pinned == nil then return nil, "ci/cosmic-driver.pin names no release" end
+  if pinned == nil then return nil, "internal/ci/cosmic-driver.pin names no release" end
   if core == nil then return nil, "this cosmic was started from no release" end
   local why = same_c(root, pinned, work, plan.offline)
   if why ~= "" then return nil, why end

@@ -6,7 +6,7 @@
 // CORE is a built core (`bin/zig build wasm`), whose cipher seals the files.
 // It stops the storage in RUNS runs, 200 unless told, each from a seed of its
 // own, and prints the seed of what fails.
-// PROGRAM is ci/testdata/wasm/cmd/page built with `--arch wasi-wasm32`: it is
+// PROGRAM is internal/ci/testdata/wasm/cmd/page built with `--arch wasi-wasm32`: it is
 // run too, twice over the same files, and once from parts of it, as
 // internal/build/page_parts.tl lays a database out.
 

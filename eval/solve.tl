@@ -314,7 +314,7 @@ function Solve.installed(name: string): (string, Solve.Program) | (nil, string)
   local resolved, rtrouble = Fs.absolute(named)
   if resolved == nil then return nil, tostring(rtrouble) end
   -- TODO: open through Fs.open_read, and write to Fs.stderr, once
-  -- ci/cosmic-driver.pin names a release whose Fs.File has write:
+  -- internal/ci/cosmic-driver.pin names a release whose Fs.File has write:
   -- this file runs on the pinned release.
   local fd, otrouble = sys.open(resolved, sys.O_RDONLY)
   if fd == nil then return nil, resolved .. ": " .. otrouble end

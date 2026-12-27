@@ -21,7 +21,7 @@ two kinds of file may hold one:
 
 `cosmic check` refuses a marker in any other file, an example
 (`*_example.tl`) among them. a code block of a guide holds none, and
-neither does a file under `ci/testdata` that a guide or a step runs: a
+neither does a file under `internal/ci/testdata` that a guide or a step runs: a
 finding there is fixed.
 
 the stages are `scoped`, `declared`, `checked` and `untyped`

@@ -12,7 +12,7 @@ spends money and minutes on a model, and reaches the network to do so.
 
 eval/ is part of cosmic's own tree: its modules are `eval.*`, and the
 root's checks, tests and checked run (`--check-types`) cover it. The six
-scripts of ci/bootstrap-files.txt that live here (`arena`, `check/grade`,
+scripts of internal/ci/bootstrap-files.txt that live here (`arena`, `check/grade`,
 `result`, `round`, `solve`, `summarize`) also run standalone on the pinned
 release, so they require the standard library alone. To run the tests and
 the checks:

@@ -359,10 +359,10 @@ linux-x86_64 alone. the `checked` job on linux-x86_64's host runs the
 test suite on the checked core under a 2100-second limit, with full
 undefined-behavior checking and coverage collection enabled: whole on the
 scheduled runs and a manual one, one share of four on a train that leaves the
-core's build alone ([`ci/train_suites.tl`]), and not on main's push. main's
+core's build alone ([`internal/ci/train_suites.tl`]), and not on main's push. main's
 weekly run and a manual one with `every_test` run
 every test. the others run only the tests whose sandboxed verdict does
-not stand from an earlier run ([`ci/orchestration.tl`]'s
+not stand from an earlier run ([`internal/ci/orchestration.tl`]'s
 `stands`).
 
 `bin/zig build sanitized -Daddress-sanitizer=<runtime>` builds the checked
@@ -1170,7 +1170,7 @@ outputs, not opens.
 the trust chain has exactly two seeds that the tree being built did
 not build, and they are named here:
 
-- the earlier cosmic release that [`ci/cosmic-driver.pin`] names,
+- the earlier cosmic release that [`internal/ci/cosmic-driver.pin`] names,
   fetched and verified by the POSIX sh [`bin/cosmic-bootstrap`].
 - the zig tarball that [`bin/zig.pin`] verifies.
 
@@ -1338,7 +1338,7 @@ worker is given /usr, /bin, /lib and /etc. what is installed is the
 host's package database, the system it says it is, and the image
 `COSMIC_SYSTEM_ID` names. what that key still leaves out is in the
 `TODO:`s on `host_identity` and `system_identity` there, and in
-[`ci/orchestration.tl`]'s `stands`.
+[`internal/ci/orchestration.tl`]'s `stands`.
 
 the macOS leg has no sandbox. it stands on shared verdicts keyed the
 same way, as every unsandboxed run is, and nothing holds its workers
@@ -1413,7 +1413,7 @@ list above:
   /tree. so its key holds the tree's path whole
   ([`internal/build/declared_key.tl`]'s [`Spec.tree`]). CI moves its checkout,
   and the tool with it, to a path with a space
-  ([`ci/place_tree.tl`]), other than /tree and a user's
+  ([`internal/ci/place_tree.tl`]), other than /tree and a user's
   own. so a test that breaks the rule fails where one of them breaks it.
 - *a stat's times and inode*, by rule ([`internal/build/test_key.tl`], above
   `declared_of`). a key holds a file of the tree by its contents. so a
@@ -1581,7 +1581,7 @@ does not show them. it indexes the tree's modules, and these are
 neither.
 
 the boot compiles the checker once with the pinned release
-([`ci/cosmic-driver.pin`]), as a seed. a `build.zig` step runs
+([`internal/ci/cosmic-driver.pin`]), as a seed. a `build.zig` step runs
 `bin/cosmic-bootstrap compile` over the files [`internal/build/seed.txt`]
 lists, and zig caches the Lua it writes. the bridge
 ([`core/bridge.lua`]) loads that Lua as stage one. stage one compiles
@@ -2081,7 +2081,7 @@ README.md           what cosmic is and the one command to build it
 bin/zig             POSIX sh: hand off to internal/build/zig.tl, which fetches, verifies, execs the pinned zig
 bin/zig.pin         version and per-host sha256; build.zig reads it
 bin/vendor          POSIX sh: hand off to internal/build/vendor.tl, which refetches vendor/<name>/
-bin/cosmic-bootstrap POSIX sh: fetch, verify, cache the cosmic ci/cosmic-driver.pin names
+bin/cosmic-bootstrap POSIX sh: fetch, verify, cache the cosmic internal/ci/cosmic-driver.pin names
 build.zig           the C build; build.zig.zon names the package
 vendor/<name>/      the upstream files the build reads, unedited, with a PIN
 vendor/keys/        the OpenPGP keys of the upstreams whose signature a PIN names
@@ -2290,10 +2290,10 @@ with the status `proposed`.
 [`cmd/cosmic/verb_spec.tl`]: ../cmd/cosmic/verb_spec.tl
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`internal/build/zig_fetch.tl`]: ../internal/build/zig_fetch.tl
-[`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/orchestration.tl`]: ../ci/orchestration.tl
-[`ci/train_suites.tl`]: ../ci/train_suites.tl
-[`ci/place_tree.tl`]: ../ci/place_tree.tl
+[`internal/ci/cosmic-driver.pin`]: ../internal/ci/cosmic-driver.pin
+[`internal/ci/orchestration.tl`]: ../internal/ci/orchestration.tl
+[`internal/ci/train_suites.tl`]: ../internal/ci/train_suites.tl
+[`internal/ci/place_tree.tl`]: ../internal/ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
 [`core/bzip2.c`]: ../core/bzip2.c

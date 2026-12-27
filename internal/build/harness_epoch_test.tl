@@ -34,7 +34,7 @@ local LibraryNames = require("internal.cosmic.library_names")
 --- turn asks for the harness's digests once per module, which digests each
 --- module again: 4 s in all on an idle host's release core. The limit is
 --- for CI's native suites, which give a test 10 s
---- (ci/orchestration.tl) on a runner loaded with the whole suite.
+--- (internal/ci/orchestration.tl) on a runner loaded with the whole suite.
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } }, timeout = 60 }
 
 local projection = build_paths.resolve(".").projection

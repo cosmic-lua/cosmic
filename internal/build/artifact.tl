@@ -154,7 +154,7 @@ end
 --- the whole.
 function artifact.read_as(names: {string}, read: function(): boolean): boolean
   local held = trusted_store
-  -- A core from before it (ci/cosmic-driver.pin's) tells every open of the file as a read of every module.
+  -- A core from before it (internal/ci/cosmic-driver.pin's) tells every open of the file as a read of every module.
   if held == nil or rawget(held, "observed_as") == nil then return read() end
   return held.observed_as(names, read)
 end

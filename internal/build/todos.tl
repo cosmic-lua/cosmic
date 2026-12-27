@@ -8,7 +8,7 @@
 --- records, whose notes and replace blocks alone are the tree's own:
 --- [`internal.build.todo_record`]) and, through
 --- `scanned`, everything else the walk passes: scripts and, in cosmic's
---- own tree, `bin/`, `eval/`, `ci/` and `.github/` (workflows, actions
+--- own tree, `bin/`, `eval/`, `internal/ci/` and `.github/` (workflows, actions
 --- and scripts). `scanned` fingerprints those files, which are read only
 --- when the fingerprint moves. Blame is kept in `blames`, and only this
 --- verb runs git. With no git, or outside a repository, TODOs are still

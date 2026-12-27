@@ -667,7 +667,7 @@ end
 --- names some, and a boot reads the pinned release's name and fetcher.
 local watched_files: {string:boolean} = {
   ["bin/cosmic-bootstrap"] = true,
-  ["ci/cosmic-driver.pin"] = true,
+  ["internal/ci/cosmic-driver.pin"] = true,
   ["bin/zig.pin"] = true,
   ["build.zig"] = true,
   ["build.zig.zon"] = true,
@@ -686,11 +686,11 @@ local watched_trees: {string:boolean} = {
 }
 
 --- Whether a walk of the root passes by `entry` (bare name `name`):
---- anything hidden, `o` and `ci/o`, the build directories older tools
+--- anything hidden, `o`, the build directory older tools
 --- wrote, and `eval/`, which no build reads (this file runs standalone and
 --- cannot require internal/build/identity.tl, whose rule this is).
 local function unwatched(entry: string, name: string, _kind: Fs.Kind): boolean
-  return name:sub(1, 1) == "." or entry == "o" or entry == "ci/o" or entry == "eval"
+  return name:sub(1, 1) == "." or entry == "o" or entry == "eval"
 end
 
 --- Whether a build reads the file at `path`, relative to the root:
@@ -867,7 +867,7 @@ function Zig.descended(pid: integer): {string}
 end
 
 --- SIGSTOP and SIGCONT on Linux; macOS numbers them 17 and 19.
--- TODO: take both from [`cosmic.sys`], which names neither yet, once ci/cosmic-driver.pin names a release that does.
+-- TODO: take both from [`cosmic.sys`], which names neither yet, once internal/ci/cosmic-driver.pin names a release that does.
 local SIGSTOP <const> = 19
 local SIGCONT <const> = 18
 

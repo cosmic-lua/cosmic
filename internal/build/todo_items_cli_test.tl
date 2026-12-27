@@ -129,7 +129,7 @@ local function test_relink_follows_a_todo_to_another_file()
   local moved = function(): ({Code.Row}) | (nil, string)
     return Code.rows({
       { path = "cmd/cosmic/x.tl", line = 4, text = first[1]!.text, date = "2026-01-01", commit = "abc" },
-      { path = "ci/y.tl", line = 9, text = first[2]!.text, date = "2026-02-01", commit = "def" },
+      { path = "internal/ci/y.tl", line = 9, text = first[2]!.text, date = "2026-02-01", commit = "def" },
     })
   end
   assert(Items({ "code", "--overlay", dir, "--check" }, moved) ~= 0)

@@ -15,7 +15,7 @@ local Glue = require("js.glue")
 local Hash = require("cosmic.hash")
 local Page = require("js.page")
 local Proc = require("cosmic.proc")
-local Row = require("ci.artifact_row")
+local Row = require("internal.ci.artifact_row")
 local Stamp = require("internal.build.commit_stamp")
 local Types = require("js.types")
 

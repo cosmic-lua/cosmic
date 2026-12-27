@@ -109,7 +109,7 @@ function rules.quieted_names(): {string}
 end
 
 --- Whether a module is held to the discipline: every module and main
---- of cosmic's own tree, `ci/`'s among them, not its tests, examples,
+--- of cosmic's own tree, `internal/ci/`'s among them, not its tests, examples,
 --- declarations, or generated doctests. `kind` is the module's kind as
 --- the importer staged it. `generated` is whether a generator wrote it.
 function rules.applies(kind: string, generated?: boolean): boolean

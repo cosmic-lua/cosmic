@@ -627,7 +627,7 @@ end
 --- tests, and of .tl files directly in them, each of which every task of its kind has an answer on.
 local TOP_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "internal/build" }, { dir = "lang" }, { dir = "cmd" } }
 --- Trees with lines the todos task finds, but not hundreds (internal/build/ has about 400).
-local TODO_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "lang" }, { dir = "cmd" }, { dir = "ci" } }
+local TODO_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "lang" }, { dir = "cmd" }, { dir = "internal/ci" } }
 local DEEP_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "cosmic/web" }, { dir = "internal/build/lsp" }, { dir = "internal/build/fix" } }
 local FLAT_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "internal/build/lsp" }, { dir = "internal/cosmic" }, { dir = "lang/check" } }
 
@@ -833,7 +833,7 @@ Agent.tasks = {
   {
     name = "json-legs",
     held = true,
-    prompt = "ci/capabilities.json has a `legs` object of arrays of strings. For each leg, count its " ..
+    prompt = "internal/ci/capabilities.json has a `legs` object of arrays of strings. For each leg, count its " ..
       "strings that start `program:`. Write to answer.txt one `count leg` per line, such as `7 linux-x`, most first, ties by name.",
     truth = "\"$tool\" - json-legs < \"$shared/truth.tl\"",
     check = "cat answer.txt",
@@ -868,7 +868,7 @@ Agent.tasks = {
   {
     name = "darwin-dirs",
     held = true,
-    prompt = "ci/darwin-tests.txt lists test modules, one a line, with comment lines that start `#` and blank " ..
+    prompt = "internal/ci/darwin-tests.txt lists test modules, one a line, with comment lines that start `#` and blank " ..
       "lines. For each first path component of the listed paths (`cosmic` in `cosmic/x_test.tl`), count its listed " ..
       "paths. Write to answer.txt `count dir` per line, such as `4 cosmic`, most first, ties by name.",
     truth = "\"$tool\" - darwin-dirs < \"$shared/truth.tl\"",

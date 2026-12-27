@@ -189,7 +189,7 @@ end
 --- `path` as a grant can name it: as given where it has no `.` or `..`
 --- segment, else where it resolves, since a grant may not contain "..".
 --- A program started by a relative name from beside its tree
---- (`../build/bin/cosmic`, run in ci/) has its launcher's `$PWD/$0` and the
+--- (`../build/bin/cosmic`, run in internal/ci/) has its launcher's `$PWD/$0` and the
 --- artifact path of its relaunch named so.
 function confine.grantable(path: string): string
   if not (path:find("/%.%./", 1) or path:find("/%.%.$") or path:find("/%./", 1) or
