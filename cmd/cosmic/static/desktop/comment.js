@@ -64,7 +64,7 @@ const around = ({commonAncestorContainer: node}) => node.nodeType === 1 ? node :
  *  window around it; `bare(text)`, with no keys in it; `may(w)`, whether a talk can take a remark on `w`; `opens(got)`, which gives what opens the words,
  *  or null; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; `adds(id, note)` and `sends(id)`; and `lit()`, as light.js has it.
  *  In a chat, and on a phone in any window, they stand at the foot of the window, and a chat has no message field but them: `front()` is the window in front, `chat(w)` whether it is such a chat, and `waits(w)`
- *  the chat that has notes waiting for what is said in `w`: {id, notes, drop(note), draft}, where `draft` is what was not sent, which `drafts(id)` takes and `keeps(id, text)` puts there. `says(id, text)` sends that,
+ *  the chat that has notes waiting for what is said in `w`: {id, notes, drop(note), draft}, where `draft` is what was not sent, which `drafts(id)` takes and `keeps(id, text)` puts there, where that chat is open. `goes(id)` brings it to the front, and gives its window. `spent()` hears that there is a note on what was lit. `says(id, text)` sends that,
  *  with the notes. `load` gets what this computer hears by (hear.js).
  *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, `remarks(got)`, which opens the line for a remark, `look()`, after a press on what is lit or where another piece is, `writes(w, typed)`, which opens the line in the chat `w` for a message or a remark, `leaves(w)`, before the window `w` goes, and `chosen()`, what is selected or lit now, or null. */
 export function commenting(page) {
@@ -99,9 +99,11 @@ export function commenting(page) {
   /** The row at the foot, for `got` or, in a chat, for nothing: Write has the place of a message field there. */
   const foot = async (got, mine) => {
     const w = page.front();
-    if (!w || (got && got.w !== w)) got = null;
-    if (got && !await draws(got, mine)) return;
-    if (!got) { now = null; opens.hidden = runs.hidden = true; }
+    // What is selected in another window is meant only where a chat takes a remark on it.
+    const beside = !!got && got.w !== w;
+    if (beside && (PHONE.matches || !page.chat(w))) got = null;
+    if (got && !beside && !await draws(got, mine)) return;
+    if (!got || beside) { now = null; opens.hidden = runs.hidden = true; }
     old = false;
     const chat = page.chat(w), {notes = [], draft = false} = page.waits(w) ?? {};
     comments.hidden = !(chat || (got && page.may(w))); comments.textContent = draft && chat ? 'Edit message' : got ? 'Comment' : 'Write';
@@ -138,7 +140,7 @@ export function commenting(page) {
   document.addEventListener('selectionchange', () => { ages(); soon(); });
   // What another window has is not for this one.
   let last = null;
-  document.addEventListener('turn', () => { const w = page.front(); if (!low() && !row.classList.contains('low')) return; if (w === last) ages(); else hide(); last = w; soon(); });
+  document.addEventListener('turn', () => { const w = page.front(), same = w === last; last = w; if (!low() && !row.classList.contains('low')) return; if (same) ages(); else hide(); soon(); });
   addEventListener('pointerup', event => { pointer = {x: event.clientX, y: event.clientY}; if (!row.contains(event.target)) soon(); }, true);
   // On a phone the page scrolls as the keyboard goes, and the row stands at the bottom, beside no text.
   addEventListener('scroll', event => { if (event.target.closest?.('#remark')) return; if (low()) soon(); else hide(); }, true);
@@ -152,12 +154,17 @@ export function commenting(page) {
   runs.onclick = does(it => page.runs(it));
   const remarks = remarking(page, () => { ages(); soon(); });
   // A letter that no field has, which is `typed`, begins a message in a chat, or a remark on what was pressed or selected; the button is for whatever is lit. A selection that goes once the line has the focus would take what is typed from it.
-  const writes = (w, typed = false) => { const got = page.waits(w)?.draft ? null : chosen(typed); row.hidden = true; getSelection().removeAllRanges(); remarks.begins(w, got); };
+  // The whole text, as Cmd-A selects it to be copied, is not meant.
+  const writes = (w, typed = false) => {
+    if (remarks.open(w)) return remarks.focus();
+    const got = page.waits(w)?.draft || (typed && getSelection().anchorNode?.matches?.('.told')) ? null : chosen(typed);
+    row.hidden = true; getSelection().removeAllRanges(); remarks.begins(w, got);
+  };
   const beside = does(it => { const {left, top} = row.style; getSelection().removeAllRanges(); remarks(it, {left, top}); });
   // The keyboard opens only in the press itself, so what is meant comes after it.
   comments.onclick = () => { const w = page.front(); if (page.chat(w)) writes(w); else if (!PHONE.matches) beside(); else { const got = chosen(); row.hidden = true; getSelection().removeAllRanges(); remarks.begins(w, got); } };
-  // With what the chat could not take before.
-  all.onclick = () => { const w = page.front(), {id, draft} = page.waits(w) ?? {}; if (id === undefined) return; if (draft) page.says(id, page.drafts(id)); else page.sends(id); };
+  // What was not sent before is shown first: a program may have put it there.
+  all.onclick = () => { const w = page.front(), {id, draft} = page.waits(w) ?? {}; if (id === undefined) return; if (draft) { row.hidden = true; remarks.begins(page.goes(id), null); } else page.sends(id); };
   return {
     remarks, writes, leaves: w => { remarks.leaves(w); if (w.node.contains(row)) { hide(); document.body.append(row); } }, look: () => { ages(); soon(); }, show: got => { framed = got; return show(got); }, chosen: () => chosen(),
   };
@@ -167,7 +174,7 @@ export function commenting(page) {
 
 /** The one place where the person writes to an agent: a remark on `got`, or a message on nothing. Enter sends it with the notes that wait, and Add, or Ctrl and Enter, keeps it with them. It stands at the
  *  foot of the screen on a phone, where Enter is a new line, at the foot of the window in a chat, and else beside the words. `begins(w, got, at)` opens it for what is said in `w`, with the promise of
- *  what it is about, or null for what was not sent before. `open(w)` says whether it stands in the place of the row in `w`, `leaves(w)` takes it out of a window that goes, and `text(w)` is what
+ *  what it is about, or null for what was not sent before. `focus()` goes on in it. `open(w)` says whether it stands in the place of the row in `w`, `leaves(w)` takes it out of a window that goes, and `text(w)` is what
  *  is written there to the chat `w`. `over()` hears that it went. */
 function remarking(page, over) {
   const form = make('form', {id: 'remark', hidden: true}), waiting = make('div', {className: 'waits', hidden: true}), words = make('p'), field = make('textarea', {rows: 2, ariaLabel: 'What you say'}), to = make('select', {ariaLabel: 'Agent that gets it'});
@@ -178,6 +185,8 @@ function remarking(page, over) {
   words.append(said, none); row.append(to, off); const ear = heard_in(row, field, page.load); row.append(add, send); form.append(waiting, words, field, wrong, row); document.body.append(form);
   // `now` is what the remark is on, with `words` where it is on some, and `ready` comes once that is known. `home` is the window that it was opened in.
   let now = null, ready = null, phone = false, home = null, round = 0;
+  // What was written for no chat, or could not be kept, stands there the next time.
+  let kept = '';
   // The second tap of two on a button here is for nothing that stands behind it.
   let went = -Infinity;
   for (const what of ['touchend', 'pointerdown', 'mousedown', 'mouseup', 'click']) addEventListener(what, event => { if (event.isTrusted && performance.now() - went < AGAIN_MS) { event.stopImmediatePropagation(); event.preventDefault(); } }, {capture: true, passive: false});
@@ -204,7 +213,7 @@ function remarking(page, over) {
   /** Keeps the note, and gives the chat that has it. Where that chat takes none, the line stays, and says why. */
   const adds = () => {
     const {range, words, from} = now;
-    try { const id = page.adds(to.value, {words, from, range, remark: field.value.trim()}); shut(); return id; } catch (error) { fails(error); return null; }
+    try { const id = page.adds(to.value, {words, from, range, remark: field.value.trim()}); page.spent(); shut(); return id; } catch (error) { fails(error); return null; }
   };
   const sends = () => {
     if (send.disabled) return;
@@ -226,7 +235,7 @@ function remarking(page, over) {
   const leaves = drop => {
     const text = field.value.trim();
     if (!form.hidden && text && now?.words && !drop) return adds() !== null;
-    if (!form.hidden && text && !now?.words) page.keeps(to.value, text);
+    if (!form.hidden && text && !now?.words && !page.keeps(to.value, text)) kept = text;
     if (!form.hidden) shut();
     return true;
   };
@@ -235,7 +244,7 @@ function remarking(page, over) {
   form.onsubmit = event => { event.preventDefault(); if (event.isTrusted && now) gives(); };
   add.onclick = event => { if (event.isTrusted && now?.words) keeps(); };
   // The keyboard stays while a button is pressed.
-  row.onpointerdown = row.onmousedown = event => { if (phone && event.target.closest('button')) event.preventDefault(); };
+  row.onpointerdown = row.onmousedown = event => { if (event.target.closest('button')) event.preventDefault(); };
   field.onkeydown = event => {
     if (event.key === 'Escape') { event.preventDefault(); return void leaves(true); }
     const held = event.ctrlKey || event.metaKey;
@@ -259,12 +268,12 @@ function remarking(page, over) {
     if (!leaves()) return field.focus();
     home = w; now = {w}; lists();
     // What was not sent before comes back.
-    if (!got) { const {id, draft} = page.waits(w) ?? {}; if (draft) field.value = page.drafts(id); }
+    const {id, draft} = got ? {} : page.waits(w) ?? {}; field.value = draft ? page.drafts(id) : kept; if (!draft) kept = '';
     const mine = ready = got && got.catch(() => null).then(got => { if (mine !== ready) return; ready = null; if (got) { now = got; lists(true); draw(); } });
     stands(at); field.focus();
   };
   return Object.assign((got, at) => begins(got.w ?? page.front(), Promise.resolve(got), at), {
-    begins, open: w => !form.hidden && (phone || form.parentNode === w.node), text: w => !form.hidden && to.value === w.id ? field.value.trim() : '',
-    leaves: w => { if (w.node.contains(form)) { if (!leaves()) shut(); document.body.append(form); } },
+    begins, open: w => !form.hidden && (phone || form.parentNode === w.node), focus: () => field.focus(), text: w => !form.hidden && home === w && to.value === w.id ? field.value.trim() : '',
+    leaves: w => { if (home !== w) return; if (!leaves()) { kept = field.value.trim(); shut(); } document.body.append(form); },
   });
 }

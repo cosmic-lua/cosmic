@@ -160,9 +160,9 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     if (IOS) field?.blur(); else { keeps = field; copied = false; }
     getSelection().selectAllChildren(all);
   });
-  // Whoever selected what a terminal or a chat shows, as to copy it, types and pastes there next: its field takes that. A space scrolls.
+  // Whoever selected what a terminal shows, as to copy it, types and pastes there next: its field takes that. A space scrolls.
   addEventListener('keydown', event => {
-    const {key, ctrlKey, metaKey, altKey, target} = event, w = in_front(), field = w?.terminal?.input ?? w?.chat?.text;
+    const {key, ctrlKey, metaKey, altKey, target} = event, w = in_front(), field = w?.terminal?.input;
     if (!field || !event.isTrusted || event.defaultPrevented || altKey || document.body.classList.contains('pen') || (target !== document.body && !w.node.contains(target)) || target.closest?.('input, textarea, select, button, a, summary, [contenteditable]') || document.querySelector('dialog:modal')) return;
     if (ctrlKey || metaKey ? letter(event) === 'v' : key.length === 1 && key !== ' ') field.focus({preventScroll: true});
   });

@@ -50,7 +50,7 @@ const f=n=>`local function f${n}(a)\n  local s = "see src/a${n}.tl now"`;
  await file('open.tl','require("cosmic.open").run({}, { { name = "Block", match = [[(?ms)^local function .*?^end$]] } })\n');await view('a.tl');await roll(-1e6);await p.evaluate(()=>tab.cosmic('sizes',{before:'',left:'',right:'',after:'x'}));
  await until(async()=>{await press(await place('f1'));await p.waitForTimeout(250);return lit();},/^local function f1[^]*\nend$/);await p.evaluate(()=>tab.kernel.remove('open.tl'));
  // Comment is about what is lit, with its place.
- await until(async()=>{await press(await place('f1'));await p.waitForTimeout(250);return lit();},f(1));await until(row,/Comment/);await p.click('#comment');await until(()=>p.innerText('#remark p'),/^local function f1\(a\) local s/);await p.fill('#remark textarea','why?');await p.click('#remark .main');
+ await until(async()=>{await press(await place('f1'));await p.waitForTimeout(250);return lit();},f(1));await until(row,/Comment/);await p.click('#comment');await until(()=>p.innerText('#remark p'),/^local function f1\(a\) local s/);await p.fill('#remark textarea','why?');await p.click('#remark button:text-is("Add")');
  await p.waitForSelector('.front .told .ui-feed');await until(()=>p.locator('.ui-feed + .ui .ui-column').first().innerText(),/local function f1/);
  // In a terminal nothing is lit at the end; further up it is, and a press there lights too, until the next key.
  await t.type('for i in 1 2 3 4 5 6 7 8 9; do echo "a line $i"; echo; done; seq 200 290');await t.idle();assert.equal(await lit(),'');await roll(-300);await is(/^2\d\d(\n2\d\d){1,7}$/);await roll(1e6);await is('');

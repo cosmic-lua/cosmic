@@ -1118,7 +1118,7 @@ const {show: offered_at, remarks, writes: written, leaves: unwritten, chosen: se
   // The chat that has what is said in `w`, or the one that was chosen.
   waits: (w, id) => { const to = id ? windows_chat(id) : id === '' ? null : w?.chat && !w.terminal ? w : talks_on(w).find(w => w.chat.notes.length) ?? talk_on(w); return to && {id: to.id, notes: to.chat.notes, drop: one => to.chat.leaves(one.id), draft: writes_here(to) && !!to.shown?.box.value.trim()}; },
   drafts: id => { const {text} = windows_chat(id).shown.box, {value} = text; text.value = ''; return value; },
-  keeps: (id, text) => windows_chat(id)?.chat.keeps(text),
+  keeps: (id, text) => { const w = windows_chat(id); w?.chat.keeps(text); return !!w; }, goes: id => { const w = windows_chat(id); front(w); return w; }, spent: () => light.rests(),
   says: (id, text) => { const w = id ? windows_chat(id) : new_chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); front(w); w.chat.say(text).catch(error => note(error.message)); },
   opens: async got => {
     const named_so = await tab.meant(got.raw.trim(), folder_of(got));
@@ -1253,13 +1253,13 @@ function chat(number = 1, name, model, starter, fresh = !!starter) {
   w.chat = new Chat(talked(w, {number, titled}));
   if (model) w.chat.model = model;
   const more = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { if (w.chat.id > 0 || w.chat.busy) another_chat(w.chat.next); else if (writes_here(w)) written(w, true); else w.shown.focuses(); }});
-  w.noted = el('button', '', {className: 'noted', hidden: true, title: 'Notes that wait: send sends them', onclick: () => { front(w); w.shown.focuses(); }});
+  w.noted = el('button', '', {className: 'noted', hidden: true, title: 'Notes that wait: send sends them', onclick: () => front(w)});
   w.node.querySelector('.close').before(w.noted, picker(w), more);
   // The app has all of the window below the title, which is one of its own as far as it knows.
   const room = el('div', null, {className: 'told'}); w.body.prepend(room);
   w.shown = teal(Object.assign(Object.create(w), {body: room, file: 'apps/chat.tl', path: w.id, title() {}}));
   // A letter that no field takes begins a message, and stands in it, as the line has the caret before the letter comes.
-  w.takes_key = event => { if (!writes_here(w) || !types(event) || event.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog:modal') || w.body.querySelector('.starts')) return w.shown.takes_key(event); written(w, true); return false; };
+  w.takes_key = event => { if (!writes_here(w) || !(types(event) || (event.key === 'v' && (event.ctrlKey || event.metaKey))) || event.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog:modal') || w.body.querySelector('.starts')) return w.shown.takes_key(event); written(w, true); return false; };
   w.says = async () => cosmic('talked', {lines: w.chat.session.messages()});
   w.check = () => w.shown.check(); Object.defineProperty(w, 'problems', {get: () => w.shown.problems, set() {}});
   w.gone = () => { asker.over(); w.chat.shut(); w.shown.gone(); };
