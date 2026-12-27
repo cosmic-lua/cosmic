@@ -12,6 +12,7 @@ local Raw = require("internal.cosmic.sqlite")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
+local Fs = require("cosmic.fs")
 
 local type Node = volume_files.Node
 local type VolumeFiles = volume_files.VolumeFiles
@@ -1413,6 +1414,64 @@ local function handed(cwd?: string): Mounts.Handed
   return { text = packed(fields), cwd = system }
 end
 
+--- Copies the file that `fd` has open to a new file at `path` that can be run.
+local function copied(fd: integer, path: string): (true) | (nil, string, integer)
+  local to, why, errno = real.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1c0)
+  if to == nil then return nil, why, errno end
+  local from = 0
+  while true do
+    local data, read_why, read_errno = calls_pread(fd, 1 << 20, from)
+    if data == nil then
+      local _, _ = real.close(to)
+      return nil, read_why, read_errno
+    end
+    if data == "" then break end
+    from = from + #data
+    local rest_of = data
+    while rest_of ~= "" do
+      local wrote, write_why, write_errno = real.write(to, rest_of)
+      if wrote == nil then
+        local _, _ = real.close(to)
+        return nil, write_why, write_errno
+      end
+      rest_of = rest_of:sub(wrote + 1)
+    end
+  end
+  local shut, close_why, close_errno = real.close(to)
+  if not shut then return nil, close_why, close_errno end
+  return true
+end
+
+local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, string, integer)
+  local whole = if cwd ~= nil and path:byte(1) ~= 47 then cwd .. "/" .. path else path end
+  local at, _, _ = place(whole, "follow")
+  -- What is not there is for the start to refuse.
+  if at == nil then return nil, "", 0 end
+  local files, node = at.files, at.node
+  if files == nil or node == nil then return nil, "", 0 end
+  local st = files:stat(node)
+  if st.kind ~= "file" or (st.mode & 0x49) == 0 then return nil, refused(sys.EACCES) end
+  local temporary = Fs.temp_dir()
+  local above, _, _ = place(temporary, "follow")
+  if above == nil or above.files ~= nil then temporary = "/tmp" end
+  local directory, why, errno = real.mkdtemp(temporary .. "/cosmic-program-XXXXXX")
+  if directory == nil then return nil, why, errno end
+  local fd, open_why, open_errno = open_node(files, at.path, node, sys.O_RDONLY, nil)
+  if fd == nil then
+    local _, _ = real.rmdir(directory)
+    return nil, open_why, open_errno
+  end
+  local copy = directory .. "/" .. whole:match("([^/]+)/*$")!
+  local made, copy_why, copy_errno = copied(fd, copy)
+  local _, _ = sys.close(fd)
+  if made == nil then
+    local _, _ = real.unlink(copy)
+    local _, _ = real.rmdir(directory)
+    return nil, copy_why, copy_errno
+  end
+  return { path = copy, directory = directory }
+end
+
 --- The fields of a text that `packed` made; as many as it holds whole.
 function VolumeCalls.unpacked(text: string): {string}
   local fields: mut {string} = {}
@@ -1454,7 +1513,7 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
     mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files, turn = turns }
   end
   table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
-  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within }
+  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program }
   return true
 end
 
