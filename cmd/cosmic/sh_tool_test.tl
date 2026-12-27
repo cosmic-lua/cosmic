@@ -149,20 +149,29 @@ local function test_what_is_read_in_secret_is_not_shown()
   local on = start(Fs.temp_dir())
   local shown = typed(on.master, {
     { after = "% ", keys = "read -s -p 'key: ' v; echo \"=${v%ret}=\"\r" },
-    { after = "\27[?2004lkey: ", keys = "wrong\21secreu\127\27[Dt\r" },
-    { after = "=sec=\r\n", keys = "" },
+    { after = "\27[?2004lkey: ", keys = "wrong\21hidreu\127t\r" },
+    { after = "=hid=\r\n", keys = "" },
     { after = "% ", keys = "read -s -n 1 -p 'one: ' v; echo \"=$v$v=\"\r" },
     { after = "\27[?2004lone: ", keys = "x" },
     { after = "=xx=\r\n", keys = "" },
+    -- A key that is no letter is what it sends.
+    { after = "% ", keys = "read -r -s -n 1 -p 'one: ' v; read -r -s -n 2 w; [ \"$v$w\" = $'\\e[A' ] && echo up=$?\r" },
+    { after = "\27[?2004lone: ", keys = "\27[A" },
+    { after = "up=0\r\n", keys = "" },
     { after = "% ", keys = "read -s -p 'key: ' v\r" },
-    { after = "\27[?2004lkey: ", keys = "secret\3" },
+    { after = "\27[?2004lkey: ", keys = "hidret\3" },
     { after = "% ", keys = "echo =$?=; read v; echo \"=$v=\"\r" },
     { after = "=130=\r\n", keys = "seen\n" },
     { after = "seen\r\n=seen=\r\n", keys = "" },
+    -- A signal that ends a program at its question leaves the terminal as it was.
+    { after = "% ", keys = "timeout 2 cosmic -e 'local _, _ = require(\"cosmic.terminal\").secret(\"key: \")'; echo =$?=; read v; echo \"=$v=\"\r" },
+    { after = "\27[?2004lkey: ", keys = "" },
+    { after = "=124=\r\n", keys = "shown\n" },
+    { after = "shown\r\n=shown=\r\n", keys = "" },
     { after = "% ", keys = "echo given | (read -s v; echo \"=$v=\")\r" },
     { after = "=given=\r\n", keys = "" },
     { after = "% ", keys = "exit 7\r" },
   })
   assert(ended(on).code == 7)
-  assert(shown:find("secre", 1, true) == nil and shown:find("wrong", 1, true) == nil, ("%q"):format(shown))
+  assert(shown:find("hidre", 1, true) == nil and shown:find("wrong", 1, true) == nil, ("%q"):format(shown))
 end

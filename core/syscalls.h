@@ -1043,6 +1043,19 @@ COSMIC_SYSCALL(tcsetattr, 2);
 COSMIC_SYSCALL(tcraw, 2);
 
 /*
+ * --- Stops the echo of what is typed, immediately. The terminal still does
+ * --- the keys that edit a line, and those that send a signal. Save first with
+ * --- tcgetattr and restore with tcsetattr when finished. With `unit` "keys"
+ * --- each key comes as it is typed, and none of them edits.
+ * ---@param fd integer the terminal descriptor
+ * ---@param unit? string "line" or "keys", default "line"
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(tcsilent, 2);
+
+/*
  * --- Discards pending terminal data: both queues, or one.
  * ---@param fd integer the terminal descriptor
  * ---@param queue? string "input" (typed, not yet read), "output" (written, not yet sent) or "both", default "both"

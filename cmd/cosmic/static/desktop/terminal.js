@@ -463,6 +463,7 @@ export class Terminal {
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
+    else if (input === this.secret) return; // No line of before comes into it.
     else if (event.key === 'ArrowUp') { take(); if (this.at > 0) this.show(--this.at); }
     else if (event.key === 'ArrowDown') { take(); if (this.at < this.past.length) this.show(++this.at); }
     else if (event.key === 'Tab' && this.idle && input.value) { take(); this.complete(); }
