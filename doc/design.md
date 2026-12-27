@@ -212,6 +212,7 @@ and the TLS is the page's. [`Net.listen`] opens
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no
 peer's port or user, and close both directions or neither. `PrivateFiles` keeps files in the browser's private storage.
+`SharedFiles` puts the databases among them in shared memory, with their locks, for programs in several workers.
 A tree of files that is one database there, as on any other system, is [`cosmic.volume`]. A mounted volume takes the
 place of the file functions of `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so that every module
 above them reads and writes it, and with none mounted those functions are the core's own.

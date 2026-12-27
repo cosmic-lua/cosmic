@@ -586,10 +586,11 @@ async function calls() {
 /** A built program waits, reads a stream and keeps its files from one run to the next. */
 async function programs() {
   const compiled = await WebAssembly.compile(readFileSync(program));
-  for (const visit of [1, 2]) {
+  // The last has its volume in bytes that programs of other workers can share.
+  for (const visit of [1, 2, 3]) {
     const said = [], host = hosted(said, {args: ['page'], files: {'/bin/page': Buffer.from('SQLite format 3\0')}});
     const files = await PrivateFiles.open('program', sealed);
-    host.mount('/data', files);
+    host.mount('/data', visit === 3 ? new SharedFiles(files, {databases: ['/home.db']}) : files);
     const status = await host.run(compiled);
     files.close();
     assert.equal(Buffer.concat(said).toString(), output(visit));
