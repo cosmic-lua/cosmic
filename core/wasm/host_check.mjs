@@ -377,6 +377,8 @@ by a child
 child read 4 in /data
 exit 3, a long output 300000 0
 stopped true
+guard, woken true by 2, 0
+sleep, false, 130
 child's lock false
 child's lock true
 unlinked false, a terminal false

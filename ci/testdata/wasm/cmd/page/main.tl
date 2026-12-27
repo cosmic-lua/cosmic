@@ -10,7 +10,9 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Server = require("cosmic.http.server")
+local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local Tls = require("cosmic.tls")
 local Worker = require("cosmic.agent.worker")
@@ -23,7 +25,7 @@ local function child(word: string, options: Child.Options): Child.Result
   return assert(Child.run(argv, { ...options, env = env, fds = fds, cwd = cwd }))
 end
 
---- What a child does: `count` reads its input, `sleep` waits longer than it is let, `lock` asks for a held lock, and
+--- What a child does: `count` reads its input, `guard` waits for a signal, `sleep` waits longer than it is let, `lock` asks for a held lock, and
 --- `long` prints more than a pipe is said to have room for.
 local function in_child(word: string): integer
   if word == "sleep" then
@@ -35,6 +37,13 @@ local function in_child(word: string): integer
     for _ = 1, 6 do
       print(string.rep("y", 49999))
     end
+  elseif word == "guard" then
+    local guard <close> = assert(Signal.guard())
+    local pipe = assert(sys.pipe())
+    print("guarded")
+    -- The wait ends as a signal comes, and the program goes on.
+    local waited, _ = Poll.readable(pipe.reader)
+    print("woken " .. tostring(waited == nil) .. " by " .. tostring(guard:release()!))
   elseif word == "lock" then
     local file = assert(sys.open("/tmp/held", sys.O_RDWR, 0))
     local held, _ = sys.flock(file, "exclusive", 0)
@@ -59,6 +68,25 @@ local function in_child(word: string): integer
   return 0
 end
 
+--- A signal ends a child that waits, and wakes one that guards against it.
+local function signals()
+  for _, word in ipairs({ "guard", "sleep" }) do
+    local argv, env, fds, cwd = Proc.relaunch_command({ word })
+    if argv == nil then error(tostring(env)) end
+    local started <close> = assert(Child.start(argv,
+      { stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
+    local said = Stream.lines(assert(started.stdout_stream))
+    if word == "guard" then
+      assert(said:next() == "guarded")
+    else
+      assert(Clock.sleep(Clock.ms(50)))
+    end
+    assert(started:stop(sys.SIGINT))
+    local told = said:next()
+    print(word .. ", " .. tostring(told) .. ", " .. tostring(Child.shell_status(assert(started:wait()))))
+  end
+end
+
 --- Children, links, modes and locks, on files that no other run has.
 local function family(): integer
   local counted = child("count", { input = string.rep("x", 300000), stdout = "capture", timeout_ns = Clock.seconds(20) })
@@ -69,6 +97,7 @@ local function family(): integer
   print("exit " .. tostring(handed.code) .. ", a long output " .. tostring(#(long.stdout or "")) .. " " .. tostring(long.code))
   local slept = child("sleep", { timeout_ns = Clock.ms(100) })
   print("stopped " .. tostring(slept.timed_out))
+  signals()
   local file = assert(sys.open("/tmp/held", sys.O_RDWR | sys.O_CREAT, 0x180))
   assert(sys.flock(file, "exclusive", 0))
   assert(sys.chmod("/tmp/held", 0x1e8))

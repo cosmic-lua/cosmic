@@ -92,8 +92,12 @@ struct cosmic_artifact;
 bool cosmic_wasm_adopt (const char *path, struct cosmic_artifact *artifact);
 pid_t cosmic_wasm_getpid (void);
 #define getpid cosmic_wasm_getpid
-/* Whether this program catches the signal (core/wasm/system.c). */
-bool cosmic_wasm_signal_wanted (int number);
+/* Whether this program watches the signal (core/wasm/system.c). */
+bool cosmic_wasm_signal_watched (int number);
+/* Opens the file of this program's signals, by which the host hands on those of a guard; -1 where it has none. */
+int cosmic_wasm_signals (void);
+/* How many of them came, times SIGNAL_STAMP_UNIT, plus the number of the last. */
+long long cosmic_wasm_signal_stamp (void);
 /* Whether it has a child it has not reaped (core/wasm/process.c). */
 bool cosmic_wasm_has_child (void);
 struct lua_State;

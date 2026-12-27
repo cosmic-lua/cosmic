@@ -22,6 +22,8 @@ const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CA
 const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
 const KIND = {device: 2, dir: 3, file: 4, stream: 6, link: 7};
 const LINKS_MOST = 40;
+/** SIGNAL_STAMP_UNIT of core/process.h. */
+const STAMP_UNIT = 64;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
 const POLL_IN = 1, POLL_OUT = 2;
 // What WASI calls O_NONBLOCK; and the bit of a mode that says a named pipe (core/wasm/compat.h).
@@ -995,6 +997,13 @@ export class Host {
     }
     return status;
   }
+  /** Hands `signal` to a guard of the program ([`cosmic.signal`]), or says that none holds it. `stamp` counts them as core/spawn.c does. */
+  guards(signal) {
+    if (!this.signals || ![1, 2, 15].includes(signal)) return false;
+    this.stamp = (Math.floor((this.stamp ?? 0) / STAMP_UNIT) + 1) * STAMP_UNIT + signal;
+    this.signals.push(new Uint8Array([signal]));
+    return true;
+  }
   /** Ends the program where it waits, by the signal `signal`. */
   stop(signal) {
     this.stopped = Object.assign(new Exit(-1), {signal});
@@ -1142,11 +1151,20 @@ export class Host {
         if (all.length === 0) refuse(E.PERM);
         // Those a program ignores unless it asks for them: SIGCHLD, SIGCONT, SIGURG and SIGWINCH.
         if (signal !== 0 && ![17, 18, 23, 28].includes(signal)) for (const {host} of all) {
+          if (host?.guards(signal)) continue;
           if (host === this) throw Object.assign(new Exit(-1), {signal});
           host?.stop(signal);
         }
         return says('');
       }
+      // The signals that a guard of the program holds, while this is open: a byte wakes who waits, and `stamp` says what came.
+      case 'signals': {
+        const signals = this.signals = new Stream(this);
+        signals.open = true;
+        signals.close = () => { if (this.signals === signals) this.signals = null; };
+        return signals;
+      }
+      case 'stamp': return says(String(this.stamp ?? 0));
       case 'pipe': {
         if (words[0] === 'writer') {
           const pipe = shared.pipe ?? refuse(E.INVAL);
@@ -1189,6 +1207,8 @@ export class Host {
     const view = this.view, fds = view.getUint32(record, true), count = view.getUint32(record + 4, true);
     const timeout = view.getBigInt64(record + 8, true), list = [];
     for (let i = 0; i < count; i++) list.push([view.getInt32(fds + 8 * i, true), view.getInt16(fds + 8 * i + 4, true)]);
+    // A signal that a guard holds ends a wait for descriptors, as poll(2)'s, and no sleep, which has none.
+    const came = this.stamp, woken = () => fds !== 0 && this.stamp !== came;
     const until = timeout < 0n ? Infinity : performance.now() + Number(timeout) / 1e6;
     // What cannot be written or made now is refused where the program next asks for it.
     for (const {store} of this.mounts) {
@@ -1196,7 +1216,7 @@ export class Host {
     }
     await turn();
     for (;;) {
-      if (this.stopped || this.ready(list)) return;
+      if (this.stopped || woken() || this.ready(list)) return;
       let left = until - performance.now();
       if (left <= 0) return;
       // Nothing tells of a socket that has sent its bytes, so that is asked for.
