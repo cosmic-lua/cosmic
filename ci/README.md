@@ -340,7 +340,7 @@ The other workflows, by job, run:
 - probe-branches.yml `sweep`: `probe-branches`, [`ci/probe_branches.tl`]
 - desktop.yml `desktop` and `site`: `platform`
 - js.yml `js`: `platform`
-- bench.yml `bench`: `merge-base` and `zig-restat`
+- bench.yml `bench`: `merge-base`, `bench-old` ([`ci/bench_old.tl`]) and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `failed` ([`ci/failed.tl`]: what
@@ -388,7 +388,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), holds the core's Wuffs parsers
-  to their compiler where one changed (`.github/scripts/wuffs-parsers.sh`),
+  to their compiler where one changed (`bin/wuffs-parsers --check`),
   and runs the root caller's tests and, where the change reaches it, the
   proof of run-local as root (`.github/scripts/run-local-proof.sh`). It then
   runs what else a train or macOS alone would fail of the
@@ -409,7 +409,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   `macos-aarch64` too, in a run of its own (`macos`), which a train waits for.
   So does one that changes a path desktop.yml lists, for the browser tests of
   the desktop (`desktop`), or one that js.yml lists, for the check of the
-  JavaScript modules (`js`).
+  JavaScript modules (`js`) and of a page in Safari (`safari`).
 - **a train** (a push to `train/**`) is a branch on main that holds several
   reviewed changes, one merge commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a
@@ -698,6 +698,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`BuildPaths.directory`]: build_paths.tl
 [`BuildPaths.driver`]: build_paths.tl
 [`ci/aarch64-linux-tests.txt`]: aarch64-linux-tests.txt
+[`ci/bench_old.tl`]: bench_old.tl
 [`ci/bootstrap-files.txt`]: bootstrap-files.txt
 [`ci/bootstrap_test.tl`]: bootstrap_test.tl
 [`ci/build_paths.tl`]: build_paths.tl

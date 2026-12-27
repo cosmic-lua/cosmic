@@ -34,6 +34,7 @@ Test.policy{
     { path = "ci/run_local_proof.tl", letters = "r" },
     { path = "ci/runtime_setup.tl", letters = "r" },
     { path = "ci/testdata/portable/", letters = "r" },
+    { path = "ci/testdata/wasm/", letters = "r" },
   },
 }
 
@@ -100,6 +101,10 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["cmd/cosmic/help/git.tl"] = { GITHUB_TOKEN = true },
   -- The desktop's node gives the programs of a tab a placeholder by this name; it reads none.
   ["cmd/cosmic/tabos/main.tl"] = { GITHUB_TOKEN = true },
+  -- The host's side of the interop runs is a step of tailnet-interop.yml, never in a suite's worker: no test reads
+  -- them.
+  ["test/interop/host.tl"] = { GITHUB_ENV = true },
+  ["test/interop/tailnet.tl"] = { RUNNER_TEMP = true },
   -- `cosmic agent` reads its GitHub credential from its own env at start, never in a suite's worker; the tests hand
   -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
   ["cmd/cosmic/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
@@ -114,6 +119,9 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["cmd/cosmic/help/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   -- A round of eval/agent keeps every variable with these prefixes from a task's check; it reads none of them.
   ["eval/agent.tl"] = { GITHUB_ = true, ACTIONS_ = true },
+  -- The steps of agent-eval.yml, never in a suite's worker; the test hands the variables in as a table.
+  ["eval/steps.tl"] = { GITHUB_RUN_ATTEMPT = true, GITHUB_STEP_SUMMARY = true, GITHUB_OUTPUT = true },
+  ["eval/steps_test.tl"] = { GITHUB_RUN_ATTEMPT = true },
 }
 
 --- The names of variables a suite forgets that `text`, a source,

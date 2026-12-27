@@ -62,6 +62,11 @@ local function test_tools_are_values_to_pick_and_make()
   assert(run_tool.description:find("Host.history(query)", 1, true) ~= nil and
       run_tool.description:find("Tables: sessions", 1, true) ~= nil, run_tool.description)
   assert(table.concat(run_tool.guidelines, " "):find("Host.output(id)", 1, true) ~= nil)
+  local none: {string: Json.Value} = {}
+  local broken: Tools.Tool = { name = "broken", snippet = "", guidelines = {}, description = "", schema = none,
+    run = function(_: Tools.Object, _: Tools.Context): Tools.Result error("no luck") end }
+  local raised = Tools.dispatch({ broken }, "broken", none, { cwd = "/" })
+  assert(raised.is_error and raised.text:find("^broken raised: .*no luck") ~= nil, raised.text)
   local unknown = Tools.dispatch(Tools.all(), "bash", { command = "true" }, { cwd = "/" }).text
   assert(unknown == "Tool bash not found: the tools are run", unknown)
   -- Each call gives a new list: a change to one is not seen in the next.
@@ -69,7 +74,6 @@ local function test_tools_are_values_to_pick_and_make()
   table.remove(mine, 1)
   assert(#Tools.all() == 1 and #mine == 0)
   -- A tool of one's own: offered to the model, and run when it calls it.
-  local none: {string: Json.Value} = {}
   local now: Tools.Tool = { name = "now", snippet = "Say the time", guidelines = { "Ask now for the time." },
     description = "The time.", schema = { type = "object", properties = none },
     run = function(_: Tools.Object, c: Tools.Context): Tools.Result

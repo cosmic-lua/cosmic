@@ -2215,8 +2215,10 @@ local function test_the_check_of_the_javascript_modules_holds_trains_and_the_pub
     end
   end
   assert(assert(Fs.read(DIR .. "/train.yml")):find('"js"', 1, true) ~= nil, "js.yml's end starts no train")
+  assert(job_of(assert(decoded_workflows()[DIR .. "/js.yml"]).jobs, "safari").name == "safari" and
+      assert(Fs.read("ci/train.tl")):find('pull.head.sha, "safari", true)', 1, true) ~= nil, "a train asks for no check of Safari")
   local text = assert(Fs.read(DIR .. "/js.yml"))
-  local checked, laid = text:find("node js/check.mjs", 1, true), text:find("bin/cosmic pack", 1, true)
+  local checked, laid = text:find("node js/check.mjs", 1, true), text:find("bin/cosmic pack -o", 1, true)
   assert(text:find('needs: ["release", "js"]', 1, true) ~= nil and checked ~= nil and laid ~= nil and checked < laid, "the modules go up with no wait for their check")
   local older, up = text:find('[ \\"$how\\" != behind ]', 1, true), text:find('"put them at Cloudflare"', 1, true)
   assert(older ~= nil and up ~= nil and older < up, "a run that is started once more names an older version as the latest")
@@ -3083,7 +3085,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local _, moved = step_running(steps, "/place-tree.sh")
   local _, based = step_running(steps, "cosmic-ci merge-base")
   local _, listed = step_running(steps, "cosmic-ci changed-paths")
-  local parsers, held = step_running(steps, "wuffs-parsers.sh \"$BASE\"")
+  local parsers, held = step_running(steps, "bin/wuffs-parsers --check \"$BASE\"")
   assert(based < moved and listed < moved and held < moved, "a step fetches from origin after the tree moved, without the checkout's credentials")
   -- Go, which compiles the Wuffs parsers, is on the host: the leg's container has none.
   assert(parsers["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && " ..

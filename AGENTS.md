@@ -19,7 +19,7 @@ request, the checks a change needs), [`doc/landing.md`] (trains, the pins),
 - Workflows and `.github/actions/` are flow-style YAML ([`internal/build/flow.tl`]).
   After a change under `.github/`, run `bin/cosmic fix` and
   `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`. A script longer than a line or
-  two lives under `.github/scripts/`; a job gets the pinned CI driver with
+  two is Teal where a cosmic is there to run it, else lives under `.github/scripts/`; a job gets the pinned CI driver with
   `uses: ./.github/actions/cosmic-driver`.
 - `ci/` is part of the tree (modules `ci.*`, which require only `ci.*` and
   `cosmic.*`), but CI runs it on the pinned release, from a staged copy.
