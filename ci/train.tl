@@ -831,6 +831,9 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   if verdict(c, pull.head.sha, "js", true) == false then
     return "the check of its JavaScript modules has not passed", stands
   end
+  if verdict(c, pull.head.sha, "safari", true) == false then
+    return "its page in Safari has not passed", stands
+  end
   return nil, stands
 end
 
