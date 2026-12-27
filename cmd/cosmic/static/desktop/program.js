@@ -90,7 +90,7 @@ function take(name, blob, mode, at, ino) {
 function windows(rows) {
   if (!Host.PAUSES) return;
   host.parents(WINDOWS);
-  if (!host.nodes.has(EVENTS)) { host.offer(EVENTS, 'window:events', true); host.offer(KEYS, 'window:keys'); host.offer(CLIPBOARD, 'window:clipboard', true); }
+  if (!host.nodes.has(EVENTS)) { host.offer(EVENTS, 'window:events', true, true); host.offer(KEYS, 'window:keys'); host.offer(CLIPBOARD, 'window:clipboard', true); }
   const all = new Set(rows.flatMap(([id, names]) => [WINDOWS + id, ...names.map(name => `${WINDOWS}${id}/${name}`)]));
   for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !all.has(path)) host.nodes.delete(path);
   // What is said there may be long in coming.

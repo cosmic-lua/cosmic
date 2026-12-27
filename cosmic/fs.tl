@@ -36,6 +36,7 @@ local Env = require("cosmic.env")
 local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
+local Waits = require("internal.cosmic.waits")
 
 --- Removes the scratch directory `path` ([`Fs.scratch`]) with its `owner` file last: everything else first, then `owner`,
 --- then the directory. A removal that fails partway leaves `owner`, so the next sweep can still lock it, prove its holder
@@ -138,8 +139,9 @@ local class File
   --- the file, as a [`Stream.Reader`] returns them; nil and a Failure when the
   --- read fails. It returns what one read of the system gives, which may
   --- be fewer than `count` before the end, and where a descriptor that
-  --- does not block has nothing yet, it waits, with the whole program.
-  --- A `count` below 1 raises.
+  --- does not block has nothing yet, it waits: in a task of
+  --- [`Poll.run`] the others run meanwhile. One that blocks holds the whole
+  --- program. A `count` below 1 raises.
   function read(self, count: integer): (string | false) | (nil, Failure)
     if count < 1 then
       error("fs: read's count must be at least 1, got " .. tostring(count), 2)
@@ -150,6 +152,12 @@ local class File
       if data ~= nil then return data end
       if errno ~= sys.EAGAIN then return nil, Failure.of_errno(errno, why) end
       -- A descriptor that does not block, as none does in a web page.
+      local parks, owned = Waits.parks, Waits.owned
+      if parks ~= nil and owned ~= nil and parks() then
+        local woken, reason = owned(self.fd, sys.POLLIN, nil)
+        if not woken then return nil, Failure.of_words(reason) end
+        continue
+      end
       local ready, trouble, poll_errno = sys.poll({ self.fd }, { sys.POLLIN }, -1)
       if ready == nil then return nil, Failure.of_errno(poll_errno, trouble) end
     end
