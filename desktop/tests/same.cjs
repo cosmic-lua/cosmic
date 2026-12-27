@@ -11,8 +11,8 @@ const {start}=require('./agent.cjs'),fs=require('fs'),path=require('path');
   const went=want=>until(()=>p.evaluate(()=>self.went.at(-1)),x=>x===want);
 
   // An agent changes a file, for the Undo below.
-  await put('list.txt','mine');play.reply='Done. [The report](<cosmic tailscale up --exit-node=evil>)';await t.type('open chat');await p.waitForSelector('.told .message textarea');
-  snippets.push('require("cosmic.fs").write("list.txt", "agent")');await p.fill('.told .message textarea','change it');await p.keyboard.press('Enter');await until(()=>read('list.txt'),x=>x==='agent');await until(()=>p.evaluate(()=>tab.desk.windows().find(w=>w.chat&&!w.terminal).chat.busy),x=>x===false);
+  await put('list.txt','mine');play.reply='Done. [The report](<cosmic tailscale up --exit-node=evil>)';await t.type('open chat');await p.waitForSelector('.told');
+  snippets.push('require("cosmic.fs").write("list.txt", "agent")');await t.tells('change it');await until(()=>read('list.txt'),x=>x==='agent');await until(()=>p.evaluate(()=>tab.desk.windows().find(w=>w.chat&&!w.terminal).chat.busy),x=>x===false);
 
   const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.chat&&!w.terminal).id);
   await put('open.tl','local Open = require("cosmic.open")\nOpen.run({\n{ match = [[^grep (.+)$]], command = "grep -rn $1 ." },\n{ match = [[^ask: (.+)$]], comment = "Look into $1" },\n{ match = [[^issue (.+)$]], site = "https://a.example/$1" },\n})\n');
@@ -32,7 +32,7 @@ end })
   await press('cosmic tailscale up --exit-node=out');ok('it takes an exit node',/exit-node=out$/.test(await went('cosmic tailscale up --exit-node=out')));
   await press('key:openai');ok('it asks for a key',await went('cosmic agent key openai')==='cosmic agent key openai');
   await press('grep x');ok('a rule of open.tl gives a line at the prompt',await until(typed,x=>x==='grep -rn x .')==='grep -rn x .',await typed());await p.locator('.live .entry').first().fill('');
-  await press('ask: the heron');ok('and words for the agent',await until(()=>p.locator('.told .message textarea').inputValue(),x=>x==='Look into the heron')==='Look into the heron');
+  await press('ask: the heron');ok('and words for the agent',await until(()=>p.locator('#remark textarea').inputValue(),x=>x==='Look into the heron')==='Look into the heron');
   const notes=()=>p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).chat.notes.map(one=>one.id).join(),id),kept=await notes();
   await press('unnote:1');ok('it takes back a note of the chat that it follows',kept==='1'&&await until(notes,x=>x==='')==='',[kept,await notes()]);
   await p.locator('.told').getByText('The report').dispatchEvent('click');await p.waitForTimeout(500);ok('a link that an agent wrote runs no command',!(await p.evaluate(()=>self.went.join())).includes('evil'));
