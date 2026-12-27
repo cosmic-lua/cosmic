@@ -18,6 +18,8 @@ local type VolumeFiles = volume_files.VolumeFiles
 local record Mount
   --- The directory, absolute, with no slash at its end.
   directory: string
+  --- The same with no link on it. A mount whose `directory` leads through a link is in `mounts` under both names.
+  resolved: string
   files: VolumeFiles
 end
 
@@ -154,6 +156,14 @@ local function within(mount: Mount, path: string): string
   return if rest == "" then "/" else rest end
 end
 
+--- The clean path `path` of a file in a volume, with no link on the way to the volume either.
+local function resolved(path: string): string
+  local mount = mount_of(path)
+  if mount == nil or mount.directory == mount.resolved then return path end
+  local inner = within(mount, path)
+  return if inner == "/" then mount.resolved else mount.resolved .. inner end
+end
+
 local function parent(path: string): string
   return path:match("^(.+)/[^/]*$") or "/"
 end
@@ -284,11 +294,10 @@ end
 
 --- A number for a new descriptor, which the system gives to nothing else.
 local function reserve(): (integer) | (nil, string, integer)
-  local fd, why, errno = real.open("/dev/null", sys.O_RDONLY)
-  -- A page has no such file.
-  if fd == nil and errno == sys.ENOENT then return real.open("/", sys.O_RDONLY) end
-  if fd == nil then return nil, why, errno end
-  return fd
+  -- On Linux it can only be named: whatever reads or writes it past these functions fails, and loses nothing.
+  local fd, _, _ = real.open_dir("/")
+  if fd ~= nil then return fd end
+  return real.open("/dev/null", sys.O_RDONLY)
 end
 
 local function attach(open: Open): (integer) | (nil, string, integer)
@@ -796,7 +805,7 @@ local function calls_chdir(path: string): (true) | (false, string, integer)
   end
   if node == nil then return false, refused(sys.ENOENT) end
   if node.kind ~= "dir" then return false, refused(sys.ENOTDIR) end
-  inside = at.whole
+  inside = resolved(at.whole)
   return true
 end
 
@@ -805,7 +814,7 @@ local function calls_realpath(path: string): (string) | (nil, string, integer)
   if at == nil then return nil, why, errno end
   if at.files == nil then return real.realpath(at.path) end
   if at.node == nil then return nil, refused(sys.ENOENT) end
-  return at.whole
+  return resolved(at.whole)
 end
 
 local function calls_mkdtemp(template: string): (string) | (nil, string, integer)
@@ -862,7 +871,7 @@ end
 
 local function calls_utimensat(path: string, atime_s?: integer, atime_ns?: integer, mtime_s?: integer, mtime_ns?: integer): (true) |
     (false, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, false)
   if at == nil then return false, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.utimensat(at.path, atime_s, atime_ns, mtime_s, mtime_ns) end
@@ -1099,13 +1108,24 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
   local clean = tidy(directory)
   if directory:byte(1) ~= 47 or clean == "/" then return nil, refused(sys.EINVAL) end
   for _, mount in ipairs(mounts) do
-    if mount.directory == clean then return nil, refused(volume_files.EBUSY) end
+    if mount.directory == clean or mount.resolved == clean then
+      return nil, refused(volume_files.EBUSY)
+    end
   end
   local there, why, errno = sys.stat(parent(clean))
   if there == nil then return nil, why, errno end
   if there.kind ~= "dir" then return nil, refused(sys.ENOTDIR) end
+  local above, above_why, above_errno = sys.realpath(parent(clean))
+  if above == nil then return nil, above_why, above_errno end
+  local whole = (if above == "/" then "" else above end) .. clean:match("/[^/]*$")!
+  for _, mount in ipairs(mounts) do
+    if mount.resolved == whole then return nil, refused(volume_files.EBUSY) end
+  end
   if #mounts == 0 then install() end
-  mounts[#mounts + 1] = { directory = clean, files = files }
+  mounts[#mounts + 1] = { directory = whole, resolved = whole, files = files }
+  if clean ~= whole then
+    mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files }
+  end
   table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
   Mounts.holds = held
   return true
@@ -1114,9 +1134,13 @@ end
 --- Takes `files` from `directory`, or from every directory where that is nil. Its descriptors stay open.
 function VolumeCalls.unmount(files: VolumeFiles, directory?: string): boolean
   local clean = if directory ~= nil then tidy(directory) else nil end
+  local at: string? = nil
+  for _, mount in ipairs(mounts) do
+    if mount.files == files and mount.directory == clean then at = mount.resolved end
+  end
   local kept: mut {Mount} = {}
   for _, mount in ipairs(mounts) do
-    if mount.files ~= files or (clean ~= nil and mount.directory ~= clean) then
+    if mount.files ~= files or (clean ~= nil and mount.resolved ~= at) then
       kept[#kept + 1] = mount
     end
   end
@@ -1131,14 +1155,16 @@ function VolumeCalls.unmount(files: VolumeFiles, directory?: string): boolean
   return found
 end
 
---- Closes every descriptor of `files`.
+--- Ends every descriptor of `files`. The number stays taken until its holder closes it, so none is given out twice.
 function VolumeCalls.close(files: VolumeFiles)
   local open: mut {integer} = {}
   for fd, one in pairs(opened) do
     if one.files == files then open[#open + 1] = fd end
   end
   for _, fd in ipairs(open) do
-    local _, _ = calls_close(fd)
+    local one = opened[fd]
+    opened[fd] = nil
+    if one ~= nil then local _, _, _ = release(one) end
   end
 end
 
