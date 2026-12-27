@@ -40,8 +40,11 @@ local class Events is Stream.Writer
 
   function write(self, bytes: string): (true) | (nil, Failure)
     for at = 1, #bytes, PIECE do
-      local ready, why = Poll.writable(1)
-      if ready == nil then return nil, why end
+      -- Asked before the wait and after it, as a signal wakes only a wait that has begun.
+      if not self.over then
+        local ready, why = Poll.writable(1)
+        if ready == nil then return nil, why end
+      end
       if self.over then return nil, Failure.new("a signal ends the machine") end
       local put, trouble = self.output:write(bytes:sub(at, at + PIECE - 1))
       if put == nil then return nil, trouble end

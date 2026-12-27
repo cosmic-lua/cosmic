@@ -7,6 +7,7 @@ local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
+local Poll = require("cosmic.poll")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
@@ -171,12 +172,18 @@ end
 
 --- So does it where nobody reads what the machine says.
 local function test_a_signal_ends_a_machine_that_nobody_reads(tmp: string)
-  local client <close> = machine(tmp)
-  client:ask({ id = "flood", start = { words = { "sh", "-c", "yes" } } })
-  client:until_said("flood", 1, "y")
-  assert(Clock.sleep(Clock.ms(200)))
-  assert(client.child:stop(sys.SIGTERM))
-  assert(assert(client.child:wait()).signal == sys.SIGTERM)
+  -- A pipe of the test's own: a wait for a child reads what it streams.
+  local pipe = assert(sys.pipe())
+  local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(20) })
+  local child <close> = assert(Child.start(started.argv, started.options))
+  assert(sys.close(pipe.writer))
+  local flood: Machine.Request = { id = "flood", start = { words = { "sh", "-c", "yes" } } }
+  assert(assert(child.stdin_stream):write(assert(Json.encode_any(flood)) .. "\n"))
+  assert(Poll.readable(pipe.reader, Clock.seconds(10)))
+  assert(Clock.sleep(Clock.ms(300)))
+  assert(child:stop(sys.SIGTERM))
+  assert(assert(child:wait()).signal == sys.SIGTERM)
+  assert(sys.close(pipe.reader))
 end
 
 --- The machine ends with its requests, and what runs ends with it.
