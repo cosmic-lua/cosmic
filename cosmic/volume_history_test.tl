@@ -92,7 +92,7 @@ end
 --- that name.
 local function test_an_open_file_is_not_changed_by_a_return(tmp: string)
   local home = tmp .. "/v"
-  local volume <close> = assert(Volume.memory())
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(home))
   assert(Fs.write(home .. "/f", "one"))
   assert(Fs.write(home .. "/x", "x"))
@@ -108,6 +108,14 @@ local function test_an_open_file_is_not_changed_by_a_return(tmp: string)
   assert(sys.pread(fd, 10, 0) == "2wo")
   assert(sys.write(fd, "3"))
   assert(Fs.read(home .. "/f") == "one")
+  -- Another program's volume lets go of files that lost their name long ago, but not of this one.
+  local db <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
+  assert(db:exec("UPDATE file SET changed = 1 WHERE path IS NULL"))
+  local other <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(other:mount(tmp .. "/w"))
+  assert(Fs.write(tmp .. "/w/h", ""))
+  assert(Fs.remove(tmp .. "/w/h"))
+  assert(sys.pread(fd, 10, 0) == "23o")
   assert(sys.close(fd))
   assert(told(assert(volume:changes(marked.id))) == "")
 end

@@ -95,7 +95,7 @@ local class Open
   --- Makes every file what it was at the snapshot `id`, in one transaction. It takes a snapshot first and returns it, so
   --- that to restore that one undoes this. A file that is open stays open to the bytes it has then.
   function restore(self, id: integer): (Volume.Snapshot) | (nil, Failure)
-    return volume_history.restore(self.files.db, id, "before a return to snapshot " .. tostring(id))
+    return volume_history.restore(self.files, id, "before a return to snapshot " .. tostring(id))
   end
 
   --- Forgets the snapshot `id`, and what was kept for it alone. Other snapshots stay as they are.
