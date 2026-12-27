@@ -216,8 +216,9 @@ end
 
 --- The thinking level of each effort.
 local LEVELS <const>: {string: string} = { low = "LOW", medium = "MEDIUM", high = "HIGH", xhigh = "HIGH", max = "HIGH" }
---- The models that are known to take the level XHIGH. The API refuses it for others, such as gemini-3.5-flash-lite.
-local DEEPEST <const>: {string: boolean} = { ["gemini-helium"] = true, ["gemini-4-hydrogen"] = true }
+--- The models that are known to take the level XHIGH. The API refuses it for others, gemini-4-carbon among them.
+local DEEPEST <const>: {string: boolean} = { ["gemini-4-neon"] = true, ["gemini-helium"] = true,
+  ["gemini-4-hydrogen"] = true }
 
 --- The thinking level of a request to `model` with `effort`.
 local function level_of(model: string, effort: string): string
