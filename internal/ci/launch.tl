@@ -1,20 +1,18 @@
 --- How the driver was started, for the code that names the driver's own
 --- path or runs a verb of cosmic's: `test`, `cache trim`, a resolver.
 ---
---- CI runs the driver from source on the pinned release (`cosmic
---- cmd/ci/main.tl`): its path is the script, Lua's `arg[0]`, and the cosmic
---- its verbs run on is the release that runs it, which
---- [`Proc.relaunch`] and [`Proc.executable`] name. Nothing here changes
---- that run: a source run never reads what follows.
+--- CI runs the driver as a program: internal/ci/stage.tl has the pinned release build cmd/ci in a copy of the driver's
+--- directories, beside its main.tl. Such a program's path is its own, and it has no cosmic to run: its
+--- [`Proc.relaunch`] starts the driver again. So the cosmic its verbs run on is the one the text beside it names
+--- (`<program>.do`), the pinned release.
 ---
---- A test of internal/ci/ runs the driver as a host program instead, built from
---- the modules its own run compiled ([`Fake.build`] of [`cosmic.fake`],
---- with cmd.ci.main as the main) and placed in the copy of internal/ci/ the test
---- runs it in, so the driver is not compiled again, cold, in each test.
---- Such a program's path is its own, and it has no cosmic to run: its
---- [`Proc.relaunch`] starts the driver again. The test names the cosmic
---- in the text [`Fake.place`] writes beside it (`<program>.do`), which is
---- how a placed fake is given anything.
+--- A test of internal/ci/ runs the driver the same way, built from the modules the test's own run compiled
+--- ([`Fake.build`] of [`cosmic.fake`]) and placed in a copy of the driver's directories, and [`Fake.place`] writes
+--- that text.
+---
+--- A person runs it from source (`bin/cosmic cmd/ci/main.tl`), and the check of the driver on the pinned release does too:
+--- its path is the script, Lua's `arg[0]`, and the cosmic its verbs run on is the one that runs it, which
+--- [`Proc.relaunch`] and [`Proc.executable`] name.
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 

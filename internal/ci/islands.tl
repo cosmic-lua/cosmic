@@ -25,7 +25,7 @@
 --- list is in internal/ci/README.md; a new one is the residual): this command ([`Islands.complaint`]), internal/build/zig.tl (its
 --- `standalone(` calls, each counted here and named in the list), [`BuildPaths.directory`] of internal/ci/build_paths.tl,
 --- which runs internal/build/paths.tl that way (checked to be listed), and internal/ci/run_local.tl, which runs only internal/build/paths.tl that
---- way and cannot use internal/ci/'s modules: it runs standalone. A host program of the driver, as a test runs it, runs the cosmic
+--- way and cannot use internal/ci/'s modules: it runs standalone. The driver's program runs the cosmic
 --- internal/ci/launch.tl names instead (never under a source run). [`BuildPaths.driver`] refuses a `--standalone` of its own. A new
 --- site in internal/ci/ that relaunches the driver on a file is not caught by anything; code review holds it.
 local BuildPaths = require("internal.ci.build_paths")
@@ -276,7 +276,7 @@ function Islands.verdict(root: string): integer
   if #complaints > 0 then
     -- A complaint holds the compiler's lines: each is indented under its file.
     local indented = table.concat(complaints, "\n"):gsub("\n", "\n  ")
-    -- A host program of the driver (a test) runs another cosmic, which is no copy of the release.
+    -- The driver's program names no binary to compare: the text beside it names an entry point, or a test's cosmic.
     local self = if Launch.cosmic() == nil then (Proc.executable()) else nil end
     local stale = if self ~= nil then Islands.unpinned(self, pin) else "" end
     local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. String.counted(#complaints, "island") ..

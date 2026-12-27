@@ -768,7 +768,7 @@ end
 
 --- The release an entry point runs gets its caller's environment: COSMIC_BOOTSTRAP, which the tree's tools read to mean
 --- a stand-in toolchain (and keep no compile memo under), is not set by the entry point, nor is the variable the entry
---- point runs bin/cosmic-bootstrap with. (CI's every `cosmic-driver` is the release run through one.)
+--- point runs bin/cosmic-bootstrap with. (CI builds its driver with the release run through one.)
 local function test_the_entry_point_leaves_no_bootstrap_variable_in_the_releases_environment(tmp: string)
   local root = listed_checkout(tmp)
   local reporter = tmp .. "/reporter"
