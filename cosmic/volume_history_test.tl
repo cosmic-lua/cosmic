@@ -88,6 +88,61 @@ local function test_a_snapshot_is_mounted_beside_the_volume(tmp: string)
   assert(none == nil and tostring(missing):find("no snapshot", 1, true) ~= nil, tostring(missing))
 end
 
+--- A program that has a file open as the volume goes back keeps the bytes it knows, and what it writes is not in the file of
+--- that name.
+local function test_an_open_file_is_not_changed_by_a_return(tmp: string)
+  local home = tmp .. "/v"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(home))
+  assert(Fs.write(home .. "/f", "one"))
+  assert(Fs.write(home .. "/x", "x"))
+  assert(Fs.write(home .. "/y", "y"))
+  local marked = assert(volume:snapshot())
+  assert(Fs.write(home .. "/f", "two"))
+  assert(Fs.rename(home .. "/x", home .. "/y"))
+  local changes = told(assert(volume:changes(marked.id)))
+  assert(changes == "changed /f, removed /x, changed /y", changes)
+  local fd = assert(sys.open(home .. "/f", sys.O_RDWR))
+  assert(sys.write(fd, "2"))
+  assert(volume:restore(marked.id))
+  assert(sys.pread(fd, 10, 0) == "2wo")
+  assert(sys.write(fd, "3"))
+  assert(Fs.read(home .. "/f") == "one")
+  -- Another program's volume lets go of files that lost their name long ago, but not of this one.
+  local db <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
+  assert(db:exec("UPDATE file SET changed = 1 WHERE path IS NULL"))
+  local other <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(other:mount(tmp .. "/w"))
+  assert(Fs.write(tmp .. "/w/h", ""))
+  assert(Fs.remove(tmp .. "/w/h"))
+  assert(sys.pread(fd, 10, 0) == "23o")
+  assert(sys.close(fd))
+  assert(told(assert(volume:changes(marked.id))) == "")
+end
+
+--- What each path of a tree is. A directory is told for itself, not for what is in it.
+local function lines_of(text: string): {string: string}
+  local lines: mut {string: string} = {}
+  for path, mode, rest in text:gmatch("(%S+) (%S+) ([^\n]*)") do
+    lines[path] = if #mode == 5 then mode else mode .. rest end
+  end
+  return lines
+end
+
+--- A path that differs between two trees and that `all`, the changes told, does not name; nil for none.
+local function missed(before: string, now: string, all: string): string?
+  local one, other = lines_of(before), lines_of(now)
+  local function first(from: {string: string}, to: {string: string}): string?
+    for path, line in pairs(from) do
+      if to[path] ~= line and (all .. ","):find(" " .. path:gsub("-", "%%-") .. "[ ,]") == nil then
+        return path
+      end
+    end
+    return nil
+  end
+  return first(one, other) or first(other, one)
+end
+
 --- A volume with many snapshots, after random changes, drops and returns, shows at each what was there when it was taken.
 local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
   local runs = 0
@@ -98,7 +153,7 @@ local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
       repeat
         calls[#calls + 1] = ("%s %s %s %d"):format(
           Fuzz.pick(src, { "write", "write", "put", "put", "remove", "move", "link", "cut", "take", "take", "drop", "restore" }),
-          Fuzz.pick(src, { "a", "b", "d/a", "d/b", "d/e/a" }), Fuzz.pick(src, { "a", "b", "d/a", "d/b", "e" }), src:int(0, 40000))
+          Fuzz.pick(src, { "a", "a-wal", "b", "d/a", "d/b", "d/e/a" }), Fuzz.pick(src, { "a", "a-wal", "b", "d/a", "d/b", "e" }), src:int(0, 40000))
       until not Fuzz.more(src, #calls, 40)
       return table.concat(calls, "\n")
     end,
@@ -152,10 +207,21 @@ local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
             if tree(root) ~= trees[id] then
               return false, "a return to " .. tostring(id) .. " gave\n" .. tree(root) .. "\nnot\n" .. trees[id]!
             end
+            local left = told(assert(volume:changes(id)))
+            if left ~= "" then
+              return false, "after a return to " .. tostring(id) .. ": " .. left
+            end
             Fuzz.label("restored")
             ids[#ids + 1] = undo.id
             trees[undo.id] = was
           end
+        end
+      end
+      for _, id in ipairs(ids) do
+        local all = told(assert(volume:changes(id)))
+        local wrong = missed(trees[id]!, tree(root), all)
+        if wrong ~= nil then
+          return false, "since " .. tostring(id) .. ": " .. wrong .. " is not in " .. all
         end
       end
       if in_memory then

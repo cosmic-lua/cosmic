@@ -63,7 +63,7 @@ local function test_a_child_reads_and_writes_files_of_a_volume(tmp: string)
   assert(sys.lseek(input, 7, sys.SEEK_SET))
   local output = assert(sys.open(tmp .. "/v/out", sys.O_WRONLY | sys.O_CREAT | sys.O_APPEND))
   local ran = assert(Child.run({ program }, { stdin = input, stdout = output, stderr = output, cwd = "/", timeout_ns = LONG }))
-  assert(ran.ok and ran.stdout == nil)
+  assert(ran.ok and ran.stdout == nil and not ran.truncated)
   local wrote = assert(Fs.read(tmp .. "/v/out"))
   assert(#wrote == #"in /\n" + 200001 + #"and an error\n", tostring(#wrote))
   -- What the child left unread is not known, so its place is where it was.
@@ -80,4 +80,27 @@ local function test_a_child_cannot_have_another_descriptor_of_a_volume(tmp: stri
   local ran, why = Child.run({ program }, { fds = { [3] = file }, stdin = "null", stdout = "null", timeout_ns = LONG })
   assert(ran == nil and tostring(why):find("fds[3]", 1, true) ~= nil, tostring(why))
   assert(sys.close(file))
+end
+
+--- The database of a volume may be a file that another holds, wherever that one is mounted.
+local function test_a_child_has_a_volume_that_lies_in_another(tmp: string)
+  local program = child(tmp)
+  local outer <close> = assert(Volume.open(tmp .. "/outer.db"))
+  assert(outer:mount(tmp .. "/a_longer_name"))
+  local inner <close> = assert(Volume.open(tmp .. "/a_longer_name/inner.db"))
+  assert(inner:mount(tmp .. "/s"))
+  local ran = assert(Child.run({ program, tmp .. "/s/made" }, { input = "text", stdout = "null", stderr = "null", timeout_ns = LONG }))
+  assert(ran.ok and Fs.read(tmp .. "/s/made") == "text")
+end
+
+--- An output that a volume does not take is told.
+local function test_an_output_that_does_not_fit_is_told(tmp: string)
+  local program = child(tmp)
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount(tmp .. "/v"))
+  local output = assert(sys.open(tmp .. "/v/out", sys.O_WRONLY | sys.O_CREAT))
+  assert(volume.files.db:exec("PRAGMA max_page_count = 30"))
+  local ran = assert(Child.run({ program }, { input = ("x"):rep(500000), cwd = "/", stdout = output, stderr = "null", timeout_ns = LONG }))
+  assert(ran.truncated)
+  assert(sys.close(output))
 end

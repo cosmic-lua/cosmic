@@ -219,12 +219,20 @@ peer's port or user, and close both directions or neither. `PrivateFiles` keeps 
 A tree of files that is one database there, as on any other system, is [`cosmic.volume`]. A mounted volume takes the
 place of the file functions of `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so that every module
 above them reads and writes it, and with none mounted those functions are the core's own.
+<<<<<<< HEAD
 SQLite makes its file calls in C, so a mounted volume gives it a VFS that asks the same functions ([`core/volume_vfs.c`]):
 a database can be a file of a volume, with SQLite's locks taken on a file of the system beside the volume's own. A program
 that [`cosmic.child`] starts mounts its parent's volumes before its main module runs, from a variable of its environment.
 A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
 lays its database out in parts, the pages a start reads first, and
 `PartedBytes` loads each part when SQLite reads a page of it.
+=======
+A large program need not come whole before it starts: `cosmic pack --page`
+lays its database out in parts, what a start loads first
+([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
+SQLite reads a page of it. The order comes from the program's own import graph
+and not from a run, so nothing runs a program to pack it.
+>>>>>>> claude/volume-snapshots
 
 A page can also offer a file whose bytes it makes when a program asks
 (`Host.offer`). To open it opens a stream, and an open, a read or a write
@@ -286,6 +294,8 @@ XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
 hide or notice: how many files there are and how long, an older copy of a
 file or of a part put back, and a file cut short. Other code of the same origin is trusted.
 [`core/wasm/host_check.mjs`] stops it at random points and checks what is left.
+[`core/wasm/page_check.mjs`] runs a page of `cosmic pack --page` in Safari, Firefox and Chrome:
+cosmic checks and runs a program there, whose files are kept over a reload.
 
 The same host runs a web server as a Worker at Cloudflare
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and gives it
@@ -2273,6 +2283,7 @@ with the status `proposed`.
 [`internal/build/key_parts.tl`]: ../internal/build/key_parts.tl
 [`internal/build/link_index.tl`]: ../internal/build/link_index.tl
 [`internal/build/meta_keys.tl`]: ../internal/build/meta_keys.tl
+[`internal/build/page_parts.tl`]: ../internal/build/page_parts.tl
 [`internal/build/patch.tl`]: ../internal/build/patch.tl
 [`internal/build/pipeline.tl`]: ../internal/build/pipeline.tl
 [`internal/build/rebuild_lock.tl`]: ../internal/build/rebuild_lock.tl
@@ -2380,7 +2391,7 @@ with the status `proposed`.
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
-[`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
+[`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs

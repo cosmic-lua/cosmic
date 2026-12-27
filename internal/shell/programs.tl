@@ -97,7 +97,7 @@ local function found(name: string, launch: Shells.Launch): string?
     local at, _ = Proc.find(name, whole_path(launch.env["PATH"] or "", launch.cwd))
     -- One of the system would not run in a directory of a volume, but beside it.
     local mounted = Mounts.now
-    if at ~= nil and mounted ~= nil and mounted.has(launch.cwd) and not mounted.has(at) then
+    if at ~= nil and mounted ~= nil and mounted.within(launch.cwd) and not mounted.within(at) then
       return nil
     end
     if at == nil or not in_wasm then return at end

@@ -5,6 +5,7 @@ local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
 
 local type Files = volume_files.Files
+local type VolumeFiles = volume_files.VolumeFiles
 
 --- A moment of a volume that can be read, compared and gone back to.
 local record Snapshot
@@ -19,6 +20,7 @@ end
 --- One file that differs between a snapshot and now.
 local record Change
   --- "added" since the snapshot, "removed", "moved" to another path, whether or not it changed too, or "changed".
+  --- A file that a return gave its bytes of then is another one, so its later move is a removal and an addition.
   what: string
   --- Its path in the volume now, or its last one where it is removed.
   path: string
@@ -85,48 +87,75 @@ end
 function History.changes(db: Files, id: integer): ({Change}) | (nil, Failure)
   local there, absent = known(db, id)
   if not there then return nil, absent end
-  local rows, why = db:rows(
-    "SELECT f.path, w.path FROM file_was w LEFT JOIN file f ON f.id = w.id WHERE w." .. KEPT .. [[
+  -- What a file at a path is, but for its bytes: the times tell whether those are the same.
+  local function shown(row: string): string
+    return (("CASE %s.kind WHEN 'dir' THEN 'dir ' || %s.mode ELSE %s.kind || ' ' || %s.changed || ' ' || %s.modified || ' ' || %s.size END")
+      :gsub("%%s", row))
+  end
+  local rows, why = db:rows("SELECT f.path, w.path, " .. shown("f") .. ", " .. shown("w") ..
+      " FROM file_was w LEFT JOIN file f ON f.id = w.id WHERE w." .. KEPT .. [[
        AND w.id <= (SELECT last_file FROM snapshot WHERE id = ?1) AND (f.path IS NOT NULL OR w.path IS NOT NULL)
-       AND NOT (f.path IS w.path AND CASE f.kind WHEN 'dir' THEN f.mode = w.mode
-         ELSE f.changed = w.changed AND f.modified = w.modified AND f.size = w.size END)
-     UNION ALL SELECT path, NULL FROM file WHERE path IS NOT NULL AND id > (SELECT last_file FROM snapshot WHERE id = ?1)]], { id })
+     UNION ALL SELECT path, NULL, ]] .. shown("f") .. ", NULL FROM file f" ..
+      " WHERE path IS NOT NULL AND id > (SELECT last_file FROM snapshot WHERE id = ?1)", { id })
   if rows == nil then return nil, why end
-  -- A program that writes a file whole makes another one and gives it the name: that is one file, changed.
-  local now: mut {string: boolean} = {}
-  local before: mut {string: boolean} = {}
+  local now: mut {string: string} = {}
+  local before: mut {string: string} = {}
   for _, row in ipairs(rows) do
     local is, was = row:as_text(1), row:as_text(2)
-    if is ~= nil then now[is] = true end
-    if was ~= nil then before[was] = true end
+    if is ~= nil then now[is] = row:text(3) end
+    if was ~= nil then before[was] = row:text(4) end
   end
   local all: mut {Change} = {}
+  local moved: mut {string: boolean} = {}
   for _, row in ipairs(rows) do
     local is, was = row:as_text(1), row:as_text(2)
-    if is ~= nil and (is == was or before[is] == true) then
-      all[#all + 1] = { what = "changed", path = is }
-    elseif is ~= nil and was ~= nil and now[was] ~= true then
+    if is == nil then continue end
+    if before[is] ~= nil then
+      -- A program that writes a file whole makes another one and gives it the name: that is one file, changed.
+      if before[is] ~= now[is] then all[#all + 1] = { what = "changed", path = is } end
+    elseif was ~= nil and now[was] == nil then
       all[#all + 1] = { what = "moved", path = is, from = was }
-    elseif is ~= nil then
+      moved[was] = true
+    else
       all[#all + 1] = { what = "added", path = is }
     end
-    if was ~= nil and is == nil and now[was] ~= true then
-      all[#all + 1] = { what = "removed", path = was }
+  end
+  for path in pairs(before) do
+    if now[path] == nil and moved[path] ~= true then
+      all[#all + 1] = { what = "removed", path = path }
     end
   end
   table.sort(all, function(a: Change, b: Change): boolean return a.path < b.path end)
   return all
 end
 
+--- The files that a return gives new numbers, as `fresh`: those whose bytes differ, so that a program that has one open keeps
+--- the bytes that it knows. SQLite has a database, its journal and its log open as one, so the three go together.
+local FRESH <const> = [[
+  CREATE TEMP TABLE together AS SELECT DISTINCT CASE WHEN substr(p, -4) = '-wal' THEN substr(p, 1, length(p) - 4)
+      WHEN substr(p, -8) = '-journal' THEN substr(p, 1, length(p) - 8) ELSE p END AS path
+    FROM (SELECT path AS p, id FROM file_then WHERE path IS NOT NULL
+      UNION ALL SELECT path, id FROM file WHERE path IS NOT NULL AND id IN (SELECT id FROM file_then)) t
+    WHERE substr(p, -4) = '-wal' OR substr(p, -8) = '-journal' OR id IN (SELECT id >> 24 FROM piece_then)
+      OR (SELECT size FROM file f WHERE f.id = t.id) IS NOT (SELECT size FROM file_then f WHERE f.id = t.id);
+  INSERT INTO together SELECT path || '-wal' FROM together UNION ALL SELECT path || '-journal' FROM together;
+  CREATE TEMP TABLE fresh AS SELECT id AS was, (SELECT seq FROM sqlite_sequence WHERE name = 'file') + row_number() OVER () AS id
+    FROM (SELECT id, path, kind FROM file_then WHERE path IN (SELECT path FROM together)
+      UNION ALL SELECT id, path, kind FROM file WHERE path IN (SELECT path FROM together) AND id NOT IN (SELECT id FROM file_then))
+    WHERE kind = 'file' AND id IN (SELECT id FROM file);
+  INSERT INTO file_then SELECT * FROM file WHERE id IN (SELECT was FROM fresh) AND id NOT IN (SELECT id FROM file_then);
+]]
+
 --- Makes every file what it was at the snapshot `id`, after a snapshot called `name` of what is there now, which it returns.
-function History.restore(db: Files, id: integer, name: string): (Snapshot) | (nil, Failure)
+function History.restore(files: VolumeFiles, id: integer, name: string): (Snapshot) | (nil, Failure)
+  local db = files.db
   local before: Snapshot? = nil
   local done, failed = db:transact(function(): (true) | (nil, Failure)
     local there, absent = known(db, id)
     if not there then return nil, absent end
     -- What each file was, read before the changes below keep rows of their own.
     for _, statement in ipairs({
-        "CREATE TEMP TABLE file_then AS SELECT * FROM file_was w WHERE w." .. KEPT ..
+        "CREATE TEMP TABLE file_then AS SELECT id, path, kind, mode, size, modified, changed, target, directory FROM file_was w WHERE w." .. KEPT ..
           " AND w.id <= (SELECT last_file FROM snapshot WHERE id = ?1)",
         "CREATE TEMP TABLE piece_then AS SELECT id, bytes FROM piece_was w WHERE w." .. KEPT:gsub("file_was", "piece_was") ..
           " AND w.id >> 24 <= (SELECT last_file FROM snapshot WHERE id = ?1)",
@@ -138,20 +167,32 @@ function History.restore(db: Files, id: integer, name: string): (Snapshot) | (ni
     local taken, take_why = History.take(db, name)
     if taken == nil then return nil, take_why end
     before = taken
-    return db:exec([[
-      UPDATE file SET path = NULL, changed = (SELECT max(taken) FROM snapshot) WHERE id IN (SELECT id FROM file_then);
+    local put, put_why = db:exec(FRESH .. [[
+      UPDATE file SET path = NULL, directory = NULL, changed = (SELECT max(taken) FROM snapshot) WHERE id IN (SELECT id FROM file_then);
+      INSERT INTO piece (id, bytes) SELECT r.id << 24 | (p.id & 0xffffff), p.bytes
+        FROM fresh r CROSS JOIN piece p ON p.id >= r.was << 24 AND p.id < (r.was + 1) << 24 WHERE p.id NOT IN (SELECT id FROM piece_then);
+      INSERT INTO piece (id, bytes) SELECT r.id << 24 | (p.id & 0xffffff), p.bytes
+        FROM piece_then p JOIN fresh r ON r.was = p.id >> 24 WHERE p.bytes IS NOT NULL;
+      DELETE FROM piece_then WHERE id >> 24 IN (SELECT was FROM fresh);
+      UPDATE file_then SET id = (SELECT id FROM fresh WHERE was = file_then.id) WHERE id IN (SELECT was FROM fresh);
       INSERT INTO file (id, kind, mode, modified, changed) SELECT id, kind, mode, modified, changed FROM file_then
         WHERE path IS NOT NULL AND id NOT IN (SELECT id FROM file);
       DELETE FROM piece WHERE id IN (SELECT id FROM piece_then WHERE bytes IS NULL);
       INSERT INTO piece (id, bytes) SELECT id, bytes FROM piece_then
         WHERE bytes IS NOT NULL AND id >> 24 IN (SELECT id FROM file_then WHERE path IS NOT NULL)
         ON CONFLICT (id) DO UPDATE SET bytes = excluded.bytes;
-      UPDATE file SET (path, kind, mode, size, modified, changed, target) =
-        (SELECT path, kind, mode, size, modified, changed, target FROM file_then t WHERE t.id = file.id)
+      UPDATE file SET (path, kind, mode, size, modified, changed, target, directory) =
+        (SELECT path, kind, mode, size, modified, changed, target, directory FROM file_then t WHERE t.id = file.id)
         WHERE id IN (SELECT id FROM file_then WHERE path IS NOT NULL);
       DROP TABLE file_then;
       DROP TABLE piece_then;
+      DROP TABLE together;
+      DROP TABLE fresh;
     ]])
+    if not put then return nil, put_why end
+    local lost, errno = files:claim_all()
+    if lost ~= nil then return nil, Failure.of_errno(errno, lost) end
+    return true
   end)
   if not done then return nil, failed end
   return before!

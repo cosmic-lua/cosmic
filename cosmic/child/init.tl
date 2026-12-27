@@ -175,7 +175,8 @@ local record Result
   --- Every captured stream by the child's descriptor number, stdout and
   --- stderr included.
   captured: mut {integer:string}
-  --- Whether any captured stream lost its beginning to `capture_limit`.
+  --- Whether any captured stream lost its beginning to `capture_limit`, or a file of a [`cosmic.volume`] that an output
+  --- goes to did not take all of it, as where the disk is full.
   truncated: boolean
   --- What settling the child could not clear, in words: members of its
   --- process group still alive after SIGKILL, or a policy's `tmp`
@@ -1101,7 +1102,8 @@ end
 local function keep(self: Handle, stream: Pipe, data: string)
   local sink = stream.sink
   if sink ~= nil then
-    local _, _ = sys.write(sink, data)
+    local put, _, _ = sys.write(sink, data)
+    if put ~= #data then stream.truncated = true end
     return
   end
   if stream.streamed then
@@ -4599,6 +4601,11 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       end
     end
   end
+  local mounted = Mounts.now
+  if policy ~= nil and mounted ~= nil and mounted.within(opts.cwd) then
+    return refuse("start: " .. (if opts.cwd ~= nil then "cwd" else "the current directory" end) ..
+        " is in a mounted volume, which a program under a policy does not have: name another in cwd")
+  end
   local held: Held?
   if policy ~= nil then
     local made: Held?
@@ -4691,7 +4698,6 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       return refuse("start: sandbox: " .. why)
     end
   end
-  local mounted = Mounts.now
   local copy: Mounts.Copied? = nil
   if mounted ~= nil and held == nil then
     local made, why, code = mounted.program(path!, cwd)

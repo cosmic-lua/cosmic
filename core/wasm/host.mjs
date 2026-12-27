@@ -518,17 +518,19 @@ const PART_MOST_MS = 60000;
  *  those that have come, each a Blob. A read of one that has not come loads it while the program waits, so this works
  *  in a worker alone. */
 export class PartedBytes {
-  /** `index` is what core/wasm/parts.mjs writes, with `url`, the folder of the parts; `say(text)` has why one is not
+  /** `index` is the `index.json` of internal/build/page_parts.tl, with `url`, the folder of the parts; `say(text)` has why one is not
    *  to be had. */
   constructor({url, size, page, per, first}, parts = [], say = console.error) {
     Object.assign(this, {url, size, page, per, parts: [...parts], say, places: partPlaces({size, page, first})});
   }
   /** Takes the part `number`, which has come. */
   take(number, blob) { this.parts[number] ??= blob; }
+  /** The bytes of the part `number`. */
+  long(number) { return Math.min(this.per, this.places.length - number * this.per) * this.page; }
   part(number) {
     const part = this.parts[number];
     if (part instanceof Uint8Array) return part;
-    const url = `${this.url}/${number}.wasm`, length = Math.min(this.per, this.places.length - number * this.per) * this.page;
+    const url = `${this.url}/${number}.wasm`, length = this.long(number);
     try {
       return this.parts[number] = part ? new Uint8Array(new FileReaderSync().readAsArrayBuffer(part)) : this.load(url, length);
     } catch (error) {
@@ -578,6 +580,33 @@ export function partPlaces({size, page, first}) {
   for (const number of first) places[number] = next++;
   for (let number = 0; number < places.length; number++) if (places[number] < 0) places[number] = next++;
   return places;
+}
+// How many parts come at once.
+const AT_ONCE = 6;
+/** Loads the program that `cosmic pack --page` wrote in the folder at `url`, for a worker: `module`, its core, and
+ *  `bytes`, its database, which a `Host` takes as a file, one for all its programs. It resolves once what a start reads
+ *  has come, and `rest` of what it gives once the others have too. A part that did not come is loaded again when a program reads it. */
+export async function loadProgram(url, say) {
+  const got = async name => {
+    const answer = await fetch(`${url}/${name}`);
+    if (!answer.ok) throw new Error(`${url}/${name} did not load: the answer is ${answer.status}`);
+    return answer;
+  };
+  let bytes, next = 0;
+  const some = async to => {
+    while (next < to) {
+      const number = next++;
+      const part = await got(`program/${number}.wasm`).then(answer => answer.arrayBuffer()).catch(() => null);
+      if (part?.byteLength === bytes.long(number)) bytes.take(number, new Uint8Array(part));
+    }
+  };
+  const load = to => Promise.all(Array.from({length: AT_ONCE}, () => some(to)));
+  const [module] = await Promise.all([got('core.wasm').then(answer => WebAssembly.compileStreaming(answer)), (async () => {
+    const index = await (await got('program/index.json')).json();
+    bytes = new PartedBytes({...index, url: `${url}/program`}, [], say);
+    await load(index.start);
+  })()]);
+  return {module, bytes, rest: load(Math.ceil(bytes.places.length / bytes.per))};
 }
 
 // A file of the pool: two places for its header, written in turn so that one

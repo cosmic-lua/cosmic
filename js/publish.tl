@@ -24,7 +24,7 @@ local BUCKET <const> = "cosmic-js"
 local ADDRESS <const> = "https://run.cosmic.as/"
 local FOREVER <const> = "public, max-age=31536000, immutable"
 local TYPES <const>: {string:string} = {
-  js = "text/javascript; charset=utf-8", mjs = "text/javascript; charset=utf-8", ts = "text/plain; charset=utf-8", wasm = "application/wasm",
+  bin = "application/octet-stream", json = "application/json", js = "text/javascript; charset=utf-8", mjs = "text/javascript; charset=utf-8", ts = "text/plain; charset=utf-8", wasm = "application/wasm",
 }
 local MOST_BYTES <const> = 1 << 28
 
@@ -71,7 +71,7 @@ local function main(args: {string}, world?: Publish.World): integer
   local at = world or cloudflare()
   local files: mut {string:string} = {}
   local absent: mut {string} = {}
-  for _, name in ipairs(assert(Fs.list(dir))) do
+  for _, name in ipairs(assert(Fs.walk(dir))) do
     local body, key = assert(Fs.read(dir .. "/" .. name)), version .. "/" .. name
     assert(TYPES[name:match("%w+$") or ""] ~= nil, name .. " is no file of a module")
     files[name] = body
@@ -83,11 +83,11 @@ local function main(args: {string}, world?: Publish.World): integer
       assert(up.body == body, key .. " is up with other bytes, and what is up is never changed: publish another version")
     end
   end
-  assert(files["core.js"] ~= nil and files["cosmic.wasm"] ~= nil, dir .. " has no modules: bin/cosmic js/generate.tl makes them")
+  assert(files["core.js"] ~= nil and files["cosmic.wasm"] ~= nil and files["cosmic/program/index.json"] ~= nil, dir .. " has no modules: bin/cosmic js/generate.tl makes them")
   for _, name in ipairs(absent) do
     put(at, version .. "/" .. name, files[name]!, TYPES[name:match("%w+$")!]!, FOREVER)
   end
-  for _, name in ipairs({ "core.js", "cosmic.wasm" }) do
+  for _, name in ipairs({ "core.js", "cosmic.wasm", "cosmic/host.mjs", "cosmic/core.wasm", "cosmic/program/index.json", "cosmic/program/0.wasm" }) do
     local seen, kind = at.see(version .. "/" .. name), TYPES[name:match("%w+$")!]!
     local with = seen.headers
     assert(seen.status == 200 and seen.body == files[name] and with["content-type"] == kind and with["cache-control"] == FOREVER and

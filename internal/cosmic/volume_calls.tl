@@ -23,7 +23,12 @@ local record Mount
   --- The same with no link on it. A mount whose `directory` leads through a link is in `mounts` under both names.
   resolved: string
   files: VolumeFiles
+  --- Its place in the order of the calls of `mount`: a volume's database may lie in one that was mounted before.
+  turn: integer
 end
+
+--- How often a volume was mounted.
+local turns = 0
 
 --- What a descriptor of a volume is open to. Descriptors that `dup` made share one.
 local class Open
@@ -1079,6 +1084,14 @@ local SQLITE_MAKES <const> = 4
 local SQLITE_ONLY_MAKES <const> = 16
 --- What a call for SQLite answers for a file that is in no volume.
 local ELSEWHERE <const> = -1
+--- And for one that is to be made in a volume of then.
+local NOWHERE <const> = -2
+
+--- The file that SQLite closed last, where nothing was opened since. It closes a journal or a log and then deletes it by name,
+--- which may by then be the name of another file.
+local closed: {files: VolumeFiles, id: integer, path: string}? = nil
+--- The path by which SQLite opened each descriptor that it has.
+local names: mut {integer: string} = {}
 
 --- The file calls of SQLite, for a database that is a file of a volume.
 local databases: Raw.FileCalls = {
@@ -1088,11 +1101,14 @@ local databases: Raw.FileCalls = {
     local files = at.files
     if files == nil then return ELSEWHERE end
     local still = files.snapshot ~= nil
+    if still and at.node == nil and (flags & SQLITE_MAKES) ~= 0 then return NOWHERE end
     local wanted = if (flags & SQLITE_WRITES) ~= 0 and not still then sys.O_RDWR else sys.O_RDONLY end
     if not still and (flags & SQLITE_MAKES) ~= 0 then wanted = wanted | sys.O_CREAT end
     if not still and (flags & SQLITE_ONLY_MAKES) ~= 0 then wanted = wanted | sys.O_EXCL end
     local fd, _, _ = open_node(files, at.path, at.node, wanted, nil)
     if fd == nil then return nil end
+    closed = nil
+    names[fd] = at.path
     return fd
   end,
   beside = function(fd: integer): string?
@@ -1105,6 +1121,9 @@ local databases: Raw.FileCalls = {
   close = function(fd: integer): boolean
     local open = opened[fd]
     if open ~= nil then local _ = open.files:lock_database(open.id, fd, 0) end
+    local name = names[fd]
+    closed = if open ~= nil and name ~= nil then { files = open.files, id = open.id, path = name } else nil end
+    names[fd] = nil
     local done, _, _ = calls_close(fd)
     return done
   end,
@@ -1144,11 +1163,23 @@ local databases: Raw.FileCalls = {
     end
     return 0
   end,
+  moved = function(fd: integer, _: integer, _: integer, path: string): integer?
+    local open = opened[fd]
+    if open == nil then return nil end
+    local at, _, _ = place(path, "follow")
+    local node = if at ~= nil then at.node else nil end
+    return if at ~= nil and at.files == open.files and node ~= nil and node.id == open.id then 0 else 1 end
+  end,
   delete = function(_: integer, _: integer, _: integer, path: string): integer?
     local at, _, _ = place(path, "follow")
     if at == nil then return nil end
     local files = at.files
     if files == nil then return ELSEWHERE end
+    local last, node = closed, at.node
+    closed = nil
+    if last ~= nil and last.path == at.path and last.files == files and node ~= nil and node.id ~= last.id then
+      return 1
+    end
     local gone, _, errno = files:unlink(at.path)
     if gone then return 1 end
     return if errno == sys.ENOENT then 0 else nil end
@@ -1292,11 +1323,6 @@ local function held(fd: integer): boolean
   return opened[fd] ~= nil
 end
 
-local function has(path: string): boolean
-  local at, _, _ = place(path, "follow")
-  return at ~= nil and at.files ~= nil
-end
-
 local function same(one: integer, other: integer): boolean
   return opened[one] ~= nil and opened[one] == opened[other]
 end
@@ -1316,6 +1342,13 @@ local function rest(fd: integer): (string) | (nil, string)
   return table.concat(parts)
 end
 
+--- Whether the directory `cwd`, or the current one where that is nil, is in a volume.
+local function lies_within(cwd?: string): boolean
+  if cwd == nil then return inside ~= nil end
+  local at, _, _ = place(cwd, "follow")
+  return at ~= nil and at.files ~= nil
+end
+
 local function handed(cwd?: string): Mounts.Handed
   local directory: string? = nil
   local system: string? = nil
@@ -1330,15 +1363,24 @@ local function handed(cwd?: string): Mounts.Handed
     local current, _, _ = here()
     directory = current
   end
-  -- The directory is the volume's: the system has another beneath its name, or none.
-  if directory ~= nil then system = "/" end
+  -- The directory is the volume's, and the system has another beneath its name, or none. A program that knows of no volume
+  -- finds itself in one where nothing can be made, rather than in one that it was not to touch.
+  if directory ~= nil then
+    local empty, _, _ = real.stat("/dev/fd/.")
+    system = if empty ~= nil then "/dev/fd" else "/" end
+  end
   local fields: mut {string} = { directory or "" }
   -- To mount at a name that leads through a link gives the other name too.
   local linked: mut {string: boolean} = {}
   for _, mount in ipairs(mounts) do
     if mount.directory ~= mount.resolved then linked[mount.resolved] = true end
   end
-  for _, mount in ipairs(mounts) do
+  local ordered: mut {Mount} = {}
+  for i, mount in ipairs(mounts) do
+    ordered[i] = mount
+  end
+  table.sort(ordered, function(a: Mount, b: Mount): boolean return a.turn < b.turn end)
+  for _, mount in ipairs(ordered) do
     if linked[mount.directory] == true then continue end
     local source = mount.files.source
     -- One in memory is this process's own.
@@ -1444,12 +1486,13 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
     if mount.resolved == whole then return nil, refused(volume_files.EBUSY) end
   end
   if #mounts == 0 then install() end
-  mounts[#mounts + 1] = { directory = whole, resolved = whole, files = files }
+  turns = turns + 1
+  mounts[#mounts + 1] = { directory = whole, resolved = whole, files = files, turn = turns }
   if clean ~= whole then
-    mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files }
+    mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files, turn = turns }
   end
   table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
-  Mounts.now = { holds = held, has = has, same = same, rest = rest, handed = handed, program = program }
+  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program }
   return true
 end
 
