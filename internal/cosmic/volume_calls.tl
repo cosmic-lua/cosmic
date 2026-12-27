@@ -996,7 +996,7 @@ local function calls_flock(fd: integer, how: string, timeout_ms?: integer): (tru
   if locks == nil then
     -- Nobody but this process has the volume, and it cannot let go of a lock while it waits for one.
     if open.files:lock(open.id, open.holder, how) then return true end
-    return false, refused(if timeout_ms == nil or timeout_ms == 0 then sys.EAGAIN else sys.ETIMEDOUT end)
+    return false, refused(sys.ETIMEDOUT)
   end
   if open.holder.lock < 0 then
     if how == "unlock" then return true end

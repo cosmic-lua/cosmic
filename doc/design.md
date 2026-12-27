@@ -212,6 +212,9 @@ and the TLS is the page's. [`Net.listen`] opens
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no
 peer's port or user, and close both directions or neither. `PrivateFiles` keeps files in the browser's private storage.
+A tree of files that is one database there, as on any other system, is [`cosmic.volume`]. A mounted volume takes the
+place of the file functions of `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so that every module
+above them reads and writes it, and with none mounted those functions are the core's own.
 A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
 lays its database out in parts, the pages a start reads first, and
 `PartedBytes` loads each part when SQLite reads a page of it.
@@ -2202,7 +2205,7 @@ target. a name marked intended is no module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
   [`cosmic.codec`], [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.stream`] and [`cosmic.template`]. SSE is
+  [`cosmic.stream`], [`cosmic.template`] and [`cosmic.volume`]. SSE is
   [`cosmic.web.sse`]. a UUID is [`Rand.uuid`]. a fetch is the `cosmic
   fetch` verb over [`cosmic.http`]. intended: `re`, `ip`, `ksuid`,
   `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy` and

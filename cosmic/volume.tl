@@ -38,7 +38,9 @@ local in_memory = 0
 
 --- An open volume. Hold it in a `<close>` variable, or close it with `close`.
 local class Open
+  --- The tree in the database. Leave it to the calls of this class.
   files: volume_files.VolumeFiles
+  --- Whether the volume is closed.
   mut closed: boolean
 
   --- Puts the volume's root at `directory`, an absolute path, for this process. The directory above it must be there; one
