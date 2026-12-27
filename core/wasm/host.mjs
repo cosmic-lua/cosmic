@@ -261,7 +261,7 @@ const CALL_MOST = 1 << 20, CALL_BESIDE = 1 << 16;
 /** A program's worker, which runs this function's text alone. The program's calls go to its host: the bytes that they name are laid out in memory that
  *  both share, and the thread stands still until the host has answered. */
 function seat() {
-  let shapes, names, flags, words, bytes, memory, origin, program, changed;
+  let shapes, names, flags, words, bytes, memory, origin, program, shared, soon;
   /** The files that this program has sought in, which are plain files; and those of them, by their descriptors, that are its own database, whose bytes are here. */
   const plain = new Set(), read_here = new Set();
   /** The last seek, which the host is told of with the next call: `fd` is -1 for none. */
@@ -278,8 +278,11 @@ function seat() {
     flags[5] = sought.fd; words[11] = BigInt(sought.at); sought.fd = -1;
     flags[1] = 0; flags[2] = middle; flags[3] = end; flags[4] = names.indexOf(name);
     Atomics.store(flags, 0, 1);
-    postMessage(0);
-    while (Atomics.load(flags, 0) === 1) Atomics.wait(flags, 0, 1);
+    if (!Atomics.load(shared, 1)) postMessage(0);
+    // An answer most often comes sooner than a thread that sleeps would wake.
+    const until = performance.now() + soon;
+    while (Atomics.load(flags, 0) && performance.now() < until) for (let i = 0; i < 100 && Atomics.load(flags, 0); i++);
+    for (let state; (state = Atomics.load(flags, 0)) !== 0;) Atomics.wait(flags, 0, state);
     return flags[1];
   };
   const call = (name, given) => {
@@ -368,7 +371,7 @@ function seat() {
     return 0;
   };
   const read = (fd, list, count, at) => {
-    if (sought.fd !== fd || !read_here.has(fd) || Atomics.load(changed, 0)) return call('fd_read', [fd, list, count, at]);
+    if (sought.fd !== fd || !read_here.has(fd) || Atomics.load(shared, 0)) return call('fd_read', [fd, list, count, at]);
     const view = new DataView(memory.buffer), to = heap(), start = sought.at;
     for (let one = list; one < list + 8 * count; one += 8) {
       const part = program.subarray(sought.at, sought.at + view.getUint32(one + 4, true));
@@ -414,13 +417,19 @@ function seat() {
     return status;
   };
   globalThis.onmessage = ({data}) => {
-    ({shapes, origin, program, changed} = data);
-    names = Object.keys(shapes);
-    flags = new Int32Array(data.shared, 0, 8); words = new BigInt64Array(data.shared, 32, 12); bytes = new Uint8Array(data.shared, 128);
-    const ends = exit => { if (sought.fd !== -1) asked('settle', [], 0, 0); postMessage({exit}); };
+    ({shapes, origin, program, shared, soon} = data);
+    names = Object.keys(shapes); plain.clear(); read_here.clear();
+    flags = new Int32Array(data.calls, 0, 8); words = new BigInt64Array(data.calls, 32, 12); bytes = new Uint8Array(data.calls, 128);
+    const ends = exit => { if (sought.fd !== -1) asked('settle', [], 0, 0); postMessage({exit, size: memory.buffer.byteLength}); memory = null; };
     run(data).then(ends, error => error.exit === undefined ? postMessage({error: String(error.stack ?? error)}) : ends(error.exit));
   };
 }
+/** How long the host looks for the next call of a program once it has answered one, and the program for its answer, before each lets its thread go:
+ *  to wake one takes several times what most calls do. With one processor each would keep it from the other. And how long the host answers with no
+ *  turn for the page's own events. */
+const SOON_MS = globalThis.navigator?.hardwareConcurrency === 1 ? 0 : 0.2, SERVES_MS = 4;
+/** The most memory that a program may have had for its worker to run another: the worker may hold that memory until it does. */
+const KEPT_MOST = 64 << 20;
 /** A worker that runs `text`, the same each time. */
 let script;
 const worker = text => new Worker(script ??= URL.createObjectURL(new Blob([text], {type: 'text/javascript'})));
@@ -428,8 +437,31 @@ const worker = text => new Worker(script ??= URL.createObjectURL(new Blob([text]
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait, but where each has a worker. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), ports: new Map(), lives: new Set(), locked: 0}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), ports: new Map(), lives: new Set(), seats: new Set(), spares: [], locked: 0}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
+  /** Answers what the programs that have a worker ask for. While `flags[1]` is set, none has to tell that it asks. What waits for a turn of
+   *  the event loop gets one at once where a call has woken or ended a program (`owed`), and else after `SERVES_MS`. */
+  serve() {
+    if (this.turning) return;
+    const {flags} = this, all = () => { let any = false; for (const asks of this.seats) any = asks() || any; return any; };
+    const start = performance.now();
+    let now = start, last = start;
+    this.owed = false;
+    Atomics.store(flags, 1, 1);
+    while (!this.owed && now - last < SOON_MS && now - start < SERVES_MS) {
+      const any = all();
+      now = performance.now();
+      if (any) last = now;
+    }
+    this.turning = this.owed || now - start >= SERVES_MS;
+    if (this.turning) {
+      turn().then(() => { this.turning = false; this.serve(); });
+      return;
+    }
+    Atomics.store(flags, 1, 0);
+    // One that asked before it could see that.
+    all();
+  }
   /** What `pid` names of `parent`'s children: one, a group for a number below -1, any for -1. */
   of(parent, pid) {
     return [...this.table.values()].filter(one => one.parent === parent && (pid === -1 || (pid > 0 ? one.pid === pid : one.group === -pid)));
@@ -1257,7 +1289,11 @@ export class Host {
    *  its headers keep it apart (`crossOriginIsolated`). */
   constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], away = null, workers = false} = {}) {
     Object.assign(this, {args, env, out, away, policies, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
-    if (workers) this.shared.worker = typeof workers === 'function' ? workers : worker;
+    if (workers) {
+      this.shared.worker = typeof workers === 'function' ? workers : worker;
+      // Whether the first program's own file was written, and whether the host looks for calls.
+      this.shared.flags = new Int32Array(new SharedArrayBuffer(8));
+    }
     this.shared.table.set(1, {pid: 1, group: 1, parent: 0, bound: false, host: this, status: null});
     for (const path of ['/', '/dev', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
     for (const name of ['null', 'zero']) this.nodes.set('/dev/' + name, Object.assign(this.node('device', null, memoryFiles, 0o666), {name}));
@@ -1346,8 +1382,7 @@ export class Host {
       bytes.set(own.bytes.subarray(0, own.size));
       own.bytes = bytes;
       // Until it is written: then all read it here.
-      const changes = this.shared.changes = new Int32Array(new SharedArrayBuffer(4));
-      for (const name of ['write', 'resize']) own[name] = (...given) => { Atomics.store(changes, 0, 1); return MemoryBytes.prototype[name].apply(own, given); };
+      for (const name of ['write', 'resize']) own[name] = (...given) => { Atomics.store(this.shared.flags, 0, 1); return MemoryBytes.prototype[name].apply(own, given); };
       this.shared.own = own;
     }
     try {
@@ -1356,7 +1391,7 @@ export class Host {
       for (const {host} of [...this.shared.table.values()]) if (host !== this) host?.stop(9);
       // Each closes what it has open before the page may close its files.
       await Promise.all(this.shared.lives);
-      this.shared.spare?.terminate();
+      for (const spare of this.shared.spares) spare.terminate();
       for (const {store} of this.mounts) {
         try { store.commit?.(); } catch { throw new Error('the last bytes written to private files could not be kept: the storage refused them'); }
       }
@@ -1371,7 +1406,9 @@ export class Host {
         this.stopped = null;
         end = {code: await this.instance(module), signal: -1};
       } catch (error) {
-        if (error instanceof Become) module = this.become(error.request);
+        // A signal may come between the call and this.
+        if (error instanceof Become && this.stopped) end = {code: -1, signal: this.stopped.signal};
+        else if (error instanceof Become) module = this.become(error.request);
         else if (error instanceof Exit) end = {code: error.status, signal: error.signal ?? -1};
         else {
           this.over({code: -1, signal: 6});
@@ -1437,11 +1474,12 @@ export class Host {
   }
   /** Runs `module` in a worker, and does what it asks for. */
   async seated(module) {
-    const {shared} = this, made = () => shared.worker(`(${seat})()`), held = shared.spare ?? made(), memory = new SharedArrayBuffer(128 + CALL_MOST + CALL_BESIDE);
-    // One is ready for the next program, as a worker takes a while to start.
-    shared.spare = made();
+    const {shared} = this, made = () => shared.worker(`(${seat})()`), held = shared.spares.pop() ?? made(), memory = new SharedArrayBuffer(128 + CALL_MOST + CALL_BESIDE);
+    // One is ready for the next program, as a worker takes a while to start: a new one, or one whose program ended by itself.
+    if (shared.spares.length === 0) shared.spares.push(made());
     const flags = new Int32Array(memory, 0, 8), words = new BigInt64Array(memory, 32, 12), theirs = new Uint8Array(memory, 128), ours = new Uint8Array(theirs.length);
     const calls = this.calls(), names = Object.keys(SHAPES), list = all => all.map(word => encoder.encode(word + '\0'));
+    let asks, again = false;
     this.memory = {buffer: ours.buffer};
     try {
       return await new Promise((done, failed) => {
@@ -1454,9 +1492,14 @@ export class Host {
         };
         held.onerror = error => failed(new Error(error.message));
         held.onmessage = ({data}) => {
-          if (data.exit !== undefined) return done(data.exit);
+          if (data.exit !== undefined) { again = data.size <= KEPT_MOST; return done(data.exit); }
           if (data.error) return failed(new Error(data.error));
-          if (this.stopped) return;
+          shared.serve();
+        };
+        /** Does what the program asks for, and says whether it asked. */
+        asks = () => {
+          if (this.stopped || Atomics.load(flags, 0) !== 1) return false;
+          Atomics.store(flags, 0, 2);
           const name = names[flags[4]], values = [];
           ours.set(theirs.subarray(0, flags[2]));
           const sought = this.descriptors.get(flags[5]);
@@ -1464,15 +1507,18 @@ export class Host {
           for (const kind of SHAPES[name]) for (let i = {s: 2, b: 2, r: 2, w: 2, p: 4}[kind] ?? 1; i > 0; i--) values.push(kind === 'N' ? words[values.length] : Number(words[values.length]));
           try {
             const came = name === 'wait' ? this.wait(0).then(() => E.OK) : name === 'settle' ? E.OK : calls[name](...values);
-            if (name === 'path_open') flags[6] = came === E.OK && shared.own && !shared.changes[0] && this.descriptors.get(new DataView(ours.buffer).getUint32(values.at(-1), true)).node?.bytes === shared.own ? 1 : 0;
-            if (came.then) came.then(answer).catch(failed); else answer(came);
-          } catch (error) { failed(error); }
+            if (name === 'path_open') flags[6] = came === E.OK && shared.own && !shared.flags[0] && this.descriptors.get(new DataView(ours.buffer).getUint32(values.at(-1), true)).node?.bytes === shared.own ? 1 : 0;
+            if (came.then) { shared.owed = true; came.then(answer).catch(failed); } else answer(came);
+          } catch (error) { shared.owed = true; failed(error); }
+          return true;
         };
-        held.postMessage({module, program: shared.changes?.[0] ? undefined : shared.own?.bytes, changed: shared.changes, shared: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
+        shared.seats.add(asks);
+        held.postMessage({module, program: shared.flags[0] ? undefined : shared.own?.bytes, shared: shared.flags, soon: SOON_MS, calls: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
       });
     } finally {
       this.unseat = null;
-      held.terminate();
+      shared.seats.delete(asks);
+      if (again && shared.spares.length < 2) shared.spares.push(held); else held.terminate();
     }
   }
   async instance(module) {
@@ -1503,6 +1549,7 @@ export class Host {
   /** Ends the program where it waits, by the signal `signal`. */
   stop(signal) {
     this.stopped = Object.assign(new Exit(-1), {signal});
+    this.shared.owed = true;
     this.changed();
     this.unseat?.(this.stopped);
   }
@@ -1728,7 +1775,7 @@ export class Host {
       this.wake = null;
     }
   }
-  changed() { this.wake?.(); }
+  changed() { if (this.wake) { this.shared.owed = true; this.wake(); } }
   /** Whether the browser can pause a program inside a call of the host's (JSPI). */
   static PAUSES = 'Suspending' in WebAssembly && 'promising' in WebAssembly;
   /** Resolves once `ready()`, for one call that the program is paused in, whatever coroutine or C it is under. All of the

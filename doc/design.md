@@ -247,8 +247,10 @@ child runs while the others wait, so nothing stops one that computes. With the
 option `workers`, in a page whose headers keep it apart from others, each has a
 worker of its own instead: it makes its calls of the host by shared memory, for
 which its thread stands still, so all go on at once, a page offers its files in
-any browser, and a signal ends one that computes. A call takes some 20 µs more,
-but a program reads its own database with none. A signal
+any browser, and a signal ends one that computes. A call that the host answers
+at once takes some 3 µs, as each looks for the other's word for a moment before
+its thread sleeps, and a program reads its own database with none. The worker of
+one that ended runs the next. A signal
 ends one that waits, or wakes one that guards against it ([`cosmic/signal.tl`]), but
 for one that runs elsewhere, which it ends. A wait in C, as SQLite's for a lock, lets no other run. So the page may run
 a child elsewhere (the host's `away`): the desktop gives each program of a

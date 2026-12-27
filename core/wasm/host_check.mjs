@@ -316,11 +316,14 @@ const tls = (url, stream) => {
   }, close() {}};
 };
 const ends = [];
+/** How many workers ran a second program. */
+let again = 0;
 /** Node's worker, as a browser's is. */
 const inWorker = text => {
+  let programs = 0;
   const worker = new Worker(`const {parentPort} = require('node:worker_threads'); globalThis.postMessage = what => parentPort.postMessage(what);
     parentPort.on('message', data => globalThis.onmessage({data}));${text}`, {eval: true});
-  const one = {postMessage: what => worker.postMessage(what), terminate: () => worker.terminate()};
+  const one = {postMessage: what => { if (++programs === 2) again++; worker.postMessage(what); }, terminate: () => worker.terminate()};
   worker.on('message', data => one.onmessage({data}));
   worker.on('error', error => one.onerror(error));
   return one;
@@ -679,6 +682,34 @@ async function computes() {
   assert.equal(Buffer.concat(said).toString(), 'computes\n');
 }
 
+/** While a program asks without rest, the page has its turns, and one that a call of it wakes goes on at once. */
+async function serves() {
+  const host = new Host({workers: inWorker}), {shared} = host;
+  let asked = 0, woken, turns = 0;
+  shared.seats.add(() => { if (++asked === 100) host.changed(); return true; });
+  new Promise(done => { host.wake = done; }).then(() => { woken = asked; });
+  const ticks = setInterval(() => { turns++; }, 1);
+  // As a program's worker tells its host, where the host does not look.
+  const {port1, port2} = new MessageChannel();
+  port1.on('message', () => { if (!Atomics.load(shared.flags, 1)) shared.serve(); port2.postMessage(0); });
+  port2.postMessage(0);
+  await new Promise(done => setTimeout(done, 200));
+  port1.close();
+  clearInterval(ticks);
+  shared.seats.clear();
+  assert.equal(woken, 100);
+  // One for each 4 ms, on a machine that does nothing else.
+  assert(asked > 1000 && turns > 5, `${asked} calls and ${turns} turns`);
+}
+
+/** A signal that comes as a program becomes another ends it. */
+async function becomes() {
+  const host = new Host();
+  Object.assign(host, {request: () => ({}), become: () => assert.fail('the program goes on'),
+    instance: async () => { host.stop(9); host.process('exec').read(new Uint8Array(1)); }});
+  assert.deepEqual(await host.live(), {code: -1, signal: 9});
+}
+
 /** What a Blob held is gone once it is cut to nothing, whether it was read before or not, and what is cut in part stays. */
 function blobs() {
   // What a worker has to read a Blob at once, which Node has not.
@@ -879,6 +910,8 @@ mounts();
 marks();
 hides();
 await drains();
+await serves();
+await becomes();
 policies();
 blobs();
 await calls();
@@ -891,6 +924,7 @@ if (program) {
     if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers were not tried in one worker: this Node cannot pause a program');
   }
   await computes();
+  assert(again > 0, 'no worker ran a second program');
 }
 for (let seed = 1; seed <= Number(runs); seed++) {
   try { await stops(seed); } catch (error) {
