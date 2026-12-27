@@ -446,7 +446,7 @@ async function desktop(make) {
   navigator.storage.persist?.().catch(() => {});
   Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); if (!ASKS && !TRY) localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
-  if (scene.back) first_terminal()?.terminal.say(scene.back, 'hint');
+  if (scene.back) untold = scene.back + untold;
   begun = true; bare_desk(); if (untold) tells(untold);
   // With no terminal there is no prompt that says when the start is over.
   if (!first_terminal()) { measures(); keyed = (await cosmic('hello')).models.length > 0; }
