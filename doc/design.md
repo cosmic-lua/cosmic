@@ -224,7 +224,8 @@ SQLite makes its file calls in C, so a mounted volume gives it a VFS that asks t
 a database can be a file of a volume, with SQLite's locks taken on a file of the system beside the volume's own. A program
 that [`cosmic.child`] starts mounts its parent's volumes before its main module runs, from a variable of its environment.
 A database that [`cosmic.sqlite`] opens with a key has another VFS under SQLite ([`core/sealed_vfs.c`]), which seals each page
-and each frame of the log and the journal as it goes to disk, bound to its place.
+and each frame of the log and the journal as it goes to disk, bound to its place. A volume passes its key on and knows no
+more of it. A child gets the keys of its parent's volumes through a pipe, as others can read an environment.
 A large program need not come whole before it starts: `cosmic pack --page`
 lays its database out in parts, what a start loads first
 ([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when

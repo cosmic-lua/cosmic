@@ -215,6 +215,11 @@ local class VolumeFiles
   source: string?
   --- The snapshot this is the volume of, which nothing changes; nil for the volume of today.
   snapshot: integer?
+  --- The key that its database is encrypted with, for a program or a volume that opens it again.
+  mut key: string?
+  --- Whether it stands for an encrypted volume whose key this program was not given: nothing in it is found, and EACCES
+  --- says so.
+  mut locked: boolean
   --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
   held_locks: mut {integer: mut {Holder: boolean}}
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
@@ -241,6 +246,7 @@ local class VolumeFiles
 
   --- What is at `path`, or nil and ENOENT.
   function find(self, path: string): (Node) | (nil, string, integer)
+    if self.locked then return nil, refused(sys.EACCES) end
     local row, why = self.db:one("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE path = ?1", { path })
     if row ~= nil then return node_of(row) end
     if why ~= nil then return nil, broken(why) end
@@ -692,8 +698,16 @@ end
 Module.EBUSY = EBUSY
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
-function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer): VolumeFiles
-  return { db = db, device = device, source = source, snapshot = snapshot, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+end
+
+--- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.
+function Module.locked(source: string, snapshot?: integer): VolumeFiles
+  local db = assert(Sqlite.memory({ schema = Files }))
+  local files = Module.new(db, 1 << 61, source, nil, snapshot)
+  files.locked = true
+  return files
 end
 
 --- Makes the root of a new volume.
