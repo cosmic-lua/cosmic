@@ -1,7 +1,7 @@
 # cosmic as JavaScript modules
 
-the standard library for a web page: a page imports a module, and calls it as Teal
-does. the code runs in the page, as wasm.
+A web page can import a module from the standard library and call it as
+Teal does. The code runs in the page as wasm.
 
 ```js
 import {Key} from 'https://run.cosmic.as/20261227-0123abcde/key.js';
@@ -9,51 +9,64 @@ const key = Key.generate('p256');
 const signature = key.sign('message');
 ```
 
-- the address names the version: the day and commit of a release, as a pin of cosmic
-  does. `https://run.cosmic.as/latest` names the newest one there. a release that was not
-  the newest when the day's run came has none. what is at a version never
-  changes, so a browser keeps it for a year and does not ask again.
-- a call answers at once, with no promise. the first import starts cosmic, which
-  all modules of one version share.
-- a function of [`cosmic.http`], [`cosmic.net`], [`cosmic.tailnet`] or [`cosmic.agent`] gives a promise, as it may
-  wait for the network. many may wait at once, and the direct calls go on meanwhile.
-- names are cosmic's own. bytes ([`Codec.Bytes`]) are a `Uint8Array`, and where
-  cosmic takes bytes or text, a page may give either.
-- a [`Failure`] is thrown as a `CosmicError` with its `kind`; a mistake of the caller
-  too, with the kind `raised`.
-- an object such as a key or a database stays in cosmic. `using`, or the garbage
-  collector, lets it go. the end of a `using` closes it, or gives up (`abort`) a
-  file or archive that was not closed. one whose functions give promises is for
-  `await using`. a node of a tailnet runs until it is closed, whoever holds it.
-- a function of the page may be given where cosmic takes one, and may itself call
-  cosmic. it may be async where the call that takes it gives a promise. what it throws
-  comes out of the call as it was, or as the `cause` of the error where cosmic says what failed by it.
-  where no call waits for it, as for `log` of a node, `serve` of [`Net.with_loopback`] or `on` of an
-  agent with `stopping`, it is an uncaught error of the page.
-- a direct call that has to wait, as for the rest of a response that [`Stream.read_all`]
-  is given, throws. the response's own `read` gives a promise.
-- one import works in a page or in a worker, each with a cosmic of its own.
-- what a `for` of Teal walks is an iterator: `for (const m of pattern.find_all(text))`.
-- text that is not UTF-8 is an error, such as a line of [`Stream.lines`] with other bytes.
-- one call carries 256 MiB at most.
-- an integer past 2^53 is never rounded: within JSON and a row of a database it is a bigint,
-  and anywhere else an error. a moment of `Time` is always a bigint, and a page may give a bigint for any integer.
-- a position in a text counts bytes of UTF-8, from 1, as in Teal.
-- options and objects of JSON are written-out objects: a `Map`, a `Date` or another
-  class is refused.
-- in a field or a list, the types say `Uint8Array` for bytes and `number` for an
-  integer; text and a bigint work there too.
-- the network is the browser's: `https` goes by `fetch`, so a server says by CORS which
-  pages may read it, and a page reaches no other port or protocol but a WebSocket. what is on a
-  tailnet is reached through a node, by the option `dial`.
-- a page's own scripts can read the memory of the wasm, and so a secret key in it.
-  WebCrypto can hold a key that no script reads: use it where that is enough.
+- The address names the version: the day and commit of a release, like a
+  cosmic pin. `https://run.cosmic.as/latest` names the newest release
+  there. A release that was not the newest when the day's run happened
+  has no address. A version never changes, so a browser caches it for a
+  year and does not ask again.
+- A call returns at once, with no promise. The first import starts
+  cosmic, which all modules of one version share.
+- Functions in [`cosmic.http`], [`cosmic.net`], [`cosmic.tailnet`], and
+  [`cosmic.agent`] return a promise because they may wait for the
+  network. Many calls can wait at once while direct calls continue.
+- Names match cosmic's own. Bytes ([`Codec.Bytes`]) are a `Uint8Array`.
+  Where cosmic accepts bytes or text, a page can pass either.
+- A [`Failure`] is thrown as a `CosmicError` with its `kind`. A caller
+  mistake is also thrown as a `CosmicError`, with the kind `raised`.
+- An object such as a key or a database stays in cosmic until `using` or
+  the garbage collector releases it. The end of a `using` block closes
+  the object, or aborts (`abort`) an unclosed file or archive. Use
+  `await using` for an object whose methods return promises. A tailnet
+  node runs until closed, regardless of who holds a reference.
+- You can pass a page function where cosmic expects a function, and it
+  can call cosmic. It can be async when the cosmic call returns a
+  promise. Any error it throws comes out of the call directly, or as the
+  `cause` of the error when cosmic wraps it. When no call waits for the
+  function (such as a node's `log`, `serve` of [`Net.with_loopback`], or
+  `on` of an agent with `stopping`), it becomes an uncaught error on the
+  page.
+- A direct call throws if it has to wait, such as passing a response to
+  [`Stream.read_all`]. The response's own `read` returns a promise.
+- An import works in a page or a worker, and each gets its own cosmic
+  instance.
+- Anything a Teal `for` loop walks is an iterator:
+  `for (const m of pattern.find_all(text))`.
+- Non-UTF-8 text is an error, such as a [`Stream.lines`] line containing
+  invalid bytes.
+- One call carries at most 256 MiB.
+- An integer past 2^53 is never rounded. It becomes a bigint in JSON and
+  database rows, and an error anywhere else. A `Time` moment is always a
+  bigint, and a page can pass a bigint for any integer.
+- A position in text counts UTF-8 bytes starting from 1, as in Teal.
+- Options and JSON objects must be plain objects. A `Map`, a `Date`, or
+  another class is refused.
+- In a field or list, the types say `Uint8Array` for bytes and `number`
+  for an integer. Text and bigint values also work there.
+- Networking uses the browser. `https` goes through `fetch`, so a server
+  controls access with CORS. A page cannot reach any other port or
+  protocol except WebSocket. To reach a tailnet host, go through a
+  node: pass a function that calls the node's `dial` as the `dial`
+  option.
+- A page's scripts can read wasm memory, including any secret key stored
+  in it. WebCrypto can hold a key that no script can read. Use WebCrypto
+  when it is enough.
 
 ## the whole of cosmic
 
-`cosmic/` at a version is the tool itself, as `cosmic pack --page` writes it: a page
-checks and runs Teal, or starts a shell, on files that it holds. it runs in a worker
-of the page's own, since a browser starts none from another site:
+`cosmic/` at a version is the tool itself, as `cosmic pack --page`
+writes it. A page can check and run Teal, or start a shell, on files it
+holds. It runs in the page's own worker, because a browser does not
+start a worker from another site:
 
 ```js
 import {Host, loadProgram} from 'https://run.cosmic.as/20261227-0123abcde/cosmic/host.mjs';
@@ -65,8 +78,9 @@ host.stdin.end();
 const status = await host.run(module);
 ```
 
-`loadProgram` waits for the parts that common commands need, about a seventh of the
-program, and loads the others behind them. a command that needs one sooner loads it itself.
+`loadProgram` waits for the parts that common commands need, about a
+seventh of the program, and loads the others after them. A command that
+needs a part sooner loads it itself.
 
 ## a node of a tailnet
 
@@ -76,10 +90,10 @@ await node.up();
 const reply = await Http.get('http://wiki/', {timeout_ns: 30e9, dial: (host, port) => node.dial(host, port)});
 ```
 
-a control server's key is to be given in `control_key` where cosmic has none for it, as no
-page may read it from there.
-a node that is not ephemeral keeps its keys in `state`, a directory; the files here are
-in memory, so it is a new node when the page is loaded again.
+If cosmic has no key for a control server, pass it in `control_key`,
+because a page cannot read it from the control server. A node that is
+not ephemeral keeps its keys in the `state` directory. Files here are in
+memory, so reloading the page creates a new node.
 
 ## an agent
 
@@ -94,10 +108,11 @@ agent.on = event => { if (event.kind === 'delta') show(event.text); };
 await agent.prompt('what is 2 and 3?');
 ```
 
-what a tool throws is an error that the model reads, and the turn goes on.
-a field of an object that a program may change, such as `on` or `model`, is set as in Teal.
-`provider: OpenRouter.provider`, of `agent_openrouter.js`, asks another API. cosmic's own tool, `run`, wants a worker to run its
-snippets in, which a page cannot give yet: an agent here has the tools of the page.
+The model reads any error that a tool raises, and the turn continues.
+Set a mutable object field, such as `on` or `model`, as in Teal.
+`provider: OpenRouter.provider` from `agent_openrouter.js` calls another
+API. cosmic's own `run` tool needs a worker to run its snippets, which a
+page cannot provide yet. An agent here has the tools of the page.
 
 ## make and test
 
@@ -108,21 +123,26 @@ node js/check.mjs                  # holds them to what Node says
 bin/cosmic js/generate.tl --left   # what does not cross, and why
 ```
 
-the workflow [`js.yml`] does the same for the newest release once a day, or by hand, and
-[`js/publish.tl`] puts it in the R2 bucket `cosmic-js`, whose address is run.cosmic.as
-and whose CORS policy lets every site read it.
+The workflow [`js.yml`] does the same for the newest release once a day
+or on a manual run. [`js/publish.tl`] uploads the output to the R2
+bucket `cosmic-js` at run.cosmic.as, where the CORS policy lets every
+site read it.
 
 ## how it works
 
-- [`js/types.tl`] reads the functions and types of the modules from their sources.
-- [`js/glue.tl`] writes typed Teal that reads what a function takes and writes what
-  it gives. the checker holds it to the library, so a changed signature is never a
-  wrong call. [`js/page.tl`] writes the JavaScript, and the types for TypeScript.
-- [`js/answer.tl`] is the program: it waits for a call as it would for a
-  connection. [`js/core.js`] puts a call on the stream `js:calls` and resumes the program,
-  and the answer of a direct call is there when that returns. a call that may wait is a
-  task of its own, and the page goes on with the program as what its tasks wait for comes.
-- which modules may wait is a list in [`js/types.tl`]: all functions of one do, or none.
+- [`js/types.tl`] reads the functions and types of the modules from
+  their sources.
+- [`js/glue.tl`] writes typed Teal that reads what a function takes and
+  writes what it returns. The checker holds it to the library, so a
+  changed signature never becomes a wrong call. [`js/page.tl`] writes
+  the JavaScript and the TypeScript types.
+- [`js/answer.tl`] is the program. It waits for a call as it would for a
+  connection. [`js/core.js`] puts a call on the stream `js:calls` and
+  resumes the program. For a direct call, the result is ready when
+  resuming returns. A call that may wait runs as its own task, and the
+  page resumes the program when what its tasks wait for arrives.
+- [`js/types.tl`] lists which modules may wait. Either all functions of
+  a module may wait, or none may.
 
 [`Codec.Bytes`]: ../cosmic/codec.tl
 [`cosmic.agent`]: ../cosmic/agent/init.tl
