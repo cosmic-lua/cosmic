@@ -34,7 +34,7 @@ const back=()=>{for(const [file,text] of held)fs.writeFileSync(file,text);held.c
   assert((await run('cosmic desktop status')).includes('TWO'));
   await again(back);
   // A note is kept, and what is typed stays through a reload.
-  const notes=tree+'/desktop/notes.jsonl',were=fs.existsSync(notes)?fs.readFileSync(notes,'utf8'):null,box=p.getByRole('textbox',{name:'Note',exact:true});
+  const notes=tree+'/desktop/notes.jsonl',box=p.getByRole('textbox',{name:'Note',exact:true});
   await box.fill('half a no');await again(()=>edit(page+'bar.js',text=>text+'\n'));
   assert.equal(await box.inputValue(),'half a no');assert(await box.evaluate(node=>document.activeElement===node));
   try{
@@ -43,7 +43,7 @@ const back=()=>{for(const [file,text] of held)fs.writeFileSync(file,text);held.c
    const note=JSON.parse(fs.readFileSync(notes,'utf8').trim().split('\n').at(-1));
    assert.equal(note.note,'half a note');assert.equal(note.window,'Terminal');assert.equal(await box.inputValue(),'');
    if(process.env.SHOT)await p.screenshot({path:process.env.SHOT});
-  }finally{if(were===null)fs.rmSync(notes,{force:true});else fs.writeFileSync(notes,were);}
+  }finally{if(fs.existsSync(notes))fs.writeFileSync(notes,fs.readFileSync(notes,'utf8').split('\n').filter(line=>!line.includes('"half a note"')).join('\n'));}
   console.log('OK');
  }finally{back();server.removeAllListeners('exit');server.kill();await ctx?.close();}
 })().catch(error=>{console.error(error);process.exit(1);});

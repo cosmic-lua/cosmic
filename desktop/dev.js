@@ -31,7 +31,7 @@ function stands(x, y) {
   kept.x = x; kept.y = y;
   box.style.left = Math.max(0, Math.min(x, innerWidth - 300)) + 'px'; box.style.top = Math.max(0, Math.min(y, innerHeight - 130)) + 'px';
 }
-const keeps = () => { sessionStorage['dev.note'] = JSON.stringify({...kept, text: text.value, typing: document.activeElement === text}); };
+const keeps = () => { sessionStorage['dev.note'] = JSON.stringify({...kept, selected, text: text.value, typing: document.activeElement === text}); };
 document.body.append(box); stands(kept.x ?? innerWidth - 320, kept.y ?? 40);
 if (kept.typing) {
   // The page gives the focus to a window as it starts. Whoever was typing here goes on, until they press elsewhere.
@@ -46,18 +46,19 @@ grip.onpointerdown = event => {
   grip.onlostpointercapture = () => { grip.onpointermove = null; };
 };
 // What is selected in the page, which a press in the box ends.
-let selected = '';
-box.addEventListener('pointerdown', () => { selected = String(getSelection()).slice(0, 500) || selected; }, true);
-// The desktop's own keys leave what is typed here alone.
+let selected = kept.selected ?? '';
+box.addEventListener('pointerdown', () => { if (!box.contains(document.activeElement)) selected = String(getSelection()).slice(0, 500); }, true);
+// What is typed here is not for the desktop, but for the keys that it takes before any field: that of search, and those that a program asked for.
 for (const kind of ['keydown', 'keyup', 'paste', 'pointerdown', 'wheel']) box.addEventListener(kind, event => event.stopPropagation());
 text.addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
   event.preventDefault(); box.requestSubmit();
 });
-box.onsubmit = async event => {
-  event.preventDefault();
-  const note = text.value.trim(), front = document.querySelector('.window.front');
-  if (!note) return;
+/** The note that is on its way to the server, which a reload waits for. */
+let sending = null;
+async function send(note) {
+  const front = document.querySelector('.window.front');
+  last.textContent = 'Saving…';
   try {
     const answer = await fetch('/dev/notes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({note, at: new Date().toISOString(), selected,
       window: front?.innerText.trim().split('\n')[0] ?? '', address: location.pathname + location.hash, size: `${innerWidth}x${innerHeight}`})});
@@ -65,12 +66,17 @@ box.onsubmit = async event => {
     last.textContent = 'Saved: ' + note; selected = '';
     if (text.value.trim() === note) text.value = '';
   } catch (error) { last.textContent = 'Not saved: ' + error.message; }
+}
+box.onsubmit = event => {
+  event.preventDefault();
+  const note = text.value.trim();
+  if (note && !sending) sending = send(note).finally(() => { sending = null; });
 };
 
 for (let troubles = 0; ;) {
   try {
     const now = await (await fetch(`/dev/changes?${new URLSearchParams({page: seen, css, troubles})}`)).json();
-    if (now.page !== seen) { location.reload(); break; }
+    if (now.page !== seen) { await sending; location.reload(); break; }
     if (now.css !== css) { css = now.css; styled(); }
     troubles = now.troubles; told.textContent = now.trouble;
     if (now.trouble) document.body.append(told); else told.remove();

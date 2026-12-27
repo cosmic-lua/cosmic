@@ -224,8 +224,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   apps have the same call. It holds no line that was typed, no name of a host or a file, but for the person's own programs and apps, and no text of an error, and it stays in this browser:
   `cosmic desktop download` and `cosmic desktop store` leave it out. A program of the person's, a file `.tl`, tells of itself by [`cosmic.measure`], through the file `/dev/measure` that [`program.js`] takes for it. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
 - `bin/cosmic desktop/dev.tl` serves the desktop of this tree at http://localhost:8088 while a person edits it, after a boot with `-Dboot-cores=all`. A saved
-  stylesheet takes the place of the old one, any other file of the page loads it again, and so does a module of Teal, which is compiled by itself
-  and put in the program: under two seconds from a save to a prompt. What does not compile is shown on the page. A box on the page
+  stylesheet takes the place of the old one, any other file of the page loads it again, and so does a module of Teal, which is compiled
+  and put in the program once all that were saved compile: under two seconds from a save to a prompt. What does not compile is shown on the page. A box on the page
   keeps notes in `notes.jsonl` here. It needs no `programs.sh` and no Node.
   [`tests/dev.cjs`] tests it, by hand, as it edits the tree.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `site.tl` lays out the site.

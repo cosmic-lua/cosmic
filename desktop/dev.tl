@@ -1,7 +1,7 @@
 --- Serves the desktop from this tree while a person edits it: `bin/cosmic desktop/dev.tl [PORT]`, at http://localhost:8088.
 ---
 --- The page comes from the files as they are, and the program is that of the tool that runs this. A saved file loads the open page again
---- ([`dev.js`]). A module of Teal is compiled by itself, in half a second, and put in the program's database. The modules that require it are not checked
+--- ([`dev.js`]). The modules of Teal that were saved are compiled, one in half a second, and put in the program's database once all of them compile. The modules that require it are not checked
 --- again, and what the tab says and checks of the standard library stays as it was: `bin/cosmic test` and a start of this look at all of it.
 --- C, a template, a declaration (`.d.tl`), `_redirects` and a file that was removed need a start of this too.
 ---
@@ -54,7 +54,7 @@ local function page_files(): {string: string}
   return looked(PAGE, true, function(path: string): boolean
     -- What an editor puts beside a file while it is open.
     local name = Fs.basename(path)
-    return not String.starts_with(name, ".") and not String.ends_with(name, "~") and name ~= "4913"
+    return not String.starts_with(name, ".") and not String.starts_with(name, "#") and not String.ends_with(name, "~") and name ~= "4913"
   end)
 end
 
