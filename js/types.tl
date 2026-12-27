@@ -93,6 +93,8 @@ local record Function
   fails: boolean
   --- Whether it is a value of the module, or a field of an object, and no function.
   value: boolean
+  --- Whether it sets the field of its name.
+  sets?: boolean
 end
 
 --- A module as JavaScript sees it.
@@ -104,6 +106,8 @@ local record Module
   --- `Key`: what the module calls itself.
   name: string
   doc: string
+  --- Whether a function of it may wait, so that it gives a promise in JavaScript.
+  waits: boolean
   functions: {Function}
   --- The types that have a name here, in the order they were met.
   types: {Type}
@@ -134,18 +138,30 @@ local record types
 
   --- The modules that a page gets.
   MODULES: {string}
+  --- Those of which it gets the types alone.
+  TYPES: {string}
   walks: function(one: Function): boolean
   kinds: function(one: Type): {Type}
+  says: function(one: Type): string?
 end
 
---- The modules that work in a page: they compute, or their files may as well be in memory. What needs a process, a network or a terminal has no place there, and the
---- helpers for Lua's own tables and strings nothing to add.
+--- The modules that work in a page: they compute, their files may as well be in memory, or they reach the network by what a browser has. What needs a process or a
+--- terminal has no place there, and the helpers for Lua's own tables and strings nothing to add.
 types.MODULES = {
+  "cosmic.agent", "cosmic.agent.sessions", "cosmic.agent.openrouter", "cosmic.agent.openai", "cosmic.agent.anthropic", "cosmic.agent.attachment",
   "cosmic.bigint", "cosmic.cbor", "cosmic.cipher", "cosmic.codec", "cosmic.compress", "cosmic.csv", "cosmic.diff", "cosmic.dns", "cosmic.hash", "cosmic.highlight",
-  "cosmic.html", "cosmic.image", "cosmic.jose", "cosmic.json", "cosmic.jsonschema", "cosmic.key", "cosmic.markdown", "cosmic.mime", "cosmic.password", "cosmic.plist",
-  "cosmic.protobuf", "cosmic.qr", "cosmic.rand", "cosmic.regex", "cosmic.sqlite", "cosmic.srp", "cosmic.stream", "cosmic.svg", "cosmic.tar", "cosmic.time", "cosmic.url", "cosmic.vector",
+  "cosmic.html", "cosmic.http", "cosmic.image", "cosmic.jose", "cosmic.json", "cosmic.jsonschema", "cosmic.key", "cosmic.markdown", "cosmic.mime", "cosmic.net", "cosmic.password", "cosmic.plist",
+  "cosmic.protobuf", "cosmic.qr", "cosmic.rand", "cosmic.regex", "cosmic.sqlite", "cosmic.srp", "cosmic.stream", "cosmic.svg", "cosmic.tailnet", "cosmic.tar", "cosmic.time", "cosmic.url", "cosmic.vector",
   "cosmic.webauthn", "cosmic.x509", "cosmic.xml", "cosmic.yaml", "cosmic.zip",
 }
+
+--- The modules whose types the ones above take or give, and whose functions a page has no use for.
+types.TYPES = { "cosmic.agent.auth", "cosmic.agent.provider", "cosmic.agent.tools", "cosmic.netstack", "cosmic.tailnet.control_map", "cosmic.tailscale", "cosmic.tailscale.node" }
+
+--- The modules whose functions may wait, as for the network: all of them, so that nobody has to know which.
+local WAITS <const>: {string: boolean} = {
+  ["cosmic.agent"] = true, ["cosmic.agent.anthropic"] = true, ["cosmic.agent.attachment"] = true, ["cosmic.agent.auth"] = true, ["cosmic.agent.openai"] = true, ["cosmic.agent.openrouter"] = true,
+  ["cosmic.agent.provider"] = true, ["cosmic.agent.sessions"] = true, ["cosmic.agent.tools"] = true, ["cosmic.http"] = true, ["cosmic.net"] = true, ["cosmic.netstack"] = true, ["cosmic.tailnet"] = true }
 
 --- A declaration of a module: `path` is its name there, with those around it.
 local record Declared
@@ -180,6 +196,13 @@ local record Spelled
   module: string
   table: string
   name: string
+  --- Whether it is the record that the module returns, which is a type too.
+  whole?: boolean
+end
+
+--- How Teal spells what is spelled as `one`.
+local function teal_of(one: Spelled): string
+  return if one.whole == true then one.table else one.table .. "." .. one.name end
 end
 
 --- The aliases that cross in a way of their own, by the module that declares them.
@@ -194,7 +217,7 @@ local SPECIAL <const>: {string: TypeKind} = {
 local SPECIAL_TEAL <const>: {TypeKind: string} = { bytes = "string", json = "Json.Value", param = "Sqlite.Param", row = "Sqlite.Row", wide = "integer" }
 local SPECIAL_TS <const>: {TypeKind: string} = { bytes = "Uint8Array", json = "JsonValue", param = "SqlValue", row = "SqlValue[]", wide = "bigint" }
 --- The records that cosmic knows again by the table itself, so that one made from what a page gives is refused: they stay in cosmic.
-local OBJECTS <const>: {string: boolean} = { ["cosmic.time Time.Zone"] = true }
+local OBJECTS <const>: {string: boolean} = { ["cosmic.agent.provider Provider"] = true, ["cosmic.http Http.Pacer"] = true, ["cosmic.time Time.Zone"] = true }
 local PRIMITIVE <const>: {string: TypeKind} = { string = "text", integer = "integer", number = "number", boolean = "boolean" }
 
 --- Why a type of a function does not cross.
@@ -205,6 +228,10 @@ local NULLS <const> = "it leaves out each null, and `JSON.parse` does not"
 --- What crosses and yet is of no use in JavaScript, or a trap.
 local WITHOUT <const>: {string: string} = {
   ["Stream.Lines:each"] = "it ends in the same way after the last line and at a failure: `next` raises",
+  ["Agent.counted"] = "it changes the record that it is given",
+  ["Net.listener_from"] = "a page has no descriptors", ["Net.receive_listeners"] = "a page has no descriptors",
+  ["Tailnet.Node:dial_duplex"] = "its reads wait, and those of `cosmic.stream` give no promise: `dial` does the same",
+  ["Tailnet.Options.sock"] = "a page can make none",
   ["Stream.from_fd"] = "a page has no descriptors", ["Stream.to_fd"] = "a page has no descriptors",
   ["Sqlite.Query:each"] = "it ends in the same way after the last row and at a failure: `next` raises",
   ["Json.decode"] = NULLS, ["Json.decode_object"] = NULLS, ["Json.decode_array"] = NULLS, ["Json.decode_lines"] = NULLS, ["Json.line_reader"] = NULLS,
@@ -381,6 +408,9 @@ local function spell(reader: Reader, paths: {string})
           end
         end
         visit(top, "")
+        if own and reader.spelled[top] == nil then
+          reader.spelled[top] = { module = path, table = top.path, name = top.path, whole = true }
+        end
       end
     end
   end
@@ -523,7 +553,7 @@ end
 
 --- Whether the doc says that a member is not for callers.
 local function hidden(doc: string): boolean
-  return doc:sub(1, 9) == "Internal:"
+  return doc:find("^Internal[:.]") ~= nil
 end
 
 --- Fills `one`, an object that stays in cosmic, with the methods and fields of `declared`.
@@ -539,7 +569,7 @@ local function hold(reader: Reader, one: Type, declared: Declared, full: string)
       for _, method in ipairs(of.methods or {}) do
         local had = has_field(declared.node, method.name)
         for _, other in ipairs(methods) do
-          had = had or other.name == method.name
+          had = had or (other.name == method.name and other.sets == method.sets)
         end
         if not had then methods[#methods + 1] = method end
       end
@@ -573,13 +603,31 @@ local function hold(reader: Reader, one: Type, declared: Declared, full: string)
     elseif member.kind == "FieldDecl" then
       name = member.name.name
       local t = member.type
+      local sets = false
+      -- A function that takes the object is a method, and no page's to change.
+      local method = t.kind == "TypeFunction" and receives(reader, if t.params[1] ~= nil then t.params[1].type else nil end, declared)
+      if member.mut and not method and not hidden(words(member.doc)) then
+        local of, _ = Forms.resolve(reader, t, declared.source, declared)
+        if of ~= nil then
+          local value: Parameter = { name = "value", type = if member.omittable then optional(reader, of, false) else of end }
+          local set: Function = { name = name, doc = words(member.doc), params = { value }, results = {}, fails = false, value = false, sets = true }
+          methods[#methods + 1] = set
+          sets = true
+        end
+      end
       if t.kind == "TypeFunction" then
         local first = t.params[1]
         if name == "__tostring" then one.spells = true end
         if name:sub(1, 2) == "__" or hidden(words(member.doc)) then
           name = ""
         elseif first == nil or not (first.name == "self" or receives(reader, first.type, declared)) then
-          why = "it is a function that takes no object"
+          local of, no = Forms.resolve(reader, t, declared.source, declared)
+          why = no
+          if of ~= nil and sets then
+            got = { name = name, doc = words(member.doc), params = {}, results = { if member.omittable then optional(reader, of, false) else of end }, fails = false, value = true }
+          elseif of ~= nil then
+            why = "it is a function that takes no object"
+          end
         elseif member.omittable or #t.typeparams > 0 then
           why = "it may be absent, or is generic"
         else
@@ -697,7 +745,7 @@ local function resolve_declared(reader: Reader, declared: Declared): (Type) | (n
     return nil, ("`%s` is no type of a value"):format(full)
   end
   if stays(reader, declared) then
-    local one = made(reader, key, { kind = "held", id = next_id(reader), teal = full, ts = full, module = spelled.module, name = spelled.name, doc = doc })
+    local one = made(reader, key, { kind = "held", id = next_id(reader), teal = teal_of(spelled), ts = full, module = spelled.module, name = spelled.name, doc = doc })
     hold(reader, one, declared, full)
     return one
   end
@@ -716,7 +764,10 @@ local function resolve_declared(reader: Reader, declared: Declared): (Type) | (n
   for _, member in ipairs(node.members) do
     if member.kind == "FieldDecl" then
       local of, why = Forms.resolve(reader, member.type, declared.source, declared)
-      if of ~= nil then
+      local without = WITHOUT[full .. "." .. member.name.name]
+      if without ~= nil then
+        reader.left[#reader.left + 1] = { name = full .. "." .. member.name.name, why = without }
+      elseif of ~= nil then
         local field: Field = { name = member.name.name, type = if member.omittable then optional(reader, of, false) else of end, doc = words(member.doc) }
         fields[#fields + 1] = field
       elseif member.omittable then
@@ -729,6 +780,15 @@ local function resolve_declared(reader: Reader, declared: Declared): (Type) | (n
     end
   end
   return one
+end
+
+--- The word that the field `kind` of a record always holds, which tells it from others of a union, or nil.
+local function says(one: Type): string?
+  for _, field in ipairs(one.fields or {}) do
+    local values = field.type.values or {}
+    if field.name == "kind" and #values == 1 then return values[1] end
+  end
+  return nil
 end
 
 --- A union: of words an enum, of a type and nil or false an optional, and of any others what JavaScript can tell apart.
@@ -791,7 +851,17 @@ local function resolve_union(reader: Reader, node: Ast.TypeUnion, source: Source
       return nil, "a union with a type of many forms"
     end
   end
-  if tables > 1 then return nil, "a union with two kinds of table" end
+  local told: mut {string: boolean} = {}
+  for _, one in ipairs(members) do
+    local word = says(one)
+    if word ~= nil and told[word] ~= true then
+      told[word] = true
+      tables = tables - 1
+    end
+  end
+  if tables > 1 or (tables == 1 and next(told) ~= nil) then
+    return nil, "a union with two kinds of table"
+  end
   if tables == 1 and held > 0 then return nil, "a union of a table and an object" end
   local text = table.concat(teal, " | ")
   local one = reader.known[key] or
@@ -837,6 +907,10 @@ function Forms.resolve(reader: Reader, t: Ast.Type, source: Source, within: Decl
     local calls, why = signature(reader, "", "", t.params, t.rets, source, within)
     if calls == nil then return nil, why end
     return function_type(reader, calls)
+  end
+  -- A field that says one thing or is absent.
+  if t.kind == "TypeBool" and t.value then
+    return reader.known["true"] or made(reader, "true", { kind = "boolean", id = next_id(reader), teal = "true", ts = "true" })
   end
   if t.kind ~= "TypeName" then return nil, "a type that JavaScript has no form for" end
   local name = table.concat(t.path, ".")
@@ -915,8 +989,8 @@ local function crossing(reader: Reader, all: {Function}, prefix: string): {Funct
   return out
 end
 
---- The functions and values of the module `path`.
-local function read_module(reader: Reader, path: string): Module?
+--- The module `path`, with its functions and values unless a page gets its `types_alone`.
+local function read_module(reader: Reader, path: string, types_alone: boolean): Module?
   local source = source_of(reader, path)
   local top = if source ~= nil then source.returned else nil end
   if source == nil or top == nil then
@@ -933,10 +1007,12 @@ local function read_module(reader: Reader, path: string): Module?
       reader.left[#reader.left + 1] = { name = top.path .. "." .. name, why = why or "" }
     end
   end
-  for _, member in ipairs(members_of(top.node)) do
+  local members: {Ast.Member} = if types_alone then {} else members_of(top.node) end
+  local stats: {Ast.Node} = if types_alone then {} else source.chunk.body.stats end
+  for _, member in ipairs(members) do
     if member.kind == "FieldDecl" then docs[member.name.name] = words(member.doc) end
   end
-  for _, stat in ipairs(source.chunk.body.stats) do
+  for _, stat in ipairs(stats) do
     local of, called = if stat.kind == "Function" then stat.path[1] else nil end, if stat.kind == "Function" then stat.path[2] else nil end
     if stat.kind == "Function" and #stat.path == 2 and of ~= nil and called ~= nil and of.text == top.path then
       local name = called.text
@@ -956,7 +1032,7 @@ local function read_module(reader: Reader, path: string): Module?
       end
     end
   end
-  for _, member in ipairs(members_of(top.node)) do
+  for _, member in ipairs(members) do
     if member.kind == "FieldDecl" and seen[member.name.name] ~= true then
       local name, t, doc = member.name.name, member.type, words(member.doc)
       if hidden(doc) then
@@ -980,7 +1056,7 @@ local function read_module(reader: Reader, path: string): Module?
     if text == nil or text == "" then break end
     lead[#lead + 1] = text
   end
-  return { path = path, file = (path:gsub("^cosmic%.", ""):gsub("%.", "_")), name = top.path, doc = table.concat(lead, "\n"), functions = functions, types = {} }
+  return { path = path, file = (path:gsub("^cosmic%.", ""):gsub("%.", "_")), name = top.path, doc = table.concat(lead, "\n"), waits = WAITS[path] == true, functions = functions, types = {} }
 end
 
 --- `one`, an object, and each type that it is too.
@@ -1033,13 +1109,19 @@ function Forms.reach_all(functions: {Function}, reached: mut {Type: boolean})
   end
 end
 
---- What JavaScript can have of the modules `paths`, read from the tree in the working directory.
-function types.read(paths: {string}): types.Library
+--- What JavaScript can have of the modules `paths`, and of the types of those in `only_types`, read from the tree in the working directory.
+function types.read(paths: {string}, only_types?: {string}): types.Library
   local reader: Reader = { sources = {}, spelled = {}, known = {}, types = {}, left = {} }
-  spell(reader, paths)
+  local all: mut {string} = {}
+  for _, some in ipairs({ paths, only_types or {} }) do
+    for _, path in ipairs(some) do
+      all[#all + 1] = path
+    end
+  end
+  spell(reader, all)
   local modules: mut {Module} = {}
-  for _, path in ipairs(paths) do
-    local module = read_module(reader, path)
+  for i, path in ipairs(all) do
+    local module = read_module(reader, path, i > #paths)
     if module ~= nil then modules[#modules + 1] = module end
   end
   -- A type may be refused after a function took it, so what crosses is known only now.
@@ -1062,12 +1144,13 @@ function types.read(paths: {string}): types.Library
         named[#named + 1] = one
       end
     end
-    out[i] = { path = module.path, file = module.file, name = module.name, doc = module.doc, functions = crossed[i] or {}, types = named }
+    out[i] = { path = module.path, file = module.file, name = module.name, doc = module.doc, waits = module.waits, functions = crossed[i] or {}, types = named }
   end
   return { modules = out, types = reader.types, left = reader.left }
 end
 
 types.walks = walks
 types.kinds = kinds
+types.says = says
 
 return types

@@ -11,6 +11,7 @@ local Compaction = require("cosmic.agent.compaction")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
+local Wasm = require("internal.cosmic.wasm")
 
 local record Anthropic
   --- The Messages API.
@@ -123,6 +124,8 @@ local function headers(signed: {string: string}, drops_thinking: boolean): {stri
   local more = signed["anthropic-beta"]
   local betas = if drops_thinking then BETAS .. "," .. BINDING else BETAS end
   h["anthropic-beta"] = if more ~= nil then betas .. "," .. more else betas end
+  -- Without it the API lets no web page read its answer.
+  if Wasm.here then h["anthropic-dangerous-direct-browser-access"] = "true" end
   return h
 end
 

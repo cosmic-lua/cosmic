@@ -207,7 +207,11 @@ a wait blocks. [`core/wasm/host.mjs`] is the host for a web worker and for Node.
 program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
 or `tls:<host>:<port>`, where they would dial: the page says where it leads,
-and the TLS is the page's. [`Net.listen`] opens
+and the TLS is the page's. For `tls:` there is `fetched` of
+[`core/wasm/worker_http.mjs`], which has `fetch` make the request, in a
+page and at Cloudflare. A browser hides where a redirect leads, so in a page it
+follows one to find out, and the program then goes there by its own rules. A
+request with a key or a body that is led elsewhere fails. [`Net.listen`] opens
 `listen:<host>:<port>:<backlog>`, a port of a loopback that the programs of one
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no
@@ -2376,6 +2380,7 @@ with the status `proposed`.
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
 [`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
+[`core/wasm/worker_http.mjs`]: ../core/wasm/worker_http.mjs
 [`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs

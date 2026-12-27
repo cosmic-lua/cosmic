@@ -33,6 +33,7 @@
 --- @public
 
 local Clock = require("cosmic.clock")
+local type Codec = require("cosmic.codec")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -66,19 +67,19 @@ local record ControlMap
     sharer: integer
     --- Its node key, which WireGuard knows it by: 32 bytes ("" only for a
     --- peer control sent with none, which no NetMap lists).
-    mut key: string
+    mut key: Codec.Bytes
     --- When its key expires, RFC 3339; "" for never.
     mut key_expiry: string
     --- Its machine key, 32 bytes; "" where control did not send one.
-    machine: string
+    machine: Codec.Bytes
     --- Its disco key, 32 bytes; "" where it has none.
-    mut disco_key: string
+    mut disco_key: Codec.Bytes
     --- Its tailnet addresses, as prefixes: `100.64.0.1/32`, `fd7a:115c:a1e0::1/128`.
     addresses: {string}
     --- Those addresses alone, `100.64.0.1`, in the same order.
     ips: {string}
     --- The bytes of each of `ips`, 4 or 16.
-    ip_bytes: {string}
+    ip_bytes: {Codec.Bytes}
     --- The prefixes it may send from and be sent to: its addresses and
     --- any routes it serves. Where control sends none, its addresses,
     --- as Go reads it.
@@ -119,9 +120,9 @@ local record ControlMap
     --- This node.
     self: ControlMap.Node
     --- This node's key, 32 bytes, as the session was made with.
-    node_key: string
+    node_key: Codec.Bytes
     --- This machine's key, 32 bytes, or "".
-    machine_key: string
+    machine_key: Codec.Bytes
     --- The peers, by ID; where two share a node key, the one of the
     --- highest ID alone, as Go keeps.
     peers: {ControlMap.Node}

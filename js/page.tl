@@ -54,6 +54,12 @@ local record Out
   invoked: {integer: integer}
 end
 
+--- The name of the class of an object, which no module has: `Provider_` for the record that a module itself is.
+local function class_of(t: Types.Type): string
+  local name = descriptor(t):sub(2)
+  return if name:find("_", 1, true) == nil then name .. "_" else name end
+end
+
 --- The JavaScript that says what `t` is, to `core.js`.
 local function describes(out: Out, files: {string: string}, t: Types.Type): string
   local plain, of, key = PLAIN[t.kind], t.of, t.key
@@ -97,7 +103,7 @@ local function describes(out: Out, files: {string: string}, t: Types.Type): stri
     end
     local at = out.invoked[t.id]
     return ("T.function([%s], [%s]%s)"):format(table.concat(takes, ", "), table.concat(gives, ", "),
-      if at == nil then "" else (", %d, %s"):format(at, tostring(Types.walks(calls))) end)
+      if at == nil then "" else (", %d, %s, %s"):format(at, tostring(Types.walks(calls)), tostring(out.module.waits)) end)
   end
   local members: mut {string} = {}
   for _, member in ipairs(t.members or {}) do
@@ -122,12 +128,13 @@ local function comment(lines: mut {string}, text: string, pad: string)
   add(lines, pad .. " */")
 end
 
---- The functions that call each other here.
+--- The functions that call each other here. `waits` is whether the module whose types they show is one that may wait: what it gives comes by a
+--- promise, and a function of the page that it takes may give one.
 local record Shown
 end
 
 --- `name: T, more?: U`, where a parameter that may be left out has only such ones after it. `into` cosmic is where they go.
-function Shown.parameters(one: Types.Function, into: boolean): string
+function Shown.parameters(one: Types.Function, into: boolean, waits: boolean): string
   local out: mut {string} = {}
   for i, param in ipairs(one.params) do
     local t, of = param.type, param.type.of
@@ -138,28 +145,46 @@ function Shown.parameters(one: Types.Function, into: boolean): string
     if param.rest == true then
       add(out, ("...%s: %s"):format(called(param.name), t.ts))
     elseif into and free and t.kind == "optional" and of ~= nil then
-      add(out, ("%s?: %s"):format(called(param.name), Shown.type_of(of, into)))
+      add(out, ("%s?: %s"):format(called(param.name), Shown.type_of(of, into, waits)))
     else
-      add(out, ("%s: %s"):format(called(param.name), Shown.type_of(t, into)))
+      add(out, ("%s: %s"):format(called(param.name), Shown.type_of(t, into, waits)))
     end
   end
   return table.concat(out, ", ")
 end
 
+--- What a field is set to, which has no place to be left out.
+function Shown.given_to(one: Types.Function, waits: boolean): string
+  local param = one.params[1]
+  return if param == nil then "" else ("%s: %s"):format(param.name, Shown.type_of(param.type, true, waits)) end
+end
+
 --- What a function gives: nothing, a value, or an array of several.
-function Shown.results(all: {Types.Type}, into: boolean): string
+function Shown.results(all: {Types.Type}, into: boolean, waits: boolean): string
   local first = all[1]
   if first == nil then return "void" end
-  if #all == 1 then return Shown.type_of(first, into) end
+  if #all == 1 then return Shown.type_of(first, into, waits) end
   local out: mut {string} = {}
   for _, one in ipairs(all) do
-    add(out, Shown.type_of(one, into))
+    add(out, Shown.type_of(one, into, waits))
   end
   return "[" .. table.concat(out, ", ") .. "]"
 end
 
+--- The name of a method in TypeScript, where `new` alone is how a class is called.
+function Shown.method(name: string): string
+  return if name == "new" then "\"new\"" else name end
+end
+
+--- What a call of cosmic gives, or one that it makes, `into` cosmic.
+function Shown.given(all: {Types.Type}, into: boolean, waits: boolean): string
+  local plain = Shown.results(all, into, waits)
+  if not waits then return plain end
+  return (if into then plain .. " | " else "" end) .. "Promise<" .. plain .. ">"
+end
+
 --- How TypeScript spells a `t` that cosmic gives, or that goes `into` cosmic, which takes more than it gives.
-function Shown.type_of(t: Types.Type, into: boolean): string
+function Shown.type_of(t: Types.Type, into: boolean, waits: boolean): string
   local of, calls = t.of, t.calls
   if calls ~= nil then
     local first = calls.results[1]
@@ -169,13 +194,13 @@ function Shown.type_of(t: Types.Type, into: boolean): string
       for i, result in ipairs(calls.results) do
         if i > 1 then each[#each + 1] = result end
       end
-      return "IterableIterator<" .. Shown.results(each, false) .. ">"
+      return "IterableIterator<" .. Shown.results(each, false, waits) .. ">"
     end
     -- What a function of the page takes comes from cosmic, and what it gives goes there.
-    return ("(%s) => %s"):format(Shown.parameters(calls, not into), Shown.results(calls.results, into))
+    return ("(%s) => %s"):format(Shown.parameters(calls, not into, waits), Shown.given(calls.results, into, waits))
   end
   if t.kind == "optional" and of ~= nil then
-    local shown = Shown.type_of(of, into)
+    local shown = Shown.type_of(of, into, waits)
     return (if of.kind == "function" then "(" .. shown .. ")" else shown end) .. " | null"
   end
   if not into then return t.ts end
@@ -184,7 +209,7 @@ function Shown.type_of(t: Types.Type, into: boolean): string
   if t.kind ~= "union" or t.name ~= nil then return t.ts end
   local forms: mut {string} = {}
   for _, member in ipairs(t.members or {}) do
-    add(forms, Shown.type_of(member, true))
+    add(forms, Shown.type_of(member, true, waits))
   end
   return table.concat(forms, " | ")
 end
@@ -201,8 +226,10 @@ end
 --- The files of each module of `library`, by the module's file.
 function Page.write(library: Types.Library): {string: Page.Files}
   local files: mut {string: string} = {}
+  local waits: mut {string: boolean} = {}
   for _, module in ipairs(library.modules) do
     files[module.path] = module.file
+    waits[module.path] = module.waits
   end
   --- The body of the function that asks for the `at`th thing.
   local function calls(out: Out, one: Types.Function, at: integer, of?: Types.Type): string
@@ -218,7 +245,7 @@ function Page.write(library: Types.Library): {string: Page.Files}
     end
     local args = given(one, false)
     local name = if of ~= nil then of.teal .. ":" .. one.name else out.module.name .. "." .. one.name end
-    return ("return call(%d, %s, [%s], [%s], [%s]);"):format(at - 1, quoted(name), table.concat(takes, ", "), table.concat(gives, ", "),
+    return ("return %s(%d, %s, [%s], [%s], [%s]);"):format(if out.module.waits and not one.value and one.sets ~= true then "wait" else "call" end, at - 1, quoted(name), table.concat(takes, ", "), table.concat(gives, ", "),
       if of == nil then args elseif args == "" then "this" else "this, " .. args end)
   end
   local made: mut {string: Page.Files} = {}
@@ -240,7 +267,7 @@ function Page.write(library: Types.Library): {string: Page.Files}
       if ask.module == module and ask.of == nil and one ~= nil then
         add(js, if one.value then ("  get %s() { %s },"):format(one.name, calls(out, one, at)) else ("  %s(%s) { %s },"):format(one.name, given(one, true), calls(out, one, at)) end)
         comment(values, one.doc, "  ")
-        add(values, if one.value then ("  readonly %s: %s;"):format(one.name, Shown.results(one.results, false)) else ("  %s(%s): %s;"):format(one.name, Shown.parameters(one, true), Shown.results(one.results, false)) end)
+        add(values, if one.value then ("  readonly %s: %s;"):format(one.name, Shown.results(one.results, false, module.waits)) else ("  %s(%s): %s;"):format(Shown.method(one.name), Shown.parameters(one, true, module.waits), Shown.given(one.results, false, module.waits)) end)
       end
     end
     add(js, "};")
@@ -262,11 +289,12 @@ function Page.write(library: Types.Library): {string: Page.Files}
         end
         local extends: mut {string} = {}
         for _, super in ipairs(t.supers or {}) do
-          add(extends, super.ts)
+          -- One that gives promises has other types than one that does not.
+          if (waits[super.module or ""] == true) == module.waits then add(extends, super.ts) end
         end
-        add(js, ("class %s extends Held {"):format(descriptor(t):sub(2)))
+        add(js, ("class %s extends %s {"):format(class_of(t), if module.waits then "Waiting" else "Held" end))
         add(js, ("  static is = [%s];"):format(table.concat(is, ", ")))
-        add(ts, ("  interface %s extends %s {"):format(short, if #extends == 0 then "Disposable" else table.concat(extends, ", ") end))
+        add(ts, ("  interface %s extends %s {"):format(short, if #extends == 0 then (if module.waits then "AsyncDisposable" else "Disposable" end) else table.concat(extends, ", ") end))
         for at, ask in ipairs(asks) do
           local one = ask.calls
           if ask.of == t then
@@ -277,9 +305,11 @@ function Page.write(library: Types.Library): {string: Page.Files}
                 add(js, ("  static ends = %s;"):format(quoted(ends)))
               end
               add(js, if one.value then ("  get %s() { %s }"):format(one.name, calls(out, one, at, t))
+                elseif one.sets == true then ("  set %s(value) { %s }"):format(one.name, (calls(out, one, at, t):gsub("^return ", "")))
                 else ("  %s(%s) { %s }"):format(one.name, given(one, true), calls(out, one, at, t)) end)
               comment(ts, one.doc, "    ")
-              add(ts, if one.value then ("    readonly %s: %s;"):format(one.name, Shown.results(one.results, false)) else ("    %s(%s): %s;"):format(one.name, Shown.parameters(one, true), Shown.results(one.results, false)) end)
+              add(ts, if one.value then ("    get %s(): %s;"):format(one.name, Shown.results(one.results, false, module.waits))
+                elseif one.sets == true then ("    set %s(%s);"):format(one.name, Shown.given_to(one, module.waits)) else ("    %s(%s): %s;"):format(Shown.method(one.name), Shown.parameters(one, true, module.waits), Shown.given(one.results, false, module.waits)) end)
             elseif ask.does == "spells" then
               add(js, ("  toString() { return call(%d, %s, [T.self], [T.string], [this]); }"):format(at - 1, quoted(t.teal)))
               add(ts, "    toString(): string;")
@@ -289,7 +319,7 @@ function Page.write(library: Types.Library): {string: Page.Files}
           end
         end
         add(js, "}")
-        add(js, ("export const %s = T.held(%s, %s);"):format(descriptor(t), descriptor(t):sub(2), quoted(t.teal)))
+        add(js, ("export const %s = T.held(%s, %s);"):format(descriptor(t), class_of(t), quoted(t.teal)))
         add(ts, "  }")
       elseif t.kind == "record" then
         local fields: mut {string} = {}
@@ -297,9 +327,12 @@ function Page.write(library: Types.Library): {string: Page.Files}
         for _, field in ipairs(t.fields or {}) do
           local of = field.type.of
           local maybe = field.type.kind == "optional" and of ~= nil
+          local held = if maybe and of ~= nil then of else field.type end
           add(fields, ("%s: %s"):format(field.name, describes(out, files, field.type)))
           comment(ts, field.doc, "    ")
-          add(ts, ("    %s%s: %s;"):format(field.name, if maybe then "?" else "" end, Shown.type_of(if maybe and of ~= nil then of else field.type end, false)))
+          add(ts, ("    %s%s: %s;"):format(field.name, if maybe then "?" else "" end,
+            -- A function in a record is the page's: cosmic calls it.
+            Shown.type_of(held, held.kind == "function", module.waits)))
         end
         add(ts, "  }")
         add(js, ("export const %s = T.record(%s, {%s});"):format(descriptor(t), quoted(t.teal), table.concat(fields, ", ")))
@@ -322,7 +355,7 @@ function Page.write(library: Types.Library): {string: Page.Files}
       add(ts, line)
     end
     add(ts, "};")
-    local head: mut {string} = { ("// %s for JavaScript. Written by js/generate.tl."):format(module.path), "import {T, call, Held} from './core.js';" }
+    local head: mut {string} = { ("// %s for JavaScript. Written by js/generate.tl."):format(module.path), "import {T, call, wait, Held, Waiting} from './core.js';" }
     local others: mut {string} = {}
     for file in pairs(out.imports) do
       add(others, file)

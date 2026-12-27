@@ -1376,7 +1376,8 @@ export class Host {
       return open?.kind !== 'stream' || ((events & POLL_IN) && open.readable()) || ((events & POLL_OUT) && open.writable()) || open.failed;
     });
   }
-  async wait(record) {
+  /** Waits for what the record at `record` says, or until `moved()`, for a page that resumes the program by itself too. */
+  async wait(record, moved = () => false) {
     this.broken = false;
     const view = this.view, fds = view.getUint32(record, true), count = view.getUint32(record + 4, true);
     const timeout = view.getBigInt64(record + 8, true), list = [];
@@ -1388,7 +1389,7 @@ export class Host {
     }
     await turn();
     for (;;) {
-      if (this.stopped || this.ready(list)) return;
+      if (this.stopped || moved() || this.ready(list)) return;
       let left = until - performance.now();
       if (left <= 0) return;
       // Nothing tells of a socket that has sent its bytes, so that is asked for.

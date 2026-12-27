@@ -85,6 +85,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
+local type Time = require("cosmic.time")
 
 local record Sessions
   --- One session, as `cosmic agent sessions` lists it.
@@ -142,7 +143,7 @@ local record Sessions
     --- The message, as the API takes it.
     message: Json.Value
     --- When it came, as [`Clock.now_ns`] gives it; nil where an older cosmic kept it and no request tells.
-    at?: integer
+    at?: Time.Instant
     --- The model that wrote it, where it is a reply.
     model?: string
   end
@@ -492,7 +493,7 @@ end
 --- Keeps `message` as the next of session `id`, and `model` as the
 --- session's last, in one transaction. It came at `at`, as [`Clock.now_ns`] gives it; now, with none.
 --- A reply was written by `served`, where that is another model than the one asked.
-function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model: string, at?: integer, served?: string): (true) | (nil, Failure)
+function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model: string, at?: Time.Instant, served?: string): (true) | (nil, Failure)
   local text, why = Json.encode(message)
   if text == nil then return nil, why end
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)

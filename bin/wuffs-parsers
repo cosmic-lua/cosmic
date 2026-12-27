@@ -3,6 +3,13 @@
 # (core/*.wuffs), as internal/build/wuffs_parsers.tl says. Run it after an
 # edit of one, or a version bump of vendor/wuffs. It needs Go on PATH.
 #
+#     bin/wuffs-parsers
+#     bin/wuffs-parsers --check [BASE]
+#
+# `--check` writes nothing here, and fails where core/*_wuffs.h holds other C.
+# With BASE, a commit, it does so only where a parser, its C or what makes it
+# changed since.
+#
 # It runs on bin/cosmic-bootstrap's cosmic, not the tree's tool: that one is
 # rebuilt with the core first, which includes the C a new parser does not
 # have yet. The release takes no file of the checkout as a project's, so the
@@ -10,6 +17,24 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+base=
+case "${1-}" in
+  "") ;;
+  --check) base=${2-} ;;
+  *) echo "usage: wuffs-parsers [--check [BASE]]" >&2; exit 2 ;;
+esac
+if [ -n "$base" ]; then
+  # A shallow checkout may lack the base. Where it cannot be had, the diff
+  # fails too, and the parsers are compiled.
+  git -C "$root" cat-file -e "$base^{commit}" 2>/dev/null ||
+    git -C "$root" fetch --quiet --no-tags --depth=1 origin "$base" || :
+  if git -C "$root" diff --quiet "$base" HEAD -- 'core/*.wuffs' 'core/*_wuffs.h' vendor/wuffs/PIN \
+    bin/wuffs-parsers ci/cosmic-driver.pin internal/build/write_wuffs_parsers.tl internal/build/wuffs_parsers.tl \
+    internal/build/c_tokens.tl internal/build/c/layout.tl; then
+    echo "no Wuffs parser changed since $base"
+    exit 0
+  fi
+fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -24,4 +49,17 @@ done
 release=$("$root/bin/cosmic-bootstrap")
 cd "$tree"
 COSMIC_STANDALONE=0 COSMIC_BUILD_HOME="$stage/build" "$release" internal/build/write_wuffs_parsers.tl
-cp "$tree"/core/*_wuffs.h "$root/core/"
+if [ "${1-}" != --check ]; then
+  cp "$tree"/core/*_wuffs.h "$root/core/"
+  exit 0
+fi
+status=0
+for made in "$tree"/core/*_wuffs.h; do
+  name=core/${made##*/}
+  diff -u "$root/$name" "$made" || {
+    echo "$name is not what the compiler makes of its parser: run bin/wuffs-parsers" >&2
+    status=1
+  }
+done
+[ "$status" -ne 0 ] || echo "each core/*_wuffs.h is what the compiler makes of its parser"
+exit "$status"
