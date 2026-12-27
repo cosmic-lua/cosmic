@@ -2085,7 +2085,7 @@ local class Handle
   mut _deadline: integer?
   --- How long SIGTERM is given before SIGKILL ([`Options.grace_ns`]).
   _grace: integer
-  --- The temporary directory a policy's `tmp` made for the child, removed
+  --- The temporary directory made for the child, by a policy's `tmp` or for a copy of its program, removed
   --- once the child is settled; nil for none.
   mut _tmp: string?
   --- The descriptor [`Hold.remove_tmp`] takes with it, or nil.
@@ -4692,7 +4692,15 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     end
   end
   local mounted = Mounts.now
+  local copy: Mounts.Copied? = nil
   if mounted ~= nil and held == nil then
+    local made, why, code = mounted.program(path!, cwd)
+    if made ~= nil then
+      copy, path = made, made.path
+    elseif why ~= "" then
+      unwire(wiring, false)
+      return nil, Failure.system(code, nil, "child: start: " .. path! .. ": " .. why)
+    end
     local handed = mounted.handed(cwd)
     local given: mut {string:string} = {}
     for name, value in pairs(env or sys.environ()) do
@@ -4713,6 +4721,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   end
   local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
     stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
+  if pid == nil and copy ~= nil then local _, _ = Fs.remove_tree(copy.directory) end
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]!) end
@@ -4740,6 +4749,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
     opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp, h._tmp_above = held.tmp, held.tmp_above end
+  if copy ~= nil then h._tmp = copy.directory end
   if cgroup ~= nil then
     h._cgroup = cgroup.path
     local _, _ = sys.close(cgroup.procs)

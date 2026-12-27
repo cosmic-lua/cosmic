@@ -25,7 +25,7 @@
 --- What differs from a disk:
 ---
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
----   parent, and the same current directory, where that program holds this module, as the `cosmic` tool does. A volume in
+---   parent, and the same current directory, and so has a program that lies in a volume. A volume in
 ---   memory is the process's own. A program of the system, such as an editor, does not see the files, though it can have
 ---   one as a standard stream.
 --- - There are no hard links, named pipes or devices: to make one fails with EPERM.
