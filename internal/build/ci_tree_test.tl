@@ -118,6 +118,9 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["cmd/cosmic/help/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   -- A round of eval/agent keeps every variable with these prefixes from a task's check; it reads none of them.
   ["eval/agent.tl"] = { GITHUB_ = true, ACTIONS_ = true },
+  -- The steps of agent-eval.yml, never in a suite's worker; the test hands the variables in as a table.
+  ["eval/steps.tl"] = { GITHUB_RUN_ATTEMPT = true, GITHUB_STEP_SUMMARY = true, GITHUB_OUTPUT = true },
+  ["eval/steps_test.tl"] = { GITHUB_RUN_ATTEMPT = true },
 }
 
 --- The names of variables a suite forgets that `text`, a source,
