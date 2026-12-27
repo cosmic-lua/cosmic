@@ -77,7 +77,7 @@ const f=n=>`local function f${n}(a)\n  local s = "see src/a${n}.tl now"`;
  await press(e,'The end.');const x=await place('end',0);await p.waitForTimeout(CLICK);await p.mouse.move(x[0]-4,x[1]);await p.mouse.down();await p.mouse.move(x[0]+4,x[1],{steps:3});await p.mouse.up();await p.waitForTimeout(400);assert.equal(await p.evaluate(()=>getSelection().toString()),'e');
  await t.ctx.close();
  // A finger, where each of two quick taps counts, a link still opens, and the microphone takes what is lit.
- const phone=await start(dir+'/light-touch',{viewport:{width:402,height:812},hasTouch:true,isMobile:true}),q=phone.p,g=hands(q,async at=>{await q.waitForTimeout(200);await q.touchscreen.tap(...at);});
+ const phone=await start(dir+'/light-touch',{viewport:{width:402,height:812},hasTouch:true,isMobile:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'}),q=phone.p,g=hands(q,async at=>{await q.waitForTimeout(200);await q.touchscreen.tap(...at);});
  await phone.ctx.addInitScript({content:'self.SpeechRecognition=class{start(){}stop(){}abort(){}};'});await q.reload();await phone.idle();
  await g.file('b.md',PAGE);await g.file('a.tl',CODE);await g.view('b.md');await g.is('Birds');at=await g.place('very');
  await g.press(at,/^The heron/);await q.touchscreen.tap(...at);await q.touchscreen.tap(...at);await g.is('very');await g.press(at,/^The heron/);await g.press(at,/^It is/);
