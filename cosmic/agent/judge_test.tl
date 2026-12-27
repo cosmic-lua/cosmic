@@ -37,6 +37,49 @@ local function test_the_record_holds_no_text_from_tools()
   assert(breaks == 3, record)
 end
 
+--- A turn of the agent that says `text`, and runs `code` where there is one.
+local function agent(text: string, code?: string): Json.Value
+  local blocks: mut {Json.Value} = { { type = "text", text = text } }
+  if code ~= nil then
+    blocks[#blocks + 1] = { type = "tool_use", id = "a", name = "run", input = { code = code } }
+  end
+  return { role = "assistant", content = Json.array(blocks) }
+end
+
+--- The tool's result, and `text` beside it.
+local function result(text?: string): Json.Value
+  local blocks: mut {Json.Value} = { { type = "tool_result", tool_use_id = "a", content = "ok" } }
+  if text ~= nil then blocks[#blocks + 1] = { type = "text", text = text } end
+  return { role = "user", content = Json.array(blocks) }
+end
+
+--- What the agent told the person since they last wrote stands with their next words, and with no later ones.
+local function test_an_answer_stands_with_its_question()
+  local function record(talk: {Json.Value}): string
+    return (assert(Judge.record_of(talk, { does = "go" })))
+  end
+  local first: Json.Value = { role = "user", content = "FIRST" }
+  local yes: Json.Value = { role = "user", content = "yes" }
+  local got = record({ first, agent("MAY I?", "x"), result(), agent("Tests pass."), yes, { role = "user", content = "more" } })
+  assert(got:find('{"agent_said":"MAY I?\\nTests pass.","person":"yes"}\n{"person":"more"}', 1, true) ~= nil, got)
+  -- One that somebody else answered, or that was cleared, waits for no answer.
+  got = record({ first, agent("MAY I?"), result(""), agent(" ", "x"), result("yes") })
+  assert(got:find("MAY I?", 1, true) == nil and got:find('{"person":"yes"}', 1, true) ~= nil, got)
+  got = record({ first, agent("MAY I?"), { role = "assistant", content = { { type = "clear" } } }, yes })
+  assert(got:find("MAY I?", 1, true) == nil, got)
+  -- A long one keeps its end, and the last is read at length.
+  got = record({ first, agent(("x"):rep(3000) .. " OLD?"), yes, agent(("y"):rep(7000) .. " NEW?"), yes })
+  assert(got:find(" OLD?", 1, true) ~= nil and got:find(("y"):rep(7000) .. " NEW?", 1, true) ~= nil and select(2, got:gsub("bytes left out", "")) == 1, got)
+  -- It takes no room from the person's words.
+  local long: mut {Json.Value} = { first, { role = "user", content = "LIMIT" } }
+  for _ = 1, 40 do
+    long[#long + 1] = agent(("z"):rep(2500))
+    long[#long + 1] = yes
+  end
+  got = record(long)
+  assert(got:find("LIMIT", 1, true) ~= nil and got:find("messages of the person", 1, true) == nil and #got < 25000, got:sub(1, 300))
+end
+
 --- The agent's own words on the budget are not the person's, and the record says where the person's are left out.
 local function test_the_record_holds_the_persons_words_alone()
   local talk: mut {Json.Value} = { { role = "user", content = "FIRST" }, { role = "user", content = "LIMIT" } }
@@ -50,8 +93,8 @@ local function test_the_record_holds_the_persons_words_alone()
   assert(anew:find("new", 1, true) ~= nil and select(2, anew:gsub('"person"', "")) == 1, anew)
   assert(Judge.said(talk) == 2 and record:find("LIMIT", 1, true) ~= nil and record:find("Budget", 1, true) == nil and
       record:find("left_out", 1, true) == nil, record)
-  local long = assert(Judge.record_of({ { role = "user", content = ("x"):rep(9000) } }, { does = "go" }))
-  assert(long:find("the middle of the message before", 1, true) ~= nil)
+  local long = assert(Judge.record_of({ { role = "user", content = ("x"):rep(9000) .. "END" } }, { does = "go" }))
+  assert(long:find("the middle of the message before", 1, true) ~= nil and long:find("xEND", 1, true) ~= nil)
   for _ = 1, 10 do
     talk[#talk + 1] = { role = "user", content = ("x"):rep(7000) }
   end
