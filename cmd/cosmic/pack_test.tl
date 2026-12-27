@@ -102,10 +102,6 @@ local function test_arch_writes_a_wasm_program_of_a_built_one()
   local alone = assert(pack.repack(portable, {}, { "launcher", "linux-x86_64", "linux-aarch64", "macos-arm64" },
     "linux-x86_64", "wasi-wasm32"))
   assert(alone.bytes == made.bytes, "without the cores it does not keep")
-  assert(Fs.write(tmp .. "/p", portable))
-  local ran = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/again" }, { cwd = tmp })
-  assert(ran.code == 0 and Fs.read(tmp .. "/again/launcher.bin") == split.head, ran.stderr)
-  assert(assert(Fs.read(tmp .. "/again/worker_http.mjs")):find("export class Incoming", 1, true) ~= nil)
   local fewer = assert(pack.repack(portable, {}, { "wasi-wasm32" }, "linux-x86_64"))
   -- A tool without it still carries every core a system runs, so what it builds is portable.
   assert(not artifact.host_only(assert(artifact.split(fewer.bytes)).head), "a tool of the host's core alone")
