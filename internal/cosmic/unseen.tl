@@ -30,8 +30,9 @@ local class Held
     while true do
       local ready, late = Poll.readable(self.fd, if guard ~= nil and Poll.in_task() then LOOK_NS else nil end)
       if ready == nil then
-        if late.kind ~= "timeout" or (guard ~= nil and guard:cancelled() ~= 0) then
-          return nil, late
+        if late.kind ~= "timeout" then return nil, late end
+        if guard ~= nil and guard:cancelled() ~= 0 then
+          return nil, Failure.of_words(Poll.INTERRUPTED)
         end
       else
         local got, _, errno = sys.read(self.fd, 1)

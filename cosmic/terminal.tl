@@ -19,7 +19,7 @@ end
 
 --- The line that the person types after `question`, which stands on stderr. Backspace, Ctrl-U and Ctrl-C work as they do
 --- in any line of the terminal, and Ctrl-D on an empty line ends the input. The end of the input is a failure of the kind
---- "closed".
+--- "closed". A terminal keeps no more than 4095 bytes of a line, on macOS 1024: a longer secret comes from a pipe.
 ---
 --- Where stdin is no terminal, this takes one line of it and asks nothing, so a script can give the secret:
 --- `pass show server | cosmic deploy.tl`.

@@ -82,7 +82,7 @@ export function commenting(page) {
     row.hidden = opens.hidden && runs.hidden && comments.hidden;
     if (row.hidden) return;
     // Above the message field of a chat, so that the person can write there.
-    row.style.setProperty('--foot', (got.w.body.querySelector(':scope > .say')?.getBoundingClientRect().top ?? got.w.body.getBoundingClientRect().bottom) + 'px');
+    row.style.setProperty('--foot', (got.w.body.querySelector('.message')?.getBoundingClientRect().top ?? got.w.body.getBoundingClientRect().bottom) + 'px');
     const box = got.field?.getBoundingClientRect(), {offsetWidth: width, offsetHeight: height} = row;
     // A field does not tell where its selection is: the buttons go to where the pointer was last, if that is in it.
     const [x, y] = !box ? [got.at.right, got.at.bottom] : pointer && pointer.x > box.left && pointer.x < box.right && pointer.y > box.top && pointer.y < box.bottom ? [pointer.x, pointer.y + 8] : [box.right, box.bottom - height - 8];

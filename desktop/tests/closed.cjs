@@ -32,9 +32,9 @@ assert.equal(await p.evaluate(()=>tab.desk.closed.size),0);assert(!(await open()
 assert.match(await run(`rm -r /dev/windows/${main}`),/the first terminal stays/);assert((await run('ls /dev/windows')).includes(main));
 assert.equal(await p.evaluate(async()=>(await tab.cosmic('files')).files.filter(one=>/share\/windows/.test(one.path)).length),0);
 // Words of a chat that has no session yet, as with no key, and those that its agent has not heard, stay with it.
-await run('open chat');await p.waitForSelector('.say textarea');const talk=await id('chat');
-await p.evaluate(id=>{const {chat}=tab.desk.windows().find(w=>w.id===id);chat.sent.push({text:'not heard',own:true,node:document.createElement('div')},{text:'a button of the agent',answers:true,node:document.createElement('div')});chat.text.value='not sent';},talk);
-await closes('chat');await wait(500);assert.equal(await p.evaluate(id=>tab.desk.closed.has(id),talk),true);await run(`open ${talk}`);await p.waitForFunction(id=>tab.desk.windows().find(w=>w.id===id)?.chat?.text.value==='not heard\nnot sent',talk);
+await run('open chat');await p.waitForSelector('.message textarea');const talk=await id('chat');
+await p.evaluate(id=>{const {chat}=tab.desk.windows().find(w=>w.id===id);chat.sent.push({text:'not heard',own:true,node:document.createElement('div')},{text:'a button of the agent',answers:true,node:document.createElement('div')});chat.keeps('not sent');},talk);
+await closes('chat');await wait(500);assert.equal(await p.evaluate(id=>tab.desk.closed.has(id),talk),true);await run(`open ${talk}`);await p.waitForFunction(id=>tab.desk.windows().find(w=>w.id===id)?.shown?.box.value==='not heard\nnot sent',talk);
 // Two that are heard as one text are both heard.
 assert.deepEqual(await p.evaluate(id=>{const {chat}=tab.desk.windows().find(w=>w.id===id);chat.sent.push({text:'one',own:true},{text:'two',own:true},{text:'one more',own:true});chat.message({type:'message',message:{role:'user',content:'one\n\ntwo'}});return chat.sent.splice(0).map(one=>one.text);},talk),['one more']);
 // One in which the person is asked something stays, and is still kept as it closes later.

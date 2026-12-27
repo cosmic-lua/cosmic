@@ -51,8 +51,8 @@ local ASKED_AT_ONCE <const> = 64
 local MOST_DONE <const> = 200
 local MOST_DONE_GIVEN <const> = 500
 
---- The most bytes of a line that a desktop asks by.
-local MOST_ASKED <const> = 65536
+--- The most bytes of a line that a desktop asks by, or tells the person's words by.
+local MOST_ASKED <const> = 4 << 20
 
 --- The most of the judge's reason that is kept, in bytes.
 local MOST_WHY <const> = 500
@@ -278,49 +278,38 @@ local class Judged
   end
 end
 
---- How the desktop begins a message that somebody else than the person wrote to an agent: `desk.say` of the page (app.js).
-local OTHERS <const> = { "^From the agent in window %w+, \u{201c}", "^From the app \u{201c}", "^From the page \u{201c}", "^From a program, \u{201c}", "^From a line in a terminal:", "^From open%.tl:" }
+--- `text`, the person's, without the name of the window that words they quote come from, which an agent may have chosen
+--- (`quoted` in comment.js).
+local function own_words(text: string): string
+  return (("\n" .. text):gsub("(\n> [^\n]*)\n%([^\n]*%)", "%1"):sub(2))
+end
 
---- What begins an answer to a question of the agent's, which wrote its buttons and what stood in its fields: chat.js.
-local ANSWERED <const> = "(What was pressed and filled in, in your question. "
-
---- Whether an agent, an app or a program wrote `text`, the text of a message.
-local function by_others(text: string): boolean
-  for _, begins in ipairs(OTHERS) do
-    if text:find(begins) ~= nil then return true end
+--- Those of `said` that stand in `text`, one after the other, from the one with number `from` on, and the number after the last of
+--- them. One that comes after another which `text` has is in no later text.
+local function found_in(text: string, said: {string}, from: integer): ({string}, integer)
+  local out: mut {string} = {}
+  local place = 1
+  for i = from, #said do
+    local one = said[i] or ""
+    local _, last = text:find(one, place, true)
+    if one ~= "" and last ~= nil then
+      out[#out + 1] = one
+      place, from = last + 1, i + 1
+    end
   end
-  return false
+  return out, from
 end
 
---- What begins what a terminal showed, which the desktop puts behind the person's words at its prompt: `give` in prompt.js.
-local SHOWED <const> = "\n\n(What this terminal showed since you last spoke."
-
---- What the person wrote of `text`, the text of a message to a session on the desktop: not what their terminal showed, nor the name
---- of the window that words they quote come from, which an agent may have chosen (`quoted` in comment.js). And whether they said
---- something more, which is not to be had without the agent's words.
-local function own_words(text: string): (string, boolean)
-  if by_others(text) then return "", false end
-  if String.starts_with(text, ANSWERED) then return "", true end
-  local shown = text:find(SHOWED, 1, true)
-  local said = if shown ~= nil then text:sub(1, shown - 1) else text end
-  local without = ("\n" .. said):gsub("(\n> [^\n]*)\n%([^\n]*%)", "%1")
-  return without:sub(2), false
-end
-
---- `messages` with the person's words alone, as many as before, and whether some may be missing: the provider's API calls all
---- that a session is told the user's. What the first `kept_before` say in the person's name goes, as they were read from the
---- sessions database, which each program in the tab can write.
-local function persons(messages: {Json.Value}, kept_before: integer): ({Json.Value}, boolean)
+--- `messages` with the person's words alone, as many as before, and whether some may be missing. Where the page tells them, these are `said`, of
+--- which the messages show the place alone: one that no message has did not go to the agent. Else they are what the messages say in the
+--- person's name. What the first `kept_before` say so goes, as they were read from the sessions database, which each program in the tab can write.
+local function persons(messages: {Json.Value}, kept_before: integer, said?: {string}): ({Json.Value}, boolean)
   local out: mut {Json.Value} = {}
   local missing = false
-  local function kept(text: string, at: integer): string
-    local words, more = own_words(text)
-    if more or (at <= kept_before and words ~= "") then
-      missing = true
-      return ""
-    end
-    return words
+  for _, one in ipairs(said or {}) do
+    missing = missing or one == ""
   end
+  local told = 1
   for at, item in ipairs(messages) do
     local message = Json.object_of(item) or {}
     local content = message["content"]
@@ -336,8 +325,15 @@ local function persons(messages: {Json.Value}, kept_before: integer): ({Json.Val
     end
     local blocks: mut {Json.Value} = {}
     for _, text in ipairs(texts) do
-      local words = kept(text, at)
-      if words ~= "" then blocks[#blocks + 1] = { type = "text", text = words } end
+      if at <= kept_before then
+        missing = true
+        break
+      end
+      local words: {string} = { text }
+      if said ~= nil then words, told = found_in(text, said, told) end
+      for _, one in ipairs(words) do
+        blocks[#blocks + 1] = { type = "text", text = own_words(one) }
+      end
     end
     out[#out + 1] = { role = "user", content = Json.array(blocks) }
   end
@@ -591,14 +587,17 @@ function Auto.held(): Auto.Held
 end
 
 --- Answers what the page of a desktop asks at `conn`, until it ends: each line `{"n": 1, "does": "connect to a.example:443"}`
---- with `{"n": 1, "answer": "yes", "why": "..."}`, and more than one at a time. `talk` is the session's, whose messages by others
---- than the person count for nothing. A line `{"n": 1, "gone": true}` says that nobody waits for that any more. The judge is not
+--- with `{"n": 1, "answer": "yes", "why": "..."}`, and more than one at a time. `talk` is the session's. After a line
+--- `{"tells": true}` the page says what the person wrote, `{"said": "..."}`, before the agent gets it, and that alone is their word, whatever
+--- the messages say. It is empty where they said what is not to be had without the agent's words. A line `{"n": 1, "gone": true}` says that nobody waits for that any more. The judge is not
 --- asked where no word of the person's is at hand. The first `kept_before` messages come from an earlier run, and count for nothing too; `note` hears each yes and no once.
 function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function(): (Talk) | (nil, Failure), note: function(note: Note))
+  local said: mut {string} = {}
+  local tells = false
   local judged = Auto.new(function(): (Talk) | (nil, Failure)
     local now, why = talk()
     if now == nil then return nil, why end
-    local messages, missing = persons(now.messages, kept_before)
+    local messages, missing = persons(now.messages, kept_before, if tells then said else nil end)
     return { ...now, messages = messages, left_out = if missing then "words of the person, from before this session was taken up again or in an answer to a question of the agent" else nil end }
   end, note, nil, nil, true)
   local writing = Poll.lock("auto mode answers in a task")
@@ -615,7 +614,15 @@ function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function():
     if not (line is string) then return end
     local asked, _ = Json.decode_object(line)
     if asked == nil then return end
-    local n, does = asked["n"], asked["does"]
+    local n, does, words = asked["n"], asked["does"], asked["said"]
+    if asked["tells"] == true then
+      tells = true
+      continue
+    end
+    if words is string then
+      said[#said + 1] = words
+      continue
+    end
     if not (n is integer) then return end
     if asked["gone"] == true then
       local task = running[n]

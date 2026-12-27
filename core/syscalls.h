@@ -1044,7 +1044,8 @@ COSMIC_SYSCALL(tcraw, 2);
 
 /*
  * --- Stops the echo of what is typed, immediately. The terminal still does
- * --- the keys that edit a line, and those that send a signal. Save first with
+ * --- the keys that edit a line, and Ctrl-C, but not Ctrl-Z and Ctrl-\, which
+ * --- would leave the echo off. Save first with
  * --- tcgetattr and restore with tcsetattr when finished. With `unit` "keys"
  * --- each key comes as it is typed, and none of them edits.
  * ---@param fd integer the terminal descriptor
