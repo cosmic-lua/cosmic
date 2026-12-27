@@ -148,7 +148,7 @@ end
 --- The modules that work in a page: they compute, their files may as well be in memory, or they reach the network by what a browser has. What needs a process or a
 --- terminal has no place there, and the helpers for Lua's own tables and strings nothing to add.
 types.MODULES = {
-  "cosmic.agent", "cosmic.agent.auth", "cosmic.agent.tools", "cosmic.agent.openrouter", "cosmic.agent.openai", "cosmic.agent.anthropic", "cosmic.agent.attachment",
+  "cosmic.agent", "cosmic.agent.sessions", "cosmic.agent.openrouter", "cosmic.agent.openai", "cosmic.agent.anthropic", "cosmic.agent.attachment",
   "cosmic.bigint", "cosmic.cbor", "cosmic.cipher", "cosmic.codec", "cosmic.compress", "cosmic.csv", "cosmic.diff", "cosmic.dns", "cosmic.hash", "cosmic.highlight",
   "cosmic.html", "cosmic.http", "cosmic.image", "cosmic.jose", "cosmic.json", "cosmic.jsonschema", "cosmic.key", "cosmic.markdown", "cosmic.mime", "cosmic.net", "cosmic.password", "cosmic.plist",
   "cosmic.protobuf", "cosmic.qr", "cosmic.rand", "cosmic.regex", "cosmic.sqlite", "cosmic.srp", "cosmic.stream", "cosmic.svg", "cosmic.tailnet", "cosmic.tar", "cosmic.time", "cosmic.url", "cosmic.vector",
@@ -156,7 +156,7 @@ types.MODULES = {
 }
 
 --- The modules whose types the ones above take or give, and whose functions a page has no use for.
-types.TYPES = { "cosmic.agent.provider", "cosmic.agent.sessions", "cosmic.netstack", "cosmic.tailnet.control_map", "cosmic.tailscale", "cosmic.tailscale.node" }
+types.TYPES = { "cosmic.agent.auth", "cosmic.agent.provider", "cosmic.agent.tools", "cosmic.netstack", "cosmic.tailnet.control_map", "cosmic.tailscale", "cosmic.tailscale.node" }
 
 --- The modules whose functions may wait, as for the network: all of them, so that nobody has to know which.
 local WAITS <const>: {string: boolean} = {
@@ -228,6 +228,7 @@ local NULLS <const> = "it leaves out each null, and `JSON.parse` does not"
 --- What crosses and yet is of no use in JavaScript, or a trap.
 local WITHOUT <const>: {string: string} = {
   ["Stream.Lines:each"] = "it ends in the same way after the last line and at a failure: `next` raises",
+  ["Agent.counted"] = "it changes the record that it is given",
   ["Net.listener_from"] = "a page has no descriptors", ["Net.receive_listeners"] = "a page has no descriptors",
   ["Tailnet.Node:dial_duplex"] = "its reads wait, and those of `cosmic.stream` give no promise: `dial` does the same",
   ["Tailnet.Options.sock"] = "a page can make none",
@@ -620,7 +621,13 @@ local function hold(reader: Reader, one: Type, declared: Declared, full: string)
         if name:sub(1, 2) == "__" or hidden(words(member.doc)) then
           name = ""
         elseif first == nil or not (first.name == "self" or receives(reader, first.type, declared)) then
-          if sets then name = "" else why = "it is a function that takes no object" end
+          local of, no = Forms.resolve(reader, t, declared.source, declared)
+          why = no
+          if of ~= nil and sets then
+            got = { name = name, doc = words(member.doc), params = {}, results = { if member.omittable then optional(reader, of, false) else of end }, fails = false, value = true }
+          elseif of ~= nil then
+            why = "it is a function that takes no object"
+          end
         elseif member.omittable or #t.typeparams > 0 then
           why = "it may be absent, or is generic"
         else

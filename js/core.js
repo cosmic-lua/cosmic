@@ -42,6 +42,8 @@ const get = {
     if (!Number.isSafeInteger(n)) throw new RangeError(`the integer ${v} is past what a number of JavaScript holds`);
     return n;
   },
+  /** One whose place takes a bigint too. */
+  any() { const v = get.wide(), n = Number(v); return Number.isSafeInteger(n) ? n : v; },
   bytes() { const n = get.count(); at += n; return from.slice(at - n, at); },
   text() {
     const n = get.count(); at += n;
@@ -72,7 +74,7 @@ const isData = v => typeof v === 'string' || raw(v) !== null;
 const isWhole = v => typeof v === 'bigint' || Number.isSafeInteger(v);
 
 // The forms of a value that says what it is, by the byte before it. wire.tl has the same numbers.
-const FORMS = [() => null, get.integer, get.number, get.text, () => get.byte() !== 0, get.bytes, () => counted(() => FORMS[get.byte()]()), () => object(get.text, () => FORMS[get.byte()]())];
+const FORMS = [() => null, get.any, get.number, get.text, () => get.byte() !== 0, get.bytes, () => counted(() => FORMS[get.byte()]()), () => object(get.text, () => FORMS[get.byte()]())];
 const counted = one => { const n = get.count(), list = []; for (let i = 0; i < n; i++) list.push(one()); return list; };
 /** An object made of pairs, so that a key such as `__proto__` is a key as any other. */
 const object = (key, one) => Object.fromEntries(counted(() => { const k = key(); return [k, one()]; }));
@@ -279,6 +281,8 @@ function lend(all) {
         return;
       }
       sent = message(GIVEN, () => { put.count(id); put.byte(0); if (one.gives.length === 1) within('what the function gave', () => one.gives[0].put(v)); else one.gives.forEach((type, i) => within(`what the function gave, ${i + 1}`, () => type.put(v[i]))); });
+      // What an earlier one threw, cosmic has dealt with.
+      if (by) by.thrown = undefined;
     } catch (error) {
       if (broken) throw broken;
       let words = 'a function of the page threw';

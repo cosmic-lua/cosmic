@@ -35,8 +35,8 @@ const signature = key.sign('message');
 - what a `for` of Teal walks is an iterator: `for (const m of pattern.find_all(text))`.
 - text that is not UTF-8 is an error, such as a line of [`Stream.lines`] with other bytes.
 - one call carries 256 MiB at most.
-- an integer past 2^53 is an error, never a rounded number. a moment of `Time` is a
-  bigint, and a page may give a bigint for any integer.
+- an integer past 2^53 is never rounded: within JSON and a row of a database it is a bigint,
+  and anywhere else an error. a moment of `Time` is always a bigint, and a page may give a bigint for any integer.
 - a position in a text counts bytes of UTF-8, from 1, as in Teal.
 - options and objects of JSON are written-out objects: a `Map`, a `Date` or another
   class is refused.
@@ -69,7 +69,7 @@ const add = {
   schema: {type: 'object', properties: {a: {type: 'number'}, b: {type: 'number'}}},
   run: async ({a, b}) => ({text: `${a + b}`, is_error: false}),
 };
-const agent = await Agent.new({cwd: '/', sign: () => ({'x-api-key': key}), tools: [add]});
+await using agent = await Agent.new({cwd: '/', sign: () => ({'x-api-key': key}), tools: [add]});
 agent.on = event => { if (event.kind === 'delta') show(event.text); };
 await agent.prompt('what is 2 and 3?');
 ```
