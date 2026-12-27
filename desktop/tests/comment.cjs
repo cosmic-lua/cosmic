@@ -46,10 +46,10 @@ const {start}=require('./agent.cjs');
  await p.evaluate(()=>{const e=document.querySelector('.editor textarea');e.focus();e.setSelectionRange(4,7);});await comment();
  ok('of a text that is edited',(await p.locator('.quotes p span').innerText())==='two');
  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));await p.click('.quotes button');ok('one is left out again',!await p.locator('.quotes:not([hidden])').count());
- await t.type('echo sk-or-v1-0123456789abcdef hello');await t.idle();await select('.term','sk-or-v1-0123456789abcdef hello');await comment('what is this');
- ok('a key in a terminal does not go along',/hello/.test(await mine())&&!/0123456789/.test(await mine())&&/in the terminal of window \w+/.test(await mine()),await mine());
+ await t.type('echo one long line hello');await t.idle();await select('.term','one long line hello');await comment('what is this');
+ ok('of what a terminal shows',/one long line hello/.test(await mine())&&/in the terminal of window \w+/.test(await mine()),await mine());
  const sent=async line=>{await t.type(line);await t.idle();for(let i=0;i<60&&(await p.evaluate(()=>!document.querySelector('.window:has(.say) > header > .stop').hidden)||i<5);i++)await wait(100);await wait(300);return mine();};
- let got=await sent("printf 'one\\ntwo sk-or-v1-0123456789abcdef\\n' | comment why is this");ok('a line of the shell comments on what it prints',/^> one\n> two .*\n\(what went into comment by the line `printf .*\)\n\nwhy is this$/.test(got)&&!/0123456789/.test(got),got);
+ let got=await sent("printf 'one\\ntwo\\n' | comment why is this");ok('a line of the shell comments on what it prints',/^> one\n> two\n\(what went into comment by the line `printf .*\)\n\nwhy is this$/.test(got),got);
  got=await sent('comment shorter, please < plan.md');ok('and on a file',/^> # Plan\n[^]*shorter, please$/.test(got),got);
  await t.type('comment what; echo status $?');await t.idle();ok('but not on nothing',/usage: comment[^]*status 2/.test(await t.text()),(await t.text()).slice(-300));
  // What waits for the next message stays, and so does the caret.

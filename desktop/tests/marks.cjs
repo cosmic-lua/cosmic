@@ -66,10 +66,10 @@ const desk=async()=>{
  // A palm beside a pen.
  await p.evaluate(()=>{const sheet=document.querySelector('#pen > svg'),tell=(type,pointerId,pointerType,clientX,clientY)=>sheet.dispatchEvent(new PointerEvent(type,{pointerId,pointerType,clientX,clientY,isPrimary:true,bubbles:true}));sheet.setPointerCapture=()=>{};tell('pointerdown',71,'pen',100,690);tell('pointermove',71,'pen',150,690);tell('pointerdown',72,'touch',900,800);tell('pointermove',72,'touch',905,800);tell('pointermove',71,'pen',200,690);tell('pointerup',72,'touch',905,800);tell('pointerup',71,'pen',200,690);delete sheet.setPointerCapture;});await wait(400);
  ok('a palm changes no stroke',/M100 690L150 690L200 690"/.test(await file()),(await file()).slice(-400));
- await press('Text');await p.mouse.click(300,720);await p.keyboard.type('sk-or-v1-0123456789abcdef no');await p.keyboard.press('Enter');await wait(300);ok('nor does a key that is typed as a note',/ no<\/text>/.test(await file())&&!/0123456789/.test(await file()),(await file()).slice(-300));await press('Done');await t.type('rm marks.svg');await t.idle();await wait(300);
- // No key goes into the file.
- await t.type('echo sk-or-v1-0123456789abcdef hello');await t.idle();await t.type('open pen');await p.waitForSelector('#pen:not([hidden])');const key=await word('.first .term > :last-child, .first .term','hello');
- await stroke([[key.x-240,key.y+key.height+1],[key.x+key.width,key.y+key.height+1]]);ok('no key goes into the file',/hello/.test(await file())&&!/0123456789/.test(await file()),await file());
+ await press('Text');await p.mouse.click(300,720);await p.keyboard.type('a note of it');await p.keyboard.press('Enter');await wait(300);ok('a note is kept as it is typed',/a note of it<\/text>/.test(await file()),(await file()).slice(-300));await press('Done');await t.type('rm marks.svg');await t.idle();await wait(300);
+ // A stroke under a line keeps the words of it.
+ await t.type('echo one long line hello');await t.idle();await t.type('open pen');await p.waitForSelector('#pen:not([hidden])');const key=await word('.first .term > :last-child, .first .term','hello');
+ await stroke([[key.x-240,key.y+key.height+1],[key.x+key.width,key.y+key.height+1]]);ok('the words are in the file',/one long line hello/.test(await file()),await file());
  await press('Clear');await wait(300);ok('clear',await file()===''&&!(await seen('')).length);
  await p.keyboard.press('Escape');ok('Escape ends it',!await p.locator('#pen').isVisible());
  await put('marks.svg',was);await wait(300);const before=await seen('.window');await p.reload();await t.idle();await p.waitForSelector('.editor textarea');await wait(1500);

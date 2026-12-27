@@ -53,7 +53,7 @@ function last_of(count, is) { let from = -1, to = count; while (to - from > 1) {
 
 /** Lights the text of the window in front. `page` has `front()`, that window; `pieces({text, prose, name})`, the `blocks` and `lines` of a text; `less(...)`, the next smaller piece
  *  and the `name` at a place; and `pressed()`, told after a press and when another piece is lit. Gives `lit()`, what is lit now, or null: {range, words, name, pressed}, with `place`, the letter that was
- *  pressed, and `lines`, the whole lines it is in; and `anew()`, for other pieces. */
+ *  pressed; and `anew()`, for other pieces. */
 export function lighting(desk, page) {
   const layer = Object.assign(document.createElement('div'), {className: 'light', ariaHidden: 'true'}), states = new WeakMap(), asked = new Map();
   let rules = 0, here = null, stale = true, due = 0, turn = 0, pressing = false, seen = [];
@@ -270,8 +270,8 @@ export function lighting(desk, page) {
     lit: () => {
       const {unit, name, pressed, at} = here?.state ?? {};
       if (!unit || !layer.isConnected || here.w !== page.front()) return null;
-      const {text} = here, end = text.indexOf('\n', unit.to), place = pressed ? Math.max(unit.from + 1, at) : unit.to, words = text.slice(unit.from, unit.to);
-      return {range: spans(unit.from, unit.to), place: spans(place - 1, place), words, name, pressed, lines: text.slice(text.lastIndexOf('\n', unit.from - 1) + 1, end < 0 ? text.length : end)};
+      const {text} = here, place = pressed ? Math.max(unit.from + 1, at) : unit.to, words = text.slice(unit.from, unit.to);
+      return {range: spans(unit.from, unit.to), place: spans(place - 1, place), words, name, pressed};
     },
     anew: () => { asked.clear(); rules++; soon(); },
   };

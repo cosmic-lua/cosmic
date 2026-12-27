@@ -14,7 +14,7 @@ import {Agent, Asker, Hosts, named, plainly, quoted} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
-import {Terminal, bare} from './terminal.js';
+import {Terminal} from './terminal.js';
 import {COSMIC, Unloaded, VERSION, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {questions} from './questions.js';
@@ -287,8 +287,6 @@ const tab = {
   async comment(quote, remark, terminal, typed = true) {
     if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model: `cosmic agent key openrouter` keeps one');
     const at = document.activeElement, w = talk_on() ?? chat();
-    // A long word is no word, and slow to look for keys in.
-    quote.words = bare(quote.words.replace(/\S{200,}/g, '…'));
     if (remark) { at?.focus({preventScroll: true}); front(w); return tab.tells(w.id, noted([{...quote, remark}]).trimEnd(), typed); }
     w.chat.adds(quote);
     // The person may type elsewhere by now.
@@ -678,7 +676,7 @@ const state_of = w => asker.waiting.some(({by}) => by && ((w.chat && by.talk?.w 
  *  back with the desktop. `but` is a terminal whose own line does not count. */
 function doing(w, but) {
   const {chat, terminal} = w, lines = terminal ? [...(line_of(w, but) ? [terminal.whole ?? terminal.ran_line ?? ''] : []), ...terminal.shell.jobs] : [];
-  return [...(at_work(chat) ? ['an agent at work'] : []), ...lines.map(line => { const said = plainly(bare(line)).trim() || 'a command'; return said.length > 100 ? said.slice(0, 100) + '…' : said; })];
+  return [...(at_work(chat) ? ['an agent at work'] : []), ...lines.map(line => { const said = plainly(line).trim() || 'a command'; return said.length > 100 ? said.slice(0, 100) + '…' : said; })];
 }
 const at_work = chat => !!(chat?.works?.() ?? chat?.busy), line_of = ({terminal}, but) => terminal !== but && !!terminal?.began && !terminal.idle;
 /** A line that ends sooner than this, in milliseconds, has no Stop, as the title line would only flicker. */
@@ -915,7 +913,7 @@ function shellWindow(another = false, was, agent = null) {
   marked(w, agent); w.says = async () => ({text: terminal.text()});
   terminal.shell = shell;
   const name = w.name = terminals === 1 ? 'Terminal' : `Terminal ${terminals}`;
-  terminal.ended = (line, status) => events.tell('ended', {window: w.id, line: bare(line), status: Number(status) || 0});
+  terminal.ended = (line, status) => events.tell('ended', {window: w.id, line, status: Number(status) || 0});
   terminal.named = running => w.title(running ? `${name}: ${running}` : name);
   if (agent) terminal.print('This terminal is the agent\'s. The agent reads all that is here, and what runs here may do no more than the agent.\n\n', 'hello'); else terminal.ran = ran;
   if (w.key === 'terminal 1') {
@@ -1109,21 +1107,21 @@ function notes_shown() {
 const folder_of = ({w, folder}) => folder ?? (w.terminal ? stands(w) : /^[^/].*\//.test(w.path ?? '') ? '~/' + w.path.replace(/\/[^/]*$/, '') : '~');
 const {show: offered_at, remarks, chosen: selected_now, look: pressed} = commenting({
   lit: () => light.lit(),
-  holds: node => [...windows.values()].find(w => w.node.contains(node)), bare,
-  may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: bare(w.name ?? w.heading())})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
+  holds: node => [...windows.values()].find(w => w.node.contains(node)),
+  may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: w.name ?? w.heading()})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
   adds: (id, one) => { const w = id ? talks_on().find(w => w.id === id) : talk_on() ?? chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
   sends: id => { tab.sends(id).catch(error => note(error.message)); },
   opens: async got => {
-    const named_so = await tab.meant(got.raw.trim(), folder_of(got));
-    return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));
+    const named_so = await tab.meant(got.words.trim(), folder_of(got));
+    return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.words, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));
   },
-  runs: got => { runs_line(got.raw, folder_of(got), got.w).catch(error => note(error.message)); },
+  runs: got => { runs_line(got.words, folder_of(got), got.w).catch(error => note(error.message)); },
 });
 const sized = async texts => { await ruled(); return cosmic('sizes', texts); };
 sizing($('desk'), sized);
 const light = lighting($('desk'), {front: in_front, pieces: async ask => { await ruled(); return cosmic('lit', ask); }, less: sized, pressed});
 const pen = marking({
-  desk: $('desk'), windows: stack, title: w => bare(w.name ?? w.heading()), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
+  desk: $('desk'), windows: stack, title: w => w.name ?? w.heading(), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
   read: async () => decoder.decode(await kernel.bytes(MARKS) ?? new Uint8Array()), cosmic: ask => cosmic('marks', {width: $('desk').clientWidth, height: $('desk').clientHeight, ...ask}),
   ask: words => remarks({words, from: `what I drew on the desktop, the file ${MARKS}`}),
 });
@@ -1348,7 +1346,7 @@ async function opens(hand, what, typing) {
 async function goes(got, line, {why, about} = {}) {
   if (got.kind === 'command') return void puts(got.to);
   // The words wait in the message box, as a line does at the prompt.
-  if (got.kind === 'comment') { const w = talk_on() ?? chat(); front(w); w.chat.adds({words: bare(line), from: 'what I opened'}); w.chat.keeps(got.to); w.chat.text.focus(); return; }
+  if (got.kind === 'comment') { const w = talk_on() ?? chat(); front(w); w.chat.adds({words: line, from: 'what I opened'}); w.chat.keeps(got.to); w.chat.text.focus(); return; }
   if (got.kind === 'site') { if (await asker.ask(`Go to ${got.to.slice(0, 1000)} ?`, why ?? `The rules of ${RULES} give this address.`, {about})) await browse_out(got.to); return; }
   if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder`);
   return visit(got.to, undefined, got);
@@ -1542,7 +1540,7 @@ const stopped = error => splash('The tab did not start', error.message, 'Load ag
 function begin() { landing ??= land().catch(stopped).finally(() => { landing = null; }); }
 // Another desktop comes with a page of its own. What the page writes in the address itself is no such event.
 addEventListener('hashchange', () => { if (addressed()) location.reload(); });
-phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {chosen: selected_now, gets: about => { const to = hearer(about); return {w: to, name: to ? named(to) : 'Your last chat'}; }, say: says_to_agent}); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: line, from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {chosen: selected_now, gets: about => { const to = hearer(about); return {w: to, name: to ? named(to) : 'Your last chat'}; }, say: says_to_agent}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

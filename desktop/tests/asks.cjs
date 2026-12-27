@@ -36,8 +36,8 @@ const D='local d = require("mcp.desktop")\n';
   ok('what a field cannot show is not sent',await mine()==='OK\nDay:\nN:\nM: -1.5',await mine());
   await say('again','d.ask({text="One?", choices={"a"}})\nd.ask({text="Two?", choices={"b"}})');await rest();ok('one question at a time',(await all('.told .ui-card button')).join()==='b');
   await say('words','print(1)');await rest();ok('words answer it too',await p.locator('.told .ui-card').count()===0);
-  await say('odd','for _, q in ipairs({{text="x"}, {text="x", choices={"a", "a"}}, {text="x", fields={{name="API key"}}}, {text="x", fields={{name="n", kind="file"}}}}) do print(pcall(d.ask, q)) end');await rest();
-  ok('what is no question is refused',/as your answer/.test(last())&&/same name/.test(last())&&/a key or a password/.test(last())&&/one of text/.test(last()),last());
+  await say('odd','for _, q in ipairs({{text="x"}, {text="x", choices={"a", "a"}}, {text="x", fields={{name="n", kind="file"}}}}) do print(pcall(d.ask, q)) end');await rest();
+  ok('what is no question is refused',/as your answer/.test(last())&&/same name/.test(last())&&/one of text/.test(last()),last());
 
   // A yes is for the host, whoever asks next, until the person takes it back.
   const asked=()=>p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000}).then(()=>t.ask(),()=>null);
@@ -50,6 +50,6 @@ const D='local d = require("mcp.desktop")\n';
   await say('nag','for n = 1, 12 do d.shell({line="cosmic fetch https://n" .. n .. ".example/"}) end');
   let noes=0;while(await busy())if(await p.locator('#ask:not([hidden]) .no[aria-disabled=false]').count()){noes++;await p.click('#ask .no');}else await wait(100);ok('eight noes are enough',noes===8,noes);await rest();
   await say('key','d.ask({text="Which one?", fields={{name="Value"}}})');await rest();await p.evaluate(()=>tab.open('chat'));await wait(700);await p.locator('.told .ui-card input').fill('ghp_'+'a1B2'.repeat(9));await p.locator('.told .ui-card button').first().click();await wait(400);
-  ok('a key is not sent',await p.locator('.told .ui-card [data-tone=bad]').count()===1&&!/ghp_/.test(await mine()),await mine());
+  ok('what is typed is sent as it is',/ghp_(a1B2){9}/.test(await mine()),await mine());
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.message);process.exit(1);});

@@ -41,8 +41,6 @@ const UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605
  // A name with a long number is no key, and a line that ended in a space is the same line.
  await t.run('echo x > photo_20261225_143012.txt && ls');await away();await tap('photo_20261225_143012.txt');await rows('open photo_20261225_143012.txt','edit photo_20261225_143012.txt','cat photo_20261225_143012.txt','photo_20261225_143012.txt …');
  await t.run('echo spaced ');await away();await p.waitForTimeout(600);await tap('echo spaced');await rows('echo spaced');
- // A key in a line is no button, and a terminal of an agent has no row.
- await t.run('export API_KEY=sk-0123456789abcdef');assert(!(await row()).some(text=>/sk-/.test(text)),(await row()).join());
  // With a key, a name can be remarked on, with its whole line.
  await t.run("echo 'see stars.csv today'");await away();await p.waitForTimeout(300);await p.evaluate(()=>{tab.desk.windows().find(w=>w.main).chat.on=true;});await tap('stars.csv');await p.locator('#words').getByRole('button',{name:'Comment',exact:true}).tap();await p.waitForSelector('#remark:not([hidden])');await p.locator('#remark .main').tap();await p.waitForSelector('.quotes p span');assert.equal(await p.locator('.quotes p span').innerText(),'see stars.csv today');
  await p.evaluate(()=>{const main=tab.desk.windows().find(w=>w.main);tab.desk.windows().find(w=>w.key==='chat').shut();main.chat.on=false;tab.desk.front(main);});

@@ -8,8 +8,8 @@ await p.evaluate(()=>tab.kernel.write('a.txt',new TextEncoder().encode('saved'))
 await run('open terminal');await wait(1500);await closes('terminal 2');await wait(300);
 assert.equal(await p.evaluate(()=>tab.desk.closed.size),0);
 // A text that is not saved is kept as it was, beside the file.
-await p.evaluate(()=>tab.edit('a.txt'));await p.locator('textarea[data-path="a.txt"]').fill('the heron waits, sk-or-v1-0123456789abcdef0123');const text=await id('edit a.txt');await closes('edit a.txt');await wait(500);
-assert.match(await run(`cat /dev/windows/${text}/ctl`),/"title":"a.txt".*"open":false/);assert.match(await run(`cat /dev/windows/${text}/body`),/heron waits, /);assert(!/0123456789abcdef0123/.test(await run(`cat /dev/windows/${text}/body`)));
+await p.evaluate(()=>tab.edit('a.txt'));await p.locator('textarea[data-path="a.txt"]').fill('the heron waits, all day');const text=await id('edit a.txt');await closes('edit a.txt');await wait(500);
+assert.match(await run(`cat /dev/windows/${text}/ctl`),/"title":"a.txt".*"open":false/);assert.match(await run(`cat /dev/windows/${text}/body`),/heron waits, all day/);
 assert.match(await run(`echo front > /dev/windows/${text}/ctl`),new RegExp(`open ${text} brings it back`));
 // So is a terminal, over a reload too.
 await run('open terminal');await wait(1500);const two=await p.evaluate(()=>tab.desk.windows().find(w=>w.terminal&&!w.main).id);
@@ -17,7 +17,7 @@ await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),two);
 await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).shut(),two);await wait(800);await p.reload();await t.idle();await wait(500);
 assert.equal((await run('grep -l otter-42 /dev/windows/*/body')).match(/[a-z]\w{3}(?=\/body)/g).includes(two),true);
 await run(`open ${two}`);await wait(1200);assert((await open()).some(one=>one[0]===two));assert.match(await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).body.innerText,two),/otter-42/);
-await run(`open ${text}`);await wait(1200);assert.equal(await id('edit a.txt'),text);assert.match(await p.locator('textarea[data-path="a.txt"]').inputValue(),/heron waits, sk-or/);assert.equal(await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('a.txt'))),'saved');
+await run(`open ${text}`);await wait(1200);assert.equal(await id('edit a.txt'),text);assert.match(await p.locator('textarea[data-path="a.txt"]').inputValue(),/heron waits, all day/);assert.equal(await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('a.txt'))),'saved');
 assert.equal(await p.evaluate(()=>tab.desk.closed.size),0);
 // Closed and loaded again at once, no text is lost, also where it opens and closes in a row.
 const holds=()=>p.locator('textarea[data-path="a.txt"]');await holds().fill('an osprey');await closes('edit a.txt');await p.reload();await t.idle();await wait(1200);

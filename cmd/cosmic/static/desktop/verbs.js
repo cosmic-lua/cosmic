@@ -21,10 +21,9 @@ export class Verbs {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
     if (verb === 'wireguard' || (verb === 'desktop' && /^(lock|unlock|erase|store|feedback)$/.test(rest[0] ?? '')) || rest.includes('key')) io.asks?.();
-    // A line may hold a key where a command should stand, which the tab's own program does not tell again.
+    // An option before the command may hold a key, which the tab's own program does not tell again.
     const first = rest[0] ?? '', helps = word => /^(--help|-h)$/.test(word);
-    const keyed = (verb === 'tailscale' && ((/^[^a-z]/.test(first) && !helps(first)) || rest.some(word => /^-+auth-?key/.test(word))))
-      || (/^(tailscale|agent)$/.test(verb ?? '') && /tskey-|^sk-|^gh[a-z]_|^github_pat_/.test(first));
+    const keyed = verb === 'tailscale' && ((/^[^a-z]/.test(first) && !helps(first)) || rest.some(word => /^-+auth-?key/.test(word)));
     // The help of a command is that of every cosmic.
     if (keyed || (TAB.test(`${verb} ${first}`) && !rest.some(helps))) return this.talks(words, io);
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');

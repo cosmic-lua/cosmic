@@ -3,7 +3,6 @@
 import {Chat, blocks_of, words_of} from './chat.js';
 import {classed as el} from './dom.js';
 import {said} from './sight.js';
-import {bare} from './terminal.js';
 
 /** What a talk weighs in the text that a terminal keeps, in characters. */
 const COST = 4000, OUTPUT_MOST = 4000, TITLE_MOST = 80;
@@ -145,8 +144,6 @@ export class Talk extends Chat {
       // It may have come up under a finger that meant something else.
       if (!event.isTrusted || performance.now() - since < 500 || card.sends) return;
       const said = values.map(value => value()).join('\n'), answer = [...(choices.length ? [event.submitter?.value ?? choices[0]] : []), ...(said ? [said] : [])].join('\n');
-      // The agent must see no key: what looks like one goes with a second press alone.
-      if (fields.length && bare(said) !== said && card.warned !== said) { card.warned = said; if (!card.querySelector('.bad')) card.append(el('p', 'bad', 'This may be a key or a password, which the agent would see and send to its model. It is not sent yet. If it is none, press again.')); return; }
       card.sends = true;
       this.say(answer, false, false, true).catch(error => this.note(error.message)).finally(() => { card.sends = false; });
     };

@@ -2,7 +2,6 @@
 import {$} from './dom.js';
 import {PLAIN} from './look.js';
 import {PHONE} from './phone.js';
-import {bare} from './terminal.js';
 
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 /** The file of the settings of a window, which an editor shows as it does any other. */
@@ -88,7 +87,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, place
       await kernel.saving;
       if (unsure && one.draft === undefined && !(await files_of(id)).length) { closed.delete(id); return shows(); }
       const {text: words} = await said;
-      await kernel.write(shut_file(id), encoder.encode(JSON.stringify({...whole, body: bare(words)})));
+      await kernel.write(shut_file(id), encoder.encode(JSON.stringify({...whole, body: words})));
       Object.assign(row, {writing: undefined, whole: undefined});
       note(`“${title}” is kept: open ${id}`);
     };
