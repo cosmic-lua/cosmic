@@ -1,6 +1,5 @@
 --- Holds [`cmd.cosmic.tabos.ways`]: what is private, and where each key goes.
 
-local Json = require("cosmic.json")
 local Ways = require("cmd.cosmic.tabos.ways")
 
 local function test_what_is_never_asked_of_the_public()
@@ -23,8 +22,8 @@ local function test_the_end_of_a_tailnets_names()
 end
 
 --- What is sent for a request with one header, or why none is.
-local function sent(origin: string, method: string, path: string, name: string, value: string, git?: boolean, keyed?: boolean, query?: string, inside?: boolean): string
-  local got, why = Ways.send({ origin = origin, method = method, path = path, headers = { { "accept", "a" }, { name, value } }, git = git == true, keyed = keyed == true, inside = inside == true, query = query },
+local function sent(origin: string, path: string, name: string, value: string, keyed?: boolean, inside?: boolean): string
+  local got, why = Ways.send({ origin = origin, path = path, headers = { { "accept", "a" }, { name, value } }, keyed = keyed == true, inside = inside == true },
     function(id: string): string return "KEY-" .. id end)
   if got == nil then return why.message end
   local out: mut {string} = { tostring(got.secret) }
@@ -36,15 +35,15 @@ end
 
 local function test_a_key_goes_to_its_company_alone()
   local claude, openai, router = "sk-ant-kept-by-this-tab", "sk-kept-by-this-tab", "sk-or-v1-kept-by-this-tab"
-  assert(sent("https://api.anthropic.com", "POST", "/v1/messages", "x-api-key", claude) ==
+  assert(sent("https://api.anthropic.com", "/v1/messages", "x-api-key", claude) ==
       "true x-api-key=KEY-anthropic anthropic-dangerous-direct-browser-access=true")
-  assert(sent("https://api.anthropic.com", "POST", "/v1/messages", "x-api-key", claude, false, false, nil, true):find("cannot use the Anthropic key", 1, true) ~= nil)
-  assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer " .. openai) == "true authorization=Bearer KEY-openai")
-  assert(sent("https://openrouter.ai", "GET", "/api/v1/models/x/endpoints", "authorization", "Bearer " .. router) == "true authorization=Bearer KEY-openrouter")
-  assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer sk-other") == "false authorization=Bearer sk-other")
-  assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer sk-other", false, true):find("cosmic agent key openai", 1, true) ~= nil)
-  assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer " .. openai, false, true) == "true authorization=Bearer KEY-openai")
-  assert(sent("https://example.com", "GET", "/", "authorization", "Bearer mine") == "false authorization=Bearer mine")
+  assert(sent("https://api.anthropic.com", "/v1/messages", "x-api-key", claude, false, true):find("cannot use the Anthropic key", 1, true) ~= nil)
+  assert(sent("https://api.openai.com", "/v1/responses", "authorization", "Bearer " .. openai) == "true authorization=Bearer KEY-openai")
+  assert(sent("https://openrouter.ai", "/api/v1/models/x/endpoints", "authorization", "Bearer " .. router) == "true authorization=Bearer KEY-openrouter")
+  assert(sent("https://api.openai.com", "/v1/responses", "authorization", "Bearer sk-other") == "false authorization=Bearer sk-other")
+  assert(sent("https://api.openai.com", "/v1/responses", "authorization", "Bearer sk-other", true):find("cosmic agent key openai", 1, true) ~= nil)
+  assert(sent("https://api.openai.com", "/v1/responses", "authorization", "Bearer " .. openai, true) == "true authorization=Bearer KEY-openai")
+  assert(sent("https://example.com", "/", "authorization", "Bearer mine") == "false authorization=Bearer mine")
   local wrong = {
     { "https://evil.example", "/v1/responses", "authorization", "Bearer " .. openai },
     { "https://api.openai.com:444", "/v1/responses", "authorization", "Bearer " .. openai },
@@ -59,7 +58,7 @@ local function test_a_key_goes_to_its_company_alone()
     { "https://openrouter.ai", "/api/v1/models/..%5ckeys", "authorization", "Bearer " .. router },
   }
   for _, one in ipairs(wrong) do
-    local said = sent(one[1]!, "GET", one[2]!, one[3]!, one[4]!)
+    local said = sent(one[1]!, one[2]!, one[3]!, one[4]!)
     assert(said:find("goes to the models of .* alone") ~= nil, one[1]! .. one[2]! .. ": " .. said)
   end
 end
@@ -78,36 +77,14 @@ local function test_a_name_that_was_typed_leads_to_its_addresses()
   assert(of("me:1@example.com/", false, true) == "https://me:1@example.com/", of("me:1@example.com/", false, true))
 end
 
---- The GraphQL API could change all that the token may: it is asked for the texts of files alone.
-local function test_the_token_goes_with_a_question_for_texts()
+local function test_the_token_goes_to_the_api_of_github_alone()
   local api, bearer = "https://api.github.com", "Bearer " .. Ways.GITHUB
-  local function asks(query: string, git: boolean): boolean
-    local body = assert(Json.encode({ query = query }))
-    return sent(api, "POST", "/graphql", "authorization", bearer, git, false, body) == "true authorization=Bearer KEY-github"
+  for _, path in ipairs({ "/user", "/graphql", "/repos/o/r/git/refs/heads/a%2Fb" }) do
+    assert(sent(api, path, "authorization", bearer) == "false authorization=Bearer KEY-github", path)
+    assert(sent(api, path, "authorization", "token " .. Ways.GITHUB, false, true) == "false authorization=token KEY-github", path)
   end
-  local good = 'query{repository(owner:"o",name:"r.x"){b1:object(oid:"ab12"){...on Blob{text}} b2:object(oid:"cd34"){...on Blob{text}}}}'
-  assert(asks(good, true) and not asks(good, false))
-  for _, wrong in ipairs({ 'query{viewer{login}}', 'mutation{deleteRef(input:{refId:"x"}){clientMutationId}}', good .. " mutation{x}",
-      'query{repository(owner:"o",name:"r"){issues{nodes{body}}}}', 'query{repository(owner:"o",name:"r"){b1:object(oid:"ab"){...on Blob{text}} id}}', "" }) do
-    assert(not asks(wrong, true), wrong)
+  for _, origin in ipairs({ "https://raw.githubusercontent.com", "https://api.github.com:8443", "https://api.github.com.example" }) do
+    assert(sent(origin, "/repos/o/r", "authorization", bearer):find("api.github.com alone", 1, true) ~= nil, origin)
   end
-end
-
-local function test_the_token_goes_to_repositories_for_git()
-  local api, bearer = "https://api.github.com", "Bearer " .. Ways.GITHUB
-  local right = { { "GET", "/repos/o/r" }, { "GET", "/repos/o/r/git/trees/abc" }, { "GET", "/repos/o/r/commits" }, { "GET", "/repos/o/r/pulls/1" },
-    { "POST", "/repos/o/r/git/blobs" }, { "POST", "/repos/o/r/git/refs" }, { "POST", "/repos/o/r/pulls" }, { "PATCH", "/repos/o/r/git/refs/heads/main" } }
-  for _, one in ipairs(right) do
-    assert(sent(api, one[1]!, one[2]!, "authorization", bearer, true) == "true authorization=Bearer KEY-github", one[2]!)
-    assert(sent(api, one[1]!, one[2]!, "authorization", bearer, false):find("alone, for `git`", 1, true) ~= nil)
-  end
-  local wrong = { { "GET", "/user" }, { "GET", "/repos/o/r/hooks" }, { "GET", "/repos/o/r/gitx" }, { "DELETE", "/repos/o/r" }, { "PUT", "/repos/o/r/contents/x" },
-    { "POST", "/repos/o/r/hooks" }, { "POST", "/repos/o/r/git/refs/x" }, { "POST", "/repos/o/r/pulls/1/merge" }, { "PATCH", "/repos/o/r/git/refs/tags/x" },
-    { "PATCH", "/repos/o/r/git/refs/heads/" }, { "GET", "/repos/o/r/git/%2e%2e/hooks" }, { "GET", "/repos/o/r/git/..%2Fhooks" }, { "GET", "/repos/o" } }
-  for _, one in ipairs(wrong) do
-    local said = sent(api, one[1]!, one[2]!, "authorization", bearer, true)
-    assert(said:find("alone, for `git`", 1, true) ~= nil, one[1]! .. one[2]! .. ": " .. said)
-  end
-  assert(sent("https://raw.githubusercontent.com", "GET", "/o/r/main/a", "authorization", bearer, true):find("alone", 1, true) ~= nil)
-  assert(sent(api, "GET", "/repos/o/r", "x-github-api-version", "2022-11-28") == "false")
+  assert(sent(api, "/repos/o/r", "x-github-api-version", "2022-11-28") == "false")
 end

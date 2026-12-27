@@ -268,7 +268,7 @@ export class Terminal {
     if (!/^https?:\/\//.test(url)) return;
     this.put(this.tail, ''); this.tail = ''; this.prompt.textContent = '';
     this.add(Object.assign(el('a'), {href: url, textContent: url, target: '_blank', rel: 'noopener noreferrer'}), url.length);
-    this.down();
+    this.tap?.(url); this.down();
   }
   /** Puts the names of `files` in the line being typed, written as a shell reads them. */
   name(files) {

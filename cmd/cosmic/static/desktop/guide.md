@@ -185,7 +185,7 @@ Commit it, and open the pull request:
 git add . && git commit -m "Say what changed" && git pr
 ```
 
-Only a `git` that you start in a terminal uses the sign-in. An agent can change files and commit, but it cannot push. `cd`
+Agents and programs use the sign-in too, once you let them connect to api.github.com. `cd`
 brings you back to the files of this guide, and `cosmic agent key github --clear` forgets it. Each browser signs in by itself: the sign-in does not go along
 with a stored desktop.
 
