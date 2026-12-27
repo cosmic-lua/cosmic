@@ -127,7 +127,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('agents', !!agent); return w; }
   /** Marks `w` as `agent`'s, unless the person had it open. */
   const shown = (w, agent) => 'agent' in w ? w : marked(w, agent);
-  /** Closes the window in front, but for the terminal that is always there. */
+  /** Closes the window in front. */
   function shut() { if (document.querySelector('dialog:modal')) return; shutting = true; try { (in_front() ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
   // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
   addEventListener('keydown', event => {
@@ -149,7 +149,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   addEventListener('keydown', event => {
     if (event.defaultPrevented || letter(event) !== 'a' || event.altKey || event.shiftKey || !held(event)) return;
     const w = in_front(), field = event.target.closest?.('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button])'), {selectionStart: from, selectionEnd: to, value} = field ?? {};
-    if (document.querySelector('dialog:modal') || (field && !(field.matches('.window.front :is(.entry, .say textarea)') && from === 0 && to === value.length))) return;
+    if (document.querySelector('dialog:modal') || (field && !(field.matches('.window.front :is(.entry, .message textarea, #remark textarea)') && from === 0 && to === value.length))) return;
     event.preventDefault();
     if (!w) return;
     const typed = w.body.querySelector('.editor textarea');
@@ -159,6 +159,12 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     // iOS shows no selection beside a field that has the focus. Elsewhere the prompt keeps the keys: the next one but a copy goes there.
     if (IOS) field?.blur(); else { keeps = field; copied = false; }
     getSelection().selectAllChildren(all);
+  });
+  // Whoever selected what a terminal shows, as to copy it, types and pastes there next: its field takes that. A space scrolls.
+  addEventListener('keydown', event => {
+    const {key, ctrlKey, metaKey, altKey, target} = event, w = in_front(), field = w?.terminal?.input;
+    if (!field || !event.isTrusted || event.defaultPrevented || altKey || document.body.classList.contains('pen') || (target !== document.body && !w.node.contains(target)) || target.closest?.('input, textarea, select, button, a, summary, [contenteditable]') || document.querySelector('dialog:modal')) return;
+    if (ctrlKey || metaKey ? letter(event) === 'v' : key.length === 1 && key !== ' ') field.focus({preventScroll: true});
   });
   // An app that is in front has the keys that no field takes.
   addEventListener('keydown', event => { if (!event.defaultPrevented && (event.target === document.body || event.target.closest?.('.window.front')) && in_front()?.takes_key?.(event)) event.preventDefault(); });

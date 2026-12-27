@@ -1,7 +1,9 @@
---- The talk with an agent, in the window of a chat, above the field that you write in. The desktop runs it with the id of the window,
+--- The window of a chat with an agent: the talk, and the notes that wait. The desktop runs it with the id of the window,
 --- and it follows what is said there, the file `/dev/windows/ID/session`. It is the desktop's own; as apps/chat.tl among your files it
---- is yours, and yours shows each chat: type `edit apps/chat.tl`, change it, and save. Remove that file, and this one is back. What is
---- pressed in yours goes to the agent as the word of an app, as an agent may have written that file.
+--- is yours, and yours shows each chat: type `edit apps/chat.tl`, change it, and save. Remove that file, and this one is back.
+---
+--- You write to the agent at the foot of the window, which is the desktop's, in yours too. What you send there is what auto mode goes
+--- by; it takes nothing else that an app says for your word. An app that has [`Ui.message`] has its own box in that place.
 ---
 --- Your words are a quote with a blue line, and the agent's are plain. What it did is folded, under what it said that it is for.
 local Clock = require("cosmic.clock")
@@ -14,8 +16,8 @@ local Url = require("cosmic.url")
 
 local id = ... or ""
 
---- How many parts are shown until you ask for those before them, and how many lines of a program and of what it printed.
-local MOST <const>, LINES <const> = 100, 200
+--- How many parts are shown until you ask for those before them, how many lines of a program and of what it printed, and how many notes.
+local MOST <const>, LINES <const>, NOTES <const> = 100, 200, 3
 
 --- One field of a question.
 local record Field
@@ -36,6 +38,13 @@ end
 local record Verdict
   which: integer
   text: string
+end
+
+--- Words that you put a remark on, and the number by which the desktop knows them.
+local record Note
+  id: integer
+  words: string
+  remark: string
 end
 
 --- Something that was said or done: Markdown, words of the desktop's own, or what a turn left.
@@ -65,6 +74,9 @@ local wrong = ""
 --- What auto mode let by in this turn, and the parts with such that you opened.
 local passed: mut {Verdict} = {}
 local opened: mut {integer: boolean} = {}
+--- The notes that go with the next message.
+local notes: mut {Note} = {}
+local all_notes = false
 --- What a press of Undo does now for a file: "Undo", "Redo", or "" where it is done.
 local undoes: mut {string: string} = {}
 
@@ -73,19 +85,12 @@ local session = Show.records()
 local page: mut {string} = {}
 local write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone, typed = true })
 
---- What the desktop puts before the answer to a question, for the agent: chat.js.
-local ANSWERED <const> = "(What was pressed and filled in, in your question. You wrote its buttons, and what stood in its fields.)\n"
-
 --- Adds what `records` say, each a part of its own.
 local function add(records: {Show.Record})
   for _, record in ipairs(records) do
-    local one = record
-    if one.kind == "user" and String.starts_with(one.text, ANSWERED) then
-      one = { kind = "user", text = one.text:sub(#ANSWERED + 1), at = one.at }
-    end
     page = {}
-    write(one)
-    if one.kind == "clear" then first = #parts + 1 end
+    write(record)
+    if record.kind == "clear" then first = #parts + 1 end
     table.insert(parts, { page = table.concat(page) })
   end
 end
@@ -108,7 +113,7 @@ end
 
 --- Begins with nothing.
 local function anew()
-  parts, sent, undoes, opened, passed = {}, {}, {}, {}, {}
+  parts, sent, undoes, opened, passed, notes = {}, {}, {}, {}, {}, {}
   first, all, live, now, works, keyless, question, wrong = 1, false, "", "", false, false, nil, ""
   session = Show.records()
   write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone, typed = true })
@@ -177,6 +182,12 @@ local function line(text: string)
     end
   elseif kind == "note" then
     table.insert(parts, { note = said, bad = event["bad"] == true })
+  elseif kind == "notes" then
+    notes = {}
+    for _, one in ipairs(Json.array_of(event["notes"]) or {}) do
+      local about = Json.object_of(one) or {}
+      table.insert(notes, { id = Json.integer_of(about["id"]) or 0, words = Json.string_of(about["words"]) or "", remark = Json.string_of(about["remark"]) or "" })
+    end
   elseif kind == "keyless" then
     keyless = true
   elseif kind == "ask" then
@@ -210,7 +221,29 @@ local function follow(to: string)
   end
 end
 
---- Says `text` to the agent, as your word.
+--- The notes that go with the next message, or nil where none wait.
+local function waiting(): Ui.Node?
+  if #notes == 0 then return nil end
+  local rows: mut {Ui.Node} = {}
+  local from = if all_notes then 1 else math.max(1, #notes - NOTES + 1) end
+  if from > 1 then
+    table.insert(rows, Ui.keyed("more", Ui.button("Show " .. tostring(from - 1) .. " more", function()
+      all_notes = true
+    end)))
+  end
+  for i = from, #notes do
+    local note = notes[i]
+    if note ~= nil then
+      table.insert(rows, Ui.keyed("note " .. tostring(note.id), Ui.row{
+        Ui.column{ Ui.text(note.words, "soft"), Ui.text(note.remark) },
+        Ui.button("Leave out", function() Ui.open("unnote:" .. tostring(note.id)) end),
+      }))
+    end
+  end
+  return Ui.column(rows)
+end
+
+--- Says `text` to the agent, what you pressed and filled in in its question.
 local function say(text: string)
   local _, why = Ui.desk("tell", { window = id, say = text })
   wrong = if why ~= nil then why.message else "" end
@@ -346,6 +379,7 @@ Ui.run{
     elseif #rows == 0 then
       table.insert(rows, Ui.keyed("empty", Ui.text("Say what you want. It sees this desktop, and does things on it.", "soft")))
     end
-    return Ui.feed(rows)
+    local wait = waiting()
+    return if wait ~= nil then Ui.column{ Ui.feed(rows), wait } else Ui.column{ Ui.feed(rows) } end
   end,
 }

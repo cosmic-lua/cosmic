@@ -115,7 +115,7 @@ local function settings(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)
   return { changes = Json.array(out) }
 end
 
---- Those that the pages of agents have, and with `html`, a page that is made whole.
+--- The page `html` made whole, with the components that it names.
 local function components(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)
   local Components = require("cmd.cosmic.tabos.components")
   local list, why = files:list()
@@ -131,7 +131,7 @@ local function components(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)
     return body
   end
   local html = ask["html"]
-  if not (html is string) then return { index = Components.index(names, file) } end
+  if not (html is string) then return nil, Failure.new("components takes a page") end
   local whole = Components.whole(html, names, file)
   local problems: mut {Json.Value} = {}
   for i, problem in ipairs(whole.problems) do
@@ -164,6 +164,20 @@ Texts.DOES = {
   row = function(_files, ask): (Ask) | (nil, Failure)
     local commands = require("cmd.cosmic.tabos.line").row(Json.string_of(ask["tag"]) or "", Json.string_of(ask["file"]))
     return { commands = Json.array(commands) }
+  end,
+  menu = function(files, _ask): (Ask) | (nil, Failure)
+    local list, why = files:list()
+    if list == nil then return nil, why end
+    local paths: mut {string} = {}
+    for i, f in ipairs(list) do
+      paths[i] = f.path
+    end
+    local found = files:read(DEFAULTS)
+    local items: mut {Json.Value} = {}
+    for i, item in ipairs(require("cmd.cosmic.tabos.menu").items(if found ~= nil then found else "" end, paths)) do
+      items[i] = { text = item.text, line = item.line }
+    end
+    return { items = Json.array(items) }
   end,
   layout = layout,
   markdown = function(_files, ask): (Ask) | (nil, Failure)

@@ -66,7 +66,10 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
 - Words: [`Ui.text`], with a tone such as `"title"`, `"soft"` or `"bad"`.
 - To press: [`Ui.button`], and [`Ui.check`], a box with a tick.
 - To fill in: [`Ui.field`], of one line or several, [`Ui.choice`], and
-  [`Ui.slider`], a knob from 0 to 1.
+  [`Ui.slider`], a knob from 0 to 1. A field with `focus = true` is the one that
+  typing goes to: it has the caret as the window opens, and a letter that is
+  typed while no field has it goes there.
+- For a message: [`Ui.message`], a box with Send, whose text the desktop keeps.
 - To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
 - For what grows at its end, such as a talk or a log: [`Ui.feed`]. A reader who is
   at the end stays there.
@@ -141,7 +144,8 @@ cosmic apps/notes.tl # exits 1
 - `tick` is called each `every` seconds while the desktop is seen, for a clock or a site that is read
   again.
 - `key` is called with each key that is pressed while the window is in front and
-  no field, box, list or slider has the focus, for a game or a shortcut.
+  no field, box, list or slider has the focus, for a game or a shortcut. Where a
+  field has `focus = true`, letters go there instead.
 - [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
   work only after a press of the person's.
 - [`cosmic.http`] reaches the network. The person is asked once for each host,
@@ -151,8 +155,8 @@ cosmic apps/notes.tl # exits 1
 - [`Ui.desk`] makes the calls that an agent has, all but `ask` and `picture`: `Ui.desk("shell", { line = "ls" })`
   runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
-  works once after each press of a button, of Enter in a field, or of Ctrl-S in
-  an editor.
+  works once after each press of a button, of Enter in a field, of Send in a message,
+  or of Ctrl-S in an editor.
 - `/dev/windows` has the windows as files, which an app reads
   with [`Fs.read`] and writes with [`Fs.write_output`]: `ctl` of each tells of it and moves or closes it, `body` is what it
   holds, and `settings` what may be set.
@@ -168,8 +172,82 @@ The window that `open files` shows is such an app as well. A file
 3. Remove the file, and the desktop's own is back. The address with `?plain`
    after it shows the desktop's own too, so a bad version locks nobody out.
 
-These windows are apps of this kind: `files`, `search`, `machines`, `log`, and
-`view` and `edit`, which get the path of a file as their argument.
+These windows are apps of this kind: `files`, `search`, `machines`, `log`,
+`view` and `edit`, which get the path of a file as their argument, and `chat`,
+which gets the id of its window.
+
+## write your own chat
+
+The window of `open chat` is an app like the others. The desktop runs the agent
+and gives its talk as a file. The app shows it, and the box that you write in. This is a whole one:
+
+```teal file=apps/chat.tl
+local Json = require("cosmic.json")
+local Show = require("cosmic.agent.show")
+local Ui = require("cosmic.ui")
+
+local id = ... or ""
+local wrong, page = "", ""
+local said: mut {string} = {}
+local talk = Show.records()
+local write = Show.transcript(function(text: string) page = page .. text end, { typed = true })
+
+--- Takes one line of the talk.
+local function line(text: string)
+  local event = Json.decode_object(text)!
+  if event["type"] == "anew" then
+    said, talk = {}, Show.records()
+  elseif event["type"] == "message" then
+    for _, record in ipairs(talk.event(event)) do
+      page = ""
+      write(record)
+      table.insert(said, page)
+    end
+  elseif event["type"] == "note" then
+    table.insert(said, Json.string_of(event["text"]) or "")
+  end
+end
+
+local function send(text: string)
+  local _, why = Ui.desk("tell", { window = id, say = text })
+  wrong = if why ~= nil then why.message else "" end
+end
+
+Ui.run{
+  title = "Chat",
+  follows = "/dev/windows/" .. id .. "/session",
+  line = line,
+  draw = function(): Ui.Node
+    local parts: mut {Ui.Node} = {}
+    for i, text in ipairs(said) do
+      parts[i] = Ui.keyed(tostring(i), Ui.markdown(text))
+    end
+    return Ui.column{
+      Ui.feed(parts),
+      Ui.column{ Ui.text(wrong, "bad"), Ui.message(send) },
+    }
+  end,
+}
+```
+
+```sh
+cosmic apps/chat.tl # exits 1
+```
+
+```output
+```
+
+- What follows a [`Ui.feed`] in the same column stays in sight below it.
+- [`Ui.message`] is the box of a message, with Send and a microphone. The desktop
+  keeps its text, so a new version of the app loses none of it.
+- The app may say anything else to the agent too, once for each press. Auto mode,
+  which decides for you whether the agent may reach a new host, takes for your
+  word only what you wrote there, or in that box.
+- An app without that box needs none: at the foot of a chat the desktop then has
+  Write, and Comment on what is lit or selected, as in its own.
+- The desktop's own, which `edit apps/chat.tl` begins with, shows more: a question
+  of the agent's with its buttons, the notes that wait, Undo, and what it does
+  now. A `line` hears of all that.
 
 ## test one
 
@@ -200,7 +278,8 @@ the app spent in SQLite.
 
 `desktop.tl`, beside `apps`, is a program with no window. It starts with the
 desktop, and again when you save it, and may run for as long as the desktop is
-open. What it prints, and why it ended, is in the Log. There is no list of rules
+open. What it prints, and why it ended, is in the Log. One that does not check
+does not take the place of the one that runs. There is no list of rules
 for windows and no table of keys: what you want to happen is Teal.
 
 - `/dev/events` gives a line of JSON for each thing that happens. Its
@@ -214,6 +293,9 @@ for windows and no table of keys: what you want to happen is Teal.
   letter is then named by its place on a US keyboard. Some keys the browser keeps,
   such as Cmd-T, and a site or a drawn page that you typed in last has them all.
 - `/dev/windows/ID/ctl` tells where a window is, and takes `place` and `front`.
+- `/dev/clipboard` is the clipboard of the person's computer. A text that is
+  written there is copied when the file is closed. A read gives
+  what they copied last.
 
 This one shares the desktop between the windows, side by side. The arrows left
 and right, with Ctrl and Option, go to the window at that side:
@@ -291,6 +373,32 @@ cosmic desktop.tl # exits 1
 ```output
 ```
 
+To do something by the clock as well, run it as a task beside the loop. While one
+task waits, the other goes on. This one writes the time to a file each minute:
+
+```teal
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
+local Time = require("cosmic.time")
+
+Poll.run(function()
+  Poll.spawn(function()
+    while true do
+      local now = Time.civil(Clock.now_ns(), Time.local_zone()!)
+      Fs.write("now.txt", string.format("%02d:%02d\n", now.hour, now.minute))!
+      Clock.sleep(Clock.minutes(1))!
+    end
+  end)
+  local events <close> = Fs.open_read("/dev/events")!
+  while true do
+    local lines = events:read(100000)!
+    if lines == false then break end
+    -- What happened is in `lines`, as in the program above.
+  end
+end)
+```
+
 `by` in an event `placed` says who moved the window: the `person`, a `program`,
 or the `layout` of the desktop itself. Leave out the setting `layout columns`
 where a program does this. An address that ends in `?plain` opens the desktop
@@ -343,6 +451,7 @@ or `desk app name=files`.
 [`Ui.image`]: ../../cosmic/ui.tl
 [`Ui.keyed`]: ../../cosmic/ui.tl
 [`Ui.markdown`]: ../../cosmic/ui.tl
+[`Ui.message`]: ../../cosmic/ui.tl
 [`Ui.meter`]: ../../cosmic/ui.tl
 [`Ui.open`]: ../../cosmic/ui.tl
 [`Ui.Pen`]: ../../cosmic/ui.tl

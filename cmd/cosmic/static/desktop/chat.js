@@ -1,9 +1,6 @@
-// A talk with the agent: the program `cosmic agent rpc`, whose sessions are those of `cosmic agent chat`, and the field that the
-// person writes in. What is said and done there goes, a line for each thing, to `session` (session.js), which the window's app
-// apps/chat.tl draws. A talk at the prompt of a terminal draws it itself (prompt.js).
+// A talk with the agent: the program `cosmic agent rpc`, whose sessions are those of `cosmic agent chat`. What is said and done
+// there goes, a line for each thing, to `session` (session.js), which the window's app apps/chat.tl draws, with the field that the person writes in. A talk at the prompt of a terminal draws it itself (prompt.js).
 import {noted} from './comment.js';
-import {classed as el} from './dom.js';
-import {Ear} from './hear.js';
 import * as Measure from './measure.js';
 import {Session} from './session.js';
 
@@ -11,69 +8,29 @@ const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 /** How long a turn that was told to stop may take to end by itself. */
 const STOP_MS = 1200, NOTES_MOST = 50, LINKS_MOST = 6, JUDGED_MOST = 12;
 
+/** The number of the last note. */
+let noted_last = 0;
 /** The words of a message, as the model's API takes one. */
 export const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
 export const blocks_of = (content, type) => Array.isArray(content) ? content.filter(block => block?.type === type) : [];
 
-/** What stands before the answer to a question of the agent's, whose buttons and fields it wrote: they are not the person's word
- *  for auto mode (`ANSWERED` in cmd/cosmic/agent_auto.tl). */
-const ANSWERED = '(What was pressed and filled in, in your question. You wrote its buttons, and what stood in its fields.)\n';
-
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program;
-   *  `models()`; `load(told)`, which loads what this computer hears by (voice.js); `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
+   *  `models()`; `box()`, which keeps what the person wrote and could not send (message.js), or none; `writes()`, what they write to it now, or ''; `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
-  constructor(body, page) {
+  constructor(page) {
     Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], wanted: [], verdicts: [], turn: null, spoken: false, mine: '', question: null, starting: null, epoch: 0, picked: null, session: new Session()});
-    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send');
-    Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'});
-    this.text.dataset.path = 'chat.txt';
-    this.notes = []; this.unsaid = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
-    this.ear = new Ear(this.text, why => { this.note(why); }, size => this.offers(size));
-    this.form.append(this.text, this.ear.node, this.go); body.append(this.quoting, this.form);
-    this.form.onsubmit = event => { event.preventDefault(); this.sends(); };
-    this.text.oninput = () => this.fit();
-    this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
+    this.notes = []; this.unsaid = [];
   }
-  /** Sends the message, once what is being said stands in it. */
-  async sends() {
-    if (this.sending) return;
-    if (this.ear.state !== 'rests') { this.sending = true; try { if (!await this.ear.ends()) return; } finally { this.sending = false; } }
-    return this.say(this.text.value);
-  }
-  /** Offers, above the message, to load the `size` bytes that this computer needs to hear. */
-  offers(size) {
-    if (this.offer) return;
-    const label = `Load ${Math.ceil(size / 1e6)} MB`, node = this.offer = el('div', 'hearer'), load = el('button', 'main', label), off = el('button', '', 'Not now');
-    const says = el('p', '', 'This computer can write down what you say, while you say it, and the sound goes to nobody. For that it needs a model of Cohere, which comes from Hugging Face once and is kept in this browser. It takes about 1 GB of memory while you speak.');
-    const over = () => { node.remove(); this.offer = null; };
-    load.type = off.type = 'button'; node.append(says, load, off); this.form.before(node); off.onclick = over;
-    load.onclick = async () => {
-      load.disabled = true; off.hidden = true;
-      try { await this.page.load(part => { load.textContent = `${Math.floor(part * 100)}%`; }); over(); this.note('The model is here: press the microphone, and speak.'); }
-      catch (error) { load.disabled = off.hidden = false; load.textContent = label; this.note(`It did not load: ${error.message}`); }
-    };
-  }
-  /** Keeps `text`, which cannot be sent now, in the field, after what stands there. */
-  keeps(text) { const {value} = this.text; if (value !== text) { this.text.value = value ? `${value} ${text}` : text; this.fit(); } this.page.notes?.(); }
-  fit() { this.text.style.height = 'auto'; this.text.style.height = this.text.scrollHeight + 'px'; }
+  /** Keeps `text`, which cannot be sent now, after what waits there: in the box of an app that has one (message.js), or for the next press on Write (comment.js). */
+  keeps(text) { this.page.box()?.puts(text); this.page.notes?.(); }
   /** Keeps a note of the person's (comment.js), `{words, from, remark, range}`, for the next message. */
   adds(one) { if (this.notes.length >= NOTES_MOST) throw new Error(`${NOTES_MOST} notes wait already: send them first`); this.notes.push(one); this.shows(); }
-  /** Leaves the note `one` out. */
-  drops(one) { this.notes.splice(this.notes.indexOf(one), 1); this.shows(); }
   /** The notes that wait, as they will be sent. */
   draft() { return noted(this.notes); }
-  shows() {
-    this.quoting.hidden = !this.notes.length; this.page.notes?.();
-    this.quoting.replaceChildren(...this.notes.map(one => {
-      const row = el('p'), off = el('button', '', '×');
-      off.type = 'button'; off.ariaLabel = 'Leave these words out'; off.onclick = () => { this.drops(one); this.text.focus(); };
-      const said = el('span', '', one.words.replace(/\s+/g, ' ').trim().slice(0, 200)); if (one.remark) said.append(el('b', '', one.remark));
-      row.append(said, off);
-      return row;
-    }));
-    this.text.placeholder = this.notes.length ? 'Send, or write more' : 'Message';
-  }
+  shows() { this.page.notes?.(); this.tells({type: 'notes', notes: this.notes.map(one => ({id: one.id ??= ++noted_last, words: one.words.replace(/\s+/g, ' ').trim().slice(0, 200), ...(one.remark ? {remark: one.remark} : {})}))}); }
+  /** Leaves out the note `id`. */
+  leaves(id) { this.notes = this.notes.filter(one => one.id !== id); this.shows(); }
   /** Tells what happened to whoever shows this talk: an event of the agent's program, or one of these.
    *
    *    anew                           what comes is the talk from its start
@@ -86,6 +43,7 @@ export class Chat {
    *    judged which, text, refused      what auto mode said, which `reports(which)` tells the owner of the store was wrong
    *    undone path, to                a press of Undo on that file does `to` now: Undo, Redo, or nothing any more
    *    ask    text, choices, fields   a question whose answer is said as the person's; `asked` takes it away
+   *    notes  notes                   the notes that wait for the next message, each `{id, words, remark}`: `leaves(id)` drops one
    *    note   text, bad               words of the desktop's own
    *    keyless                        there is no key for a model */
   tells(event) { this.session.add(event); }
@@ -106,7 +64,7 @@ export class Chat {
   async open() {
     if (this.closed) return;
     const mine = ++this.epoch;
-    this.question = null; this.spoken = false; this.mine = ''; this.session.anew(); this.tells({type: 'anew'});
+    this.question = null; this.spoken = false; this.mine = ''; this.session.anew(); this.tells({type: 'anew'}); if (this.notes.length) this.shows();
     const signed = await this.page.models(), {length} = signed;
     if (mine !== this.epoch) return;
     if (!this.program) this.signed = String(signed);
@@ -175,7 +133,7 @@ export class Chat {
   give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
 
   /** Sends `text`, of the person's, or of a page they clicked in, which takes back no No. `alone`: it goes without the words that
-   *  wait for the next message, and answers no question. `answers`: a question's buttons and fields gave it. */
+   *  wait for the next message, and answers no question. `answers`: the app of the window said it, as from a question's buttons and fields. */
   async say(text, page = false, alone = page, answers = false) {
     if (this.closed) throw new Error('that chat is closed');
     const takes = !alone && !answers, empty = () => !text.trim() && !(takes && this.notes.length);
@@ -185,7 +143,6 @@ export class Chat {
     if (no && !page && !answers) this.keeps(text);
     if (this.stopped) return;
     if (no) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
-    if (this.text.value === text) { this.text.value = ''; this.fit(); }
     // One that comes back with the page learns its session first.
     if (this.closed) throw new Error('that chat is closed');
     let mine = this.epoch; clearTimeout(this.dozing);
@@ -193,7 +150,7 @@ export class Chat {
     if (mine !== this.epoch) { if (!page && !answers) this.keeps(text); return; }
     // The question stays, with what stands in its fields.
     if (!length && answers) return void this.note('There is no key for a model: `cosmic agent key openrouter` keeps one.');
-    if (!length) { if (!page || !this.text.value) this.keeps(text); return this.keyless(); }
+    if (!length) { if (!page || !this.page.box()?.value) this.keeps(text); return this.keyless(); }
     if (this.page.elsewhere()) return this.say(text, page, alone, answers);
     if (!page && !answers && text.trim() === '/clear') return this.clears();
     // Another message may have taken the notes meanwhile.
@@ -213,8 +170,8 @@ export class Chat {
     const there = await (async () => await this.started() || (mine === this.epoch && this.busy && await this.started()))().catch(error => { this.starting = null; this.note(error.message); return false; });
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
-    if (!page) { this.agent.forgive(); this.page.by_person(); }
-    text = (answers ? ANSWERED : '') + text;
+    // An answer to a question is no word of the person's for auto mode: the agent wrote its buttons, and what stood in its fields.
+    if (!page) { this.agent.forgive(); this.page.by_person(); this.agent.wrote(answers ? '' : text); }
     if (steers && this.busy) this.give({type: 'steer', text});
     else this.give({type: 'prompt', text, model: this.asked = this.picked ?? undefined});
   }
@@ -269,7 +226,7 @@ export class Chat {
     if (windows.length || turn.files.size) this.left([...turn.files], windows);
   }
   /** What the person wrote that the agent has not heard, with the words it is about. An answer that they pressed is none: the agent wrote it. */
-  unsent(notes = true) { return [...this.sent.filter(one => one.own).map(one => one.text), ...this.unsaid, notes ? this.draft() : '', this.text.value].filter(Boolean).join('\n'); }
+  unsent(notes = true) { return [...this.sent.filter(one => one.own).map(one => one.text), ...this.unsaid, notes ? this.draft() : '', this.page.box()?.unsent, this.page.writes()].filter(Boolean).join('\n'); }
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
     if (!this.busy || this.stopped) return;
@@ -290,7 +247,7 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  shut() { this.closed = true; this.session.ends(); this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
+  shut() { this.closed = true; this.session.ends(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
     if (event.type === 'model') { if (this.picked === this.asked) this.picked = null; return this.answers(event.model); }

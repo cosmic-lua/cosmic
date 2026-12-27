@@ -75,17 +75,25 @@ export function sheet(id, inside) {
 /** A swipe goes at least this far, in pixels. */
 const SWIPE_LEAST = 50;
 /** The button of all windows and their list, and the swipe along the bar. `all()` is the windows in the order they were opened, `front(w)` shows one,
- *  `opens` has a function for each kind that the list offers. */
-function switches(desk, {all, front, opens}) {
+ *  `items()` is what the menu of the desktop holds (menu.js), which stands below them, and `does(item)` does one. */
+function switches(desk, {all, front, items, does}) {
   const rows = make('div'), list = sheet('windows', rows), button = make('button', {id: 'all', ariaLabel: 'All windows', popoverTargetElement: list});
-  const draw = () => rows.replaceChildren(...all().map(w => {
+  const more = make('p', {className: 'new'}), draw = () => rows.replaceChildren(...all().map(w => {
     const {classList} = w.node, says = [classList.contains('agents') && 'Agent', classList.contains('apps') && 'App', {asks: 'asks you', working: 'at work'}[w.state]].filter(Boolean).join(', ');
     const to = make('button', {className: 'to', onclick: () => goes(w)}, make('span', {}, w.label ? `${w.heading()} (${w.label})` : w.heading()), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
     // One whose change would be lost says so in its bar, and stays.
-    if (!w.main) row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { if (all().includes(w)) w.shut(); if (all().includes(w)) goes(w); else draw(); }}));
+    row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { if (all().includes(w)) w.shut(); if (all().includes(w)) goes(w); else draw(); }}));
     return row;
-  }), make('p', {className: 'new'}, ...Object.entries(opens).map(([name, open]) => make('button', {textContent: name, onclick: () => { list.hidePopover(); open(); }}))));
-  list.addEventListener('beforetoggle', event => { if (event.newState === 'open') draw(); });
+  }), more);
+  // It opens once it is whole, as a list that grows then moves its rows from under the finger.
+  let whole = false;
+  list.addEventListener('beforetoggle', async event => {
+    if (event.newState !== 'open') return;
+    if (whole) return draw();
+    event.preventDefault();
+    more.replaceChildren(...(await items().catch(() => [])).map(item => make('button', {textContent: item.text, onclick: () => { list.hidePopover(); does(item); }})));
+    whole = true; list.showPopover(); whole = false;
+  });
   // One may have closed since the list was drawn.
   const goes = w => { if (!all().includes(w)) return draw(); list.hidePopover(); front(w); };
   let from = null;

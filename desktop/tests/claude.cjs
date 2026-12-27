@@ -61,11 +61,11 @@ async function answers(r){
  const files=()=>p.evaluate(async()=>Object.fromEntries(await Promise.all((await tab.cosmic('files')).files.map(async f=>[f.path,f.size>20000?`(${f.size} bytes)`:new TextDecoder().decode(await tab.kernel.bytes(f.path))]))));
  const wins=()=>p.evaluate(()=>tab.desk.windows().map(w=>({title:w.name??w.heading?.(),key:w.key,app:!!w.app,problems:w.problems??[],box:[w.node.offsetLeft,w.node.offsetTop,w.node.offsetWidth,w.node.offsetHeight]})));
  const asked=[],question=()=>p.evaluate(()=>document.getElementById('ask')?.hidden??true?null:document.querySelector('#ask .text').textContent);
- const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.window:has(.say) > header > .stop')].some(b=>!b.hidden));
+ const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.window:has(.told) > header > .stop')].some(b=>!b.hidden));
  /** Says `text` in the first chat, answers each question with No, and waits until every agent rests. */
  const say=async(text,most=420000)=>{
   const a=Date.now(),n=asks;asked.length=0;await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat')||tab.open('chat'));await wait(1200);
-  await p.locator('.window .say textarea').first().fill(text);await p.locator('.window .say textarea').first().press('Enter');await wait(800);
+  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));await p.locator('#comment').click();await p.locator('#remark textarea').fill(text);await p.locator('#remark .main').click();await wait(800);
   while(await busy()){if(Date.now()-a>most){asked.push('LATE');break;}const q=await question();if(q&&await p.locator('#ask .no[aria-disabled=false]').count()){asked.push(q);await p.locator('#ask .no').click().catch(()=>{});}await wait(300);}
   await wait(1500);return {ms:Date.now()-a,asks:asks-n,asked:[...asked],last:await p.evaluate(()=>[...document.querySelectorAll('.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details))')].at(-1)?.innerText??'')};
  };

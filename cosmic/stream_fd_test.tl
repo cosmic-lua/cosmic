@@ -32,6 +32,21 @@ local function drained(fd: integer): string
   return table.concat(parts)
 end
 
+--- A File's read of a descriptor that does not block waits as a task: the one that writes runs meanwhile.
+local function test_a_read_of_a_file_lets_the_other_tasks_run(tmp: string)
+  local reader, writer = fifo(tmp, "others")
+  local file <close> = Fs.from_fd(reader)
+  Poll.run(function()
+    Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(sys.write(writer, "late"))
+      assert(sys.close(writer))
+    end)
+    assert(file:read(10)! == "late")
+    assert(file:read(10)! == false)
+  end)
+end
+
 --- A read that finds nothing waits `timeout_ns` and then fails with the
 --- word every wait returns, leaving the Reader usable: what arrives
 --- later is read, and a closed writer ends it.

@@ -18,5 +18,14 @@ exports.open=async(prof,{offer,...opt}={})=>{
  const joined=async()=>{for(let left=200;left--;await p.waitForTimeout(200))if(await p.evaluate(async()=>(await tab.cosmic('hello')).up))return;throw new Error('the tab did not join');};
  /** Gives the person's yes for hosts, by their names in `cosmic desktop hosts`. */
  const lets=(...names)=>p.evaluate(async names=>{for(const name of names)await tab.desk.hosts.add(name);},names);
- return {ctx,p,text,idle,type,run,joined,lets,who:()=>p.evaluate(()=>tab.cosmic('status').then(({dns,name,address})=>`${dns||name}  ${address}`,()=>''))};
+ /** Writes `words` to the first chat, or that which is in front, at its foot, on nothing that is lit there; `tells` sends them too. */
+ const compose=async words=>{
+  await p.locator('.told .ui-feed').first().waitFor();
+  await p.evaluate(()=>{const chats=tab.desk.windows().filter(w=>w.chat&&!w.terminal);if(!chats.some(w=>w.node.matches('.front')))tab.desk.front(chats[0]);});
+  const form=p.locator('#remark'),none=form.getByRole('button',{name:'Leave these words out'});
+  if(!await form.isVisible()){await p.locator('#comment').click();await p.waitForTimeout(150);}
+  if(await none.isVisible())await none.click();
+  await form.locator('textarea').fill(words);
+ },tells=async words=>{await compose(words);await p.locator('#remark .main').click();await p.waitForFunction(()=>document.querySelector('#remark').hidden);};
+ return {ctx,p,text,idle,type,run,joined,lets,compose,tells,who:()=>p.evaluate(()=>tab.cosmic('status').then(({dns,name,address})=>`${dns||name}  ${address}`,()=>''))};
 };

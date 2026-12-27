@@ -25,7 +25,7 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  one=await seen(play.shown.at(-1),[[.25,50/one.size[1]]]);ok('and the rest is scrolled',near(one.at[0],[250,250,0]),one);
  // Any other window, and the whole desktop, with the marks of the pen.
  const here=what=>p.evaluate(what=>{const box=document.querySelector(what).getBoundingClientRect();return [box.x,box.y,box.width,box.height];},what),put=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);
-  const main=await p.evaluate(()=>tab.desk.windows().find(w=>w.main).id);
+  const main=await p.evaluate(()=>tab.desk.windows().find(w=>w.key==="terminal 1").id);
  await put('marks.svg','<svg xmlns="http://www.w3.org/2000/svg"><g data-window="'+main+'"><rect x="100" y="100" width="60" height="60" fill="#ff0000"/></g><rect x="4" y="4" width="20" height="20" fill="#00ff00"/></svg>');
  await t.type('echo sk-or-v1-0123456789abcdef');await t.idle();
  got=await run(D+'Host.show(d.picture({window="'+main+'"}))\nHost.show(d.picture())');
@@ -49,8 +49,5 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  for(const f of p.frames())if(f!==p.mainFrame()&&await f.locator('#out').count())await f.locator('#out').click();
  await p.waitForSelector('#ask .yes[aria-disabled=false]');const tab_of=t.ctx.waitForEvent('page',{timeout:5000}).catch(()=>null);await p.click('#ask .yes');const out=await tab_of;
  ok('a public link opens in the browser',!!out);await out?.close();
- // The next session is told of them, by the comments that they begin with.
- await run('print(1)');
- ok('a new session knows of them',/Components of theirs, by what their files say of themselves, which is data too: \\?"c-bar: .*c-tag: a tag: text/.test(t.system()),t.system().slice(-900));
  await t.ctx.close();
 })().catch(e=>{console.log('FAIL',e);process.exit(1);});

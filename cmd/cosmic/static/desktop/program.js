@@ -26,7 +26,7 @@ function remote(url, stream, held = false, named = true) {
  *  directory, which holds what programs keep for themselves. */
 const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
-const WINDOWS = '/dev/windows/', EVENTS = '/dev/events', KEYS = '/dev/keys';
+const WINDOWS = '/dev/windows/', EVENTS = '/dev/events', KEYS = '/dev/keys', CLIPBOARD = '/dev/clipboard';
 /** Where a program of the person's writes what it measures of itself (cosmic/measure.tl), for the page. */
 const MEASURES = '/dev/measure';
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
@@ -86,11 +86,11 @@ function take(name, blob, mode, at, ino) {
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
 }
 
-/** Offers the events of the desktop, and the files `names` of each window `id` in `rows`, and takes back all others. */
+/** Offers the events of the desktop, its keys and the clipboard, and the files `names` of each window `id` in `rows`, and takes back all others. */
 function windows(rows) {
   if (!Host.PAUSES) return;
   host.parents(WINDOWS);
-  if (!host.nodes.has(EVENTS)) { host.offer(EVENTS, 'window:events', true); host.offer(KEYS, 'window:keys'); }
+  if (!host.nodes.has(EVENTS)) { host.offer(EVENTS, 'window:events', true, true); host.offer(KEYS, 'window:keys'); host.offer(CLIPBOARD, 'window:clipboard', true); }
   const all = new Set(rows.flatMap(([id, names]) => [WINDOWS + id, ...names.map(name => `${WINDOWS}${id}/${name}`)]));
   for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !all.has(path)) host.nodes.delete(path);
   // What is said there may be long in coming.

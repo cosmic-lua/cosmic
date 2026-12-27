@@ -25,7 +25,7 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  // A line stands at the prompt, and nothing ran.
  await click('grep it is');await until(typed,"grep -rn 'it is' .");await p.waitForTimeout(300);assert.equal(await typed(),"grep -rn 'it is' .");await p.locator('.live .entry').first().fill('');
  // Words go to the agent, with the line.
- await click('the heron');await until(()=>p.locator('.say textarea').inputValue(),'Look into the heron');assert.match(await p.locator('.quotes p span').innerText(),/ask: the heron/);assert.equal(await p.locator('.talk .mine').count(),0,'nothing was sent');
+ await click('the heron');await until(()=>p.locator('#remark textarea').inputValue(),'Look into the heron');assert.match(await p.locator('.ui-feed + .ui .ui-column').innerText(),/ask: the heron/);assert.equal(await p.locator('.talk .mine').count(),0,'nothing was sent');await p.keyboard.press('Escape');
  // What an agent opens by a rule is a file or a site, no line.
  const said=await p.evaluate(async()=>{const agent=tab.kernel.hand();try{return await agent.act('open',{what:'grep x'});}catch(error){return error.message;}finally{agent.end();}});assert.match(said,/makes this command of it: grep -rn x \./);
  // A fault is told in the log, and the rules of before stay.
@@ -34,9 +34,9 @@ const {start}=require('./agent.cjs'),assert=require('assert');
  await rules('{ match = [[note:a]], site = "https://b.example/" },');await until(()=>meant('note:a'),'site https://b.example/');
  await t.type('rm open.tl');await until(()=>meant('note:a'),'none');
  // On a phone a word with a digit or a sign is offered what its rule gives, once there are rules.
- await p.setViewportSize({width:390,height:760});await rules(String.raw`{ match = [[#(\d+)]], command = "echo pull $1" },`);await until(()=>meant('#7'),'command echo pull 7');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await t.type("echo 'see #7'");await t.idle();
+ await p.setViewportSize({width:390,height:760});await rules(String.raw`{ match = [[#(\d+)]], command = "echo pull $1" },`);await until(()=>meant('#7'),'command echo pull 7');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.key==="terminal 1")));await t.type("echo 'see #7'");await t.idle();
  await click('#7',false);await until(()=>p.locator('#words button').first().innerText(),'echo pull 7');
  // They are known after a start too, before anything was opened.
- await p.waitForTimeout(1500);await p.reload();await p.waitForSelector('.term');await p.waitForTimeout(6000);await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await t.type("echo 'and #8'");await p.waitForTimeout(500);await click('#8',false);await until(()=>p.locator('#words button').first().innerText(),'echo pull 8');
+ await p.waitForTimeout(1500);await p.reload();await p.waitForSelector('.term');await p.waitForTimeout(6000);await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.key==="terminal 1")));await t.type("echo 'and #8'");await p.waitForTimeout(500);await click('#8',false);await until(()=>p.locator('#words button').first().innerText(),'echo pull 8');
  console.log('open ok');await t.ctx.close();
 })().catch(e=>{console.log(e);process.exit(1);});

@@ -2,7 +2,7 @@
 const L=require('./lib.cjs'),assert=require('assert'),{start}=require('./agent.cjs');(async()=>{
 const t=await start(L.dir+'/settings'),{p}=t,wait=ms=>p.waitForTimeout(ms);
 await t.ctx.route(u=>u.hostname==='openrouter.ai'&&u.pathname==='/api/v1/models',r=>r.fulfill({status:200,headers:{'access-control-allow-origin':'*','content-type':'application/json'},body:JSON.stringify({data:['one/big','two/small','three/other'].map(id=>({id}))})}));
-const id=key=>p.evaluate(key=>tab.desk.windows().find(w=>w.key===key)?.id,key),run=async line=>{await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await p.locator('.window.first .live .entry').focus();const was=(await t.text()).length;await t.type(line);await wait(150);await t.idle();return (await t.text()).slice(was).replace(/^.*\n/,'').replace(/\s*~ \S $/,'');};
+const id=key=>p.evaluate(key=>tab.desk.windows().find(w=>w.key===key)?.id,key),run=async line=>{await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.key==="terminal 1")));await p.locator('.window.first .live .entry').focus();const was=(await t.text()).length;await t.type(line);await wait(150);await t.idle();return (await t.text()).slice(was).replace(/^.*\n/,'').replace(/\s*~ \S $/,'');};
 await p.evaluate(()=>tab.kernel.write('a.tl',new TextEncoder().encode('local x = 1\n')));await p.evaluate(()=>tab.edit('a.tl'));
 const a=await id('edit a.tl'),long=()=>p.evaluate(()=>{const e=document.querySelector('[data-path="a.tl"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];});
 assert.match(await run(`ls /dev/windows/${a}`),/settings/);assert.match(await run(`cat /dev/windows/${a}/settings`),/^wrap on +# on, off\nnumbers on +# on, off\ntag\s*$/);
@@ -42,13 +42,13 @@ await p.evaluate(()=>tab.desk.windows().find(w=>w.app).shut());await p.evaluate(
 await p.evaluate(()=>tab.edit('c.txt'));await wait(500);assert.deepEqual(await p.evaluate(()=>{const e=document.querySelector('[data-path="c.txt"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];}),[false,true]);
 await run('open dial');await p.getByText('size 12',{exact:true}).waitFor();
 // And a chat has its model, as its bar shows it.
-await run('open chat');await p.waitForSelector('.say textarea');await wait(1500);const chat=await id('chat');assert.match(await run(`cat /dev/windows/${chat}/settings`),/^model anthropic\/claude-sonnet-5.6 +# .*two\/small/);
+await run('open chat');await p.waitForSelector('.told .ui-feed');await wait(1500);const chat=await id('chat');assert.match(await run(`cat /dev/windows/${chat}/settings`),/^model anthropic\/claude-sonnet-5.6 +# .*two\/small/);
 await run(`echo model two/small > /dev/windows/${chat}/settings`);assert.equal(await p.locator('header select.model').inputValue(),'two/small');assert.equal(await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').chat.next),'two/small');
 await run('cosmic agent model three/other');assert.match(await run('cat .config/cosmic/settings'),/dial: size 12\n# agent: model one\/big\nagent: model three\/other/);
 assert.match(await run(`echo model four > /dev/windows/${chat}/settings`),/model is one of/);
 // A draft in the file of an app's settings outlives two reloads, behind the terminal that is in use, and an app that stands still holds up no reload.
-dial=await p.evaluate(()=>tab.desk.windows().find(w=>w.app).id);await p.evaluate(id=>tab.edit(`/dev/windows/${id}/settings`),dial);await p.locator(`textarea[data-path="/dev/windows/${dial}/settings"]`).fill('size 29');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await wait(3000);
-for(const ms of [600,2500]){await p.reload();await t.idle();await wait(ms);}assert.equal(await shows(),'size 29');assert(await p.evaluate(()=>tab.desk.windows().find(w=>w.main).node.classList.contains('front')));
+dial=await p.evaluate(()=>tab.desk.windows().find(w=>w.app).id);await p.evaluate(id=>tab.edit(`/dev/windows/${id}/settings`),dial);await p.locator(`textarea[data-path="/dev/windows/${dial}/settings"]`).fill('size 29');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.key==="terminal 1")));await wait(3000);
+for(const ms of [600,2500]){await p.reload();await t.idle();await wait(ms);}assert.equal(await shows(),'size 29');assert(await p.evaluate(()=>tab.desk.windows().find(w=>w.key==="terminal 1").node.classList.contains('front')));
 // What is written to an app that just opened is no default's.
 await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings')).shut());await p.evaluate(()=>tab.desk.windows().find(w=>w.key.endsWith('/settings'))?.shut());await p.evaluate(()=>tab.desk.windows().find(w=>w.app).shut());
 await p.evaluate(async()=>{await tab.desk.view('apps/dial.tl');const w=tab.desk.windows().find(w=>w.app);await (await w.settings())[0].change('21');});await wait(800);await p.getByText('size 21',{exact:true}).waitFor();
