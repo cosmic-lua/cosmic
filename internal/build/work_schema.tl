@@ -241,7 +241,7 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- freshness checks; it contributes nothing to a build or verdict identity.
 ---
 --- `scanned` is every other file the walk finds -- a script, a README,
---- in cosmic's own tree everything under `ci/` -- fingerprinted like
+--- in cosmic's own tree everything under `internal/ci/` -- fingerprinted like
 --- `tool`, without the bytes, and read only to find the TODOs it holds
 --- (see `todos`): the build consumes none of it. A file over
 --- [`internal.build.work`]'s `scanned_limit` is left out, as data rather than text.

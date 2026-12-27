@@ -2406,7 +2406,7 @@ local function select_tests(ctx: Run): integer?
   -- A share of the whole suite writes the C functions its tests did not
   -- enter where COSMIC_TEST_UNENTERED names a file: a function no share
   -- entered is one the whole suite does not, which a join of every
-  -- share's file finds (CI's merge queue, ci/unentered.tl).
+  -- share's file finds (CI's merge queue, internal/ci/unentered.tl).
   local unentered_out = Env.read("COSMIC_TEST_UNENTERED") or ""
   ctx.unentered_out = if shard ~= nil and #selectors == 0 and unentered_out ~= "" then unentered_out else nil end
   -- Said after the sandbox, last on the summary line, whichever verdict.
@@ -2703,7 +2703,7 @@ local function look_up_verdicts(ctx: Run)
   local parts: mut {{string}} = {}
   if rec.shared ~= nil or census_asked == true then
     parts = {
-      -- As ci/host_id.tl names CI's verdict cache.
+      -- As internal/ci/host_id.tl names CI's verdict cache.
       { "host kernel", declared_key.host_kernel() },
       { "host", assert(rec.host):sub(1, 12) },
       { "system", (rec.system or ""):sub(1, 12) },

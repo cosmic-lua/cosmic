@@ -484,8 +484,8 @@ the network beyond loopback has no key and runs every time. An unchanged applica
 changed core or runtime basis. Verdict and coverage history live only in
 `build.db` and are bounded.
 
-The fixtures under [`ci/fixtures`](../../../ci/fixtures/), run by the pinned CI
-driver in isolated projects (see [`ci`](../../../ci/)'s own README), with
+The fixtures under [`internal/ci/fixtures`](../../../internal/ci/fixtures/), run by the pinned CI
+driver in isolated projects (see [`ci`](../../../internal/ci/)'s own README), with
 `format_test.c` and the helpers under [`test/portable`](../../../test/portable/),
 divide the runtime contract into observable boundaries:
 
@@ -503,7 +503,7 @@ divide the runtime contract into observable boundaries:
   core-change refusal.
 - `identity_test.tl` moves one working database through release and
   checked contexts and proves which verdicts run or stand.
-- the pinned CI driver ([`ci/orchestration.tl`]) snapshots the raw working
+- the pinned CI driver ([`internal/ci/orchestration.tl`]) snapshots the raw working
   database as each suite ends. Integrity checks use
   disposable copies, so inspection cannot recover or alter captured bytes.
 
@@ -613,7 +613,6 @@ manifest: names the running core
 [`artifact.portable_prefix`]: ../../../internal/build/artifact.tl
 [`artifact.program`]: ../../../internal/build/artifact.tl
 [`Child.start`]: ../../../cosmic/child/init.tl
-[`ci/orchestration.tl`]: ../../../ci/orchestration.tl
 [`Compress.encode`]: ../../../cosmic/compress.tl
 [`core/bridge.lua`]: ../../../core/bridge.lua
 [`core/check.h`]: ../../../core/check.h
@@ -621,6 +620,7 @@ manifest: names the running core
 [`embed.tree`]: ../../../internal/build/embed.tl
 [`internal.build.artifact.trusted_prefix`]: ../../../internal/build/artifact.tl
 [`internal/build/wasm.zig`]: ../../../internal/build/wasm.zig
+[`internal/ci/orchestration.tl`]: ../../../internal/ci/orchestration.tl
 [`Proc.executable()`]: ../../../cosmic/proc.tl
 [`Proc.relaunch`]: ../../../cosmic/proc.tl
 [`reboot.every_core_into`]: ../../../internal/build/reboot.tl

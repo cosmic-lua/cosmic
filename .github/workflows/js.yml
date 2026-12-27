@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "js",
 
@@ -14,7 +14,7 @@
       types: ["opened", "synchronize", "reopened"],
       paths: [
         ".github/workflows/js.yml",
-        "ci/testdata/wasm/cmd/kept/**",
+        "internal/ci/testdata/wasm/cmd/kept/**",
         "cmd/cosmic/pack.tl",
         "core/wasm/**",
         "js/**",
@@ -66,7 +66,7 @@
           uses: "./.github/actions/leg-setup",
           with: {leg: "linux-x86_64"},
         },
-        {name: "build and boot", "working-directory": "ci", run: "cosmic-ci platform boot"},
+        {name: "build and boot", run: "cosmic-ci platform boot"},
         {
           name: "lay out a page",
           if: "github.event_name == 'pull_request'",
@@ -129,7 +129,7 @@
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
-          with: {"sparse-checkout": "ci/testdata/wasm\ncore/wasm\n", "persist-credentials": false},
+          with: {"sparse-checkout": "internal/ci/testdata/wasm\ncore/wasm\n", "persist-credentials": false},
         },
         {
           name: "download the page",

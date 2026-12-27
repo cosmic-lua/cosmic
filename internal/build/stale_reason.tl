@@ -51,7 +51,7 @@ end
 --- binary does not carry as the tree has them: those it carries with
 --- other source first (an edit), then those it lacks (a new module), each
 --- part in path order, and how many of the tree's it compared. Only what a tool is made of counts
---- ([`identity.is_tool`], the `tool` table), a template's module too: a module under `ci/`, which
+--- ([`identity.is_tool`], the `tool` table), a template's module too: a module under `internal/ci/`, which
 --- no tool carries, is no reason for one to be stale. An empty list
 --- where none moved. Nil and "" where the tree cannot be read; nil and
 --- the reason where the binary holds a module without its source

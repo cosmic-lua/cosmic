@@ -66,7 +66,7 @@ end
 
 --- Where this project keeps its copies of zig's release tarballs: the
 --- GitHub release `zig-<version>`, which zig-copy.yml
---- makes once bin/zig.pin on main names the version (ci/zig_copy.tl). It
+--- makes once bin/zig.pin on main names the version (internal/ci/zig_copy.tl). It
 --- is asked first: a host that reached GitHub for the bootstrap release
 --- reaches it too, and ziglang.org may serve a few hundred KB/s. A
 --- version with no copy yet costs an attempt a round, so until the copy
@@ -341,7 +341,7 @@ end
 function ZigFetch.main(argv: {string}): integer
   local cache, install, version, host = argv[1], argv[2], argv[3], argv[4]
   if cache == nil or install == nil or version == nil or host == nil then
-    -- TODO: write to Fs.stdout once ci/cosmic-driver.pin names a release
+    -- TODO: write to Fs.stdout once internal/ci/cosmic-driver.pin names a release
     -- whose Fs.File has write: this file runs on the pinned release.
     local _, _ = Stream.to_fd(1):write(
       "usage: internal/build/zig_fetch.tl <cache> <install> <version> <host> <sha256>")

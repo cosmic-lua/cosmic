@@ -1852,33 +1852,32 @@ local function test_places_follow_the_source_they_were_read_from()
   assert(again == edited, again)
 end
 
---- `ci/` is part of cosmic's own tree: staging it records its modules, but not a stale `ci/o`, a build directory from when
---- ci/ was a tree of its own, and deriving inputs from what was staged yields its modules too.
-local function test_own_tree_staging_reads_ci_but_not_a_stale_build_directory()
+--- `internal/ci/` is part of cosmic's own tree: staging it records its modules, and deriving inputs from what was staged
+--- yields them too.
+local function test_own_tree_staging_reads_the_ci_driver()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-skip-ci-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang",
       "patch/lua", "vendor/lua", "bin",
-      "ci", "ci/o" }) do
+      "internal/ci" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
   end
   assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
   assert(Fs.write(root .. "/internal/build/importer.tl",
     "local record importer\nend\nreturn importer\n"))
-  assert(Fs.write(root .. "/ci/probe_test.tl",
+  assert(Fs.write(root .. "/internal/ci/probe_test.tl",
     "local function test_probe()\n  assert(true)\nend\n"))
-  assert(Fs.write(root .. "/ci/o/stale.tl", "return 1\n"))
 
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   local staged = assert(handle.db:rows(
-    "SELECT path FROM files WHERE path GLOB 'ci/*' ORDER BY path"))
-  assert(#staged == 1 and assert(staged[1]):text(1) == "ci/probe_test.tl", "staging did not record ci/ alone: " ..
+    "SELECT path FROM files WHERE path GLOB 'internal/ci/*' ORDER BY path"))
+  assert(#staged == 1 and assert(staged[1]):text(1) == "internal/ci/probe_test.tl", "staging did not record internal/ci/ alone: " ..
       tostring(#staged))
 
   assert(importer.derive(handle))
   local inputs = assert(handle.db:rows(
-    "SELECT file FROM inputs WHERE file GLOB 'ci/*'"))
-  assert(#inputs == 1, "derived inputs did not include the module under ci/: " .. tostring(#inputs))
+    "SELECT file FROM inputs WHERE file GLOB 'internal/ci/*'"))
+  assert(#inputs == 1, "derived inputs did not include the module under internal/ci/: " .. tostring(#inputs))
   work.close(handle)
 end
 

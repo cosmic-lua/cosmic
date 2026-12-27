@@ -832,11 +832,11 @@ docker run --security-opt systempaths=unconfined \
 - `seccomp=unconfined` drops all of Docker's profile. Its default with
   only `unshare`, `mount`, `umount2`, `mount_setattr`, `open_tree`,
   `move_mount` and `pivot_root` added is enough, and better,
-  as [`ci/leg_container.tl`] does.
+  as [`internal/ci/leg_container.tl`] does.
 - A host with AppArmor (Ubuntu, Debian) also needs
   `--security-opt apparmor=PROFILE`: Docker's profile with `mount`,
   `umount`, `pivot_root` and `userns` allowed, as
-  [`ci/leg_container.tl`] loads. Where the host's
+  [`internal/ci/leg_container.tl`] loads. Where the host's
   `kernel.apparmor_restrict_unprivileged_userns` is 1, set it to 0,
   which lifts that restriction for every program on the host.
 
@@ -849,7 +849,6 @@ refuses that mount, and so the start fails. A start as root needs
 `-v repo:/repo -v home:/root`. The container's root is then close to
 the host's root, so do this only on a machine you can lose.
 
-[`ci/leg_container.tl`]: ../../ci/leg_container.tl
 [`cosmic.agent.judge`]: ../../cosmic/agent/judge.tl
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
@@ -873,3 +872,4 @@ the host's root, so do this only on a machine you can lose.
 [`Host.write`]: ../../cosmic/agent/host.tl
 [`Host`]: ../../cosmic/agent/host.tl
 [`Http.fetch`]: ../../cosmic/http/init.tl
+[`internal/ci/leg_container.tl`]: ../../internal/ci/leg_container.tl

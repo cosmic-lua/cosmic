@@ -18,7 +18,7 @@
 ---
 --- internal/build/zig.tl and bin/cosmic run this file standalone on the bootstrap
 --- release ([`main`]), so it uses nothing of the standard library that
---- release ([`ci/cosmic-driver.pin`]) lacks. internal/build/zig.tl spells the
+--- release ([`internal/ci/cosmic-driver.pin`]) lacks. internal/build/zig.tl spells the
 --- lock's names itself, which internal/build/paths_test.tl holds to [`Layout`].
 
 local Env = require("cosmic.env")
@@ -358,7 +358,7 @@ end
 
 --- Writes the line `text` to the descriptor `fd`: whether all of it went,
 --- and why not.
--- TODO: write to Fs.stdout and Fs.stderr once ci/cosmic-driver.pin names
+-- TODO: write to Fs.stdout and Fs.stderr once internal/ci/cosmic-driver.pin names
 -- a release whose Fs.File has write: this file runs on the pinned release.
 local function put(fd: integer, text: string): boolean, string
   local wrote, why = sys.write(fd, text)

@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 #
 # What each of ci.yml's leg jobs, and macos.yml's, does after its suites, before its
 # saves: keep a failed run's diagnostics, remove a Linux leg's container, say again what
@@ -10,8 +10,7 @@
 # job's status from `status`, under `always()`.
 #
 # Neither a job's `defaults.run` nor its `working-directory` reaches a
-# composite action's steps (cosmic-driver's header), so each says its own:
-# the driver's steps say `ci`.
+# composite action's steps (cosmic-driver's header), so each says its own.
 {
   name: "leg-teardown",
   description: "Keep a failed CI leg's diagnostics, remove its container and move its tree back",
@@ -61,23 +60,21 @@
       },
       # As late as the tree is in place, so that a failed job's log ends
       # near why it failed: the lines its failed commands said of that
-      # (ci/failures.tl), and where the job was ended under a
+      # (internal/ci/failures.tl), and where the job was ended under a
       # command, the end of what that command said. On the runner, since a
       # leg's container is gone by now.
       {
         name: "say again what failed",
         if: "always() && inputs.status != 'success' && inputs.setup == 'success'",
-        "working-directory": "ci",
         shell: "sh",
         run: "cosmic-ci failures",
       },
       # Before checkout's post step, whose git refuses the repository at
       # another path, and before the saves, whose paths actions/cache
-      # names relative to the workspace (ci/place_tree.tl).
+      # names relative to the workspace (internal/ci/place_tree.tl).
       {
         name: "move the tree back to where it was checked out",
         if: "always() && inputs.setup == 'success'",
-        "working-directory": "ci",
         shell: "sh",
         run: "cosmic-ci place-tree restore",
       },

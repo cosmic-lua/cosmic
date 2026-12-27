@@ -362,7 +362,7 @@ local function run(argv: {string}, program: string): integer
     complain(tostring(wtrouble))
     return 1
   end
-  -- TODO: write to Fs.stdout once ci/cosmic-driver.pin names a release
+  -- TODO: write to Fs.stdout once internal/ci/cosmic-driver.pin names a release
   -- whose Fs.File has write: this file runs on the pinned release.
   local _, _ = Stream.to_fd(1):write("result: " .. directory .. "/result.json\n")
   return 0

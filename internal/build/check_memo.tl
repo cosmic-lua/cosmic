@@ -47,7 +47,7 @@
 --- past `kept_bytes` the least lately used go first. The place
 --- ([`check_memo.shared_path`]) is the cache directory's whether or not
 --- `COSMIC_BUILD_CACHE` moves the compiles, so CI, which moves them, keeps
---- these apart (ci/checks_seal.tl); with it `0`, a run shares no
+--- these apart (internal/ci/checks_seal.tl); with it `0`, a run shares no
 --- rows, as a test's worker does not.
 local artifact = require("internal.build.artifact")
 local Clock = require("cosmic.clock")

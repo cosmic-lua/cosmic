@@ -1,12 +1,12 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 #
 # The pinned CI driver, for a job that runs it: restores the bootstrap
-# cache, keyed by ci/cosmic-driver.pin, then runs
-# ci/stage.tl on it: bin/cosmic-bootstrap checks what was restored
+# cache, keyed by internal/ci/cosmic-driver.pin, then runs
+# internal/ci/stage.tl on it: bin/cosmic-bootstrap checks what was restored
 # against the pin and fetches it where it is missing, and stage.tl puts it
 # on the job's PATH as cosmic-driver, with the CI driver as cosmic-ci (run
-# on it from a staged copy of ci/). A job uses it after its checkout,
+# on it from a staged copy). A job uses it after its checkout,
 # as one step; one that later asks whether the driver is there gives it
 # `id: driver` and reads its outcome.
 #
@@ -20,11 +20,11 @@
 # what a step passes this action.
 {
   name: "cosmic-driver",
-  description: "Restore, verify and put on PATH the CI driver ci/cosmic-driver.pin names",
+  description: "Restore, verify and put on PATH the CI driver internal/ci/cosmic-driver.pin names",
 
   inputs: {
     "zig-cache": {
-      description: "true to also point the job's later steps at the zig caches ci.yml's platform job restores (ci/stage.tl zig-cache)",
+      description: "true to also point the job's later steps at the zig caches ci.yml's platform job restores (internal/ci/stage.tl zig-cache)",
       required: false,
       default: "false",
     },
@@ -44,7 +44,7 @@
         uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
         with: {
           path: "${{ runner.temp }}/cache/cosmic/bootstrap",
-          key: "cosmic-bootstrap-${{ hashFiles('ci/cosmic-driver.pin') }}",
+          key: "cosmic-bootstrap-${{ hashFiles('internal/ci/cosmic-driver.pin') }}",
         },
       },
 
@@ -52,9 +52,8 @@
       # other users may write.
       {
         name: "bootstrap the pinned CI driver",
-        "working-directory": "ci",
         shell: "sh",
-        run: "umask 022 && COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" ../bin/cosmic-bootstrap --standalone stage.tl${{ inputs.zig-cache == 'true' && ' zig-cache' || '' }}",
+        run: "umask 022 && COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" bin/cosmic-bootstrap --standalone internal/ci/stage.tl${{ inputs.zig-cache == 'true' && ' zig-cache' || '' }}",
       },
 
       # After the bootstrap has fetched and verified what was missing.
@@ -64,7 +63,7 @@
         uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
         with: {
           path: "${{ runner.temp }}/cache/cosmic/bootstrap",
-          key: "cosmic-bootstrap-${{ hashFiles('ci/cosmic-driver.pin') }}",
+          key: "cosmic-bootstrap-${{ hashFiles('internal/ci/cosmic-driver.pin') }}",
         },
       },
     ],

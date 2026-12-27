@@ -32,7 +32,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "/bin/sh", letters = "
 
 --- Each step of a worker on standard error, with the ms since the module loaded: a failed test's report shows the end
 --- of what it printed, so a test that timed out says where it stopped. On macOS a worker test now and then runs
---- past its bound (ci/flaky-tests.md, 2026-11-25), and only these lines can say in which step.
+--- past its bound (internal/ci/flaky-tests.md, 2026-11-25), and only these lines can say in which step.
 local STEP_START = Clock.monotonic_ns()
 local function step(what: string)
   local _, _ = Fs.stderr:write("step " .. tostring((Clock.monotonic_ns() - STEP_START) // 1000000) .. " ms: " ..

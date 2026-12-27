@@ -1,5 +1,5 @@
 --- What signs an eval's asks in to the Claude API: ANTHROPIC_API_KEY, or the access token in the file
---- ANTHROPIC_AUTH_TOKEN_FILE names, which `cosmic-ci identity-run` (ci/identity.tl) writes anew every few minutes. Each
+--- ANTHROPIC_AUTH_TOKEN_FILE names, which `cosmic-ci identity-run` (internal/ci/identity.tl) writes anew every few minutes. Each
 --- ask is a process of its own, and an identity token signs in one process alone, so federation's own variables would
 --- not do.
 local Fs = require("cosmic.fs")

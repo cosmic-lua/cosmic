@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "publish prerelease",
 
@@ -30,22 +30,22 @@
 
   permissions: {contents: "read"},
 
-  # What a job that runs only the pinned CI driver checks out: ci/, and
+  # What a job that runs only the pinned CI driver checks out: internal/ci/, and
   # what the cosmic-driver action and its script read. One list for the
   # two such jobs, which internal/build/workflows_test.tl reads through this
   # value as it reads one written in the step.
   env: {
-    DRIVER_FILES: "/ci/\n/bin/cosmic-bootstrap\n/.github/actions/cosmic-driver/\n",
+    DRIVER_FILES: "/cmd/ci/\n/internal/ci/\n/bin/cosmic-bootstrap\n/.github/actions/cosmic-driver/\n",
   },
 
   jobs: {
     # Reads main's newest runs, its tip and the newest releases, never the
-    # event, and does what is due (ci/prerelease_next.tl): starts a full run
+    # event, and does what is due (internal/ci/prerelease_next.tl): starts a full run
     # of main, re-runs a failed one's failed jobs once, and names a green one
     # that is not published to `publish`. A run's head_branch is the name of
     # the ref it ran on, so a run dispatched on a tag named main shows `main`
-    # as well; `publish` would then run that tag's ci/ with a write token, and
-    # `attest` sign its products as main's. So this job runs main's own ci/ (a
+    # as well; `publish` would then run that tag's internal/ci/ with a write token, and
+    # `attest` sign its products as main's. So this job runs main's own internal/ci/ (a
     # workflow_run's and a schedule's checkout is main's tip), and names only
     # a run whose commit is in the history of the branch main. It runs no byte
     # any run made. Its token's `actions: write` could cancel or delete runs
@@ -80,7 +80,6 @@
         {
           name: "start, retry or name a full run of main",
           id: "next",
-          "working-directory": "ci",
           env: {
             GH_TOKEN: "${{ github.token }}",
             REPOSITORY: "${{ github.repository }}",
@@ -115,20 +114,20 @@
       },
       steps: [
         # The job checks out, from the commit it publishes, only what the
-        # pinned CI driver needs: ci/ (the driver runs a staged copy
+        # pinned CI driver needs: internal/ci/ (the driver runs a staged copy
         # of it, keeping its database outside the checkout), bin/cosmic-bootstrap, and the
         # script and the local action that run it (not cone mode, which
         # would add the root's files), and keeps no credential in the
         # checkout. Beyond the actions, the job runs only the scripts that
-        # fetch the driver and verify it against ci/cosmic-driver.pin's
+        # fetch the driver and verify it against internal/ci/cosmic-driver.pin's
         # digest, the driver itself, and one `sh` step that removes the
         # downloaded products and sleeps before the download's second try.
         # The write token reaches only the driver's publish step, where
-        # ci/github_api.tl sends it to the GitHub API and the
+        # internal/ci/github_api.tl sends it to the GitHub API and the
         # release upload host and no other. Of the candidate bytes the job
         # downloads, only the staged executable is run, once, with `help`,
         # in a sandbox that lets it write its own cache alone
-        # (ci/prerelease.tl's smoke), so it cannot change the files
+        # (internal/ci/prerelease.tl's smoke), so it cannot change the files
         # that set a later step's environment or the driver that step runs.
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
@@ -175,7 +174,6 @@
 
         {
           name: "verify and stage the tested product",
-          "working-directory": "ci",
           env: {
             PRODUCTS: "${{ runner.temp }}/products",
             RELEASE: "${{ runner.temp }}/release",
@@ -189,7 +187,6 @@
         {
           name: "publish or verify the immutable prerelease",
           id: "publish",
-          "working-directory": "ci",
           env: {
             GH_TOKEN: "${{ github.token }}",
             REPOSITORY: "${{ github.repository }}",

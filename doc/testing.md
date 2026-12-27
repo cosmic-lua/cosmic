@@ -232,7 +232,7 @@ many seconds have passed since the run began. As with `--bail`, the
 tests already running finish and keep their verdicts, a test never
 started keeps none, and the run fails, saying how many did not run. CI's
 suites set it under the bound each suite is held to
-(ci/orchestration.tl), so a suite of main's push or a
+(internal/ci/orchestration.tl), so a suite of main's push or a
 scheduled run that runs out of time still keeps the verdicts it reached,
 and the next run stands on them.
 
@@ -777,7 +777,7 @@ and runs every test it selects on it, whatever they require.
 ### CI legs
 
 Each CI leg promises a list of requirements in
-[`ci/capabilities.json`]. Add a name to a leg's list in the same
+[`internal/ci/capabilities.json`]. Add a name to a leg's list in the same
 change where a module first requires it. `bin/cosmic check .`
 fails a requirement no leg promises, because a module that is n/a or
 skipped on every leg runs nowhere. No leg promises `root`,
@@ -816,7 +816,7 @@ passes having checked nothing.
 one of the `requires` names, such as `"nest"`. In a leg's run or a held
 run (`COSMIC_CI_REQUIRE_SANDBOX=1` or
 `COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
-name in ci/capabilities.json. A skip for a promised host
+name in internal/ci/capabilities.json. A skip for a promised host
 fact cannot hide lost coverage. A skip with no `need`, or for a name
 the leg does not promise, stays a skip.
 
@@ -1113,8 +1113,8 @@ on the scheduled run and a manual run of main, in four shares at once
 `-4`) on a manual run of a branch, and one share of four on a train
 (`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
-(ci/README.md's "what runs where"). A pull request runs so the test modules it
-changed ([`ci/changed_tests.tl`]). `bin/cosmic test --check-types` runs
+(internal/ci/README.md's "what runs where"). A pull request runs so the test modules it
+changed ([`internal/ci/changed_tests.tl`]). `bin/cosmic test --check-types` runs
 it anywhere.
 
 The wraps add more work to some code than to other code, so a speed test
@@ -1182,7 +1182,7 @@ the full contract.
   100 bytes: the wide loops of the core's C read 32 or 64 at a time, some
   only after the first 16, and a short input does not enter them. To have that
   core on Ubuntu 24.04 (x86_64), run
-  `sudo bin/cosmic-bootstrap --standalone ci/address_sanitizer.tl`, then
+  `sudo bin/cosmic-bootstrap --standalone internal/ci/address_sanitizer.tl`, then
   `bin/zig build sanitized -Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a`,
   then the build directory's `sanitized/bin/cosmic test --fuzz-deep` with
   the tests to fuzz and `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker
@@ -1420,7 +1420,7 @@ The limits are a test's on a four-core x86-64 host. A slower host says how
 many times slower it is with `COSMIC_TEST_SLOWDOWN` (a whole number, 1 by
 default), and each test's limit, a module's own included, is that many times
 longer there. CI's macOS and linux-aarch64 legs set it (`slowdowns` in
-ci/orchestration.tl), so a test that takes 2 s here is not ended at 10 s on a
+internal/ci/orchestration.tl), so a test that takes 2 s here is not ended at 10 s on a
 loaded runner, and a test that outgrows its limit still fails here first. A
 `cosmic test` that a test starts is not given it: the test names the limits
 it holds that run to.
@@ -1701,8 +1701,6 @@ Other rules:
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`Child.Options`]: ../cosmic/child/init.tl
-[`ci/capabilities.json`]: ../ci/capabilities.json
-[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`Clock.sleep`]: ../cosmic/clock.tl
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
@@ -1794,6 +1792,8 @@ Other rules:
 [`internal/build/test_key.tl`]: ../internal/build/test_key.tl
 [`internal/build/test_state.tl`]: ../internal/build/test_state.tl
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
+[`internal/ci/capabilities.json`]: ../internal/ci/capabilities.json
+[`internal/ci/changed_tests.tl`]: ../internal/ci/changed_tests.tl
 [`Json.diff`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.check_programs`]: ../lang/check_programs.tl

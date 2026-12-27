@@ -1,4 +1,4 @@
-// Checks worker.mjs in Cloudflare's own runtime on this machine, with ci/testdata/wasm/cmd/worker as the program:
+// Checks worker.mjs in Cloudflare's own runtime on this machine, with internal/ci/testdata/wasm/cmd/worker as the program:
 //
 //   node core/wasm/worker_check.mjs WRANGLER [PORT]
 //
@@ -158,7 +158,7 @@ const raw = (path, headers) => new Promise((done, failed) => request(at + path, 
 try {
   await cuts();
   await asks();
-  cpSync(`${tree}/ci/testdata/wasm`, `${folder}/program`, {recursive: true});
+  cpSync(`${tree}/internal/ci/testdata/wasm`, `${folder}/program`, {recursive: true});
   execFileSync(`${tree}/bin/cosmic`, ['build', '--arch', 'wasi-wasm32', '-o', `${folder}/out`, 'cmd/worker'], {cwd: `${folder}/program`, stdio: 'inherit'});
   await alone(readFileSync(`${folder}/out/worker`));
   mkdirSync(`${folder}/worker`);

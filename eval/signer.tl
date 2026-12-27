@@ -3,7 +3,7 @@
 ---
 ---     ANTHROPIC_AUTH_TOKEN_FILE=FILE bin/cosmic eval/signer.tl -- COMMAND [ARG...]
 ---
---- `cosmic-ci identity-run` (ci/identity.tl) keeps a token in FILE that lives about 10 minutes, and an agent that solves
+--- `cosmic-ci identity-run` (internal/ci/identity.tl) keeps a token in FILE that lives about 10 minutes, and an agent that solves
 --- a task takes longer: it would hold the token it started with, and be refused halfway. The command gets
 --- ANTHROPIC_BASE_URL, this server's address, and ANTHROPIC_API_KEY, a word made for this run that opens this server
 --- alone. So neither an agent nor what it runs ever holds the real token.

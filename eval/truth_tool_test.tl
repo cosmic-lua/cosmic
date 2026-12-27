@@ -15,7 +15,7 @@ Test.policy{
     { path = "doc/guides/", letters = "r" },
     { path = "internal/", letters = "r" },
     { path = "lang/", letters = "r" },
-    { path = "ci/", letters = "r" },
+    { path = "internal/ci/", letters = "r" },
     { path = "cmd/", letters = "r" },
   },
 }

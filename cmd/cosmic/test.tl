@@ -47,7 +47,7 @@ local deadline_variable <const>: Env.Name = "COSMIC_TEST_DEADLINE"
 local default_timeout_s = 10
 --- The default for a checked run -- `--check-types`, or a run on the checked core -- whose checks make a test
 --- slower (the checked core about 3 times over the suite and 5.5 times for a compile-heavy module). It is the limit
---- CI's checked legs run under (ci/orchestration.tl's `checked_suite_test_timeout_s` and
+--- CI's checked legs run under (internal/ci/orchestration.tl's `checked_suite_test_timeout_s` and
 --- `checked_narrowing_test_timeout_s`), so a checked run on a four-core host does not end tests at 10 s that CI's
 --- checked legs pass. A `cosmic test` a test starts on the checked core has it too; one a `--check-types` run's
 --- test starts on a release core does not ([`Test.environment`] passes neither variable on).
