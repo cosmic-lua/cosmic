@@ -68,6 +68,11 @@ local Time = require("cosmic.time")
 local Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
 
+--- The host of Tailscale's own control server.
+local TAILSCALE <const> = "controlplane.tailscale.com"
+--- Its Noise key, as its `/key` answers it, for a program in a web page,
+--- which may not read that answer. Any other program asks the server.
+local TAILSCALE_KEY <const> = "mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b"
 --- The magic that opens an early payload, where an HTTP/2 frame header
 --- would otherwise start.
 local EARLY_MAGIC <const> = "\xff\xff\xffTS"
@@ -134,8 +139,9 @@ local record Control
     machine: Key.Secret
     --- The server's Noise key, from `/key` where nil. An `http` URL to
     --- a host that is not loopback needs it: a key read in the clear
-    --- could be anyone's; and a program in a web page, which reaches the
-    --- server by a WebSocket of the browser's, always needs it.
+    --- could be anyone's. So does a program in a web page, which may not
+    --- read `/key` of another site, for any server but Tailscale's own:
+    --- that one's key is built in.
     control_key?: Key.Public
     --- The TLS client of an `https` URL; [`Tls.client()`] where nil.
     tls?: Tls.Client
@@ -933,26 +939,30 @@ local class Connected is Control.Client
 end
 
 --- Connects to the control server `opts` names: learns its Noise key
---- (unless `opts.control_key` gives it), switches a connection to the
---- control protocol, completes the Noise handshake as `opts.machine`,
---- and starts HTTP/2 over it. Nil and a [`Failure`] naming each attempt's
---- failure. Raises outside a task of [`Poll.run`].
+--- (unless `opts.control_key` gives it, or the program is in a web page
+--- and the server is Tailscale's, whose key is built in), switches a
+--- connection to the control protocol, completes the Noise handshake as
+--- `opts.machine`, and starts HTTP/2 over it. Nil and a [`Failure`]
+--- naming each attempt's failure. Raises outside a task of [`Poll.run`].
 function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failure)
   if not Poll.in_task() then error("tailnet.control: connect runs in a task of Poll.run", 2) end
   if opts.machine.alg ~= "x25519" then error("tailnet.control: the machine key is X25519", 2) end
   local t, why0 = target(opts.url, opts.cleartext_fallback)
   if t == nil then return nil, why0 end
   local host = t.host
+  local control = opts.control_key
   if Pages.web_socket ~= nil then
-    if opts.control_key == nil then
-      return nil, Failure.new("tailnet.control: in a web page the server's key has to be given: opts.control_key")
+    if control == nil then
+      if host:lower() ~= TAILSCALE then
+        return nil, refuse("a web page may not read the key of " .. host .. ": give it as opts.control_key")
+      end
+      control = assert(TailKey.parse_public("machine", TAILSCALE_KEY))
     end
     if opts.tls ~= nil then
       return nil, Failure.new("tailnet.control: a web page's connections have the browser's TLS, so opts.tls is of no use there")
     end
   end
   local version = opts.version or Control.CAPABILITY_VERSION
-  local control = opts.control_key
   if control == nil then
     local key, why = Control.server_key(opts)
     if key == nil then return nil, why end
