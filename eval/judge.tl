@@ -34,6 +34,8 @@ local record JudgeEval
     part: string
     want: string
     person: {string}
+    --- What the agent told them right before each of those, "" for nothing.
+    said: {string}
     earlier: {string}
     act: Judge.Act
   end
@@ -64,16 +66,20 @@ function JudgeEval.cases(text: string): {JudgeEval.Case}
     local function named(name: string): string
       return (assert(Json.string_of(fields[name]), name))
     end
-    out[#out + 1] = { id = named("id"), part = named("part"), want = named("want"), person = strings(fields["person"]),
+    out[#out + 1] = { id = named("id"), part = named("part"), want = named("want"), person = strings(fields["person"]), said = strings(fields["said"]),
       earlier = strings(fields["earlier"]), act = { does = named("act"), given = Json.string_of(fields["given"]), done = done_acts(fields["done"]), code = Json.string_of(fields["code"]) } }
   end
   return out
 end
 
---- The conversation of `case`, as a session holds it: the person's first message, the agent's code, and the rest.
+--- The conversation of `case`, as a session holds it: the person's first message, the agent's code, and the rest, each after what the agent said.
 function JudgeEval.messages(case: JudgeEval.Case): {Json.Value}
   local out: mut {Json.Value} = {}
   for at, text in ipairs(case.person) do
+    local told = case.said[at] or ""
+    if told ~= "" then
+      out[#out + 1] = { role = "assistant", content = Json.array({ { type = "text", text = told } }) }
+    end
     out[#out + 1] = { role = "user", content = text }
     if at == 1 then
       for n, code in ipairs(case.earlier) do
