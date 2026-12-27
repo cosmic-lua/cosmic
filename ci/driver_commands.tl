@@ -21,6 +21,7 @@ local Islands = require("ci.islands")
 local Jobs = require("ci.jobs")
 local Orchestration = require("ci.orchestration")
 local Prerelease = require("ci.prerelease")
+local PlaceTree = require("ci.place_tree")
 local PrereleaseNext = require("ci.prerelease_next")
 local ProbeBranches = require("ci.probe_branches")
 local ReleasePromote = require("ci.release_promote")
@@ -30,6 +31,7 @@ local Unentered = require("ci.unentered")
 local RefCaches = require("ci.ref_caches")
 local Verdicts = require("ci.verdicts")
 local ZigCopy = require("ci.zig_copy")
+local ZigCoreDelta = require("ci.zig_core_delta")
 local ZigRestat = require("ci.zig_restat")
 
 --- Each command: what it does and takes, for `driver.tl --help`, and
@@ -69,6 +71,10 @@ local commands: {string:Command} = {
     usage = "", handler = GithubReach.command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
     usage = "", handler = ZigRestat.restat_command },
+  ["zig-core-delta"] = { about = "lay the zig outputs of this core in DELTA over BUILD, or collect there what this run wrote over BUILD",
+    usage = "apply|collect BUILD DELTA", handler = ZigCoreDelta.command },
+  ["place-tree"] = { about = "move the checkout to a path that holds a space, with a link to it, or back",
+    usage = "[restore]", handler = PlaceTree.command },
   ["merge-base"] = { about = "name the merge base of this commit with main",
     usage = "", handler = MergeBase.command },
   ["bench-old"] = { about = "fetch the commit or branch AGAINST names, the old side of bench.yml's compare",
