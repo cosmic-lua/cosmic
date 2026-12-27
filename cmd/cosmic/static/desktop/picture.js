@@ -1,6 +1,5 @@
 // A picture of what a page shows now, for an agent: the page's own copy, drawn by the browser as an image. The page of a file
 // or of an agent makes one of itself, in its frame (frame.html), and the desktop one of a window, or of all of them, with what the pen drew over them.
-import {bare, barred} from './terminal.js';
 
 /** Draws the page as a data: address. `change(copy, twin)` may change the copy first, where `twin(node)` is what stands there for a node of the page, and `cut` is the part that is wanted.
  *  It stands on nothing outside of it, as its text also goes into the frame of a page, which has no other code of ours. */
@@ -61,15 +60,7 @@ async function styles() {
   // It shows the first moment of what moves, and bars that the page may not show.
   return texts.join('\n') + '\n*, ::before, ::after { animation: none !important; transition: none !important; scrollbar-width: none !important; }';
 }
-/** Leaves what looks like a key out of the text in `copy`. */
-function masked(copy) {
-  const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT), blocks = new Map();
-  while (walk.nextNode()) { const node = walk.currentNode, block = node.parentElement.closest('div, p, li, td, pre, h1, h2, h3') ?? node.parentElement; if (!blocks.has(block)) blocks.set(block, []); blocks.get(block).push(node); }
-  for (const nodes of blocks.values()) for (const [node, parts] of barred(nodes)) for (const [from, to] of parts.reverse()) node.data = node.data.slice(0, from) + '…' + node.data.slice(to);
-  for (const node of copy.querySelectorAll('input[value]')) node.setAttribute('value', node.type === 'password' ? '' : bare(node.getAttribute('value')));
-}
-
-/** A picture of the window `w` of `all`, without its title bar, or of the whole desktop. No dialog is in one, as it may show a key, nor the pen. What looks like a key is left out of all but such a page. */
+/** A picture of the window `w` of `all`, without its title bar, or of the whole desktop. No dialog is in one, as it may show a key, nor the pen. */
 export async function pictured(all, w) {
   // The page of a file or of an agent gives its own picture, and that of a site none.
   const seen = w ? [w] : all, inner = new Map(await Promise.all(seen.flatMap(one => [...one.node.querySelectorAll('iframe')].filter(frame => frame.checkVisibility()).map(async frame => {
@@ -88,7 +79,7 @@ export async function pictured(all, w) {
       if (src) stand.src = src; else stand.textContent = '(a page that gives no picture: the body of its window tells what it says)';
       stand.className = frame.className; stand.style.cssText = frame.style.cssText + '; flex: 1; width: 100%; min-height: 0;'; frame.replaceWith(stand);
     }
-    masked(copy);
+    for (const node of copy.querySelectorAll('input[type=password]')) node.setAttribute('value', '');
     const style = document.createElement('style'); style.textContent = css; copy.querySelector('head').append(style);
   }});
   const [, type, body] = /^data:(image\/(?:png|jpeg));base64,(.*)$/.exec(url);

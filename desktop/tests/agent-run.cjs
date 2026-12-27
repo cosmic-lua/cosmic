@@ -21,11 +21,6 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await t.type('open files');await t.idle();
   for(const line of ['cosmic agent ask --continue --model x/y go','cosmic agent ask --model x/y go']){const heard=said.length;snippets.push('print("on")');await t.type(line);await t.idle();ok('told the same: '+line,said.length===heard+1&&t.system()===began,[said.length-heard,t.system().slice(-900)]);}
   await p.evaluate(()=>[...document.querySelectorAll('.window')].filter(w=>!w.querySelector('.term')).forEach(w=>w.querySelector('.close').click()));
-  const {plain,secret}=await t.p.evaluate(async()=>{
-   const {bare}=await import([...performance.getEntriesByType('resource')].map(r=>r.name).find(n=>/terminal\.js/.test(n))??'/terminal.js');
-   const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','DB_PASS='+S,'mysql -p'+S,'curl -ubob:'+S,'postgres://bob:p@'+S+'@db','machine h password '+S,'-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));
-   const plain=['~ $ cosmic agent ask "what can you see?"','stars.csv  sky.tl  3 files','ls projects/2026/notes/readme.md','cosmic agent key anthropic','https://use.cosmic.as/your-terminal'].filter(l=>bare(l)!==l);return {plain,secret};});
-  ok('keeps keys out of what it is told',!secret.length&&!plain.length,{secret,plain});
   await is('looks','for _, w in ipairs(rows()) do print(w.window, w.kind, w.title) end',[],/terminal/);
   await is('arranges','ctl(front().window, "place 10 20 500 300")\nlocal g = front()\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);
   await p.setViewportSize({width:390,height:800});
@@ -48,7 +43,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('nor by the node itself',`d.shell({line="echo 'print(require(\\"cosmic.tailscale\\").connect()!:ping(\\"100.64.0.1\\"))' > ping.tl"})\nlocal r = d.shell({line="cosmic ping.tl", seconds=20})\nprint(r.status, r.output)`,[],/not on a tailnet yet/);
   await is('sees how the tailnet stands','local r = d.shell({line="cosmic tailscale status", seconds=20})\nprint(r.status, r.output)',[],/^1\s+Stopped[\s\S]*not on a tailnet yet/);
   await p.evaluate(()=>tab.front().print('BEGIN '+'line of text 12345\n'.repeat(15000)+'export X_KEY=hunter2\n'));
-  await is('reads all of my terminal, but no key',`local t = body("${mine}")\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
+  await is('reads all of my terminal, as it is',`local t = body("${mine}")\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true) ~= nil)`,[],/true\s+true\s+true/);
   await is('one answer for each thing','print(pcall(d.open, {what="http://one.example/"}))\nprint(pcall(d.open, {what="http://one.example/"}))',[false],/did not let the agent/,[/one\.example/]);
   await is('machines','local got = d.machines()\nprint(got.joined, #got.machines)',[],/^false\s+0/);
   await is('opens a site: no','d.open({what="http://glance/?x=1"})',[false],/did not let the agent/,[/http:\/\/glance\/\?x=1/]);

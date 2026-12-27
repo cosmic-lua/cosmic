@@ -2,7 +2,6 @@
 // Ctrl-C, and runs the programs it starts, some of which are windows of this page.
 import {COSMIC} from './kernel.js';
 import {reached} from './agent.js';
-import {bare} from './terminal.js';
 import {Verbs} from './verbs.js';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -24,7 +23,7 @@ const taken = io => new Promise(done => {
     one.took += bytes.length;
     const more = tail + text.decode(bytes, {stream: bytes.length > 0}), room = HEAD_MOST - head.length;
     head += more.slice(0, room); long ||= more.length - room > TAIL_MOST; tail = more.slice(room).slice(-TAIL_MOST);
-    // What is cut may be a part of a key, which nobody could tell.
+    // The cut is between two words, and the end begins with a whole line.
     if (!bytes.length) done(long ? `${head.replace(/\S*$/, '')}\n…\n${tail.replace(/^[^\n]*\n?/, '')}` : head + tail);
   }};
   let head = '', tail = '', long = false;
@@ -191,7 +190,7 @@ export class Shell {
         const line = this.terminal.ran_line, by_hand = this.terminal.by_hand([name, ...words]), text = await taken(io);
         if (text === null) return 130;
         if (!text.trim()) throw new Error('no input');
-        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal, by_hand);
+        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${line.slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal, by_hand);
       }
       case 'tell': {
         const [id, ...rest] = words, text = rest.join(' ');

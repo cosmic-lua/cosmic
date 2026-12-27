@@ -4,7 +4,6 @@
 import {KINDS} from './events.js';
 import {covered} from './look.js';
 import {place} from './kernel.js';
-import {bare} from './terminal.js';
 import {timed} from './measure.js';
 
 /** How long after a press what it does may cost money. */
@@ -132,8 +131,8 @@ export class Asker {
 // Where the browser cannot pause a program: `PAUSES` in core/wasm/host.mjs.
 const UNPAUSED = 'This browser is too old for the files of the windows: /dev/windows and /dev/events are not there, so go by d.picture, and by what d.open and d.draw give. ';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
-  'Before you open a site or reach a host at a port, auto mode weighs it by what the person asked for, or they are asked: either may say no. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
-  'A public site answers only where it lets pages of a browser read it. Where they are signed in to GitHub, the `git push` and `git pr` of your terminal act as them, and so does what a program there sends to api.github.com with its GITHUB_TOKEN; `cosmic agent key github` there signs them in, by a code that you tell them. You cannot see a key. In your terminal every command runs, `cosmic tailscale up`, `cosmic desktop update` and `cosmic desktop feedback` too: where the page asks something there, d.shell returns, and your next line is the answer, but for a key, which the person types. What you start there has no key for a model. ' +
+  'Before you open a site or reach a host at a port, auto mode weighs it by what the person asked for, or they are asked: either may say no. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open. The page asks when you make the call, so make it, and do not ask in words first. ' +
+  'A public site answers only where it lets pages of a browser read it. Where they are signed in to GitHub, the `git push` and `git pr` of your terminal act as them, and so does what a program there sends to api.github.com with its GITHUB_TOKEN; `cosmic agent key github` there signs them in, by a code that you tell them. You cannot see a key that the page keeps. What you read goes to your model, so ask for no key or password: have the person type it, at `read -s NAME` in a terminal, or at `cosmic agent key` for a model. In your terminal every command runs, `cosmic tailscale up`, `cosmic desktop update` and `cosmic desktop feedback` too: where the page asks something there, d.shell returns, and your next line is the answer, but for a key, which the person types. What you start there has no key for a model. ' +
   'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 /** How it learns what is there. Each command is run by desktop/tests/agent-run.cjs, as it stands here. */
 const LOOK = 'You answer in a chat, or in a terminal, at whose prompt a line of plain words comes to you and a command goes to the shell. One to three short sentences are read well there. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. But where they began you by a line such as `cosmic agent ask`, which stands as runs in the ctl of that terminal, what you say is the output of that line, so all that they asked for is in it. ' +
@@ -145,8 +144,8 @@ const LOOK_AT_WINDOWS = ' The windows: `for _, id in ipairs(Fs.list("/dev/window
 const CALLS = ['open', 'app', 'keep', 'draw', 'picture', 'ask', 'agent', 'tell', 'agents', 'style', 'shell', 'machines', 'log', 'measure'];
 
 const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, value)));
-/** What a field of a question may be, and the names of those that none is for. */
-const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /(^|[^a-z]|api|secret|access)keys?\b(?! *(colou?r|word|point|date))|tokens?\b|passw|passphrase|passcode|credential|secret|\b(pin|pat|otp|2fa)\b|one.?time|(recovery|backup|verification) codes?/i;
+/** What a field of a question may be. */
+const FIELDS = ['text', 'long', 'number', 'date', 'yes'];
 
 export class Agent {
   /** `desk` is what the page does for it: windows, open, browse, draw, shell, files, machines, state. `terminal` is the one it
@@ -293,7 +292,7 @@ export class Agent {
   }
   /** What is told of each window, the one in front first. */
   rows() { return this.desk.windows().map(w => this.row(w)); }
-  /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
+  /** All that a window holds. */
   async read({window}) {
     const shut = this.desk.closed.get(window);
     if (shut) { if (!this.page) this.desk.did(this, `read “${shut.title}”`); return {title: shut.title, text: (await this.desk.contents(window))?.body ?? ''}; }
@@ -301,7 +300,7 @@ export class Agent {
     const got = await w.says();
     // An app, as the search, reads for the person.
     if (!this.page) this.desk.did(this, `read “${name}”`);
-    return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
+    return {title: name, ...got};
   }
   /** What the desktop measured of itself. */
   measure({sql}) { return this.desk.measure(sql); }
@@ -443,7 +442,6 @@ export class Agent {
       if (!words(name, 100)) throw new Error('a field has a name, of 1 to 100 characters');
       if (!FIELDS.includes(kind)) throw new Error(`a field is one of ${FIELDS.join(', ')}`);
       if (options && !(options.length <= 100 && options.every(one => words(one, 200)))) throw new Error('a field takes at most 100 options, each of 1 to 200 characters');
-      if (SECRET.test(name)) throw new Error('no field takes a key or a password, which you must not see: tell the person the command for it');
       if (value !== undefined && value.length > 10_000) throw new Error('a value holds 10000 characters at most');
     }
     talk.chat.asks({text, choices, fields});
@@ -525,8 +523,6 @@ export class Agent {
       w.chat.say(say).catch(error => w.chat.note(error.message));
       return {window};
     }
-    // The agent must see no key: what looks like one goes with a second press alone.
-    if (here && bare(say) !== say && this.warned !== say) { this.warned = say; throw new Error('this may be a key or a password, which the agent would see and send to its model. It is not sent yet. If it is none, press again'); }
     await this.pays();
     this.desk.say(this, w, say); if (!here) this.desk.did(this, `wrote to “${w.name}”`, w);
     return {window};
