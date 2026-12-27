@@ -5,7 +5,6 @@
 --- its address with `.md` after it gives as it is, for a program. A script, pages.js, only searches: it reads
 --- `names.json`, which says where each name is, and it takes a name that has no page of its own (`docs/Csv.decode`) there.
 
-local Array = require("cosmic.array")
 local DocsBook = require("cmd.cosmic.docs_book")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -13,7 +12,6 @@ local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
-local Store = require("cosmic.store")
 local link_resolve = require("internal.build.link_resolve")
 
 local record Pages
@@ -152,8 +150,7 @@ end
 --- page. How many pages there are, or nil and why not.
 --- @entry desktop/programs.sh
 function Pages.write(folder: string): (integer) | (nil, Failure)
-  local databases = Store.databases()
-  local book, why = DocsBook.read(Array.at(databases, #databases))
+  local book, why = DocsBook.own()
   if book == nil then return nil, why end
   local count = 0
   local function put(path: string, from: string): (true) | (nil, Failure)

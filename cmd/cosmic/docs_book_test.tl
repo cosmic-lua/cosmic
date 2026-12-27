@@ -11,14 +11,9 @@ local link_resolve = require("internal.build.link_resolve")
 -- The database of the tool, which the grant asks for.
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
 
-local function book_of(): DocsBook.Book
-  local databases = Store.databases()
-  return assert(DocsBook.read(Array.at(databases, #databases)))
-end
-
 --- Every link of a page, and every name, leads to a page, and to a heading that is on it: a symbol's, or another by the id that GitHub gives it.
 local function test_every_link_leads_somewhere()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local ids: mut {string: {string: boolean}} = {}
   for address, page in pairs(book.pages) do
     local found: mut {string: boolean} = {}
@@ -53,7 +48,7 @@ local function test_every_link_leads_somewhere()
 end
 
 local function test_a_name_leads_to_what_it_names()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   assert(book.names["Flags.Spool"] == "docs/cosmic.flags#Spool", "another name of a type leads to the type")
   assert(book.names["Csv.Options.delimiter"] == "docs/cosmic.csv#Csv.Options")
   assert(book.names["Csv.decode"] == "docs/cosmic.csv#Csv.decode" and book.names["csv"] == "docs/cosmic.csv")
@@ -62,7 +57,7 @@ end
 
 --- The program of an example that runs in a browser is there, and a link beside it.
 local function test_an_example_that_a_browser_runs_is_a_program()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   assert(book.programs["cosmic.csv.decode"]!:find('^local Csv = require%("cosmic.csv"%)\n\nlocal records') ~= nil)
   assert(book.pages["docs/cosmic.csv"]!.markdown:find("[Try it](/try/cosmic.csv.decode)", 1, true) ~= nil)
   assert(book.programs["cosmic.signal.watch"] == nil)
@@ -74,7 +69,7 @@ end
 local function test_an_example_keeps_its_strings()
   local databases = Store.databases()
   local rows = assert(Array.at(databases, #databases):rows("SELECT module, name, source FROM examples"))
-  local book, several = book_of(), 0
+  local book, several = assert(DocsBook.own()), 0
   for _, row in ipairs(rows) do
     local page = book.pages["docs/" .. row:text(1)]
     if page ~= nil then
@@ -93,7 +88,7 @@ end
 
 --- What a list says of a page ends with a sentence, not with a dot in its code.
 local function test_a_page_is_told_in_a_sentence()
-  for address, page in pairs(book_of().pages) do
+  for address, page in pairs(assert(DocsBook.own()).pages) do
     local _, marks = page.about:gsub("`", "")
     assert(marks % 2 == 0, address .. ": " .. page.about)
   end

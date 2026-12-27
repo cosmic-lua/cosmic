@@ -48,9 +48,8 @@ local function printed_book(parsed: Flags.Parsed): integer
   if #parsed.words > 0 or parsed.set["--json"] == true or parsed.set["--brief"] == true then
     return require("cosmic.flags").refuser(require("cmd.cosmic.help.docs"), "cosmic docs", complain)("--book prints every page, and takes nothing else")
   end
-  local databases = require("cosmic.store").databases()
   -- It loads the help of every verb, which no other use of this module is to pay for.
-  local book, why = require("cmd.cosmic.docs_book").read(require("cosmic.array").at(databases, #databases))
+  local book, why = require("cmd.cosmic.docs_book").own()
   if book == nil then
     complain(tostring(why))
     return bare.undone

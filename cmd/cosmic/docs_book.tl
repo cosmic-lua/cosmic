@@ -3,6 +3,7 @@
 --- of each kind (`docs`). They hold what `cosmic docs` and `cosmic help` say of the same name, read from the database that
 --- a cosmic carries. `cosmic docs --book` prints it as JSON.
 
+local Array = require("cosmic.array")
 local Cli = require("cmd.cosmic.cli")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
@@ -526,6 +527,13 @@ function DocsBook.read(db: Sqlite.Handle): (DocsBook.Book) | (nil, Failure)
   end
   local stamp = Store.stamp()
   return { pages = making.pages, names = making.names, programs = making.programs, version = if stamp ~= nil then "cosmic " .. stamp.version else "cosmic, built from its source" end }
+end
+
+--- [`DocsBook.read`] of the cosmic that runs this.
+function DocsBook.own(): (DocsBook.Book) | (nil, Failure)
+  local databases = Store.databases()
+  -- The binary's own database is always the last of them.
+  return DocsBook.read(Array.at(databases, #databases))
 end
 
 return DocsBook

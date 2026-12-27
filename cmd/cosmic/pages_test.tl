@@ -1,22 +1,15 @@
 --- The pages to read ([`cmd.cosmic.pages`]), as the cosmic that runs this makes them of its own database.
 
-local Array = require("cosmic.array")
 local DocsBook = require("cmd.cosmic.docs_book")
 local Pages = require("cmd.cosmic.pages")
-local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 
 -- The database of the tool, which the grant asks for.
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
 
-local function book_of(): DocsBook.Book
-  local databases = Store.databases()
-  return assert(DocsBook.read(Array.at(databases, #databases)))
-end
-
 --- Every address on a page, and every name, leads to a page, and to a heading that is on it.
 local function test_every_address_leads_somewhere()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local ids: mut {string: {string: boolean}} = {}
   local html: mut {string: string} = {}
   for address in pairs(book.pages) do
@@ -58,7 +51,7 @@ local function test_every_address_leads_somewhere()
 end
 
 local function test_a_module_a_code_a_guide_and_a_verb_have_a_page()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local function holds(path: string, parts: {string})
     local file = assert(Pages.file(book, path), path)
     for _, part in ipairs(parts) do
@@ -82,7 +75,7 @@ end
 
 --- The program of an example has an address, and a link beside it that opens it, but for one that no browser runs.
 local function test_an_example_can_be_tried()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local program = assert(Pages.found(book, "try/cosmic.csv.decode.txt"))
   assert(program.data:find('^local Csv = require%("cosmic.csv"%)\n\nlocal records') ~= nil, program.data)
   local text = book.pages["docs/cosmic.csv"]!.markdown
@@ -93,7 +86,7 @@ end
 
 --- A name with no page is answered with the list of its kind, and any other path is not of the pages.
 local function test_a_name_with_no_page()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local list = assert(Pages.found(book, "docs/Csv.decode"))
   assert(list.lost == true and list.data == assert(Pages.found(book, "docs")).data)
   assert(assert(Pages.found(book, "docs/cosmic.csv")).lost == nil)
