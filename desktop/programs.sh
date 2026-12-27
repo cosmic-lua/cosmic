@@ -8,7 +8,7 @@ made=$(mktemp -d); trap 'rm -r "$made"' EXIT
 # The program is of a copy that has the commit as its name, so that `cosmic --version` and `cosmic desktop status` say it there.
 # `pack` first builds a tool anew that is older than its tree, which `-e` does not.
 cd "$tree"; "$tree/bin/cosmic" pack > "$made/tool"
-"$tree/bin/cosmic" -e "local Row, Stamp = require('ci.artifact_row'), require('internal.build.commit_stamp')
+"$tree/bin/cosmic" -e "local Row, Stamp = require('internal.ci.artifact_row'), require('internal.build.commit_stamp')
 assert(Fs.write('$made/named', Row.with(assert(Fs.read((assert(require('cosmic.proc').executable())))), '$made/named.db', nil, (assert(Stamp.read('.')))), 0x1c0))"
 # What the tab's node, a terminal and its commonest commands (`ls`, `cat`, `cosmic --version`) load, and no more, as the page waits for it.
 cd "$made"; ./named pack --page page --first cmd.cosmic.dispatch,cmd.cosmic.stale,cmd.cosmic.verb_list,cmd.cosmic.verb_help,cmd.cosmic.version,cosmic.removed,cmd.cosmic.sh,cmd.cosmic.help.sh,internal.build.bare,internal.build.line_editor,internal.shell.session,internal.shell.commands_files,internal.shell.commands_text,cmd.cosmic.tabos.main,cmd.cosmic.tabos.talk,cmd.cosmic.tabos.commands,cmd.cosmic.tabos.desktop,cmd.cosmic.tabos.measure,cmd.cosmic.tabos.pieces

@@ -12,7 +12,7 @@ local landed_fixture = require("internal.build.landed_fixture")
 Test.policy{
   grants = {
     { path = "bin/zig.pin", letters = "r" },
-    { path = "ci/cosmic-driver.pin", letters = "r" },
+    { path = "internal/ci/cosmic-driver.pin", letters = "r" },
     { path = "core/", letters = "r" },
     { path = "vendor/lua/src/", letters = "r" },
     { path = "vendor/aws-lc/include/", letters = "r" },
@@ -116,7 +116,7 @@ end
 local function test_what_main_checked_is_not_checked_again(tmp: string)
   local source = landed_fixture.new()
   source:hold_code(tmp, { "internal.build.c" })
-  for _, path in ipairs({ "bin/zig.pin", "ci/cosmic-driver.pin" }) do
+  for _, path in ipairs({ "bin/zig.pin", "internal/ci/cosmic-driver.pin" }) do
     source:hold(tmp, path, assert(Fs.read(root .. "/" .. path)))
   end
   -- The module of the C checks is the `init.tl` of its directory, which the fixture names by the module alone.

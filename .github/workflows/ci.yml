@@ -1,6 +1,6 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
-# ci/README.md's "the workflow" says what runs where, and why the caches,
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
+# internal/ci/README.md's "the workflow" says what runs where, and why the caches,
 # the container and the concurrency are as they are.
 {
   name: "ci",
@@ -81,13 +81,13 @@
     # code a run of that ref ran, and a job's restore would take it before
     # main's, extracting it over the checkout. Every job that restores a
     # cache waits on this one, which restores none and fails where the
-    # ref holds a cache (ci/ref_caches.tl); the gate (`ci`) checks again
-    # once they have run. It also chooses the run's jobs (ci/jobs.tl), so a
+    # ref holds a cache (internal/ci/ref_caches.tl); the gate (`ci`) checks again
+    # once they have run. It also chooses the run's jobs (internal/ci/jobs.tl), so a
     # pull request, whose four jobs `platform` spells, does not wait for it.
     jobs: {
       if: "github.event_name != 'pull_request'",
       name: "jobs",
-      defaults: {run: {"working-directory": "ci", shell: "sh"}},
+      defaults: {run: {shell: "sh"}},
       "runs-on": "ubuntu-24.04",
       permissions: {contents: "read", actions: "read"},
       "timeout-minutes": 10,
@@ -103,7 +103,7 @@
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
         # The pinned driver, fetched and checked against its pin; the
         # cosmic-driver action would restore a cache first.
-        {name: "fetch the pinned CI driver", run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" ../bin/cosmic-bootstrap --standalone stage.tl"},
+        {name: "fetch the pinned CI driver", run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" bin/cosmic-bootstrap --standalone internal/ci/stage.tl"},
         {
           name: "refuse a cache the train's ref saved",
           if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
@@ -124,7 +124,7 @@
           run: "cosmic-ci jobs",
         },
         # The green train's run that tested the commit main moved to
-        # (ci/carry.tl); none where it finds none.
+        # (internal/ci/carry.tl); none where it finds none.
         {
           name: "find the train that tested main's commit",
           id: "train",
@@ -149,14 +149,14 @@
         "fail-fast": false,
         matrix: {leg: ["linux-x86_64", "linux-aarch64", "alpine-x86_64"]},
       },
-      defaults: {run: {"working-directory": "ci", shell: "sh"}},
+      defaults: {run: {shell: "sh"}},
       "runs-on": "ubuntu-24.04",
       # actions: to download the train's artifacts.
       permissions: {contents: "read", actions: "read"},
       "timeout-minutes": 10,
       steps: [
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
-        {name: "fetch the pinned CI driver", run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" ../bin/cosmic-bootstrap --standalone stage.tl"},
+        {name: "fetch the pinned CI driver", run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" bin/cosmic-bootstrap --standalone internal/ci/stage.tl"},
         # Into a directory of its own: what an archive holds must not land
         # on the driver the next step runs.
         {
@@ -285,7 +285,7 @@
     # checked jobs. A push to main runs
     # `check` and every Linux leg's suite, for the caches they save. A scheduled and a manual run have whole legs,
     # with the portable suite, the attestation and the product, whose bytes
-    # the join compares. What only a whole leg runs (ci/README.md lists it)
+    # the join compares. What only a whole leg runs (internal/ci/README.md lists it)
     # is met after the change lands, and holds up the prerelease.
     # No pull request, train or push runs macOS here: its five runners would
     # serve them all, and nothing would land while jobs waited for one. A pull
@@ -299,11 +299,11 @@
       needs: ["jobs", "carry"],
       if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success')",
       name: "${{ matrix.name }}",
-      defaults: {run: {"working-directory": "ci", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"}},
+      defaults: {run: {shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"}},
       strategy: {
         # Every leg runs to its end and shows every failure.
         "fail-fast": false,
-        # A pull request's four jobs, and every other run's from ci/jobs.tl,
+        # A pull request's four jobs, and every other run's from internal/ci/jobs.tl,
         # which says what each value is; the two lists are held alike by
         # internal/build/workflows_test.tl. A push's `suite` assembles too.
         matrix: {
@@ -345,7 +345,7 @@
         # Pushes, pull requests, the daily scheduled run
         # and a manual run stand on verdicts; the weekly run (Sunday's) and a manual
         # run with `every_test` run every test (orchestration.tl's
-        # `stands`), as does main tested alone (ci/train.tl), whose saved
+        # `stands`), as does main tested alone (internal/ci/train.tl), whose saved
         # verdicts would hide what broke.
         COSMIC_CI_EVENT: "${{ needs.jobs.outputs.alone == 'run' && 'alone' || (github.event_name == 'schedule' && github.event.schedule != '41 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.every_test) && 'push' || github.event_name }}",
       },
@@ -388,7 +388,7 @@
         # host: linux-x86_64's, on every run but the daily one: main moves only
         # to a commit a train's check passed. main's
         # push runs it again to save its memo. What the commit
-        # changed is told against its merge base with main (ci/merge_base.tl).
+        # changed is told against its merge base with main (internal/ci/merge_base.tl).
         # The base step finds it with git alone,
         # never the API, whose comparison GitHub refuses under load: a
         # pull request for main reads the merge commit's first parent
@@ -413,7 +413,6 @@
         {
           name: "hold the Wuffs parsers to their compiler",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && steps.merge-base.outputs.sha != ''",
-          "working-directory": ".",
           shell: "sh",
           env: {BASE: "${{ steps.merge-base.outputs.sha }}"},
           run: "bin/wuffs-parsers --check \"$BASE\"",
@@ -421,7 +420,7 @@
         # On a pull request and a train, what the commit changed since
         # that base, whose tree a train held to the check: the
         # check lays out only these and makes every check spanning files
-        # over the whole tree (driver.tl changed-paths, `cosmic check
+        # over the whole tree (cosmic-ci changed-paths, `cosmic check
         # --changed`). Where it names none, it covers everything. A pull
         # request's `product` picks the tests of the checked core by it.
         {
@@ -442,9 +441,9 @@
           if: "github.event_name == 'pull_request' && matrix.part == 'product'",
           shell: "sh",
           env: {GH_TOKEN: "${{ github.token }}", CHANGED: "${{ steps.changed.outputs.paths }}"},
-          run: "if [ -z \"$CHANGED\" ] || grep -qx ci/cosmic-driver.pin \"$CHANGED\"; then cosmic-ci github-reach; fi",
+          run: "if [ -z \"$CHANGED\" ] || grep -qx internal/ci/cosmic-driver.pin \"$CHANGED\"; then cosmic-ci github-reach; fi",
         },
-        # To a path that holds a space (ci/place_tree.tl). After
+        # To a path that holds a space (internal/ci/place_tree.tl). After
         # every hashFiles, which reads the checkout.
         # TODO: move it on the macOS leg alone once no Linux step runs a
         # test unsandboxed: the tree's own suites and "check the pinned CI
@@ -495,7 +494,7 @@
           run: "cosmic-ci platform format",
         },
         # The rows this run used, in one file of no write-ahead log
-        # (ci/checks_seal.tl).
+        # (internal/ci/checks_seal.tl).
         {
           name: "seal the tree checks' memo",
           id: "checks-seal",
@@ -513,7 +512,7 @@
           },
         },
         # What else a train or macOS alone would fail of a pull request's tests
-        # (ci/changed_tests.tl): the test modules it changed, on a checked run
+        # (internal/ci/changed_tests.tl): the test modules it changed, on a checked run
         # and unsandboxed. The second runs whatever the first found, so one run
         # names what fails in either.
         {
@@ -529,7 +528,7 @@
           run: "cosmic-ci platform changed-unsandboxed",
         },
         # The macOS leg's darwin-branch tests, which stand on no verdict
-        # (ci/darwin-tests.txt).
+        # (internal/ci/darwin-tests.txt).
         {
           name: "run the darwin suite",
           if: "(matrix.part == 'all' || matrix.part == 'suite')",
@@ -558,12 +557,11 @@
           name: "run the wasm core and a program of it",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'product')",
           shell: "sh",
-          "working-directory": ".",
           env: {PRODUCT: "${{ runner.temp }}/cosmic-ci/platform/product"},
-          run: "cp -R ci/testdata/wasm \"$RUNNER_TEMP/wasm\" && cd \"$RUNNER_TEMP/wasm\" && \"$PRODUCT/cosmic\" build --arch wasi-wasm32 -o out cmd/page && node \"$GITHUB_WORKSPACE/core/wasm/host_check.mjs\" out/page 200 out/page",
+          run: "cp -R internal/ci/testdata/wasm \"$RUNNER_TEMP/wasm\" && cd \"$RUNNER_TEMP/wasm\" && \"$PRODUCT/cosmic\" build --arch wasi-wasm32 -o out cmd/page && node \"$GITHUB_WORKSPACE/core/wasm/host_check.mjs\" out/page 200 out/page",
         },
         # The tests of the checked core that load what a pull request changed
-        # (ci/changed_tests.tl), on the one the boot built: the native suite
+        # (internal/ci/changed_tests.tl), on the one the boot built: the native suite
         # finds them n/a, and a train's checked jobs would fail first. All of
         # them where the core changed, or what changed is not known.
         {
@@ -585,7 +583,7 @@
         # The host program of this leg's system (`cosmic pack --without
         # launcher`), written from the attested bytes and run. The
         # prerelease holds it beside the tool, each with a row that names
-        # the release added (ci/prerelease.tl).
+        # the release added (internal/ci/prerelease.tl).
         {
           name: "write and run the host program",
           if: "github.event_name != 'pull_request' && matrix.part == 'all'",
@@ -635,7 +633,7 @@
         # end in the commit: main's own suites, which add next to nothing to
         # them, do not save them again (below). A scheduled run of the commit
         # does: a test that fails there takes its verdict out. Only a green train's are taken
-        # (ci/carry.tl), and one that cannot be uploaded costs main's push
+        # (internal/ci/carry.tl), and one that cannot be uploaded costs main's push
         # time, never the train.
         {
           name: "name the caches main takes from this train",
@@ -707,7 +705,7 @@
         # core (`<vendor>full-`, saved again above only by the weekly
         # run), what this run wrote over it, its key naming that entry:
         # this core's compiles and links and the manifests vouching for
-        # them (ci/zig_core_delta.tl): after a one-comment
+        # them (internal/ci/zig_core_delta.tl): after a one-comment
         # edit of core/text.c, 68 files, 62 MB (28 compressed) where the
         # whole entry is 275 compressed. A later run of this core lays them
         # over the same entry (leg-setup's "restore zig build outputs of
@@ -787,7 +785,7 @@
     #   standing on no verdict, it took 1276 and 1289 s of its 1260 s
     #   deadline (#4241, #4245).
     # A train runs one share of four of each phase, and the checked one whole
-    # where it changes the core (ci/train_suites.tl). That, and both phases
+    # where it changes the core (internal/ci/train_suites.tl). That, and both phases
     # of a manual run of a branch, run in shares at once (`cosmic test
     # --shard`), each its own job (two checked shares took 16.4 and 11.8
     # minutes, since tests are dealt by module, not time); a share saves
@@ -803,7 +801,7 @@
           include: "${{ fromJSON(needs.jobs.outputs.checked) }}",
         },
       },
-      defaults: {run: {"working-directory": "ci", shell: "leg-shell {0}"}},
+      defaults: {run: {shell: "leg-shell {0}"}},
       "runs-on": "ubuntu-24.04",
       permissions: {contents: "read", packages: "read"},
       "timeout-minutes": 60,
@@ -836,7 +834,7 @@
           uses: "./.github/actions/leg-verdicts",
           with: {host: "${{ matrix.worker }}", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04"},
         },
-        # To a path that holds a space (ci/place_tree.tl). After
+        # To a path that holds a space (internal/ci/place_tree.tl). After
         # every hashFiles, which reads the checkout.
         {
           name: "move the tree to a path with a space",
@@ -920,7 +918,7 @@
     # The gate: it fails when a leg, a checked suite (`checked`, both
     # phases) or `jobs`, which checks a train's ref's caches, did not pass, or
     # when that ref holds a cache once they have run. The checked jobs read as
-    # passed on a pull request and a push to main, which skip them. ci/'s
+    # passed on a pull request and a push to main, which skip them. internal/ci/'s
     # tests are the tree's, run in each leg's suite.
     # Its check is named `ci`, the one main's ruleset requires of a commit
     # main moves to, on a push alone: a train's, which ran its tests on
@@ -950,14 +948,13 @@
         },
         # On a train and a pull request, fetched and checked against its pin
         # with no cache restored, so the checks below run on what no restore wrote.
-        # `gate` compiles the checks below alone (ci/gate.tl): no other job runs meanwhile.
+        # `gate` compiles the checks below alone (internal/ci/gate.tl): no other job runs meanwhile.
         {
           name: "fetch the pinned provenance driver",
           id: "driver-fetch",
           if: "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main'",
-          "working-directory": "ci",
           shell: "sh",
-          run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" ../bin/cosmic-bootstrap --standalone stage.tl gate",
+          run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" bin/cosmic-bootstrap --standalone internal/ci/stage.tl gate",
         },
         # The ref's caches again, now every job has restored what it
         # restores, whether or not it passed: a cache written to the ref
@@ -966,7 +963,6 @@
         {
           name: "refuse a cache the train's ref saved, after every job",
           if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
-          "working-directory": "ci",
           shell: "sh",
           env: {GH_TOKEN: "${{ github.token }}"},
           run: "cosmic-ci ref-caches",
@@ -996,7 +992,7 @@
         # changes the core and a branch's manual run's) each wrote the C functions their
         # tests did not enter: one in every list of a suite is one no test of
         # it entered, which fails here as it fails a
-        # run of the suite whole (ci/unentered.tl). On a pull request it
+        # run of the suite whole (internal/ci/unentered.tl). On a pull request it
         # runs whatever failed, so a red half hides no such function.
         {
           name: "download the C functions each share did not enter",
@@ -1022,7 +1018,6 @@
         {
           name: "fail for a C function no share entered",
           if: "!cancelled() && (steps.driver.outcome == 'success' || steps.driver-fetch.outcome == 'success') && (steps.unentered-download.outcome == 'success' || steps.unentered-retry.outcome == 'success')",
-          "working-directory": "ci",
           run: "cosmic-ci unentered-join \"${{ runner.temp }}/unentered\"",
         },
         {
@@ -1048,7 +1043,6 @@
         {
           name: "compare the Cosmic bytes executed on every native host",
           if: "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
-          "working-directory": "ci",
           env: {COSMIC_CI_PRODUCTS: "${{ needs.jobs.outputs.products }}"},
           run: "cosmic-ci provenance",
         },

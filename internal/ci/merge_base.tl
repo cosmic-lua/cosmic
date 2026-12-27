@@ -1,0 +1,250 @@
+--- The merge base of a run's commit with main, against which ci.yml tells
+--- what the commit changed (internal/ci/changed_paths.tl, internal/ci/jobs.tl, the parsers of
+--- `bin/wuffs-parsers --check`), and bench.yml which commit to compare with:
+--- `cosmic-ci merge-base` finds it with the checkout's git alone
+--- (SHA, EVENT, REF, and on a pull request
+--- PR_BASE_REF, the branch it is for), from origin with the credentials
+--- actions/checkout keeps. It asks GitHub's API nothing: the API's
+--- comparison of main with a commit is one GitHub refuses under load
+--- (HTTP 500, "this diff is temporarily unavailable"), which failed the
+--- job.
+---
+--- A pull request for main reads it from the checkout as it is: the run's
+--- commit is GitHub's merge of the branch into main, whose first parent is
+--- the main it was merged into, and the checkout holds both parents
+--- (ci.yml's fetch-depth of 2). Every other run that holds a change (the
+--- push of a train, a manual run of a branch, a pull request for another
+--- branch) fetches the commit's history down to main and no further
+--- (`git fetch --shallow-exclude=refs/heads/main origin <SHA>`): the
+--- commits that fetch cuts off are those with a parent on main, so where
+--- they name one parent between them, that parent is the merge base. Where
+--- they name several (the branch merged main, or a commit with a parent
+--- on main and another off it), the base is main's tip if that is one of
+--- them, and otherwise the parent that main's own line (first parents),
+--- fetched down to the run's ref, is cut off at, which must be one of them. A
+--- commit that is on main already is its own base.
+---
+--- A fetch is cut off after FETCH_SECONDS (60, 0 for no limit), and one
+--- that fails is made again, TRIES (6) in all, after waits that double
+--- from 5 seconds to at most 60 (5, 10, 20, 40, 60): GitHub refuses a
+--- fetch for a short time under load (HTTP 403), and the waits outlast
+--- that refusal.
+---
+--- It writes `sha=<base>` to $GITHUB_OUTPUT (standard output, for a run
+--- by hand). A run that must have a base and finds none fails here,
+--- status 1, saying so, rather than pass over what is held against the base (run the job again); a run of main
+--- itself has none, writes nothing and succeeds.
+local ChangedPaths = require("internal.ci.changed_paths")
+local Descriptor = require("internal.ci.descriptor")
+local Env = require("cosmic.env")
+local StepEnv = require("internal.ci.step_env")
+
+local record MergeBase
+  --- Writes `sha=<base>` to $GITHUB_OUTPUT: 0, or 1 where the run must
+  --- have a base and none was found, 2 where the step cannot be read.
+  find: function(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
+  --- `cosmic-ci merge-base`, in the process's environment.
+  command: function(argv: {string}): integer
+end
+
+local whole <const> = StepEnv.whole
+
+--- How long a read of the checkout may take, in seconds: a lookup with
+--- no fetch.
+local LOCAL_SECONDS <const> = 30
+
+--- The first wait, in seconds, before a failed fetch is made again, and
+--- the longest: each wait doubles the one before.
+local FIRST_WAIT <const> = 5
+local LAST_WAIT <const> = 60
+
+--- How a step fetches: the seconds one fetch may take, and how many are
+--- made of one that fails.
+local record Fetching
+  seconds: integer
+  tries: integer
+end
+
+--- The main a pull request's merge commit `sha` was merged into, its
+--- first parent, as the checkout at the working directory holds it; ""
+--- where the checkout does not hold it, or it is not a merge of two.
+local function merged_into(git: ChangedPaths.Git, sha: string): string
+  local ran = git({ "rev-list", "--parents", "-n", "1", sha }, LOCAL_SECONDS)
+  if not ran.ok then return "" end
+  local commit, first, second, more = ran.output:match("^(%x+) (%x+) (%x+)( ?)")
+  if commit ~= sha or more ~= "" or not (ChangedPaths.is_commit(first or "") and ChangedPaths.is_commit(second or "")) then
+    return ""
+  end
+  return first or ""
+end
+
+--- Whether `git fetch` of `want` from origin, its history cut off at what
+--- the ref `exclude` reaches, succeeded: made again after a wait that
+--- doubles from FIRST_WAIT seconds to at most LAST_WAIT, `fetching.tries`
+--- in all. A fetch that would bring nothing (all of `want` is reached by
+--- `exclude`) fails as one the network failed does.
+local function fetched(git: ChangedPaths.Git, step: StepEnv.Step, fetching: Fetching, exclude: string, want: string): boolean
+  local wait = FIRST_WAIT
+  for try = 1, fetching.tries do
+    if git({ "fetch", "--quiet", "--no-tags", "--shallow-exclude=" .. exclude, "origin", want }, fetching.seconds).ok then
+      return true
+    end
+    step.print("could not fetch " .. want .. " down to " .. exclude .. " (try " .. tostring(try) .. " of " ..
+        tostring(fetching.tries) .. ")")
+    if try < fetching.tries then
+      step.sleep(wait)
+      wait = math.min(wait * 2, LAST_WAIT)
+    end
+  end
+  return false
+end
+
+--- The parents of the commits the checkout's history of `tip` is cut off
+--- at, each once: after a fetch that cut it off at a ref, every commit of
+--- it with a parent the ref reaches is one, and its parents are hidden
+--- from a walk but written in the commit. Nil where git cannot say.
+local function cut_off_at(git: ChangedPaths.Git, tip: string): {string}?
+  local walked = git({ "rev-list", "--parents", tip }, LOCAL_SECONDS)
+  if not walked.ok then return nil end
+  local parents: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  for line in walked.output:gmatch("[^\n]+") do
+    if ChangedPaths.is_commit(line) then
+      local commit = git({ "cat-file", "commit", line }, LOCAL_SECONDS)
+      if not commit.ok then return nil end
+      -- The header ends at the first empty line; the message after it may hold anything.
+      local header = commit.output:match("^(.-)\n\n") or commit.output
+      for parent in ("\n" .. header .. "\n"):gmatch("\nparent (%x+)%f[\n]") do
+        if seen[parent] ~= true then
+          seen[parent] = true
+          parents[#parents + 1] = parent
+        end
+      end
+    end
+  end
+  return parents
+end
+
+--- The first parent of the last commit the checkout's history of `tip` holds on the way of first parents, "" where
+--- git cannot say. A train merges each pull request into main's line, so that way is main's own.
+local function line_cut_off_at(git: ChangedPaths.Git, tip: string): string
+  local walked = git({ "rev-list", "--first-parent", tip }, LOCAL_SECONDS)
+  local last = walked.output:match("(%x+)%s*$") or ""
+  if not walked.ok or not ChangedPaths.is_commit(last) then return "" end
+  local commit = git({ "cat-file", "commit", last }, LOCAL_SECONDS)
+  local header = commit.output:match("^(.-)\n\n") or commit.output
+  return if commit.ok then header:match("\nparent (%x+)") or "" else "" end
+end
+
+local function holds(list: {string}, item: string): boolean
+  for _, each in ipairs(list) do
+    if each == item then return true end
+  end
+  return false
+end
+
+--- The commits origin's `refs` name now, by ref; empty where git cannot
+--- say.
+local function named_now(git: ChangedPaths.Git, fetching: Fetching, refs: {string}): {string:string}
+  local argv: mut {string} = { "ls-remote", "origin" }
+  for _, ref in ipairs(refs) do
+    argv[#argv + 1] = ref
+  end
+  local ran = git(argv, fetching.seconds)
+  local names: mut {string:string} = {}
+  if not ran.ok then return names end
+  for commit, ref in ran.output:gmatch("(%x+)\t([^\n]+)") do
+    names[ref] = commit
+  end
+  return names
+end
+
+--- The merge base of the run's commit `sha`, which origin's `ref` names,
+--- with origin's main, and how it was found; "" where it cannot
+--- be.
+local function grew_from(git: ChangedPaths.Git, step: StepEnv.Step, fetching: Fetching, sha: string,
+                         ref: string): string, string
+  local branch = "refs/heads/main"
+  -- Every way from the commit down to main leaves the fetched history through one of these parents, so one alone is the
+  -- merge base. Several may hold a parent that is off main (a commit cut off has all its parents hidden), so they only
+  -- bound it.
+  local parents: {string} = {}
+  local reached = fetched(git, step, fetching, branch, sha)
+  if reached then
+    parents = cut_off_at(git, sha) or {}
+    if #parents == 1 then
+      return assert(parents[1]), "the one commit of main its history grew from"
+    end
+  end
+  local now = named_now(git, fetching, { branch, ref })
+  local tip = now[branch] or ""
+  -- The tip of main as a parent in the commit's history, or as the commit, is an ancestor no commit of main is above.
+  if ChangedPaths.is_commit(tip) and (tip == sha or holds(parents, tip)) then
+    return tip, "the tip of main, which its history holds"
+  end
+  -- Main's own history down to the run's ref: main's line is cut off at one commit, whose first parent is the
+  -- newest commit of main the ref reaches. The ref must still name the run's commit, or that parent says nothing of it.
+  if ref:match("^refs/") == nil or not fetched(git, step, fetching, ref, branch) then
+    return "", ""
+  end
+  local head = git({ "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}" }, LOCAL_SECONDS)
+  local top = head.output:match("^(%x+)") or ""
+  if not head.ok or not ChangedPaths.is_commit(top) then return "", "" end
+  local base = line_cut_off_at(git, top)
+  if base == "" or not (holds(parents, base) or (not reached and base == sha)) then
+    return "", ""
+  end
+  if named_now(git, fetching, { ref })[ref] ~= sha then
+    step.print(ref .. " no longer names " .. sha .. ", so main's history down to it says nothing of this commit")
+    return "", ""
+  end
+  return base, "the commit main's history down to " .. ref .. " is cut off at"
+end
+
+function MergeBase.find(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
+  local seconds, why = whole(env, "FETCH_SECONDS", 60)
+  local tries: integer?
+  if seconds ~= nil then tries, why = whole(env, "TRIES", 6) end
+  if seconds == nil or tries == nil then
+    local _, _ = Descriptor.put(Descriptor.stderr, "merge-base: " .. why .. "\n")
+    return 2
+  end
+  local event, ref, sha = env["EVENT"] or "", env["REF"] or "", env["SHA"] or ""
+  -- A run of main itself has no base (its changes were tested in a train); a pull request's run, a train's and a
+  -- manual run of a branch each have the merge base of the commit with main.
+  local asks = event == "pull_request" or
+    ((event == "push" or event == "workflow_dispatch") and ref ~= "refs/heads/main")
+  if not asks then
+    step.print("a run of main itself, which has no base")
+    return 0
+  end
+  local base, from = "", ""
+  if ChangedPaths.is_commit(sha) then
+    if event == "pull_request" and env["PR_BASE_REF"] == "main" then
+      base, from = merged_into(git, sha), "the main this pull request's merge commit was merged into (its first parent)"
+      if base == "" then
+        step.print("the checkout does not show the commit as a merge of two: fetching its history down to main")
+      end
+    end
+    if base == "" then
+      base, from = grew_from(git, step, { seconds = seconds, tries = tries }, sha, ref)
+    end
+  end
+  if not ChangedPaths.is_commit(base) then
+    local said = "no base on main found, so what this commit changed is not known and the job fails here. " ..
+      "Run the job again, or merge main into the branch"
+    step.print(said)
+    step.summary(said)
+    return 1
+  end
+  step.output("sha=" .. base)
+  step.print("the base on main: " .. base .. ", " .. from)
+  return 0
+end
+
+function MergeBase.command(_argv: {string}): integer
+  local env = Env.all()
+  return MergeBase.find(env, StepEnv.live(env), ChangedPaths.live_git(env))
+end
+
+return MergeBase

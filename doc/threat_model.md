@@ -252,7 +252,7 @@ a fault in any of these breaks a promise above.
   host. a `pin`, or a `ca` of the caller's own with `roots = "none"`,
   narrows this.
 - **the pins**: each `PIN` under `vendor/`, [`bin/zig.pin`] and
-  [`ci/cosmic-driver.pin`]. a digest shows that bytes are the ones
+  [`internal/ci/cosmic-driver.pin`]. a digest shows that bytes are the ones
   pinned, not that they are good.
 - **GitHub**, which runs CI and signs the attestation of a release.
 - **Cloudflare**, for who uses use.cosmic.as: it serves the page, and a
@@ -296,7 +296,6 @@ stand ([`doc/landing.md`]).
 [`.github/workflows/fuzz.yml`]: ../.github/workflows/fuzz.yml
 [`bin/zig.pin`]: ../bin/zig.pin
 [`Child.start`]: ../cosmic/child/init.tl
-[`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`core/declarations_test.tl`]: ../core/declarations_test.tl
 [`core/sandbox_rules.c`]: ../core/sandbox_rules.c
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
@@ -311,6 +310,7 @@ stand ([`doc/landing.md`]).
 [`HeldRun.run`]: ../cosmic/sandbox/held_run.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
+[`internal/ci/cosmic-driver.pin`]: ../internal/ci/cosmic-driver.pin
 [`internal/cosmic/relay_certificate.tl`]: ../internal/cosmic/relay_certificate.tl
 [`internal/cosmic/relay_credential.tl`]: ../internal/cosmic/relay_credential.tl
 [`internal/cosmic/relay_server.tl`]: ../internal/cosmic/relay_server.tl

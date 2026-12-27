@@ -219,12 +219,9 @@ end
 local spelled: {string: string} = {
   ["internal/build/key_parts.tl"] = "names the build directory in a verdict key by the name a " ..
     "declaration gives it, `o` below the tree's marker, wherever the host keeps it",
-  ["ci/orchestration.tl"] = "checks that a source archive it made holds no o/, a checkout's " ..
-    "build directory by its name in the tree, which ci/ cannot ask internal.build.paths for: it runs " ..
-    "on the pinned release from a copy of ci/ alone",
-  ["internal/build/identity.tl"] = "skips a checkout-local o/ from the input walk (a stale ci/o, " ..
-    "from when ci/ was a tree of its own), by its name in the tree, which a stale one " ..
-    "keeps wherever the build directory goes",
+  ["internal/ci/orchestration.tl"] = "checks that a source archive it made holds no o/, a checkout's " ..
+    "build directory by its name in the tree, which internal/ci/ cannot ask internal.build.paths for: it runs " ..
+    "on the pinned release from a copy of internal/ci/ alone",
   ["eval/check/grade.tl"] = "names the o/ of an arena whose cosmic is from before internal.build.paths and " ..
     "cannot say where its build directory is",
 }

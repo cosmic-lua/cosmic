@@ -1,0 +1,89 @@
+# The test modules whose code under test takes a path only macOS takes,
+# one a line from the checkout's root. On the macOS leg's runs
+# that stand on verdicts keyed by what each test declares, these run
+# every time all the same (internal/ci/orchestration.tl's `darwin_words`): the
+# macOS leg's workers are unsandboxed (`stands` there says why that is a
+# gap), and a Linux leg's sandbox never takes their macOS branch, so a
+# macOS verdict would keep standing after an input only that branch
+# reads, and no declaration names, changed. The scheduled run's `--all`
+# is the backstop for every other test. internal/build/ci_tree_test.tl holds each
+# line to a test module of the tree.
+#
+# The core's platform-conditional C: the checked suite runs on
+# linux-x86_64 alone, so the macOS leg also runs these on its checked
+# cosmic, every test, with the received-channel regressions
+# (orchestration.tl's `platform_words`, during assemble). `fix` checks
+# no darwin C (internal/build/c/init.tl compiles each file for the host's target
+# alone). Nor are internal/build/c_functions.tl's
+# Darwin exemptions tallied here: only a whole run, the scheduled one's,
+# tallies which C functions a test entered.
+#
+# spawn by posix_spawn where Linux clones: its descriptors, directory,
+# process group, mask and SIGPIPE given as file actions and attributes,
+# the rest closed by POSIX_SPAWN_CLOEXEC_DEFAULT, exec's errno as
+# posix_spawn's own, and the soft descriptor limit lowered around the
+# call; grants, promises, unveil, offline and subreaper refused ENOSYS
+# (core/spawn.c's `spawn_program`).
+core/syscalls_test.tl
+core/syscalls_sigpipe_test.tl
+core/syscalls_tool_unsandboxed_test.tl
+core/grants_refused_test.tl
+core/descriptor_limit_system_test.tl
+cosmic/child_test.tl
+cosmic/child_lua_test.tl
+cosmic/child_tool_test.tl
+# fork with the threads counted by proc_pidinfo, a copy's kqueue closed
+# and a scoped one refused (core/spawn.c's `fork`); and the build's
+# copies of itself, which that fork makes: what they compile is what one
+# process does (internal/build/compile_fanout.tl, internal/build/shared_compiles.tl's `fan`).
+core/fork_test.tl
+core/fork_darwin_test.tl
+internal/build/compile_fanout_test.tl
+internal/build/shared_compiles_test.tl
+internal/build/importer_test.tl
+# A process's children listed by libproc where Linux reads /proc
+# (core/spawn.c's `children`).
+core/children_darwin_test.tl
+# What a policy refuses where the platform has no sandbox: the one test
+# there is nothing to check of on Linux.
+cosmic/child_policy_anywhere_test.tl
+# Signals a child starts with: a caught one at its default through
+# exec, an ignored one ignored but SIGPIPE (core/spawn.c's
+# `spawn_program`).
+cosmic/signal_ignored_test.tl
+# The artifact's descriptor refused without openat2, and the executable
+# found by _NSGetExecutablePath rather than /proc/self/exe
+# (core/syscalls_fs.c, core/executable.c).
+core/artifact_fd_test.tl
+core/artifact_fd_tool_test.tl
+cosmic/proc_tool_test.tl
+# A portable launch adopted through cosmic_executable_fd
+# (_NSGetExecutablePath) and cosmic_environment_clear_reserved
+# (_NSGetEnviron) (core/startup.c).
+core/startup_test.tl
+# Times from st_mtimespec and st_atimespec, and mkdtemp under
+# _DARWIN_C_SOURCE (core/syscalls_fs.c).
+cosmic/fs_test.tl
+#
+# Teal that branches on the host's system name ("Darwin"): the host's
+# identity and system sources (internal/build/declared_key.tl), a run keyed by
+# declarations with no sandbox, and codesign's real check
+# (internal/build/verify_codesign.tl).
+internal/build/declared_key_test.tl
+internal/build/declared_unenforced_test.tl
+internal/build/verify_codesign_test.tl
+# internal/ci/host_id.tl's Darwin branch runs everywhere (the recorded
+# macOS hosts in internal/ci/testdata/host_features); listed for its default,
+# what `uname` prints.
+internal/build/host_features_test.tl
+# The launcher's Darwin shell: `stat -f` (portable_lstat), `ln -h`
+# (portable_link) and the $HOME/Library/Caches leaf (internal/build/launcher.tl).
+core/launcher_cache_test.tl
+# The resolv.conf configd writes, held to what `scutil --dns` prints: a
+# lookup and a listing that name no servers.
+cosmic/net_resolve_test.tl
+# What a connected datagram socket says of a server that is not there.
+internal/cosmic/resolver_test.tl
+# The processor's features through sysctlbyname (core/syscalls.c's
+# `cpu_features`).
+core/cpu_features_test.tl

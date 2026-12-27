@@ -1,7 +1,7 @@
 --- `cosmic release`: finds cosmic's own releases, picks one, and
 --- downloads and verifies it. A release is the `YYYYMMDD-<commit>`
 --- prerelease (the UTC day of the commit, then the commit) that
---- ci/prerelease.tl publishes for a commit on main,
+--- internal/ci/prerelease.tl publishes for a commit on main,
 --- holding the assets `cosmic`, `SHA256SUMS` (`<sha256>  cosmic`, then a
 --- line for each host program) and `source.json` (the commit, the digest
 --- and the run that made it), and in the newer ones the host programs
@@ -16,7 +16,7 @@
 --- every tag in one request (all of them, a few hundred bytes each,
 --- those of neither form passed over); main's commits are read newest first, a page of 100 at a time;
 --- and each commit that has a tag is asked for its release by the tag,
---- until enough are found. ci/prerelease.tl makes the tag
+--- until enough are found. internal/ci/prerelease.tl makes the tag
 --- before the draft, so a tag may have only a draft, or nothing, behind
 --- it: the API responds 404 for either, and the commit is passed over. So
 --- the newest release is that of the latest commit on main that has one,
@@ -64,7 +64,7 @@
 --- What it does with the release:
 ---
 --- * no command: prints the release as the three lines of
----   ci/cosmic-driver.pin (commit, URL, sha256), or with `--json` an
+---   internal/ci/cosmic-driver.pin (commit, URL, sha256), or with `--json` an
 ---   object, without downloading the binary.
 --- * `list`: prints the matches, up to `-n` (20 by default), in main's
 ---   order, latest commit first (by `--commit`, newest published first):
@@ -152,12 +152,12 @@ local record verb
     commit: string
     --- When it was published, as RFC 3339 in UTC.
     published_at: string
-    --- The binary's download URL, as ci/cosmic-driver.pin names it.
+    --- The binary's download URL, as internal/ci/cosmic-driver.pin names it.
     url: string
   end
   --- The digest SHA256SUMS names for `asset` (`cosmic` where nil), or nil and why.
   sums_digest: function(text: string, asset?: string): string?, string
-  --- The three lines of ci/cosmic-driver.pin for a release's `asset` (`cosmic` where nil).
+  --- The three lines of internal/ci/cosmic-driver.pin for a release's `asset` (`cosmic` where nil).
   pin_text: function(tag: string, commit: string, digest: string, asset?: string): string
   --- Whether the requests take a classical key exchange too: what
   --- `asked` says when it is given, else true for GitHub's own API and
@@ -258,7 +258,7 @@ end
 
 -- GitHub offered no hybrid ML-KEM key exchange (api.github.com,
 -- 2026-12-08), so strict post-quantum TLS fails there. A classical one is
--- taken for GitHub's hosts alone, as ci/ and internal/build/ do. The cost: the
+-- taken for GitHub's hosts alone, as internal/ci/ and internal/build/ do. The cost: the
 -- trust in a release, and GH_TOKEN, rest on a classical key exchange, so
 -- a recorded session could be read by a future quantum computer.
 -- TODO: take strict post-quantum TLS with GitHub once api.github.com and
@@ -273,9 +273,9 @@ function verb.pin_text(tag: string, commit: string, digest: string, asset?: stri
 end
 
 --- The release `r` names, or nil when it is not a published release
---- holding each required asset once, as ci/prerelease.tl publishes one;
+--- holding each required asset once, as internal/ci/prerelease.tl publishes one;
 --- other assets are ignored. It may be a prerelease or no longer one: promote.yml
---- makes the newest the latest release each week (ci/release_promote.tl).
+--- makes the newest the latest release each week (internal/ci/release_promote.tl).
 local function usable(r: Github.Release): verb.Release?
   local published = r.published_at
   if r.draft or published == nil then

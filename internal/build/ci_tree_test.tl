@@ -10,7 +10,7 @@ local Test = require("cosmic.test")
 local String = require("cosmic.string")
 
 --- The tree's sources, the variables the driver keeps from a gating
---- suite (ci/run_names.json), and the darwin list.
+--- suite (internal/ci/run_names.json), and the darwin list.
 Test.policy{
   grants = {
     { path = "internal/build/", letters = "r" },
@@ -24,25 +24,24 @@ Test.policy{
     { path = "doc/", letters = "r" },
     { path = "desktop/", letters = "r" },
     { path = "js/", letters = "r" },
-    { path = "ci/run_names.json", letters = "r" },
+    { path = "internal/ci/run_names.json", letters = "r" },
     { path = ".github/workflows", letters = "r" },
-    { path = "ci/darwin-tests.txt", letters = "r" },
-    { path = "ci/aarch64-linux-tests.txt", letters = "r" },
-    { path = "ci/strict-files.txt", letters = "r" },
-    { path = "ci/bootstrap-files.txt", letters = "r" },
-    { path = "ci/run_local.tl", letters = "r" },
-    { path = "ci/address_sanitizer.tl", letters = "r" },
-    { path = "ci/leg_container.tl", letters = "r" },
-    { path = "ci/stage.tl", letters = "r" },
-    { path = "ci/runtime_setup.tl", letters = "r" },
-    { path = "ci/testdata/portable/", letters = "r" },
-    { path = "ci/testdata/wasm/", letters = "r" },
+    { path = "internal/ci/darwin-tests.txt", letters = "r" },
+    { path = "internal/ci/aarch64-linux-tests.txt", letters = "r" },
+    { path = "internal/ci/strict-files.txt", letters = "r" },
+    { path = "internal/ci/bootstrap-files.txt", letters = "r" },
+    { path = "internal/ci/run_local.tl", letters = "r" },
+    { path = "internal/ci/address_sanitizer.tl", letters = "r" },
+    { path = "internal/ci/stage.tl", letters = "r" },
+    { path = "internal/ci/runtime_setup.tl", letters = "r" },
+    { path = "internal/ci/testdata/portable/", letters = "r" },
+    { path = "internal/ci/testdata/wasm/", letters = "r" },
   },
 }
 
 --- The names a gating suite's workers are not given, as
---- ci/run_names.json lists them: JSON, read alone, so this test
---- needs no module of ci/.
+--- internal/ci/run_names.json lists them: JSON, read alone, so this test
+--- needs no module of internal/ci/.
 local record RunNames
   exact: {string}
   prefixes: {string}
@@ -52,12 +51,12 @@ end
 local RUN_NAMES <const> = Shape.record_of("RunNames")
 
 local function run_names(): RunNames
-  local names, why = RUN_NAMES:decode_into((assert(Fs.read("ci/run_names.json"))))
+  local names, why = RUN_NAMES:decode_into((assert(Fs.read("internal/ci/run_names.json"))))
   assert(names ~= nil, why)
   return names
 end
 
---- Whether `names` says `name` names the run: as ci.orchestration's
+--- Whether `names` says `name` names the run: as internal.ci.orchestration's
 --- [`names_the_run`], over the same list.
 local function names_the_run(names: RunNames, name: string): boolean
   for _, kept in ipairs(names.kept) do
@@ -152,9 +151,9 @@ local function test_a_read_of_a_forgotten_variable_is_found()
 end
 
 --- No tree source names a variable a gating suite's workers are not
---- given (ci.orchestration's `forget_run`) but one that sets it
+--- given (internal.ci.orchestration's `forget_run`) but one that sets it
 --- itself (`sets_what_it_reads`): a test that read one would find it
---- unset in CI. A new one is kept out of ci/run_names.json or
+--- unset in CI. A new one is kept out of internal/ci/run_names.json or
 --- set by the test. This module, which names them only as what it
 --- checks for, is left out.
 local function test_no_tree_source_reads_what_a_suite_forgets()
@@ -174,15 +173,15 @@ local function test_no_tree_source_reads_what_a_suite_forgets()
   assert(#found == 0, "a tree source names a variable a suite forgets: " .. table.concat(found, ", "))
 end
 
---- ci/darwin-tests.txt and ci/aarch64-linux-tests.txt name test
+--- internal/ci/darwin-tests.txt and internal/ci/aarch64-linux-tests.txt name test
 --- modules of the tree, each once: a module renamed or removed fails
 --- here rather than dropping out of the macOS or aarch64 Linux leg's
 --- run of them, whose `cosmic test` would refuse to run a selector that
---- chooses nothing only there. A list is read as ci.orchestration's
+--- chooses nothing only there. A list is read as internal.ci.orchestration's
 --- `darwin_modules` reads it: one path a line, with what a `#` starts
 --- and blank lines left out.
 local function test_the_platform_lists_name_test_modules_of_the_tree()
-  for _, list in ipairs({ "ci/darwin-tests.txt", "ci/aarch64-linux-tests.txt" }) do
+  for _, list in ipairs({ "internal/ci/darwin-tests.txt", "internal/ci/aarch64-linux-tests.txt" }) do
     local modules: mut {string} = {}
     for line in (assert(Fs.read(list))):gmatch("[^\n]+") do
       local path = String.trim((line:gsub("#.*$", "")))
@@ -220,11 +219,11 @@ local function test_the_paths_that_run_a_check_name_files()
   end
 end
 
---- ci/strict-files.txt lists the files the running product compiles at run time with no marker to stand on. `cosmic check .`
+--- internal/ci/strict-files.txt lists the files the running product compiles at run time with no marker to stand on. `cosmic check .`
 --- passes a file with a marker; the product's run of it stops at the first finding, so a file there has no marker.
 local function strict_files(): {string}
   local files: mut {string} = {}
-  for line in (assert(Fs.read("ci/strict-files.txt"))):gmatch("[^\n]+") do
+  for line in (assert(Fs.read("internal/ci/strict-files.txt"))):gmatch("[^\n]+") do
     local path = String.trim((line:gsub("#.*$", "")))
     if path ~= "" then files[#files + 1] = path end
   end
@@ -247,8 +246,8 @@ local function test_a_file_run_without_markers_has_none()
   end
 end
 
---- The files test/portable/probe.tl reaches in the tree ci/runtime_setup.tl packs for it: `require` by a literal
---- name through the tree's modules, the module [`internal.build.artifact`] replaced by the row of ci/testdata/portable that stands for it.
+--- The files test/portable/probe.tl reaches in the tree internal/ci/runtime_setup.tl packs for it: `require` by a literal
+--- name through the tree's modules, the module [`internal.build.artifact`] replaced by the row of internal/ci/testdata/portable that stands for it.
 local function test_the_files_the_portable_probe_reaches_are_listed()
   local listed: mut {string:boolean} = {}
   for _, file in ipairs(strict_files()) do
@@ -258,8 +257,8 @@ local function test_the_files_the_portable_probe_reaches_are_listed()
   local function visit(file: string)
     if seen[file] == true then return end
     seen[file] = true
-    local shown = if file == "internal/build/artifact.tl" then "ci/testdata/portable/artifact_row.tl" else file end
-    assert(listed[shown] == true, shown .. " is reached by test/portable/probe.tl and is not in ci/strict-files.txt")
+    local shown = if file == "internal/build/artifact.tl" then "internal/ci/testdata/portable/artifact_row.tl" else file end
+    assert(listed[shown] == true, shown .. " is reached by test/portable/probe.tl and is not in internal/ci/strict-files.txt")
     for name in (assert(Fs.read(shown))):gmatch('require%(%s*"([%w_%.]+)"%s*%)') do
       if name:sub(1, 7) ~= "cosmic." and name:sub(1, 16) ~= "internal.cosmic." then
         local base = name:gsub("%.", "/")
@@ -277,7 +276,7 @@ local function test_the_files_the_portable_probe_reaches_are_listed()
   assert(seen["internal/build/artifact.tl"] == true, "the probe no longer reaches internal.build.artifact: update this test and the list")
 end
 
---- Every `.tl` file under `directory` (a directory of the checkout) is listed in ci/strict-files.txt, `why` saying what
+--- Every `.tl` file under `directory` (a directory of the checkout) is listed in internal/ci/strict-files.txt, `why` saying what
 --- runs it: the guard walks the directory, so a file added there cannot be left off the list.
 local function assert_directory_listed(directory: string, why: string)
   local listed: mut {string:boolean} = {}
@@ -289,20 +288,20 @@ local function assert_directory_listed(directory: string, why: string)
   for _, name in ipairs(names) do
     if name:match("%.tl$") then
       count = count + 1
-      assert(listed[directory .. "/" .. name] == true, directory .. "/" .. name .. " is not in ci/strict-files.txt (" .. why .. ")")
+      assert(listed[directory .. "/" .. name] == true, directory .. "/" .. name .. " is not in internal/ci/strict-files.txt (" .. why .. ")")
     end
   end
   assert(count > 0, directory .. " holds no Teal file: update this test and the list")
 end
 
---- A script of test/terminal is run by the product from ci/fixtures/self_driven_test.tl.
+--- A script of test/terminal is run by the product from internal/ci/fixtures/self_driven_test.tl.
 local function test_every_script_of_the_terminal_directory_is_listed()
-  assert_directory_listed("test/terminal", "run by path from ci/fixtures/self_driven_test.tl")
+  assert_directory_listed("test/terminal", "run by path from internal/ci/fixtures/self_driven_test.tl")
 end
 
 --- The portable fixtures' sources, the `cmd/*/main.tl` programs among them, are the product's to compile.
 local function test_every_portable_fixture_source_is_listed()
-  assert_directory_listed("ci/testdata/portable", "a portable fixture's source")
+  assert_directory_listed("internal/ci/testdata/portable", "a portable fixture's source")
 end
 
 --- The helper the fixtures run by path from the checkout has no pin, and is listed to keep it so.
@@ -311,7 +310,7 @@ local function test_the_portable_tool_is_listed()
   for _, file in ipairs(strict_files()) do
     listed[file] = true
   end
-  assert(listed["test/portable/tool.tl"] == true, "test/portable/tool.tl is not in ci/strict-files.txt")
+  assert(listed["test/portable/tool.tl"] == true, "test/portable/tool.tl is not in internal/ci/strict-files.txt")
 end
 
 --- The strings of `path` that `pattern` captures, from `opening` to the `}` that closes the list: the lists are
@@ -327,7 +326,7 @@ local function strings_of(path: string, opening: string, pattern: string): {stri
   return out
 end
 
---- Every file ci/bootstrap-files.txt lists is listed in ci/strict-files.txt too: the pinned release runs it with no
+--- Every file internal/ci/bootstrap-files.txt lists is listed in internal/ci/strict-files.txt too: the pinned release runs it with no
 --- ceiling. (`check-islands` holds the same list to the checkout and to internal/build/zig.tl's runs; this is the half the
 --- tree's own suite, which CI and a local `bin/cosmic test` both run, can hold.)
 local function test_every_file_the_bootstrap_may_run_is_listed_as_strict()
@@ -336,16 +335,16 @@ local function test_every_file_the_bootstrap_may_run_is_listed_as_strict()
     listed[file] = true
   end
   local count = 0
-  -- The reader of the list, copied from [`Islands.paths`] in ci/islands.tl, which internal/build/ cannot require, and the
+  -- The reader of the list, copied from [`Islands.paths`] in internal/ci/islands.tl, which internal/build/ cannot require, and the
   -- same as bin/cosmic-bootstrap's sed: one path a line, what a `#` starts dropped, white space trimmed.
-  for line in (assert(Fs.read("ci/bootstrap-files.txt"))):gmatch("[^\n]+") do
+  for line in (assert(Fs.read("internal/ci/bootstrap-files.txt"))):gmatch("[^\n]+") do
     local file = String.trim((line:gsub("#.*$", "")))
     if file ~= "" then
       count = count + 1
-      assert(listed[file] == true, file .. " is in ci/bootstrap-files.txt and not in ci/strict-files.txt")
+      assert(listed[file] == true, file .. " is in internal/ci/bootstrap-files.txt and not in internal/ci/strict-files.txt")
     end
   end
-  assert(count > 0, "ci/bootstrap-files.txt lists no file")
+  assert(count > 0, "internal/ci/bootstrap-files.txt lists no file")
 end
 
 --- The file that stands for a module of the tree in the probe's packed tree ([`RuntimeSetup.artifact_row`]) is listed.
@@ -354,9 +353,9 @@ local function test_the_file_standing_for_a_packed_module_is_listed()
   for _, file in ipairs(strict_files()) do
     listed[file] = true
   end
-  local stand_ins = strings_of("ci/runtime_setup.tl", "RuntimeSetup.artifact_row = {", '= "([^"]+)"')
+  local stand_ins = strings_of("internal/ci/runtime_setup.tl", "RuntimeSetup.artifact_row = {", '= "([^"]+)"')
   assert(#stand_ins > 0, "RuntimeSetup.artifact_row names no file")
   for _, file in ipairs(stand_ins) do
-    assert(listed[file] == true, file .. " stands for a module in RuntimeSetup.artifact_row and is not in ci/strict-files.txt")
+    assert(listed[file] == true, file .. " stands for a module in RuntimeSetup.artifact_row and is not in internal/ci/strict-files.txt")
   end
 end

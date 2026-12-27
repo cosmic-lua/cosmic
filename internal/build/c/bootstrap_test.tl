@@ -14,8 +14,8 @@ Test.policy{
   profiles = { "system" },
   grants = {
     { path = "bin/cosmic-bootstrap", letters = "rx" },
-    { path = "ci/cosmic-driver.pin", letters = "r" },
-    { path = "ci/bootstrap-files.txt", letters = "r" },
+    { path = "internal/ci/cosmic-driver.pin", letters = "r" },
+    { path = "internal/ci/bootstrap-files.txt", letters = "r" },
     { path = "/cache/bootstrap", letters = "rwxc" },
   },
   env = { "ALL_PROXY", "COSMIC_BOOTSTRAP", "COSMIC_BOOTSTRAP_ATTEMPTS", "COSMIC_BOOTSTRAP_VERIFY",
@@ -25,9 +25,9 @@ Test.policy{
 
 local root = assert(Fs.absolute("."))
 
---- The digest ci/cosmic-driver.pin's third line names.
+--- The digest internal/ci/cosmic-driver.pin's third line names.
 local function pinned_digest(): string
-  local pin = assert(Fs.read(root .. "/ci/cosmic-driver.pin"))
+  local pin = assert(Fs.read(root .. "/internal/ci/cosmic-driver.pin"))
   local digest = assert(pin:match("^[^\n]*\n[^\n]*\n(%x+)"), "the pin names no digest")
   return digest
 end

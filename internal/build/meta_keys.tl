@@ -60,7 +60,7 @@ meta_keys.rows = {
   {
     key = "boot_hash", class = "tree_wide",
     readers = {
-      "ci.fixture", "cmd.cosmic.bom", "cosmic.store", "internal.build.code_hash", "internal.build.embed", "internal.build.fix",
+      "internal.ci.fixture", "cmd.cosmic.bom", "cosmic.store", "internal.build.code_hash", "internal.build.embed", "internal.build.fix",
       "internal.build.fresh_tool", "internal.build.identity",
       "internal.build.link_index", "internal.build.reboot", "internal.build.run_stamp",
       "internal.build.standalone", "internal.build.work", "internal.build.writer",
@@ -70,12 +70,12 @@ meta_keys.rows = {
       "the analyzer's identity (`analyzer_identity`) ask the same of the tree, and name the binary by it only " ..
       "where it carries no source for the code they name; standalone and embed, and the link index where the binary records no " ..
       "digest of its docs, name a cache entry by it, and bom a version; `Store.booting` asks only whether there is one, which moves with the writer; an unsandboxed verdict's identity (internal.build.test) names " ..
-      "it, which a sandboxed key is not; ci.fixture writes it into a fixture's database of its own",
+      "it, which a sandboxed key is not; internal.ci.fixture writes it into a fixture's database of its own",
   },
   {
     key = "built_from", class = "placed",
     readers = {
-      "ci.artifact_row", "ci.fixture", "cmd.cosmic.agent_worker", "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version",
+      "internal.ci.artifact_row", "internal.ci.fixture", "cmd.cosmic.agent_worker", "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version",
       "eval.artifact_row", "internal.build.fresh_tool", "internal.build.identity",
       "internal.build.page_tool", "internal.build.reboot", "internal.build.tree", "internal.build.writer",
     },
@@ -84,7 +84,7 @@ meta_keys.rows = {
       "nothing a worker does turns on it but whether it is the worker's own root (internal.build.tree's " ..
       "`standing_of`), which \"/tree\" is, and which is kept; a refusal prints it, a path no test can assert on, " ..
       "since each checkout has a path of its own. An unsandboxed worker sees the real path, and its " ..
-      "key holds where the tree is. ci.artifact_row and eval.artifact_row set or remove it in a copy of an " ..
+      "key holds where the tree is. internal.ci.artifact_row and eval.artifact_row set or remove it in a copy of an " ..
       "artifact, as CI and the eval place one; internal.build.page_tool sets it in the copy of its program it puts in a tree's place",
   },
   {
@@ -105,9 +105,9 @@ meta_keys.rows = {
   },
   {
     key = "released_as", class = "tree_wide",
-    readers = { "ci.artifact_row", "ci.prerelease", "cmd.cosmic.version", "eval.artifact_row", "internal.shell.commands_system" },
-    why = "the name a release was published under, which moves with the commit. ci.prerelease has " ..
-      "ci.artifact_row write it, and refuses to publish a tool that names another tag; eval.artifact_row is the same code. `uname -r` of the shell and `cosmic --version` " ..
+    readers = { "internal.ci.artifact_row", "internal.ci.prerelease", "cmd.cosmic.version", "eval.artifact_row", "internal.shell.commands_system" },
+    why = "the name a release was published under, which moves with the commit. internal.ci.prerelease has " ..
+      "internal.ci.artifact_row write it, and refuses to publish a tool that names another tag; eval.artifact_row is the same code. `uname -r` of the shell and `cosmic --version` " ..
       "prints it beside the digest of the file's bytes, a value no key holds either",
   },
 }

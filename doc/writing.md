@@ -284,7 +284,7 @@ say what is wrong and what the fix would be.
 
 a `TODO:` whose fix cannot be made yet still goes in now, naming the
 unmet dependency ("once #2011 merges"). one that waits on the bootstrap
-pin says "once ci/cosmic-driver.pin names ...", word for word, so the
+pin says "once internal/ci/cosmic-driver.pin names ...", word for word, so the
 change that moves the pin finds it. in a doc comment, a `TODO:` is a
 separate `--` comment set off from the doc by a blank line.
 

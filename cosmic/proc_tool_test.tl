@@ -22,7 +22,7 @@ Test.policy{ profiles = { "cosmic" } }
 
 --- The public wrapper and annotated syscall name the same directly executable
 --- logical program. Native mode preserves the physical executable result;
---- portable coverage supplies the artifact result in ci/fixtures/identity_test.tl.
+--- portable coverage supplies the artifact result in internal/ci/fixtures/identity_test.tl.
 local function test_executable_wraps_the_public_syscall()
   local direct = assert(sys.executable())
   local wrapped = assert(Proc.executable())

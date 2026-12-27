@@ -11,7 +11,7 @@
 --- declaration's requires declared, every public failure a [`cosmic.failure`], every requirement a test module
 --- declares promised by a CI leg, every verb's spec listed and
 --- readable, no public doc citing the build or carrying a TODO, no
---- test returning early (a skip is [`Test.skip`]), no flag taken by its place, no duration without its unit, every file under ci/testdata
+--- test returning early (a skip is [`Test.skip`]), no flag taken by its place, no duration without its unit, every file under internal/ci/testdata
 --- type-checking standalone, and every marker holding no more than its line has. Each asks the tree's projection,
 --- `cosmic.db`, which holds every module's docs, uses, imports,
 --- examples and source.
@@ -324,9 +324,9 @@ local function promise_findings(root: string, build: work_schema.Database): {str
   for _, line in ipairs(tree_build.promises(declared, legs)) do
     out[#out + 1] = "promises: " .. line
   end
-  local driver, driver_trouble = Fs.read(root .. "/ci/orchestration.tl")
+  local driver, driver_trouble = Fs.read(root .. "/internal/ci/orchestration.tl")
   if driver == nil then
-    return { "tree checks: ci/orchestration.tl: " .. tostring(driver_trouble) }
+    return { "tree checks: internal/ci/orchestration.tl: " .. tostring(driver_trouble) }
   end
   for _, line in ipairs(tree_build.fixture_promises(fixtures, legs, driver)) do
     out[#out + 1] = "promises: " .. line

@@ -1,0 +1,706 @@
+--- Internal: the files of a [`cosmic.volume`], as rows of its database.
+---
+--- A path here is one within the volume: absolute, `/` for the volume's root, with no empty part, `.`, `..` or slash at its
+--- end, and no link above its last part. [`./internal/cosmic/volume_calls.tl`] makes such a path of what a program
+--- names. Each change is one transaction, so another program sees all of it or none. A refusal is one of
+--- [`cosmic.sys`]: why, and an errno.
+
+local Failure = require("cosmic.failure")
+local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
+
+--- `path` is NULL for a file that has no name any more and may still be open. A file's bytes are in pieces of
+--- [`PIECE`] bytes: piece N of file F has the id F * 2^24 + N. The last piece holds what there is, and one that is
+--- missing or short is read as zeros up to `size`. An id is never used again.
+---
+--- A snapshot copies nothing when it is taken. The first change after it of a row that it holds puts the old row in `file_was`
+--- or `piece_was`, by triggers, for the newest snapshot alone. So a row as it was at a snapshot is the one kept for that
+--- snapshot, else for the first later one that has it, else the row of today. A kept row with no `path`, or no `bytes`,
+--- says that there was none. Files with an id past `last_file` came later. The bytes of a file that had no name at the newest
+--- snapshot are kept where an older one had it by a name, as it stands on them.
+local schema Files [[
+  CREATE TABLE file (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'dir', 'link')),
+    mode INTEGER NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    modified INTEGER NOT NULL,
+    changed INTEGER NOT NULL,
+    target TEXT,
+    directory TEXT
+  ) STRICT;
+  CREATE INDEX file_directory ON file (directory);
+  CREATE INDEX file_unnamed ON file (changed) WHERE path IS NULL;
+  CREATE TABLE piece (id INTEGER PRIMARY KEY, bytes BLOB NOT NULL) STRICT;
+  CREATE TRIGGER file_deleted AFTER DELETE ON file BEGIN
+    DELETE FROM piece WHERE id >= old.id << 24 AND id < (old.id + 1) << 24;
+  END;
+
+  CREATE TABLE snapshot (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    taken INTEGER NOT NULL,
+    last_file INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE file_was (
+    id INTEGER NOT NULL,
+    snapshot INTEGER NOT NULL,
+    path TEXT,
+    kind TEXT NOT NULL,
+    mode INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    modified INTEGER NOT NULL,
+    changed INTEGER NOT NULL,
+    target TEXT,
+    directory TEXT,
+    PRIMARY KEY (id, snapshot)
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX file_was_path ON file_was (path);
+  CREATE INDEX file_was_directory ON file_was (directory);
+  CREATE INDEX file_was_snapshot ON file_was (snapshot);
+  CREATE TABLE piece_was (
+    id INTEGER NOT NULL,
+    snapshot INTEGER NOT NULL,
+    bytes BLOB,
+    PRIMARY KEY (id, snapshot)
+  ) STRICT;
+  CREATE INDEX piece_was_snapshot ON piece_was (snapshot);
+  CREATE TRIGGER file_kept_at_update BEFORE UPDATE ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target, directory)
+      SELECT old.id, s.id, old.path, old.kind, old.mode, old.size, old.modified, old.changed, old.target, old.directory
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER file_kept_at_delete BEFORE DELETE ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target, directory)
+      SELECT old.id, s.id, old.path, old.kind, old.mode, old.size, old.modified, old.changed, old.target, old.directory
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER file_kept_at_insert AFTER INSERT ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target, directory)
+      SELECT new.id, s.id, NULL, new.kind, 0, 0, 0, 0, NULL, NULL
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND new.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER piece_kept_at_update BEFORE UPDATE ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT old.id, s.id, old.bytes
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = old.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.path IS NOT NULL));
+  END;
+  CREATE TRIGGER piece_kept_at_delete BEFORE DELETE ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT old.id, s.id, old.bytes
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = old.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.path IS NOT NULL));
+  END;
+  CREATE TRIGGER piece_kept_at_insert AFTER INSERT ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT new.id, s.id, NULL
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND new.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = new.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id >> 24 AND w.path IS NOT NULL));
+  END;
+]]
+
+--- How many bytes a piece holds. A write of a few bytes writes its whole piece, and a read of a large file reads a row for
+--- each.
+local PIECE <const> = 16384
+local PIECE_BITS <const> = 24
+
+--- How long a file with no name is kept for other programs that may read it still, in nanoseconds.
+local UNNAMED_FOR <const> = 10000000000
+
+--- Errnos that Linux, macOS and WASI's libc agree on, or that [`cosmic.sys`] does not name.
+local EIO <const> = 5
+local EBUSY <const> = 16
+local EFBIG <const> = 27
+local EROFS <const> = 30
+
+--- SQLite's code for a disk or a database with no room.
+local SQLITE_FULL <const> = 13
+
+local S_IFREG <const> = 0x8000
+local S_IFDIR <const> = 0x4000
+local S_IFLNK <const> = 0xa000
+
+--- A row of the table `file`.
+local record Node
+  id: integer
+  path: string?
+  kind: sys.Kind
+  mode: integer
+  size: integer
+  modified: integer
+  changed: integer
+  target: string
+end
+
+local function node_of(row: Sqlite.Row): Node
+  local kind = row:text(3)
+  return {
+    id = row:integer(1),
+    path = row:as_text(2),
+    kind = if kind == "dir" then "dir" elseif kind == "link" then "link" else "file" end,
+    mode = row:integer(4),
+    size = row:integer(5),
+    modified = row:integer(6),
+    changed = row:integer(7),
+    target = row:as_text(8) or "",
+  }
+end
+
+local function refused(errno: integer): string, integer
+  return sys.errno_message(errno), errno
+end
+
+--- What a call of the database that failed is as one of the system.
+local function broken(why: Failure?): string, integer
+  local errno = if why ~= nil and why.code == SQLITE_FULL then sys.ENOSPC else EIO end
+  return sys.errno_message(errno) .. (if why ~= nil then ": " .. why.message else "" end), errno
+end
+
+--- The time now, in nanoseconds since the epoch.
+local function now(): integer
+  return (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+end
+
+--- What the column `directory` holds for a file at `path`: the directory that it is in, with a slash at the end.
+local function directory_of(path: string): string
+  return (path:match("^(.*/)")!)
+end
+
+--- The path of `name` in the directory `path`.
+local function joined(path: string, name: string): string
+  return if path == "/" then "/" .. name else path .. "/" .. name end
+end
+
+--- The first path past every path beneath `path`: "0" is the byte after "/".
+local function past(path: string): string
+  return path .. "0"
+end
+
+--- A refusal carried out of a transaction.
+local record Refusal
+  why: string
+  errno: integer
+end
+
+--- SQLite's levels of a database's lock.
+local SHARED <const> = 1
+local RESERVED <const> = 2
+local PENDING <const> = 3
+local EXCLUSIVE <const> = 4
+
+--- An open file, as the owner of a lock.
+local record Holder
+  --- The file beside the database whose lock is this one's; -1 where it took none yet.
+  mut lock: integer
+end
+
+local class VolumeFiles
+  db: Files
+  --- The number every [`sys.Stat`] of a file here has as its device.
+  device: integer
+  --- What the names of the files that stand for locks begin with, beside the database; nil for one in memory, which
+  --- nobody but this process has.
+  locks: string?
+  --- The file that holds the last commits; nil in memory.
+  log: string?
+  --- The database's own file, absolute and with no link on the way; nil for one in memory.
+  source: string?
+  --- The snapshot this is the volume of, which nothing changes; nil for the volume of today.
+  snapshot: integer?
+  --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
+  held_locks: mut {integer: mut {Holder: boolean}}
+  --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
+  database_locks: mut {integer: mut {integer: integer}}
+  --- How many descriptors of this process each file has.
+  opens: mut {integer: integer}
+  --- The locks that tell other programs of open files with no name ([`VolumeFiles.claim`]).
+  claims: mut {integer: integer}
+
+  --- Runs `work` in one transaction. It returns nothing where it is done, and why and an errno where it is refused.
+  function change(self, work: function(Files): (string, integer) | (nil)): (true) | (false, string, integer)
+    if self.snapshot ~= nil then return false, refused(EROFS) end
+    local refusal: Refusal = { why = "", errno = 0 }
+    local done, why = self.db:transact(function(): (true) | (nil, Failure)
+      local said, errno = work(self.db)
+      if said == nil then return true end
+      refusal = { why = said, errno = errno }
+      return nil, Failure.new(said)
+    end)
+    if done then return true end
+    if refusal.errno ~= 0 then return false, refusal.why, refusal.errno end
+    return false, broken(why)
+  end
+
+  --- What is at `path`, or nil and ENOENT.
+  function find(self, path: string): (Node) | (nil, string, integer)
+    local row, why = self.db:one("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE path = ?1", { path })
+    if row ~= nil then return node_of(row) end
+    if why ~= nil then return nil, broken(why) end
+    return nil, refused(sys.ENOENT)
+  end
+
+  --- The file `id`, which may have lost its name; ENOENT where it is gone for good.
+  function held(self, id: integer): (Node) | (nil, string, integer)
+    local row, why = self.db:one("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE id = ?1", { id })
+    if row ~= nil then return node_of(row) end
+    if why ~= nil then return nil, broken(why) end
+    return nil, refused(sys.ENOENT)
+  end
+
+  function stat(self, node: Node): sys.Stat
+    local kind_bits = if node.kind == "dir" then S_IFDIR elseif node.kind == "link" then S_IFLNK else S_IFREG end
+    local modified, modified_ns = node.modified // 1000000000, node.modified % 1000000000
+    return {
+      size = node.size,
+      mode = kind_bits | node.mode,
+      kind = node.kind,
+      mtime = modified,
+      mtime_ns = modified_ns,
+      atime = modified,
+      atime_ns = modified_ns,
+      ctime = node.changed // 1000000000,
+      ctime_ns = node.changed % 1000000000,
+      ino = node.id,
+      dev = self.device,
+      nlink = if node.path == nil then 0 else 1 end,
+      uid = sys.geteuid(),
+      gid = sys.getegid(),
+    }
+  end
+
+  --- The names in the directory `path` and what each is.
+  function list(self, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
+    local prefix = joined(path, "")
+    local rows, why = self.db:rows("SELECT CAST(path AS BLOB), kind FROM file WHERE directory = ?1", { prefix })
+    if rows == nil then return nil, broken(why) end
+    local names: mut {string: sys.Kind} = {}
+    for _, row in ipairs(rows) do
+      local kind = row:text(2)
+      names[row:bytes(1):sub(#prefix + 1)] = if kind == "dir" then "dir" elseif kind == "link" then "link" else "file" end
+    end
+    return names
+  end
+
+  --- Marks the directory that holds `path` changed at `at`. Nothing where it is one; else why there can be nothing at `path`.
+  function touch(self, path: string, at: integer): (string, integer) | (nil)
+    local directory = path:match("^(.+)/[^/]*$") or "/"
+    local done, why = self.db:run("UPDATE file SET modified = ?2, changed = ?2 WHERE path = ?1 AND kind = 'dir'", { directory, at })
+    if not done then return broken(why) end
+    if self.db:changes() == 1 then return nil end
+    local there, said, errno = self:find(directory)
+    if there == nil then return said, errno end
+    return refused(sys.ENOTDIR)
+  end
+
+  --- Makes `path` a new, empty `kind`; EEXIST where something is there.
+  function make(self, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)
+    local made: Node? = nil
+    local done, said, code = self:change(function(db: Files): (string, integer) | (nil)
+      local there, find_why, find_errno = self:find(path)
+      if there ~= nil then return refused(sys.EEXIST) end
+      if find_errno ~= sys.ENOENT then return find_why, find_errno end
+      local at = now()
+      local lost, errno = self:touch(path, at)
+      if lost ~= nil then return lost, errno end
+      local size = if target ~= nil then #target else 0 end
+      local values: {Sqlite.Param} = { path, kind, mode & 0xfff, size, at, target or Sqlite.NULL, directory_of(path) }
+      local put, why = db:run("INSERT INTO file (path, kind, mode, size, modified, changed, target, directory) " ..
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)", values)
+      if not put then return broken(why) end
+      made = {
+        id = db:last_insert_rowid(),
+        path = path,
+        kind = kind,
+        mode = mode & 0xfff,
+        size = size,
+        modified = at,
+        changed = at,
+        target = target or "",
+      }
+      return nil
+    end)
+    if not done then return nil, said, code end
+    return made!
+  end
+
+  --- Takes the name off every file that `where` names, for `path` and `past`, and deletes those that nobody can have open.
+  function unname(self, path: string, tree: boolean, at: integer): (string, integer) | (nil)
+    local db = self.db
+    local done, why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = ?2 WHERE path = ?1", { path, at })
+    if not done then return broken(why) end
+    if tree then
+      local under, under_why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = ?3 WHERE path > ?1 AND path < ?2",
+        { joined(path, ""), past(path), at })
+      if not under then return broken(under_why) end
+    end
+    local lost, errno = self:claim_all()
+    if lost ~= nil then return lost, errno end
+    return self:sweep(at)
+  end
+
+  --- Claims each file that is open here and has no name.
+  function claim_all(self): (string, integer) | (nil)
+    for id in pairs(self.opens) do
+      local lost, errno = self:claim(id)
+      if lost ~= nil then return lost, errno end
+    end
+    return nil
+  end
+
+  --- Tells other programs, by a lock beside the database, that this one has the file `id` open, where that has no name.
+  function claim(self, id: integer): (string, integer) | (nil)
+    local locks = self.locks
+    if locks == nil or self.claims[id] ~= nil then return nil end
+    local node, why, errno = self:held(id)
+    if node == nil then
+      if errno == sys.ENOENT then return nil end
+      return why, errno
+    end
+    if node.path ~= nil then return nil end
+    local fd, open_why, open_errno = sys.open(locks .. tostring(id) .. "-open", sys.O_RDWR | sys.O_CREAT, 0x180)
+    if fd == nil then return open_why, open_errno end
+    self.claims[id] = fd
+    local locked, lock_why, lock_errno = sys.flock(fd, "shared", 0)
+    if not locked then return lock_why, lock_errno end
+    return nil
+  end
+
+  --- Whether some program has told that it has the file `id` open.
+  function claimed(self, id: integer): boolean
+    local locks = self.locks
+    if locks == nil then return false end
+    local fd, _, _ = sys.open(locks .. tostring(id) .. "-open", sys.O_RDWR)
+    if fd == nil then return false end
+    local alone, _, _ = sys.flock(fd, "exclusive", 0)
+    local _, _ = sys.close(fd)
+    return not alone
+  end
+
+  --- Deletes the files that lost their name long enough ago, but for those that a program has open.
+  function sweep(self, at: integer): (string, integer) | (nil)
+    local db = self.db
+    local before = if self.locks == nil then at + 1 else at - UNNAMED_FOR end
+    local rows, why = db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { before })
+    if rows == nil then return broken(why) end
+    for _, row in ipairs(rows) do
+      local id = row:integer(1)
+      if self.opens[id] == nil and not self:claimed(id) then
+        local done, delete_why = db:run("DELETE FROM file WHERE id = ?1", { id })
+        if not done then return broken(delete_why) end
+        if self.locks ~= nil then
+          for _, suffix in ipairs({ "", "-open", "-db", "-db-shm" }) do
+            local _, _ = sys.unlink(self.locks .. tostring(id) .. suffix)
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  --- Removes the file or the link at `path`.
+  function unlink(self, path: string): (true) | (false, string, integer)
+    return self:change(function(_: Files): (string, integer) | (nil)
+      local node, why, errno = self:find(path)
+      if node == nil then return why, errno end
+      if node.kind == "dir" then return refused(sys.EISDIR) end
+      local at = now()
+      local lost, lost_errno = self:touch(path, at)
+      if lost ~= nil then return lost, lost_errno end
+      return self:unname(path, false, at)
+    end)
+  end
+
+  --- Whether the directory `path` holds nothing; nil and why where that cannot be read.
+  function empty(self, path: string): (boolean) | (nil, string, integer)
+    local row, why = self.db:one("SELECT 1 FROM file WHERE directory = ?1 LIMIT 1", { joined(path, "") })
+    if row ~= nil then return false end
+    if why ~= nil then return nil, broken(why) end
+    return true
+  end
+
+  --- Removes the empty directory at `path`.
+  function rmdir(self, path: string): (true) | (false, string, integer)
+    return self:change(function(_: Files): (string, integer) | (nil)
+      if path == "/" then return refused(EBUSY) end
+      local node, why, errno = self:find(path)
+      if node == nil then return why, errno end
+      if node.kind ~= "dir" then return refused(sys.ENOTDIR) end
+      local empty, empty_why, empty_errno = self:empty(path)
+      if empty == nil then return empty_why, empty_errno end
+      if not empty then return refused(sys.ENOTEMPTY) end
+      local at = now()
+      local lost, lost_errno = self:touch(path, at)
+      if lost ~= nil then return lost, lost_errno end
+      return self:unname(path, false, at)
+    end)
+  end
+
+  --- Removes `path` and everything beneath it; one that is not there is removed already.
+  function remove_tree(self, path: string): (true) | (false, string, integer)
+    return self:change(function(_: Files): (string, integer) | (nil)
+      if path == "/" then return refused(EBUSY) end
+      local node, why, errno = self:find(path)
+      if node == nil then
+        if errno == sys.ENOENT then return nil end
+        return why, errno
+      end
+      local at = now()
+      local lost, lost_errno = self:touch(path, at)
+      if lost ~= nil then return lost, lost_errno end
+      return self:unname(path, node.kind == "dir", at)
+    end)
+  end
+
+  --- Moves `from` to `to`, in place of what is there unless `new`.
+  function rename(self, from: string, to: string, new: boolean): (true) | (false, string, integer)
+    return self:change(function(db: Files): (string, integer) | (nil)
+      if from == "/" or to == "/" then return refused(EBUSY) end
+      local node, why, errno = self:find(from)
+      if node == nil then return why, errno end
+      local there, there_why, there_errno = self:find(to)
+      if there == nil and there_errno ~= sys.ENOENT then return there_why, there_errno end
+      if there ~= nil and new then return refused(sys.EEXIST) end
+      if from == to then return nil end
+      if node.kind == "dir" and to:sub(1, #from + 1) == from .. "/" then
+        return refused(sys.EINVAL)
+      end
+      if from:sub(1, #to + 1) == to .. "/" then return refused(sys.ENOTEMPTY) end
+      local at = now()
+      if there ~= nil then
+        if node.kind == "dir" and there.kind ~= "dir" then return refused(sys.ENOTDIR) end
+        if node.kind ~= "dir" and there.kind == "dir" then return refused(sys.EISDIR) end
+        if there.kind == "dir" then
+          local empty, empty_why, empty_errno = self:empty(to)
+          if empty == nil then return empty_why, empty_errno end
+          if not empty then return refused(sys.ENOTEMPTY) end
+        end
+        local gone, gone_errno = self:unname(to, false, at)
+        if gone ~= nil then return gone, gone_errno end
+      end
+      for _, path in ipairs({ from, to }) do
+        local lost, lost_errno = self:touch(path, at)
+        if lost ~= nil then return lost, lost_errno end
+      end
+      local done, run_why = db:run("UPDATE file SET path = ?2, directory = ?4, changed = ?3 WHERE path = ?1", { from, to, at, directory_of(to) })
+      if not done then return broken(run_why) end
+      if node.kind == "dir" then
+        -- `substr` counts characters, and a path may hold bytes that are no UTF-8.
+        local under, under_why = db:run(
+          "UPDATE file SET path = CAST(CAST(?3 AS BLOB) || substr(CAST(path AS BLOB), ?4) AS TEXT), " ..
+            "directory = CAST(CAST(?3 AS BLOB) || substr(CAST(directory AS BLOB), ?4) AS TEXT) WHERE path > ?1 AND path < ?2",
+          { from .. "/", past(from), to, #from + 1 })
+        if not under then return broken(under_why) end
+      end
+      return nil
+    end)
+  end
+
+  --- Sets what is given of the file `id`: its permission bits, and its time of change in nanoseconds.
+  function set(self, id: integer, mode: integer?, modified: integer?): (true) | (false, string, integer)
+    return self:change(function(db: Files): (string, integer) | (nil)
+      local values: {Sqlite.Param} = { id, mode or Sqlite.NULL, modified or Sqlite.NULL, now() }
+      local done, why = db:run(
+        "UPDATE file SET mode = coalesce(?2, mode), modified = coalesce(?3, modified), changed = ?4 WHERE id = ?1", values)
+      if not done then return broken(why) end
+      if db:changes() == 0 then return refused(sys.ENOENT) end
+      return nil
+    end)
+  end
+
+  --- At most `count` bytes of the file `id` from `at` on; "" at its end.
+  function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
+    -- One statement, so what it reads is of one moment.
+    local first = at // PIECE
+    local base = id << PIECE_BITS
+    local final = math.min(first + (at % PIECE + count - 1) // PIECE, (1 << PIECE_BITS) - 1)
+    local rows, why = self.db:rows(
+      "SELECT size, piece.id, bytes FROM file LEFT JOIN piece ON piece.id BETWEEN ?2 AND ?3 WHERE file.id = ?1 ORDER BY piece.id",
+      { id, base + first, base + final })
+    if rows == nil then return nil, broken(why) end
+    local head = rows[1]
+    if head == nil then return nil, refused(sys.ENOENT) end
+    local most = math.min(count, head:integer(1) - at)
+    if most <= 0 then return "" end
+    local parts: mut {string} = {}
+    local done = 0
+    -- Adds zeros up to the place `upto`, for the pieces that are missing or short.
+    local function zeros(upto: integer)
+      if done < upto then
+        parts[#parts + 1] = ("\0"):rep(upto - done)
+        done = upto
+      end
+    end
+    for _, row in ipairs(rows) do
+      if row:null(2) then break end
+      local start = (row:integer(2) - base) * PIECE - at
+      zeros(math.min(math.max(start, 0), most))
+      local bytes = row:blob(3)
+      local from = done - start
+      if from < #bytes and done < most then
+        local part = if from == 0 and #bytes <= most - done then bytes else bytes:sub(from + 1, from + most - done) end
+        parts[#parts + 1] = part
+        done = done + #part
+      end
+    end
+    zeros(most)
+    if #parts == 1 then return parts[1] end
+    return table.concat(parts)
+  end
+
+  --- Writes `data` in the file `id`, at `at` or at its end where that is nil, and returns the place after it.
+  function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
+    local ends = 0
+    local done, why, errno = self:change(function(db: Files): (string, integer) | (nil)
+      local node, held_why, held_errno = self:held(id)
+      if node == nil then return held_why, held_errno end
+      local start = at or node.size
+      ends = start + #data
+      if ends > (PIECE << PIECE_BITS) then return refused(EFBIG) end
+      local base = id << PIECE_BITS
+      local place = start
+      while place < ends do
+        local number = place // PIECE
+        local offset = place % PIECE
+        local count = math.min(PIECE - offset, ends - place)
+        local from = place - start
+        local bytes = if from == 0 and count == #data then data else data:sub(from + 1, from + count) end
+        local there = node.size - number * PIECE
+        if there > 0 and (offset > 0 or count < there) then
+          local row, row_why = db:one("SELECT bytes FROM piece WHERE id = ?1", { base + number })
+          if row == nil and row_why ~= nil then return broken(row_why) end
+          local old = if row ~= nil then row:blob(1) else "" end
+          bytes = old:sub(1, offset) .. ("\0"):rep(offset - #old) .. bytes .. old:sub(offset + count + 1)
+        elseif offset > 0 then
+          bytes = ("\0"):rep(offset) .. bytes
+        end
+        local put, put_why = db:run("INSERT INTO piece (id, bytes) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET bytes = excluded.bytes",
+          { base + number, Sqlite.blob(bytes) })
+        if not put then return broken(put_why) end
+        place = place + count
+      end
+      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = ?3 WHERE id = ?1",
+        { id, math.max(node.size, ends), now() })
+      if not set then return broken(set_why) end
+      return nil
+    end)
+    if not done then return nil, why, errno end
+    return ends
+  end
+
+  --- Makes the file `id` `size` bytes long, with zeros where it grows.
+  function resize(self, id: integer, size: integer): (true) | (false, string, integer)
+    return self:change(function(db: Files): (string, integer) | (nil)
+      local node, held_why, held_errno = self:held(id)
+      if node == nil then return held_why, held_errno end
+      if size > (PIECE << PIECE_BITS) then return refused(EFBIG) end
+      if size < node.size then
+        local base = id << PIECE_BITS
+        local kept = size // PIECE
+        local cut, cut_why = db:run("DELETE FROM piece WHERE id >= ?1 AND id < ?2",
+          { base + (size + PIECE - 1) // PIECE, base + (1 << PIECE_BITS) })
+        if not cut then return broken(cut_why) end
+        if size % PIECE > 0 then
+          local short, short_why = db:run("UPDATE piece SET bytes = substr(bytes, 1, ?2) WHERE id = ?1", { base + kept, size % PIECE })
+          if not short then return broken(short_why) end
+        end
+      end
+      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = ?3 WHERE id = ?1", { id, size, now() })
+      if not set then return broken(set_why) end
+      return nil
+    end)
+  end
+
+  --- Whether `owner` gets the lock `how` of the file `id` of a volume in memory.
+  function lock(self, id: integer, owner: Holder, how: string): boolean
+    local holders = self.held_locks[id] or {}
+    if how ~= "unlock" then
+      for other, exclusive in pairs(holders) do
+        if other ~= owner and (exclusive or how == "exclusive") then return false end
+      end
+    end
+    if how == "unlock" then
+      holders[owner] = nil
+    else
+      holders[owner] = how == "exclusive"
+    end
+    self.held_locks[id] = holders
+    if next(holders) == nil then self.held_locks[id] = nil end
+    return true
+  end
+
+  --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id` of a volume in memory, or goes down to it.
+  function lock_database(self, id: integer, fd: integer, level: integer): boolean
+    local levels = self.database_locks[id] or {}
+    self.database_locks[id] = levels
+    local highest = 0
+    for other, held in pairs(levels) do
+      if other ~= fd and held > highest then highest = held end
+    end
+    if level > (levels[fd] or 0) then
+      if level == SHARED and highest >= PENDING then return false end
+      if level > SHARED and highest >= RESERVED then return false end
+      if level == EXCLUSIVE and highest > 0 then
+        -- No reader more comes in, and those that are there finish.
+        levels[fd] = PENDING
+        return false
+      end
+    end
+    if level > 0 then
+      levels[fd] = level
+    else
+      levels[fd] = nil
+    end
+    if next(levels) == nil then self.database_locks[id] = nil end
+    return true
+  end
+
+  --- Counts a descriptor of the file `id` more, or less where `by` is -1. The last of a file with no name deletes it.
+  function count(self, id: integer, by: integer): (true) | (false, string, integer)
+    local left = (self.opens[id] or 0) + by
+    if left > 0 then
+      self.opens[id] = left
+      return true
+    end
+    self.opens[id] = nil
+    local claim = self.claims[id]
+    self.claims[id] = nil
+    if claim ~= nil then local _, _ = sys.close(claim) end
+    local node, _, _ = self:held(id)
+    if node == nil or node.path ~= nil then return true end
+    return self:change(function(_: Files): (string, integer) | (nil)
+      return self:sweep(now())
+    end)
+  end
+end
+
+local record Module
+  type Node = Node
+  type Holder = Holder
+  type Files = Files
+  type VolumeFiles = VolumeFiles
+  EBUSY: integer
+end
+
+Module.EBUSY = EBUSY
+
+--- The files of `db`, which is the file `source` or in memory, with the other fields as given.
+function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer): VolumeFiles
+  return { db = db, device = device, source = source, snapshot = snapshot, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+end
+
+--- Makes the root of a new volume.
+function Module.begin(files: VolumeFiles): (true) | (nil, Failure)
+  local at = now()
+  return files.db:run("INSERT INTO file (path, kind, mode, modified, changed) SELECT '/', 'dir', 493, ?1, ?1 " ..
+      "WHERE NOT EXISTS (SELECT 1 FROM file WHERE path = '/')", { at })
+end
+
+return Module

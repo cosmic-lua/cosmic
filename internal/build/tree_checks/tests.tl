@@ -186,7 +186,7 @@ local BASELINE_PROGRAMS: {string: boolean} = { sh = true, cat = true, env = true
 --- Files that look for a program they do not declare, by `<file> <program>`, each with what holds it.
 local PROGRAM_EXEMPT: {string: string} = {
   ["internal/build/fix/ignored_tool_test.tl git"] = "todo build-ignored-tool-test-no-git: build its repository from committed testdata",
-  ["ci/fuzz_test.tl setsid"] = "fails on Linux, skips on macOS, which has none (find_setsid)",
+  ["internal/ci/fuzz_test.tl setsid"] = "fails on Linux, skips on macOS, which has none (find_setsid)",
 }
 
 --- Each `Proc.find("<program>")` in `text`, that of the file `file` of the tree, where that is a `*_test.tl`, that names a program neither in
@@ -205,7 +205,7 @@ function tree_tests.undeclared_programs(file: string, text: string): {string}
             PROGRAM_EXEMPT[file .. " " .. program] == nil then
           out[#out + 1] = file .. ":" .. tostring(line_number) .. ": looks for `" .. program ..
             "` without declaring it: add `requires = { \"program:" .. program .. "\" }` to the test's policy " ..
-            "and promise it in ci/capabilities.json, or commit the testdata it would produce"
+            "and promise it in internal/ci/capabilities.json, or commit the testdata it would produce"
         end
       end
     end

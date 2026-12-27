@@ -4,8 +4,8 @@
 --- to the subset that YAML and JSON5 read with `#` comments
 --- (`cosmic.json`'s `hash_comments`) read alike, so the tree can read
 --- what GitHub runs without a YAML parser. A step's script longer than a
---- line or two is Teal: a command of ci/driver_commands.tl, or a file of
---- ci/bootstrap-files.txt; an action's is one
+--- line or two is Teal: a command of internal/ci/driver_commands.tl, or a file of
+--- internal/ci/bootstrap-files.txt; an action's is one
 --- line. Each is also in [`internal.build.flow`]'s layout, which `cosmic fix`
 --- writes.
 local Fs = require("cosmic.fs")
@@ -14,9 +14,9 @@ local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 local flow = require("internal.build.flow")
 local String = require("cosmic.string")
-local Jobs = require("ci.jobs")
-local LegContainer = require("ci.leg_container")
-local TrainSuites = require("ci.train_suites")
+local Jobs = require("internal.ci.jobs")
+local LegContainer = require("internal.ci.leg_container")
+local TrainSuites = require("internal.ci.train_suites")
 
 --- The workflows and actions, and the programs and pins they name.
 Test.policy{
@@ -25,9 +25,9 @@ Test.policy{
     { path = "bin/cosmic-bootstrap", letters = "r" },
     { path = "bin/zig.pin", letters = "r" },
     { path = "internal/build/vendor_libs.zig", letters = "r" },
-    { path = "ci/cosmic-driver.pin", letters = "r" },
-    { path = "ci", letters = "r" },
-    { path = "ci/images", letters = "r" },
+    { path = "internal/ci/cosmic-driver.pin", letters = "r" },
+    { path = "internal/ci", letters = "r" },
+    { path = "internal/ci/images", letters = "r" },
     -- mcp-conformance.yml's path filter names them.
     { path = "test/mcp_conformance", letters = "r" },
     { path = "cosmic/mcp", letters = "r" },
@@ -230,7 +230,7 @@ local function test_flow_actions_keep_to_the_shared_subset()
       local run = step.run
       if run ~= nil then
         assert(not run:find("\n", 1, true),
-          path .. ": step " .. tostring(i) .. "'s run is not one line: write it in Teal, as a command of ci/driver_commands.tl")
+          path .. ": step " .. tostring(i) .. "'s run is not one line: write it in Teal, as a command of internal/ci/driver_commands.tl")
         assert(step.shell ~= nil, path .. ": step " .. tostring(i) .. " runs with no shell")
       end
     end
@@ -568,7 +568,7 @@ local function map_of(map: {string: string}?): {string: string}
   return map or {}
 end
 
---- How a job takes its matrix from ci/jobs.tl, by the kinds of run
+--- How a job takes its matrix from internal/ci/jobs.tl, by the kinds of run
 --- [`Jobs.platform`] names: the platform job, which spells a pull request's
 --- (`pr`), and the checked job. Where the output is lost, `fromJSON` fails the
 --- run: no other list stands in for it.
@@ -642,7 +642,7 @@ end
 --- - it checks out no other repository, and the run's commit (`ref`
 ---   unset or `github.sha`, main's), or a commit a gate job it needs
 ---   wrote out (`needs.<gate>.outputs.*`), a gate being a job that runs
----   GATE (ci/prerelease_next.tl);
+---   GATE (internal/ci/prerelease_next.tl);
 --- - a step names the run's head (`workflow_run.head_*`) only in its
 ---   env, as data main's code reads.
 local function test_a_workflow_run_job_that_writes_holds_the_runs_head_to_main()
@@ -694,7 +694,7 @@ end
 --- ci-images.yml's `join` tags what main's `publish` pushed, once all of
 --- it is there, and names each image and architecture that was built. Both
 --- run on main alone and only where all before them passed, and tag a
---- weekly fresh build apart from a push's (ci/images.tl's `tag`).
+--- weekly fresh build apart from a push's (internal/ci/images.tl's `tag`).
 local function test_ci_images_joins_every_image_it_pushed()
   local workflow = assert(decoded_workflows()[DIR .. "/ci-images.yml"])
   local publish, join = assert(workflow.jobs["publish"]), assert(workflow.jobs["join"])
@@ -1044,17 +1044,15 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
       end
     end
     -- What a step runs on the pinned release: bin/cosmic-bootstrap, and the file it is given, each from where the step
-    -- starts. `cosmic-driver` runs one of the job's checkout too, from ci/ or its root.
+    -- starts.
     for before, named in (run or ""):gmatch("([%w_./%-]+) %-%-standalone ([%w_./%-]+)") do
       local base = directory(step, holders)
       local file = normal(base .. "/" .. named)
       assert(walk.checkout, where .. " runs " .. file .. " before any checkout")
       assert(holds(walk.sparse, file), where .. "'s sparse checkout does not hold " .. file)
-      if before ~= "cosmic-driver" then
-        local bootstrap = normal(base .. "/" .. before)
-        assert(bootstrap == "bin/cosmic-bootstrap", where .. " runs " .. file .. " on " .. bootstrap)
-        assert(holds(walk.sparse, bootstrap), where .. "'s sparse checkout does not hold " .. bootstrap)
-      end
+      local bootstrap = normal(base .. "/" .. before)
+      assert(bootstrap == "bin/cosmic-bootstrap", where .. " runs " .. file .. " on " .. bootstrap)
+      assert(holds(walk.sparse, bootstrap), where .. "'s sparse checkout does not hold " .. bootstrap)
       walk.files[#walk.files + 1] = file
     end
   end
@@ -1083,18 +1081,18 @@ local function files_run(path: string, workflow: Workflow): {string}, {string: b
   return walk.files, walk.actions
 end
 
---- Each file a step runs standalone on the pinned release is one ci/bootstrap-files.txt lists, found from where the step
+--- Each file a step runs standalone on the pinned release is one internal/ci/bootstrap-files.txt lists, found from where the step
 --- starts: bin/cosmic-bootstrap would refuse another only when the job runs. Each local action under ACTIONS is one some
 --- workflow uses.
 local function test_the_workflows_run_the_files_and_actions_there_are()
-  local listed = "\n" .. assert(Fs.read("ci/bootstrap-files.txt")) .. "\n"
+  local listed = "\n" .. assert(Fs.read("internal/ci/bootstrap-files.txt")) .. "\n"
   local used: mut {string: boolean} = {}
   local count = 0
   for path, workflow in pairs(decoded_workflows()) do
     local files, actions = files_run(path, workflow)
     for _, file in ipairs(files) do
       count = count + 1
-      assert(listed:find("\n" .. file .. "\n", 1, true) ~= nil, path .. " runs " .. file .. ", which ci/bootstrap-files.txt does not list")
+      assert(listed:find("\n" .. file .. "\n", 1, true) ~= nil, path .. " runs " .. file .. ", which internal/ci/bootstrap-files.txt does not list")
     end
     for dir in pairs(actions) do
       used[dir] = true
@@ -1171,20 +1169,20 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
     return read_as(STEP, "a checkout", '{"uses":"' .. CHECKOUT .. '","with":{"sparse-checkout":' ..
         assert(Json.encode(paths)) .. '}}')
   end
-  local got = refusal({ sparse("/ci/\n/bin/cosmic-bootstrap\n"), { uses = DRIVER } })
+  local got = refusal({ sparse("/internal/ci/\n/bin/cosmic-bootstrap\n"), { uses = DRIVER } })
   assert(got:find("job j's sparse checkout does not hold .github/actions/cosmic-driver, the action", 1, true), got)
   -- The action's own steps are the job's: what it runs must be there too, and the directory it starts in.
-  got = refusal({ sparse("/ci/\n/.github/actions/cosmic-driver/\n"), { uses = DRIVER } })
+  got = refusal({ sparse("/internal/ci/\n/.github/actions/cosmic-driver/\n"), { uses = DRIVER } })
   assert(got:find("(through .github/actions/cosmic-driver)'s sparse checkout does not hold bin/cosmic-bootstrap", 1, true), got)
   got = refusal({ sparse("/.github/\n/bin/\n"), { uses = DRIVER } })
-  assert(got:find("does not hold ci, where a step runs", 1, true), got)
-  got = refusal({ sparse("/bin/\n"), { run = "bin/cosmic-bootstrap --standalone ci/stage.tl" } })
-  assert(got:find("does not hold ci/stage.tl", 1, true), got)
+  assert(got:find("does not hold internal/ci/stage.tl", 1, true), got)
+  got = refusal({ sparse("/bin/\n"), { run = "bin/cosmic-bootstrap --standalone internal/ci/stage.tl" } })
+  assert(got:find("does not hold internal/ci/stage.tl", 1, true), got)
   -- A list in the workflow's env is read as one in the step.
-  local whole = "/ci/\n/bin/cosmic-bootstrap\n/.github/actions/cosmic-driver/\n"
+  local whole = "/cmd/ci/\n/internal/ci/\n/bin/cosmic-bootstrap\n/.github/actions/cosmic-driver/\n"
   assert(refusal({ sparse(whole), { uses = DRIVER } }) == "")
   assert(refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = whole }) == "")
-  got = refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = "/ci/\n" })
+  got = refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = "/internal/ci/\n" })
   assert(got:find("job j's sparse checkout does not hold .github/actions/cosmic-driver", 1, true), got)
   got = refusal({ sparse("${{ env.ELSEWHERE }}"), { uses = DRIVER } }, { FILES = whole })
   assert(got:find("names env.ELSEWHERE, which no job or workflow sets", 1, true), got)
@@ -1192,7 +1190,7 @@ end
 
 local function test_a_path_that_climbs_out_of_the_checkout_is_refused()
   assert(normal("ci/../bin/cosmic-bootstrap") == "bin/cosmic-bootstrap")
-  local ok, err = pcall(normal, "./../bin/cosmic-bootstrap")
+  local ok, err = pcall(normal, "../bin/cosmic-bootstrap")
   assert(not ok and tostring(err):find("climbs out of the checkout", 1, true) ~= nil, tostring(err))
 end
 
@@ -1216,13 +1214,13 @@ local function test_each_workflow_and_action_is_laid_out()
 end
 
 --- Each of CI's images is pinned to one digest in every workflow that
---- names it and in ci/jobs.tl, so moving one
+--- names it and in internal/ci/jobs.tl, so moving one
 --- leaves none of them on the old one.
 local function test_each_image_has_one_digest_everywhere()
   local seen: mut {string: string} = {}
   local where: mut {string: string} = {}
   local count = 0
-  local texts: mut {string: string} = { ["ci/jobs.tl"] = Jobs.platform("full") }
+  local texts: mut {string: string} = { ["internal/ci/jobs.tl"] = Jobs.platform("full") }
   for path, text in pairs(flow_workflows()) do
     texts[path] = text
   end
@@ -1242,7 +1240,7 @@ end
 --- A leg's verdict cache is named by the host's kernel as well as its
 --- container, or on macOS its runner (the driver's `leg-host-id`, which
 --- reads the kernel itself, so it runs after the driver is
---- bootstrapped, and in ci/ with the driver's other commands): every
+--- bootstrapped): every
 --- declared-key verdict's key holds it (internal/build/declared_key.tl's
 --- `host_identity`), and a leg's runners may not share one, so a
 --- cache named by the container alone could restore another host's
@@ -1254,11 +1252,10 @@ local function test_the_verdict_cache_is_named_by_the_host_too()
   local run = assert(host.run)
   assert(run:find("cosmic-ci leg-host-id ", 1, true) == 1, run)
   assert(run:find("host-features", 1, true) == nil, "the features are no argument: " .. run)
-  assert(host["working-directory"] == "ci", "the driver runs in ci/")
   -- STARTED is what names the container's options inside every
   -- verdict key: an input moved renames every verdict cache.
   assert(map_of(host.env)["STARTED"] == "${{ hashFiles('.github/seccomp/**', " ..
-      "'ci/leg_container.tl') }}", run)
+      "'internal/ci/leg_container.tl') }}", run)
   assert(run:find('"$STARTED"', 1, true) ~= nil, run)
   local restore = step_with_id(steps, "verdicts-restore")
   assert(param(restore, "path") == "${{ runner.temp }}/verdicts" and
@@ -1311,7 +1308,7 @@ local function cache_names(): Action
   return read_as(ACTION, CACHE_NAMES, (assert(Fs.read(CACHE_NAMES .. "/action.yml"))))
 end
 
---- A job that moves its tree (ci/place_tree.tl)
+--- A job that moves its tree (internal/ci/place_tree.tl)
 --- moves it once, after the driver's bootstrap, and puts it back once,
 --- after its last other step that runs the CI driver, only where the
 --- bootstrap succeeded (the move came after it) and before checkout's
@@ -1335,8 +1332,6 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
           if run:match("^cosmic%-ci place%-tree$") ~= nil then moves[#moves + 1] = i end
           if run:find("cosmic-ci place-tree restore", 1, true) ~= nil then
             backs[#backs + 1] = i
-          elseif run:find("cosmic-driver ", 1, true) ~= nil then
-            last_driver = i
           end
         end
         if step.uses == DRIVER or step.uses == LEG_SETUP then last_driver = i end
@@ -1367,7 +1362,6 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
           end
         end
         assert(bootstrap > 0 and bootstrap < move, where .. " moves its tree before it bootstraps the driver")
-        assert(assert(steps[move])["working-directory"] ~= ".", where .. " runs the driver outside ci/")
         for i = move + 1, back - 1 do
           local uses = (assert(steps[i]).uses or "")
           if uses:find("^actions/cache") ~= nil then
@@ -1388,7 +1382,7 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
   assert(first_setup.id == "driver" and first_setup.uses == DRIVER, "leg-setup starts otherwise than with the driver")
   local _, restored = step_with_id(setup_steps, "compiles-restore")
   for i = 1, restored do
-    assert((setup_steps[i]!.run or ""):find("cosmic-ci", 1, true) == nil, "leg-setup compiles ci/ before it restores the compiles")
+    assert((setup_steps[i]!.run or ""):find("cosmic-ci", 1, true) == nil, "leg-setup compiles internal/ci/ before it restores the compiles")
   end
   local teardown_steps = local_action(LEG_TEARDOWN).runs.steps
   local last = assert(teardown_steps[#teardown_steps])
@@ -1429,7 +1423,7 @@ local function test_a_leg_job_gives_its_leg_actions_one_image()
 end
 
 --- A job whose steps run as an unprivileged user runs them in a leg's
---- container, through `leg-shell` (ci/leg_container.tl),
+--- container, through `leg-shell` (internal/ci/leg_container.tl),
 --- never by dropping from a job container's root (`setpriv`), whose
 --- actions restore as root what its steps could not write. Each job that
 --- starts that container removes the
@@ -1469,7 +1463,7 @@ local function test_a_job_that_starts_a_leg_container_removes_it()
 end
 
 --- A step that runs in a leg's container, through `leg-shell`, sees only
---- the variables ci/leg_container.tl hands it (GitHub's, the runner's and cosmic's own):
+--- the variables internal/ci/leg_container.tl hands it (GitHub's, the runner's and cosmic's own):
 --- any other a step's `env` sets stays on the runner, and the script
 --- reads it empty. Such a step names its variables as leg-shell passes
 --- them, or runs on the runner (`shell: sh`).
@@ -1718,10 +1712,10 @@ local function test_an_expression_evaluates_as_github_says()
 end
 
 --- Every job that names COSMIC_CI_EVENT gives it `push`, which stands on
---- verdicts (ci/orchestration.tl's `stands`), on a push, the daily
+--- verdicts (internal/ci/orchestration.tl's `stands`), on a push, the daily
 --- scheduled run and a manual run, and keeps the run's own event, which
 --- runs every test, on the weekly run and a manual run with `every_test`.
---- Main tested alone (ci/train.tl) runs every test too.
+--- Main tested alone (internal/ci/train.tl) runs every test too.
 local function test_a_manual_run_stands_on_verdicts_unless_it_asks_for_every_test()
   local record Case
     event: string
@@ -1792,7 +1786,7 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
   local action = cache_names()
   local steps = action.runs.steps
   assert(#steps == 1 and steps[1].id == "names" and steps[1].shell == "sh" and
-      steps[1]["working-directory"] == ".", "cache names run outside the host checkout")
+      steps[1]["working-directory"] == nil, "cache names run outside the host checkout")
   local env = map_of(steps[1].env)
   assert(env["LEG"] == "${{ inputs.leg }}" and
       env["CORE"] == "${{ hashFiles('core/*.c', 'core/*.h', 'core/*.zig', 'core/wasm/*', 'test/portable/*.c') }}",
@@ -1831,7 +1825,7 @@ end
 
 --- Each leg that runs a suite (the platform legs of a light and a full run,
 --- the checked job, and tailnet-interop.yml's job, which runs
---- cosmic/tailnet/interop_test.tl) has an entry in ci/capabilities.json,
+--- cosmic/tailnet/interop_test.tl) has an entry in internal/ci/capabilities.json,
 --- and each entry is such a leg: a renamed or mistyped leg would promise
 --- nothing, silently. The test step of tailnet-interop.yml gives
 --- `cosmic test` its entry's list itself.
@@ -1840,7 +1834,7 @@ local function test_every_leg_has_its_promises_and_no_other_does()
     legs: {string: {string}}
   end
   local CAPABILITIES <const> = Shape.record_of("Capabilities")
-  local text = assert(Fs.read("ci/capabilities.json"))
+  local text = assert(Fs.read("internal/ci/capabilities.json"))
   local loaded, why = CAPABILITIES:decode_into(text)
   assert(loaded ~= nil, why)
   local promised: mut {string: boolean} = {}
@@ -1927,12 +1921,12 @@ local function test_a_manual_test_run_is_each_leg()
 end
 
 --- macos.yml runs what ci.yml's macOS leg does up to its native suite, on the same runner under the same switches, and
---- its check has the name a train asks for (ci/train.tl's `waits`), which no other job has. Its run wakes the train.
+--- its check has the name a train asks for (internal/ci/train.tl's `waits`), which no other job has. Its run wakes the train.
 local function test_the_macos_check_is_the_macos_leg()
   local workflow = assert(decoded_workflows()[DIR .. "/macos.yml"])
   local job, platform = job_of(workflow.jobs, "macos"), job_of(ci_workflow().jobs, "platform")
   local leg = assert(platform_legs("full")["macos-aarch64"])
-  assert(job.name == "macos" and assert(Fs.read("ci/train.tl")):find('pull.head.sha, "macos", true)', 1, true) ~= nil,
+  assert(job.name == "macos" and assert(Fs.read("internal/ci/train.tl")):find('pull.head.sha, "macos", true)', 1, true) ~= nil,
     "a train asks for another check than macos.yml's")
   for path, other in pairs(decoded_workflows()) do
     for id, each in pairs(other.jobs) do
@@ -1956,7 +1950,7 @@ end
 local function test_the_desktops_check_holds_trains_and_the_deploy()
   local workflow = assert(decoded_workflows()[DIR .. "/desktop.yml"])
   assert(job_of(workflow.jobs, "desktop").name == "desktop" and
-      assert(Fs.read("ci/train.tl")):find('pull.head.sha, "desktop", true)', 1, true) ~= nil,
+      assert(Fs.read("internal/ci/train.tl")):find('pull.head.sha, "desktop", true)', 1, true) ~= nil,
     "a train asks for another check than desktop.yml's")
   for path, other in pairs(decoded_workflows()) do
     for id, each in pairs(other.jobs) do
@@ -1975,7 +1969,7 @@ end
 --- The check of js.yml is one that a train asks for, and nothing goes up but after it.
 local function test_the_check_of_the_javascript_modules_holds_trains_and_the_publish()
   assert(job_of(assert(decoded_workflows()[DIR .. "/js.yml"]).jobs, "js").name == "js" and
-      assert(Fs.read("ci/train.tl")):find('pull.head.sha, "js", true)', 1, true) ~= nil, "a train asks for another check than js.yml's")
+      assert(Fs.read("internal/ci/train.tl")):find('pull.head.sha, "js", true)', 1, true) ~= nil, "a train asks for another check than js.yml's")
   for path, other in pairs(decoded_workflows()) do
     for id, each in pairs(other.jobs) do
       assert(path == DIR .. "/js.yml" or (id ~= "js" and each.name ~= "js"), path .. " has a job named js")
@@ -1983,7 +1977,7 @@ local function test_the_check_of_the_javascript_modules_holds_trains_and_the_pub
   end
   assert(assert(Fs.read(DIR .. "/train.yml")):find('"js"', 1, true) ~= nil, "js.yml's end starts no train")
   assert(job_of(assert(decoded_workflows()[DIR .. "/js.yml"]).jobs, "safari").name == "safari" and
-      assert(Fs.read("ci/train.tl")):find('pull.head.sha, "safari", true)', 1, true) ~= nil, "a train asks for no check of Safari")
+      assert(Fs.read("internal/ci/train.tl")):find('pull.head.sha, "safari", true)', 1, true) ~= nil, "a train asks for no check of Safari")
   local text = assert(Fs.read(DIR .. "/js.yml"))
   local checked, laid = text:find("node js/check.mjs", 1, true), text:find("bin/cosmic pack -o", 1, true)
   assert(text:find('needs: ["release", "js"]', 1, true) ~= nil and checked ~= nil and laid ~= nil and checked < laid, "the modules go up with no wait for their check")
@@ -2059,7 +2053,7 @@ end
 local function test_each_kind_of_run_has_its_legs()
   local spelled = assert(Json.to_object(assert(assert(job_of(ci_workflow().jobs, "platform").strategy).matrix)))["include"]
   assert(spelled is string and spelled:match(PLATFORM_CHOICE) == Jobs.platform("pr"),
-    "ci.yml spells a pull request's jobs otherwise than ci/jobs.tl")
+    "ci.yml spells a pull request's jobs otherwise than internal/ci/jobs.tl")
   local pr, train, push, full = platform_legs("pr"), platform_legs("train"), platform_legs("push"), platform_legs("full")
   assert(names_of(pr) == "check linux-x86_64-1of2 linux-x86_64-2of2 product", "a pull request's legs: " .. names_of(pr))
   assert(names_of(train) == "alpine-x86_64-1of2 alpine-x86_64-2of2 check linux-aarch64 linux-x86_64-1of2 linux-x86_64-2of2 product", "a train's legs: " .. names_of(train))
@@ -2220,7 +2214,7 @@ local function test_a_train_runs_each_part_in_a_job()
     "the format check runs elsewhere than on linux-x86_64, or in assemble too")
 end
 
---- ci/'s tests are the tree's, run in each leg's suite, so no step or job
+--- internal/ci/'s tests are the tree's, run in each leg's suite, so no step or job
 --- runs them apart on the pinned driver.
 local function test_cis_tests_run_in_the_suites_alone()
   local jobs = ci_workflow().jobs
@@ -2235,9 +2229,8 @@ local function test_cis_tests_run_in_the_suites_alone()
     assert(name ~= "driver", "a job checks the pinned driver apart from the tree's suite")
     for _, s in ipairs(job.steps) do
       local run = s.run or ""
-      assert(run:find("cosmic-driver test cosmic_ci", 1, true) == nil and run:find("cosmic-driver test ci", 1, true) == nil and
-          run:find("--check-types cosmic_ci", 1, true) == nil and run:find("--check-types ci", 1, true) == nil,
-        name .. " runs ci/'s tests on the pinned driver, apart from the tree's suite")
+      assert(run:find(" test internal/ci", 1, true) == nil and run:find("--check-types internal/ci", 1, true) == nil,
+        name .. " runs internal/ci/'s tests on the pinned driver, apart from the tree's suite")
     end
   end
   for _, s in ipairs(steps) do
@@ -2308,7 +2301,7 @@ local function test_only_main_saves_and_only_its_push_takes_a_trains_artifacts()
   assert(saves == 1, "the driver's action saves " .. tostring(saves) .. " caches")
 end
 
---- What main's push takes of the train that tested its commit (ci/carry.tl): `jobs` finds the train's run on main's push
+--- What main's push takes of the train that tested its commit (internal/ci/carry.tl): `jobs` finds the train's run on main's push
 --- alone, `carry` downloads that run's artifacts and no other's and saves them, and the suites wait for it. The train's
 --- suites alone upload them, trimmed, from the very paths the legs restore, since a cache is found only under the path
 --- it was saved from. The archive is unpacked apart from the driver, and only the two caches leave its directory.
@@ -2496,10 +2489,10 @@ local function test_a_train_refuses_its_own_refs_caches()
   assert(recheck["if"] == ON_TRAIN and recheck["continue-on-error"] == nil and
       map_of(recheck.env)["GH_TOKEN"] == "${{ github.token }}" and
       (recheck.run or ""):find("cosmic-ci ref-caches", 1, true) ~= nil and fetch["if"] == "github.event_name == 'pull_request' || " .. ON_TRAIN and
-      (fetch.run or ""):find("../bin/cosmic-bootstrap --standalone stage.tl gate", 1, true) ~= nil and fetch_at < recheck_at and recheck_at < passed_at and
+      (fetch.run or ""):find("bin/cosmic-bootstrap --standalone internal/ci/stage.tl gate", 1, true) ~= nil and fetch_at < recheck_at and recheck_at < passed_at and
       passed_at < action_at and action["if"] == FULL_RUNS,
     "the gate checks the train's ref's caches otherwise")
-  -- That driver is ci/gate.tl, which knows two commands: a step that runs another waits for the whole driver.
+  -- That driver is internal/ci/gate.tl, which knows two commands: a step that runs another waits for the whole driver.
   for _, step in ipairs(ci.steps) do
     for word in (step.run or ""):gmatch("cosmic%-ci ([%w-]+)") do
       assert(word == "ref-caches" or word == "unentered-join" or
@@ -2566,7 +2559,7 @@ local function test_check_leaves_the_legs_saves_to_the_suite()
 end
 
 --- A manual run of a branch runs the checked suite in six shares at once and the narrowing suite in four, each a job named
---- for its share, which saves no verdicts, and a train the shares ci/train_suites.tl names; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
+--- for its share, which saves no verdicts, and a train the shares internal/ci/train_suites.tl names; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
 --- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
 --- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
 --- the narrowing suite took 1276 and 1289 s of its 1260 s deadline (#4241, #4245). Each phase keys its
@@ -2679,7 +2672,7 @@ local function test_only_a_push_reports_the_check_main_requires()
   assert(table.concat(filters.branches or {}, " ") == "main train/**" and filters.tags == nil,
     "a push of another branch, or a tag, runs CI")
   local gate = assert(job_of(ci.jobs, "ci").name, "the gate has no name")
-  assert(gate:find("'gate' }}$") ~= nil, "Report.is_join (ci/report.tl) does not know the gate by " .. gate)
+  assert(gate:find("'gate' }}$") ~= nil, "Report.is_join (internal/ci/report.tl) does not know the gate by " .. gate)
   for event, name in pairs({ push = "ci", pull_request = "gate", workflow_dispatch = "gate", schedule = "gate" }) do
     assert(evaluate(gate, {}, event, "refs/heads/train/1") == name, event .. "'s gate is named otherwise")
   end
@@ -2744,12 +2737,12 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   assert(count(platform_legs("dispatch")) == 3 and count(platform_legs("full")) == 4, "the runs' legs")
   -- prerelease.yml publishes four lanes, so only from a run of all four:
   -- the scheduled and a manual run of main, never a push. `next` chooses
-  -- it from main's runs (ci/prerelease_next_test.tl), so nothing here reads
+  -- it from main's runs (internal/ci/prerelease_next_test.tl), so nothing here reads
   -- the run whose end started the workflow.
   local prerelease = assert(decoded_workflows()[DIR .. "/prerelease.yml"])
   local text = assert(Fs.read(DIR .. "/prerelease.yml"))
   assert(text:find("github.event.", 1, true) == nil, "prerelease.yml reads the event that started it")
-  -- `next` runs main's ci/ (no ref, so the event's checkout of main's
+  -- `next` runs main's internal/ci/ (no ref, so the event's checkout of main's
   -- tip), hourly and after each run of main, and holds no more than it
   -- needs to start and re-run runs.
   local next_job = job_of(prerelease.jobs, "next")

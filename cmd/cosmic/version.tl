@@ -104,7 +104,7 @@ local function file_digest(path: string): (string) | (nil, Failure)
   return digest
 end
 
---- The release this binary was published as, `YYYYMMDD-<commit>`, which [`ci/prerelease.tl`] wrote in its database, or
+--- The release this binary was published as, `YYYYMMDD-<commit>`, which [`internal/ci/prerelease.tl`] wrote in its database, or
 --- the commit of the checkout whose tool it is ([`fresh_tool.commit`]); nil for any other build.
 function version.build_name(): string?
   local Store = require("cosmic.store")

@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "tests",
 
@@ -35,7 +35,7 @@
   },
 
   jobs: {
-    # What each platform is, is ci/jobs.tl's; internal/build/workflows_test.tl
+    # What each platform is, is internal/ci/jobs.tl's; internal/build/workflows_test.tl
     # holds the two alike.
     tests: {
       name: "${{ inputs.platform }}",
@@ -44,7 +44,7 @@
       permissions: {contents: "read", packages: "read"},
       "timeout-minutes": 40,
       defaults: {
-        run: {"working-directory": "ci", shell: "${{ inputs.platform != 'macos-aarch64' && 'leg-shell {0}' || 'sh' }}"},
+        run: {shell: "${{ inputs.platform != 'macos-aarch64' && 'leg-shell {0}' || 'sh' }}"},
       },
       env: {
         COSMIC_WORKER: "${{ inputs.platform }}",

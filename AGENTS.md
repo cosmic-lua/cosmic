@@ -19,14 +19,14 @@ request, the checks a change needs), [`doc/landing.md`] (trains, the pins),
 - Workflows and `.github/actions/` are flow-style YAML ([`internal/build/flow.tl`]).
   After a change under `.github/`, run `bin/cosmic fix` and
   `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`. A script longer than a line or
-  two is Teal: a command of [`ci/driver_commands.tl`], or a file `bin/cosmic-bootstrap --standalone` runs ([`ci/bootstrap-files.txt`]).
+  two is Teal: a command of [`internal/ci/driver_commands.tl`], or a file `bin/cosmic-bootstrap --standalone` runs ([`internal/ci/bootstrap-files.txt`]).
   A job gets the pinned CI driver with `uses: ./.github/actions/cosmic-driver`.
-- `ci/` is part of the tree (modules `ci.*`, which require only `ci.*` and
+- `internal/ci/` is part of the tree (modules `internal.ci.*`, which require only `internal.ci.*` and
   `cosmic.*`), but CI runs it on the pinned release, from a staged copy.
   `bin/cosmic check .` (and `--changed`) at the root checks it with
   this tool and with the pin, as CI does ([`internal/build/fix/pinned_ci.tl`]): a
   stdlib change can break it without editing it. Its tests are the tree's:
-  `bin/cosmic test ci`. `ci/fixtures/` runs only under the CI driver.
+  `bin/cosmic test internal/ci`. `internal/ci/fixtures/` runs only under the CI driver.
 - Run the tool only as [`bin/cosmic`], from any directory; never by its
   path in the build directory, but for the checked core's tool
   ([`doc/testing.md`]). Where there is no tool, it boots first
@@ -62,10 +62,10 @@ directory with the worktree.
    Before pushing, the full suite: `timeout 2700 bin/cosmic test` (about 8
    minutes fresh; [`doc/testing.md`] has timings).
    A change to `internal/build/reboot`, `internal/build/identity`, the seed or the
-   startup handshake also needs `ci/run-local boot self-rebuild` (about
-   2 minutes after the boot; [`ci/README.md`]). A change to C also runs its
+   startup handshake also needs `internal/ci/run-local boot self-rebuild` (about
+   2 minutes after the boot; [`internal/ci/README.md`]). A change to C also runs its
    tests on the checked core: `bin/cosmic test --checked FILE`. The full
-   [`ci/run-local`] (55 minutes) is asked of no change.
+   [`internal/ci/run-local`] (55 minutes) is asked of no change.
 5. Commit, push and open the pull request as [`doc/contributing.md`] says.
 
 One `cosmic test`, rebuild or boot runs per checkout at a time; another
@@ -84,7 +84,7 @@ line it leaves to you, such as those that run on the pinned release.
 Fix each checker finding in the code. A trailing marker such as `-- checked: map_field` lets one stand, and only
 tests and a short list of files may hold one ([`doc/markers.md`]).
 `bin/cosmic fix` removes the stale markers of the files it is given: commit what it wrote. A guide's
-code block and `ci/testdata` hold no markers, so a finding there fails.
+code block and `internal/ci/testdata` hold no markers, so a finding there fails.
 
 ## tests
 
@@ -103,7 +103,7 @@ code block and `ci/testdata` hold no markers, so a finding there fails.
 
 Write a `TODO:` the moment one is due (a lesser fix, or a gap left alone),
 naming what it waits on. One that waits on the pin says "once
-ci/cosmic-driver.pin names ...", word for word. List the TODOs the work
+internal/ci/cosmic-driver.pin names ...", word for word. List the TODOs the work
 adds in the summary and the PR description from `bin/cosmic todos list <changed-paths>`. A
 comment says what the code cannot: a reason, an invariant, a hazard
 ([`doc/writing.md`]).
@@ -116,7 +116,7 @@ of [`doc/c.md`]. Read it before writing C.
 ## bootstrap
 
 [`bin/zig`], [`bin/vendor`], [`bin/verify-codesign`] and [`bin/wuffs-parsers`] run on the release
-[`ci/cosmic-driver.pin`] names, not on the tree, so a change reaches them
+[`internal/ci/cosmic-driver.pin`] names, not on the tree, so a change reaches them
 only once the pin moves (`COSMIC_BOOTSTRAP=<path>` runs another cosmic). A
 change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 '"cosmic-driver.pin"'` ([`doc/landing.md`]).
@@ -126,11 +126,6 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`bin/verify-codesign`]: bin/verify-codesign
 [`bin/wuffs-parsers`]: bin/wuffs-parsers
 [`bin/zig`]: bin/zig
-[`ci/bootstrap-files.txt`]: ci/bootstrap-files.txt
-[`ci/cosmic-driver.pin`]: ci/cosmic-driver.pin
-[`ci/driver_commands.tl`]: ci/driver_commands.tl
-[`ci/README.md`]: ci/README.md
-[`ci/run-local`]: ci/run-local
 [`doc/c.md`]: doc/c.md
 [`doc/contributing.md`]: doc/contributing.md
 [`doc/decisions/0001-friction-triage.md`]: doc/decisions/0001-friction-triage.md
@@ -145,4 +140,9 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`internal/build/paths.tl`]: internal/build/paths.tl
 [`internal/build/tree_checks/`]: internal/build/tree_checks/init.tl
 [`internal/build/vendor_libs.zig`]: internal/build/vendor_libs.zig
+[`internal/ci/bootstrap-files.txt`]: internal/ci/bootstrap-files.txt
+[`internal/ci/cosmic-driver.pin`]: internal/ci/cosmic-driver.pin
+[`internal/ci/driver_commands.tl`]: internal/ci/driver_commands.tl
+[`internal/ci/README.md`]: internal/ci/README.md
+[`internal/ci/run-local`]: internal/ci/run-local
 [`Test.policy`]: cosmic/test.tl

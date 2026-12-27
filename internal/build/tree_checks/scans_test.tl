@@ -5,7 +5,7 @@ local Test = require("cosmic.test")
 local check_memo = require("internal.build.check_memo")
 local tree_scans = require("internal.build.tree_checks.scans")
 
---- The declarations the program itself carries, which the Teal under `ci/testdata` is compiled against.
+--- The declarations the program itself carries, which the Teal under `internal/ci/testdata` is compiled against.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 --- Written apart, so that this file holds no marker of its own.
@@ -68,11 +68,13 @@ local function test_a_kept_file_says_what_it_said_until_its_text_changes(root: s
   assert(found(root, memo):find("copied helpers", 1, true) == nil, "a copy that is gone was found")
 end
 
---- The Teal under `ci/testdata` that passed is not compiled again until a file of it, or what the standard library
+--- The Teal under `internal/ci/testdata` that passed is not compiled again until a file of it, or what the standard library
 --- declares, changed. A finding is not kept, so the next run compiles the file and tells it again.
 local function test_the_ci_testdata_is_kept_once_it_passes(root: string)
-  assert(Fs.mkdirs(root .. "/ci/testdata"))
-  local function put(text: string) assert(Fs.write(root .. "/ci/testdata/one.tl", text)) end
+  assert(Fs.mkdirs(root .. "/internal/ci/testdata"))
+  local function put(text: string)
+    assert(Fs.write(root .. "/internal/ci/testdata/one.tl", text))
+  end
   local memo = assert(Sqlite.memory())
   -- How many rows were written since this was last asked: one for each compile that passed, for the tree has no source.
   local function written(): integer
@@ -83,7 +85,7 @@ local function test_the_ci_testdata_is_kept_once_it_passes(root: string)
   local wrong = "local x: integer = \"s\"\nreturn x\n"
   put(wrong)
   for _ = 1, 2 do
-    assert(found(root, memo):find("ci testdata: ci/testdata/one.tl:1:", 1, true) ~= nil, "the finding was not told")
+    assert(found(root, memo):find("ci testdata: internal/ci/testdata/one.tl:1:", 1, true) ~= nil, "the finding was not told")
   end
   put("return 1\n")
   assert(found(root, memo) == "", found(root, memo))
@@ -92,13 +94,13 @@ local function test_the_ci_testdata_is_kept_once_it_passes(root: string)
   assert(found(root, memo) == "" and written() == 0, "Teal that did not change was compiled again")
   assert(found(root, memo, "other") == "" and written() == 1, "Teal was not compiled against what is declared now")
   put(wrong)
-  assert(found(root, memo):find("ci testdata: ci/testdata/one.tl:1:", 1, true) ~= nil, "a changed file was not compiled")
+  assert(found(root, memo):find("ci testdata: internal/ci/testdata/one.tl:1:", 1, true) ~= nil, "a changed file was not compiled")
 end
 
---- A source of the tree that cannot be read hides nothing found in the Teal under `ci/testdata`.
+--- A source of the tree that cannot be read hides nothing found in the Teal under `internal/ci/testdata`.
 local function test_the_ci_testdata_is_checked_beside_a_source_that_cannot_be_read(root: string)
-  assert(Fs.mkdirs(root .. "/ci/testdata"))
-  assert(Fs.write(root .. "/ci/testdata/one.tl", "local x: integer = \"s\"\nreturn x\n"))
+  assert(Fs.mkdirs(root .. "/internal/ci/testdata"))
+  assert(Fs.write(root .. "/internal/ci/testdata/one.tl", "local x: integer = \"s\"\nreturn x\n"))
   local shut = root .. "/shut.tl"
   assert(Fs.write(shut, "return 1\n"))
   assert(Fs.chmod(shut, 0))

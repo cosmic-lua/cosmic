@@ -734,7 +734,7 @@ end
 --- A passing run's summary, after `test: `: an outcome a reader sees
 --- at a glance, then the figures. A figure the summary adds goes after
 --- `stood`: CI's driver reads the figures before it by their places
---- (ci/suite_output.tl). A test this host skipped, or has nothing to check with, is no pass and is counted apart, not
+--- (internal/ci/suite_output.tl). A test this host skipped, or has nothing to check with, is no pass and is counted apart, not
 --- among those that ran. A run where none ran and some stood
 --- says why, and how to run them, last of the figures.
 function test_report.passed(counts: test_report.Passed, elapsed: string): string

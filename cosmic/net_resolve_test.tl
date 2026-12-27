@@ -55,7 +55,7 @@ end
 --- macOS), and it neither breaks nor stalls the lookup.
 --- localhost is answered by the system's hosts file, or by the resolver itself
 --- where the file has none, with a loopback address, and asks no server.
---- ci/darwin-tests.txt runs it on the macOS legs.
+--- internal/ci/darwin-tests.txt runs it on the macOS legs.
 local function test_a_lookup_through_the_systems_configuration_finds_localhost()
   local found, why = Net.resolve("localhost", { timeout_ns = Clock.seconds(5) })
   assert(found ~= nil and why == nil, tostring(why))
