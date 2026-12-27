@@ -11,10 +11,10 @@ end
 
 --- A program that is in a volume, as the system can start it.
 local record Copied
-  --- The copy's path.
+  --- Its path outside every volume.
   path: string
-  --- The directory that was made for the copy, to be removed once the program has ended.
-  directory: string
+  --- Removes the copy that was made for it, once the program has ended. Nil where none was made.
+  remove?: function(): (true) | (nil, string)
 end
 
 --- The mounted volumes.
@@ -30,8 +30,8 @@ local record Mounted
   --- What a program that is started in the directory `cwd`, or in this process's where that is nil, needs to have the
   --- same volumes at the same places.
   handed: function(cwd?: string): Handed
-  --- A copy, outside every volume, of the program at `path`, for one that starts in the directory `cwd`. Nil and "" for a
-  --- path that is in no volume.
+  --- The program at `path`, for one that starts in the directory `cwd`: a copy of it, or where a link of a volume leads
+  --- out of it. Nil and "" for a path that is in no volume.
   program: function(path: string, cwd?: string): (Copied) | (nil, string, integer)
 end
 
