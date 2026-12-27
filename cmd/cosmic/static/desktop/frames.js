@@ -1,4 +1,5 @@
 // The windows of the desktop, whatever they show: where a new one goes, which one is in front, and how one is moved and closed.
+import {MAC} from './find.js';
 import {$} from './dom.js';
 import {PHONE} from './phone.js';
 import {said} from './sight.js';
@@ -132,6 +133,19 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   addEventListener('keydown', event => {
     if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
     event.preventDefault(); if (!event.repeat) shut();
+  });
+  // Cmd-A, or Ctrl-A, takes the text of the window in front, and not the whole page. A field has it for its own text; the line of a prompt or of a chat, where it is empty or
+  // all selected already, gives it to the window.
+  addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.key?.toLowerCase() !== 'a' || event.altKey || event.shiftKey || !(MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
+    const w = in_front(), field = event.target.closest?.('input, textarea, select, [contenteditable]'), {selectionStart: from, selectionEnd: to, value} = field ?? {};
+    if (document.querySelector('dialog:modal') || (field && !(field.matches('.window.front :is(.entry, .say textarea)') && from === 0 && to === value.length))) return;
+    event.preventDefault();
+    if (!w) return;
+    const typed = w.body.querySelector('.editor textarea');
+    if (typed) { typed.focus({preventScroll: true}); typed.select(); return; }
+    // iOS and Safari show no selection beside a field that has the focus.
+    field?.blur(); getSelection().selectAllChildren(w.body.querySelector('.term > :first-child, .told') ?? w.body);
   });
   // An app that is in front has the keys that no field takes.
   addEventListener('keydown', event => { if (!event.defaultPrevented && (event.target === document.body || event.target.closest?.('.window.front')) && in_front()?.takes_key?.(event)) event.preventDefault(); });

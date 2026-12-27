@@ -4,7 +4,7 @@
 import {made as el} from './dom.js';
 import {PHONE} from './phone.js';
 
-const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+export const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
 
 /** Looks for words in `root`, and tells `says({count, now, more})` how many there are, and which of them is the one shown, from 1.
  *  It stands on nothing outside of it, as its text also goes into the frame of a page (frame.html), which has no other code of ours.
