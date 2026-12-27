@@ -510,7 +510,7 @@ local function test_refuse_answers_a_content_length_past_the_limit()
     assert(said.headers["x-from"] == "app" and said.headers["connection"] == "close")
     assert(post("/elsewhere", 11).status == 308)
     local streamed = post("/reader", 11)
-    assert(streamed.status == 413 and watched.read_from and watched.closed)
+    assert(streamed.status == 413 and watched.read_from)
     assert(post("/raise", 11).status == 500)
     assert(post("/none", 11).status == 500)
     assert(post("/words", 10).status == 200)
@@ -525,6 +525,8 @@ local function test_refuse_answers_a_content_length_past_the_limit()
     assert(why == req.body_refused and why ~= nil and why.code == 413)
     return { status = 413, headers = { ["X-From"] = "app" }, body = tostring(got) .. " " .. tostring(why) }
   end })
+  -- Asked once the server has stopped: a client has the reply before the server closes what it read it from.
+  assert(watched.closed)
   assert(handled == 1, tostring(handled))
   assert(#troubles == 2 and trouble_at(troubles, 1):find("POST /raise: .*no words") ~= nil, table.concat(troubles, "\n"))
 end
