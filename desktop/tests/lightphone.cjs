@@ -8,21 +8,19 @@ const UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605
  // A text that was opened, and not pressed: the first line is lit, and the buttons stand right above the bar.
  await p.waitForFunction(()=>tab.lit()?.words==='foo bar');await row.waitFor();const comment=row.getByRole('button',{name:'Comment'});assert(await comment.isVisible());assert.equal(await p.locator('#run').isVisible(),false,'a title is no command');let [at,bar]=[await box('#selected'),await box('.front > header')];assert.equal(Math.round(at.y+at.height),Math.round(bar.y));await shot('view');
  // A scroll moves the light, and Comment is on what is lit then.
- await roll(700);await p.waitForFunction(()=>/^Part/.test(tab.lit()?.words));await p.waitForTimeout(500);const now=await lit();await comment.tap();assert.equal(await p.innerText('#remark p'),now);await p.getByRole('button',{name:'Drop this remark'}).tap();
+ await roll(700);await p.waitForFunction(()=>/^Part/.test(tab.lit()?.words));await p.waitForTimeout(500);const now=await lit();await comment.tap();await p.waitForFunction(now=>document.querySelector('#remark p span').textContent===now,now);await p.getByRole('button',{name:'Drop this remark'}).tap();
  // Nor is Run there for prose that begins with code.
  await roll(-1e5);await p.waitForTimeout(400);await p.locator('.front').getByText('is a file').tap();await p.waitForFunction(()=>tab.lit()?.words==='foo.md is a file.');await p.waitForTimeout(500);assert.equal(await p.locator('#run').isVisible(),false);
  // The last line comes clear of the buttons.
  await roll(1e5);await p.waitForFunction(()=>tab.lit()?.words==='Part 59.');await p.waitForTimeout(500);at=await box('#selected');const last=await p.evaluate(()=>tab.lit().range.getBoundingClientRect().bottom);assert(last<=at.y,`${last} ${at.y}`);
  // Code within a line is as large as the line.
  assert.deepEqual(await p.evaluate(()=>{const code=document.querySelector('.front .page p code');return [getComputedStyle(code).fontSize===getComputedStyle(code.closest('p')).fontSize];}),[true]);
- // In a chat that is scrolled back they stand above the message field.
- t.play.reply=Array.from({length:60},(_,i)=>`Line ${i} of \`foo.md\``).join('\n\n');await p.evaluate(()=>{tab.open('chat')});await p.waitForSelector('.front .say textarea');await p.fill('.front .say textarea','tell me');await p.locator('.front .say .main').tap();await p.waitForFunction(()=>/Line 59/.test(document.querySelector('.front .told').innerText)&&document.querySelector('.front > header > .stop').hidden);await p.evaluate(()=>document.activeElement.blur());
+ // So they do in a chat that is scrolled back.
+ t.play.reply=Array.from({length:60},(_,i)=>`Line ${i} of \`foo.md\``).join('\n\n');await p.evaluate(()=>{tab.open('chat')});await comment.waitFor({state:'hidden'});await p.waitForFunction(()=>document.querySelector('#comment').textContent==='Write');await p.locator('#comment').tap();await p.fill('#remark textarea','tell me');await p.locator('#remark .main').tap();await p.waitForFunction(()=>/Line 59/.test(document.querySelector('.front .told').innerText)&&document.querySelector('.front > header > .stop').hidden);await p.evaluate(()=>document.activeElement.blur());
  // Nothing is lit at the end.
- await p.waitForFunction(()=>{const all=document.querySelector('.front .app');return all.scrollHeight-all.scrollTop-all.clientHeight<2&&!tab.lit()&&document.querySelector('#selected').hidden;});await roll(-900);await row.waitFor();assert.match(await lit(),/^Line \d+ of foo\.md$/);at=await box('#selected');const say=await box('.front .say');assert.equal(Math.round(at.y+at.height),Math.round(say.y));await shot('chat');
+ await p.waitForFunction(()=>{const all=document.querySelector('.front .app');return all.scrollHeight-all.scrollTop-all.clientHeight<2&&!tab.lit()&&document.querySelector('#comment').textContent==='Write';});await roll(-900);await comment.waitFor();assert.match(await lit(),/^Line \d+ of foo\.md$/);at=await box('#selected');bar=await box('.front > header');assert.equal(Math.round(at.y+at.height),Math.round(bar.y));await shot('chat');
  // Its bar keeps clear of the microphone.
  const [close,speak]=[await box('.front .close'),await box('#speak')];assert(close.x+close.width+8<=speak.x,JSON.stringify([close,speak]));
- // In the field, only a press or a selection has buttons, which would cover it.
- await p.locator('.front .say textarea').tap();await p.evaluate(()=>{document.body.classList.add('typing');dispatchEvent(new Event('resize'));document.body.classList.add('typing');});await p.waitForFunction(()=>document.querySelector('#selected').hidden);await p.evaluate(()=>{document.activeElement.blur();dispatchEvent(new Event('resize'));});await row.waitFor();
  await roll(-1e5);await p.waitForFunction(()=>/tell me/.test(tab.lit()?.words));await p.waitForTimeout(400);await shot('quote');
  await t.ctx.close();console.log('ok');process.exit();
 })().catch(error=>{console.log(error);process.exit(1);});

@@ -123,7 +123,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
   same rules as a click. Run enters one line in a terminal, in the folder of the file or of the line that printed it ([`cmd/cosmic/tabos/line.tl`]);
   several stand at the prompt, to be read first. Comment opens a line for a remark: Add keeps it as a note, with the
-  words and where they are from, and Send sends all the notes that wait. They stand above the message field of the chat too, and go with its next message; its title line says how many
+  words and where they are from, and Send sends all the notes that wait. On a phone this is the one place to write to an agent, at the foot of the screen, and a chat has no message field: Write stands there where nothing is lit, and Send all
+  sends what waits. The keyboard opens only in the press itself, so the line opens first and then learns what it is on. [`tests/compose.cjs`] tests this. The notes stand above the message field of the chat too, and go with its next message; its title line says how many
   wait, and the words that they are on are marked. The one who gets them is the agent whose words or window it is, or else the one that the person wrote to last, and the line can
   name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
   sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
@@ -305,6 +306,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/compose.cjs`]: tests/compose.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs

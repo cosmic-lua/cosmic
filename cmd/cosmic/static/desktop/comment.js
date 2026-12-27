@@ -5,7 +5,7 @@ import {made as make} from './dom.js';
 import {PHONE} from './phone.js';
 import {ran_in} from './taps.js';
 
-const WORDS_MOST = 1500, NAME_MOST = 120, NAMED_MOST = 500;
+const WORDS_MOST = 1500, NAME_MOST = 120, NAMED_MOST = 500, AGAIN_MS = 350;
 
 /** `words` with where they are from, as the message says it. */
 export function quoted({words, from, most = WORDS_MOST}) {
@@ -85,7 +85,8 @@ export function commenting(page) {
     now = {...got, does}; opens.hidden = !does; runs.hidden = !!got.framed || !!got.w.agent || !!got.lit && (lines || prose);
     return true;
   };
-  const stands = w => row.style.setProperty('--foot', w.body.getBoundingClientRect().bottom + 'px');
+  // Above what a tap in a terminal offers (taps.js).
+  const stands = w => { const words = w.body.querySelector(':scope > #words'); row.style.setProperty('--foot', (words?.checkVisibility() ? words.getBoundingClientRect().top : w.body.getBoundingClientRect().bottom) + 'px'); };
   /** The row on a phone, for `got` or, in a chat, for nothing: Write has the place of a message field there. */
   const foot = async (got, mine) => {
     const w = page.front();
@@ -126,12 +127,14 @@ export function commenting(page) {
   const look = async () => { const mine = ++turn, got = await (async () => await selected(page) ?? await lit(!PHONE.matches || document.body.classList.contains('typing')))().catch(() => null); if (mine === turn) await show(got); };
   const soon = () => { clearTimeout(late); late = setTimeout(look, 200); };
   document.addEventListener('selectionchange', () => { ages(); soon(); });
-  document.addEventListener('turn', () => { if (PHONE.matches) { ages(); soon(); } });
+  // What another window has is not for this one.
+  let last = null;
+  document.addEventListener('turn', () => { if (!PHONE.matches) return; const w = page.front(); if (w === last) ages(); else hide(); last = w; soon(); });
   addEventListener('pointerup', event => { pointer = {x: event.clientX, y: event.clientY}; if (!row.contains(event.target)) soon(); }, true);
   // On a phone the page scrolls as the keyboard goes, and the row stands at the bottom, beside no text.
   addEventListener('scroll', () => { if (PHONE.matches) soon(); else hide(); }, true);
   // The foot of the window is elsewhere once a keyboard has come or gone, and while the person types only a selection has buttons.
-  for (const what of [self, self.visualViewport]) what?.addEventListener('resize', () => { if (PHONE.matches) soon(); });
+  for (const what of [self, self.visualViewport]) what?.addEventListener('resize', () => { if (!PHONE.matches) return; requestAnimationFrame(() => { const w = page.front(); if (w && !row.hidden) stands(w); }); soon(); });
   // The selection stays while one is pressed.
   row.onpointerdown = row.onmousedown = event => event.preventDefault();
   const does = go => async () => { if (old) await look(); const it = now; hide(); if (it) go(it); };
@@ -158,7 +161,10 @@ function remarking(page, over) {
   words.append(said, none); row.append(to, off, add, send); form.append(waiting, words, field, wrong, row); document.body.append(form);
   // `now` is what the remark is on, with `words` where it is on some, and `ready` comes once that is known.
   let now = null, ready = null, phone = false;
-  const shut = () => { form.hidden = true; now = ready = null; field.value = wrong.textContent = ''; over(); };
+  // The second tap of two on a button here is for nothing that stands behind it.
+  let went = -Infinity;
+  for (const what of ['touchend', 'pointerdown', 'mousedown', 'mouseup', 'click']) addEventListener(what, event => { if (event.isTrusted && performance.now() - went < AGAIN_MS) { event.stopImmediatePropagation(); event.preventDefault(); } }, {capture: true, passive: false});
+  const shut = () => { if (phone && !form.hidden) went = performance.now(); form.hidden = true; now = ready = null; field.value = wrong.textContent = ''; over(); };
   const lists = () => { const was = to.value; to.replaceChildren(...page.talks(now.w).map(({id, title}) => make('option', {value: id, textContent: title}))); if ([...to.options].some(({value}) => value === was)) to.value = was; };
   /** Draws what waits for the chosen chat, what this is on, and what the buttons do. */
   const draw = () => {
