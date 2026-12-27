@@ -2,15 +2,15 @@
 
 <!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
 
-cosmic reads Lua 5.5 with types. Most Lua means here what it means in
-Lua. This page has the rules that a program written from a knowledge of
-Lua meets first. `cosmic docs language` has the whole set, and
-`cosmic docs <code>` explains the code an error names.
+cosmic reads Lua 5.5 with types. Most Lua means the same thing here as
+in Lua. This page lists the rules you meet first when you know Lua.
+`cosmic docs language` has the whole set, and `cosmic docs <code>`
+explains the code an error names.
 
-Where cosmic takes a program that Lua runs to its end, the program gives
-what it gives in Lua, or raises an error. Two things about how a program
-is run differ: `print` writes the items of a table, and a function that
-the file returns is called.
+When cosmic accepts a program that runs to completion in Lua, the
+program produces the same result as in Lua or raises an error. Two
+things about how cosmic runs a program differ: `print` writes the items
+of a table, and cosmic calls a function that the file returns.
 
 ## types on what a function takes and returns
 
@@ -37,12 +37,12 @@ print(port_of("port=443")! + 1)
 
 ## what is written is mut
 
-`{T}` is an array and `{K: V}` a map. Both are for reading: declare one
-that the program writes `mut`. A field that is assigned after the value
-is made is declared `mut` too. An element that is read by an index may be
-nil. In a loop over `ipairs` the value is there.
-An array has no holes: append with `out[#out + 1] = x`, and use a map
-`{integer: T}` where the keys come in another order.
+`{T}` is an array and `{K: V}` is a map. Both are read-only by default:
+declare one `mut` if the program writes to it. Declare a field `mut` too
+if the program assigns to it after creating the value. An element read
+by index may be nil. In an `ipairs` loop, the value is never nil. An
+array has no holes: append with `out[#out + 1] = x`, and use a map
+`{integer: T}` when the keys come in another order.
 
 ```teal
 local function squares(xs: {integer}): {integer}
@@ -102,9 +102,10 @@ hits	2
 - `..` takes strings: `"n=" .. tostring(n)`.
 - A condition is a boolean or a value that may be nil. A number and a
   string are always true in Lua, so write the test: `#xs > 0`,
-  `s ~= ""`. Of a `boolean?`, write which: `b == true`.
-- `and` mixed with `or` has parentheses.
-- A row of several values is a record type, `{name: string, n: integer}`.
+  `s ~= ""`. For a `boolean?`, compare it explicitly: `b == true`.
+- `and` mixed with `or` requires parentheses.
+- A row of several values is a record type,
+  `{name: string, n: integer}`.
 - A call takes no types: `local q: Queue<integer> = Queue.new()`, not
   `Queue.new<integer>()`.
 

@@ -2,31 +2,39 @@
 
 <!-- policy: loopback = { "127.0.0.1" }, profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
 
-A form is text that a person typed. The binder in [`cosmic.web`] turns it
-into a record your handler can trust. A route names the shape of its path
-parameters, its query and its body, and input that does not fit is refused
-before the handler runs. This guide builds `signup`, a form that checks its
-fields and shows what was wrong, and an upload route with its limits. It
-starts from an empty directory, and needs only what the first guide,
-[web apps](web.md), says about routes and templates. A route is a method,
-a pattern and a handler, and a `.tmpl` file is a typed template.
+A form is text that a person typed. The binder in [`cosmic.web`] turns
+it into a record your handler can trust. A route declares the shape of
+its path parameters, its query, and its body. The binder refuses input
+that does not fit before the handler runs.
+
+This guide builds `signup`, a form that checks its fields and shows what
+is wrong, and an upload route with its limits. It starts from an empty
+directory and needs only what the first guide, [web apps](web.md), says
+about routes and templates. A route is a method, a pattern, and a
+handler, and a `.tmpl` file is a typed template.
 
 ## typed routes
 
-A route given a [`Web.typed`] handler names
-[`cosmic.shape`] specs for its path parameters, its query and its body
-([`Web.input`]). The handler is then given checked records in that order,
-after the request: the spec `SIGNUP` below is `Shape.record_of("Signup")`,
-so the handler reads `form.email` as a `string` that is certainly there. A
-slot a route does not read is [`Web.NONE`] (or [`Web.no_body`]) and its
-parameter is an empty [`Web.None`].
+A route with a [`Web.typed`] handler declares [`cosmic.shape`] specs for
+its path parameters, its query, and its body ([`Web.input`]). The
+handler receives checked records in that order, after the request.
+Below, `SIGNUP` is `Shape.record_of("Signup")`, so the handler reads
+`form.email` as a `string` that is always present. A slot a route does
+not read is [`Web.NONE`] (or [`Web.no_body`]), and its parameter is an
+empty [`Web.None`].
 
-A form is text, so the binder reads by the spec: `integer` from digits, a
-`boolean` from its presence, a list from a name sent twice, an empty
-optional field as nil. [`Web.form_body`] reads a urlencoded form,
-[`Web.json_body`] a JSON body ([the API guide](web-api.md) uses it) and
-[`Web.multipart_body`] an upload. A route that wants to read for itself
-calls [`Input.form`], [`Input.json`] or [`Input.multipart`] on its request.
+A form is text, so the binder converts values by the spec:
+
+- an `integer` from digits
+- a `boolean` from its presence
+- a list from a name sent twice
+- an empty optional field as nil
+
+[`Web.form_body`] reads a urlencoded form, [`Web.json_body`] reads a
+JSON body ([the API guide](web-api.md) uses it), and
+[`Web.multipart_body`] reads an upload. A route that reads the input
+itself calls [`Input.form`], [`Input.json`], or [`Input.multipart`] on
+its request.
 
 ## what a refusal is
 
@@ -39,21 +47,21 @@ The statuses keep four failures apart:
 - **422**: a value that decodes but fails its spec.
 
 A form re-renders on 422 with every field's error. An API responds with
-`application/problem+json`, each error with the JSON Pointer of the value
-that failed. A route's `on_invalid`
-turns the refusal into whatever the route wants, as `refuse` does below;
-[`Input.errors_by_field`] gives the messages and [`Input.value`] the text the
-person typed (leave a password out with `secret`). A rule no spec can state,
-such as an email already taken, is the handler's, reported the same way with
-[`Input.fail`].
+`application/problem+json`, and each error includes the JSON Pointer of
+the value that failed. A route's `on_invalid` turns the refusal into
+whatever the route wants, as `refuse` does below.
+[`Input.errors_by_field`] returns the messages, and [`Input.value`]
+returns the text the person typed. Leave a password out with `secret`. A
+handler checks rules no spec can state, such as an email already taken,
+and reports them the same way with [`Input.fail`].
 
 ## re-rendering a form
 
 The page is the form: each field shows the text that was typed and the
-message beside it. It is a plain form, which works with or without htmx;
-the first guide shows the htmx attributes. A page that changes state also
-needs a CSRF token, which [the security guide](web-security.md) adds; this
-project leaves it out so the form stays the subject.
+message beside it. It is a plain form that works with or without htmx.
+The first guide shows the htmx attributes. A page that changes state
+also needs a CSRF token, which [the security guide](web-security.md)
+adds. This project leaves it out so the form stays the subject.
 
 ```teal file=pages/data.tl
 --- What the templates beside it render.
@@ -182,35 +190,38 @@ end
 
 ## uploads
 
-An upload is a multipart form. Its text parts bind to the record and each
-file part is spooled to a private file under a random name, removed when the
-handler returns unless it moves the file. The client's file name is for
-display only: it is cut to its last component.
+An upload is a multipart form. Its text parts bind to the record. Each
+file part is spooled to a private file under a random name and removed
+when the handler returns, unless the handler moves the file. The
+client's file name is for display only, cut to its last component.
 
-These limits bound the size of the whole body and of a file; the smallest wins:
+These limits bound the size of the whole body and of a file. The
+smallest limit wins:
 
-- **`max_bytes`**, the largest body a route reads. It is 64 KiB for a form
-  or a JSON body and 16 MiB for a multipart one. A route changes it in its
-  `input_options`.
-- **`max_file_bytes`**, the largest single file part: 8 MiB by default,
-  also an `input_options` field. A file over it is a 413.
-- **The server's limit**, read before the handler runs: the route's own
-  `body_limit` (a [`Web.RouteOptions`] field), or [`Web.serve`]'s
-  `limits.body_bytes`, 1 MiB by default, for a route without one. Past it,
-  the client gets a 413 before the handler runs, so a route whose
-  `max_bytes` allows more cannot receive it. Give an upload route a
-  `body_limit` as high as its `max_bytes`; the rest of the app keeps the
-  smaller limit ([the deployment guide](web-deploy.md) shows where
-  `limits` goes).
+- **`max_bytes`**: the largest body a route reads. It is 64 KiB for a
+  form or a JSON body and 16 MiB for a multipart body. A route changes
+  it in `input_options`.
+- **`max_file_bytes`**: the largest single file part, 8 MiB by default,
+  also in `input_options`. A file over this limit is a 413.
+- **The server's limit**: enforced before the handler runs. It is the
+  route's `body_limit` (a [`Web.RouteOptions`] field), or
+  [`Web.serve`]'s `limits.body_bytes` (1 MiB by default) when the route
+  sets none. Past this limit, the client gets a 413 before the handler
+  runs, even if the route's `max_bytes` allows more. Give an upload
+  route a `body_limit` as high as its `max_bytes`. The rest of the app
+  keeps the smaller limit ([the deployment guide](web-deploy.md) shows
+  where `limits` goes).
 
-Three more `input_options` fields bound what a multipart body holds, and
-past any of them the response is a 413 too: `max_files` (10 file parts),
-`max_parts` (100 parts, files and text together) and `max_field_bytes` (1
-MiB for one text part).
+Three more `input_options` fields bound what a multipart body holds.
+Going past any of them also returns a 413:
 
-The test client calls the app in-process and does not meet the server's
-limit; [`Web.with_server`] serves the app on the loopback and does. A test
-that opens a socket declares `loopback` in its [`Test.policy`].
+- **`max_files`**: 10 file parts.
+- **`max_parts`**: 100 parts, files and text together.
+- **`max_field_bytes`**: 1 MiB for one text part.
+
+The test client calls the app in-process and does not hit the server's
+limit. [`Web.with_server`] serves the app on the loopback and does. A
+test that opens a socket declares `loopback` in its [`Test.policy`].
 
 ```teal file=upload.tl
 --- An avatar upload: a text part bound to a record, a file part spooled.

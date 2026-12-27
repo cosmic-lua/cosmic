@@ -3,11 +3,11 @@
 <!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
 
 A session is a small JSON object kept for a browser: a name it gave, a
-message to show once, who it is logged in as. [`cosmic.web`] keeps it
-behind one interface and two stores, and this guide builds `visits`, a
-small app that greets a visitor and logs one in, then tests both stores. It
-starts from an empty directory and needs only what [web apps](web.md) says
-about routes and the test client.
+message to show once, who it is logged in as. [`cosmic.web`] provides
+one session interface backed by two stores. This guide builds `visits`,
+a small app that greets a visitor and logs one in, then tests both
+stores. It starts from an empty directory and needs only what [web
+apps](web.md) says about routes and the test client.
 
 ## the handle
 
@@ -19,75 +19,87 @@ next page: at most 10 are kept, of at most 500 bytes each.
 
 ## the two stores
 
-- [`SessionCookie.store`] keeps the whole session in a signed cookie
-  and nothing on the server. **The cookie is signed, not encrypted**: the
-  browser can read it, so never put a secret in it. A copy stays valid until
-  it expires, even after logout. That is 14 days after the session starts or
-  `regenerate()` renews it, unless [`Session.middleware`] is given another
-  `max_age_ns` (in nanoseconds). With `rolling = true`, a session in use is also
-  renewed once less than half of that is left.
+- [`SessionCookie.store`] keeps the whole session in a signed cookie and
+  nothing on the server. **The cookie is signed, not encrypted**: the
+  browser can read it, so never put a secret in it. A copy stays valid
+  until it expires, even after logout. A session expires 14 days after
+  it starts or `regenerate()` renews it, unless you pass another
+  `max_age_ns` (in nanoseconds) to [`Session.middleware`]. With
+  `rolling = true`, a session in use also renews once less than half of
+  its lifetime remains.
 
-  The signed token is limited to 3800 bytes by default, so that the whole
-  cookie line stays under the 4096 a browser keeps. The token is base64 of
-  the session's JSON and a signature, so the JSON gets about 2700 bytes. A
-  session that does not fit makes the request a 500: keep ids in it, not
-  objects, and bound what a visitor can put in it.
-- [`SessionSqlite.store`] keeps the data in a SQLite table under a random id
-  that the cookie holds alone. A session can be revoked, and
-  `destroy_subject` ends all of one user's. It runs its queries on the
-  serving thread: a point lookup is microseconds, but give the sessions a
-  database of their own if another process writes to the file.
+  The signed token is limited to 3800 bytes by default, so the whole
+  cookie line stays under the 4096 bytes a browser keeps. The token is
+  base64 of the session's JSON and a signature, so the JSON gets about
+  2700 bytes. A session that does not fit causes a 500. Keep ids in the
+  session, not objects, and bound what a visitor can put in it.
+- [`SessionSqlite.store`] keeps the data in a SQLite table under a
+  random id, and the cookie holds only that id. You can revoke a
+  session, and `destroy_subject` ends all sessions for one user. It runs
+  queries on the serving thread. A point lookup takes microseconds, but
+  if another process writes to the file, give sessions a database of
+  their own.
 
 ## listing and ending sessions
 
-A page of "your devices" needs the sessions a user holds, without their
-cookies. [`SessionSqlite.list`] returns the live ones, all or one user's,
-the one seen last first. Each has a public id, which is not a credential and
-which a regeneration keeps. [`SessionSqlite.destroy_id`] ends the session
-it names. The id is shown, so check first that the user may end it, or pass
-the user as `subject`, which ends it only where it is theirs.
-A user is found by the name that `session:bind_subject` gave the session, by
-the `sub` of a login with [`Web.oidc`], and by the handle, in base64url, of a
-login with [`Web.passkeys`], each while the session holds that login: `subjects`
-lists them. A later login leaves the binding, so an app that binds a session
-binds it again where another person may have logged in. An app where one
-person has several of these ends the sessions of each.
-`session:label("M's iPad")` gives a session a name to show beside it, and
-[`SessionSqlite.label`] renames one by its id. [`SessionSqlite.info`] returns
-the request's own session (from `session:id()`), to mark it on the page, or
-false where it is not live.
+A "your devices" page needs a user's sessions without their cookies.
+[`SessionSqlite.list`] returns all live sessions, or one user's
+sessions, most recently seen first. Each session has a public id that is
+not a credential and survives regeneration. [`SessionSqlite.destroy_id`]
+ends the session it names. Because the id is shown to the user, check
+that the user may end the session, or pass the user as `subject` so it
+ends only if it is theirs.
 
-With `seen_interval_ns`, the store notes when and from which client address
-each session was last used. It writes after a request that reads or saves
-the session, at most once per interval: a page that polls every second
-writes once a minute with `seen_interval_ns = Clock.seconds(60)`. Without it nothing is noted. A table an earlier version
-made gains the columns, and each of its sessions a public id, the first time
-it is opened.
+A user is matched by three subjects, each while the session holds that
+login (`subjects` lists them):
+
+- the name `session:bind_subject` gave the session
+- the `sub` of a login with [`Web.oidc`]
+- the handle, in base64url, of a login with [`Web.passkeys`]
+
+A later login leaves the binding in place, so an app that binds a
+session must bind it again if another person may have logged in. If one
+person has several subjects, end the sessions of each.
+
+`session:label("M's iPad")` gives a session a name to show beside it,
+and [`SessionSqlite.label`] renames one by its id.
+[`SessionSqlite.info`] returns the request's own session (from
+`session:id()`) to mark it on the page, or false if it is not live.
+
+With `seen_interval_ns`, the store records when and from which client
+address each session was last used. It writes after a request that reads
+or saves the session, at most once per interval. For example, a page
+that polls every second writes once a minute with
+`seen_interval_ns = Clock.seconds(60)`. Without `seen_interval_ns`,
+nothing is recorded. An existing table without these columns gains them,
+and each of its sessions gains a public id, the first time the store
+opens it.
 
 ## keys come from the environment
 
-A signed cookie needs a key, and a key is never in source.
-[`Secret.keys_from_env`] reads a comma-separated list, newest first
-(`new,old` while a key is rotated out), and refuses a key that is not the
-hex, base64 or base64url of at least 32 bytes, or has too few distinct
-bytes. [`Secret.generate`] makes one:
-`cosmic -e 'print(require("cosmic.web.secret").generate())'`. There is no
-default key: a published default is how an app's sessions get forged.
+A signed cookie needs a key, and a key never goes in source.
+[`Secret.keys_from_env`] reads a comma-separated list of keys, newest
+first (`new,old` while rotating a key out). It refuses any key that is
+not hex, base64 or base64url of at least 32 bytes, or that has too few
+distinct bytes. [`Secret.generate`] makes a key:
+`cosmic -e 'print(require("cosmic.web.secret").generate())'`. There is
+no default key. A published default lets anyone forge an app's sessions.
 
 ## the app
 
 `greet.tl` takes the session options, so the same routes run over either
 store. `hello` keeps the visitor's name in the session and flashes a
-greeting. A visitor chooses the name, so the route bounds it before it
-reaches the session: with the signed-cookie store an unbounded name could
-push the cookie past its limit and the request would be a 500. (A form that
-is not UTF-8 text is a 400 before the route reads it, which suits a session
-that holds JSON.)
+greeting. A visitor chooses the name, so the route limits its length
+before storing it. With the signed-cookie store, an unbounded name could
+push the cookie past its limit and return a 500. A form that is not
+UTF-8 text returns a 400 before the route reads it, which suits a
+session that holds JSON.
 
-`login` calls `session:regenerate()`, which gives the session a new id and
-drops the secret [the CSRF layer](web-security.md) keeps in it, so a cookie
-planted before the login is worth nothing after it. Call it at login and on
-any change of privilege, and `session:invalidate()` at logout.
+`login` calls `session:regenerate()`, which gives the session a new id
+and drops the secret that [the CSRF layer](web-security.md) keeps in it.
+A cookie planted before login is worth nothing after it. Call
+`session:regenerate()` at login and on any change of privilege, and call
+`session:invalidate()` at logout.
 
 ```teal file=greet.tl
 --- The visits app: a greeting kept in the session, and a login.
@@ -203,19 +215,25 @@ end
 
 ## testing the stores
 
-The tests build the app over each store. They show a weak key refused, a
-greeting flashed once, a name that is too long refused, the
-cookie a signed session sets, a stored session revoked for every device of
-a user, and a login that changes the session's id. The cookie is `Secure`
-and named `__Host-session` (`__Secure-session` with a `domain`). A browser
-holds a `__Host-` cookie to `Secure`, path `/` and no domain, so neither a
-page over http nor a sibling subdomain can plant one in its place. That holds whatever
-scheme the request came over, since behind a proxy that ends TLS the app
-sees http. A browser sends it back only over https, so the tests' client is
-one on an https page (`scheme = "https"`). An app in development mode
-([`Dev.app`]) follows the request's scheme, so it works over plain http on
-the loopback. An app served over plain http anywhere else passes
-`secure = false`, and its cookie is a plain `session`.
+The tests build the app over each store and check that:
+
+- a weak key is refused
+- a greeting is flashed once
+- a name that is too long is refused
+- a signed session sets the expected cookie
+- a stored session can be revoked for every device of a user
+- login changes the session's id
+
+The cookie is `Secure` and named `__Host-session` (`__Secure-session`
+with a `domain`). A browser requires a `__Host-` cookie to have
+`Secure`, path `/` and no domain, so neither an http page nor a sibling
+subdomain can replace it. This holds regardless of the request's scheme,
+because behind a proxy that ends TLS the app sees http. A browser sends
+the cookie back only over https, so the test client uses an https page
+(`scheme = "https"`). An app in development mode ([`Dev.app`]) follows
+the request's scheme and works over plain http on the loopback. An app
+served over plain http anywhere else passes `secure = false`, and its
+cookie is a plain `session`.
 
 ```teal file=greet_test.tl
 local Greet = require("greet")
