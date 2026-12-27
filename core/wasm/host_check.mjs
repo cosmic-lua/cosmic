@@ -316,11 +316,14 @@ const tls = (url, stream) => {
   }, close() {}};
 };
 const ends = [];
+/** How many workers ran a second program. */
+let again = 0;
 /** Node's worker, as a browser's is. */
 const inWorker = text => {
+  let programs = 0;
   const worker = new Worker(`const {parentPort} = require('node:worker_threads'); globalThis.postMessage = what => parentPort.postMessage(what);
     parentPort.on('message', data => globalThis.onmessage({data}));${text}`, {eval: true});
-  const one = {postMessage: what => worker.postMessage(what), terminate: () => worker.terminate()};
+  const one = {postMessage: what => { if (++programs === 2) again++; worker.postMessage(what); }, terminate: () => worker.terminate()};
   worker.on('message', data => one.onmessage({data}));
   worker.on('error', error => one.onerror(error));
   return one;
@@ -801,6 +804,7 @@ if (program) {
     if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers were not tried in one worker: this Node cannot pause a program');
   }
   await computes();
+  assert(again > 0, 'no worker ran a second program');
 }
 for (let seed = 1; seed <= Number(runs); seed++) {
   try { await stops(seed); } catch (error) {

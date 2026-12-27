@@ -418,9 +418,9 @@ function seat() {
   };
   globalThis.onmessage = ({data}) => {
     ({shapes, origin, program, shared, soon} = data);
-    names = Object.keys(shapes);
+    names = Object.keys(shapes); plain.clear(); read_here.clear();
     flags = new Int32Array(data.calls, 0, 8); words = new BigInt64Array(data.calls, 32, 12); bytes = new Uint8Array(data.calls, 128);
-    const ends = exit => { if (sought.fd !== -1) asked('settle', [], 0, 0); postMessage({exit}); };
+    const ends = exit => { if (sought.fd !== -1) asked('settle', [], 0, 0); postMessage({exit, size: memory.buffer.byteLength}); memory = null; };
     run(data).then(ends, error => error.exit === undefined ? postMessage({error: String(error.stack ?? error)}) : ends(error.exit));
   };
 }
@@ -428,6 +428,8 @@ function seat() {
  *  to wake one takes several times what most calls do. With one processor each would keep it from the other. And how long the host answers with no
  *  turn for the page's own events. */
 const SOON_MS = globalThis.navigator?.hardwareConcurrency === 1 ? 0 : 0.2, SERVES_MS = 4;
+/** The most memory that a program may have had for its worker to run another: the worker may hold that memory until it does. */
+const KEPT_MOST = 64 << 20;
 /** A worker that runs `text`, the same each time. */
 let script;
 const worker = text => new Worker(script ??= URL.createObjectURL(new Blob([text], {type: 'text/javascript'})));
@@ -435,7 +437,7 @@ const worker = text => new Worker(script ??= URL.createObjectURL(new Blob([text]
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait, but where each has a worker. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), ports: new Map(), lives: new Set(), seats: new Set()}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), ports: new Map(), lives: new Set(), seats: new Set(), spares: []}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
   /** Answers what the programs that have a worker ask for. While `flags[1]` is set, none has to tell that it asks. What waits for a turn of
    *  the event loop gets one at once where a call has woken or ended a program (`owed`), and else after `SERVES_MS`. */
@@ -1159,7 +1161,7 @@ export class Host {
       for (const {host} of [...this.shared.table.values()]) if (host !== this) host?.stop(9);
       // Each closes what it has open before the page may close its files.
       await Promise.all(this.shared.lives);
-      this.shared.spare?.terminate();
+      for (const spare of this.shared.spares) spare.terminate();
       for (const {store} of this.mounts) {
         try { store.commit?.(); } catch { throw new Error('the last bytes written to private files could not be kept: the storage refused them'); }
       }
@@ -1242,12 +1244,12 @@ export class Host {
   }
   /** Runs `module` in a worker, and does what it asks for. */
   async seated(module) {
-    const {shared} = this, made = () => shared.worker(`(${seat})()`), held = shared.spare ?? made(), memory = new SharedArrayBuffer(128 + CALL_MOST + CALL_BESIDE);
-    // One is ready for the next program, as a worker takes a while to start.
-    shared.spare = made();
+    const {shared} = this, made = () => shared.worker(`(${seat})()`), held = shared.spares.pop() ?? made(), memory = new SharedArrayBuffer(128 + CALL_MOST + CALL_BESIDE);
+    // One is ready for the next program, as a worker takes a while to start: a new one, or one whose program ended by itself.
+    if (shared.spares.length === 0) shared.spares.push(made());
     const flags = new Int32Array(memory, 0, 8), words = new BigInt64Array(memory, 32, 12), theirs = new Uint8Array(memory, 128), ours = new Uint8Array(theirs.length);
     const calls = this.calls(), names = Object.keys(SHAPES), list = all => all.map(word => encoder.encode(word + '\0'));
-    let asks;
+    let asks, again = false;
     this.memory = {buffer: ours.buffer};
     try {
       return await new Promise((done, failed) => {
@@ -1260,7 +1262,7 @@ export class Host {
         };
         held.onerror = error => failed(new Error(error.message));
         held.onmessage = ({data}) => {
-          if (data.exit !== undefined) return done(data.exit);
+          if (data.exit !== undefined) { again = data.size <= KEPT_MOST; return done(data.exit); }
           if (data.error) return failed(new Error(data.error));
           shared.serve();
         };
@@ -1286,7 +1288,7 @@ export class Host {
     } finally {
       this.unseat = null;
       shared.seats.delete(asks);
-      held.terminate();
+      if (again && shared.spares.length < 2) shared.spares.push(held); else held.terminate();
     }
   }
   async instance(module) {
