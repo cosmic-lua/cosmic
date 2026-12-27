@@ -930,6 +930,16 @@ local function judge_on(on: Backend): Judge.Options
   return { provider = on.provider, model = assert(Judge.MODELS[on.provider.name]), sign = on.sign, base_url = on.base }
 end
 
+--- The conversation of `s`, a session of this process on `on`, for its judge.
+local function talk_in(r: Run, s: Agent.Session, on: Backend): Auto.Talk
+  return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send }, keep = function(request: Sessions.Request)
+    local db, id = s.db, s.id
+    if db == nil or id == nil then return end
+    -- What a request cost is worth keeping, but not worth the act.
+    local _, _ = Sessions.request(db, id, { ...request, build = s.build })
+  end }
+end
+
 --- What a session's worker asks about a target that no grant names ([`Child.Options.ask_connect`]), nil where nothing is
 --- asked: the starter of a held session, else the judge or the person. `on` is where the session's conversation goes.
 local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function(host: string, port: integer): Child.Approval?)?
@@ -952,7 +962,7 @@ local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function
   local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
     local s = r.judged
     if s == nil then return nil, Failure.new("the session has not begun") end
-    return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+    return talk_in(r, s, on)
   end, function(note: Auto.Note) notes[#notes + 1] = note end, asker)
   return function(host: string, port: integer): Child.Approval?
     if auto_on(r, got) then return judged:decide(host, port) end
@@ -974,7 +984,7 @@ local function judges_for_page(r: Run, s: Agent.Session, on: Backend): Poll.Task
     if conn == nil then return end
     conn:set_timeout(nil)
     Auto.serve(conn, kept_before, function(): (Auto.Talk) | (nil, Failure)
-      return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+      return talk_in(r, s, on)
     end, function(note: Auto.Note)
       -- The page shows it too, but not in a terminal.
       if r.io.tty() then local _ = told(r, note) end
@@ -1052,7 +1062,7 @@ end
 --- be made.
 local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Backend, own: Auto.Own)
   local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
-    return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+    return talk_in(r, s, on)
   end, function(note: Auto.Note) told(r, note) end, nil, own)
   s.before = function(call: Agent.Call): string?
     if call.caller ~= "code" then return nil end
@@ -2405,7 +2415,12 @@ local function talk_of(r: Run, got: Flags.Parsed, id?: integer, last?: Auto.Talk
   if loaded == nil then return nil, load_why end
   local on, stop = backend(r, with_model(r, got, loaded.model), loaded.model)
   if on == nil then return nil, Failure.new(stop.why) end
-  return { messages = loaded.messages, judge = judge_on(on) }
+  return { messages = loaded.messages, judge = judge_on(on), keep = function(request: Sessions.Request)
+    local own, _ = store(r)
+    if own == nil then return end
+    local _, _ = Sessions.request(own, id, { ...request, build = build() })
+    local _, _ = own:close()
+  end }
 end
 
 --- How many paths one run opens, each by a new start of its session, and how many requests may be refused before no

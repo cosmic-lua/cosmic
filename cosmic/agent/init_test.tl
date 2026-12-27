@@ -301,11 +301,13 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   local missed = assert(assert(db:rows("SELECT cache_miss, cache_missed FROM requests ORDER BY id"))[1])
   assert(missed:text(1) == "system_changed" and missed:integer(2) == 10)
   -- A reply the API will not diagnose against: the request goes again naming none.
-  local s2, a2 = kept({ "400 diagnostics.previous_message_id: not found", text_reply("ok") })
+  local s2, a2, db2 = kept({ "400 diagnostics.previous_message_id: not found", text_reply("ok") })
   s2.last_reply = "msg_gone"
   assert(s2:prompt("go"))
   assert(#a2.sent == 2 and said_whole(a2, 1):find('"previous_message_id":"msg_gone"', 1, true) ~= nil)
   assert(said_whole(a2, 2):find('"previous_message_id":null', 1, true) ~= nil, said_whole(a2, 2))
+  local unnamed = assert(db2:rows("SELECT status, seq FROM requests ORDER BY id"))
+  assert(#unnamed == 2 and unnamed[1]!:integer(1) == 400 and unnamed[1]!:null(2) and unnamed[2]!:integer(2) == 2)
   -- Thinking that came under other instructions or tools: the request goes again, and the API drops that thinking, in
   -- the next request too. A second refusal for it ends the turn.
   local bound = "400 messages.1.content.0: The block is bound to a different conversation"
@@ -314,8 +316,16 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   local drops = '"block_binding":{"prefix_mismatch_behavior":"drop_block"}'
   assert(said_whole(a3, 1):find("block_binding", 1, true) == nil and said_whole(a3, 2):find(drops, 1, true) ~= nil and
       said_whole(a3, 3):find(drops, 1, true) ~= nil, said_whole(a3, 2))
-  local betas = assert(assert(db3:rows("SELECT betas FROM requests ORDER BY id"))[1]):text(1)
-  assert(betas:find("thinking-binding-controls-2026-08-01", 1, true) ~= nil, betas)
+  -- The one refused is kept too, as it was sent, and each with what followed its system prompt.
+  local tries = assert(db3:rows([[SELECT betas, status, error, reply, seq, (SELECT text FROM systems WHERE id = place),
+    (SELECT body FROM shapes WHERE id = shape) FROM requests ORDER BY id]]))
+  assert(#tries == 3 and s3.where ~= "")
+  for i, try in ipairs(tries) do
+    assert((try:text(1):find("thinking-binding-controls-2026-08-01", 1, true) ~= nil) == (i > 1), try:text(1))
+    assert(try:integer(2) == (if i == 1 then 400 else 200 end) and try:null(3) == (i > 1) and try:null(5) == (i == 1))
+    assert(try:text(6) == s3.where and (try:text(7):find(drops, 1, true) ~= nil) == (i > 1), try:text(7))
+  end
+  assert(tries[1]!:text(4):find("different conversation", 1, true) ~= nil and tries[1]!:text(3):find("HTTP 400", 1, true) ~= nil)
   local s4, a4 = kept({ bound, bound })
   local went, went_why = s4:prompt("go")
   assert(not went and #a4.sent == 2 and tostring(went_why):find("different conversation", 1, true) ~= nil, went_why)
@@ -361,7 +371,8 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   assert(Agent.billed("claude-sonnet-5-6", hour) == 4, tostring(Agent.billed("claude-sonnet-5-6", hour)))
   assert(Agent.billed("claude-sonnet-5-6", { iterations = { { model = "another", output_tokens = 1 } } }) == nil)
   local systems = assert(db:rows("SELECT count(*) FROM systems"))
-  assert(assert(systems[1]):integer(1) == 1)
+  -- The system prompt, and what followed it.
+  assert(assert(systems[1]):integer(1) == 2)
 end
 
 --- A warm request sends the conversation as the last request did, asking

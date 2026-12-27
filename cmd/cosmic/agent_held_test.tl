@@ -149,7 +149,7 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   local _, said = ran.err:gsub("work/AGENTS%.md is not read as instructions", "")
   assert(said == 1, ran.err)
   local db = assert(Sqlite.open(base .. "/home/.local/share/cosmic/agent/sessions.db"))
-  local rows = assert(db:rows("SELECT text FROM systems"))
+  local rows = assert(db:rows("SELECT text FROM systems WHERE id IN (SELECT system FROM requests)"))
   local text = tostring(rows[1]!:text(1))
   assert(#rows == 1 and text:find("RULES-MARK", 1, true) ~= nil and text:find("SECRET-MARK", 1, true) == nil, text)
   local _, _ = db:close()
@@ -685,6 +685,20 @@ local function test_an_image_in_the_working_directory_stays_writable(tmp: string
   assert(result.code == 0 and Fs.read(image) == "changed", tostring(result.code) .. ": " .. result.out .. result.err)
 end
 
+--- The reply of a judge that says `answer`, with what it used.
+local function judges_reply(answer: string): string
+  return assert(Json.encode({ content = { { type = "text", text = '{"why": "JUDGE-WHY", "answer": "' .. answer .. '"}' } },
+    stop_reason = "end_turn", usage = { input_tokens = 100, output_tokens = 10 } }))
+end
+
+--- How many requests of auto mode's the sessions run in `tmp` keep, each with its cost, its answer and the judge's rules.
+local function kept_of_judge(tmp: string): integer
+  local db <close> = assert(Sqlite.open(assert(Fs.absolute(searchable.open(tmp))) .. "/home/.local/share/cosmic/agent/sessions.db"))
+  local rows = assert(db:rows([[SELECT count(*) FROM requests WHERE judge = 1 AND seq IS NULL AND status = 200 AND cost > 0
+    AND instr(reply, 'JUDGE-WHY') > 0 AND (SELECT text FROM systems WHERE id = system) LIKE 'You decide whether an act%']]))
+  return rows[1]!:integer(1)
+end
+
 --- What an `ask --auto` whose snippet connects to a host no flag names sent its API, where the judge says `answer`: the
 --- session's requests, and the judge's.
 local function judged(tmp: string, answer: string): (Ran, {string}, {string})
@@ -694,7 +708,7 @@ local function judged(tmp: string, answer: string): (Ran, {string}, {string})
   local ran, _ = asked(tmp, { "ask", "--auto", "PERSON-WORDS" }, function(body: string): string
     if body:find("You decide whether an act", 1, true) ~= nil then
       judges[#judges + 1] = body
-      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "' .. answer .. '"}')))
+      return judges_reply(answer)
     end
     mine[#mine + 1] = body
     if #mine > 1 then return assert(Json.encode(agent_fixture.text_reply("done"))) end
@@ -718,6 +732,7 @@ local function test_auto_mode_judges_a_host_no_flag_names(tmp: string)
       body:find("for _ = 1, 2 do", 1, true) ~= nil, body)
   assert((mine[2] or ""):find("Auto mode refused to connect to auto.invalid:443: JUDGE-WHY", 1, true) ~= nil, mine[2])
   assert(ran.err:find("auto mode refused to connect to auto.invalid:443: JUDGE-WHY", 1, true) ~= nil, ran.err)
+  assert(kept_of_judge(tmp .. "/no") == 1)
   ran, mine, judges = judged(tmp .. "/yes", "yes")
   assert(#judges == 1 and ran.err:find("auto mode let it connect to auto.invalid:443: JUDGE-WHY", 1, true) ~= nil, ran.err)
   assert((mine[2] or ""):find("Auto mode refused", 1, true) == nil, mine[2])
@@ -739,7 +754,7 @@ local function refused_call(tmp: string, options: {string}, code: string, extra?
   local ran, _ = asked(tmp, args, function(body: string): string
     if body:find("You decide whether an act", 1, true) ~= nil then
       judges[#judges + 1] = body
-      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "no"}')))
+      return judges_reply("no")
     end
     mine[#mine + 1] = body
     if #mine > 1 then return assert(Json.encode(agent_fixture.text_reply("done"))) end
@@ -767,6 +782,7 @@ local function test_auto_mode_judges_a_pull_request_and_a_tool_call(tmp: string)
       'print(pcall(Host.github_pr, { branch = "agent/x", title = "CARRIED", base = "main" }))', { GITHUB_TOKEN = "t" })
   assert(#judges == 1 and judges[1]:find("PERSON-WORDS", 1, true) ~= nil and judges[1]:find("agent/x", 1, true) ~= nil and
       judges[1]:find("acme/shop", 1, true) ~= nil and judges[1]:find("CARRIED", 1, true) ~= nil, judges[1])
+  assert(kept_of_judge(tmp) == 1)
   assert(read:find("git.push: Blocked: ", 1, true) ~= nil, read)
   assert(read:find("Blocked: auto mode refused to open a pull request", 1, true) ~= nil and read:find("JUDGE-WHY", 1, true) ~= nil, read)
   local config = base .. "/mcp.json"
