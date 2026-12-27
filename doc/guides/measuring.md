@@ -10,55 +10,57 @@ the code itself.
 
 ## what a test run records
 
-Each project has a build directory outside its checkout, and in it
-`build.db`, the working database every build and test run writes.
-`cosmic cache` prints its path. `cosmic sql --build '<statement>'`, run in the
-project's root, runs one read-only SQL statement against it and prints a
-header line and a row a line, separated by tabs (`--to csv` or
-`--to ndjson` for another format). A line on standard error says how many
-rows came back.
+Each project has a build directory outside its checkout, holding
+`build.db`, the working database that every build and test run writes.
+`cosmic cache` prints its path. Run `cosmic sql --build '<statement>'`
+in the project's root. It runs one read-only SQL statement against
+`build.db` and prints a header line and one row per line, separated by
+tabs. Pass `--to csv` or `--to ndjson` for another format. Standard
+error prints how many rows came back.
 
 These tables and columns are the interface this guide relies on. A query
-that names only them keeps working as cosmic changes; the other tables of
-`build.db` are the build's own and may change.
+that names only them keeps working as cosmic changes. The other tables
+in `build.db` belong to the build and may change.
 
 - `runs` holds one row per test, from the latest run that named it:
   - `path`: the test module, by module name (`tally_test`, or
     `lib.parse_test` for `lib/parse_test.tl`).
   - `test`: the test function's name.
-  - `passed`: 1 for a pass, 0 for a failure, a skip, a pass that called no
-    `assert`, or a test that cannot run on this host.
-  - `message`: why it did not pass, or "" for a pass.
-  - `elapsed_ns`: how long the test took, in nanoseconds, in the run that
-    reached its verdict. A test whose verdict stood was not run again, so
-    its time is that earlier run's.
+  - `passed`: 1 for a pass, 0 for a failure, a skip, a pass that called
+    no `assert`, or a test that cannot run on this host.
+  - `message`: why the test did not pass, or "" for a pass.
+  - `elapsed_ns`: how long the test took, in nanoseconds, in the run
+    that reached its verdict. A test whose verdict stood was not run
+    again, so its time comes from that earlier run.
   - `run_at_ns`: when the run that reached the verdict started, in
-    nanoseconds since the epoch. A verdict taken from another checkout's run
-    holds the time of the run that took it.
-- `coverage` holds one row per executable line of the project, for each of
-  the latest few runs:
+    nanoseconds since the epoch. A verdict taken from another checkout's
+    run holds the time of the run that took it.
+- `coverage` holds one row per executable line of the project, for each
+  of the latest few runs:
   - `ran_at_ns`: when that run started. The latest run's rows are those
     with `ran_at_ns = (SELECT max(ran_at_ns) FROM coverage)`. A run that
-    ran no test and reached the same lines as the run before adds no rows:
-    the rows there are its own too.
+    ran no test and reached the same lines as the run before adds no
+    rows. The existing rows apply to it too.
   - `path`: the module, by module name (`tally`).
   - `line`: the line number in the module's file.
   - `hit`: 1 where a test ran the line, else 0.
 
-A run that names test files (`cosmic test tally_test.tl`) writes a coverage
-row for every line of the project, hit only by the tests it ran.
+A run that names test files (`cosmic test tally_test.tl`) writes a
+coverage row for every line of the project, hit only by the tests it
+ran.
 
-A run counts the lines its tests reach in every module, the ones they
-import included, sandboxed (the default on Linux) or not. A test whose
-verdict stands brings the hits of the run that reached it. A module's hits
-count only on the text they were counted on: where that text has changed
-since, they are left out, and the coverage line says the figure is partial
-until `--all` runs those tests again. A comment or a blank line added to a
-module a sandboxed test imports runs no test, and that test's hits of it
-are placed at the lines they moved to, so the figure stays whole. Hits
-counted by line, not by instruction, still leave it partial until then: a
-comment in a module of the test harness runs no test either, and a row an
-older tool wrote names lines alone.
+A run counts the lines its tests reach in every module, including
+imported modules, whether sandboxed (the default on Linux) or not. A
+test whose verdict stands reuses the hits from the run that reached it.
+A module's hits count only for the text they were counted on. If that
+text has changed since, those hits are left out, and the coverage line
+says the figure is partial until `--all` runs those tests again. Adding
+a comment or a blank line to a module that a sandboxed test imports runs
+no test, and that test's hits move to the new line numbers, so the
+figure stays whole. Hits counted by line, not by instruction, still
+leave the figure partial until `--all` runs. There are two such cases: a
+comment added to a module of the test harness, which runs no test
+either, and a row written by an older tool, which records lines alone.
 
 ## slowest tests
 
@@ -94,10 +96,10 @@ The share of each module's lines that the latest run reached, least first:
 cosmic sql --build "SELECT path, sum(hit) AS hit, count(*) AS lines FROM coverage WHERE ran_at_ns = (SELECT max(ran_at_ns) FROM coverage) GROUP BY path ORDER BY sum(hit) * 1.0 / count(*)"
 ```
 
-`cosmic test` prints the whole project's share as its `test: coverage` line,
-and `--min` and `--min-file` make a floor of it (`cosmic help test`). A
-partial figure is at most what the tests reach: judge a floor after
-`--all`.
+`cosmic test` prints the whole project's share on its `test: coverage`
+line, and `--min` and `--min-file` set a floor for it
+(`cosmic help test`). A partial figure is at most what the tests reach.
+Check a floor after `--all`.
 
 ## trying it
 
@@ -185,10 +187,10 @@ tally_test	5	5
 
 ## timing a region of code
 
-[`Clock.span`] times the code from where it is called to the end of the
-block that holds it, by name, and [`Clock.report`] lists the names by the
-time spent in each. Hold the span in a `<close>` local. In a loop's body each
-pass is a span of its own.
+[`Clock.span`] times the code from the call to the end of the enclosing
+block, under a name. [`Clock.report`] lists those names by the time
+spent in each. Hold the span in a `<close>` local. In a loop's body,
+each pass is its own span.
 
 ```teal
 local Clock = require("cosmic.clock")
@@ -212,9 +214,10 @@ end
 count  3 spans, N ms wall, N ms cpu
 ```
 
-A test prints its report where `cosmic test --show-output` shows it, beside
-the pass. The flag runs the test files a line names, whatever verdict stands. A program prints
-it when it ends.
+A test prints its report, and `cosmic test --show-output` shows it
+beside the pass. That flag runs the test files named on the command
+line, even if their verdicts stand. A program prints its report when it
+ends.
 
 ## a program at work
 
@@ -224,11 +227,12 @@ SQLite file. It needs no change to the program:
     COSMIC_MEASURE=measures.db cosmic app.tl
     cosmic sql 'SELECT * FROM summary ORDER BY total DESC' measures.db
 
-The library tells of its HTTP requests, the routes of a web app, its SQL and
-its child programs. A program adds its own parts with [`Measure.span`], and
-one that is always to be measured calls [`Measure.begin`], as one that
-`cosmic build` made must. While nothing is measured, this costs nothing that
-can be seen; while it is, about a microsecond for each thing.
+The library records its HTTP requests, web app routes, SQL queries and
+child programs. A program adds its own spans with [`Measure.span`]. To
+measure a program on every run, call [`Measure.begin`]. A program built
+with `cosmic build` must call it. When nothing is measured, the overhead
+is negligible. When measurement is on, each event costs about a
+microsecond.
 
 ## a profiler
 
