@@ -440,6 +440,7 @@ in one that is gone ENOENT
 run without its mode EACCES
 `]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['pipes']), [0, 'pipes of 3\n']);
+    if (Host.PAUSES || workers) assert.deepEqual(await run({PWD: '/data'}, undefined, ['turns']), [0, "the child's turn true 0\nstopped 130\n"]);
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
     // The page's own request, once the program has printed that it waits for one.
@@ -902,6 +903,15 @@ async function asks() {
   } finally { server.close(); }
 }
 
+/** A program that a page starts by itself, as js/core.js does, has its sleep in C done when the call returns. */
+function sleeps() {
+  const host = new Host(), memory = host.memory = new WebAssembly.Memory({initial: 1}), view = new DataView(memory.buffer), began = performance.now();
+  view.setUint32(16, 1, true); view.setBigUint64(24, 20000000n, true);
+  assert.equal(host.calls().poll_oneoff(0, 64, 1, 128), 0);
+  assert.ok(performance.now() - began >= 19 && view.getUint32(128, true) === 1);
+}
+
+sleeps();
 await agrees();
 await asks();
 await refusals();
@@ -921,7 +931,7 @@ if (program) {
     pools.delete('program');
     await programs();
     await parts();
-    if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers were not tried in one worker: this Node cannot pause a program');
+    if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers, and a wait in C for another program, were not tried in one worker: this Node cannot pause a program');
   }
   await computes();
   assert(again > 0, 'no worker ran a second program');
