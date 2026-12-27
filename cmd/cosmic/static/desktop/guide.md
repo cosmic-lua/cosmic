@@ -255,6 +255,14 @@ each message as JSON, then the next ones as they come:
 echo "How far are you?" > /dev/windows/k7f2/in
 ```
 
+`/dev/clipboard` is the clipboard of your computer. What you write there is copied, and you can paste it in any other program. A read gives
+what you copied last, here or in another program:
+
+```console
+wc -l notes.md > /dev/clipboard
+sort /dev/clipboard > sorted.txt
+```
+
 `cat /dev/windows/k7f2/settings` shows what can be set of a window, and `echo wrap off > /dev/windows/k7f2/settings` sets one of them; `open` shows that
 file in an editor, where Save sets them. What new editors and apps begin with is in a file of yours, by the name of the file or the app, or for each `editor`:
 

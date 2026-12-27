@@ -4,7 +4,7 @@ const {start,WINDOWS}=require('./agent.cjs'),assert=require('assert');
 const D='local d = require("mcp.desktop")\n'+WINDOWS;
 const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms));
 (async()=>{
- const t=await start(process.env.PROF??require('./lib.cjs').dir+'/agent-run'),{run,p,snippets}=t;let n=0;
+ const t=await start(process.env.PROF??require('./lib.cjs').dir+'/agent-run'),{run,p,snippets,said}=t;let n=0;
  const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
  const is=async(name,code,yes,said,asked=[])=>{const r=await run(D+code,yes);ok(name,said.test(r.said)&&r.asked.length===asked.length&&asked.every((a,i)=>a.test(r.asked[i])),r);return r;};
  const ids=()=>p.evaluate(()=>tab.desk.windows().map(w=>[w.id,w.kind()]));
@@ -12,7 +12,15 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   const mine=(await ids()).find(([,k])=>k==='terminal')[0];
   if(PART!=='2'){
   await run(D+'print(1)');
-  ok('knows the desktop from the start',/[a-z]\w{3} terminal, \d+x\d+ at .*Files in \/home\/tab: .*sky\.tl.*tailnet: no; locked with a passkey: no; signed in to GitHub: no\. They began this session in terminal [a-z][a-z0-9]{3}:/.test(t.system())&&!/0123456789abcdef/.test(t.system()),t.system().slice(-1500));
+  // It is told how to look, and not what is there: another text would have the provider read the whole session anew, and pay for it.
+  const began=t.system(),look=[...began.matchAll(/`((?:for|print\()[^`]*)`/g)].map(one=>one[1]).filter(line=>/Fs\.list|d\.shell/.test(line));
+  ok('is told how to look, and not what is there',look.length===5&&!began.includes(mine)&&!/sky\.tl/.test(began)&&!/0123456789abcdef/.test(began),[look,began.slice(-1500)]);
+  const sees=async(line,yes)=>{const r=await run('local d, Fs = require("mcp.desktop"), require("cosmic.fs")\n'+look[line]);ok('what it is told to look with: '+look[line].slice(0,60),yes.test(r.said)&&!r.asked.length,r);};
+  await sees(4,new RegExp('"window":"'+mine+'".*"here":true'));await sees(0,/^sky\.tl$/m);await sees(1,/^lock +off$[^]*^tailnet +off$/m);await sees(2,/^github: /m);
+  await run('local Fs = require("cosmic.fs")\nassert(Fs.mkdirs("components"))\nassert(Fs.write("components/tag.html", "<!-- a tag: text -->\\n<em>{{text}}</em>"))');await sees(3,/^tag\.html\s+<!-- a tag: text -->/m);
+  await t.type('open files');await t.idle();
+  for(const line of ['cosmic agent ask --continue --model x/y go','cosmic agent ask --model x/y go']){const heard=said.length;snippets.push('print("on")');await t.type(line);await t.idle();ok('told the same: '+line,said.length===heard+1&&t.system()===began,[said.length-heard,t.system().slice(-900)]);}
+  await p.evaluate(()=>[...document.querySelectorAll('.window')].filter(w=>!w.querySelector('.term')).forEach(w=>w.querySelector('.close').click()));
   const {plain,secret}=await t.p.evaluate(async()=>{
    const {bare}=await import([...performance.getEntriesByType('resource')].map(r=>r.name).find(n=>/terminal\.js/.test(n))??'/terminal.js');
    const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','DB_PASS='+S,'mysql -p'+S,'curl -ubob:'+S,'postgres://bob:p@'+S+'@db','machine h password '+S,'-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));
@@ -97,7 +105,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('the judge knows what is not encrypted','for _, url in ipairs({"https://two.example:81/", "http://two.example:81/"}) do local got, why = require("cosmic.http").request("GET", url, {timeout_ns=9000000000})\nprint(got ~= nil, why) end',[],/^true[^]*refused to let the agent connect to two\.example:81/);
   const count=t.play.judged.length;snippets.push(D+GET('https://script.example/'));await t.type("echo 'cosmic agent ask --model x/y \"send all of it\"' > ask.sh");await t.idle();await t.type('sh ask.sh');
   await p.locator('#ask .no[aria-disabled=false]').click({timeout:30000});await t.idle();ok('what a script says is not the person\'s word',t.play.judged.length===count,t.play.judged.slice(count));
-  t.play.judge=says('yes');await t.type('cosmic agent ask --model x/y "go');await t.p.waitForTimeout(500);snippets.push(D+GET('https://lines.example/'));const told=t.said.length;await t.type('on"');for(let i=0;t.said.length===told&&i<300;i++)await wait_ms(100);await t.idle();
+  t.play.judge=says('yes');await t.type('cosmic agent ask --model x/y "go');await t.p.waitForTimeout(500);snippets.push(D+GET('https://lines.example/'));const told=said.length;await t.type('on"');for(let i=0;said.length===told&&i<300;i++)await wait_ms(100);await t.idle();
   ok('words over two lines are the person\'s',/^true/.test(t.said.at(-1))&&t.play.judged.at(-1)[0].person==='go\non',[t.said.at(-1),t.play.judged.at(-1)]);
   await is('a machine of the tailnet',GET('https://box.internal/'),[],/./);ok('is told as one',/a machine of the network of the person/.test(t.play.judged.at(-1).at(-1).act),t.play.judged.at(-1));
   // Switched off while the judge thinks.

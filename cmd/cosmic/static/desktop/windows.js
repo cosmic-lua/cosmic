@@ -20,8 +20,11 @@
 //
 // /dev/keys takes the keys that a program asks for, a name on each line, until it is closed (keys.js).
 //
+// /dev/clipboard is the clipboard of the person's computer (clipboard.js).
+//
 // They have no more rights than an agent's calls (agent.js), which does the work.
 import {HTML_MOST} from './agent.js';
+import {copies, pastes} from './clipboard.js';
 import {KINDS} from './events.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder(), LOADS_MOST_MS = 3000, SAID_MOST = 65536;
 /** The pixels that `word` stands for on a side of `room` pixels: a whole number of them, or a part of the side, as `50%`. */
@@ -103,6 +106,9 @@ function asks_keys(asked, to, on) {
 export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'events?r') return tells(hand.desk.events, agent, to, on);
   if (rest === 'keys?w') return asks_keys(hand.desk.keys(), to, on);
+  if (rest === 'clipboard?r') return pastes(hand, to, on);
+  if (rest === 'clipboard?w') return copies(hand, to, on, say);
+  if (rest.startsWith('clipboard')) return to({why: 'open the clipboard to read or to write, not both'});
   if (rest.startsWith('keys')) return to({why: 'keys are only written, and /dev/events tells of a press'});
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];

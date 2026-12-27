@@ -1,5 +1,5 @@
 // The prompt that takes words for the agent too. Needs `node desktop/serve.mjs`.
-const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
+const L=require('./lib.cjs'),{start,WINDOWS}=require('./agent.cjs'),fs=require('fs');
 (async()=>{
   const phone=!!process.env.PHONE,opt=phone?{viewport:{width:402,height:812},isMobile:true,hasTouch:true}:{};let n=0,p;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
@@ -63,7 +63,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
   snippets.push('local d = require("mcp.desktop")\nd.ask({text="Which color?", choices={"Amber", "Deep blue"}, fields={{name="Size"}}})');await input().fill('make me a sky please');await p.keyboard.press('Enter');await rest();await wait(600);await shot('asks');
   await term().locator('.asks input').click();await p.keyboard.type('big');ok('a field keeps the keyboard',await term().locator('.asks input').inputValue()==='big');await term().locator('.asks button').nth(1).click();await rest();ok('its buttons answer',/Deep blue\nSize: big/.test(await text()),(await text()).slice(-400));
   await t.type('cosmic -e \'print(("a1"):rep(60000)); print("Authorization: token abcd1234efgh")\'');await wait(1500);await t.idle();await sh('cat no-such.csv');const since=Date.now();await input().fill('why did that fail');await wait(200);await p.keyboard.press('Enter');await rest();ok('what ran since goes with the words',/no-such\.csv: No such file/.test(play.heard)&&/why did that fail/.test(play.heard)&&!/Which color/.test(play.heard)&&/Authorization: …/.test(play.heard)&&play.heard.length<4000&&!/abcd1234/.test(play.heard)&&Date.now()-since<8000,[Date.now()-since,play.heard.slice(0,1500)]);
-  ok('the model is told where it speaks',/at the prompt of terminal window/.test(t.system()));
+  snippets.push(WINDOWS+'for _, w in ipairs(rows()) do if w.here then print("here", w.kind) end end');await input().fill('where do you answer me');await p.keyboard.press('Enter');await rest();ok('the model sees where it speaks',/here\\tterminal/.test(JSON.stringify(play.messages)),play.messages);
   await sh('clear');ok('clear clears',await term().locator('.talk').count()===0);
   // The words are there after a reload, and the next line begins anew.
   await input().fill('what is a star');await p.keyboard.press('Enter');await rest();await p.evaluate(()=>tab.kernel.saving);await wait(6000);await p.reload();await p.waitForSelector('.term');await t.idle();await wait(1500);ok('the words are there after a reload',/what is a star\n[^]*You have stars\.csv/.test(await text()),await text());
