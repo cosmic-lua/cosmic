@@ -266,6 +266,9 @@ function seat() {
   const plain = new Set(), read_here = new Set();
   /** The last seek, which the host is told of with the next call: `fd` is -1 for none. */
   const sought = {fd: -1, at: 0};
+  // As `clock_time_get` of the host has it: one start for the clocks of all, and what the machine slept is not lost to the date.
+  let slept = 0;
+  const date = () => { const at = performance.timeOrigin + performance.now(); if (Math.abs(at + slept - Date.now()) > 20) slept = Date.now() - at; return at + slept; };
   const now = () => performance.now() + performance.timeOrigin - origin, idle = new Int32Array(new SharedArrayBuffer(4));
   const heap = () => new Uint8Array(memory.buffer), u32 = (at, value) => new DataView(memory.buffer).setUint32(at, value, true);
   const u64 = (at, value) => new DataView(memory.buffer).setBigUint64(at, BigInt(value), true);
@@ -326,7 +329,7 @@ function seat() {
     let until = Infinity, others = false;
     for (let one = list; one < list + 48 * count; one += 48) {
       if (view.getUint8(one + 8) !== 0) { others = true; continue; }
-      const given = Number(view.getBigUint64(one + 24, true)) / 1e6, away = view.getUint32(one + 16, true) === 0 ? origin : 0;
+      const given = Number(view.getBigUint64(one + 24, true)) / 1e6, away = view.getUint32(one + 16, true) === 0 ? date() - now() : 0;
       until = Math.min(until, view.getUint16(one + 40, true) & 1 ? given - away : now() + given);
     }
     for (;;) {
@@ -376,7 +379,7 @@ function seat() {
     const copy = list => (at, to) => { for (const one of list) { u32(at, to); heap().set(one, to); at += 4; to += one.length; } return 0; };
     const own = {args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env), sched_yield: () => 0, fd_advise: () => 0,
       clock_res_get: (clock, at) => { u64(at, 1000); return 0; },
-      clock_time_get: (clock, precision, at) => { u64(at, clock === 0 ? BigInt(Math.floor(origin)) * 1000000n + BigInt(Math.round((origin % 1 + now()) * 1e6)) : BigInt(Math.round(now() * 1e6))); return 0; },
+      clock_time_get: (clock, precision, at) => { u64(at, clock === 0 ? BigInt(Math.round(date() * 1e3)) * 1000n : BigInt(Math.round(now() * 1e6))); return 0; },
       random_get: (at, length) => { for (let i = 0; i < length; i += 65536) crypto.getRandomValues(heap().subarray(at + i, at + Math.min(i + 65536, length))); return 0; },
       proc_exit: status => { throw {exit: status}; }, poll_oneoff: poll,
       fd_seek: seek, fd_read: read, path_open: open, fd_close: fd => gone('fd_close', fd), fd_renumber: (from, to) => gone('fd_renumber', from, to)};
