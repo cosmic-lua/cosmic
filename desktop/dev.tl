@@ -5,8 +5,6 @@
 --- again, and what the tab says and checks of the standard library stays as it was: `bin/cosmic test` and a start of this look at all of it.
 --- C, a template, a declaration (`.d.tl`), `_redirects` and a file that was removed need a start of this too.
 ---
---- A box on the page takes notes, which `desktop/notes.jsonl` keeps.
----
 --- [`dev.js`]: dev.js
 
 local Clock = require("cosmic.clock")
@@ -24,7 +22,6 @@ local Pipeline = require("internal.build.pipeline")
 local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local paths = require("internal.build.paths")
 
@@ -254,20 +251,6 @@ local function changes(query: string): Server.Reply
     body = assert(Json.encode({ page = tostring(now.page), css = tostring(now.css), trouble = now.trouble, troubles = now.troubles })) }
 end
 
---- Keeps the note that the box on the page sent ([`dev.js`]): a line of JSON in `desktop/notes.jsonl`.
-local function noted(request: Server.Request): Server.Reply
-  if request.headers["content-type"] ~= "application/json" then
-    return { status = 415, body = "a note is JSON\n" }
-  end
-  local body, cut = Stream.read_all(request.body)
-  if body == nil then return { status = 400, body = tostring(cut) .. "\n" } end
-  local note, why = Json.decode_object(body)
-  if note == nil then return { status = 400, body = tostring(why) .. "\n" } end
-  local kept, unkept = Fs.append("desktop/notes.jsonl", assert(Json.encode(note)) .. "\n")
-  if kept == nil then return { status = 500, body = tostring(unkept) .. "\n" } end
-  return { status = 204 }
-end
-
 local port = math.tointeger(tonumber(arg[1] or "8088"))
 if port == nil then error("dev.tl [PORT]", 0) end
 assert(Server.serve({
@@ -276,7 +259,6 @@ assert(Server.serve({
   grace_ns = 0,
   handle = function(request: Server.Request): Server.Reply
     if request.path == "/dev/changes" then return changes(request.query) end
-    if request.path == "/dev/notes" and request.method == "POST" then return noted(request) end
     -- What was saved while no page was open.
     look()
     return answer(request)
