@@ -23,8 +23,9 @@ local function start(dir: string): Child.PtyStart
   return assert(Child.start_on_pty(program.argv, program.options, { streams = { 0, 1, 2 }, rows = 24, columns = 80 }))
 end
 
---- Types each of `turns` once the terminal `master` has shown what it waits for, after what the turn before waited for.
-local function typed(master: integer, turns: {{after: string, keys: string}})
+--- Types each of `turns` once the terminal `master` has shown what it waits for, after what the turn before waited for:
+--- all that was shown.
+local function typed(master: integer, turns: {{after: string, keys: string}}): string
   local shown, seen = "", 1
   for _, turn in ipairs(turns) do
     while true do
@@ -41,6 +42,7 @@ local function typed(master: integer, turns: {{after: string, keys: string}})
     end
     assert(sys.write(master, turn.keys) == #turn.keys)
   end
+  return shown
 end
 
 --- How the shell ended, once `before` has looked at its terminal. What it wrote is read first: macOS holds a program that
@@ -139,4 +141,28 @@ local function test_a_command_has_what_was_typed_ahead()
     { after = "a\r\nb\r\n", keys = "exit\r" },
   })
   assert(ended(on).code == 0)
+end
+
+--- `read -s` shows nothing of what is typed, knows Backspace and Ctrl-U, and leaves the terminal as it was, also where
+--- Ctrl-C ends it.
+local function test_what_is_read_in_secret_is_not_shown()
+  local on = start(Fs.temp_dir())
+  local shown = typed(on.master, {
+    { after = "% ", keys = "read -s -p 'key: ' v; echo \"=${v%ret}=\"\r" },
+    { after = "\27[?2004lkey: ", keys = "wrong\21secreu\127\27[Dt\r" },
+    { after = "=sec=\r\n", keys = "" },
+    { after = "% ", keys = "read -s -n 1 -p 'one: ' v; echo \"=$v$v=\"\r" },
+    { after = "\27[?2004lone: ", keys = "x" },
+    { after = "=xx=\r\n", keys = "" },
+    { after = "% ", keys = "read -s -p 'key: ' v\r" },
+    { after = "\27[?2004lkey: ", keys = "secret\3" },
+    { after = "% ", keys = "echo =$?=; read v; echo \"=$v=\"\r" },
+    { after = "=130=\r\n", keys = "seen\n" },
+    { after = "seen\r\n=seen=\r\n", keys = "" },
+    { after = "% ", keys = "echo given | (read -s v; echo \"=$v=\")\r" },
+    { after = "=given=\r\n", keys = "" },
+    { after = "% ", keys = "exit 7\r" },
+  })
+  assert(ended(on).code == 7)
+  assert(shown:find("secre", 1, true) == nil and shown:find("wrong", 1, true) == nil, ("%q"):format(shown))
 end

@@ -49,7 +49,7 @@ const words_of = node => node.classList.contains('talk') ? Talk.words(node) : no
 
 export class Terminal {
   constructor(body) {
-    Object.assign(this, {past: [], entered: [], advised: '', at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], asks: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
+    Object.assign(this, {past: [], entered: [], advised: '', at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, unseen: 0, rests: [], readies: [], asks: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
@@ -66,7 +66,7 @@ export class Terminal {
     this.node.onclick = event => {
       if (event.target.closest('.talk')) return;
       const line = event.target.closest('.types')?.textContent;
-      if (line === undefined || !this.writes() || this.asking || this.quiet || !getSelection().isCollapsed) return;
+      if (line === undefined || !this.writes() || this.asking || this.secret_due() || !getSelection().isCollapsed) return;
       // What is being typed stays.
       if (this.input.value && this.input.value !== this.offered) return;
       this.input.value = this.offered = line; this.hues.draw(); this.aim(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
@@ -316,12 +316,14 @@ export class Terminal {
     return new Promise(done => { this.asking = {done, hidden, joins}; this.field(); this.input.focus(); this.next(); if (!hidden && this.asking) for (const heard of this.asks.splice(0)) heard(); });
   }
   /** Whether what is typed next is a key, or is hidden as one. */
-  secret_due() { return this.quiet || !!this.asking?.hidden; }
+  secret_due() { return this.quiet || this.unseen > 0 || !!this.asking?.hidden; }
   /** From here a key is about to be asked for: what is typed is hidden, and waits for a question. */
   hush(quiet) { this.quiet = quiet; this.field(); this.next(); }
+  /** A program has what is typed hidden, or no more: the line goes to it, and stands nowhere here. */
+  hides(on) { this.unseen += on ? 1 : -1; this.field(); }
   /** Puts the field in the page that belongs there now. The focus goes over first, so that a phone keeps its keyboard. */
   field() {
-    const was = this.input, now = this.quiet || this.asking?.hidden ? this.secret : this.open;
+    const was = this.input, now = this.secret_due() ? this.secret : this.open;
     if (was === now) return;
     now.value = now === this.secret ? was.value : ''; was.value = '';
     this.input = now; was.after(now);
@@ -333,6 +335,7 @@ export class Terminal {
 
   next() { while (this.queue.length && !this.holds && (this.asking || (!this.quiet && (this.program || this.idle)))) this.enter(this.queue.shift()); }
   enter(line) {
+    if (this.unseen && !this.asking) { this.typed = null; this.down(); return void this.program?.input(encoder.encode(line + '\n')); }
     const hidden = this.asking?.hidden;
     // A line that holds a key is one text, which `kept` can mask.
     const parts = !hidden && this.typed?.line === line && masked(line) === line ? this.typed.parts : null;

@@ -217,6 +217,13 @@ Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a mod
 cosmic agent key openrouter
 ```
 
+Give a key only where it is asked for. The key above is not shown, and no agent sees it. `read -s` does the same for a key of your own, which the
+programs that you start in that terminal then have, an agent too, until `unset TOKEN`:
+
+```sh
+read -s -p 'Token: ' TOKEN; export TOKEN
+```
+
 The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. Before it opens a site or reaches a host, a small model weighs that by what you asked for (auto mode), and you are asked where it is not sure; `cosmic desktop hosts auto off` has you asked each time. If your desktop is stored, “Was this wrong?” beside a decision tells the owner of the store, who alone can read what you send. The rest of the desktop is free to it. A text that you had not saved stays with its window when that closes, and what was in a file before it changed it stays in `.old/`:
 
 ```sh

@@ -174,7 +174,7 @@ export class Kernel {
    *  `paints(id)` hears that it has painted a canvas of its window for the first time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures.
    *  `called`: what it is named where the desktop measures itself. */
-  start(words, {out, paints, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false, called = words[0] ?? 'repl'}) {
+  start(words, {out, paints, serve, exec, policies = [], env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws, terminal = false, hides, called = words[0] ?? 'repl'}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false, printed = 0;
     const began = performance.now(), took = {};
@@ -200,7 +200,7 @@ export class Kernel {
     const keeper = agent ?? (program.guarded ? null : this);
     // What it starts by itself, as an agent does its worker: held as it is.
     exec ??= ({args: [, ...list], env: {TERM_PROGRAM, COSMIC_WINDOW, ...env}, terminal: [types, shows], policies}, run) => {
-      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, policies, out: (bytes, fd) => run.said(fd, bytes)});
+      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, hides: types ? hides : undefined, policies, out: (bytes, fd) => run.said(fd, bytes)});
       run.begun(child);
       return child.done;
     };
@@ -233,6 +233,8 @@ export class Kernel {
       const fail = why => to({why}), url = String(data.url), [kind] = url.split(':', 1), rest = url.slice(kind.length + 1);
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
       if (serve?.(kind, rest, to, on)) return;
+      // What is typed at the terminal is not shown while this is open (internal/cosmic/unseen.tl).
+      if (kind === 'hidden' && hides) { hides(true); on(() => {}, () => hides(false)); return to({opened: true}); }
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if ((kind === 'window' || kind === 'net' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.

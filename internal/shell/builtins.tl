@@ -3,6 +3,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
+local type Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Format = require("internal.shell.format")
 local Fs = require("cosmic.fs")
@@ -14,6 +15,7 @@ local type Shells = require("internal.shell.shell")
 local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
 local Test = require("internal.shell.test")
+local Unseen = require("internal.cosmic.unseen")
 local sys = require("cosmic.sys")
 
 local type Command = Commands.Command
@@ -273,13 +275,9 @@ local function read(shell: Shell, command: Command): integer
   if options:has("t") then
     command:stop("this shell has no time limit for read; use `timeout`", 2)
   end
-  if prompt ~= nil then
-    command.err:write(prompt)
-    command.err:flush()
-  end
+  local open = shell.fds[command:count(options, "u", 0)]
   local input = command.input
   if options:has("u") then
-    local open = shell.fds[command:count(options, "u", 0)]
     local other = if open ~= nil then open.input else nil end
     if other == nil then command:stop("Bad file descriptor") end
     input = other
@@ -287,6 +285,24 @@ local function read(shell: Shell, command: Command): integer
   local raw = options:has("r")
   local mark = options.values["d"] or "\n"
   if mark == "" then mark = "\0" end
+  -- What another command read ahead of the terminal was shown already.
+  local terminal = if options:has("s") and open ~= nil and open.input == input and input.at > #input.held then open.fd else nil end
+  local held, unheld = Unseen.hold(terminal or -1)
+  if held == nil then Flow.give_up(unheld) end
+  local _ <close> = held
+  if prompt ~= nil then
+    command.err:write(prompt)
+    command.err:flush()
+  end
+  -- In a page the line comes as any other does.
+  if held.before ~= nil then
+    local most = if options:has("n") or options:has("N") then command:count(options, if options:has("n") then "n" else "N" end, 1) else nil end
+    local stop = if options:has("N") then "" else mark:sub(1, 1) end
+    input = Flow.input(function(): (string | false) | (nil, Failure)
+      Flow.rest()
+      return held:read(stop, most)
+    end)
+  end
   local line = ""
   local whole_line = true
   if options:has("n") or options:has("N") then
