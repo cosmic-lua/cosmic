@@ -590,10 +590,6 @@ local SUITE_PART <const> = "(matrix.part == 'all' || matrix.part == 'suite')"
 --- Assemble and the regressions.
 local PRODUCT_PART <const> = "(matrix.part == 'all' || matrix.part == 'product')"
 local CHECK_PART <const> = "(matrix.part == 'all' || matrix.part == 'check')"
---- What follows a leg's native suite on its host, which every run but a
---- pull request's runs, on a train in its `suite` job. The native suite
---- and the darwin suite run on a pull request too ([`SUITE_PART`] alone).
-local SUITE_RUNS <const> = PR_SKIPS .. " && " .. SUITE_PART
 --- The portable suite, the attestation and the product, which only a whole leg runs.
 local WHOLE_LEG <const> = "matrix.part == 'all'"
 
@@ -1979,33 +1975,6 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
   end
 end
 
---- A project-script proof may write build metadata, so it runs after the
---- native suite.
-local function test_the_credential_proof_follows_the_native_suite()
-  local jobs = ci_workflow().jobs
-  local steps = job_of(jobs, "platform").steps
-  local _, suite = step_running(steps, "cosmic-ci platform local-suite")
-  local compile, compiled = step_running(steps, "credentials-build.sh")
-  local proof, proved = step_running(steps, "credentials-proof.sh")
-  local wrapper = assert(Fs.read(SCRIPTS .. "/credentials-build.sh"))
-  assert(wrapper:find('"$root/bin/zig" cc', 1, true) and
-      wrapper:find('"$root/.github/scripts/credentials-probe.c"', 1, true),
-    "credential proof wrapper does not compile the transition helper")
-  assert(suite < compiled and compiled < proved,
-    "credential proof setup or dispatch runs before the native suite")
-  assert(compile["if"] == "runner.os == 'Linux' && " .. SUITE_RUNS and proof["if"] == compile["if"],
-    "credential proof must remain required on every Linux leg's suite but a pull request's")
-  assert(proof.shell == "leg-shell --root {0}" and proof["continue-on-error"] == nil,
-    "credential proof lost its privileged failure gate")
-  local runner, ran = step_running(steps, "run-local-proof.sh")
-  assert(proved < ran, "local runner proof must follow the credential proof")
-  assert(runner["if"] == compile["if"] and runner.shell == "leg-shell --root {0}" and
-      runner["continue-on-error"] == nil, "local runner proof lost its required privileged Linux gate")
-  local early = step_running(steps, "run-local-proof.sh changed")
-  assert(early["if"]!:find("github.event_name == 'pull_request' && matrix.part == 'check'", 1, true) ~= nil and
-      early.shell == runner.shell and early["continue-on-error"] == nil, "a pull request does not prove its local runner")
-end
-
 --- `leg-shell --admin` runs a step as root in the leg's container that
 --- holds CAP_SYS_ADMIN (.github/scripts/leg-container.sh): the root tests
 --- alone, which make idmapped mounts, and no other step of any workflow.
@@ -2033,28 +2002,6 @@ local function test_only_the_root_tests_run_in_the_admin_container()
   end
   assert(#admins == 1 and admins[1]:find(" platform: sh .github/scripts/root-tests.sh", 1, true) ~= nil,
     "steps that run with CAP_SYS_ADMIN: " .. table.concat(admins, "; "))
-end
-
---- The proof runs as root with caches of its own, under which the
---- resolver would name another build directory than the one the build
---- step built the helper in (and would refuse the runner's): the build
---- step publishes its directory, and the proof takes it from there and
---- resolves none itself. Root sets up its own caches before it runs
---- anything, and runs the proof driver standalone, building nothing.
-local function test_the_credential_proof_takes_the_build_steps_directory_and_its_own_caches()
-  local build = assert(Fs.read(SCRIPTS .. "/credentials-build.sh"))
-  assert(build:find("COSMIC_CREDENTIALS_BUILD=%s", 1, true) and build:find('>> "$GITHUB_ENV"', 1, true),
-    "the build step does not publish its build directory")
-  local proof = assert(Fs.read(SCRIPTS .. "/credentials-proof.sh"))
-  assert(proof:find("output=${COSMIC_CREDENTIALS_BUILD:?", 1, true),
-    "the credential proof does not take the build step's directory")
-  assert(not proof:find("internal/build/paths.tl", 1, true), "the credential proof resolves a build directory itself")
-  local cache = assert(proof:find('export XDG_CACHE_HOME="$proof/cache"', 1, true))
-  local portable = assert(proof:find('export COSMIC_PORTABLE_CACHE="$proof/cache/cores"', 1, true))
-  local standalone = assert(proof:find("export COSMIC_STANDALONE=1", 1, true))
-  local run = assert(proof:find('"$output/credentials-probe" setup', 1, true))
-  assert(cache < run and portable < run and standalone < run,
-    "credential proof runs before isolating root's caches")
 end
 
 --- Each leg that runs a suite (the platform legs of a light and a full run,

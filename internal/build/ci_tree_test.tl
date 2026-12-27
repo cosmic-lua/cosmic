@@ -31,7 +31,6 @@ Test.policy{
     { path = "ci/strict-files.txt", letters = "r" },
     { path = "ci/bootstrap-files.txt", letters = "r" },
     { path = "ci/run_local.tl", letters = "r" },
-    { path = "ci/run_local_proof.tl", letters = "r" },
     { path = "ci/address_sanitizer.tl", letters = "r" },
     { path = "ci/leg_container.tl", letters = "r" },
     { path = "ci/stage.tl", letters = "r" },

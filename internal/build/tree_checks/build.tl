@@ -134,8 +134,6 @@ launcher_allowed["cosmic.test_cosmic_test"] = "replaces Proc.relaunch with a mad
   "start and holds Test.cosmic's reading of it, not this process's"
 launcher_allowed["internal.build.tree_checks.tree_checks_test"] = "plants the names in the fixture sources of the check's " ..
   "own test"
-launcher_allowed["internal.build.workflows_test"] = "reads COSMIC_PORTABLE_CACHE in the text of a workflow " ..
-  "step, not from its own process"
 
 --- Each module of `db` that is a test of the tree, runs sealed (`unsealed`
 --- does not hold it) and names the portable launcher's contract in code

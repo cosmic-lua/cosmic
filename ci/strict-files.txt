@@ -34,9 +34,7 @@ ci/testdata/portable/runtime_test.tl
 ci/testdata/portable/cmd/hello/main.tl
 ci/testdata/portable/cmd/second/main.tl
 
-# Run `--standalone`: the credentials proof (.github/scripts/credentials-proof.sh, COSMIC_STANDALONE=1) and the bootstrap
-# scripts (ci/bootstrap-files.txt).
-internal/build/credentials_proof.tl
+# Run `--standalone`: the bootstrap scripts (ci/bootstrap-files.txt).
 internal/build/patch.tl
 internal/build/paths.tl
 internal/build/retire.tl
@@ -51,7 +49,6 @@ eval/result.tl
 eval/round.tl
 eval/solve.tl
 eval/summarize.tl
-ci/run_local_proof.tl
 ci/run_local.tl
 ci/address_sanitizer.tl
 ci/leg_container.tl
