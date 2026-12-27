@@ -126,7 +126,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('agents', !!agent); return w; }
   /** Marks `w` as `agent`'s, unless the person had it open. */
   const shown = (w, agent) => 'agent' in w ? w : marked(w, agent);
-  /** Closes the window in front, but for the terminal that is always there. */
+  /** Closes the window in front. */
   function shut() { if (document.querySelector('dialog:modal')) return; shutting = true; try { (in_front() ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
   // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
   addEventListener('keydown', event => {

@@ -63,7 +63,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Each window has the setting `tag`: commands with a `;` between two, of which the page makes a row of buttons under the title. A button shows the
   whole command that it enters, with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]), and it runs in the folder of that file. An
   editor is saved first. The
-  word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. [`tests/tags.cjs`] tests this.
+  word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. A piece such as `open files` that names a window
+  or an app opens it with no terminal. [`tests/tags.cjs`] tests this.
+- A press beside the windows opens the menu of the desktop ([`menu.js`]), which stands below the list of windows on a phone. [`cmd/cosmic/tabos/menu.tl`] says what it holds: the commands of
+  `desktop: tag`, the desktop's windows, and the person's apps. No window has to stay: with none, the desktop is bare but for a button that opens the menu, and is so again after a reload. Only a start that leaves something out,
+  as with `?plain`, opens a terminal by itself. [`tests/menu.cjs`] tests this.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
   for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
@@ -258,6 +262,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/marks.tl`]: ../cmd/cosmic/tabos/marks.tl
 [`cmd/cosmic/tabos/meant.tl`]: ../cmd/cosmic/tabos/meant.tl
 [`cmd/cosmic/tabos/measure.tl`]: ../cmd/cosmic/tabos/measure.tl
+[`cmd/cosmic/tabos/menu.tl`]: ../cmd/cosmic/tabos/menu.tl
 [`cmd/cosmic/tabos/pieces.tl`]: ../cmd/cosmic/tabos/pieces.tl
 [`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
@@ -283,6 +288,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
+[`menu.js`]: ../cmd/cosmic/static/desktop/menu.js
 [`net.js`]: ../cmd/cosmic/static/desktop/net.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
@@ -311,6 +317,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
+[`tests/menu.cjs`]: tests/menu.cjs
 [`tests/models.cjs`]: tests/models.cjs
 [`tests/net.cjs`]: tests/net.cjs
 [`tests/open.cjs`]: tests/open.cjs

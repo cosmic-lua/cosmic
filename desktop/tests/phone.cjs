@@ -29,7 +29,8 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  assert.deepEqual(await seen(),['Terminal','Files','sky.tl','Terminal 2'].map(name=>`${name},${name==='Terminal 2'},0,402,812`));
  b=await box('.front > header');assert.deepEqual([b.y,b.height],[760,52]);
  await t.p.locator('#all').tap();await t.p.waitForTimeout(150);await shot(4);assert.deepEqual((await rows()).map(text=>text.trim()),['Terminal','Files','sky.tl','Terminal 2']);
- assert.equal(await list.locator('p').first().locator('.off').count(),0,'the first terminal stays');
+ assert.equal(await list.locator('.off').count(),4,'each closes, the last terminal too');
+ await list.locator('.new').getByRole('button',{name:'machines',exact:true}).tap();await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='Machines');assert.equal(await list.isVisible(),false);await t.p.locator('#all').tap();await list.getByRole('button',{name:'Close Machines'}).tap();
  await list.getByRole('button',{name:'Files',exact:true}).first().tap();assert.equal(await front(),'Files');assert.equal(await list.isVisible(),false);
  await t.p.locator('.front h2').tap();await list.getByRole('button',{name:'Close Files'}).tap();assert.deepEqual((await rows()).map(text=>text.trim()),['Terminal','sky.tl','Terminal 2']);assert(await list.isVisible(),'it stays for the next');
  // A tap beside it closes it, and does nothing to what is below.

@@ -122,7 +122,6 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   // Whoever waits for an agent in a terminal hears that it is over.
   await p.evaluate(()=>{const {events}=tab.desk,{tell}=events;self.told=[];events.tell=(kind,what)=>{if(kind==='agent')told.push(what.state);return tell.call(events,kind,what);};});
   await run(D+'print(1)');await wait_ms(300);ok('an agent of a terminal is over',(await p.evaluate(()=>told.join())).endsWith('over'),await p.evaluate(()=>told));
-  await is('the first terminal stays',`ctl("${mine}", "close")`,[],/first terminal stays/);
   await is('one terminal takes the place of the last','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(rows()) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
   await is('and again','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(rows()) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
   await is('no model by its programs','local Http = require("cosmic.http")\nlocal got, why = Http.request("GET", "https://api.openai.com/v1/models", {timeout_ns=9000000000})\nprint(got == nil, why)',[false],/did not let the agent[\s\S]*true/,[/connect to api\.openai\.com/]);

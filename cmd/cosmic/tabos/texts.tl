@@ -165,6 +165,20 @@ Texts.DOES = {
     local commands = require("cmd.cosmic.tabos.line").row(Json.string_of(ask["tag"]) or "", Json.string_of(ask["file"]))
     return { commands = Json.array(commands) }
   end,
+  menu = function(files, _ask): (Ask) | (nil, Failure)
+    local list, why = files:list()
+    if list == nil then return nil, why end
+    local paths: mut {string} = {}
+    for i, f in ipairs(list) do
+      paths[i] = f.path
+    end
+    local found = files:read(DEFAULTS)
+    local items: mut {Json.Value} = {}
+    for i, item in ipairs(require("cmd.cosmic.tabos.menu").items(if found ~= nil then found else "" end, paths)) do
+      items[i] = { text = item.text, line = item.line }
+    end
+    return { items = Json.array(items) }
+  end,
   layout = layout,
   markdown = function(_files, ask): (Ask) | (nil, Failure)
     local text = ask["text"]
