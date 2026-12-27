@@ -91,7 +91,7 @@ export function finder(root, says, moved = () => {}) {
     tell();
   };
   // Only new text is looked at again. That scrolls nothing.
-  const watch = new MutationObserver(() => { if (query) waits ??= setTimeout(look, AGAIN_MS); });
+  const watch = new MutationObserver(all => { if (query && all.some(({target, addedNodes, removedNodes}) => ![target, addedNodes[0], removedNodes[0]].some(one => one?.matches?.('.light')))) waits ??= setTimeout(look, AGAIN_MS); });
   watch.observe(root, {childList: true, characterData: true, subtree: true});
   return {
     look(text) { query = text; look(); reveal(); },

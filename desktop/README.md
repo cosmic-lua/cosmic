@@ -128,9 +128,13 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
   sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
   for it.
-- A press on what is selected selects the next larger piece of the text, and after the largest the word again; a press elsewhere inside it selects the word there ([`sizes.js`]).
-  [`cmd/cosmic/tabos/pieces.tl`] says what the pieces are, and `open.tl` can name more, by a pattern each, take the place of these or take them away. On a touch screen the first tap
-  selects the word, but not in a terminal, where it is for the keyboard, nor in a field. The selection is the browser's own. A page in a frame has none of this. [`tests/sizes.cjs`] tests it.
+- One piece of the text in the window in front is lit, so that a remark has a place with nothing selected ([`light.js`]). A scroll moves the light: it is on the first line at the top, on the
+  last at the end, and a third of the way down between them. In a text too short to scroll the wheel or a finger moves it by itself. A press has it jump there, in the size that it has, and
+  a press on it takes less: the block, the line, which is a sentence in prose, the name or the word, and then the block again. The microphone and Comment take what is lit where nothing is selected;
+  Open goes by the name under the press. At the end of a terminal or a chat, where new text comes, nothing is lit until a scroll or a press, and a tap in a terminal is for the keyboard there.
+  [`cmd/cosmic/tabos/pieces.tl`] says what the pieces are: a block is lines with none empty between them, 8 at most, a paragraph, an item of a list, a row of a table, or a command with its output.
+  `open.tl` can name more, by a pattern each, take the place of these or take them away. In an editor nothing is lit: a press on what is selected there selects the next larger piece
+  ([`sizes.js`]). A page in a frame has none of this. [`tests/light.cjs`] and [`tests/sizes.cjs`] test it.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -163,7 +167,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `open`, `edit`, the `open` of an agent, a tap on a phone, and a click with Cmd or Ctrl ([`taps.js`]) all ask it. A name is read first in
   the folder where the line ran that printed it, or in that of the file that shows it, then in the home directory. [`tests/meant.cjs`] tests this.
 - The microphone in a phone's bar ([`speak.js`]) shows what is heard on a sheet, where the person corrects it. It goes to the agent when they
-  press Send, and nowhere before. What is selected as they press the microphone stands above it, and goes along as a quote with its file and line, to the agent of that terminal or chat, or to the chat that they wrote to last, which the sheet names. An installed page of an older iOS refuses the recognition,
+  press Send, and nowhere before. What is selected, or lit, as they press the microphone stands above it, and goes along as a quote with its file and line, to the agent of that terminal or chat, or to the chat that they wrote to last, which the sheet names. An installed page of an older iOS refuses the recognition,
   and the sheet then says so. [`tests/speak.cjs`] plays the recognition: no test has the real one.
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `site.tl` runs it, and draws none that is there.
 - [`frames.js`] is what each window has, whatever it shows: its place, its id, and how it is moved and closed. [`shape.js`] keeps the windows as
@@ -276,6 +280,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`keys.js`]: ../cmd/cosmic/static/desktop/keys.js
 [`layout.js`]: ../cmd/cosmic/static/desktop/layout.js
+[`light.js`]: ../cmd/cosmic/static/desktop/light.js
 [`lock.js`]: ../cmd/cosmic/static/desktop/lock.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
@@ -305,6 +310,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
 [`tests/layout.cjs`]: tests/layout.cjs
+[`tests/light.cjs`]: tests/light.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs

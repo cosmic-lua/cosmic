@@ -35,10 +35,14 @@ async function selected(page) {
     return {words: page.bare(value.slice(start, end)), raw: value.slice(start, end), from: `${JSON.stringify(w.key.replace(/^edit /, ''))}, ${lines(value, start, end)}`, w, at: null, field};
   }
   if (!chosen.rangeCount || chosen.isCollapsed) return null;
-  const range = chosen.getRangeAt(0), within = place_of(range.startContainer), w = within && page.holds(within), words = chosen.toString();
+  return told(page, chosen.getRangeAt(0), chosen.toString());
+}
+/** The same for `words`, which stand at `range`, by the line at `place`, and where they are `seen` otherwise, with that. */
+async function told(page, range, words, place = range, seen = page.bare(words)) {
+  const within = place_of(range.startContainer), w = within && page.holds(within);
   // Words of two messages, or of two windows, have no one place.
   if (!w || place_of(range.endContainer) !== within || !words.trim()) return null;
-  const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = from => ({words: page.bare(words), raw: words, from, w, at, range: range.cloneRange(), folder: ran_in(range.startContainer, range.startOffset)});
+  const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = from => ({words: seen, raw: words, from, w, at, range: range.cloneRange(), folder: ran_in(place.startContainer, place.startOffset)});
   if (within.matches('.talk *') && !within.closest('.term')) return said(within.matches('.mine') ? (/^(“[^]*?” says: |From [^]*?:\n\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that') : 'you wrote that');
   // In a chat the person's words are a quote, and a quote of the agent's stands in another.
   if (within.matches('.told .page')) return said(!within.querySelector(':scope > blockquote > :not(blockquote)') ? 'you wrote that' : /^\s*(“[^]*?” says: |From [^]*?:\n)/.test(within.textContent) ? 'a page or another agent wrote that, not I' : 'I wrote that');
@@ -54,8 +58,8 @@ async function selected(page) {
 
 /** Puts the buttons beside each selection: Open for what names something, Run for a line of the shell, and Comment. `page` has `holds(node)`, the
  *  window around it; `bare(text)`, with no keys in it; `may(w)`, whether a talk can take a remark on `w`; `opens(got)`, which gives what opens the words,
- *  or null; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; and `adds(id, note)` and `sends(id)`.
- *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, `remarks(got)`, which opens the line for a remark, and `chosen()`, what is selected now, or null. */
+ *  or null; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; `adds(id, note)` and `sends(id)`; and `lit()`, as light.js has it.
+ *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, `remarks(got)`, which opens the line for a remark, `look()`, after a press on what is lit, and `chosen()`, what is selected or lit now, or null. */
 export function commenting(page) {
   const row = document.createElement('div'), button = (textContent, id) => Object.assign(document.createElement('button'), {textContent, id});
   const [opens, runs, comments] = [button('Open', 'open'), button('Run', 'run'), button('Comment', 'comment')];
@@ -65,18 +69,27 @@ export function commenting(page) {
   const show = async got => {
     const mine = ++turn;
     if (!got) return hide();
-    const does = got.raw.length <= NAMED_MOST && !/\S\s*\n\s*\S/.test(got.raw) ? await page.opens(got).catch(() => null) : null;
+    // Of what is lit, Open takes the name under the press, and Run only what is one line.
+    const lines = /\S\s*\n\s*\S/.test(got.raw), names = got.lit ? {...got, raw: got.name} : got;
+    const does = names.raw && names.raw.length <= NAMED_MOST && (got.lit || !lines) ? await page.opens(names).catch(() => null) : null;
     if (mine !== turn) return;
-    now = {...got, does}; opens.hidden = !does; runs.hidden = !!got.framed || !!got.w.agent; comments.hidden = !page.may(got.w);
+    now = {...got, does}; opens.hidden = !does; runs.hidden = !!got.framed || !!got.w.agent || !!got.lit && lines; comments.hidden = !page.may(got.w);
     row.hidden = opens.hidden && runs.hidden && comments.hidden;
     if (row.hidden) return;
     const box = got.field?.getBoundingClientRect(), {offsetWidth: width, offsetHeight: height} = row;
     // A field does not tell where its selection is: the buttons go to where the pointer was last, if that is in it.
     const [x, y] = !box ? [got.at.right, got.at.bottom] : pointer && pointer.x > box.left && pointer.x < box.right && pointer.y > box.top && pointer.y < box.bottom ? [pointer.x, pointer.y + 8] : [box.right, box.bottom - height - 8];
+    if (got.lit) {
+      // Beside what is lit, or above it, so that the next press finds the text below.
+      const {top, right} = got.range.getBoundingClientRect(), beside = right + width + 16 < innerWidth;
+      row.style.left = (beside ? right + 14 : innerWidth - width - 8) + 'px'; row.style.top = Math.max(8, beside ? top - 4 : top - height - 8) + 'px'; return;
+    }
     row.style.left = Math.max(8, Math.min(innerWidth - width - 8, x - width / 2)) + 'px';
     row.style.top = Math.max(8, Math.min(innerHeight - height - 8, y + 6)) + 'px';
   };
-  const look = async () => { const mine = ++turn, got = await selected(page).catch(() => null); if (mine === turn) await show(got); };
+  /** What is lit, with the whole line where that alone shows that a key is in it, and the name at the place of the press; `pressed` says that only what was lit by a press is meant. */
+  const lit = async pressed => { const one = page.lit(); if (!one || (pressed && !one.pressed)) return null; const {words, lines} = one, whole = page.bare(lines), seen = whole === lines || whole.includes(words) ? page.bare(words) : whole, got = await told(page, one.range, words, one.place, seen); return got && {...got, lit: true, name: one.name}; };
+  const look = async () => { const mine = ++turn, got = await (async () => await selected(page) ?? await lit(true))().catch(() => null); if (mine === turn) await show(got); };
   const soon = () => { clearTimeout(late); late = setTimeout(look, 200); };
   document.addEventListener('selectionchange', () => { hide(); soon(); });
   addEventListener('pointerup', event => { pointer = {x: event.clientX, y: event.clientY}; if (!row.contains(event.target)) soon(); }, true);
@@ -90,9 +103,9 @@ export function commenting(page) {
   const remarks = remarking(page);
   comments.onclick = does(it => { const {left, top} = row.style; getSelection().removeAllRanges(); remarks(it, {left, top}); });
   return {
-    remarks, show: got => { framed = got; return show(got); },
-    // What is selected in a frame is known from what the frame said last.
-    chosen: async () => await selected(page) ?? (framed?.w.node.matches('.front') && framed.frame.isConnected ? framed : null),
+    remarks, look: () => { hide(); soon(); }, show: got => { framed = got; return show(got); },
+    // What is selected in a frame is known from what the frame said last. With nothing selected it is what is lit.
+    chosen: async () => await selected(page) ?? (framed?.w.node.matches('.front') && framed.frame.isConnected ? framed : null) ?? await lit(false),
   };
 }
 
