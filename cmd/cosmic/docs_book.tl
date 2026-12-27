@@ -525,8 +525,8 @@ function DocsBook.read(db: Sqlite.Handle): (DocsBook.Book) | (nil, Failure)
     local added, missing = add(making)
     if added == nil then return nil, missing end
   end
-  local stamp = Store.stamp()
-  return { pages = making.pages, names = making.names, programs = making.programs, version = if stamp ~= nil then "cosmic " .. stamp.version else "cosmic, built from its source" end }
+  local name = require("cmd.cosmic.version").build_name()
+  return { pages = making.pages, names = making.names, programs = making.programs, version = if name ~= nil then "cosmic " .. name else "cosmic, built from its source" end }
 end
 
 --- [`DocsBook.read`] of the cosmic that runs this.

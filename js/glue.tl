@@ -23,6 +23,7 @@ end
 local function reads(t: Types.Type, from?: string): string
   local r = from or "r"
   local named = ON_WIRE[t.kind]
+  if t.teal == "true" then return "Wire.yes(" .. r .. ")" end
   if named ~= nil then return "Wire." .. named .. "(" .. r .. ")" end
   local of = t.of
   if t.kind == "optional" and of ~= nil then
@@ -53,8 +54,10 @@ end
 
 --- What `is` asks of a member of a union.
 local function tested(t: Types.Type): string
-  if t.kind == "text" or t.kind == "bytes" or t.kind == "enum" then return "string" end
-  return t.teal
+  local word = Types.says(t)
+  if word ~= nil then return ("value.kind == %q"):format(word) end
+  if t.kind == "text" or t.kind == "bytes" or t.kind == "enum" then return "value is string" end
+  return "value is " .. t.teal
 end
 
 --- How the glue spells `t` where it fills it.
@@ -118,13 +121,13 @@ local function read_function(lines: mut {string}, t: Types.Type)
     for i = 1, #calls.results do
       back[#back + 1] = ("v%d"):format(i)
     end
-    add("  local id = Wire.integer(r)")
+    add("  local lent = Answer.lent(Wire.integer(r))")
     add(("  return function(%s)%s"):format(table.concat(params, ", "), t.teal:sub(#taken(calls) + 1)))
     add("    local given: mut {string} = {}")
     for i, param in ipairs(calls.params) do
       writes(lines, param.type, ("p%d"):format(i), "    ", "given")
     end
-    add("    local back = Answer.ask(id, given)")
+    add(("    local back = Answer.ask(lent, given, %s)"):format(tostring(#calls.results == 0)))
     for i, result in ipairs(calls.results) do
       add(("    local v%d = %s"):format(i, reads(result, "back")))
     end
@@ -189,7 +192,7 @@ local function put_function(lines: mut {string}, t: Types.Type)
       if i == #members then
         add("  else")
       else
-        add(("  %s value is %s then"):format(if i == 1 then "if" else "elseif" end, tested(member)))
+        add(("  %s %s then"):format(if i == 1 then "if" else "elseif" end, tested(member)))
       end
       add(("    Wire.put_byte(out, %d)"):format(i - 1))
       writes(lines, member, "value", "    ")
@@ -331,7 +334,8 @@ local function call_function(lines: mut {string}, ask: Ask, at: integer)
       given[#given + 1] = (if param.rest == true then "spread(a%d)" else "a%d" end):format(i)
     end
     add("  Wire.finish(r)")
-    local call = if ask.does == "invokes" then ("own(%s)"):format(table.concat(given, ", ")) elseif one.value then target .. "." .. one.name
+    local set = one.sets == true
+    local call = if set then ("own.%s = a1"):format(one.name) elseif ask.does == "invokes" then ("own(%s)"):format(table.concat(given, ", ")) elseif one.value then target .. "." .. one.name
       else ("%s%s%s(%s)"):format(target, if of ~= nil then ":" else "." end, one.name, table.concat(given, ", ")) end
     local got: mut {string} = {}
     for i = 1, #one.results do

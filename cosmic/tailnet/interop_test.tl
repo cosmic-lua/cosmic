@@ -2,7 +2,7 @@
 --- where every other tailnet test meets stand-ins written from reading
 --- Go's code. It runs only where `COSMIC_TAILNET_INTEROP` is set, as the
 --- tailnet-interop workflow sets it (.github/workflows/tailnet-interop.yml,
---- .github/scripts/tailnet-interop.sh): headscale's control and
+--- test/interop/tailnet.tl): headscale's control and
 --- embedded DERP at `http://127.0.0.1:8080`, and two `tailscale`
 --- (tailscaled, userspace) nodes registered there:
 ---

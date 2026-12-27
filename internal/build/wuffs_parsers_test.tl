@@ -1,7 +1,7 @@
 --- Proves each core/*_wuffs.h was made from the Wuffs source beside it, by
 --- the version of the compiler vendor/wuffs is, so that an edit of a source,
 --- or a version bump, whose C was not made again cannot pass unseen. That the
---- C is what the compiler makes is CI's to hold, which has Go (.github/scripts/wuffs-parsers.sh).
+--- C is what the compiler makes is CI's to hold, which has Go (`bin/wuffs-parsers --check`).
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -32,7 +32,10 @@ local function test_the_script_copies_what_the_writer_requires()
     copied[name] = true
   end
   assert(copied["write_wuffs_parsers"] == true and copied["wuffs_parsers"] == true, script)
+  local watched = assert(script:match("diff %-%-quiet (.-); then\n"))
   for name in pairs(copied) do
+    -- `--check` looks again where one of them changed.
+    assert(watched:find(" internal/build/" .. name .. ".tl", 1, true) ~= nil, "bin/wuffs-parsers --check passes over a change of " .. name)
     local source = assert(Fs.read("internal/build/" .. name .. ".tl"))
     for required in source:gmatch("require%(\"internal%.build%.([%w_.]+)\"%)") do
       assert(copied[(required:gsub("%.", "/"))] == true, "bin/wuffs-parsers does not copy internal.build." .. required)

@@ -1,6 +1,6 @@
 // HTTP between a program and what is around it, in the words of HTTP/1.1, with one exchange a connection. At Cloudflare (worker.mjs) that is a
-// request that came for the program's own server (`ask`), and one that the program makes of another (`fetched`); a page makes its own
-// of the second with `Incoming` and `lines`.
+// request that came for the program's own server (`ask`), and one that the program makes of another (`fetched`). A page of the web
+// has the second too: `new Host({schemes: {tls: fetched}})`.
 
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true});
 /** The headers of one connection, which the next one has of its own. */
@@ -152,19 +152,37 @@ export async function ask(host, port, request, kept) {
   }
 }
 
+/** The bytes of a stream as they come. Safari's streams are no iterables. */
+async function* read(stream) {
+  const reader = stream.getReader();
+  try { for (let part; !(part = await reader.read()).done;) yield part.value; } finally { reader.cancel().catch(() => {}); }
+}
+
 /** Gives a program what `body` has, as fast as it reads that: `at` has a `stopped`, and `taken`, which the host calls. */
 export async function pour(body, stream, at) {
-  for await (const bytes of body) {
+  for await (const bytes of read(body)) {
     if (at.stopped) return;
     stream.push(bytes);
     while (stream.unread > WAITING_MOST && !at.stopped) await new Promise(done => { at.taken = done; });
   }
 }
 
+/** What `fetch` of a browser is told besides, so that neither the page's cookies nor what the browser keeps are in what its program asks. */
+const PAGE = {cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer'};
+/** The headers that say nothing of who asks, which cosmic/http/fetch.tl too sends to another origin. */
+const PLAIN = /^(accept|accept-encoding|accept-language|cache-control|content-length|content-type|range|if-.*)$/;
+
 /** The scheme `tls:` of host.mjs: the program writes a request in the clear to the host and port that `url` names, and `reach`
- *  makes it, as `fetch` does. It follows no redirect, which the program's own client does. */
-export const fetching = reach => Object.assign((url, stream) => {
-  const came = new Incoming(), gone = new AbortController(), handler = {
+ *  makes it, as `fetch` does. It follows no redirect, which the program's own client does.
+ *
+ *  A browser's `fetch` differs from Cloudflare's, and so does what the program gets of it. It sends a body once all of it is there,
+ *  with no word of how far it is, so one that takes more than the client's `low_speed_ns` fails. It does not say that it undid a
+ *  compression, so the program is told no length. It passes on no cookie, either way. It reads only what a site lets other pages
+ *  read (CORS). It does not say where a redirect leads, so that is asked by going there, for a GET or a HEAD with no header that may
+ *  say who asks: such a one could be led elsewhere without it. Another request that is led on fails, and so does each of a program
+ *  that is `held` to some hosts, as it may not be led to others. */
+export const fetching = reach => Object.assign((url, stream, held) => {
+  const came = new Incoming(), gone = new AbortController(), page = typeof FixedLengthStream === 'undefined', handler = {
     stopped: false, taken: null,
     write: bytes => came.push(bytes),
     unsent: () => came.unread,
@@ -174,13 +192,28 @@ export const fetching = reach => Object.assign((url, stream) => {
   (async () => {
     const head = await came.head(), [method, path] = head.first.split(' ');
     if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
-    const {headers} = head;
+    const {headers} = head, to = `https://${url.slice(4)}${path}`, how = {method, signal: gone.signal, ...page && PAGE};
     headers.delete('host');
-    const body = !head.chunked && !head.length ? undefined : streamed(came.body(head), () => {});
-    const answer = await reach(`https://${url.slice(4)}${path}`, {method, headers, signal: gone.signal, redirect: 'manual',
-      body: head.length ? body.pipeThrough(new FixedLengthStream(head.length)) : body});
-    // The runtime undoes these two, by these very names, and then neither that nor the length holds.
-    const undone = method !== 'HEAD' && /^(gzip|br)$/.test(answer.headers.get('content-encoding')), length = answer.headers.get('content-length');
+    // Some browsers send it, and then first ask the site whether they may.
+    if (page) headers.delete('user-agent');
+    let body;
+    if (page && (head.chunked || head.length)) body = await came.whole(head);
+    else if (head.chunked || head.length) body = streamed(came.body(head), () => {});
+    if (!page && head.length) body = body.pipeThrough(new FixedLengthStream(head.length));
+    const asked = more => reach(to, {...how, ...more}).catch(error => {
+      throw page && error instanceof TypeError ? new Error(`the browser did not reach it, or it does not let other pages read it (CORS): ${error.message}`) : error;
+    });
+    const answer = await asked({headers, redirect: 'manual', body});
+    if (answer.type === 'opaqueredirect') {
+      const plain = !held && /^(GET|HEAD)$/.test(method) && [...headers.keys()].every(name => PLAIN.test(name));
+      const led = plain ? await asked({headers, redirect: 'follow'}) : null;
+      led?.body?.cancel().catch(() => {});
+      if (!led?.redirected) throw new Error('it leads this request elsewhere, and the browser does not say where: name the address that it leads to');
+      stream.push(encoder.encode(`HTTP/1.1 302 Found\r\nconnection: close\r\ncontent-length: 0\r\nlocation: ${led.url}\r\n\r\n`));
+      return stream.end();
+    }
+    // The runtime undoes these two, by these very names, and then neither that nor the length holds. A browser undoes all that it asks for.
+    const undone = method !== 'HEAD' && (page || /^(gzip|br)$/.test(answer.headers.get('content-encoding'))), length = answer.headers.get('content-length');
     const told = [...answer.headers].filter(([name]) => !undone || name !== 'content-encoding');
     const sized = length !== null && !undone ? `content-length: ${length}\r\n` : '';
     stream.push(encoder.encode(`HTTP/1.1 ${answer.status} ${answer.statusText}\r\nconnection: close\r\n${sized}${lines(told)}\r\n`));
