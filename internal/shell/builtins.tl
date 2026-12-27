@@ -3,6 +3,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
+local type Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Format = require("internal.shell.format")
 local Fs = require("cosmic.fs")
@@ -14,6 +15,7 @@ local type Shells = require("internal.shell.shell")
 local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
 local Test = require("internal.shell.test")
+local Unseen = require("internal.cosmic.unseen")
 local sys = require("cosmic.sys")
 
 local type Command = Commands.Command
@@ -273,13 +275,9 @@ local function read(shell: Shell, command: Command): integer
   if options:has("t") then
     command:stop("this shell has no time limit for read; use `timeout`", 2)
   end
-  if prompt ~= nil then
-    command.err:write(prompt)
-    command.err:flush()
-  end
+  local open = shell.fds[command:count(options, "u", 0)]
   local input = command.input
   if options:has("u") then
-    local open = shell.fds[command:count(options, "u", 0)]
     local other = if open ~= nil then open.input else nil end
     if other == nil then command:stop("Bad file descriptor") end
     input = other
@@ -287,16 +285,37 @@ local function read(shell: Shell, command: Command): integer
   local raw = options:has("r")
   local mark = options.values["d"] or "\n"
   if mark == "" then mark = "\0" end
+  -- What another command read ahead of the terminal was shown already.
+  local terminal = if options:has("s") and open ~= nil and open.input == input and input.at > #input.held then open.fd else nil end
+  local counted = options:has("n") or options:has("N")
+  local held, unheld = Unseen.hold(terminal or -1, counted or mark:sub(1, 1) ~= "\n")
+  if held == nil then Flow.give_up(unheld) end
+  local _ <close> = held
+  if prompt ~= nil then
+    command.err:write(prompt)
+    command.err:flush()
+  end
+  if held.before ~= nil then
+    -- What is typed behind it stays in the terminal, for what runs next.
+    input = Flow.input(function(): (string | false) | (nil, Failure)
+      Flow.rest()
+      return held:byte()
+    end)
+  end
+  -- The last byte that was taken.
+  local last = ""
   local line = ""
   local whole_line = true
-  if options:has("n") or options:has("N") then
+  if counted then
     local count = command:count(options, if options:has("n") then "n" else "N" end, 1)
     while #line < count do
       local one = input:take(1)
       if one == "" then
         whole_line = line ~= ""
+        last = ""
         break
       end
+      last = one
       if one == mark and options:has("n") then break end
       line = line .. one
     end
@@ -309,12 +328,15 @@ local function read(shell: Shell, command: Command): integer
       end
       line = line .. part
       whole_line = ended
+      last = if ended then mark:sub(1, 1) else "" end
       -- A backslash joins the next line.
       local slashes = line:match("\\*$") or ""
       if raw or not ended or #slashes % 2 == 0 then break end
       line = line:sub(1, -2)
     end
   end
+  -- A page gives a whole line, of which the rest may not come to the prompt, that shows it.
+  if held.page ~= nil and last ~= "" and last ~= "\n" then input:upto("\n") end
   local names = options.words
   if #names == 0 then names = { "REPLY" } end
   local words = if #names == 1 and options.words[1] == nil then { if raw then line else (line:gsub("\\(.)", "%1")) end } else cut(line, #names, shell:separators(), raw) end

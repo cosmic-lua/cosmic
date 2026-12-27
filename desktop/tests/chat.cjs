@@ -144,7 +144,6 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   await p.click('#carry button:text-is("Close")');ok('words are not dropped at the first try',/not sent/.test(await p.locator('#carry').innerText()));
   await p.waitForTimeout(1100);await p.evaluate(()=>document.querySelector('#carry .main').click());ok('a script sends nothing',!await p.evaluate(()=>went.length));
   await p.evaluate(()=>{self.fails=true;});await p.click('#carry button:text-is("Send")');await p.waitForSelector('text=That did not work: no way there');ok('what did not go stays',/Let it\./.test(await text()));
-  const count=await p.evaluate(()=>went.length);await field.fill('password: Zq9x7Kp2x7Kp2x7Kp2x7Kp2x7Kp2');await p.click('#carry button:text-is("Send")');ok('what may be a key waits',/key or a password/.test(await p.locator('#carry').innerText())&&await p.evaluate(()=>went.length)===count);
   ok('a page that goes asks first',await p.evaluate(()=>{const event=new Event('beforeunload',{cancelable:true});dispatchEvent(event);return event.defaultPrevented;}));
   await field.fill('Only this.');await p.click('#carry button:text-is("Send")');await p.waitForSelector('text=Sent. Thank you.');
   const sent=await p.evaluate(()=>went.at(-1));ok('what stands there is what goes',sent.written==='Only this.'&&sent.words.join()==='desktop,feedback',sent);

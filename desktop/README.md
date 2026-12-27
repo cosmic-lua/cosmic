@@ -23,7 +23,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`prompt.js`] has a terminal's prompt take plain words for the agent beside commands, once there is a key. The shell says whose
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
-  goes the end of what the terminal showed since the last one, with what looks like a key left out.
+  goes the end of what the terminal showed since the last one.
+- `read -s NAME` in the shell and [`cosmic.terminal`] in a program ask for a secret: while they have the stream `hidden:` open, the terminal has its field for a password,
+  and what is typed there goes to the program alone, not to the text, the history or an agent. [`tests/secret.cjs`] tests this.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary, for every program and whoever started it: `connect` in `kernel.js`
   has the person say yes to a host before the first connection there, and the page asks before an agent opens a site. `cosmic agent` alone has the hosts of its models
   unasked, and with the keys that the tab keeps: what an agent starts spends none. A redirect that a program meets is asked about too, once for each host that leads elsewhere,
@@ -36,7 +38,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
   for themselves, and the chat has an Undo. A tailnet, a
-  WireGuard relay and `cosmic tailscale serve on` ask the same way, as they bring a network in. A key is typed by the person alone.
+  WireGuard relay and `cosmic tailscale serve on` ask the same way, as they bring a network in. A key is typed by the person alone. Nothing here looks for keys in
+  what a window holds: an agent reads what is printed as it is, so a secret goes in where it is not shown.
   [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a session where it runs, the calls, which are
   written there once, as types with their descriptions, and the lines that print what is there: the windows, the files, the keys. It holds none of that itself, so it is
   the same in every window and at each turn, and the provider reads a session from its cache.
@@ -72,6 +75,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - A press beside the windows opens the menu of the desktop ([`menu.js`]), which stands below the list of windows on a phone. [`cmd/cosmic/tabos/menu.tl`] says what it holds: the commands of
   `desktop: tag`, the desktop's windows, and the person's apps. No window has to stay: with none, the desktop is bare but for a button that opens the menu, and is so again after a reload. Only the first start of a desktop, and one that leaves something out,
   as with `?plain`, open a terminal by themselves. [`tests/menu.cjs`] tests this.
+- A program writes in the bars: a line to `/dev/windows/ID/bar` stands beside the title of that window, and one to `/dev/bar` in the desktop's own bar ([`bar.js`]), which is there only while
+  it holds a text. There each window has a text of its own, by the `WINDOWID` of the program or the agent that wrote it, until the window closes or the page is loaded again. A program without a window, as `desktop.tl`, has one until it
+  ends. [`tests/bar.cjs`] tests this with a clock.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
   for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
@@ -127,7 +133,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   that the new one is painted, for 2 seconds at most. A page of another site leaves at once. The canvas of an app whose program is another now
   stays in the same way. [`tests/smooth.cjs`] looks at the screen for it.
 - `picture` gives the agent an image of a window, or of the whole desktop, with what the pen drew over it. The page copies itself into an SVG
-  image and draws that ([`picture.js`]). What looks like a key is left out of all but the page of a file or of an agent, which makes its own picture in its frame.
+  image and draws that ([`picture.js`]). The page of a file or of an agent makes its own picture in its frame.
   The site of a machine gives none. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
@@ -263,6 +269,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`apps/view.tl`]: apps/view.tl
+[`bar.js`]: ../cmd/cosmic/static/desktop/bar.js
 [`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
@@ -285,6 +292,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic.agent.github_sign_in`]: ../cosmic/agent/github_sign_in.tl
 [`cosmic.measure`]: ../cosmic/measure.tl
+[`cosmic.terminal`]: ../cosmic/terminal.tl
 [`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
@@ -328,6 +336,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/bar.cjs`]: tests/bar.cjs
 [`tests/clipboard.cjs`]: tests/clipboard.cjs
 [`tests/compose.cjs`]: tests/compose.cjs
 [`tests/composewide.cjs`]: tests/composewide.cjs
@@ -348,6 +357,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/open.cjs`]: tests/open.cjs
 [`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
+[`tests/secret.cjs`]: tests/secret.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/sizes.cjs`]: tests/sizes.cjs

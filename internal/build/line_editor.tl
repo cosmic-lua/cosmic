@@ -156,8 +156,6 @@ local record History
   mut ahead: string
   --- Whether `ahead` begins inside a paste, which the terminal puts between two marks.
   mut pasting?: boolean
-  --- Whose the next line is, until it is empty; see `to` of the line.
-  mut to?: Way
 end
 
 --- Another reader of lines than the one whose prompt it is, as an agent beside a shell. Ctrl-T gives a line to the other one.
@@ -431,9 +429,7 @@ function LineEditor.fits(input: integer, output: integer): boolean
 end
 
 function LineEditor.new(prompt: string, paint: LineEditor.Paint, history: LineEditor.History, finish?: LineEditor.Finish, other?: LineEditor.Other): LineEditor.State
-  local to = history.to
-  history.to = nil
-  return { prompt = prompt, paint = paint, history = history, finish = finish, other = other, to = to, words = nil, found = {}, left = "", right = "", at = #history.lines + 1, mine = "", row = 0, clear = false, rest = "" }
+  return { prompt = prompt, paint = paint, history = history, finish = finish, other = other, to = nil, words = nil, found = {}, left = "", right = "", at = #history.lines + 1, mine = "", row = 0, clear = false, rest = "" }
 end
 
 --- How many columns the terminal `fd` has.
