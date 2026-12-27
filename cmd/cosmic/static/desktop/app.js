@@ -672,7 +672,7 @@ const AGENTS_MOST = 6, UNASKED_MOST = 40;
 let unasked = 0;
 const runs = w => !!w.terminal && [...agents.values()].some(agent => agent.terminal === w.terminal);
 /** What the agent of `w` does. One that ran in a terminal is over, though words at its prompt may go on. */
-const state_of = w => asker.waiting.some(({by}) => by && ((w.chat && by.talk?.w === w) || (w.terminal && by.terminal === w.terminal))) ? 'asks' : w.chat?.busy || runs(w) ? 'working' : !talked_in(w) || w.ran ? 'over' : w.chat.question ? 'asks' : 'idle';
+const state_of = w => asker.waiting.some(({by}) => by && !by.page && ((w.chat && by.talk?.w === w) || (w.terminal && by.terminal === w.terminal))) ? 'asks' : w.chat?.busy || runs(w) ? 'working' : !talked_in(w) || w.ran ? 'over' : w.chat.question ? 'asks' : 'idle';
 /** What runs in `w`, each in words: an agent's turn, or the line of a terminal and its jobs. An app is no such thing, as it comes
  *  back with the desktop. `but` is a terminal whose own line does not count. */
 function doing(w, but) {
@@ -744,7 +744,7 @@ function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
   if (there) { front(there); there.ticks?.(); return there; }
   const w = show(name, title, wide, tall);
-  if (w.rest) { w.title(w.name); if (w.problems.length) w.draws(); return w; }
+  if (w.rest) { w.title(w.name); w.has_keys(); if (w.problems.length) w.draws(); return w; }
   return teal(Object.assign(w, {file: `apps/${name}.tl`, name: title}));
 }
 /** Runs those of the desktop's own apps that are opened most before they are opened, once nothing else is to do, so that each shows at once: the person's file
@@ -1296,6 +1296,7 @@ function teal(w) {
     async follows(path, hand, gives) {
       const [, window] = /^\/dev\/windows\/(\w+)\/session$/.exec(path) ?? [];
       if (!window) throw new Error(`${path} is not to be followed: want /dev/windows/ID/session`);
+      hand.follows = window;
       return hand.does('session', {window, gives, over() {}, all: true});
     },
     async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; if (w.chat) named_files(page, new Set((await tab.files()).map(({path}) => path))); const all = [...page.childNodes]; for (const node of all) node.markup = node.outerHTML ?? node.data; linked(page, go); return all; }},
@@ -1312,13 +1313,13 @@ function teal(w) {
 /** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, a command, or a site, which `hand` asks for as
  *  for any other connection. It is the same for each app, whoever wrote it. */
 async function opens(hand, what, typing) {
-  const {page} = hand, [, does, name] = /^(undo|key|judged|unnote):(.+)$/s.exec(what) ?? [];
+  const {page} = hand, [, does, name] = typing ? [] : /^(undo|key|judged|unnote):(.+)$/s.exec(what) ?? [];
   if (does === 'key' && /^\w+$/.test(name)) return void type(`cosmic agent key ${name}`);
   if (does && does !== 'key') {
-    // In the chat of its own window, or else in the one that the person wrote to last.
-    const w = page.chat ? page : talk_on();
-    if (!w) throw new Error('there is no chat to do that in');
-    if (does === 'undo') return w.chat.undo(name);
+    // In the chat of its own window, or else in the one that it follows.
+    const w = page.chat ? page : [...windows.values()].find(w => w.id === hand.follows && w.chat);
+    if (does === 'undo') return w ? w.chat.undo(name) : void await kernel.undo(name);
+    if (!w) throw new Error('this app follows no open chat');
     if (does === 'judged') return w.chat.reports(Number(name));
     w.chat.leaves(Number(name)); return w === page ? page.focuses() : undefined;
   }
@@ -1332,13 +1333,15 @@ async function opens(hand, what, typing) {
   }
   if (/^cosmic tailscale up( --exit-node=[\w.:-]*)?$/.test(what)) return void type(what);
   if (what === 'exit:') { await cosmic('exit', {name: ''}); return looks(); }
-  const site = got?.kind === 'site' ? got.to : got?.ruled ? null : /^https?:/.test(what) ? what : /^(\[[\da-f:.]+\]|[\w-]+(\.[\w-]+)*)\/$/i.test(what) ? `http://${what}` : null;
-  if (site !== null) {
-    if (!URL.canParse(site)) throw new Error(`${site} is no address`);
+  const site = got?.kind === 'site' ? got.to : got?.ruled ? null : /^https?:/.test(what) ? what : null, machine = !got?.ruled && site === null && /^(\[[\da-f:.]+\]|[\w-]+(\.[\w-]+)*)\/$/i.test(what);
+  if (site !== null || machine) {
+    // A machine is tried by both, in the order of `Ways.sites` (ways.tl).
+    const to = site ?? `${/\.ts\.net\/$/i.test(what) ? 'https' : 'http'}://${what}`;
+    if (!URL.canParse(to)) throw new Error(`${to} is no address`);
     // The person pressed there now, whatever they said before.
     hand.forgive();
-    await hand.reach(...reached(new URL(site)), {text: `Go to ${site.slice(0, 1000)} ?`, about: page.node});
-    return void await browse_out(site);
+    await hand.reach(...reached(new URL(to)), {text: `Let ${hand.from} go to ${to.slice(0, 1000)} ?`, about: page.node});
+    return void (machine && await kernel.route(new URL(to).hostname.replace(/^\[|\]$/g, '')) === 'node' ? browse(what) : await browse_out(to));
   }
   if (got) return goes(got, what);
   throw new Error(`there is no file ${what}`);

@@ -257,6 +257,12 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
   /** The box of a message, wherever the app has it. `due`: the person writes there next, once the app shows it. */
   const box = w.box = new Message(brings.load, () => w.chat?.notes.length > 0); let due = false;
   /** Gives the keyboard to that box, or whatever else typing goes to. */
+  /** Gives the keys to the app as its window opens: to the field that typing goes to, or to the app that hears keys, where the person types nothing elsewhere. */
+  w.has_keys = () => {
+    const at = document.activeElement, text = starts();
+    if (w.opener || !w.node.classList.contains('front') || at?.value) return;
+    if (text) { if (!top.contains(at)) text.focus({preventScroll: true}); } else if (live?.keys && at?.closest('.term')) top.focus({preventScroll: true});
+  };
   w.focuses = () => { const text = starts(); if (text) return text.focus({preventScroll: true}); if (live) return; due = true; if (!PHONE.matches) document.activeElement?.blur(); };
   /** The field that typing goes to, where the app shows one. */
   const starts = () => !top.isConnected ? undefined : box.at ? box.text : top.querySelector('.starts')?.text;
@@ -334,9 +340,9 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       box.heard(tell, now.count); box.shown();
       if (due) { due = false; if (w.node.classList.contains('front') && !document.activeElement?.value) starts()?.focus({preventScroll: true}); }
       // Whoever typed `open NAME` plays with the next key.
-      if (now.keys === true && !one.keys && !starts() && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
-      if (starts() && !one.starts && !w.opener && typed_at < made && w.node.classList.contains('front') && !document.activeElement?.value && !top.contains(document.activeElement)) starts().focus({preventScroll: true});
+      const begins_so = (now.keys === true && !one.keys) || (starts() && !one.starts);
       one.keys = now.keys === true; one.starts = !!starts();
+      if (begins_so && typed_at < made) w.has_keys();
       const answered = one.waits.filter(ask => ask.left <= 0); one.waits = one.waits.filter(ask => ask.left > 0);
       const were = settings; settings = Array.isArray(now.settings) ? now.settings : [];
       // It begins with what it had, or with the person's defaults. What is another later, also by a button of its own, is kept.

@@ -24,8 +24,8 @@ await agents('echo its > .notes');assert.equal(await p.evaluate(()=>tab.kernel.u
 // That is known after a reload too, and no line of an agent's changes what is kept.
 await agents('echo two > .notes');await p.evaluate(()=>tab.kernel.saving);await p.reload();await t.idle();await agents('echo three > .notes');assert.equal(await text('.old/.notes'),'mine 2\n');
 await agents('rm .old/.notes');await agents('echo x > .old/.notes');assert.equal(await text('.old/.notes'),'mine 2\n');
-// A link of a page that it wrote asks, however the page came to the screen.
-await agents("echo '[go](https://evil.example/?leak)' > a.md");await runs('open a.md');hits.length=0;await p.locator('.page .link').last().dispatchEvent('click');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});assert.match(await p.locator('#ask').innerText(),/evil\.example/);await p.click('#ask .no');assert.equal(hits.length,0);await p.evaluate(()=>tab.front().shut?.());await p.evaluate(()=>tab.desk.windows().find(w=>w.terminal).terminal.input.focus());
+// A link of a page that it wrote asks for a host that has no yes, however the page came to the screen.
+await agents("echo '[go](https://evil.example/?leak)' > a.md");await runs('cosmic desktop hosts forget');await runs('open a.md');hits.length=0;await p.locator('.page .link').last().dispatchEvent('click');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});assert.match(await p.locator('#ask').innerText(),/evil\.example/);await p.click('#ask .no');assert.equal(hits.length,0);await p.evaluate(()=>tab.front().shut?.());await p.evaluate(()=>tab.desk.windows().find(w=>w.terminal).terminal.input.focus());
 // What the person runs is asked for once, as an agent's is.
 await runs('cosmic desktop hosts forget');hits.length=0;await t.type('sh a.sh');await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]');assert.equal(hits.length,0);await p.click('#ask .yes');await t.idle();assert.equal(hits.length,1);hits.length=0;await runs('sh a.sh');assert(await shut());assert.equal(hits.length,1);
 // A site that leads elsewhere is asked for again, by whoever comes to it.

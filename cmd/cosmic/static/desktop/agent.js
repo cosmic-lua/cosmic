@@ -299,7 +299,7 @@ export class Agent {
     if (shut) { if (!this.page) this.desk.did(this, `read “${shut.title}”`); return {title: shut.title, text: (await this.desk.contents(window))?.body ?? ''}; }
     const w = this.window(window), name = w.name ?? w.heading();
     const got = await w.says();
-    // A program of the desktop's own, as the search, reads for the person.
+    // An app, as the search, reads for the person.
     if (!this.page) this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
@@ -346,7 +346,7 @@ export class Agent {
   /** The source of an app. */
   app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }
   async machines() {
-    // An app may ask every few seconds.
+    // An app may ask every few seconds, so none is told of.
     if (!this.page) this.desk.did(this, 'read the list of machines');
     return this.desk.machines();
   }

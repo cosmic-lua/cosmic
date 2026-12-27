@@ -73,8 +73,8 @@ const fs=require('fs'),{start}=require('./agent.cjs');
     await put('later.txt','abc');await wait(500);
     await wait(500);const [ms,seen]=await p.evaluate(()=>{const began=performance.now();tab.open('files');const w=tab.desk.windows().find(w=>w.name==='Files');return [performance.now()-began,w.body.innerText];});
     ok('it shows at once, as the files are now',/later\.txt/.test(seen),seen);console.log(`one that runs already shows after ${ms.toFixed(0)} ms`);
-    await w.locator('.close').click();await there();await wait(500);await put('apps/files.tl',was.replace('title = "Files"','title = "D"'));await wait(3500);ok('the person\'s own runs before too',await until(ready,x=>x===1)===1,await ready());
-    await type('open files');ok('and is the one that opens',await until(()=>window(/^D$/).count(),x=>x===1)===1);
+    await w.locator('.close').click();await there();await wait(500);await put('apps/files.tl',was.replace('title = "Files"','title = "D", key = function(_: string) end'));await wait(3500);ok('the person\'s own runs before too',await until(ready,x=>x===1)===1,await ready());
+    await type('open files');ok('and is the one that opens',await until(()=>window(/^D$/).count(),x=>x===1)===1);ok('and has the keys',await until(()=>window(/^D$/).evaluate(x=>x.contains(document.activeElement)),x=>x));
   }
   // The machines, which what the tab knows stands in for here. It runs its commands, and so does the person's own.
   const m=window(/^Machines$/),ran=want=>until(()=>p.evaluate(()=>self.went.join('|')),x=>want.test(x)),told=async want=>{await p.evaluate(()=>tab.open('log'));return until(()=>window(/^Log$/).textContent(),x=>want.test(x));};
