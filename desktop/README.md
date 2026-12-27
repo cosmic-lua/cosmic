@@ -363,6 +363,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/phone.cjs`]: tests/phone.cjs
 [`tests/same.cjs`]: tests/same.cjs
 [`tests/secret.cjs`]: tests/secret.cjs
+[`tests/selection.cjs`]: tests/selection.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/sizes.cjs`]: tests/sizes.cjs
@@ -372,7 +373,6 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/taglist.cjs`]: tests/taglist.cjs
-[`tests/selection.cjs`]: tests/selection.cjs
 [`tests/tags.cjs`]: tests/tags.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
 [`tests/times.cjs`]: tests/times.cjs
