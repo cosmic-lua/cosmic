@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "lauxlib.h"
+#include "sealed_vfs.h"
 #include "sqlite3.h"
 
 /* A file of a volume. */
@@ -331,7 +332,12 @@ static int volume_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f
   bool shares = beside[0] == 'r' ||
     (f->beside != NULL && f->beside->pMethods->iVersion >= 2 && f->beside->pMethods->xShmMap != NULL);
   f->base.pMethods = shares ? &shared_methods : &volume_methods;
-  return SQLITE_OK;
+  int rc = cosmic_sealed_look(file, flags);
+  if (rc != SQLITE_OK) {
+    volume_close(file);
+    f->base.pMethods = NULL;
+  }
+  return rc;
 }
 
 static int volume_delete (sqlite3_vfs *vfs, const char *name, int sync) {
