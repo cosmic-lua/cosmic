@@ -19,7 +19,7 @@
 ---   `/#new` makes another one.
 --- - `erase` removes this desktop, its files and keys. A stored copy stays in the store.
 --- - `download` saves this cosmic as one file that holds the desktop, sealed under a key that the page shows once: the files,
----   200 MB at most, the windows, and the keys of models and of GitHub. `sh my-cosmic desktop` serves it on macOS or Linux, asks for the
+---   200 MB at most, the windows, and the keys of models. `sh my-cosmic desktop` serves it on macOS or Linux, asks for the
 ---   key and goes on from there, in a browser that has no desktop at this address yet. Whoever has the file and the key has all of it, and what
 ---   `pack` makes of the file holds it too. The two do not follow each other, and the new one is a new machine to a tailnet.
 --- - `hosts` prints the hosts that programs may reach. The first connection to a host asks, whichever program makes it, and a yes holds for
@@ -94,7 +94,7 @@ local command: Flags.Command = {
         open = { about = "how to open the stored desktop on another device", usage = "[--here]",
           spec = { ["--here"] = { about = "open it in the place of this one" } } },
         off = { about = "delete the stored desktop", usage = "" },
-        key = { about = "use the key that another device had", usage = "<anthropic|openai|openrouter|github>" },
+        key = { about = "use the key that another device had", usage = "<anthropic|openai|openrouter>" },
         invite = { about = "a link that lets one person store a desktop", usage = "[--drop] <name>",
           spec = { ["--drop"] = { about = "end the invite, and delete what it stored" } } },
         invites = { about = "each invite, and what it stored", usage = "" },

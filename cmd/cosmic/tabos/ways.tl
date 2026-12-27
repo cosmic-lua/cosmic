@@ -62,6 +62,8 @@ local record Ways
   COMPANIES: {Company}
   --- What `git` holds in place of the token for GitHub.
   GITHUB: string
+  --- The host of the Worker that passes the sign-in to GitHub on ([`desktop.sign_in.relay`]).
+  SIGN_IN: string
 end
 
 Ways.COMPANIES = {
@@ -78,6 +80,7 @@ Ways.COMPANIES = {
     under = true, headers = {} },
 }
 Ways.GITHUB = "github-token-kept-by-this-tab"
+Ways.SIGN_IN = "cosmic-sign-in.cosmic-as.workers.dev"
 local GIT_HOST_API <const> = "https://api.github.com"
 
 --- Whether the public is never asked for `host`: a name or an address of a tailnet, whose names end in `suffix` ("" for
