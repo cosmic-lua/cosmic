@@ -1,4 +1,4 @@
---- `cosmic docs --book`, as a website reads it. The book is of the program's own database, so it needs `tool`.
+--- `cosmic docs --book`, as a website reads it. The book is of the program's own database, so it needs `tool`, and runs in no project.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -7,8 +7,8 @@ local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
-local function test_the_book_is_one_object_whose_names_lead_to_pages()
-  local program = Test.cosmic({ "docs", "--book" }, { stdout = "capture", timeout_ns = Clock.seconds(60) })
+local function test_the_book_is_one_object_whose_names_lead_to_pages(tmp: string)
+  local program = Test.cosmic({ "docs", "--book" }, { cwd = tmp, stdout = "capture", timeout_ns = Clock.seconds(60) })
   local ran = assert(Child.run(program.argv, program.options))
   assert(ran.ok)
   local book = assert(Json.decode_object(ran.stdout!))
@@ -22,9 +22,9 @@ local function test_the_book_is_one_object_whose_names_lead_to_pages()
   assert(Json.string_of(Json.object_of(book["programs"])!["cosmic.csv.decode"])!:find("^local Csv") ~= nil)
 end
 
-local function test_it_takes_nothing_else()
+local function test_it_takes_nothing_else(tmp: string)
   for _, words in ipairs({ { "docs", "--book", "csv" }, { "docs", "--book", "--json" } }) do
-    local program = Test.cosmic(words, { stderr = "capture", timeout_ns = Clock.seconds(60) })
+    local program = Test.cosmic(words, { cwd = tmp, stderr = "capture", timeout_ns = Clock.seconds(60) })
     local ran = assert(Child.run(program.argv, program.options))
     assert(ran.code == 2 and ran.stderr!:find("takes nothing else", 1, true) ~= nil, ran.stderr)
   end
