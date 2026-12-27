@@ -4721,7 +4721,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   end
   local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
     stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
-  if pid == nil and copy ~= nil then local _, _ = Fs.remove_tree(copy.directory) end
+  if (not called or pid == nil) and copy ~= nil then local _, _ = Fs.remove_tree(copy.directory) end
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]!) end
