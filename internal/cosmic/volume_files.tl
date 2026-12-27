@@ -12,6 +12,12 @@ local sys = require("cosmic.sys")
 --- `path` is NULL for a file that has no name any more and may still be open. A file's bytes are in pieces of
 --- [`PIECE`] bytes: piece N of file F has the id F * 2^24 + N. The last piece holds what there is, and one that is
 --- missing or short is read as zeros up to `size`. An id is never used again.
+---
+--- A snapshot copies nothing when it is taken. The first change after it of a row that it holds puts the old row in `file_was`
+--- or `piece_was`, by triggers, for the newest snapshot alone. So a row as it was at a snapshot is the one kept for that
+--- snapshot, else for the first later one that has it, else the row of today. A kept row with no `path`, or no `bytes`,
+--- says that there was none. Files with an id past `last_file` came later. The bytes of a file that had no name at the newest
+--- snapshot are kept where an older one had it by a name, as it stands on them.
 local schema Files [[
   CREATE TABLE file (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -30,6 +36,75 @@ local schema Files [[
   CREATE TRIGGER file_deleted AFTER DELETE ON file BEGIN
     DELETE FROM piece WHERE id >= old.id << 24 AND id < (old.id + 1) << 24;
   END;
+
+  CREATE TABLE snapshot (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    taken INTEGER NOT NULL,
+    last_file INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE file_was (
+    id INTEGER NOT NULL,
+    snapshot INTEGER NOT NULL,
+    path TEXT,
+    kind TEXT NOT NULL,
+    mode INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    modified INTEGER NOT NULL,
+    changed INTEGER NOT NULL,
+    target TEXT,
+    directory TEXT GENERATED ALWAYS AS (CASE path WHEN '/' THEN NULL ELSE rtrim(path, replace(path, '/', '')) END) VIRTUAL,
+    PRIMARY KEY (id, snapshot)
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX file_was_path ON file_was (path);
+  CREATE INDEX file_was_directory ON file_was (directory);
+  CREATE INDEX file_was_snapshot ON file_was (snapshot);
+  CREATE TABLE piece_was (
+    id INTEGER NOT NULL,
+    snapshot INTEGER NOT NULL,
+    bytes BLOB,
+    PRIMARY KEY (id, snapshot)
+  ) STRICT;
+  CREATE INDEX piece_was_snapshot ON piece_was (snapshot);
+  CREATE TRIGGER file_kept_at_update BEFORE UPDATE ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target)
+      SELECT old.id, s.id, old.path, old.kind, old.mode, old.size, old.modified, old.changed, old.target
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER file_kept_at_delete BEFORE DELETE ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target)
+      SELECT old.id, s.id, old.path, old.kind, old.mode, old.size, old.modified, old.changed, old.target
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER file_kept_at_insert AFTER INSERT ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target)
+      SELECT new.id, s.id, NULL, new.kind, 0, 0, 0, 0, NULL
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND new.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER piece_kept_at_update BEFORE UPDATE ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT old.id, s.id, old.bytes
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = old.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.path IS NOT NULL));
+  END;
+  CREATE TRIGGER piece_kept_at_delete BEFORE DELETE ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT old.id, s.id, old.bytes
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = old.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.path IS NOT NULL));
+  END;
+  CREATE TRIGGER piece_kept_at_insert AFTER INSERT ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT new.id, s.id, NULL
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND new.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = new.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id >> 24 AND w.path IS NOT NULL));
+  END;
 ]]
 
 --- How many bytes a piece holds. A write of a few bytes writes its whole piece, and a read of a large file reads a row for
@@ -44,6 +119,7 @@ local UNNAMED_FOR <const> = 10000000000
 local EIO <const> = 5
 local EBUSY <const> = 16
 local EFBIG <const> = 27
+local EROFS <const> = 30
 
 --- SQLite's code for a disk or a database with no room.
 local SQLITE_FULL <const> = 13
@@ -126,6 +202,8 @@ local class VolumeFiles
   log: string?
   --- The database's own file, absolute and with no link on the way; nil for one in memory.
   source: string?
+  --- The snapshot this is the volume of, which nothing changes; nil for the volume of today.
+  snapshot: integer?
   --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
   held_locks: mut {integer: mut {Holder: boolean}}
   --- How many descriptors of this process each file has.
@@ -133,6 +211,7 @@ local class VolumeFiles
 
   --- Runs `work` in one transaction. It returns nothing where it is done, and why and an errno where it is refused.
   function change(self, work: function(Files): (string, integer) | (nil)): (true) | (false, string, integer)
+    if self.snapshot ~= nil then return false, refused(EROFS) end
     local refusal: Refusal = { why = "", errno = 0 }
     local done, why = self.db:transact(function(): (true) | (nil, Failure)
       local said, errno = work(self.db)
@@ -523,9 +602,9 @@ end
 
 Module.EBUSY = EBUSY
 
---- The files of `db`, which is the file `source` or in memory, with the fields `device` and `log` as given.
-function Module.new(db: Files, device: integer, source: string?, log: string?): VolumeFiles
-  return { db = db, device = device, source = source, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, opens = {} }
+--- The files of `db`, which is the file `source` or in memory, with the other fields as given.
+function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer): VolumeFiles
+  return { db = db, device = device, source = source, snapshot = snapshot, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, opens = {} }
 end
 
 --- Makes the root of a new volume.

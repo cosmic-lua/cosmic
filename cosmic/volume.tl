@@ -15,6 +15,10 @@
 --- others read at once, and a program that stops leaves no file half renamed. As on a disk, a change is sure to outlast a
 --- loss of power once the file is synced ([`Fs.File.sync`]).
 ---
+--- It keeps history in the same file. `volume:snapshot()` marks a moment, `volume:changes(id)` tells what changed since,
+--- `volume:restore(id)` goes back to it, which can itself be undone, and `volume:at(id)` is the volume of then, to mount and
+--- read.
+---
 --- What differs from a disk:
 ---
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
@@ -34,6 +38,7 @@ local Mounts = require("internal.cosmic.mounts")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_files = require("internal.cosmic.volume_files")
+local volume_history = require("internal.cosmic.volume_history")
 local Wasm = require("internal.cosmic.wasm")
 
 --- How many volumes in memory this process made, which tells their files apart.
@@ -62,6 +67,52 @@ local class Open
     return nil, Failure.new("the volume is not mounted here", directory)
   end
 
+  --- Marks what the volume holds now, so that it can be looked at and gone back to later. It copies nothing: a change made
+  --- after it keeps what it replaces, 16 KiB of a file at a time, until the snapshot is dropped. `name` is for a person.
+  function snapshot(self, name?: string): (Volume.Snapshot) | (nil, Failure)
+    return volume_history.take(self.files.db, name or "")
+  end
+
+  --- Every snapshot, the oldest first.
+  function snapshots(self): ({Volume.Snapshot}) | (nil, Failure)
+    return volume_history.list(self.files.db)
+  end
+
+  --- The files that differ between the snapshot `id` and now, by path. A directory is one only where it was made, removed,
+  --- moved or given another mode.
+  function changes(self, id: integer): ({Volume.Change}) | (nil, Failure)
+    return volume_history.changes(self.files.db, id)
+  end
+
+  --- Makes every file what it was at the snapshot `id`, in one transaction. It takes a snapshot first and returns it, so
+  --- that to restore that one undoes this. A file that is open stays open to the bytes it has then.
+  function restore(self, id: integer): (Volume.Snapshot) | (nil, Failure)
+    return volume_history.restore(self.files.db, id, "before a return to snapshot " .. tostring(id))
+  end
+
+  --- Forgets the snapshot `id`, and what was kept for it alone. Other snapshots stay as they are.
+  function drop(self, id: integer): (true) | (nil, Failure)
+    return volume_history.drop(self.files.db, id)
+  end
+
+  --- The volume as it was at the snapshot `id`, to mount beside the one of today and read. What would change it fails with
+  --- EROFS. It is closed apart from this one, and before the snapshot is dropped. A volume in memory has none.
+  function at(self, id: integer): (Volume.Open) | (nil, Failure)
+    local source = self.files.source
+    if source == nil then
+      return nil, Failure.new("a volume in memory is not shown as it was: restore the snapshot")
+    end
+    local db, why = Sqlite.open(source, { writable = true, schema = volume_files.Files })
+    if db == nil then return nil, why end
+    local back, back_why = volume_history.go_back(db, id)
+    if not back then
+      local _, _ = db:close()
+      return nil, back_why
+    end
+    -- Its files are not those of today, whatever number they share.
+    return { files = volume_files.new(db, self.files.device ~ (id << 40), source, nil, id), closed = false }
+  end
+
   --- Closes the files of the volume that are open, takes it from every directory, and closes its database. A second close
   --- does nothing.
   function close(self): (true) | (nil, Failure)
@@ -80,6 +131,10 @@ end
 local record Volume
   --- An open volume, as [`Volume.open`] gives it.
   type Open = Open
+  --- A moment of a volume, as [`Volume.Open.snapshot`] takes it.
+  type Snapshot = volume_history.Snapshot
+  --- How one file differs, as [`Volume.Open.changes`] tells it.
+  type Change = volume_history.Change
 end
 
 --- The volume in `db`, whose file is at `path`, or that is in memory.
@@ -139,13 +194,19 @@ local inherited: mut {string: Volume.Open} = {}
 local function inherit(text: string)
   local fields = volume_calls.unpacked(text)
   -- A volume mounted within another comes after it.
-  for i = #fields - 1, 2, -2 do
-    local directory, path = fields[i], fields[i + 1]
-    if directory == nil or path == nil then break end
-    local volume = inherited[path]
+  for i = #fields - 2, 2, -3 do
+    local directory, path, snapshot = fields[i], fields[i + 1], fields[i + 2]
+    if directory == nil or path == nil or snapshot == nil then break end
+    local volume = inherited[path .. ":" .. snapshot]
     if volume == nil then
       volume = assert(Volume.open(path))
-      inherited[path] = volume
+      local id = math.tointeger(tonumber(snapshot))
+      if id ~= nil then
+        local past = assert(volume:at(id))
+        assert(volume:close())
+        volume = past
+      end
+      inherited[path .. ":" .. snapshot] = volume
     end
     assert(volume:mount(directory))
   end

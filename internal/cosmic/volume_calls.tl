@@ -1241,6 +1241,7 @@ local function handed(cwd?: string): Mounts.Handed
     if source ~= nil then
       fields[#fields + 1] = mount.directory
       fields[#fields + 1] = source
+      fields[#fields + 1] = (if mount.files.snapshot ~= nil then tostring(mount.files.snapshot) else "" end)
     end
   end
   return { text = packed(fields), cwd = system }
