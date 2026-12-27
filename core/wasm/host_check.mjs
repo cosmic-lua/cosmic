@@ -378,6 +378,8 @@ by a child
 child read 4 in /data
 exit 3, a long output 300000 0
 stopped true
+guard, woken true by 2, 0
+sleep, false, 130
 child's lock false
 child's lock true
 unlinked false, a terminal false
@@ -610,6 +612,7 @@ async function offered() {
     setTimeout(() => {
       if (url.startsWith('late:gone')) return stream.fail('it is gone');
       stream.opened();
+      if (url === 'late:never?r') return void setTimeout(() => stream.host.guards(2), 5);
       if (url === 'late:news?r') return void setTimeout(() => stream.push(Buffer.from('came')), 50);
       if (url.endsWith('?r')) setTimeout(() => { stream.push(Buffer.from(word)); stream.end(); }, 5);
     }, 5);
@@ -619,10 +622,10 @@ async function offered() {
     }};
   };
   const host = new Host({args: ['page', 'offered'], schemes: {late}, out: (fd, bytes) => (fd === 1 ? said : told).push(bytes)});
-  for (const name of ['word', 'gone']) host.offer(`/offered/${name}`, `late:${name}`);
+  for (const name of ['word', 'gone', 'never']) host.offer(`/offered/${name}`, `late:${name}`);
   host.offer('/offered/news', 'late:news', true); host.offer_numbers('/offered/ports', 'late:ports');
   assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(told).toString());
-  assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\nport late twice, 0 listed, none past the last: true\nlingers as a fifo\nnothing yet true\nnews came\nothers ran true\n');
+  assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\nport late twice, 0 listed, none past the last: true\nlingers as a fifo\nnothing yet true\nnews came\nothers ran true\ncut short true by 2, then late twice\n');
   assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
 }
 

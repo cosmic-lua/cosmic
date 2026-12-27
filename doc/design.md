@@ -240,8 +240,9 @@ That host has processes too. A program asks it for one by the files under
 `ENOSYS` and the module needs no import of its own. A child is another
 instance of the core in the same worker, on another cosmic database, and it
 shares its parent's files, pipes and locks. Only one runs at a time: a
-child runs while the others wait, so nothing stops one that computes, and
-a wait in C, as SQLite's for a lock, lets no other run. So the page may run
+child runs while the others wait, so nothing stops one that computes. A signal
+ends one that waits, or wakes one that guards against it ([`cosmic/signal.tl`]), but
+for one that runs elsewhere, which it ends. A wait in C, as SQLite's for a lock, lets no other run. So the page may run
 a child elsewhere (the host's `away`): the desktop gives each program of a
 shell, and each that an agent starts, a web worker and a copy of the files
 of its own, and can end it as it computes. The host joins its standard
@@ -265,7 +266,7 @@ memory is their own: a policy bounds what a program reaches, not the time and
 the memory it takes.
 
 `cosmic test` runs there with the same worker. A test that needs what no
-page has, as a socket, a named pipe or a signal it catches, is skipped and
+page has, as a socket, a named pipe or a signal it watches, is skipped and
 says which: either a probe finds it absent before the test starts, or the
 test fails after a call that answered `ENOSYS`, and the worker reports the
 call and what the test said ([`internal/build/test_worker.tl`]). A call that
@@ -2430,6 +2431,7 @@ with the status `proposed`.
 [`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
 [`cosmic/sandbox/page.tl`]: ../cosmic/sandbox/page.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
+[`cosmic/signal.tl`]: ../cosmic/signal.tl
 [`Csv.decode`]: ../cosmic/csv.tl
 [`CsvFile.read`]: ../cosmic/csv/file.tl
 [`doc/c.md`]: c.md

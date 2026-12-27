@@ -1213,6 +1213,8 @@ local services: {Kind:Service} = {
       if stream.streamed and owner._limit - stream.size < want then
         want = owner._limit - stream.size
       end
+      -- Another task's pump filled it since this one began to wait; a read of no bytes would look like its end.
+      if want <= 0 then return end
       -- `live` held the entry to an open descriptor.
       local fd = stream.fd
       if fd == nil then return end

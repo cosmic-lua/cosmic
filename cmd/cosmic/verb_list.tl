@@ -96,6 +96,7 @@ verb_list.loads = {
   fix = function(): verb_spec.Spec return require("cmd.cosmic.fix").spec end,
   build = function(): verb_spec.Spec return require("cmd.cosmic.build").spec end,
   lsp = function(): verb_spec.Spec return require("cmd.cosmic.lsp").spec end,
+  machine = function(): verb_spec.Spec return require("cmd.cosmic.machine").spec end,
   sql = function(): verb_spec.Spec return require("cmd.cosmic.sql").spec end,
   json = function(): verb_spec.Spec return require("cmd.cosmic.json").spec end,
   codec = function(): verb_spec.Spec return require("cmd.cosmic.codec").spec end,
