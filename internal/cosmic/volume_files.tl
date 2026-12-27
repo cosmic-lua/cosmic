@@ -185,6 +185,12 @@ local record Refusal
   errno: integer
 end
 
+--- SQLite's levels of a database's lock.
+local SHARED <const> = 1
+local RESERVED <const> = 2
+local PENDING <const> = 3
+local EXCLUSIVE <const> = 4
+
 --- An open file, as the owner of a lock.
 local record Holder
   --- The file beside the database whose lock is this one's; -1 where it took none yet.
@@ -206,6 +212,8 @@ local class VolumeFiles
   snapshot: integer?
   --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
   held_locks: mut {integer: mut {Holder: boolean}}
+  --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
+  database_locks: mut {integer: mut {integer: integer}}
   --- How many descriptors of this process each file has.
   opens: mut {integer: integer}
 
@@ -340,7 +348,11 @@ local class VolumeFiles
       if self.opens[id] == nil then
         local done, delete_why = db:run("DELETE FROM file WHERE id = ?1", { id })
         if not done then return broken(delete_why) end
-        if self.locks ~= nil then local _, _ = sys.unlink(self.locks .. tostring(id)) end
+        if self.locks ~= nil then
+          for _, suffix in ipairs({ "", "-db", "-db-shm" }) do
+            local _, _ = sys.unlink(self.locks .. tostring(id) .. suffix)
+          end
+        end
       end
     end
     return nil
@@ -576,6 +588,32 @@ local class VolumeFiles
     return true
   end
 
+  --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id` of a volume in memory, or goes down to it.
+  function lock_database(self, id: integer, fd: integer, level: integer): boolean
+    local levels = self.database_locks[id] or {}
+    self.database_locks[id] = levels
+    local highest = 0
+    for other, held in pairs(levels) do
+      if other ~= fd and held > highest then highest = held end
+    end
+    if level > (levels[fd] or 0) then
+      if level == SHARED and highest >= PENDING then return false end
+      if level > SHARED and highest >= RESERVED then return false end
+      if level == EXCLUSIVE and highest > 0 then
+        -- No reader more comes in, and those that are there finish.
+        levels[fd] = PENDING
+        return false
+      end
+    end
+    if level > 0 then
+      levels[fd] = level
+    else
+      levels[fd] = nil
+    end
+    if next(levels) == nil then self.database_locks[id] = nil end
+    return true
+  end
+
   --- Counts a descriptor of the file `id` more, or less where `by` is -1. The last of a file with no name deletes it.
   function count(self, id: integer, by: integer): (true) | (false, string, integer)
     local left = (self.opens[id] or 0) + by
@@ -604,7 +642,7 @@ Module.EBUSY = EBUSY
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer): VolumeFiles
-  return { db = db, device = device, source = source, snapshot = snapshot, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, opens = {} }
+  return { db = db, device = device, source = source, snapshot = snapshot, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {} }
 end
 
 --- Makes the root of a new volume.

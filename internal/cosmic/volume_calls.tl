@@ -1,12 +1,14 @@
 --- Internal: puts the files of a [`cosmic.volume`] under a directory of this process. While one is mounted, the functions
 --- of [`cosmic.sys`] that take a path or a descriptor are these: a path within a mounted volume, and a descriptor of a
 --- file there, is answered from its database, and any other goes to the system. So [`cosmic.fs`], and all that stands on
---- it, needs no word of a volume. Where none is mounted, nothing is replaced.
+--- it, needs no word of a volume. SQLite, which calls the system from C, is given its own file calls (core/volume_vfs.c), so
+--- that a database can be a file of a volume. Where none is mounted, nothing is replaced.
 ---
 --- A descriptor of a volume's file is a number that the system gave for its root directory, so no other file takes it.
 
 local Codec = require("cosmic.codec")
 local Mounts = require("internal.cosmic.mounts")
+local Raw = require("internal.cosmic.sqlite")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
 
@@ -1070,7 +1072,103 @@ local function calls_dup2(fd: integer, to: integer): (true) | (false, string, in
 end
 
 --- Puts these in place of the system's functions.
+--- SQLite's flags for how it opens a file.
+local SQLITE_WRITES <const> = 2
+local SQLITE_MAKES <const> = 4
+local SQLITE_ONLY_MAKES <const> = 16
+--- What a call for SQLite answers for a file that is in no volume.
+local ELSEWHERE <const> = -1
+
+--- The file calls of SQLite, for a database that is a file of a volume.
+local databases: Raw.FileCalls = {
+  open = function(_: integer, flags: integer, _: integer, path: string): integer?
+    local at, _, _ = place(path, "follow")
+    if at == nil then return nil end
+    local files = at.files
+    if files == nil then return ELSEWHERE end
+    local still = files.snapshot ~= nil
+    local wanted = if (flags & SQLITE_WRITES) ~= 0 and not still then sys.O_RDWR else sys.O_RDONLY end
+    if not still and (flags & SQLITE_MAKES) ~= 0 then wanted = wanted | sys.O_CREAT end
+    if not still and (flags & SQLITE_ONLY_MAKES) ~= 0 then wanted = wanted | sys.O_EXCL end
+    local fd, _, _ = open_node(files, at.path, at.node, wanted, nil)
+    if fd == nil then return nil end
+    return fd
+  end,
+  beside = function(fd: integer): string?
+    local open = opened[fd]
+    if open == nil then return nil end
+    local locks = open.files.locks
+    if open.files.snapshot ~= nil then return "r" end
+    return if locks == nil then "m" else "s" .. locks .. tostring(open.id) .. "-db" end
+  end,
+  close = function(fd: integer): boolean
+    local open = opened[fd]
+    if open ~= nil then local _ = open.files:lock_database(open.id, fd, 0) end
+    local done, _, _ = calls_close(fd)
+    return done
+  end,
+  read = function(fd: integer, count: integer, at: integer): string?
+    local got, _, _ = calls_pread(fd, count, at)
+    return got
+  end,
+  write = function(fd: integer, _: integer, at: integer, data: string): boolean
+    local open = opened[fd]
+    if open == nil then return false end
+    local put, _, _ = open.files:write(open.id, at, data)
+    return put ~= nil
+  end,
+  truncate = function(fd: integer, size: integer): boolean
+    local done, _, _ = calls_ftruncate(fd, size)
+    return done
+  end,
+  sync = function(fd: integer): boolean
+    local done, _, _ = calls_fsync(fd)
+    return done
+  end,
+  size = function(fd: integer): integer?
+    local st, _, _ = calls_fstat(fd)
+    return if st ~= nil then st.size else nil end
+  end,
+  lock = function(fd: integer, level: integer): integer?
+    local open = opened[fd]
+    if open == nil then return nil end
+    -- What a snapshot holds changes for nobody.
+    return if open.files.snapshot ~= nil or open.files:lock_database(open.id, fd, level) then 1 else 0 end
+  end,
+  reserved = function(fd: integer): integer?
+    local open = opened[fd]
+    if open == nil then return nil end
+    for _, level in pairs(open.files.database_locks[open.id] or {}) do
+      if level > 1 then return 1 end
+    end
+    return 0
+  end,
+  delete = function(_: integer, _: integer, _: integer, path: string): integer?
+    local at, _, _ = place(path, "follow")
+    if at == nil then return nil end
+    local files = at.files
+    if files == nil then return ELSEWHERE end
+    local gone, _, errno = files:unlink(at.path)
+    if gone then return 1 end
+    return if errno == sys.ENOENT then 0 else nil end
+  end,
+  access = function(_: integer, _: integer, _: integer, path: string): integer?
+    local at, _, errno = place(path, "follow")
+    if at == nil then return if errno == sys.ENOENT then 0 else nil end end
+    if at.files == nil then return ELSEWHERE end
+    -- SQLite takes an empty journal for none.
+    local node = at.node
+    return if node ~= nil and (node.kind ~= "file" or node.size > 0) then 1 else 0 end
+  end,
+  path = function(_: integer, _: integer, _: integer, path: string): string?
+    local at, _, _ = place(path, "follow")
+    if at == nil then return nil end
+    return if at.files == nil then "s" .. at.path else "v" .. at.whole end
+  end,
+}
+
 local function install()
+  Raw.files(databases)
   sys.open = calls_open -- checked: field_fixed
   sys.open_temporary = calls_open_temporary -- checked: field_fixed
   sys.close = calls_close -- checked: field_fixed
@@ -1128,6 +1226,7 @@ local function install()
 end
 
 local function uninstall()
+  Raw.files()
   sys.open = real.open -- checked: field_fixed
   sys.open_temporary = real.open_temporary -- checked: field_fixed
   sys.close = real.close -- checked: field_fixed

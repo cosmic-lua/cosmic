@@ -19,6 +19,9 @@
 --- `volume:restore(id)` goes back to it, which can itself be undone, and `volume:at(id)` is the volume of then, to mount and
 --- read.
 ---
+--- A SQLite database can be one of the files: [`cosmic.sqlite`] opens it by its path, several programs at a time, in
+--- write-ahead mode too but for a volume in memory.
+---
 --- What differs from a disk:
 ---
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
