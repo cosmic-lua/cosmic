@@ -8,7 +8,6 @@
 --- their own. So it takes the pages of every origin. A token passes through it, and it keeps and logs none.
 --- @tree
 
-local Attempts = require("cosmic.web.attempts")
 local Clock = require("cosmic.clock")
 local Cors = require("cosmic.web.cors")
 local GithubSignIn = require("cosmic.agent.github_sign_in")
@@ -22,8 +21,6 @@ local record Relay
   record Spec
     --- Sends a request: [`Http.request`] when nil. A test hands its own.
     request?: Github.Request
-    --- How many requests a network may make in a minute: 60 when nil. Who waits for the person asks 12 times.
-    minute?: integer
   end
 end
 
@@ -44,13 +41,9 @@ end
 --- The app of the relay.
 function Relay.app(spec: Relay.Spec): Web.App
   local send: Github.Request = spec.request or Http.request
-  local requests = Attempts.tally{ window_ns = Clock.minutes(1) }
   local routes: mut {Web.Route} = {}
   for path, fields in pairs(FIELDS) do
     routes[#routes + 1] = Web.post(path, function(req: Web.Request): Web.Response
-      if requests:add(Attempts.client_key(req), 1) > (spec.minute or 60) then
-        return refuse(429, "too many requests: wait a minute")
-      end
       local body, _ = req:bytes()
       local asked = if body ~= nil then Json.decode_object(body) else nil end
       if asked == nil then return refuse(400, "the body is no JSON object") end
@@ -87,7 +80,6 @@ function Relay.app(spec: Relay.Spec): Web.App
       end,
       Cors.middleware{ allow_origins = { "*" }, allow_methods = { "POST" }, allow_headers = { "Content-Type", "User-Agent" }, max_age_seconds = 86400 },
     },
-    trusted_proxy = { "loopback" },
     trailing_slash = "strict",
     builtin = false,
   }
