@@ -356,12 +356,12 @@ end
 --- `statement` stepped once, as [`raw_sqlite.Statement.step_result`] does.
 --- In a task of [`Poll.run`], a step that meets another connection's lock
 --- before the run's first row waits as [`waited`] does; anywhere else the
---- core waits, holding the thread.
-local function stepped(statement: raw_sqlite.Statement): string | raw_sqlite.ExecResult
-  local state = statement:step_result()
+--- core waits, holding the thread. `key` encrypts the copy of a `VACUUM INTO`.
+local function stepped(statement: raw_sqlite.Statement, key?: string): string | raw_sqlite.ExecResult
+  local state = statement:step_result(false, key)
   if state is string or state.parked ~= true then return state end
   local after, _ = waited(statement, state, function(blocks: boolean): string | raw_sqlite.ExecResult, Row?
-    return statement:step_result(blocks), nil
+    return statement:step_result(blocks, key), nil
   end)
   return after
 end
@@ -441,6 +441,17 @@ local record SnapshotOptions
   mode?: integer
   --- Replaces a file already at the path; without it the copy fails there.
   replace?: boolean
+  --- The 32 bytes that encrypt the copy: see [`Sqlite.open`]. Nil is the key
+  --- of the database itself, or none where it has none.
+  key?: string
+end
+
+--- The size of an encrypted database's pages (core/sealed_vfs.c).
+local SEALED_PAGE <const> = 4096
+
+--- Raises, for the caller of the function `of`, where `key` is not the bytes of a key.
+local function check_key(key: string, of: string)
+  if type(key) ~= "string" or #key ~= 32 then error("sqlite: " .. of .. ": key is 32 bytes", 3) end
 end
 
 --- How many temporary names [`Handle.snapshot`] has tried in this
@@ -1424,6 +1435,13 @@ local class Handle
   --- a transaction. `opts.mode` that is not an integer from 0 to 0x1ff
   --- with the owner's read and write bits (0x180) raises.
   ---
+  --- The copy of an encrypted database is encrypted with the same key.
+  --- `opts.key` gives it another, or encrypts the copy of a plain database,
+  --- whose pages must then have 4096 bytes, as SQLite makes them; none
+  --- makes a plain copy of an encrypted one. The
+  --- plain bytes of a file that this replaces may stay on the disk until
+  --- the disk uses their place again.
+  ---
   ---     local db = assert(Sqlite.open("notes.db"))
   ---     assert(db:snapshot("backup/notes.db", { replace = true }))
   function snapshot(self, path: string, opts?: SnapshotOptions): (true) | (nil, Failure)
@@ -1432,6 +1450,16 @@ local class Handle
       error("sqlite: snapshot: mode is permission bits from 0 to 0x1ff with the owner's read and write (0x180)", 2)
     end
     local replace = opts ~= nil and opts.replace == true
+    local key = if opts ~= nil then opts.key else nil end
+    if key ~= nil then
+      check_key(key, "snapshot")
+      local size, size_why = self:one("PRAGMA main.page_size")
+      if size == nil then return nil, size_why! end
+      if size:integer(1) ~= SEALED_PAGE then
+        return nil, Failure.new(("sqlite: snapshot: an encrypted database has pages of %d bytes, and this one's have %d")
+            :format(SEALED_PAGE, size:integer(1)), path)
+      end
+    end
     -- SQLite reads a name that begins `file:` as a URI on a handle opened
     -- with them (an `immutable` one): `./` keeps it a file's name.
     local named = if path:sub(1, 5) == "file:" then "./" .. path else path end
@@ -1459,8 +1487,16 @@ local class Handle
     end
     local set, _, set_errno = sys.fchmod(file, mode)
     if not set then return undone(Failure.system(set_errno, path)) end
-    local copied, why = self:run("VACUUM main INTO ?1", { temporary })
-    if not copied then return undone(why) end
+    if key ~= nil then
+      local statement, trouble = prepared(self.connection, "VACUUM main INTO ?1", { temporary }, false, false)
+      if statement == nil then return undone(trouble) end
+      local state = stepped(statement, key)
+      statement:finalize()
+      if state is raw_sqlite.ExecResult then return undone(failed(state)) end
+    else
+      local copied, why = self:run("VACUUM main INTO ?1", { temporary })
+      if not copied then return undone(why) end
+    end
     -- SQLite opened the file again by its name: the copy must be in the
     -- file made above, not one swapped in at the name.
     local held, _, held_errno = sys.fstat(file)
@@ -1901,6 +1937,10 @@ local record Sqlite
     --- opened `writable` gets them; any other open fails when the file
     --- does not hold them, column for column.
     schema?: Schema
+    --- 32 random bytes that encrypt the database: see [`Sqlite.open`].
+    --- Another length raises, and so does a temporary database (`""` or
+    --- `:memory:`).
+    key?: string
   end
 
   --- How [`Sqlite.memory`] makes a database.
@@ -2107,6 +2147,30 @@ end
 ---
 ---     local db = assert(Sqlite.open(path, { writable = true, mode = 0x180, wal = true }))
 ---
+--- `opts.key` encrypts the file: 32 random bytes ([`Rand.entropy`]), which
+--- the caller keeps, and without which nobody reads it. A new file is
+--- encrypted from its first byte, its write-ahead log and its journal with
+--- it, and what SQLite would put in a temporary file stays in memory. An
+--- encrypted database is opened with its key each time: with another, or
+--- with none, the open fails with [`Sqlite.NOTADB`] and says which, and so
+--- does a key for a file that is not encrypted.
+--- [`Handle.snapshot`] makes an encrypted copy of a plain database, and one
+--- under a new key.
+---
+---     local key = assert(Rand.entropy(32))
+---     local db = assert(Sqlite.open("notes.db", { writable = true, key = key }))
+---
+--- Each page is sealed with XChaCha20-Poly1305 for its place in the file, so
+--- a page that somebody changed or moved in it fails to be read. An older
+--- copy of a page put back in its place is not noticed, nor is the page of
+--- that place in another database of the same key. In sight are the size of
+--- the file, which pages change, and, in the `-shm` file, a checksum of the
+--- log. Its pages have 4096 bytes: a `VACUUM` that would change them fails.
+--- A `VACUUM` keeps its whole copy in memory. `ATTACH` on such a handle opens
+--- databases of the same key, and makes none. Leave such a file to cosmic:
+--- another SQLite says that it is no database, and may first remove the log
+--- or the journal that a program left as it stopped.
+---
 --- `handle:limit(name, value)` sets one of the connection's limits and
 --- returns the old one. A handle may attach 10 databases
 --- (`ATTACH DATABASE`) until `handle:limit("attached", n)` sets more,
@@ -2128,6 +2192,13 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   if synchronous ~= nil and syncs == nil then
     error("sqlite: synchronous is \"off\", \"normal\", \"full\" or \"extra\"", 2)
   end
+  local key = opts and opts.key
+  if key ~= nil then
+    check_key(key, "open")
+    if path == "" or path == ":memory:" then
+      error("sqlite: key is a file's, and a temporary database has no file", 2)
+    end
+  end
   local mode = opts and opts.mode
   if mode ~= nil then
     if math.type(mode) ~= "integer" or mode < 0 or mode > 0x1ff then
@@ -2147,7 +2218,7 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     end
   end
   local defensive = not (opts ~= nil and opts.defensive == false)
-  local opened = sqlite.open_result(path, writable, immutable, create, defensive)
+  local opened = sqlite.open_result(path, writable, immutable, create, defensive, key)
   if opened.code ~= OK then
     return nil, open_refusal(opened, path, writable == true, create ~= false)
   end
