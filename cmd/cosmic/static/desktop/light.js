@@ -4,7 +4,7 @@
 // What is selected by hand counts before it.
 
 /** What is not read as text: what the person types in, what the page draws, and what is folded. */
-const NOT = '.live, .light, .wait, svg, button:not(.link), summary, select, textarea, script, style, iframe, details:not([open]) > :not(summary), [hidden]';
+const NOT = '.live, .light, .wait, svg, button:not(.link, .name), summary, select, textarea, script, style, iframe, details:not([open]) > :not(summary), [hidden]';
 const BLOCKS = 'p, li, tr, pre, h1, h2, h3, h4, h5, h6, dt, dd, blockquote, .page, .text, .theirs, .mine';
 /** What a press has something else to do on. */
 const TAKES = 'a, button, input, select, textarea, summary, label, video, audio, canvas, iframe, .types, .live, [contenteditable], [role="button"]';
@@ -52,7 +52,7 @@ function laid(root) {
 function last_of(count, is) { let from = -1, to = count; while (to - from > 1) { const at = (from + to) >> 1; if (is(at)) from = at; else to = at; } return from; }
 
 /** Lights the text of the window in front. `page` has `front()`, that window; `pieces({text, prose, name})`, the `blocks` and `lines` of a text; `less(...)`, the next smaller piece
- *  and the `name` at a place; and `pressed()`, told after a press. Gives `lit()`, what is lit now, or null: {range, words, name, pressed}, with `place`, the letter that was
+ *  and the `name` at a place; and `pressed()`, told after a press and when another piece is lit. Gives `lit()`, what is lit now, or null: {range, words, name, pressed}, with `place`, the letter that was
  *  pressed, and `lines`, the whole lines it is in; and `anew()`, for other pieces. */
 export function lighting(desk, page) {
   const layer = Object.assign(document.createElement('div'), {className: 'light', ariaHidden: 'true'}), states = new WeakMap(), asked = new Map();
@@ -127,7 +127,7 @@ export function lighting(desk, page) {
   /** The part of the window's width that `node` is seen in, as wide code scrolls by itself. */
   const seen_in = node => { const inner = node.parentElement.closest('pre, table'), {left, right} = here.root.getBoundingClientRect(); if (!inner || inner.scrollWidth <= inner.clientWidth || getComputedStyle(inner).overflowX === 'visible') return [left, right]; const one = inner.getBoundingClientRect(); return [Math.max(left, one.left), Math.min(right, one.right)]; };
   function draw() {
-    const {root, state: {unit, step}} = here, {view, zoom, down} = stand(), all = [];
+    const {root, state: {unit, step}} = here, {view, zoom, down} = stand(), all = [], quoted = !!part_at(unit.from).node.parentElement.closest('blockquote');
     for (let i = here.parts.indexOf(part_at(unit.from)); i < here.parts.length && here.parts[i].at < unit.to; i++) {
       const {node, at} = here.parts[i]; range.setStart(node, Math.max(0, unit.from - at)); range.setEnd(node, Math.min(node.length, unit.to - at));
       const [from, to] = seen_in(node);
@@ -139,10 +139,10 @@ export function lighting(desk, page) {
         if (last && (step === 0 || (now.top + now.bottom) / 2 < last.bottom)) for (const [side, most] of [['left', Math.min], ['top', Math.min], ['right', Math.max], ['bottom', Math.max]]) last[side] = most(last[side], now[side]); else all.push(now);
       }
     }
-    const same = layer.parentNode === root && layer.classList.contains('block') === (step === 0) && JSON.stringify(all) === JSON.stringify(seen);
+    const same = layer.parentNode === root && layer.classList.contains('block') === (step === 0) && layer.classList.contains('quoted') === quoted && JSON.stringify(all) === JSON.stringify(seen);
     seen = all;
     if (same) return;
-    layer.classList.toggle('block', step === 0);
+    layer.classList.toggle('block', step === 0); layer.classList.toggle('quoted', quoted);
     layer.replaceChildren(...all.map(({left, right, top, bottom}) => { const one = document.createElement('i'); one.style.cssText = `left:${left}px;top:${top}px;width:${right - left}px;height:${bottom - top}px`; return one; }));
     if (layer.parentNode !== root) root.append(layer);
   }
@@ -187,7 +187,9 @@ export function lighting(desk, page) {
       const unit = await piece(at_height(now.up(place)), state.step === 1);
       if (mine !== turn || pressing) return;
       if (!unit) return out();
+      const other = state.unit?.from !== unit.from || state.unit.to !== unit.to;
       state.unit = {...unit, stood: now.at}; state.name = '';
+      if (other && !chosen()) { draw(); return page.pressed(); }
     }
     if (chosen()) return out();
     draw();

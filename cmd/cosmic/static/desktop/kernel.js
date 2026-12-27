@@ -178,8 +178,8 @@ export class Kernel {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false, printed = 0;
     const began = performance.now(), took = {};
-    const missed = [], runs = new Map(), git = typed && !agent && !inside && words[0] === 'git';
-    const program = {git, words, window: own.WINDOWID, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
+    const missed = [], runs = new Map();
+    const program = {words, window: own.WINDOWID, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: (message, moved) => { if (live) worker.postMessage(message, moved); else waiting.push([message, moved]); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -243,9 +243,12 @@ export class Kernel {
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
-    Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready(), this.meets()]).then(async ([files, {env: held}]) => {
+    Promise.all([this.home(), this.cosmic('env'), this.command.ready(), this.meets()]).then(async ([files, {env: held, word}]) => {
       if (over) return;
       const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
+      // A shell that began before a sign-out has the word yet. And the agent's own way to push speaks git's protocol, which github.com lets no page do:
+      // the git of its terminal pushes.
+      if (env.GITHUB_TOKEN === word && (!held.GITHUB_TOKEN || (program.guarded && !inside))) delete env.GITHUB_TOKEN;
       const given = {}, mine = words.some(word => /^--mcp(=|$)/.test(word));
       if (agent && !inside && mine) say('the servers are those of --mcp alone, so the agent does not see the desktop\n');
       if (agent && !inside && !mine) {
@@ -284,10 +287,10 @@ export class Kernel {
   shows(windows) { if (JSON.stringify(windows) === JSON.stringify(this.windows)) return; this.windows = windows; for (const program of this.live) program.give({windows}); }
 
   /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */
-  async route(host, agent = false, git = false) {
+  async route(host, agent = false) {
     // Those that ask the same before the answer came share it.
-    const asked = JSON.stringify([host, agent, git]);
-    if (!this.routes.has(asked)) this.routes.set(asked, this.cosmic('way', {host, agent, git}).finally(() => this.routes.delete(asked)));
+    const asked = JSON.stringify([host, agent]);
+    if (!this.routes.has(asked)) this.routes.set(asked, this.cosmic('way', {host, agent}).finally(() => this.routes.delete(asked)));
     return (await this.routes.get(asked)).way;
   }
   /** The desktop, for `agent`: a message of MCP a line, each way. */
@@ -327,7 +330,7 @@ export class Kernel {
       // A name may pass to another machine, so a yes is for the address that it has now.
       await by.reach(to_host ?? host, port, tls, {signal: gone.signal, ...(to_host ? {text: `Let ${by.from ?? 'the agent'} connect to ${host}:${port}, which is ${to_host}?`} : {})});
     }
-    const way = await this.route(to_host ?? host, program.guarded, program.git);
+    const way = await this.route(to_host ?? host, program.guarded);
     if (close === null) return;
     // An exit node's way is refused with that of a machine, as they are one here.
     if (!named && !(tls && way === 'browser')) throw new Error(`${host}: a grant of every host gives none that this tab's network reaches: name it in the grant`);
@@ -341,7 +344,7 @@ export class Kernel {
         made.write(bytes);
         if (made.unsent() > REQUEST_MOST) { made.close(); stream.fail(`more than ${REQUEST_MOST >> 20} MB wait to be sent`); }
       }, made.close);
-    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, inside, git: program.git, leads: held ? null : signal => this.hand_of(program).reach(host, port, tls, {signal, leads: true})}, to, then); else this.tcp({host: to_host ?? host, port, agent: program.guarded, git: program.git}, to, then, tls);
+    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, inside, leads: held ? null : signal => this.hand_of(program).reach(host, port, tls, {signal, leads: true})}, to, then); else this.tcp({host: to_host ?? host, port, agent: program.guarded}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
@@ -392,7 +395,7 @@ export class Kernel {
       if (!stop.signal.aborted) await this.fetched(site, {method, path, headers: [...head.headers]}, body, to, stop.signal);
     } catch (error) { if (!stop.signal.aborted) to({why: error.message}); }
   }
-  async fetched({host, port, agent, keyed, inside, git, leads}, {method, path, headers}, body, to, signal) {
+  async fetched({host, port, agent, keyed, inside, leads}, {method, path, headers}, body, to, signal) {
     const began = performance.now(), took = {sent: body?.length, got: 0, ok: false};
     try {
       // A path that does not begin as one would go on with the host's name.
@@ -401,7 +404,7 @@ export class Kernel {
       const own = headers.filter(([name]) => !OWN_HEADERS.test(name));
       // The tab's own program puts a key in, where the program holds the word for one and may send it there. A request with none of the
       // headers that it looks at goes as it is: a clone sends thousands.
-      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, method, query: git && url.pathname === '/graphql' && !url.search ? decoder.decode(body) : undefined, git, keyed, inside, headers: own});
+      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, keyed, inside, headers: own});
       for (const [name, value] of sent) kept.append(name, value);
       const asks = redirect => fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect});
       let answer = await asks('manual');

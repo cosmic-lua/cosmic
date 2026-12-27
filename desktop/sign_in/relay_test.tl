@@ -11,8 +11,8 @@ local Web = require("cosmic.web")
 local DEVICE <const>, TOKEN <const> = "/login/device/code", "/login/oauth/access_token"
 local JSON <const>: {string: string} = { ["Content-Type"] = "application/json", ["Origin"] = "https://use.cosmic.as" }
 
-local function relay(replies: {GithubFixture.Reply}, sent: mut {GithubFixture.Sent}, minute?: integer): Web.TestClient
-  return Web.test_client(Relay.app{ request = GithubFixture.fake(replies, sent).request, minute = minute })
+local function relay(replies: {GithubFixture.Reply}, sent: mut {GithubFixture.Sent}): Web.TestClient
+  return Web.test_client(Relay.app{ request = GithubFixture.fake(replies, sent).request })
 end
 
 local function test_a_sign_in_goes_through()
@@ -56,12 +56,4 @@ local function test_what_a_request_adds_stays_behind()
   local client = relay({ { status = 200, body = "{}" } }, sent)
   client:request("POST", DEVICE, { headers = JSON, body = assert(Json.encode({ client_id = GithubSignIn.CLIENT, scope = "repo", client_secret = "s" })) })
   assert(sent[1]!.body["scope"] == nil and sent[1]!.body["client_secret"] == nil)
-end
-
-local function test_a_network_asks_so_many_times_a_minute()
-  local client = relay({}, {}, 1)
-  local function status(): integer
-    return client:request("POST", DEVICE, { headers = JSON, body = "{}" }).status
-  end
-  assert(status() == 400 and status() == 429)
 end

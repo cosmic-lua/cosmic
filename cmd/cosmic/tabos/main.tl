@@ -36,6 +36,8 @@ local type Ask = {string: Json.Value}
 --- The directory of the store, "" where nothing says.
 local DATA <const> = Env.get("TAB_DATA") or ""
 local MOST <const> = 24 * 1024 * 1024
+--- Where the Worker of the sign-in to GitHub is.
+local SIGN_IN <const> = "https://cosmic-sign-in.cosmic-as.workers.dev"
 --- How many of its own works the program notes until the page asks it to keep them.
 local TOOK_MOST <const> = 5000
 
@@ -53,7 +55,7 @@ local class Desk
   agents: mut {integer: McpServer.Instance}
   --- What the page's challenge of a sign-in to OpenRouter was made from, until one signed in.
   mut pkce?: Oauth.Pkce
-  --- The sign-in to GitHub, whose token goes with what the person's `git` asks.
+  --- The sign-in to GitHub, whose token goes with what programs ask of GitHub's API.
   github_token: GithubToken.Kept
   --- What the tab measured, once something is kept of it, and what this did since the last time.
   mut measured?: Measure.Measures
@@ -174,7 +176,7 @@ local class Desk
 
   --- How the sign-in to GitHub asks: [`desktop.sign_in.relay`] passes it on, as github.com answers no page.
   function github(self): GithubDevice.Options
-    return { timeout_ns = Clock.seconds(30), web = "https://" .. Ways.SIGN_IN, request = function(method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
+    return { timeout_ns = Clock.seconds(30), web = SIGN_IN, request = function(method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
       return self:browse(method, url, how)
     end }
   end
@@ -215,7 +217,7 @@ local class Desk
         return require("cmd.cosmic.tabos.feedback").run(self.saving:store(), { line = read.line, talk = talk, written = Json.string_of(ask["written"]),
           about = "cosmic " .. (require("cmd.cosmic.version").build_name() or "of no release") .. (if page ~= "" then ", page " .. page else "" end) .. ", " .. (Json.string_of(ask["browser"]) or "") })
       elseif verb ~= "desktop" or command == "store" or command == "status" or command == "update" then
-        return require("cmd.cosmic.tabos.commands").run(self:state((Json.string_of(ask["origin"]) or "") .. "/"), { read = read, page = page, by_hand = ask["by_hand"] == true, talk = talk })
+        return require("cmd.cosmic.tabos.commands").run(self:state((Json.string_of(ask["origin"]) or "") .. "/"), { read = read, page = page, talk = talk })
       end
       return require("cmd.cosmic.tabos.keeping").run({ read = read, by_hand = ask["by_hand"] == true, talk = talk })
     end)
@@ -277,12 +279,12 @@ local class Desk
   end
 
   --- The variables that a program is started with: the words that stand for the keys kept here.
-  function env(self, git: boolean): Ask
+  function env(self): Ask
     local out: mut {string: Json.Value} = {}
     for _, one in ipairs(Ways.COMPANIES) do
       if self.keys:kept("secret." .. one.id) ~= "" then out[one.env] = one.stands end
     end
-    if git and self.keys:kept("secret.github") ~= "" then
+    if self.keys:kept("secret.github") ~= "" then
       out["GITHUB_TOKEN"] = Ways.GITHUB
     end
     return out
@@ -380,25 +382,25 @@ local class Desk
       self.network.tunnel:cancel()
       return {}
     elseif what == "env" then
-      return { env = self:env(ask["git"] == true) }
+      return { env = self:env(), word = Ways.GITHUB }
     elseif what == "request" then
       -- What the browser is to send for a program, a key put in where the program holds the word for it.
-      local origin, method, path = ask["origin"], ask["method"], ask["path"]
-      if not (origin is string) or not (method is string) or not (path is string) then
-        return nil, Failure.new("request takes an origin, a method and a path")
+      local origin, path = ask["origin"], ask["path"]
+      if not (origin is string) or not (path is string) then
+        return nil, Failure.new("request takes an origin and a path")
       end
       local token = ""
       local headers: mut {{string}} = {}
       for _, pair in ipairs(Json.array_of(ask["headers"]) or {}) do
         local both = Json.array_of(pair) or {}
         headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
-        if ask["git"] == true and Json.string_of(both[2]) == "Bearer " .. Ways.GITHUB then
+        if origin == Ways.GIT_API and Ways.asks_token(Json.string_of(both[2]) or "") then
           local got, why = self.github_token:now(self:github())
           if got == nil then return nil, why end
           token = got
         end
       end
-      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, query = Json.string_of(ask["query"]), git = ask["git"] == true, keyed = ask["keyed"] == true, inside = ask["inside"] == true },
+      local got, why = Ways.send({ origin = origin, path = path, headers = headers, keyed = ask["keyed"] == true, inside = ask["inside"] == true },
         function(name: string): string
           return if name == "github" then token else self.keys:kept("secret." .. name) end
         end)

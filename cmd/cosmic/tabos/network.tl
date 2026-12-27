@@ -66,14 +66,10 @@ local class Network
 
   --- Which way leads to `host`: `node`, the tailnet, the WireGuard tunnel and what an exit node carries, or `browser`, a public site. What a
   --- model's `agent` runs has the browser's way alone, exit node or not; so have the companies whose keys go there, and
-  --- `git` with a token for GitHub. It fails where the store cannot be read, as the host may be a private one.
-  function way(self, host: string, agent: boolean, git: boolean): (string) | (nil, Failure)
+  --- GitHub's API while there is a sign-in to it. It fails where the store cannot be read, as the host may be a private one.
+  function way(self, host: string, agent: boolean): (string) | (nil, Failure)
     if Ways.company(host) then return "browser" end
-    -- Else a program could have the person sign it in by the browser, and hold the token itself.
-    if host == Ways.SIGN_IN then
-      return nil, Failure.new(host .. " is for the desktop alone: type `cosmic agent key github` in a terminal")
-    end
-    if git and host == "api.github.com" and self.keys:kept("secret.github") ~= "" then
+    if "https://" .. host == Ways.GIT_API and self.keys:kept("secret.github") ~= "" then
       return "browser"
     end
     local held: mut {string: string} = {}
@@ -318,7 +314,7 @@ Module.DOES = {
   way = function(self, ask): (Ask) | (nil, Failure)
     local host = ask["host"]
     if not (host is string) then return nil, Failure.new("way takes a host") end
-    local way, why = self:way(host, ask["agent"] == true, ask["git"] == true)
+    local way, why = self:way(host, ask["agent"] == true)
     if way == nil then return nil, why end
     return { way = way }
   end,
