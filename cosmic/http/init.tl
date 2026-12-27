@@ -523,7 +523,7 @@ local record Http
     --- `roots = "none"` these alone are trusted, and Mozilla's distrust
     --- dates and OneCRL, which come with the carried roots, may not be
     --- read.
-    ca?: string
+    ca?: Codec.Bytes
     --- Public key pins, `sha256//<base64>`, one of which the server's
     --- key must match. They are the URL's origin's: a redirect to
     --- another origin fails.
@@ -582,7 +582,7 @@ local record Http
     --- read after it ends the body. With "HEAD" a Reader raises. The task reading
     --- it ends with the transfer, or when the response from
     --- [`Http.open`] is closed: close each one.
-    body?: string | Stream.Reader
+    body?: Codec.Bytes | Stream.Reader
     --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
     --- Content-Length. A body that ends shorter, or reads longer, fails
     --- the request. Only with a Reader `body`; one with a string raises.
@@ -612,7 +612,7 @@ local record Http
     --- read after it ends the body. With "HEAD" a Reader raises. The task reading
     --- it ends with the transfer, or when the response from
     --- [`Http.open`] is closed: close each one.
-    body?: string | Stream.Reader
+    body?: Codec.Bytes | Stream.Reader
     --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
     --- Content-Length. A body that ends shorter, or reads longer, fails
     --- the request. Only with a Reader `body`; one with a string raises.
@@ -628,7 +628,7 @@ local record Http
     --- Request headers, name to value.
     headers?: {string:string}
     --- The request body.
-    body?: string
+    body?: Codec.Bytes
     --- How long the whole request may take, in nanoseconds ([`Clock.seconds`]): 30 seconds by default. As for any other
     --- request, [`Http.FOREVER`] is no limit, and 0 raises.
     timeout_ns?: integer
@@ -1041,7 +1041,7 @@ end
 --- that takes them.
 local record Sent
   method?: string
-  body?: string | Stream.Reader
+  body?: Codec.Bytes | Stream.Reader
   --- A streamed body's length in bytes, as `opts.body_length` gives it.
   length?: integer
 end

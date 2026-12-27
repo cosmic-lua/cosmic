@@ -1,5 +1,5 @@
 // Holds the modules that `bin/cosmic js/generate.tl` made to what Node says: `node js/check.mjs [DIR]`.
-import assert from 'node:assert/strict'; import crypto from 'node:crypto'; import {readdirSync, readFileSync} from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict'; import crypto from 'node:crypto'; import {readdirSync, readFileSync} from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url'; import v8 from 'node:v8'; import vm from 'node:vm';
 
 const dir = path.resolve(process.argv[2] ?? import.meta.dirname + '/out'), load = file => import(pathToFileURL(`${dir}/${file}.js`));
 const all = Object.assign({}, ...await Promise.all(readdirSync(dir).filter(file => file.endsWith('.js')).map(file => load(file.slice(0, -3)))));
@@ -172,11 +172,28 @@ const tests = {
   },
   async 'what waits calls functions of the page, which may be async'() {
     const mine = new Error('mine'), asked = [], ns = 5e9;
-    for (const dial of [async (host, port) => { await after(5); asked.push(host, port, Codec.hex('a')); throw mine; }, () => { throw mine; }]) await assert.rejects(Http.get('http://peer:81/', {timeout_ns: ns, dial}), error => error === mine || /mine/.test(error.message));
+    for (const dial of [async (host, port) => { await after(5); asked.push(host, port, Codec.hex('a')); throw mine; }, () => { throw mine; }]) await assert.rejects(Http.get('http://peer:81/', {timeout_ns: ns, dial}), error => error instanceof CosmicError && error.cause === mine && /mine/.test(error.message));
     assert.deepEqual(asked, ['peer', 81, '61']); await assert.rejects(Http.get('http://peer/', {timeout_ns: ns, dial: async () => 1}), /what the function gave: want Net\.Conn, got number 1/);
     const node = await Tailnet.new({ephemeral: true, control_url: 'https://control.example', log: () => {}}); assert.deepEqual(await node.addresses(), []);
     await assert.rejects(node.dial('peer', 80), CosmicError); assert.equal(node[Symbol.dispose ?? Symbol.for('Symbol.dispose')], undefined);
     await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await assert.rejects(node.addresses(), /released/);
+  },
+  async 'what a page throws in a task of the library is an uncaught error, and ends nothing'() {
+    const mine = new Error('mine'), uncaught = new Promise(done => process.once('uncaughtException', done));
+    await Net.with_loopback(() => { throw mine; }, async port => { const conn = await Net.dial('127.0.0.1', port, {timeout_ns: 5e9}); await conn.read(); await conn.close(); });
+    assert.equal(await uncaught, mine); assert.equal(Codec.hex('a'), '61');
+  },
+  async 'the functions of the page that nothing holds are let go'() {
+    v8.setFlagsFromString('--expose-gc'); let held = 0; const gc = vm.runInNewContext('gc'), count = new FinalizationRegistry(() => { held--; });
+    await served(() => new Response('x'), async () => {
+      for (let i = 0; i < 20; i++) { const log = () => i; count.register(log); held++; const node = await Tailnet.new({ephemeral: true, control_url: 'https://control.example', log}); await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); }
+    });
+    for (let i = 0; i < 200 && held > 2; i++) { Stream.collect().write('a'.repeat(1 << 20)); gc(); await after(1); }
+    assert(held <= 2, `${held} held`);
+  },
+  async 'what a fetch cut says so'() {
+    const got = await served(() => new Response(new Uint8Array(1 << 20)), () => Http.fetch('https://a.example/', {method: 'GET'})); assert.equal(got.cut, true);
+    assert.equal('cut' in await served(() => new Response('x'), () => Http.fetch('https://a.example/')), false);
   },
   'every module loads and gives its values'() {
     let count = 0;

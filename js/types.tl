@@ -215,6 +215,8 @@ local NULLS <const> = "it leaves out each null, and `JSON.parse` does not"
 --- What crosses and yet is of no use in JavaScript, or a trap.
 local WITHOUT <const>: {string: string} = {
   ["Stream.Lines:each"] = "it ends in the same way after the last line and at a failure: `next` raises",
+  ["Net.listener_from"] = "a page has no descriptors", ["Net.receive_listeners"] = "a page has no descriptors",
+  ["Tailnet.Node:dial_duplex"] = "its reads wait, and those of `cosmic.stream` give no promise: `dial` does the same",
   ["Stream.from_fd"] = "a page has no descriptors", ["Stream.to_fd"] = "a page has no descriptors",
   ["Sqlite.Query:each"] = "it ends in the same way after the last row and at a failure: `next` raises",
   ["Json.decode"] = NULLS, ["Json.decode_object"] = NULLS, ["Json.decode_array"] = NULLS, ["Json.decode_lines"] = NULLS, ["Json.line_reader"] = NULLS,
@@ -847,6 +849,10 @@ function Forms.resolve(reader: Reader, t: Ast.Type, source: Source, within: Decl
     local calls, why = signature(reader, "", "", t.params, t.rets, source, within)
     if calls == nil then return nil, why end
     return function_type(reader, calls)
+  end
+  -- A field that says one thing or is absent.
+  if t.kind == "TypeBool" and t.value then
+    return reader.known["true"] or made(reader, "true", { kind = "boolean", id = next_id(reader), teal = "true", ts = "true" })
   end
   if t.kind ~= "TypeName" then return nil, "a type that JavaScript has no form for" end
   local name = table.concat(t.path, ".")

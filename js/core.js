@@ -7,7 +7,7 @@ const INTEGRITY = '@INTEGRITY@', GIVEN = 0xFFFFFFFF, WAITS = 2 ** 31, MOST = 1 <
 
 /** Why cosmic refused: `kind` as a Failure of cosmic has it, or `raised` for a mistake of the caller. */
 export class CosmicError extends Error {
-  constructor(message, kind, call) { super(message); Object.assign(this, {name: 'CosmicError', kind, call}); }
+  constructor(message, kind, call, cause) { super(message, cause && {cause}); Object.assign(this, {name: 'CosmicError', kind, call}); }
 }
 
 // What a call sends grows here, for each call anew: a getter or an iterator of the caller may itself call cosmic.
@@ -151,7 +151,7 @@ export const T = {
     // At the end only the first value is there, and says so.
     const each = {get: () => { const first = gives[0].get(); return first === null || gives.length < 2 ? first : [first, ...gives.slice(1).map(type => type.get())]; }};
     return {
-      put: v => { if (typeof v !== 'function') wrong(v, 'a function'); const id = ++last; lent.set(id, {work: v, takes, gives}); lending.push(id); put.integer(id); },
+      put: v => { if (typeof v !== 'function') wrong(v, 'a function'); const id = ++last; lent.set(id, {work: v, takes, gives, to: lending}); lending.mine.push(id); put.integer(id); },
       get() {
         const held = new Given(get.integer()), step = (...given) => (waits ? wait : call)(invoke, 'a function of cosmic', [T.self, ...takes], walks ? [each] : gives, [held, ...given]);
         if (!walks) return step;
@@ -251,27 +251,31 @@ function post(sent) {
 function send(number, write, one) {
   if (broken) throw broken;
   const id = named = named % 0xFFFFFFFF + 1, sent = message(number, () => { put.count(id); write(); });
-  calls.set(id, one); post(sent); return id;
+  calls.set(id, one); one.running = true; post(sent); return id;
 }
 const open = (all, first) => { from = all; seen = new DataView(all.buffer); at = first; };
 /** Does what a message of cosmic's asks: it has the answer to a call, or calls a function of the page. */
 function handle(all) {
   if (all[4] === 3) return lend(all);
-  const id = new DataView(all.buffer).getUint32(5, true), one = calls.get(id); calls.delete(id); one?.over(all);
+  if (all[4] === 4) { lent.delete(Number(new DataView(all.buffer).getBigInt64(9, true))); return; }
+  const id = new DataView(all.buffer).getUint32(5, true), one = calls.get(id); calls.delete(id); if (one) { one.running = false; one.over(all); }
 }
 
-// The functions of the page that cosmic may call, by the number it has of each: while the call runs that they were given to, or for good
-// where that gave an object or a function, which may hold them.
+// The functions of the page that cosmic may call, by the number it has of each: while the call runs that they were given to, or
+// where that gave an object or a function, which may hold them, until cosmic says that nothing there does.
 const lent = new Map();
-let last = 0, lending = [], depth = 0;
+let last = 0, lending = {mine: []}, depth = 0;
 /** Calls the function of the page that cosmic asks for, and sends what it gives, or that it threw: later, for one that gives a promise. */
 function lend(all) {
-  open(all, 5); const id = get.count(), by = calls.get(get.count()), one = lent.get(get.integer());
+  open(all, 5); const id = get.count(), of = get.count(), one = lent.get(get.integer());
+  // A call may have tasks of its own, as http has for `dial`: then it is the one that the function was given to, while that runs.
+  const by = calls.get(of) ?? (one?.to.running ? one.to : undefined);
   const give = work => {
     let sent;
     try {
       const v = work();
       if (typeof v?.then === 'function') {
+        if (by?.now) v.then(null, () => {});
         if (by?.now) throw new TypeError(`a function that ${by.name} calls cannot be async: ${by.name} does not wait for it`);
         v.then(v => later(() => v), error => later(() => { throw error; }));
         return;
@@ -282,6 +286,8 @@ function lend(all) {
       let words = 'a function of the page threw';
       try { words = lenient.decode(encoder.encode(String(error?.message ?? error).slice(0, 500))) || words; } catch { /* It has no words. */ }
       if (by) by.thrown = {error, words};
+      // A task of the library called it, as to log: no call would throw this, and it would end the program.
+      if (of === 0 && one?.gives.length === 0) { queueMicrotask(() => { throw error; }); post(message(GIVEN, () => { put.count(id); put.byte(0); })); return; }
       sent = message(GIVEN, () => { put.count(id); put.byte(1); put.text(words); });
     }
     post(sent);
@@ -321,7 +327,7 @@ function ask(number, write, name, one = {now: true, name}) {
     if (inbox.length > 0) handle(inbox.shift());
     else if (waiting().most === 0n) resume();
     else {
-      calls.delete(id); streams.stuck.push(new Uint8Array(1)); do resume(); while (streams.stuck.unread > 0); drive();
+      calls.delete(id); one.running = false; streams.stuck.push(new Uint8Array(1)); do resume(); while (streams.stuck.unread > 0); drive();
       throw new CosmicError(`${name} waits for something, and gives no promise`, 'raised', name);
     }
   }
@@ -339,13 +345,14 @@ function given(all, one, gives) {
     }
   } finally { if (!holds) for (const id of mine) lent.delete(id); }
   const words = lenient.decode(all.subarray(9)), cut = words.indexOf('\0');
-  // What the page threw goes on to whoever made the call, as it was.
-  if (all[4] === 2 && one.thrown && words.includes(one.thrown.words)) throw one.thrown.error;
-  throw all[4] === 1 ? new CosmicError(words.slice(cut + 1), words.slice(0, cut), name) : new CosmicError(words.split('\n')[0].replace(/^\S+:\d+: /, ''), 'raised', name);
+  // What the page threw goes on to whoever made the call: as it was, or as the cause of what cosmic made of it.
+  const thrown = one.thrown && words.includes(one.thrown.words) ? one.thrown.error : undefined;
+  if (all[4] === 2 && thrown !== undefined) throw thrown;
+  throw all[4] === 1 ? new CosmicError(words.slice(cut + 1), words.slice(0, cut), name, thrown) : new CosmicError(words.split('\n')[0].replace(/^\S+:\d+: /, ''), 'raised', name);
 }
 /** What puts the arguments of a call, and notes the functions that it lends: one that the page calls from within another has its own. */
-const puts = (name, takes, values, mine) => () => {
-  const around = lending; lending = mine;
+const puts = (takes, values, one) => () => {
+  const around = lending, {name} = one; lending = one;
   try { for (let i = 0; i < takes.length; i++) if (takes[i] === T.self) takes[i].put(values[i]); else within(`${name}, argument ${i + 1 - (takes[0] === T.self)}`, () => takes[i].put(values[i]), Infinity); } finally { lending = around; }
 };
 /** Calls the function that cosmic knows by `number`, and gives what it returns. */
@@ -353,7 +360,7 @@ export function call(number, name, takes, gives, values) {
   const one = {now: true, name, mine: []};
   if (depth === DEEPEST) throw new CosmicError(`calls within calls are more than ${DEEPEST} deep`, 'raised', name);
   let all;
-  try { depth++; all = ask(number, puts(name, takes, values, one.mine), name, one); } finally { depth--; if (!all) for (const id of one.mine) lent.delete(id); }
+  try { depth++; all = ask(number, puts(takes, values, one), name, one); } finally { depth--; if (!all) for (const id of one.mine) lent.delete(id); }
   return given(all, one, gives);
 }
 /** Calls one that may wait, and resolves to what it returns. */
@@ -361,7 +368,7 @@ export async function wait(number, name, takes, gives, values) {
   const one = {name, mine: [], values};
   let all;
   try {
-    all = await new Promise((over, fail) => { Object.assign(one, {over, fail}); send(number + WAITS, puts(name, takes, values, one.mine), one); drive(); });
+    all = await new Promise((over, fail) => { Object.assign(one, {over, fail}); send(number + WAITS, puts(takes, values, one), one); drive(); });
   } finally { if (!all) for (const id of one.mine) lent.delete(id); }
   return given(all, one, gives);
 }

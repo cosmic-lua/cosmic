@@ -27,7 +27,8 @@ const signature = key.sign('message');
   `await using`. a node of a tailnet runs until it is closed, whoever holds it.
 - a function of the page may be given where cosmic takes one, and may itself call
   cosmic. it may be async where the call that takes it gives a promise. what it throws
-  comes out of the call as it was.
+  comes out of the call as it was, or as the `cause` of the error where cosmic says what failed by it.
+  where no call waits for it, as for `log` of a node, it is an uncaught error of the page.
 - a direct call that has to wait, as for the rest of a response that [`Stream.read_all`]
   is given, throws. the response's own `read` gives a promise.
 - one import works in a page or in a worker, each with a cosmic of its own.

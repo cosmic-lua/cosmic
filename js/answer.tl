@@ -10,7 +10,21 @@ local Poll = require("cosmic.poll")
 local Wire = require("js.wire")
 local sys = require("cosmic.sys")
 
+--- The functions of JavaScript that nothing here holds any more, until JavaScript is told.
+local dropped: mut {integer} = {}
+
+--- A function of JavaScript, as cosmic holds it: JavaScript keeps it until this is collected.
+local class Lent
+  id: integer
+
+  function __gc(self)
+    -- A message may be half written now.
+    dropped[#dropped + 1] = self.id
+  end
+end
+
 local record Answer
+  type Lent = Lent
   --- One thing that a page can call: it reads what it takes and writes what it gives, or returns why it failed.
   type Call = function(Wire.Reader, mut {string}): Failure?
 end
@@ -70,9 +84,14 @@ local function receive(): string?
   end
 end
 
---- Sends, after its length, `form`, which is 0 for the value that the call `id` gave, 1 for a Failure, 2 for an error that was raised and 3 for a
---- call of a function of JavaScript, and `reply`. It does not wait, so nothing comes between its parts.
+--- Sends, after its length, `form`, which is 0 for the value that the call `id` gave, 1 for a Failure, 2 for an error that was raised, 3 for a
+--- call of a function of JavaScript and 4 for one that nothing here holds, and `reply`. It does not wait, so nothing comes between its parts.
 local function send(form: integer, id: integer, reply: string)
+  while true do
+    local gone = table.remove(dropped)
+    if gone == nil then break end
+    assert(sys.write(fd, string.pack("<I4BI4i8", 13, 4, 0, gone)))
+  end
   local all = string.pack("<I4BI4", #reply + 5, form, id) .. reply
   local at = 1
   while at <= #all do
@@ -102,9 +121,16 @@ end
 local record Messages
 end
 
---- Calls the function that JavaScript knows by `id` with what `given` holds, and gives what reads its answer. Raises what it threw.
+--- The function that JavaScript knows by `id`.
 --- @entry the glue that [`js.glue`] writes
-function Answer.ask(id: integer, given: {string}): Wire.Reader
+function Answer.lent(id: integer): Answer.Lent
+  local lent: Lent = { id = id }
+  return lent
+end
+
+--- Calls the function `lent` of JavaScript with what `given` holds, and gives what reads its answer. Raises what it threw.
+--- @entry the glue that [`js.glue`] writes
+function Answer.ask(lent: Answer.Lent, given: {string}): Wire.Reader
   -- Asked before the call is sent, as nothing would then wait for its answer.
   if not Poll.in_task() then
     error("a function of JavaScript cannot be called from here")
@@ -114,7 +140,7 @@ function Answer.ask(id: integer, given: {string}): Wire.Reader
   asks[number] = one
   local _ <close> = Defer.new(function() asks[number] = nil end)
   -- 0 is a task that no call is: one that the library began, which may go on after the call.
-  send(3, number, string.pack("<I4i8", calling[coroutine.running()] or 0, id) .. table.concat(given))
+  send(3, number, string.pack("<I4i8", calling[coroutine.running()] or 0, lent.id) .. table.concat(given))
   while true do
     local r = one.answer
     if r ~= nil then

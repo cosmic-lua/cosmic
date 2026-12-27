@@ -118,13 +118,13 @@ local function read_function(lines: mut {string}, t: Types.Type)
     for i = 1, #calls.results do
       back[#back + 1] = ("v%d"):format(i)
     end
-    add("  local id = Wire.integer(r)")
+    add("  local lent = Answer.lent(Wire.integer(r))")
     add(("  return function(%s)%s"):format(table.concat(params, ", "), t.teal:sub(#taken(calls) + 1)))
     add("    local given: mut {string} = {}")
     for i, param in ipairs(calls.params) do
       writes(lines, param.type, ("p%d"):format(i), "    ", "given")
     end
-    add("    local back = Answer.ask(id, given)")
+    add("    local back = Answer.ask(lent, given)")
     for i, result in ipairs(calls.results) do
       add(("    local v%d = %s"):format(i, reads(result, "back")))
     end
