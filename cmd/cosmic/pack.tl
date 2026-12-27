@@ -209,7 +209,7 @@ function pack.page(bytes: string, dir: string): integer?, string
   local split, split_trouble = artifact.split(bytes)
   if split == nil then return nil, split_trouble end
   if split.host then
-    return nil, "it is a host program, and a page takes a portable one: `cosmic pack FILE -o OUT --with launcher` writes it"
+    return nil, "it is a host program, and a page takes a portable one: `cosmic pack FILE -o OUT --with launcher` writes that where the file keeps its launcher, and `cosmic build` without --host does"
   end
   local core, coreless = artifact.core_of(split.head, artifact.wasm_system, decode)
   if core == nil then return nil, coreless end

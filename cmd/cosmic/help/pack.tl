@@ -78,7 +78,7 @@
 --- `--page <dir>` writes, in a folder that is made if missing, what a page of
 --- the web needs to run the program. The file is a portable program that
 --- carries the core for `wasi-wasm32`; `--with launcher` makes one of a host
---- program. The files are:
+--- program that keeps its launcher. The files are:
 ---
 --- - `core.wasm`, the core, and `program.db`, the database it runs. Programs
 ---   of one cosmic have the same core, so a page loads it once for all.
