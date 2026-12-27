@@ -1,5 +1,5 @@
 --- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts]
---- [--arch system] [--rebase] [--refresh datasets]`: shows what a cosmic binary carries, or writes a
+--- [--arch system] [--rebase] [--refresh datasets] [--page dir]`: shows what a cosmic binary carries, or writes a
 --- copy that carries other parts. The file is this cosmic by default, or
 --- any program `cosmic build` wrote; `-` reads it from standard input,
 --- and `-o -` writes the copy to standard output.
@@ -8,7 +8,7 @@
 --- `launcher`, `linux-x86_64`, `linux-aarch64` and `macos-arm64`, and
 --- `wasi-wasm32`, which no system runs but a wasm program is written from.
 ---
---- With no `-o`, it prints one line for each part: its name, its state and
+--- With no `-o` and no `--page`, it prints one line for each part: its name, its state and
 --- its size. The states are:
 ---
 --- - `runs`: what starts the program. This is the launcher of a portable
@@ -42,17 +42,6 @@
 --- - A host program made with no kept parts (`cosmic build --host`) has no
 ---   launcher to add back.
 ---
---- `--page <dir>` writes, in a folder that is made if missing, what a page of
---- the web needs to run the program. The file is a portable program that
---- carries the core for `wasi-wasm32`. The files are:
----
---- - `core.wasm`, the core, and `program.db`, the database it runs. Programs
----   of one cosmic have the same core, so a page loads it once for all.
---- - `host.mjs`, the script that runs them in a web worker (its `Host`), and
----   `worker_http.mjs`, by which a page speaks HTTP to a program that listens.
---- - `launcher.bin`, all that lies before the database in the portable
----   program, for a page that gives its visitor the program as a file.
----
 --- Other changes, which go with those above:
 ---
 --- - `--rebase` writes the file's program with this cosmic's launcher and
@@ -85,6 +74,21 @@
 --- so. The bill of materials records each release (`cosmic bom list <file>`),
 --- a CA bundle that names no version by its digest, with the last version
 --- known after a `+`.
+---
+--- `--page <dir>` writes, in a folder that is made if missing, what a page of
+--- the web needs to run the program. The file is a portable program that
+--- carries the core for `wasi-wasm32`; `--with launcher` makes one of a host
+--- program. The files are:
+---
+--- - `core.wasm`, the core, and `program.db`, the database it runs. Programs
+---   of one cosmic have the same core, so a page loads it once for all.
+--- - `host.mjs`, the script that runs them in a web worker (its `Host`), and
+---   `worker_http.mjs`, whose `Incoming` and `lines` read and write the
+---   HTTP/1.1 of a program's connections.
+--- - `launcher.bin`, all that lies before the database in the portable
+---   program, for a page that gives its visitor the program as a file.
+---
+--- It goes with no other option: write a changed copy with `-o` first.
 ---
 --- It checks every byte of the file against the digest the file carries
 --- first, and refuses a damaged one, whichever part the damage is in. With

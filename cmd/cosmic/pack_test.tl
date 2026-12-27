@@ -202,6 +202,14 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   local moved = invoke.run({ "pack", tmp .. "/h", "--bom", "list" }, { cwd = tmp })
   assert(moved.code == 2 and moved.stderr:find("`cosmic bom <list|licenses|cyclonedx> <file>`", 1, true) ~= nil,
     moved.stderr)
+  -- A page takes the portable one, and nothing else with it.
+  local paged = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/site" }, { cwd = tmp })
+  assert(paged.code == 0 and Fs.read(tmp .. "/site/launcher.bin") == prefix, paged.stderr)
+  assert(assert(Fs.read(tmp .. "/site/worker_http.mjs")):find("export class Incoming", 1, true) ~= nil)
+  local of_host = invoke.run({ "pack", tmp .. "/h", "--page", tmp .. "/none" }, { cwd = tmp })
+  assert(of_host.code ~= 0 and of_host.stderr:find("--with launcher", 1, true) ~= nil, of_host.stderr)
+  local changed = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/none", "--rebase" }, { cwd = tmp })
+  assert(changed.code == 2 and changed.stderr:find("--page writes a folder", 1, true) ~= nil, changed.stderr)
   -- Standard output holds the binary alone; what refresh says goes to stderr.
   local piped = invoke.run({ "pack", tmp .. "/p", "-o", "-", "--cacert", bundle }, { cwd = tmp })
   assert(piped.code == 0 and piped.stdout:sub(1, 10) == "#!/bin/sh\n", piped.stderr)
