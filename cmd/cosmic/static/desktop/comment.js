@@ -56,10 +56,13 @@ async function told(page, range, words, place = range, seen = page.bare(words)) 
   return said(found >= 0 && text.indexOf(first, found + 1) < 0 ? `${path}, ${lines(text, found, found + 1)}` : path);
 }
 
+/** The element that holds all of `range`. */
+const around = ({commonAncestorContainer: node}) => node.nodeType === 1 ? node : node.parentElement;
+
 /** Puts the buttons beside each selection: Open for what names something, Run for a line of the shell, and Comment. `page` has `holds(node)`, the
  *  window around it; `bare(text)`, with no keys in it; `may(w)`, whether a talk can take a remark on `w`; `opens(got)`, which gives what opens the words,
  *  or null; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; `adds(id, note)` and `sends(id)`; and `lit()`, as light.js has it.
- *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, `remarks(got)`, which opens the line for a remark, `look()`, after a press on what is lit, and `chosen()`, what is selected or lit now, or null. */
+ *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, `remarks(got)`, which opens the line for a remark, `look()`, after a press on what is lit or where another piece is, and `chosen()`, what is selected or lit now, or null. */
 export function commenting(page) {
   const row = document.createElement('div'), button = (textContent, id) => Object.assign(document.createElement('button'), {textContent, id});
   const [opens, runs, comments] = [button('Open', 'open'), button('Run', 'run'), button('Comment', 'comment')];
@@ -71,11 +74,15 @@ export function commenting(page) {
     if (!got) return hide();
     // Of what is lit, Open takes the name under the press, and Run only what is one line.
     const lines = /\S\s*\n\s*\S/.test(got.raw), names = got.lit ? {...got, raw: got.name} : got;
+    // Nor is a line of prose one, but for the code in it.
+    const prose = got.lit && !got.at_code;
     const does = names.raw && names.raw.length <= NAMED_MOST && (got.lit || !lines) ? await page.opens(names).catch(() => null) : null;
     if (mine !== turn) return;
-    now = {...got, does}; opens.hidden = !does; runs.hidden = !!got.framed || !!got.w.agent || !!got.lit && lines; comments.hidden = !page.may(got.w);
+    now = {...got, does}; opens.hidden = !does; runs.hidden = !!got.framed || !!got.w.agent || !!got.lit && (lines || prose); comments.hidden = !page.may(got.w);
     row.hidden = opens.hidden && runs.hidden && comments.hidden;
     if (row.hidden) return;
+    // Above the message field of a chat, so that the person can write there.
+    row.style.setProperty('--foot', (got.w.body.querySelector(':scope > .say')?.getBoundingClientRect().top ?? got.w.body.getBoundingClientRect().bottom) + 'px');
     const box = got.field?.getBoundingClientRect(), {offsetWidth: width, offsetHeight: height} = row;
     // A field does not tell where its selection is: the buttons go to where the pointer was last, if that is in it.
     const [x, y] = !box ? [got.at.right, got.at.bottom] : pointer && pointer.x > box.left && pointer.x < box.right && pointer.y > box.top && pointer.y < box.bottom ? [pointer.x, pointer.y + 8] : [box.right, box.bottom - height - 8];
@@ -88,13 +95,16 @@ export function commenting(page) {
     row.style.top = Math.max(8, Math.min(innerHeight - height - 8, y + 6)) + 'px';
   };
   /** What is lit, with the whole line where that alone shows that a key is in it, and the name at the place of the press; `pressed` says that only what was lit by a press is meant. */
-  const lit = async pressed => { const one = page.lit(); if (!one || (pressed && !one.pressed)) return null; const {words, lines} = one, whole = page.bare(lines), seen = whole === lines || whole.includes(words) ? page.bare(words) : whole, got = await told(page, one.range, words, one.place, seen); return got && {...got, lit: true, name: one.name}; };
-  const look = async () => { const mine = ++turn, got = await (async () => await selected(page) ?? await lit(true))().catch(() => null); if (mine === turn) await show(got); };
+  const lit = async pressed => { const one = page.lit(); if (!one || (pressed && !one.pressed)) return null; const {words, lines} = one, whole = page.bare(lines), seen = whole === lines || whole.includes(words) ? page.bare(words) : whole, got = await told(page, one.range, words, one.place, seen); return got && {...got, lit: true, name: one.name, at_code: !place_of(one.range.startContainer)?.matches('.page') || !!around(one.range).closest('pre, code')}; };
+  // On a phone they stand at the foot of the window for whatever is lit, but while the person types.
+  const look = async () => { const mine = ++turn, got = await (async () => await selected(page) ?? await lit(!PHONE.matches || document.body.classList.contains('typing')))().catch(() => null); if (mine === turn) await show(got); };
   const soon = () => { clearTimeout(late); late = setTimeout(look, 200); };
   document.addEventListener('selectionchange', () => { hide(); soon(); });
   addEventListener('pointerup', event => { pointer = {x: event.clientX, y: event.clientY}; if (!row.contains(event.target)) soon(); }, true);
   // On a phone the page scrolls as the keyboard goes, and the row stands at the bottom, beside no text.
   addEventListener('scroll', () => { if (PHONE.matches) soon(); else hide(); }, true);
+  // The foot of the window is elsewhere once a keyboard has come or gone, and while the person types only a selection has buttons.
+  for (const what of [self, self.visualViewport]) what?.addEventListener('resize', () => { if (PHONE.matches) soon(); });
   // The selection stays while one is pressed.
   row.onpointerdown = row.onmousedown = event => event.preventDefault();
   const does = go => () => { const it = now; hide(); if (it) go(it); };

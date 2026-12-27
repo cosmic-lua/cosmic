@@ -84,6 +84,14 @@ end
 --- Complains of `why` and answers the exit code.
 local function undone(run: Run, why: Failure): integer
   run.complain((why.message:gsub("^git: ", ""):gsub("^github: ", "")))
+  -- What a sign-in in the browser may lack.
+  if run.to.api and run.to.token ~= "" then
+    if why.code == 401 then
+      run.complain("the sign-in to GitHub has ended: `cosmic agent key github` signs in again")
+    elseif why.code == 403 or why.code == 404 then
+      run.complain("the App that you signed in by may not be on this repository: choose it at " .. require("cosmic.agent.github_sign_in").INSTALL)
+    end
+  end
   return bare.undone
 end
 
@@ -148,7 +156,7 @@ local function origin(run: Run, repo: Git.Repo, pushes: boolean): Remote?
   local remote = remote_at(run.to, url)
   if pushes and remote.github ~= nil and run.to.token == "" then
     run.complain("GitHub takes a push only with a token: " .. (if run.to.api then
-      "type `cosmic agent key github` to keep one in this page, for the git commands of your terminal"
+      "type `cosmic agent key github` to sign in, for the git commands of your terminal"
       else "set GITHUB_TOKEN (`cosmic help git` says which token)" end))
     return nil
   end
