@@ -7,6 +7,7 @@
 
 local Codec = require("cosmic.codec")
 local Mounts = require("internal.cosmic.mounts")
+local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
 
@@ -302,6 +303,16 @@ local enum Links
   "straight"
 end
 
+--- Whether a name in `path`, or all of it, is longer than a disk takes (Linux's limits).
+local function too_long(path: string): boolean
+  if #path <= 255 then return false end
+  if #path > 4095 then return true end
+  for name in path:gmatch("[^/]+") do
+    if #name > 255 then return true end
+  end
+  return false
+end
+
 --- Where `path` leads.
 local function place(path: string, links: Links): (Place) | (nil, string, integer)
   local whole = path
@@ -319,6 +330,7 @@ local function place(path: string, links: Links): (Place) | (nil, string, intege
     return { files = nil, path = if inside ~= nil then whole else path end, node = nil, slashed = false, whole = direct }
   end
   if path:find("\0", 1, true) ~= nil then return nil, refused(sys.EINVAL) end
+  if too_long(path) then return nil, refused(Socket.ENAMETOOLONG) end
   local slashed = whole:sub(-1) == "/"
   if mount ~= nil and clean then
     -- A row for the whole path is there only where no part above it is a link.
@@ -432,6 +444,7 @@ end
 local function beside(open: Open, name: string): (string) | (nil, string, integer)
   if not is_name(name) then return nil, refused(sys.EINVAL) end
   if not open.directory then return nil, refused(sys.ENOTDIR) end
+  if #name > 255 then return nil, refused(Socket.ENAMETOOLONG) end
   local node, why, errno = open.files:held(open.id)
   if node == nil then return nil, why, errno end
   local path = node.path
@@ -439,12 +452,15 @@ local function beside(open: Open, name: string): (string) | (nil, string, intege
   return if path == "/" then "/" .. name else path .. "/" .. name end
 end
 
---- The time that a call gives, in nanoseconds; nil where it leaves the time as it is.
+--- The time that a call gives, in nanoseconds; nil where it leaves the time as it is. One before 1677 or after 2262, which
+--- they do not count, is the nearest that they do, as on a disk of macOS.
 local function given_time(seconds: integer?, ns: integer?): integer?
   if ns ~= nil and (seconds == nil or ns < 0 or ns > 999999999) then
     error("nanoseconds are from 0 to 999999999, and given with their seconds", 3)
   end
   if seconds == nil then return nil end
+  if seconds >= math.maxinteger // 1000000000 then return math.maxinteger end
+  if seconds <= math.mininteger // 1000000000 + 1 then return math.mininteger end
   return seconds * 1000000000 + (ns or 0)
 end
 
@@ -649,6 +665,8 @@ end
 
 local function calls_remove_tree(path: string): (true) | (false, string, integer)
   if path == "" then return real.remove_tree(path) end
+  -- The root goes for nobody.
+  if path:find("[^/]") == nil then return false, refused(sys.EINVAL) end
   local at, why, errno = place(path:match("^(.-)/*$") or path, "name")
   if at == nil then
     if errno == sys.ENOENT or errno == sys.ENOTDIR then return true end
@@ -656,7 +674,7 @@ local function calls_remove_tree(path: string): (true) | (false, string, integer
   end
   local files = at.files
   if files == nil then
-    return real.remove_tree(if path:find("[^/]") == nil then path else at.path end)
+    return real.remove_tree(at.path)
   end
   if at.dotted ~= nil then return false, refused(sys.EINVAL) end
   return files:remove_tree(at.path)
