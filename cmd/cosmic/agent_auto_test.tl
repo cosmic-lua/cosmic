@@ -187,7 +187,7 @@ local function test_an_act_that_is_not_sure_sends_the_model_to_the_person()
     local judged = s:judged()
     local why = assert(judged:refusal("push", "{}"))
     assert(why:find("not sure whether the user wants you to push: W", 1, true) ~= nil and
-        why:find("in their own words", 1, true) ~= nil, why)
+        why:find("together with it", 1, true) ~= nil, why)
     assert(s.notes[1] == "false push", s.notes[1])
     assert(judged:refusal("push", "{}") == why and s.asked == 1)
     on(s, "yes, push")
