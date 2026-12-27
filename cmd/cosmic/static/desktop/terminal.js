@@ -7,40 +7,8 @@ import {Talk} from './prompt.js';
 import {ends} from './sight.js';
 const PRINTED_MOST = 400_000, PART = 3000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, REPLY_MS = 500, encoder = new TextEncoder();
 
-/** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
-const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
-  .replace(/\b(tskey-|sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA)[\w-]{8,}/g, '$1…');
-
 /** The one that turns while the page loads (index.html), for a smaller wait. */
 const GALAXY = document.querySelector('.galaxy')?.cloneNode(true);
-
-/** `text` with … for all that may be a key, though some of it is none: for what leaves the tab unasked. */
-export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(-----END [^-]*-----|$)/g, '…'))
-  .replace(/(\b(?:bearer|basic)\s+)[\w.~+/=-]+/gi, '$1…').replace(/(:\/\/)\S+@/g, '$1…@').replace(/(\s(?:-u|--user)(?:[= ]\s*)?)(?=\S*:)\S+/g, '$1…').replace(/(\b(?:mysql|mariadb)\w*\s(?:.*\s)?-p)\S+/g, '$1…')
-  .replace(/\b(glpat-|npm_|AIza|sk_live_|sk_test_|rk_live_|hf_|xai-|ya29\.|eyJ)[\w.-]{8,}/g, '$1…').replace(/\b(password|login|account)\s+(?!is\b|for\b|and\b|to\b)\S{6,}/gi, '$1 …')
-  .replace(/([\w-]*(?:key|token|secret|pass|passw(?:or)?d|passwd|pwd|passphrase|auth|credential|cookie|signature)[\w-]*["']?(?:\s*[:=]|\s(?:\\\s)?)\s*)("[^"]*"?|'[^']*'?|[^\s,;&|]+)/gi, (all, name) => /[:=]\s*$/.test(name) && !/^(OLD)?PWD=/.test(name) || /^-/.test(name) ? name + '…' : all)
-  .replace(/[\w+/=.-]{20,}/g, word => /\d/.test(word) && /[a-z]/i.test(word) && !word.split(/[/.-]/).every(part => /^([a-z]{0,20}|\d{1,4})$/i.test(part)) ? '…' : word);
-/** The parts, [from, to], of each of `nodes`, the text of one block, that `bare` leaves out: also of a word that stands in several, as its colors change. */
-export function barred(nodes) {
-  const whole = nodes.map(node => node.data).join(''), safe = bare(whole), out = new Map(nodes.map(node => [node, []]));
-  if (safe === whole) return out;
-  const words = new Set(safe.split(/\s+/)), gone = [...whole.matchAll(/\S+/g)].filter(([word]) => !words.has(word)).map(({0: word, index}) => [index, index + word.length]);
-  let at = 0, first = 0;
-  for (const node of nodes) {
-    const end = at + node.data.length;
-    while (first < gone.length && gone[first][1] <= at) first++;
-    for (let i = first; i < gone.length && gone[i][0] < end; i++) out.get(node).push([Math.max(gone[i][0], at) - at, Math.min(gone[i][1], end) - at]);
-    at = end;
-  }
-  return out;
-}
-
-/** Whether `text`, which the person wrote, seems to hold a key or a password. */
-const holds_key = text => {
-  // A long word is no word, and slow to look for keys in. Those of a sentence follow these too: my account settings.
-  const said = text.replace(/\b(password|login|account|basic|bearer|author)\b:?\s+(?=[a-z]+\b)/gi, '');
-  return /\S{200,}/.test(text) || bare(said) !== said || /\b(password|passphrase|passcode|pass|secret|token|key)\b[^.?!]{0,20}?\s(?=[^\s/.]*\d)(?=[^\s/.]*[a-z])[^\s/.]{6,}/i.test(text);
-};
 
 const lines_in = node => node.textContent.split('\n').length - 1;
 /** Says how high `part`, which has `more` lines now, is until it was in sight once. */
@@ -217,18 +185,13 @@ export class Terminal {
     for (let one = this.out.lastChild; one; one = one.previousSibling)
       if (one.classList.contains('talk')) yield one; else for (let node = one.lastChild; node; node = node.previousSibling) yield node;
   }
-  /** What it shows, for `back`, but for a key that a line held: the last of the text with its colors, and of the lines typed. */
+  /** What it shows, for `back`: the last of the text with its colors, and of the lines typed. */
   kept(most = 40_000) {
     const all = [], text = [];
     let left = most;
     for (const node of this.printed()) { if (left <= 0) break; const part = words_of(node).slice(-left); left -= part.length; all.push([node.classList.contains('talk') ? 'said' : node.className, part]); }
-    // A key and its name may be in two colors, so a line is masked as a whole, and one that holds a key loses its colors.
-    const put = (name, part) => { if (text.at(-1)?.[0] === name) text.at(-1)[1] += part; else if (part) text.push([name, part]); };
-    let line = [];
-    const end = () => { const whole = line.map(([, part]) => part).join(''), said = masked(whole); if (said !== whole) put(line[0][0], said); else for (const [name, part] of line) put(name, part); line = []; };
-    for (const [name, part] of all.reverse()) for (const piece of part.split(/(?<=\n)/)) { line.push([name, piece]); if (piece.endsWith('\n')) end(); }
-    end();
-    return {text, past: this.past.slice(-200).map(masked), entered: this.entered.slice(-20).filter(line => masked(line) === line), advised: this.advised};
+    for (const [name, part] of all.reverse()) if (text.at(-1)?.[0] === name) text.at(-1)[1] += part; else if (part) text.push([name, part]);
+    return {text, past: this.past.slice(-200), entered: this.entered.slice(-20), advised: this.advised};
   }
   back({text, past, entered = [], advised = ''}) {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
@@ -337,8 +300,7 @@ export class Terminal {
   enter(line) {
     if (this.unseen && !this.asking) { this.typed = null; this.down(); return void this.program?.input(encoder.encode(line + '\n')); }
     const hidden = this.asking?.hidden;
-    // A line that holds a key is one text, which `kept` can mask.
-    const parts = !hidden && this.typed?.line === line && masked(line) === line ? this.typed.parts : null;
+    const parts = !hidden && this.typed?.line === line ? this.typed.parts : null;
     this.typed = null;
     if (parts) { this.put(this.tail, 'typed'); for (const [part, kind] of parts) this.add(Object.assign(el('span', kind ? 'h-' + kind : 'typed'), {textContent: part}), part.length); this.put('\n', ''); }
     else this.put(`${this.tail}${hidden ? '' : line}\n`, 'typed');
@@ -390,12 +352,9 @@ export class Terminal {
     this.aimed = {line: null, agent: false};
     // Ctrl-C came first, or the shell is another.
     if (this.breaks === breaks) {
-      // Shift-Enter for a line that waited is the same Enter again.
-      const again = this.warned_of === line, way = to && other && !again ? (to === 'agent' ? 'shell' : 'agent') : to;
-      const words = agent !== null && (way ? way === 'agent' : agent !== other), secret = words && !again && holds_key(line);
-      if (secret) { this.warned_of = line; this.say('\ncosmic: this may hold a key or a password, which the agent would see; Enter again sends it\n\n', 'hint'); }
+      const way = to && other ? (to === 'agent' ? 'shell' : 'agent') : to, words = agent !== null && (way ? way === 'agent' : agent !== other);
       // With no answer, or where the agent cannot take it now, the line stays: the shell never gets words that were meant for the agent.
-      if (agent === null || secret || (words && (!this.open_to_words() || talk.stopped))) { this.input.value = [line, ...this.later.splice(0).map(([one]) => one), this.input.value].join(' ').trim(); this.to = words ? 'agent' : way; }
+      if (agent === null || (words && (!this.open_to_words() || talk.stopped))) { this.input.value = [line, ...this.later.splice(0).map(([one]) => one), this.input.value].join(' ').trim(); this.to = words ? 'agent' : way; }
       else if (!words) this.queue.unshift(line);
       else {
         const since = this.since();
@@ -411,14 +370,14 @@ export class Terminal {
     for (let more; !this.holds && (more = this.later.shift());) if (this.open_to_words()) this.sends(...more); else { this.queue.push(more[0]); this.next(); }
     this.hues.draw(); this.aim();
   }
-  /** The end of what it showed since the agent last heard of it, with no key in it. */
+  /** The end of what it showed since the agent last heard of it. */
   since(most = 3000) {
     let text = '';
     for (const node of this.printed()) { if (node === this.talk.log || node === this.told || text.length >= 2 * most) break; text = words_of(node).slice(-2 * most) + text; }
     this.told = this.printed().next().value;
-    // A line that is cut may be the end of a key. A long word is no word, and slow to look for keys in.
-    if (text.length > most) text = text.slice(-most).replace(/^[^\n]*\n?/, '');
-    return bare(text.replace(/\S{200,}/g, '…')).replace(/((?:authorization|passw(?:or)?d|secret|token|api[-_ ]?key)["']?\s*[:=]).*/gi, '$1 …').replace(/\b(sshpass|redis-cli|mysql|psql)\b.*/g, '$1 …').trim();
+    text = text.trim();
+    // It begins with a whole line where there is one.
+    return text.length > most ? text.slice(-most).replace(/^[^\n]*\n/, '') : text;
   }
   /** The prompt with the star of the agent in place of the shell's sign. */
   signed() { return this.tail.replace(/\x1b\[[\d;]*m/g, '').replace(/[$%#>] ?$/, '') + '✦ '; }

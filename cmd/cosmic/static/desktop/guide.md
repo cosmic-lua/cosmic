@@ -224,7 +224,7 @@ programs that you start in that terminal then have, an agent too, until `unset T
 read -s -p 'Token: ' TOKEN; export TOKEN
 ```
 
-The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. Before it opens a site or reaches a host, a small model weighs that by what you asked for (auto mode), and you are asked where it is not sure; `cosmic desktop hosts auto off` has you asked each time. If your desktop is stored, “Was this wrong?” beside a decision tells the owner of the store, who alone can read what you send. The rest of the desktop is free to it. A text that you had not saved stays with its window when that closes, and what was in a file before it changed it stays in `.old/`:
+The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads all that the windows hold, a key that you print too. Before it opens a site or reaches a host, a small model weighs that by what you asked for (auto mode), and you are asked where it is not sure; `cosmic desktop hosts auto off` has you asked each time. If your desktop is stored, “Was this wrong?” beside a decision tells the owner of the store, who alone can read what you send. The rest of the desktop is free to it. A text that you had not saved stays with its window when that closes, and what was in a file before it changed it stays in `.old/`:
 
 ```sh
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
@@ -328,7 +328,7 @@ Open.run({}, { { name = "Block", match = [[(?ms)^local function .*?^end$]] } })
 
 A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that
 is not saved. `grep -il heron /dev/windows/*/body` finds an old talk, `open k7f2` brings that window back, and `rm -r /dev/windows/k7f2`
-removes it for good. What looks like a key is not shown there.
+removes it for good.
 
 The bar of `open chat` lists the models, and `cosmic agent model` does too: the one that you choose answers from then on.
 
