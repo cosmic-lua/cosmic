@@ -225,7 +225,8 @@ a database can be a file of a volume, with SQLite's locks taken on a file of the
 that [`cosmic.child`] starts mounts its parent's volumes before its main module runs, from a variable of its environment.
 A database that [`cosmic.sqlite`] opens with a key has another VFS under SQLite ([`core/sealed_vfs.c`]), which seals each page
 and each frame of the log and the journal as it goes to disk, bound to its place. A volume passes its key on and knows no
-more of it. A child gets the keys of its parent's volumes through a pipe, as others can read an environment.
+more of it. A child gets the keys of its parent's volumes through a pipe, as others can read an environment. In a page,
+[`core/wasm/passkey.mjs`] makes such a key from a passkey, and the page gives it to the program.
 A large program need not come whole before it starts: `cosmic pack --page`
 lays its database out in parts, what a start loads first
 ([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
@@ -2394,6 +2395,7 @@ with the status `proposed`.
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
+[`core/wasm/passkey.mjs`]: ../core/wasm/passkey.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
