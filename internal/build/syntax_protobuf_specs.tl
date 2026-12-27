@@ -184,7 +184,7 @@ local function options_into(e: Ast.Exp, entry: Entry): boolean, string
     if key == "default" then
       entry.default = value
     elseif key ~= "packed" and key ~= "implicit" then
-      return false, ("%q is no option: they are `packed`, `implicit` and `default`"):format(key)
+      return false, ("%q is not an option: use `packed`, `implicit` or `default`"):format(key)
     elseif value.kind ~= "Boolean" then
       return false, ("`%s` is written `%s = true` or `%s = false`"):format(key, key, key)
     elseif key == "packed" then
@@ -224,7 +224,7 @@ local function entry_of(chunk: Ast.Chunk, schema: string, name: string, value: A
     local path: Ast.Exp = named
     while path.kind == "Field" do path = path.object end
     if path.kind ~= "Name" then
-      return nil, ("%s.%s takes its codec by name, `CODEC` or `Module.CODEC`: bind another to a local"):format(schema,
+      return nil, ("%s.%s takes its codec by name, `CODEC` or `Module.CODEC`: bind other expressions to a local"):format(schema,
         helper)
     end
     codec = text_of(chunk, Node.base(named).first, Node.base(named).last)
@@ -344,7 +344,7 @@ local function kind_of(schema: string, entry: Entry, shape: Shape, target: Types
         return nil, ("%s.self is for a field of the record's own type"):format(schema)
       end
     elseif helper ~= "message" then
-      return nil, ("a record's entry names its codec: %s.message(%d, CODEC), or %s.self(%d) for the record's own"):format(
+      return nil, ("a record's entry names its codec: %s.message(%d, CODEC), or %s.self(%d) for the record itself"):format(
         schema, entry.number, schema, entry.number)
     end
     kind = "message"
@@ -387,7 +387,7 @@ local function default_of(e: Ast.Exp, kind: Kind): string?, string
   elseif kind == "bytes" or kind == "string" then
     if e.kind == "String" then
       if kind == "string" and utf8.len(e.value) == nil then
-        return nil, "the default is no UTF-8"
+        return nil, "the default is not valid UTF-8"
       end
       return quoted_bytes(e.value), ""
     end
@@ -402,11 +402,11 @@ local function default_of(e: Ast.Exp, kind: Kind): string?, string
     end
     if value ~= nil then
       if value ~= value or value == math.huge or value == -math.huge then
-        return nil, "the default is no finite number"
+        return nil, "the default is not a finite number"
       end
       -- A `float` is written in 32 bits, so a default it cannot hold would read back as another number.
       if kind == "float" and string.unpack("<f", string.pack("<f", value)) ~= value then
-        return nil, ("the default %.17g is no float's value: write the one a float holds"):format(value)
+        return nil, ("the default %.17g is not an exact float: write a value a float holds"):format(value)
       end
       local text = ("%.17g"):format(value)
       if text:find("[%.eE]") == nil then text = text .. ".0" end
@@ -599,8 +599,10 @@ local function gen_message(chunk: Ast.Chunk, schema: string, spelled: string, de
     string?, string
   local body = decl.body
   if body == nil then return nil, "a declaration the checker did not resolve" end
-  if body.array ~= nil then return nil, "a record that is also an array is no message" end
-  if #body.supers > 0 then return nil, "a record that implements an interface is no message" end
+  if body.array ~= nil then return nil, "a record that is also an array cannot be a message" end
+  if #body.supers > 0 then
+    return nil, "a record that implements an interface cannot be a message"
+  end
   if fields.kind ~= "Table" then return nil, "the fields must be a table written in the call" end
   local entries: mut {string: Entry} = {}
   local order: mut {string} = {}
@@ -611,7 +613,7 @@ local function gen_message(chunk: Ast.Chunk, schema: string, spelled: string, de
     local entry, why = entry_of(chunk, schema, name, value)
     if entry == nil then return nil, name .. ": " .. why end
     if entry.number < 1 or entry.number > MAX_NUMBER then
-      return nil, ("%s: %d is no field number: they are 1 to %d"):format(name, entry.number, MAX_NUMBER)
+      return nil, ("%s: %d is not a valid field number: use 1 to %d"):format(name, entry.number, MAX_NUMBER)
     end
     if entry.number >= 19000 and entry.number <= 19999 then
       return nil, ("%s: %d is a number the format reserves (19000 to 19999)"):format(name, entry.number)
@@ -625,7 +627,7 @@ local function gen_message(chunk: Ast.Chunk, schema: string, spelled: string, de
   for _, field in ipairs(body.fields) do
     declared[field.name] = field
     if field.name:match("^[%a_][%w_]*$") == nil or KEYWORDS[field.name] == true then
-      return nil, ("%s: a field of this name cannot be named in the code the build writes: rename it"):format(
+      return nil, ("%s: this field name cannot be used in generated code: rename it"):format(
         field.name)
     end
     local shape, why = shape_of(field.type, field.omittable == true)
@@ -660,8 +662,8 @@ local function gen_message(chunk: Ast.Chunk, schema: string, spelled: string, de
     local kind, why = kind_of(schema, entry, shape, decl)
     if kind == nil then return nil, name .. ": " .. why end
     if g.keeps and kind == "enum" and shape.repeated then
-      return nil, name .. ": a repeated enum cannot keep the place of a number the enum does not name, and the " ..
-        "record keeps what it does not understand: declare the field `{integer}`"
+      return nil, name .. ": a repeated enum cannot preserve the position of an unknown value in a record that keeps " ..
+        "unknown fields: declare the field `{integer}`"
     end
     if kind == "message" and entry.helper == "message" then
       local theirs = assert(shape.decl, "a record's shape holds its declaration").body
@@ -669,8 +671,8 @@ local function gen_message(chunk: Ast.Chunk, schema: string, spelled: string, de
       for _, inner in ipairs(inside) do
         local held, _ = shape_of(inner.type, inner.omittable == true)
         if held ~= nil and held.decl == decl then
-          return nil, ("%s: %s and %s hold each other, and the code for one cannot name the other's before it " ..
-            "is made: a message that holds itself is written with %s.self"):format(name, decl.name,
+          return nil, ("%s: %s and %s hold each other, so neither codec can refer to the other before it exists: " ..
+            "write a self-referencing message with %s.self"):format(name, decl.name,
               assert(shape.decl).name, schema)
         end
       end
@@ -779,11 +781,11 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
         UNRESOLVED_ON_PURPOSE)
       if stray ~= nil then
         local member = stray.member
-        return RecordCalls.refused(read, stray.node, ("%s: read other than as a call written Schema.%s(\"Name\", { ... }), " ..
-          "which the build completes; written so, the build writes no codec for it and it raises when it runs"):format(member,
+        return RecordCalls.refused(read, stray.node, ("%s: must be called as Schema.%s(\"Name\", { ... }) so the build can complete it; " ..
+          "otherwise the build generates no codec and the call raises at run time"):format(member,
             member),
-          ("bind %s at the module's top level and call Schema.%s(\"Name\", { ... }) there; a use that means to fail at run " ..
-            "time ends its first line in `%s`"):format(SCHEMA, member, UNRESOLVED_ON_PURPOSE))
+          ("bind %s at the module's top level and call Schema.%s(\"Name\", { ... }) there; to fail intentionally at run " ..
+            "time, end its first line with `%s`"):format(SCHEMA, member, UNRESOLVED_ON_PURPOSE))
       end
     end
     if top == nil then
@@ -866,7 +868,7 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
       local at = target.type
       local wanted = if what == "message_of" then "record" else "enum" end
       if at.tag ~= "named" or at.decl.kind ~= wanted then
-        return refused(("it is no %s"):format(wanted), named_fix)
+        return refused(("it is not of kind %s"):format(wanted), named_fix)
       end
       if fields == nil or not (fields.kind == "Table") then
         return refused("its second argument must be a table written in the call",

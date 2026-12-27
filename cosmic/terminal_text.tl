@@ -59,7 +59,7 @@ local function strict_utf8(text: string): string
       return table.concat(out)
     end
     out[#out + 1] = text:sub(i, at - 1)
-    local lead = assert(text:byte(at), "find answers a byte's index")
+    local lead = assert(text:byte(at), "find returns a byte's index")
     -- The lead byte gives the length, never utf8.offset, which steps past
     -- any continuation bytes that follow the character as well.
     local width = if utf8.len(text, at, at) ~= 1 then 1 elseif lead < 0xE0 then 2 elseif lead < 0xF0 then 3 else 4 end

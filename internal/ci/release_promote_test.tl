@@ -140,7 +140,7 @@ local function test_an_already_promoted_release_is_left_alone()
   local client, seen = fake(list(release(1, "20261204-" .. older_sha, true, "2026-12-04T10:00:00Z"),
     release(2, tag, false, "2026-12-05T10:00:00Z")))
   local said = ReleasePromote.promote(context(client))
-  assert(said:find("no prerelease: nothing to do", 1, true), said)
+  assert(said:find("not a prerelease: nothing to do", 1, true), said)
   assert(#seen.calls == 5, table.concat(seen.calls, "|"))
 end
 

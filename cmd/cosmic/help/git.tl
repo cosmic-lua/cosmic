@@ -52,14 +52,14 @@ local command: Flags.Command = {
       about = "copy a repository",
       spec = {
         ["--depth"] = { value = "n", about = "bring the newest n commits only", integer = { min = 1 } },
-        ["--branch"] = { value = "name", aliases = { "-b" }, about = "the branch to check out" },
+        ["--branch"] = { value = "name", aliases = { "-b" }, about = "check out this branch" },
       },
     },
     init = {
       usage = "[options] [dir]",
       about = "make an empty repository",
       spec = {
-        ["--initial-branch"] = { value = "name", aliases = { "-b" }, about = "the name of its first branch",
+        ["--initial-branch"] = { value = "name", aliases = { "-b" }, about = "name its first branch",
           default = "main" },
       },
     },
@@ -70,7 +70,7 @@ local command: Flags.Command = {
       about = "print the commits, newest first",
       spec = {
         ["-n"] = { value = "n", about = "how many", integer = { min = 1 }, default = "20" },
-        ["--oneline"] = { about = "one line for each" },
+        ["--oneline"] = { about = "print one line per commit" },
       },
     },
     add = { usage = "<path>...", about = "stage files" },
@@ -78,7 +78,7 @@ local command: Flags.Command = {
       usage = "[options]",
       about = "commit what is staged",
       spec = {
-        ["-m"] = { value = "text", aliases = { "--message" }, about = "the message; given again, a further paragraph" },
+        ["-m"] = { value = "text", aliases = { "--message" }, about = "set the commit message; repeat for another paragraph" },
         ["-a"] = { aliases = { "--all" }, about = "stage each tracked file that changed first" },
       },
     },
@@ -103,22 +103,22 @@ local command: Flags.Command = {
     push = {
       usage = "[options] [origin [branch]]",
       about = "send your commits",
-      spec = { ["-u"] = { aliases = { "--set-upstream" }, about = "taken as git takes it: the remote is always origin" } },
+      spec = { ["-u"] = { aliases = { "--set-upstream" }, about = "accept as git does: the remote is always origin" } },
     },
     pr = {
       usage = "[options]",
       about = "push the branch and open a pull request",
       spec = {
-        ["--title"] = { value = "text", about = "its title: the last commit's first line where not given" },
-        ["--body"] = { value = "text", about = "its description: the rest of that commit's message where not given" },
-        ["--base"] = { value = "branch", about = "the branch to merge into: the remote's default where not given" },
+        ["--title"] = { value = "text", about = "set the title (default: the last commit's first line)" },
+        ["--body"] = { value = "text", about = "set the description (default: the rest of that commit's message)" },
+        ["--base"] = { value = "branch", about = "set the branch to merge into (default: the remote's default)" },
         ["--draft"] = { about = "open it as a draft" },
       },
     },
     config = {
       usage = "[options] <user.name|user.email> <value>",
-      about = "say who commits",
-      spec = { ["--global"] = { about = "for every repository of yours" } },
+      about = "set who commits",
+      spec = { ["--global"] = { about = "set for all your repositories" } },
     },
   },
 }

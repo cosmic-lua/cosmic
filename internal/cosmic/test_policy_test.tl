@@ -41,7 +41,7 @@ end
 local function test_any_limit_is_not_yet_taken_and_none_is_no_limit()
   assert(TestPolicy.declared({ limits = {} }))
   local _, why = TestPolicy.declared({ limits = { processes = 4 } })
-  assert(why:find("^limits is not yet taken"), why)
+  assert(why:find("^limits is not supported yet"), why)
 end
 
 local function test_a_timeout_is_held_to_an_hour()

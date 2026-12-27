@@ -351,7 +351,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local prefix = parsed.values["--commit"]
   if prefix ~= nil then
     if #prefix < 7 or #prefix > 40 or prefix:find("[^%x]") ~= nil then
-      return refuse("--commit wants 7 to 40 hex digits, not " .. bare.shown(prefix))
+      return refuse("--commit takes 7 to 40 hex digits, not " .. bare.shown(prefix))
     end
     prefix = prefix:lower()
   end
@@ -360,7 +360,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local system = parsed.values["--system"]
   if system ~= nil then
     if system:find("^[a-z0-9][a-z0-9_-]*$") == nil then
-      return refuse("--system wants a system as `cosmic pack --arch` names it, linux-x86_64 say, not " ..
+      return refuse("--system takes a system as `cosmic pack --arch` names it, such as linux-x86_64, not " ..
           (if system == "" then "an empty one" else system end))
     end
     asset = portable .. "-" .. system
@@ -375,7 +375,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       if day ~= nil then ns = day + Clock.seconds(86400) - 1 end
     end
     if ns == nil then
-      return refuse("--until wants an RFC 3339 time or a date, not " .. bare.shown(until_text))
+      return refuse("--until takes an RFC 3339 time or a date, not " .. bare.shown(until_text))
     end
     until_ns = ns
   end
@@ -406,7 +406,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local directory_status, _ = Fs.status(launcher)
     local directory = directory_status ~= nil and directory_status.is_dir
     if launcher:sub(-1) == "/" or directory == true then
-      return refuse(launcher .. " is a directory: it takes the file to write the launcher to")
+      return refuse(launcher .. " is a directory: give the file to write the launcher to")
     end
     -- A device or `/dev/stdout` has no directory beside it for the pin.
     local in_place, _ = Fs.in_place(launcher)
@@ -550,7 +550,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
         end
       end
       if #tags > max_tags then
-        return nil, plural.count(#tags, "tag") .. " are of commits starting with " .. prefix .. "; give more of it"
+        return nil, plural.count(#tags, "tag") .. " match commits starting with " .. prefix .. "; give a longer prefix"
       end
       for _, tag in ipairs(tags) do
         local r, why = release_of(tag)
@@ -634,7 +634,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if release == nil then
     local where = ""
     if prefix ~= nil then
-      where = ", among the tags of commits starting " .. prefix
+      where = ", among the tags of commits starting with " .. prefix
     end
     if until_text ~= nil then where = where .. ", published by --until " .. until_text end
     return fail("no release matches" .. where)
@@ -642,7 +642,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local second = found[2]
   if prefix ~= nil and second ~= nil then
     return undone("the commits of two releases start with " .. tostring(prefix) .. ", " .. release.commit ..
-        " and " .. second.commit .. "; give more of it")
+        " and " .. second.commit .. "; give a longer prefix")
   end
 
   --- The release's file `name`, whole, or nil and a [`Miss`]: [`bare.undone`] when it could not be
@@ -679,7 +679,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local source, decode_trouble = Shape.decode_into(source_text, SOURCE.spec)
   if source == nil then
-    return fail(release.tag .. ": source.json is no source record: " .. tostring(decode_trouble))
+    return fail(release.tag .. ": source.json is not a source record: " .. tostring(decode_trouble))
   end
   if source.commit ~= release.commit then
     return fail(release.tag .. ": source.json names commit " .. source.commit)

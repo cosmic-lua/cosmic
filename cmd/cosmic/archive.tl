@@ -749,8 +749,8 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local moved = apply_steps(tree, dest, stage .. "/aside", steps, written, plan, why_of)
   if moved.outcome.why ~= "" then
     if not moved.whole then
-      return fail(bare.undone, moved.outcome.why .. "; the move could not be entirely undone: " .. dest ..
-          " holds what is left of it, and " .. stage .. "/aside the replaced files that were not put back")
+      return fail(bare.undone, moved.outcome.why .. "; could not fully undo the move: " .. dest ..
+          " holds the remaining files, and " .. stage .. "/aside holds the replaced files that could not be restored")
     end
     return give_up(moved.outcome)
   end
@@ -891,7 +891,7 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
       if target == nil then return fail(bare.undone, tostring(target_why)) end
       item.target = target
     elseif st.kind ~= "dir" then
-      return fail(bare.undone, full .. ": neither a file, a directory nor a symlink")
+      return fail(bare.undone, full .. ": not a file, directory, or symlink")
     end
     by_name[name] = item
     return nil
@@ -927,7 +927,7 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
       if listed == nil then return nil, fail(bare.undone, tostring(walk_why)) end
       local stray = odd[1]
       if stray ~= nil then
-        return nil, fail(bare.undone, given .. "/" .. stray .. ": neither a file, a directory nor a symlink")
+        return nil, fail(bare.undone, given .. "/" .. stray .. ": not a file, directory, or symlink")
       end
       for _, relative in ipairs(listed) do
         seen[#seen + 1] = { relative = relative, kind = "file" }
@@ -945,8 +945,8 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   table.sort(names)
   local own_output = left_out[1]
   if #names == 0 and own_output ~= nil then
-    return nil, fail(bare.undone, own_output .. ": the archive being written is the only path given, and it is left out of itself; " ..
-        "name a file or directory to put in it")
+    return nil, fail(bare.undone, own_output .. ": the output archive is skipped and no other paths were given; " ..
+        "give a file or directory to archive")
   end
   local items: mut {Item} = {}
   for _, name in ipairs(names) do
@@ -1122,7 +1122,7 @@ verb.spec = {
   tests = { "cmd.cosmic.archive_test", "cmd.cosmic.archive_tool_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, a name JSON cannot hold, or an archive it refused to unpack.",
+  exits = "`archive` prints its listing or the paths it writes. It exits 0 on success. It exits 1 for a missing member or files it would overwrite. It exits 2 if it refuses the command line. It exits 5 for a file it cannot read, pack, or write, a name JSON cannot represent, or an archive it refuses to unpack.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/archive_test.tl)",
 }
 

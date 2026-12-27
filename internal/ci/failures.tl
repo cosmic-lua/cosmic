@@ -117,7 +117,7 @@ function Failures.keep(phase: string, text: string, unbuilt?: boolean)
   if #lines == 0 then return end
   local seams = Seams.calls()
   local actions = seams.env_get("GITHUB_ACTIONS") == "true"
-  local said = "\n" .. phase .. " failed; what it said of that:\n"
+  local said = "\n" .. phase .. " failed; what it reported:\n"
   for index, line in ipairs(lines) do
     said = said .. line .. "\n"
     if actions and index <= annotated then
@@ -215,7 +215,7 @@ function Failures.command(_words: {string}): integer
   if text == nil or text == "" then
     said = "failures: no step kept a line that says what failed; read the failed step's log\n"
   else
-    said = "failures: what the failed steps said of it, again:\n" .. text
+    said = "failures: summary of what the failed steps reported:\n" .. text
   end
   local names, _ = Fs.list(running_directory())
   local numbered: mut {integer} = {}
@@ -228,7 +228,7 @@ function Failures.command(_words: {string}): integer
     local running, _ = seams.fs_read(running_directory() .. "/" .. tostring(n))
     local phase, out, err = (running or ""):match("^([^\n]+)\n([^\n]+)\n([^\n]+)\n$")
     if phase ~= nil and out ~= nil and err ~= nil then
-      said = said .. "failures: the job was ended while " .. phase .. " ran; the end of what it said:\n"
+      said = said .. "failures: the job was ended while " .. phase .. " was running; end of its output:\n"
       for _, path in ipairs({ out, err }) do
         local kept, _ = seams.fs_read(path)
         if kept ~= nil and kept ~= "" then

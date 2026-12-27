@@ -151,7 +151,7 @@ end
 ---     local der = assert(X509.ecdsa_der(raw))
 function X509.ecdsa_der(raw: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
   if #raw == 0 or #raw % 2 ~= 0 then
-    return nil, Failure.new(("x509: a raw ECDSA signature is R and S of one size each; its length in bytes is %d"):format(
+    return nil, Failure.new(("x509: a raw ECDSA signature is R and S of equal size; its length in bytes is %d"):format(
       #raw))
   end
   local half = #raw // 2

@@ -56,8 +56,8 @@ deploy.command = {
   usage = "[--plan] [--secret <NAME>]... [--delete <kind/name>]",
   spec = {
     ["--plan"] = { about = "say what would be done, and change nothing" },
-    ["--secret"] = { value = "NAME", about = "set this secret anew, to the value of the variable here; repeat for more" },
-    ["--delete"] = { value = "kind/name", about = "delete worker/NAME, d1/NAME or kv/NAME, which the app no longer has, with all that it holds" },
+    ["--secret"] = { value = "NAME", about = "update this secret from the local environment variable; repeat for more" },
+    ["--delete"] = { value = "kind/name", about = "delete worker/NAME, d1/NAME or kv/NAME not in the app, along with all its data" },
   },
 }
 
@@ -83,7 +83,9 @@ end
 
 --- What the line asks for, or nil and why it is refused.
 local function asked_of(line: Flags.Parsed, app: Cloudflare.App): Asked?, string
-  if #line.words > 0 then return nil, "it takes no words, as the program says what goes" end
+  if #line.words > 0 then
+    return nil, "takes no positional arguments; the program defines what to deploy"
+  end
   local secrets: mut {string:boolean} = {}
   for _, worker in ipairs(app.workers) do
     for _, secret in ipairs(worker.secrets or {}) do
@@ -100,7 +102,9 @@ local function asked_of(line: Flags.Parsed, app: Cloudflare.App): Asked?, string
   end
   local delete = line.values["--delete"]
   if delete ~= nil then
-    if line.set["--plan"] == true or next(anew) ~= nil then return nil, "--delete goes alone" end
+    if line.set["--plan"] == true or next(anew) ~= nil then
+      return nil, "--delete cannot be combined with other flags"
+    end
     -- Somebody else gives a store any name.
     if delete:match("^worker/[a-z0-9_-]+$") == nil and delete:match("^d1/.") == nil and delete:match("^kv/.") == nil then
       return nil, "--delete takes worker/NAME, d1/NAME or kv/NAME, not '" .. delete .. "'"
@@ -128,7 +132,7 @@ local function content_of(io: deploy.Io, worker: Cloudflare.Worker): Content?, s
   end
   local name = ("/" .. path):match("/cmd/([^/]+)/?$")
   if name == nil then
-    return nil, "a program is a directory as cmd/hello, not '" .. path .. "'"
+    return nil, "a program must be a directory like cmd/hello, not '" .. path .. "'"
   end
   local parts: mut {remote.Part} = {}
   for _, script in ipairs(SCRIPTS) do
@@ -200,22 +204,22 @@ end
 local function set_address(io: deploy.Io, name: string, open: boolean): string
   local said = remote.ask(io.send, { method = "POST", path = "/workers/scripts/" .. name .. "/subdomain", content_type = "application/json",
     body = '{"enabled":' .. tostring(open) .. ',"previews_enabled":false}' })
-  return if said.body == nil then "its address is not as the app says: " .. said.why else "" end
+  return if said.body == nil then "its workers.dev address could not be updated: " .. said.why else "" end
 end
 
 --- Deletes `what`, as `d1/notes`, unless something uses it: "", or why not.
 local function delete(io: deploy.Io, app: Cloudflare.App, what: string): string
   local kind, name = what:match("^(%w+)/(.*)$")
   local store: plan.Kind? = if kind == "d1" then "d1" elseif kind == "kv" then "kv" else nil end
-  if name == nil then return what .. " is nothing to delete" end
+  if name == nil then return what .. " is not a valid target to delete" end
   for _, worker in ipairs(app.workers) do
     if store == nil and worker.name == name then
-      return "the app has the Worker " .. name .. ": take it out first"
+      return "the app has the Worker " .. name .. ": remove it first"
     end
     if store ~= nil then
       for _, used in pairs(plan.stores_of(worker, store)) do
         if used == name then
-          return "the app has " .. what .. ", in the Worker " .. worker.name .. ": take it out first"
+          return "the app has " .. what .. ", in the Worker " .. worker.name .. ": remove it first"
         end
       end
     end
@@ -226,7 +230,7 @@ local function delete(io: deploy.Io, app: Cloudflare.App, what: string): string
     local there = actual.workers[name]
     if there == nil then return "the account has no Worker " .. name end
     if there.marks.app ~= app.name then
-      return "the Worker " .. name .. " is of " .. (if there.marks.app == "" then "no app" else "the app " .. there.marks.app end) .. ", not of " .. app.name
+      return "the Worker " .. name .. " belongs to " .. (if there.marks.app == "" then "no app" else "the app " .. there.marks.app end) .. ", not to " .. app.name
     end
     local said = remote.ask(io.send, { method = "DELETE", path = "/workers/scripts/" .. name })
     return if said.body == nil then said.why else "" end
@@ -285,7 +289,7 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
     if (io.env[variable] or "") == "" then return undone(variable .. " is not set") end
   end
   if io.env["CLOUDFLARE_ACCOUNT_ID"]!:match("^%x+$") == nil then
-    return undone("CLOUDFLARE_ACCOUNT_ID is no account's id")
+    return undone("CLOUDFLARE_ACCOUNT_ID is not a valid account id")
   end
   local what = asked.delete
   if what ~= nil then

@@ -96,7 +96,7 @@ stdin
 1
 + echo in
 $ nope; echo $?; type ls cd; help pwd | head -1; ls --nope; echo $?
-sh: nope: command not found; `help` lists the shell's own
+sh: nope: command not found; run `help` to list commands
 127
 ls is a command of cosmic's
 cd is a command of the shell

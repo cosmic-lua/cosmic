@@ -60,7 +60,7 @@ function ChecksSeal.seal(path: string, since_s?: integer): ChecksSeal.Said
   if counted == nil then return refused(tostring(counted_trouble)) end
   local first = counted[1]
   local rows = if first ~= nil then first:integer(1) else 0 end
-  if rows == 0 then return refused("no row the run used") end
+  if rows == 0 then return refused("no rows used by the run") end
   for _, sql in ipairs({ "VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)", "PRAGMA journal_mode = DELETE" }) do
     local ok, why = db:exec(sql)
     if not ok then return refused(sql .. ": " .. tostring(why)) end

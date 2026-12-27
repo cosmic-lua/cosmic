@@ -359,7 +359,7 @@ function Rand.uuid_maker(
     local bytes, trouble = draw_bytes(count)
     if bytes == nil then return nil, trouble end
     if #bytes ~= count then
-      return nil, Failure.new(("rand: uuid: the entropy source answered a string of length %d, not %d"):format(#bytes, count))
+      return nil, Failure.new(("rand: uuid: the entropy source returned a string of length %d, not %d"):format(#bytes, count))
     end
     return bytes
   end
@@ -376,7 +376,7 @@ function Rand.uuid_maker(
     end
     local ns = read_clock()
     if ns < 0 then
-      return nil, Failure.new(("rand: uuid: the clock reads %d ns, before 1970, which version 7 has no room for"):format(ns))
+      return nil, Failure.new(("rand: uuid: the clock reads %d ns, before 1970, which version 7 cannot encode"):format(ns))
     end
     local tail, trouble = drawn(8)
     if tail == nil then return nil, trouble end

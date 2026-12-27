@@ -16,7 +16,7 @@ function sandboxed_fixture.skip_if_unsandboxed(text: string)
   if assert(sys.uname()).sysname == "Linux" then
     Test.skip(confine.unsandboxed_reason(text), "nest")
   end
-  Test.skip("this platform sandboxes no worker")
+  Test.skip("this platform does not sandbox workers")
 end
 
 return sandboxed_fixture

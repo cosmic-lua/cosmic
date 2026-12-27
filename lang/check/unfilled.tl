@@ -359,7 +359,7 @@ function Unfilled.fill_store(ctx: Ctx, id: integer, value: Type, appends: boolea
   local k = if key ~= nil then key() else ctx.invalid end
   if k.tag ~= "invalid" and nilable(k) then
     report(ctx, "literal_needs_type", assert(ctx.unfilled[id], "unfilled"), "the key of the first store in this table is " ..
-        Context.tq(ctx, k) .. ", which may be nil and is no key of a map", FIX, { show(ctx, k) })
+        Context.tq(ctx, k) .. ", which may be nil and is not a key of a map", FIX, { show(ctx, k) })
   end
   if k.tag == "invalid" or nilable(k) then
     fill(ctx, id, ctx.invalid)
@@ -371,7 +371,7 @@ function Unfilled.fill_store(ctx: Ctx, id: integer, value: Type, appends: boolea
     fill(ctx, id, store:map(TableLiterals.widened(ctx, k, nil), element, true))
   else
     report(ctx, "literal_needs_type", assert(ctx.unfilled[id], "unfilled"), "the key of the first store in this table is " ..
-        Context.tq(ctx, k) .. ", which is no key of a map", FIX, { show(ctx, k) })
+        Context.tq(ctx, k) .. ", which is not a key of a map", FIX, { show(ctx, k) })
     fill(ctx, id, ctx.invalid)
   end
 end

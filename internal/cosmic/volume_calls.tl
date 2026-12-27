@@ -473,7 +473,7 @@ end
 --- they do not count, is the nearest that they do, as on a disk of macOS.
 local function given_time(seconds: integer?, ns: integer?): integer?
   if ns ~= nil and (seconds == nil or ns < 0 or ns > 999999999) then
-    error("nanoseconds are from 0 to 999999999, and given with their seconds", 3)
+    error("nanoseconds must be 0 to 999999999 and require seconds", 3)
   end
   if seconds == nil then return nil end
   if seconds >= math.maxinteger // 1000000000 then return math.maxinteger end

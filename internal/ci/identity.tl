@@ -108,9 +108,9 @@ local function sign_in_once(env: {string:string}, host: Identity.Host, file: str
   if response == nil then return false, trouble end
   if response.status ~= 200 then return false, "HTTP " .. tostring(response.status) end
   local answer, unread = Json.decode_object(response.body)
-  if answer == nil then return false, "the answer is no JSON object: " .. tostring(unread) end
+  if answer == nil then return false, "the response is not a JSON object: " .. tostring(unread) end
   local token = answer["value"]
-  if not token is string or token == "" then return false, "the answer names no token" end
+  if not token is string or token == "" then return false, "the response has no token" end
   local access, untraded = host.trade(env, token)
   if access == nil then return false, untraded end
   -- On a line of its own, whatever the command has written: GitHub reads no mask within a line.

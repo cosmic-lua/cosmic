@@ -268,7 +268,7 @@ local function test_a_session_with_a_server_at_a_socket_runs_unheld(tmp: string)
   assert(Fs.write(config, '{"servers": {"player": {"socket": "/run/player.sock"}}}'))
   local ran = agent(tmp, { "ask", "--mcp", config, "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
   assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
-  assert(ran.err:find("runs unheld: the MCP server player is reached at a socket", 1, true) ~= nil, ran.err)
+  assert(ran.err:find("runs unheld: the MCP server player uses a socket", 1, true) ~= nil, ran.err)
 end
 
 --- A policy or an MCP config that cannot be read refuses the session before it starts, rather than let it go on
@@ -811,7 +811,7 @@ local function test_a_chat_turns_auto_mode_on_and_off(tmp: string)
   end, nil, "/auto\nfirst\n/auto off please\n/auto on\nsecond\n")
   assert(ran.code == 0 and turns == 4 and judges == 1, tostring(turns) .. " " .. tostring(judges) .. ": " .. ran.err)
   assert(ran.out:find("asked 0", 1, true) ~= nil and ran.out:find("asked 1", 1, true) ~= nil, ran.out)
-  local off, bad, on = ran.err:find("auto mode is off: each new host stays closed", 1, true), ran.err:find("/auto takes on or off", 1, true), ran.err:find("auto mode is on", 1, true)
+  local off, bad, on = ran.err:find("auto mode is off: each new host stays closed", 1, true), ran.err:find("/auto takes on, off", 1, true), ran.err:find("auto mode is on", 1, true)
   assert(off ~= nil and bad ~= nil and on ~= nil and off < bad and bad < on, ran.err)
 end
 
@@ -864,7 +864,7 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   -- That reading would do is said only where the judge may open it, and it is closed.
   assert(second:find("Auto mode may open", 1, true) == nil, second)
   assert(select(2, seen[5]!:gsub("Auto mode may open", "")) == 1, seen[5])
-  assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
+  assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("continuing", 1, true) == nil, ran.err)
 end
 
 --- A session that does not start with a path it was granted goes on without it, and without one opened before that is gone.
@@ -889,8 +889,8 @@ local function test_a_session_goes_on_without_a_path_it_does_not_start_with(tmp:
       input = { code = 'Host.request_access("../home/' .. (if #mine == 1 then "keep" else "data" end) .. '", "r")' } } }, stop_reason = "tool_use" }))
   end)
   assert(ran.code == 0 and #mine == 3 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
-  assert(ran.err:find("the session goes on without [^\n]*home/keep:r, which is gone") ~= nil and
-      ran.err:find("the session goes on without [^\n]*home/data:r, which is gone") ~= nil, ran.err)
+  assert(ran.err:find("continuing without [^\n]*home/keep:r, which is gone") ~= nil and
+      ran.err:find("continuing without [^\n]*home/data:r, which is gone") ~= nil, ran.err)
 end
 
 --- What a chat on a terminal asks about paths: a yes opens one, however long it took, and once it is open nobody is asked

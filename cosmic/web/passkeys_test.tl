@@ -456,12 +456,12 @@ local function test_a_handle_past_64_bytes_raises()
     local client = browser(rig.app)
     -- passkeys' own words, which name the user function, not webauthn's below them.
     Test.raises(function() post(client, "/register/begin", nil, { ["X-User"] = "ada" }) end,
-      "passkeys: the user function answered a handle that is not 1 to 64 bytes")
+      "passkeys: the user function returned a handle that is not 1 to 64 bytes")
   end
   local inner = assert(Web.passkey_store((assert(Sqlite.memory()))))
   local rig = rig_of({ handle = function(name: string): string return name end, store = failing(inner, "list", "store down") })
   Test.raises(function() post(browser(rig.app), "/register/begin", nil, { ["X-User"] = "ada" }) end,
-    "passkeys: the user function answered the account's name as its handle")
+    "passkeys: the user function returned the account's name as its handle")
 end
 
 --- A route that requires a login takes one with a passkey, for as long as it counts, as it takes a provider's; one
@@ -634,7 +634,7 @@ local function test_a_signature_that_does_not_check_does_not_log_in()
   local forged: Key = { secret = assert(Rand.entropy(32)), id = key.id, count = 0 }
   local client = browser(rig.app)
   local res = log_in(client, forged, "handle-ada")
-  assert(res.status == 401 and res.body:find("does not check", 1, true) ~= nil, res.body)
+  assert(res.status == 401 and res.body:find("is invalid", 1, true) ~= nil, res.body)
   assert(client:get("/"):text() == "nobody")
 end
 

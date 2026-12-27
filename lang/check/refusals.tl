@@ -38,11 +38,11 @@ Refusals.advice = {
   ["cosmic.time Time.CivilFields"] = "write the literal where it is typed as the record that lists it: `local wall: Time.Wall = " ..
     "{ ... }`, or `Time.Civil`; for a date alone, `Time.parse_date(text, zone)` reads one",
   ["cosmic.json Json.Value"] = "for a record or a class of your own, call `Json.encode_any`, which takes any value",
-  ["cosmic.sandbox.policy rules.Policy .promises"] = "a promise is a grant now: write `grants = { { calls = \"fork\" } }`, " ..
+  ["cosmic.sandbox.policy rules.Policy .promises"] = "a promise is a grant: write `grants = { { calls = \"fork\" } }`, " ..
     "and read them with `Sandbox.calls(policy)`",
-  ["cosmic.sandbox.policy rules.Policy .connect"] = "a host is a grant now: write " ..
+  ["cosmic.sandbox.policy rules.Policy .connect"] = "a host is a grant: write " ..
     "`grants = { { connect = \"github.com:443\" } }`, and read them with `Sandbox.connects(policy)`",
-  ["internal.cosmic.test_policy test_policy.Policy .promises"] = "a promise is a grant now: write " ..
+  ["internal.cosmic.test_policy test_policy.Policy .promises"] = "a promise is a grant: write " ..
     "`grants = { { calls = \"nest\" } }`",
   ["cosmic.http Http.FetchOptions .timeout"] = "it is `timeout_ns`, in nanoseconds: write " ..
     "`timeout_ns = Clock.seconds(30)`",
@@ -138,7 +138,7 @@ end
 --- of `i` against `#xs` (`ranged`), may shorten `xs` ([`Writes.length_breaker`]).
 local function lost_reason(node: Ast.Node, xs: string, i: string, ranged: boolean): string
   if (node.kind == "Call") or (node.kind == "MethodCall") then
-    return "it calls a function that may run code of the program (one the program declares or the library's that may, " ..
+    return "it calls a function that may run code of the program (one the program declares, a library function that may, " ..
       "or one given a function or a class value), so move the call out of the " .. (if ranged then "`if`" else "loop" end) ..
       " or read the element once with `!`"
   elseif (node.kind == "Binary") then
@@ -242,7 +242,7 @@ function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
   if (e.kind == "Call") or (e.kind == "MethodCall") then
     local call = subject(ctx, e)
     return "take the value with `local v = " .. text_of(ctx, e) .. "!`, or test it first (`if v == nil then " ..
-      Naming.on_nil(ctx, "v") .. " end`); " .. call .. " answers nil when it fails"
+      Naming.on_nil(ctx, "v") .. " end`); " .. call .. " returns nil when it fails"
   end
   if e.kind == "Index" then
     return index_fix(ctx, e, t)
@@ -653,7 +653,7 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
         (if own then ", or declare `mut " .. r.field.name .. "` in " .. quoted(record) .. " and write the literal against it" ..
             example else ", or work the value out in a local and write the literal after it" end)
     elseif code == "loop_fills" then
-      fix = "pass a function whose second parameter takes what it answers, or that has none"
+      fix = "pass a function whose second parameter takes what it returns, or that has none"
       if r.super == ctx.store:non_nil(want) and e.kind == "FunctionLit" then
         fix = "leave out its second parameter"
       elseif r.super == ctx.store:non_nil(want) and (e.kind == "Name" or e.kind == "Field") then

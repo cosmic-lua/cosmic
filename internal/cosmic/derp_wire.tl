@@ -137,7 +137,7 @@ local class FrameReader is Frames
       if joined >= HEAD_BYTES then
         local kind, length = string.unpack(">BI4", self.buffer, self.at)
         if length > MAX_FRAME then
-          return nil, Failure.new(("derp: a frame of %s is past the most, %d"):format(String.counted(length, "byte"), MAX_FRAME))
+          return nil, Failure.new(("derp: a frame of %s exceeds the limit of %d bytes"):format(String.counted(length, "byte"), MAX_FRAME))
         end
         wanted = HEAD_BYTES + length
         if joined >= wanted then
@@ -218,7 +218,7 @@ local function server_info(payload: string, box_key: string): (Received) | (nil,
   if plain == nil then return nil, Failure.within(why, "derp: the server info does not open") end
   local info, bad = Shape.decode_into(plain, SERVER_INFO_SHAPE.spec)
   if info == nil then
-    return nil, Failure.new("derp: the server info is not its JSON: " .. tostring(bad))
+    return nil, Failure.new("derp: invalid server info JSON: " .. tostring(bad))
   end
   return {
     kind = "server_info", version = info.version or 0, rate = info.TokenBucketBytesPerSecond or 0,

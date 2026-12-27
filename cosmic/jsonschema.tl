@@ -364,14 +364,14 @@ local function ecmascript(source: string): string?, string
           slashes = slashes + 1
         end
         if source:sub(i - 1, i - 1) == "-" and i - 1 ~= class_first and slashes % 2 == 0 then
-          return nil, "a range to \\" .. e .. " reads otherwise in cosmic.regex"
+          return nil, "a range to \\" .. e .. " has a different meaning in cosmic.regex"
         end
       end
       if SAME[e] == true then
         out[#out + 1] = "\\" .. e
       elseif e == "b" or e == "B" then
         if in_class then
-          if e == "B" then return nil, "\\B in a class is no escape ECMAScript defines" end
+          if e == "B" then return nil, "\\B in a class is not a valid ECMAScript escape" end
           out[#out + 1] = "\\x{8}"
         else
           out[#out + 1] = "\\" .. e
@@ -379,7 +379,7 @@ local function ecmascript(source: string): string?, string
       elseif e == "s" then
         out[#out + 1] = if in_class then SPACE else "[" .. SPACE .. "]" end
       elseif e == "S" then
-        if in_class then return nil, "\\S in a class has no class to read it as" end
+        if in_class then return nil, "\\S in a class is not supported" end
         out[#out + 1] = "[^" .. SPACE .. "]"
       elseif e == "0" then
         if source:sub(i + 2, i + 2):match("%d") ~= nil then
@@ -412,12 +412,12 @@ local function ecmascript(source: string): string?, string
       elseif e:match("[%^%$%.%*%+%?%(%)%[%]{}|/\\%-]") ~= nil then
         out[#out + 1] = "\\" .. e
       else
-        return nil, "\\" .. e .. " is no escape both ECMAScript and cosmic.regex read the same way"
+        return nil, "\\" .. e .. " is not an escape with the same meaning in ECMAScript and cosmic.regex"
       end
       i = i + step
     elseif in_class then
       if c == "-" and was_set and source:sub(i + 1, i + 1) ~= "]" then
-        return nil, "a range from a set such as \\s reads otherwise in cosmic.regex"
+        return nil, "a range from a set such as \\s has a different meaning in cosmic.regex"
       end
       if c == "[" and source:sub(i + 1, i + 1) == ":" then
         return nil, "[: in a class reads as a POSIX class"
@@ -436,7 +436,7 @@ local function ecmascript(source: string): string?, string
         after = source:sub(i + 1, i + 1)
       end
       if after == "]" then
-        return nil, "an empty class ([] or [^]) reads otherwise in cosmic.regex"
+        return nil, "an empty class ([] or [^]) has a different meaning in cosmic.regex"
       end
       i = i + 1
       class_first = i
@@ -452,7 +452,7 @@ local function ecmascript(source: string): string?, string
         out[#out + 1] = "(?<"
         i = i + 3
       else
-        return nil, "(?" .. rest:sub(1, 1) .. " is lookaround or a flag, which this does not read"
+        return nil, "(?" .. rest:sub(1, 1) .. " is lookaround or a flag, which is not supported"
       end
     else
       out[#out + 1] = c
@@ -493,7 +493,7 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
   elseif key == "$id" then
     -- A nested $id moves the base a $ref is read against, which this checker does not follow.
     if at ~= "" then
-      return fail(here, "$id is let through only at the schema's root, not in one of its parts")
+      return fail(here, "$id is allowed only at the schema's root, not in one of its parts")
     end
     return nil
   elseif key == "type" then
@@ -684,12 +684,12 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
           "#/definitions/<name> or #<anchor>: only a schema's own definitions are followed")
     end
     if name ~= "" and build.defs[name] == nil then
-      return fail(here, "$ref " .. Json.quote(value) .. " names a definition the schema does not hold")
+      return fail(here, "$ref " .. Json.quote(value) .. " refers to a definition the schema does not have")
     end
     node.ref = name
   else
-    return fail(here, "the keyword " .. Json.quote(key) .. " is not one this checker asserts, so a value it " ..
-        "allowed could be one the schema refuses")
+    return fail(here, "the keyword " .. Json.quote(key) .. " is not supported by this checker, so a value the checker " ..
+        "allows could be rejected by the schema")
   end
   local _ = o
   return nil
@@ -1117,7 +1117,7 @@ function S.object(build: Build, node: Node, v: {string: Json.Value}, at: integer
       local why = S.check(build, schema, member, at + 1, depth + 1)
       if why ~= nil then
         if props[name] == nil and schema.always == false then
-          return refuse(build, at + 1, "the member " .. Json.quote(name) .. " is not one the schema names (additionalProperties)")
+          return refuse(build, at + 1, "the member " .. Json.quote(name) .. " is not listed in the schema (additionalProperties)")
         end
         return why
       end
@@ -1173,7 +1173,7 @@ function S.combined(build: Build, node: Node, v: Json.Value, at: integer, depth:
     local matches = S.check(build, negated, v, at, depth + 1) == nil
     local over = cut_short(build, at)
     if over ~= nil then return over end
-    if matches then return refuse(build, at, "the value matches the schema not refuses") end
+    if matches then return refuse(build, at, "the value matches the schema forbidden by not") end
   end
   local cond = node.if_node
   if cond ~= nil then
@@ -1213,7 +1213,7 @@ end
 --- property's name or data (a `default`, an `enum`) too: which of those are schemas depends on where they are,
 --- and taking one for data that is a schema would let a second anchor of a name go unseen.
 local function anchors_in(value: Json.Value, pointer: string, found: mut {string: string}, depth: integer): Failure?
-  if depth > MAX_DEPTH * 4 then return fail(pointer, "the schema is nested past what is read") end
+  if depth > MAX_DEPTH * 4 then return fail(pointer, "the schema is nested past the limit") end
   if kind_of(value) == "array" then
     for i, each in ipairs(Json.array_of(value) or {}) do
       local why = anchors_in(each, pointer .. "/" .. tostring(i - 1), found, depth + 1)
@@ -1384,11 +1384,11 @@ local function limited(schema: {string: Json.Value}, limits: {string: Json.Value
     elseif held ~= nil then
       return nil, path .. " must be an object of keywords"
     elseif named then
-      return nil, path .. " is no field of the record"
+      return nil, path .. " is not a field of the record"
     elseif schema[key] ~= nil or DECIDED[key] == true then
       return nil, path .. ": the record decides it: change its declaration"
     elseif takes ~= nil and kind ~= nil and takes[kind] ~= true then
-      return nil, path .. " says nothing of a value of type " .. kind
+      return nil, path .. " does not apply to a value of type " .. kind
     else
       out[key] = limit
     end

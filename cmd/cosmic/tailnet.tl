@@ -452,7 +452,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
       if plan.exit_node ~= nil then
         local found, unfound = node:exit_node()
         err("cosmic: tailscale: " .. (if found ~= nil then "public hosts go through the exit node " .. plan.exit_node .. ", which sees each one"
-          else "public hosts are out of reach until this is mended: " .. bare.escape(unfound.message, { strict_utf8 = true }) end))
+          else "public hosts are out of reach until this is fixed: " .. bare.escape(unfound.message, { strict_utf8 = true }) end))
       end
       if config ~= nil then
         say("the WireGuard tunnel is up as " .. table.concat(config.addresses, " ") ..

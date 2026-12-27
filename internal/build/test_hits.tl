@@ -165,7 +165,7 @@ local function fold_line(line: string, hits: Coverage.Tally, identities: {string
             unplaced = "instruction " .. tostring(number - lua_tail.ordinal_base) .. " is past the module's " ..
               tostring(#placing)
           elseif placing ~= nil then
-            unplaced = "line " .. tostring(number) .. " is not an instruction's number"
+            unplaced = "line " .. tostring(number) .. " is not an instruction number"
           end
           left = "were not placed at its lines: " .. unplaced
         end

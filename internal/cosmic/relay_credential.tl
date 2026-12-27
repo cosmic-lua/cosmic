@@ -88,7 +88,7 @@ local PLAIN <const>: {string} = { "utf%-?8$", "us%-ascii$", "ascii$", "iso%-8859
 --- Why a reply to `method` of `status` and `headers` is in a form that a secret is not found in, or "".
 local function unread(method: string, status: integer, headers: {string: string}): string
   if status == 206 or (headers["content-range"] ~= nil and status ~= 416) then
-    return "a part of a reply"
+    return "a partial reply"
   end
   if method == "HEAD" or status == 204 or status == 304 then return "" end
   local coding = (headers["content-encoding"] or ""):lower()
@@ -370,11 +370,11 @@ end
 function Credential.exchange(client: Net.Conn, first: string, to: Credential.To, secure: boolean): string
   if secure then
     if first ~= "" then
-      return "refused: the program sent before it was told that it is connected"
+      return "refused: the program sent data before the connection was confirmed"
     end
     local untold = secured(client, to)
     if untold ~= "" then
-      return "refused: the program's TLS, which has to trust the certificates that SSL_CERT_FILE names in the sandbox: " ..
+      return "refused: the program's TLS failed (it must trust the certificates in SSL_CERT_FILE): " ..
         untold
     end
   end
@@ -398,13 +398,13 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To,
   sent.deadline = nil
   if head == nil then
     if refusal.status == 0 then
-      return "refused: the program closed before its request was whole"
+      return "refused: the program closed before its request was complete"
     end
     return refused(refusal.status, refusal.why)
   end
   method, version = head.method, head.version
   if method == "TRACE" then return refused(405, "TRACE would send the credential back") end
-  if head.path:sub(1, 1) ~= "/" then return refused(400, "the request's target is no path") end
+  if head.path:sub(1, 1) ~= "/" then return refused(400, "the request target is not a path") end
   if method == "HEAD" and head.length ~= 0 then
     return refused(400, "a HEAD request has no body")
   end
@@ -439,7 +439,7 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To,
   local reply <close> = got
   local form = unread(method, reply.status, reply.headers)
   if form ~= "" then
-    return refused(502, "the server sent " .. form .. ", in which the relay cannot find a secret to hide it")
+    return refused(502, "the server sent " .. form .. ", so the relay cannot find and hide secrets")
   end
   local out: mut {string: string | {string}} = {}
   for name, value in pairs(reply.headers) do

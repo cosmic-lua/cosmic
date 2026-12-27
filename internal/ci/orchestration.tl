@@ -342,7 +342,7 @@ local gating_iters <const> = "300"
 --- the same verdict on every run. The search for a rare fault, with a seed of its own, is fuzz.yml's each week, where a
 --- find blocks nobody's merge. The checked core's suite and the type-checked runs, which are slower, draw none.
 function Orchestration.suite_env(name: string, work: string, env: {string:string}): {string:string}
-  assert(name == "local" or name == "portable", "suite_env: no gating suite " .. name)
+  assert(name == "local" or name == "portable", "suite_env: unknown gating suite: " .. name)
   local out: mut {string:string} = {
     COSMIC_PORTABLE_CACHE = Orchestration.suite_cores(work),
     FUZZ_ITERS = gating_iters,
@@ -499,7 +499,7 @@ local bound_warn_percent <const> = 75
 --- `kind` names what ran, "fixture" by default ("suite" for a suite).
 function Orchestration.bound_lines(name: string, elapsed_ns: integer, bound_ns: integer,
                                    kind?: string): {string}
-  assert(bound_ns > 0, "a fixture's bound is more than nothing")
+  assert(bound_ns > 0, "bound must be positive")
   local what = kind or "fixture"
   local second = Clock.seconds(1)
   local share = (elapsed_ns * 100) // bound_ns
@@ -727,7 +727,7 @@ function Orchestration.platform_words(target: string, root: string): {string}?
   local words: mut {string} = { "test", "--all" }
   if target == "aarch64-macos" then words[#words + 1] = "core/socket_sigpipe_checked_test.tl" end
   local modules = Orchestration.darwin_modules(read(root .. "/" .. list))
-  assert(#modules > 0, list .. " names no test module")
+  assert(#modules > 0, list .. " lists no test modules")
   for _, module in ipairs(modules) do
     words[#words + 1] = module
   end
@@ -1692,7 +1692,7 @@ end
 function Orchestration.named_words(text: string, exists: function(path: string): boolean): {string}?
   local words: mut {string} = { "test", "--all" }
   for module in text:gmatch("%S+") do
-    assert(module:find("^[%w_%.]+_test$") ~= nil, "COSMIC_CI_NAMED_TESTS names no test module: " .. module)
+    assert(module:find("^[%w_%.]+_test$") ~= nil, "COSMIC_CI_NAMED_TESTS entry is not a test module: " .. module)
     local path = module:gsub("%.", "/") .. ".tl"
     if exists(path) then words[#words + 1] = path end
   end
@@ -1704,10 +1704,10 @@ end
 function Orchestration.given_words(text: string): {string}
   local words: mut {string} = { "test", "--all" }
   for word in text:gmatch("%S+") do
-    assert(word:sub(1, 1) ~= "-", "COSMIC_CI_TEST_WORDS names no test with " .. word)
+    assert(word:sub(1, 1) ~= "-", "COSMIC_CI_TEST_WORDS does not accept option: " .. word)
     words[#words + 1] = word
   end
-  assert(#words > 2, "COSMIC_CI_TEST_WORDS names no test")
+  assert(#words > 2, "COSMIC_CI_TEST_WORDS lists no tests")
   return words
 end
 
@@ -2146,7 +2146,7 @@ function Orchestration.seed_compiles(env: {string:string},
     source = dir .. "/cache.db"
   end
   if source:sub(1, 1) ~= "/" then
-    return false, "COSMIC_BUILD_CACHE names no absolute path: " .. source
+    return false, "COSMIC_BUILD_CACHE must be an absolute path: " .. source
   end
   local held: {sys.Kind} = { "dir", "file" }
   for _, kind in ipairs(held) do

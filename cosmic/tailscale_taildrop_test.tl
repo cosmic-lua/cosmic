@@ -213,7 +213,7 @@ local function test_a_listed_name_that_leaves_the_directory_fails_the_list(tmp: 
     local _, trouble = ts:waiting_files()
     why = tostring(trouble)
   end)
-  assert(why == 'tailscale: files: the daemon names a file "../../etc/passwd"', why)
+  assert(why == 'tailscale: files: invalid file name from daemon: "../../etc/passwd"', why)
 end
 
 --- Runs `body` with a client of a daemon that sends `sent` for whatever it is asked, and ends the connection.
@@ -264,7 +264,7 @@ local function test_a_file_length_past_18_digits_is_refused(tmp: string)
     local _, trouble = ts:open_file("a.txt")
     why = tostring(trouble)
   end)
-  assert(why == "tailscale: files: the daemon names a length that is no size for a.txt: " .. long, why)
+  assert(why == "tailscale: files: invalid length from daemon for a.txt: " .. long, why)
 end
 
 --- A refusal cut short still says what came of its reason.

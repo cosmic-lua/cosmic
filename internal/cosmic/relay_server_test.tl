@@ -1335,7 +1335,7 @@ local function test_a_connect_goes_through_the_upstream_proxy_which_resolves(tmp
       "localhost.localdomain:443" }
     local rig = start(tmp, { grants = grants, upstream = up })
     assert(#lines_with(rig, "upstream proxy 127.0.0.1:" .. tostring(through.server.port) ..
-        ": it resolves the names it is asked for, so the relay's address checks do not apply") == 1,
+        ": the proxy resolves names itself, so the relay's address checks do not apply") == 1,
       table.concat(rig.log, "\n"))
     -- The name is in no hosts file: the upstream is the one that resolves it.
     local conn, head = connect_to(rig, "api.test:443")
@@ -1755,15 +1755,15 @@ local function test_a_spec_that_is_no_spec_raises()
     end
     local cases: {Case} = {
       { spec = { grants = {}, connect = connect }, says = "an http, a socks or a mixed listener" },
-      { spec = { http = listener, grants = {}, connect = connect, timeouts = { idle = 0 } }, says = "timeouts.idle must be an integer from 1" },
-      { spec = { http = listener, grants = {}, connect = connect, limits = { total = -1 } }, says = "limits.total must be an integer from 1" },
+      { spec = { http = listener, grants = {}, connect = connect, timeouts = { idle = 0 } }, says = "timeouts.idle must be an integer of at least 1" },
+      { spec = { http = listener, grants = {}, connect = connect, limits = { total = -1 } }, says = "limits.total must be an integer of at least 1" },
       { spec = { http = listener, grants = {}, connect = connect, tls_ports = { 0 } }, says = "tls_ports" },
       { spec = { http = listener, grants = {}, connect = connect, token = "" }, says = "spec.token must be a string of 16 to 255 bytes" },
       { spec = { http = listener, grants = {}, connect = connect, token = ("t"):rep(15) }, says = "spec.token must be a string of 16" },
-      { spec = { http = listener, grants = {}, connect = connect, timeouts = { auth = 0 } }, says = "timeouts.auth must be an integer from 1" },
+      { spec = { http = listener, grants = {}, connect = connect, timeouts = { auth = 0 } }, says = "timeouts.auth must be an integer of at least 1" },
       { spec = { http = listener, grants = {}, connect = connect, token = ("t"):rep(256) }, says = "spec.token must be a string" },
       { spec = { http = listener, grants = {}, connect = connect, token = "a\nb" }, says = "spec.token must be a string" },
-      { spec = { http = listener, grants = {}, connect = connect, limits = { pre_auth = 0 } }, says = "limits.pre_auth must be an integer from 1" },
+      { spec = { http = listener, grants = {}, connect = connect, limits = { pre_auth = 0 } }, says = "limits.pre_auth must be an integer of at least 1" },
       { spec = { http = listener, grants = {}, connect = connect, own_addresses = { "nope" } }, says = "not numeric" },
       { spec = { http = listener, grants = {}, connect = connect, upstream = { host = "", port = 80, no_proxy = {}, addresses = { "192.0.2.1" } } },
         says = "upstream.host" },

@@ -401,7 +401,7 @@ function shared.launch(dial: NetProxy.Dial, argv: {string}, err: function(line: 
   if program ~= nil and dir ~= nil and Fs.write(dir .. "/ssh_config", shared.ssh_config(program)) ~= nil then
     command = shared.with_ssh(argv, env, dir .. "/ssh_config")
   else
-    err("cosmic: tailscale: ssh is given no way into the tailnet, as its configuration could not be written")
+    err("cosmic: tailscale: ssh has no way into the tailnet: could not write its configuration")
   end
   -- In this process's group: the terminal's foreground, whose Ctrl-C it gets itself.
   local started, unstarted = Child.start(command, { timeout_ns = Child.FOREVER, env = env, process_group = false })

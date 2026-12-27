@@ -971,7 +971,7 @@ local class Handle
       end
       if made == nil then
         statement:release()
-        error("sqlite: map: project answered nil for a row; answer a value", 2)
+        error("sqlite: map: project returned nil for a row; return a value", 2)
       end
       out[#out + 1] = made
     end
@@ -1236,7 +1236,7 @@ local class Handle
     end
     if not ok then
       undo()
-      return nil, why or Failure.new("sqlite: transact: the work failed and said no why")
+      return nil, why or Failure.new("sqlite: transact: the work failed and gave no reason")
     end
     if not open then
       return nil, Failure.new("sqlite: transact: the work ended its transaction with a COMMIT or ROLLBACK of its own")

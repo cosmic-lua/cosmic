@@ -89,7 +89,7 @@ local function test_a_directory_and_one_process()
   assert(one.out == "processes (pid, parent, cpu, sampled, peak resident set, command):\n" ..
       "  10  1  10.0 ms  6.0 ms  2.0 MB  cosmic -e x\n", one.out)
   local missing = run({ "--process", "30", "d" }, files, dirs)
-  assert(missing.code == 5 and missing.err:find("no profile of process 30", 1, true) ~= nil, missing.err)
+  assert(missing.code == 5 and missing.err:find("no profile for process 30", 1, true) ~= nil, missing.err)
 end
 
 --- A torn file of a directory (another writer's line cut into it) is left out with a complaint and counted in the
@@ -146,7 +146,7 @@ local function test_refusals_and_bad_files()
   local missing = run({ "nowhere.prof" }, {})
   assert(missing.code == 5 and missing.err:find("nowhere.prof: no such file", 1, true) ~= nil, missing.err)
   local bad = run({ "bad.prof" }, { ["bad.prof"] = "cosmic-profile 1\nsample x\n" })
-  assert(bad.code == 5 and bad.err:find("a sample line it cannot read", 1, true) ~= nil, bad.err)
+  assert(bad.code == 5 and bad.err:find("unreadable sample line", 1, true) ~= nil, bad.err)
 end
 
 --- A sample with no frame (`-`) is charged to "(no frame)"; a span whose parent no line names still sorts under

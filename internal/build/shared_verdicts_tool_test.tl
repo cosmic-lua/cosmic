@@ -50,7 +50,7 @@ local function skip_unless_shared(text: string)
   if assert(sys.uname()).sysname == "Linux" then
     Test.skip(confine.unsandboxed_reason(text), "nest")
   end
-  Test.skip("this platform sandboxes no worker")
+  Test.skip("this platform does not sandbox workers")
 end
 
 --- The environment a run of the suite is started with: the pinned one,

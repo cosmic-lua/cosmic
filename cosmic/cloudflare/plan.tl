@@ -151,9 +151,9 @@ local function taken(app: string, worker: Cloudflare.Worker, there: plan.There):
   -- One with a program and no tag is of an older cosmic, which left none: the first app that has it takes it over.
   if (there.marks.app == "" and not ran) or (there.marks.app ~= "" and there.marks.app ~= app) then
     if there.marks.app ~= "" then
-      return "the Worker " .. worker.name .. " is of the app " .. there.marks.app .. ": deploy it from there, or give this one another name"
+      return "the Worker " .. worker.name .. " belongs to the app " .. there.marks.app .. ": deploy it from there, or give this one another name"
     end
-    return "the account has a Worker " .. worker.name .. " that no app of cosmic made: give this one another name"
+    return "the account has a Worker " .. worker.name .. " that no cosmic app created: give this one another name"
   end
   if ran and worker.files ~= nil then
     return worker.name .. " is a program there, whose files would be lost: give the Worker with files another name"
@@ -284,11 +284,11 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
     used[what] = true
     -- Somebody else gives a store any name, and this is for a shell.
     if what:find("[%c']") ~= nil then
-      left[#left + 1] = (what:gsub("%c", "?")) .. ": Cloudflare's dashboard deletes it"
+      left[#left + 1] = (what:gsub("%c", "?")) .. ": delete it in Cloudflare's dashboard"
       return
     end
     local word = if what:find("^[%w/_-]+$") ~= nil then what else "'" .. what .. "'" end
-    left[#left + 1] = what .. ": `--delete " .. word .. "` deletes it, with all that it holds"
+    left[#left + 1] = what .. ": `--delete " .. word .. "` deletes it and all its data"
   end
   for _, name in ipairs(workers) do
     local there, worker = actual.workers[name]!, named[name]
@@ -309,7 +309,7 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
           local store = actual.stores[kind]![bound.database_id or bound.namespace_id or ""]
           if store ~= nil then leave(kind .. "/" .. store) end
         elseif worker ~= nil and bound.type == "secret_text" and declared[bound.name] ~= true then
-          left[#left + 1] = "the secret " .. bound.name .. " of " .. name .. ", which the Worker keeps: Cloudflare's dashboard deletes it"
+          left[#left + 1] = "the secret " .. bound.name .. " of " .. name .. ", kept by the Worker: delete it in Cloudflare's dashboard"
         end
       end
     end

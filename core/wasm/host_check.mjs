@@ -353,7 +353,7 @@ function hosted(said, {env, ...more}) {
 const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped late\ntcp by address\nhttps tls:far.example:443\n` +
   'refused Connection refused true\nsilent timeout\n' +
   'tailnet.control: no attempt reached the server (https: tailnet.control: the WebSocket: wss://silent.example/ts2021: timed out)\n' +
-  'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
+  'public_only far.example:7: opts.public_only does not work in a web page, which resolves names itself\n' +
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
   'plain GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["/bin/page","agent","worker","--modules","none"] false,false,false  print(${i})\n`).join('') +
   `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol worker\nheld true ["/bin/page","agent","worker","--modules","none"] false,false,false 0 print(1)\nvisits ${visit}\n` +
@@ -507,15 +507,15 @@ held exit 0
   listen EACCES
   start a child allowed
 held with more exit 0
-child: start: sandbox: isolate needs namespaces, which a web page has none of
-child: start: sandbox: limits.open_files is not held in a web page, which limits nothing that one program uses
+child: start: sandbox: isolate needs namespaces, which a web page does not have
+child: start: sandbox: limits.open_files is not enforced in a web page, which does not limit what a program uses
 child: start: sandbox: calls "jit" does not exist in a web page
 child: start: sandbox: credential needs the network relay, which cannot run in a web page
-child: start: sandbox: grant "/tmp/held-in/nothing": it is not there, and must be when the program starts
-child: start: sandbox: grant "/tmp/held-in/out/link": reached through the link "/tmp/held-in/out/link", which leads out of a grant that gives w or c ("/tmp/held-in/out"): a program a sandbox held there may have put it there; grant the real path
+child: start: sandbox: grant "/tmp/held-in/nothing": does not exist, and must exist when the program starts
+child: start: sandbox: grant "/tmp/held-in/out/link": reached through the link "/tmp/held-in/out/link", which leads out of a grant that gives w or c ("/tmp/held-in/out"): a sandboxed program may have put it there; grant the real path
 child: start: sandbox: the program /bin/page is not granted x: grant it, { path = "/bin/page", letters = "rx" }, or add the "programs" profile for the host's own programs
 child: start: sandbox: the cap of /bin/page leaves no x on the program /bin/page
-sandbox: restrict: a web page holds a child to a policy, not the running program: start one with Child.start
+sandbox: restrict: a web page can restrict a child, not the running program: start one with Child.start
 `);
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);

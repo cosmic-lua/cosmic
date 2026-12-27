@@ -134,7 +134,7 @@ local function test_the_method_choice_is_read_whole_in_pieces_and_a_byte_at_a_ti
   assert(same_in_pieces(method_fresh, "\5\0") == "done|2|nil|0")
   assert(same_in_pieces(method_fresh, "\5\0tunnel") == "done|2|nil|0", "what follows is not read")
   assert(same_in_pieces(method_fresh, "\5\255"):find("^refused|0|no authentication method offered is accepted|255"))
-  assert(same_in_pieces(method_fresh, "\5\2"):find("^refused|0|the method 2 chosen is not one offered"))
+  assert(same_in_pieces(method_fresh, "\5\2"):find("^refused|0|method 2 was not offered"))
   assert(same_in_pieces(method_fresh, "\4\0"):find("^refused|0|SOCKS version 4"))
   assert(same_in_pieces(method_fresh, "\5") == "more|0|nil|nil")
   assert(same_in_pieces(method_fresh, "") == "more|0|nil|nil")
@@ -143,7 +143,7 @@ end
 local function test_the_method_choice_of_a_password_is_read_whole_in_pieces_and_a_byte_at_a_time()
   assert(same_in_pieces(method_password_fresh, "\5\2") == "done|2|nil|2")
   assert(same_in_pieces(method_password_fresh, "\5\2tunnel") == "done|2|nil|2", "what follows is not read")
-  assert(same_in_pieces(method_password_fresh, "\5\0"):find("^refused|0|the method 0 chosen is not one offered %(only 2%)"),
+  assert(same_in_pieces(method_password_fresh, "\5\0"):find("^refused|0|method 0 was not offered %(only 2%)"),
     "no authentication was not offered")
   assert(same_in_pieces(method_password_fresh, "\5\255"):find("^refused|0|no authentication method offered is accepted|255"))
   assert(same_in_pieces(method_password_fresh, "\4\2"):find("^refused|0|SOCKS version 4"))

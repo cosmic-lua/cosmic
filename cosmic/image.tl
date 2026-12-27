@@ -161,7 +161,7 @@ local function frame_pixels(frame: WebpFrame, max_pixels: integer): (string) | (
   local rgba, width, height = raw.decode("webp", frame.bytes, max_pixels)
   if rgba == nil then return nil, width end
   if width ~= frame.width or height ~= frame.height then
-    return refuse("corrupt WebP (a frame of another size than its header names)")
+    return refuse("corrupt WebP (frame size does not match its header)")
   end
   return rgba
 end
@@ -442,7 +442,7 @@ end
 local function webp_canvas(bytes: string, max_pixels: integer): (integer, integer) | (nil, Failure)
   local width, height = webp_size(bytes)
   if width == nil or height == nil or width == 0 or height == 0 then
-    return refuse("the webp header is cut short or names no size")
+    return refuse("the WebP header is cut short or has no size")
   end
   if width * height > max_pixels then
     return refuse(("%d x %d is over the limit of %d pixels"):format(width, height, max_pixels))
@@ -485,7 +485,7 @@ function Image.info(bytes: Codec.Bytes): (Image.Info) | (nil, Failure)
     width, height = webp_size(bytes)
   end
   if width == nil or height == nil or width == 0 or height == 0 then
-    return refuse("the " .. format .. " header is cut short or names no size")
+    return refuse("the " .. format .. " header is cut short or has no size")
   end
   return { format = format, width = width, height = height }
 end

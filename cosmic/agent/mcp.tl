@@ -132,7 +132,7 @@ local KEYS <const>: {string: boolean} = { command = true, url = true, socket = t
 local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (nil, Failure)
   local about = "servers." .. name
   if not name:match("^[a-z][a-z0-9_]*$") then
-    return nil, Failure.new(about .. ": a name is lower-case letters, digits and _, from a letter")
+    return nil, Failure.new(about .. ": a name uses lower-case letters, digits and _, starting with a letter")
   end
   local fields, _ = Json.to_object(entry)
   if fields == nil then return nil, Failure.new(about .. ": want an object") end

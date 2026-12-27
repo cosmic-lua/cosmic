@@ -267,7 +267,7 @@ local class Conn is Connection.Carrier
       if self.closed then return nil, Failure.new("netstack: the connection is closed") end
       if tcb.failure ~= "" then return nil, tcb:failed() end
       if tcb.fin_queued or tcb.state == "CLOSED" then
-        return nil, Failure.new("netstack: the connection is shut for writing")
+        return nil, Failure.new("netstack: the connection is closed for writing")
       end
       if at > #data then return true end
       if tcb.state ~= "SYN-SENT" and tcb.state ~= "SYN-RECEIVED" then
@@ -307,7 +307,7 @@ local class Conn is Connection.Carrier
 
   --- Nil and a Failure: a peer over a stack has no user here.
   function peer_user(self): (integer) | (nil, Failure)
-    return nil, Failure.new("netstack: a stack connection's peer has no user here")
+    return nil, Failure.new("netstack: a stack connection has no peer user")
   end
 
   --- Whether the peer has ended what it sends or reset the connection,
@@ -516,11 +516,11 @@ local class Datagram
     if not self.open then return nil, Failure.new("netstack: the socket is closed") end
     local host, port = to.host, to.port
     if to.kind ~= "udp" or host == nil or port == nil or port < 0 or port > 65535 then
-      error("netstack: a datagram is sent to a udp address, from Net.udp", 2)
+      error("netstack: destination must be a udp address from Net.udp", 2)
     end
     local destination = Packet.address(host)
     if destination == nil then
-      return nil, Failure.new("netstack: " .. host .. " is no numeric address")
+      return nil, Failure.new("netstack: " .. host .. " is not a numeric address")
     end
     local stack = self.stack
     local source = if #destination == 4 then stack.v4 else stack.v6 end
@@ -529,8 +529,8 @@ local class Datagram
     end
     local most = stack.mtu - (if #destination == 4 then 20 else 40 end) - 8
     if #data > most then
-      return nil, Failure.new("netstack: a datagram of " .. String.counted(#data, "byte") .. " is past the " ..
-          tostring(most) .. " the MTU holds")
+      return nil, Failure.new("netstack: a datagram of " .. String.counted(#data, "byte") .. " exceeds the " ..
+          tostring(most) .. " allowed by the MTU")
     end
     local length = 8 + #data
     local check = Packet.transport(source, destination, Packet.UDP,
@@ -870,7 +870,7 @@ local class Stack
     end
     local source = header.source
     if source == self.v4 or source == self.v6 or self.held[source] ~= nil or Packet.martian(source) then
-      return "from no peer's address"
+      return "not from a peer address"
     end
     if protocol == Packet.TCP then
       -- Read in place: nothing of the segment is copied.
@@ -905,7 +905,7 @@ local class Stack
     end
     if code ~= 0 then return "ICMP echo code " .. tostring(code) end
     if #payload + (if #source == 16 then 40 else 20 end) > self.mtu then
-      return "an echo request whose reply is past the MTU"
+      return "echo request whose reply exceeds the MTU"
     end
     local rest = payload:sub(5)
     local protocol = if #source == 16 then Packet.ICMPV6 else Packet.ICMP end
@@ -1115,25 +1115,25 @@ local class Stack
   --- stack's own, is none a peer could reach, or is given twice.
   function listen(self, port: integer, opts?: ListenOptions): (Listener) | (nil, Failure)
     opts = opts or {}
-    if port < 0 or port > 65535 then error("netstack: a port is from 0 to 65535", 2) end
+    if port < 0 or port > 65535 then error("netstack: port must be 0 to 65535", 2) end
     Poll.checked_ns(opts.timeout_ns, "netstack", "timeout_ns", 2)
     if self.closed then return nil, Failure.new("netstack: the stack is closed") end
     local addresses: mut {string}? = nil
     local given = opts.addresses
     if given ~= nil then
-      if #given == 0 then return nil, Failure.new("netstack: a listener's addresses are none") end
+      if #given == 0 then return nil, Failure.new("netstack: listener addresses list is empty") end
       local list: mut {string} = {}
       local seen: mut {string: boolean} = {}
       for _, text in ipairs(given) do
         local bytes = Packet.address(text)
         if bytes == nil then
-          return nil, Failure.new("netstack: " .. text .. " is no numeric address")
+          return nil, Failure.new("netstack: " .. text .. " is not a numeric address")
         end
         if bytes == self.v4 or bytes == self.v6 then
           return nil, Failure.new("netstack: " .. text .. " is the stack's own address: listen without addresses")
         end
         if Packet.martian(bytes) then
-          return nil, Failure.new("netstack: " .. text .. " is no address a peer could reach")
+          return nil, Failure.new("netstack: " .. text .. " is not reachable by a peer")
         end
         if seen[bytes] == true then
           return nil, Failure.new("netstack: " .. text .. " is given twice")
@@ -1181,7 +1181,7 @@ local class Stack
   --- Binds a UDP socket at `port` (0 for one the stack chooses) on every
   --- address of the stack. Nil and a [`Failure`] where the port is taken.
   function datagram(self, port: integer): (Datagram) | (nil, Failure)
-    if port < 0 or port > 65535 then error("netstack: a port is from 0 to 65535", 2) end
+    if port < 0 or port > 65535 then error("netstack: port must be 0 to 65535", 2) end
     if self.closed then return nil, Failure.new("netstack: the stack is closed") end
     if port == 0 then
       local chosen = self:ephemeral(function(p: integer): boolean return self.sockets[p] ~= nil end)
@@ -1215,8 +1215,8 @@ local class Stack
   function opened(self, host: string, port: integer, opts?: DialOptions): (Conn) | (nil, Failure)
     opts = opts or {}
     local destination = Packet.address(host)
-    if destination == nil then error("netstack: " .. host .. " is no numeric address", 3) end
-    if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 3) end
+    if destination == nil then error("netstack: " .. host .. " is not a numeric address", 3) end
+    if port < 1 or port > 65535 then error("netstack: dial port must be 1 to 65535", 3) end
     Poll.checked_ns(opts.timeout_ns, "netstack", "timeout_ns", 3)
     if self.closed then return nil, Failure.new("netstack: the stack is closed") end
     local source = if #destination == 4 then self.v4 else self.v6 end
@@ -1407,18 +1407,22 @@ local UNLINKED: tcp.Link = {
 --- an MTU or a buffer out of range.
 function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   local mtu = opts.mtu or 1280
-  if mtu < 1280 or mtu > 65535 then error("netstack: mtu is from 1280 to 65535", 2) end
+  if mtu < 1280 or mtu > 65535 then error("netstack: mtu must be 1280 to 65535", 2) end
   local v4, v6: string?, string? = nil, nil
   for _, text in ipairs(opts.addresses) do
     local bytes = Packet.address(text)
     if bytes == nil then
-      return nil, Failure.new("netstack: " .. text .. " is no numeric address")
+      return nil, Failure.new("netstack: " .. text .. " is not a numeric address")
     end
     if #bytes == 4 then
-      if v4 ~= nil then return nil, Failure.new("netstack: a stack holds one IPv4 address") end
+      if v4 ~= nil then
+        return nil, Failure.new("netstack: a stack accepts at most one IPv4 address")
+      end
       v4 = bytes
     else
-      if v6 ~= nil then return nil, Failure.new("netstack: a stack holds one IPv6 address") end
+      if v6 ~= nil then
+        return nil, Failure.new("netstack: a stack accepts at most one IPv6 address")
+      end
       v6 = bytes
     end
   end
@@ -1426,13 +1430,13 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   local receive_bytes = opts.receive_bytes or (256 * 1024)
   local send_bytes = opts.send_bytes or (256 * 1024)
   if receive_bytes < 1024 or receive_bytes > 0x3fffffff then
-    error("netstack: receive_bytes is from 1024 to 2^30", 2)
+    error("netstack: receive_bytes must be 1024 to 2^30", 2)
   end
-  if send_bytes < 1024 then error("netstack: send_bytes is from 1024", 2) end
+  if send_bytes < 1024 then error("netstack: send_bytes must be at least 1024", 2) end
   local time_wait_limit = opts.time_wait_limit or 4096
-  if time_wait_limit < 0 then error("netstack: time_wait_limit is from 0", 2) end
+  if time_wait_limit < 0 then error("netstack: time_wait_limit must be at least 0", 2) end
   local keepalive_ns = opts.keepalive_ns or Clock.seconds(60)
-  if keepalive_ns < 0 then error("netstack: keepalive_ns is from 0", 2) end
+  if keepalive_ns < 0 then error("netstack: keepalive_ns must be at least 0", 2) end
   local seed = opts.seed
   local secret: string
   if seed == nil then

@@ -87,21 +87,21 @@ local function wrong(worker: definition.Worker): string?
     return "its name has at most 63 lower-case letters, digits and hyphens, with no hyphen at an end"
   end
   if (worker.program == nil) == (worker.files == nil) then
-    return "it has one of `program` and `files`"
+    return "it must have either `program` or `files`"
   end
   if worker.files ~= nil then
     if worker.copies ~= nil or worker.secrets ~= nil or worker.variables ~= nil or worker.d1 ~= nil or worker.kv ~= nil then
-      return "it has `files`, so no program that `copies`, `secrets`, `variables`, `d1` or `kv` are for"
+      return "it has `files`, which cannot be used with `copies`, `secrets`, `variables`, `d1` or `kv`"
     end
     return nil
   end
   if worker.html_handling ~= nil or worker.not_found_handling ~= nil then
-    return "it has a `program`, so no files that `html_handling` or `not_found_handling` are for"
+    return "it has a `program`, which cannot be used with `html_handling` or `not_found_handling`"
   end
   local given: mut {string:boolean} = {}
   local function astray(name: string): string?
-    if name:find("^[%a_][%w_]*$") == nil then return name .. " is no name of a variable" end
-    if TAKEN[name] == true then return "the Worker itself gives the program " .. name end
+    if name:find("^[%a_][%w_]*$") == nil then return name .. " is not a valid variable name" end
+    if TAKEN[name] == true then return "the Worker itself provides the variable " .. name end
     if given[name] == true then return "two things have the variable " .. name end
     given[name] = true
     return nil
@@ -119,7 +119,7 @@ local function wrong(worker: definition.Worker): string?
       local why = astray(name)
       if why ~= nil then return why end
       if not plain(store) then
-        return name .. ": a name of a store has at most 64 letters, digits, _ and hyphens"
+        return name .. ": a store name has at most 64 letters, digits, _ and hyphens"
       end
     end
   end

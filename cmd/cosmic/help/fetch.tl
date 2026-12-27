@@ -85,7 +85,7 @@ local command: Flags.Command = {
   examples = {
     { line = "https://example.com/", about = "print the body" },
     { line = "-o tool.tgz https://example.com/tool.tgz --sha256 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae", about = "save it, if it has this digest" },
-    { line = "head --json https://example.com/", about = "its status and headers, as JSON" },
+    { line = "head --json https://example.com/", about = "print its status and headers as JSON" },
   },
   subcommands = {
     get = {

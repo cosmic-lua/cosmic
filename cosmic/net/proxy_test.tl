@@ -434,7 +434,7 @@ local function test_a_dial_through_another_proxy()
     local none, why = dial("gone.example.ts.net", 443, WAIT)
     assert(none == nil and why!.message == "tailnet: no node of the tailnet is named gone", tostring(why))
     local bad, why2 = dial("a b", 443, WAIT)
-    assert(bad == nil and tostring(why2):find("no host name", 1, true) ~= nil, tostring(why2))
+    assert(bad == nil and tostring(why2):find("invalid host name", 1, true) ~= nil, tostring(why2))
     local direct: mut {string} = {}
     local either = Proxy.or_direct(dial, function(host: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
       direct[#direct + 1] = host
@@ -473,7 +473,7 @@ local function test_a_dial_through_another_proxy_keeps_the_cause()
     { host = "db", why = Failure.system(sys.EHOSTUNREACH), kind = "system", errno = sys.EHOSTUNREACH },
     { host = "db", why = Failure.timeout(), kind = "timeout", errno = 0 },
     { host = "refused", why = Failure.new("no node is named refused"), kind = "other", errno = 0 },
-    { host = "db", why = Failure.new("db:22: the name server could not be asked (Connection refused)"), kind = "other", errno = 0 },
+    { host = "db", why = Failure.new("db:22: the name server could not be queried (Connection refused)"), kind = "other", errno = 0 },
   }
   for _, case in ipairs(cases) do
     Net.with_loopback(function(near: Net.Conn)

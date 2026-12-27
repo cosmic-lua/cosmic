@@ -1534,7 +1534,7 @@ local function rename_first(ctx: Fix): integer?
     return 5
   end
   if #done.left > 0 then
-    voice.complain("--rename left " .. String.counted(#done.left, "line") .. " named above: edit them by hand")
+    voice.complain("--rename left " .. String.counted(#done.left, "line") .. " listed above: edit them by hand")
     return 1
   end
   ctx.renamed = done.written

@@ -275,7 +275,7 @@ function rebuild_lock.take(root: string, wait_ns: integer,
       return "held", ""
     end
     return nil, "this process holds " .. tostring(held_path) ..
-      " and cannot take another checkout's too"
+      " and cannot take another checkout's lock"
   end
   local started_ns = Clock.monotonic_ns()
   local got, trouble = acquire(path, wait_ns)
@@ -387,7 +387,7 @@ function rebuild_lock.holder(root: string): string
       if age ~= nil then since = " (it has held the lock for " .. age .. ")" end
     end
   end
-  return who .. " in this checkout " .. assert(doing[role], "a role held is one with what it is doing") .. since
+  return who .. " in this checkout " .. assert(doing[role], "unknown lock role") .. since
 end
 
 --- What a waiting run's line ends with: the lock it waits for.

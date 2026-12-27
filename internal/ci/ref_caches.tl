@@ -61,13 +61,13 @@ function RefCaches.check(env: {string:string}, step: StepEnv.Step, client?: Gith
   local count = caches_of(client, step, repository, ref)
   if count == nil then
     local _, _ = Descriptor.put(Descriptor.stderr, "ref-caches: GitHub did not say which caches " .. ref ..
-        " holds; this run stands on none it cannot vouch for\n")
+        " holds; this run does not use unverified caches\n")
     return 1
   end
   if count > 0 then
     local _, _ = Descriptor.put(Descriptor.stderr, "ref-caches: " .. ref .. " holds " .. String.counted(count, "cache") ..
-        ", which no train's run saves: code a run of this ref ran saved it, so this run takes none of its caches; " ..
-        "push the train again under a name no run has had\n")
+        ", which a train run never saves: another run on this ref saved it, so this run refuses its caches; " ..
+        "push the train again under a new name\n")
     return 1
   end
   step.print("ref-caches: " .. ref .. " holds no cache of its own")

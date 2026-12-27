@@ -173,7 +173,7 @@ function test_hold.decode(text: string): test_hold.Hold?, string
     elseif name ~= nil and number ~= nil and known[name] == true then
       rlimits[name] = number
     else
-      return nil, string.format("--hold: %q is no line of a hold", line)
+      return nil, string.format("--hold: %q is not a valid hold line", line)
     end
   end
   return { paths = paths, promises = promises, rlimits = rlimits, sockets = sockets,
@@ -323,7 +323,9 @@ end
 --- (/proc/self/ns/net, /proc/self/net/dev).
 local function start_unheld(hold: test_hold.Hold): string
   local function own(kind: string, runner: string): string
-    if runner == "" then return "the hold names no " .. kind .. " namespace of the runner's" end
+    if runner == "" then
+      return "the hold does not name a " .. kind .. " namespace for the runner"
+    end
     local mine, why = sys.readlink("/proc/self/ns/" .. kind)
     if mine == nil then return "/proc/self/ns/" .. kind .. ": " .. why end
     if mine == runner then return "this process shares the runner's " .. kind .. " namespace" end

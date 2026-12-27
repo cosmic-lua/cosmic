@@ -116,7 +116,7 @@ local function test_a_literal_of_a_class_names_every_field_a_field_not_yet_known
   accepted(head .. "local h: Handle = { fd = -1, name = nil, tries = 0 }\n")
   accepted(head .. "local h: Handle = { fd = -1, name = \"x\", tries = 0 }\n")
   local r = Programs.run(head .. "local h: Handle = { fd = 1 }\n")
-  assert(Array.at(r.errors, 1).fix:find("a class literal names every field", 1, true) ~= nil, Array.at(r.errors, 1).fix)
+  assert(Array.at(r.errors, 1).fix:find("a class literal lists every field", 1, true) ~= nil, Array.at(r.errors, 1).fix)
   assert(Array.at(r.errors, 1).fix:find("a `?` field as `name = nil`", 1, true) ~= nil, Array.at(r.errors, 1).fix)
   -- A record leaves a `?` field out.
   accepted("local record Plain\n  fd: integer\n  name?: string\nend\nlocal p: Plain = { fd = 1 }\n")
@@ -296,10 +296,10 @@ local function test_a_close_method_takes_the_value_and_a_tostring_method_answers
   declared_wrong("local class G\n  function __tostring(self, indent: integer): string\n    return \"\"\n  end\nend\n",
     "metamethod_signature", "takes more than the value")
   declared_wrong("local class G\n  function __tostring(self): integer\n    return 1\n  end\nend\n", "metamethod_signature",
-    "does not answer a `string`")
-  declared_wrong("local class G\n  function __tostring(self)\n  end\nend\n", "metamethod_signature", "does not answer a `string`")
+    "does not return a `string`")
+  declared_wrong("local class G\n  function __tostring(self)\n  end\nend\n", "metamethod_signature", "does not return a `string`")
   declared_wrong("local class G\n  function __tostring(self): string, string\n    return \"\", \"\"\n  end\nend\n",
-    "metamethod_signature", "does not answer a `string`")
+    "metamethod_signature", "does not return a `string`")
 end
 
 local function test_no_other_metamethod_has_a_form_in_a_class()
@@ -354,7 +354,7 @@ local function test_a_class_compares_by_the_metamethod_the_operator_calls()
     "a value of `Version`, as its left operand is")
   refused(VERSION .. "local bad = 1 <= a\n", "operand_type", "a value of `Version`, as its right operand is")
   local mixed = Programs.run(VERSION .. "local bad = a < 1\n")
-  assert(Array.at(mixed.errors, 1).fix == "compare two values of one class, which `<` gives to its `__lt`: it converts nothing",
+  assert(Array.at(mixed.errors, 1).fix == "compare two values of the same class, which `<` gives to its `__lt`: it converts nothing",
     Array.at(mixed.errors, 1).fix)
 end
 
@@ -502,7 +502,7 @@ print(before == after, count > after)
   declared_wrong("local class G\n  function __gc(self, other: G)\n  end\nend\n", "metamethod_signature",
     "the method `__gc` of `G` takes more than the value")
   declared_wrong("local class G\n  function __gc(self): integer\n    return 1\n  end\nend\n", "metamethod_signature",
-    "or answers a value")
+    "or returns a value")
 end
 
 local function test_close_not_closable_says_an_interface_with_close_is_not_a_class()
@@ -625,7 +625,7 @@ local function test_a_close_method_must_take_the_value_alone_and_answer_nothing(
       "declares a `__close` that is not what Lua calls", nil, declared)
   end
   declared_wrong("local class G\n  function __close(self): integer\n    return 1\n  end\nend\n", "metamethod_signature",
-    "or answers a value")
+    "or returns a value")
 end
 
 local function test_a_union_with_a_member_that_is_not_closable_is_refused_naming_it()

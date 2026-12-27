@@ -128,7 +128,7 @@ local function test_it_prints_what_a_server_over_http_answers()
       wrong_token.err)
     local stranger = run({ "tools", "--url", url, "--timeout", "20" })
     assert(stranger.code == 5 and stranger.err:find("401", 1, true) ~= nil and
-        stranger.err:find("name that with --token-env", 1, true) ~= nil, stranger.err)
+        stranger.err:find("name it with --token-env", 1, true) ~= nil, stranger.err)
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local _ = Clock

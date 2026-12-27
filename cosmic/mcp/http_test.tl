@@ -237,7 +237,7 @@ local function test_headers_go_over_plain_http_only_to_a_loopback_host()
   Test.raises(function()
     Client.http("http://exa mple.com/mcp", { timeout_ns = WAIT, headers = secret })
   end,
-    "a URL that can be read")
+    "requires a valid URL")
   for _, url in ipairs({ "http://127.0.0.1@example.com/mcp", "http://127.0.0.1:1@example.com/mcp",
       "http://localhost/mcp", "http://127.0.0.1./mcp" }) do
     Test.raises(function() Client.http(url, { timeout_ns = WAIT, headers = secret }) end, "in the clear")
@@ -395,7 +395,7 @@ local function test_a_tool_asks_for_input_over_http_and_its_state_is_the_callers
     other["Authorization"] = "Bearer two"
     local stolen = post(url, '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"connect",' ..
         '"requestState":' .. Json.quote(state) .. ',"inputResponses":{"signin":{"action":"accept"}},' .. caps .. "}}", other)
-    assert(stolen.body:find("requestState does not hold", 1, true) ~= nil, stolen.body)
+    assert(stolen.body:find("requestState is not valid", 1, true) ~= nil, stolen.body)
   end)
 end
 

@@ -315,7 +315,7 @@ local function parse_call(name: string, lines: {string}): Call?, string
     local first = result_one.kind
     if first == "boolean?" then
       return nil, name .. ": a fallible syscall's first return is boolean, an " ..
-        "effect that fails with false, or a value that fails with nil -- " ..
+        "effect that fails with false, or a value that fails with nil, " ..
         "never boolean|nil"
     end
     if first ~= "boolean" and first ~= "false" and first:sub(-1) ~= "?" then
@@ -748,7 +748,7 @@ function generator.declaration(header: string, target?: Target): string?, string
   out[#out + 1] = "return " .. target.record_name
   out[#out + 1] = ""
   out[#out + 1] = "-- Where each declaration above sits in " .. target.header .. ", which"
-  out[#out + 1] = "-- `cosmic docs` shows in place of this file's own lines -- see"
+  out[#out + 1] = "-- `cosmic docs` shows in place of this file's own lines. See"
   out[#out + 1] = "-- `internal.build.derivation`'s `origin_lines`."
   for _, alias in ipairs(aliases) do
     table.insert(out, "-- line " .. alias.name .. " " .. tostring(alias.line))

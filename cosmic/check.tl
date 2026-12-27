@@ -86,7 +86,7 @@ function Check.file(path: string, opts?: Check.Options): (true) | (nil, Failure)
         "and .tsv files, or name the type: Check.file(path, { kind = \"json\" })")
   end
   if kind == "tl" and teal == nil then
-    return nil, Failure.new("check: " .. path .. ": no checker answers here: a .tl file is checked by the checker its " ..
+    return nil, Failure.new("check: " .. path .. ": no checker is set: a .tl file uses the checker its " ..
         "caller gives")
   end
   local text, why = Fs.read(path)

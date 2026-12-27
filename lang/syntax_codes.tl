@@ -195,7 +195,7 @@ SyntaxCodes.lexer = {
   },
   {
     code = "hex_wraps", rule = LEXICAL,
-    why = "an integer has 64 bits, and Lua drops the higher digits of a hexadecimal numeral in silence, so the value is not the " ..
+    why = "an integer has 64 bits, and Lua silently drops the higher digits of a hexadecimal numeral, so the value is not the " ..
       "one written",
     fix = "write at most 16 hexadecimal digits after `0x`, or the text of the digits as a string",
   },
@@ -216,13 +216,13 @@ SyntaxCodes.lexer = {
   },
   {
     code = "bad_escape", rule = GRAMMAR,
-    why = "a backslash that is no escape of a short string is a mistake in the program, found where it is written",
+    why = "a backslash that is not a valid escape in a short string is a mistake in the program, found where it is written",
     fix = "write one of the escapes (`\\n`, `\\t`, `\\\\`, `\\\"`, `\\'`, `\\xXX`, `\\ddd`, `\\u{XXX}`, `\\z`), or double the " ..
-      "backslash to write one",
+      "backslash to write a backslash",
   },
   {
     code = "stray_byte", rule = LEXICAL,
-    why = "a byte that begins no token is no part of the language, so the rest of the line cannot be read",
+    why = "a byte that does not start a token is not part of the language, so the rest of the line cannot be read",
     fix = "delete it, or write it inside a string",
   },
   {
@@ -247,7 +247,7 @@ SyntaxCodes.parser = {
   },
   {
     code = "reserved_word", rule = GRAMMAR,
-    why = "a reserved word begins a statement or an expression, so a name that is one could not be told from the grammar",
+    why = "a reserved word begins a statement or an expression, so the grammar cannot also treat it as a name",
     fix = "rename <what>, for example `<name>_`; the word stays legal as a field name: `t.<word>`, `s:<word>(x)`",
   },
   {
@@ -306,17 +306,17 @@ SyntaxCodes.parser = {
   },
   {
     code = "unexpected_token", rule = GRAMMAR,
-    why = "a token no statement begins with is a mistake of the program",
+    why = "a token that cannot begin a statement is a mistake in the program",
     fix = "delete it, or write the statement it belongs to",
   },
   {
     code = "not_a_statement", rule = GRAMMAR,
-    why = "an expression that is no call is no statement, and an assignment to what is no place assigns nothing",
+    why = "an expression that is not a call is not a statement, and an assignment to something that is not a target assigns nothing",
     fix = "call it, assign it (`local x = ...`), or delete it",
   },
   {
     code = "bad_target", rule = GRAMMAR,
-    why = "an assignment to what is no place assigns nothing",
+    why = "an assignment to something that is not a target assigns nothing",
     fix = "assign to a name, a field `t.k` or an index `t[k]`",
   },
   {
@@ -332,16 +332,16 @@ SyntaxCodes.parser = {
   {
     code = "chained_is", rule = GRAMMAR,
     why = "`a is B` is a boolean, so `a is B is C` tests a boolean and not `a`",
-    fix = "test each apart: `a is B and a is C`",
+    fix = "test each separately: `a is B and a is C`",
   },
   {
     code = "is_union", rule = GRAMMAR,
     why = "`is` tests one type, and a union or an optional is several at once",
-    fix = "test each type apart: `x is A or x is B`; for a value that may be nil write `x ~= nil and x is A`",
+    fix = "test each type separately: `x is A or x is B`; for a value that may be nil write `x ~= nil and x is A`",
   },
   {
     code = "bare_function", rule = LEFT_OUT,
-    why = "`function f()` with no `local` declares a global, which reaches other modules by no `require`",
+    why = "`function f()` with no `local` declares a global, which reaches other modules without `require`",
     fix = "write `local function <name>(...)`; a module shares a function by returning it for others to `require`",
   },
   {
@@ -357,7 +357,7 @@ SyntaxCodes.parser = {
   },
   {
     code = "global_in_program", rule = LEFT_OUT,
-    why = "`global` declares a name for every module, which reaches them by no `require`: what a build caches and the order it " ..
+    why = "`global` declares a name for every module, which reaches them without `require`: what a build caches and the order it " ..
       "checks modules in are read from requires alone",
     fix = "write `local`; a module shares a value by returning it for others to `require`",
   },
@@ -409,7 +409,7 @@ SyntaxCodes.parser = {
   },
   {
     code = "tuple_type", rule = LEFT_OUT,
-    why = "a tuple type has no form: a function answers values or a record answers a record",
+    why = "a tuple type has no form: a function returns values or returns a record",
     fix = "write a record with a field for each position, or `{A | B}` for an array of either",
   },
   {
@@ -430,7 +430,7 @@ SyntaxCodes.parser = {
   {
     code = "several_supers", rule = LEFT_OUT,
     why = "a type implements one interface, and an interface that extends several is itself an interface",
-    fix = "write one interface after `is`; a new interface that extends both can be implemented instead",
+    fix = "write one interface after `is`, or implement a new interface that extends both",
   },
   {
     code = "generic_function_literal", rule = LEFT_OUT,
@@ -484,7 +484,7 @@ SyntaxCodes.parser = {
   {
     code = "match_statement", rule = LEFT_OUT,
     why = "an `if` says the same: `v is T` narrows `v` in its branch, and a function whose every branch returns is refused " ..
-      "where a type or an enum member has none",
+      "where a type or an enum member has no branch",
     fix = "write `if v is T then ... elseif v is U then ... end`, or test the tag (`v.kind == \"a\"`)",
   },
   {

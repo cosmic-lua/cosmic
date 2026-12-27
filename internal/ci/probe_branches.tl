@@ -57,7 +57,7 @@ function ProbeBranches.sweep(context: ProbeBranches.Context): string
   local branches: mut {Ref} = {}
   for _, page in ipairs((assert(GithubApi.pages(client, base .. "/git/matching-refs/heads/claude/probe-?per_page=100")))) do
     for _, branch in ipairs((assert(Shape.decode_into(page, REFS)))) do
-      assert(branch.ref:sub(1, #PREFIX) == PREFIX, "GitHub lists " .. branch.ref .. ", which is no probe branch")
+      assert(branch.ref:sub(1, #PREFIX) == PREFIX, "GitHub lists " .. branch.ref .. ", which is not a probe branch")
       branches[#branches + 1] = branch
     end
   end

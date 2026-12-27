@@ -55,8 +55,8 @@ local function test_every_check_runs_and_each_failure_is_a_line(tmp: string)
     ["bin/cosmic test --quiet"] = "only\nthese\n",
   }), { title = "t", body = "b", draft = false })
   assert(not passed)
-  same(tostring(said), "check failed; all it said: " .. tmp .. "/check.log\n  check: FAIL  layout: a.tl\n" ..
-      "suite failed; all it said: " .. tmp .. "/suite.log\n  only\n  these")
+  same(tostring(said), "check failed; full log: " .. tmp .. "/check.log\n  check: FAIL  layout: a.tl\n" ..
+      "suite failed; full log: " .. tmp .. "/suite.log\n  only\n  these")
   same((assert(Fs.read(tmp .. "/check.log"))), "\nnoise\ncheck: FAIL  layout: a.tl\n")
   same(ran[#ran]!, "bin/cosmic test --quiet")
 end

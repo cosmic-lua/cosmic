@@ -1282,7 +1282,7 @@ local function test_an_ml_dsa_key_or_signature_of_the_wrong_size_answers_false_o
   end
   for _, size in ipairs({ 0, 1312, 1951, 1953, 2592 }) do
     local public, why = Key.public("ml-dsa-65", string.rep("k", size))
-    assert(public == nil and tostring(why):find("key: an ML-DSA-65 public key's length in bytes is 1952", 1, true) ~= nil,
+    assert(public == nil and tostring(why):find("key: an ML-DSA-65 public key is 1952 bytes", 1, true) ~= nil,
       tostring(why))
   end
   for _, size in ipairs({ 1952, 3000, 100000 }) do

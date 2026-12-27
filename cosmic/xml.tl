@@ -365,7 +365,7 @@ end
 local function prefix_for(scopes: Scopes, uri: string, attributes: mut {string: string}): string?, string
   if uri == XML_NAMESPACE then return "xml", "" end
   if uri == "" or uri == XMLNS_NAMESPACE or not raw.carried(uri) then
-    return nil, "no namespace a name may be in: " .. string.format("%q", uri)
+    return nil, "not a valid namespace URI: " .. string.format("%q", uri)
   end
   local found = scopes.prefixes[uri]
   if found ~= nil then return found, "" end
@@ -517,7 +517,9 @@ local class EventWriter is Xml.DocumentWriter
         if pending == nil then self.out[#self.out + 1] = "</" .. element .. ">" end
       elseif e.kind == "text" then
         if #self.open == 0 then return refuse("text outside the root element") end
-        if not raw.carried(text) then return refuse("text holds what XML cannot") end
+        if not raw.carried(text) then
+          return refuse("text contains characters XML does not allow")
+        end
         local escaped = raw.escape_text(text)
         self.out[#self.out + 1] = escaped
       elseif e.kind == "comment" then
@@ -558,7 +560,7 @@ local class EventWriter is Xml.DocumentWriter
       local as_written, awhy = written_name(scopes, attribute, values)
       if as_written == nil then return nil, awhy end
       if not raw.carried(value) then
-        return nil, "the value of " .. attribute .. " holds what XML cannot"
+        return nil, "the value of " .. attribute .. " contains characters XML does not allow"
       end
       if values[as_written] ~= nil then
         return nil, "two attributes written as " .. as_written

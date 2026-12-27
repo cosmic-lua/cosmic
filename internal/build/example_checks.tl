@@ -304,7 +304,7 @@ local function held(where: string, text: string, said: {Driver.Told}, marks: boo
       local code = assert(key:match("^%S* (%S+)$"))
       if n > has then
         out[#out + 1] = where .. ": line " .. tostring(y) .. " of the text shown: its marker holds " ..
-          String.counted(n - has, "finding") .. " of " .. code .. " that the line no longer has; remove the marker"
+          String.counted(n - has, "finding") .. " of " .. code .. " that the line does not have; remove the marker"
       end
     end
   end

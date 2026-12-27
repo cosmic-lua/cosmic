@@ -34,7 +34,7 @@ local function main(argv: {string}): integer
   if text == nil then return refused("no replies beside " .. self .. ": " .. tostring(trouble)) end
   local replies, shape_trouble = Shape.decode_into(text, REPLIES)
   if replies == nil then
-    return refused("the replies are no table of replies: " .. tostring(shape_trouble))
+    return refused("invalid replies table: " .. tostring(shape_trouble))
   end
   local key = if #argv == 0 then "" else argv[1] end
   local reply = replies[key] or replies["*"]
@@ -43,7 +43,7 @@ local function main(argv: {string}): integer
   if reply.stderr ~= nil then local _, _ = Fs.stderr:write(reply.stderr) end
   local code = reply.code or 0
   if code < 0 or code > 255 then
-    return refused("the reply's code " .. tostring(code) .. " is no exit status (0 to 255)")
+    return refused("the reply's code " .. tostring(code) .. " is not an exit status (0 to 255)")
   end
   return code
 end

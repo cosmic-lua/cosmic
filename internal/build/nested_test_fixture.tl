@@ -125,7 +125,7 @@ function nested_test_fixture.cancel(handle: Child.Handle, output: string, signal
   local result = assert(handle:wait(Clock.seconds(30)))
   local text = assert(Fs.read(output))
   assert(not result.timed_out and result.signal == signal, text)
-  assert(text:find("test: cancelled; every running test was ended", 1, true), text)
+  assert(text:find("test: cancelled; all running tests were stopped", 1, true), text)
   return text
 end
 

@@ -63,7 +63,7 @@ local command: Flags.Command = {
   },
   subcommands = {
     list = {
-      about = "what an archive holds",
+      about = "list what an archive holds",
       usage = "[--json] <file>|-",
       spec = { ["--json"] = { about = "print a JSON object per entry, one a line" } },
     },

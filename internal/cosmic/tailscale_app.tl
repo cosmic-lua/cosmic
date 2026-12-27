@@ -61,7 +61,7 @@ function TailscaleApp.holds(port: integer, timeout_ns?: integer, directory?: str
     return false, "Tailscale's system extension has moved to another port"
   end
   if place.kind ~= "dir" or place.uid ~= 0 or (place.mode & 0x12) ~= 0 or link.uid ~= 0 then
-    return false, where .. " is not root's alone to write in"
+    return false, where .. " is not owned by root and writable by root alone"
   end
   local result, why = Child.run({ "/bin/ps", "-ax", "-o", "pid=,uid=,lstart=" }, { env = { LC_ALL = "C", TZ = "UTC" },
     stdin = "null", stdout = "capture", stderr = "null", timeout_ns = timeout_ns or Clock.seconds(5) })
@@ -72,7 +72,7 @@ function TailscaleApp.holds(port: integer, timeout_ns?: integer, directory?: str
     return path
   end
   if TailscaleApp.runs(result.stdout or "", link.mtime, path_of) then return true, "" end
-  return false, "Tailscale's system extension, which wrote " .. where .. "/ipnport, does not run"
+  return false, "Tailscale's system extension, which wrote " .. where .. "/ipnport, is not running"
 end
 
 return TailscaleApp

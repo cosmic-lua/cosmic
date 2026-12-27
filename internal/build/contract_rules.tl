@@ -28,7 +28,7 @@ end
 
 local exempt: {string: string} = {
   ["internal/build/acme_fixture.tl:no_pause"] =
-    "a stand-in for the client's pause, whose slot declares the failure a real pause may answer",
+    "a stand-in for the client's pause, whose slot declares the failure a real pause may return",
 }
 
 local parsing: {string: string} = {

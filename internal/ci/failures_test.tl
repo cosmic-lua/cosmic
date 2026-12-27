@@ -93,8 +93,8 @@ local function test_keep_annotates_summarizes_and_keeps_the_lines_for_the_failur
   local printed = in_a_job(tmp, function()
     assert(Failures.command({}) == 0)
   end)
-  assert(printed == "failures: what the failed steps said of it, again:\n\n" ..
-      "fixture: format, check failed; what it said of that:\nfix: FAIL  a 100% ```wrong``` line\n", printed)
+  assert(printed == "failures: summary of what the failed steps reported:\n\n" ..
+      "fixture: format, check failed; what it reported:\nfix: FAIL  a 100% ```wrong``` line\n", printed)
 end
 
 --- A tree the compiler refuses is named by the title, whatever the lines
@@ -145,7 +145,7 @@ local function test_the_failures_step_says_the_end_of_a_command_the_job_was_ende
     name = Failures.begin("core build", tmp .. "/out", tmp .. "/err")
     assert(Failures.command({}) == 0)
   end)
-  assert(printed:find("the job was ended while core build ran; the end of what it said:\nline 51\n", 1, true) ~= nil,
+  assert(printed:find("the job was ended while core build was running; end of its output:\nline 51\n", 1, true) ~= nil,
     printed)
   assert(printed:find("line 50\n", 1, true) == nil and printed:find("line 150\nwarning: slow\n$") ~= nil, printed)
   local after = in_a_job(tmp, function()
@@ -173,7 +173,7 @@ local function test_commands_are_named_apart_and_no_more_once_they_end(tmp: stri
     assert(Failures.command({}) == 0)
   end)
   assert(printed:find("fixture: a ran", 1, true) == nil and printed:find("suite ran", 1, true) == nil, printed)
-  local said = assert(printed:match("while fixture: b ran; the end of what it said:\n(b+)\n$"), printed)
+  local said = assert(printed:match("while fixture: b was running; end of its output:\n(b+)\n$"), printed)
   assert(#said == 16384, tostring(#said))
 end
 
@@ -185,5 +185,5 @@ local function test_the_end_of_a_long_text_starts_at_a_line(tmp: string)
     local _ = Failures.begin("core build", tmp .. "/c.out", tmp .. "/c.err")
     assert(Failures.command({}) == 0)
   end)
-  assert(printed:find("the end of what it said:\nlast\n$") ~= nil, printed:sub(-200))
+  assert(printed:find("end of its output:\nlast\n$") ~= nil, printed:sub(-200))
 end

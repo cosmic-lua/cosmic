@@ -152,7 +152,7 @@ local function test_an_exempt_function_is_not_held_to_the_return_rules()
   local found = problems_of(source, exempting("exempt", { "x.tl:f" }))
   assert(#found == 0, table.concat(found, "\n"))
   local nested = "local function f()\n  local function g(): integer?, string return 1, 'x' end\n  use(g)\nend\nuse(f)"
-  breaches("a failure answers nil beside its reason", { nested })
+  breaches("a failure returns nil beside its reason", { nested })
   assert(#problems_of(nested, exempting("exempt", { "x.tl:f.g" })) == 0)
 end
 
@@ -160,7 +160,7 @@ local function test_an_exemption_of_a_function_that_keeps_the_discipline_is_stal
   local kept = "local function f(): integer?, string\n  if use(1) then return nil, 'why' end\n  return 1, ''\nend\nuse(f)"
   keeps({ kept })
   local found = problems_of(kept, exempting("exempt", { "x.tl:f" }))
-  assert(#found == 1 and found[1]:find("contracts.exempt names x.tl:f, which no longer needs it", 1, true) ~= nil,
+  assert(#found == 1 and found[1]:find("contracts.exempt names x.tl:f, which does not need it", 1, true) ~= nil,
     table.concat(found, "\n"))
 end
 
@@ -179,7 +179,7 @@ local function test_an_exemption_is_used_by_each_of_rules_2_to_5()
   local nested = "local function f()\n  local function g(): integer?, string\n    if use(1) then return nil, 'x' end\n" ..
     "    return 1, ''\n  end\n  use(g)\nend\nuse(f)"
   local found = problems_of(nested, exempting("exempt", { "x.tl:f.g" }))
-  assert(#found == 1 and found[1]:find("contracts.exempt names x.tl:f.g, which no longer needs it", 1, true) ~= nil,
+  assert(#found == 1 and found[1]:find("contracts.exempt names x.tl:f.g, which does not need it", 1, true) ~= nil,
     table.concat(found, "\n"))
 end
 
@@ -308,7 +308,7 @@ local function test_a_cast_is_flagged_where_no_function_may_cast()
 end
 
 local function test_an_exemption_no_check_needs_is_refused()
-  local unused = "which no longer needs it"
+  local unused = "which does not need it"
   for _, which in ipairs({ "casts", "parsing", "exempt", "modes" }) do
     local found = problems_of("use(1)", exempting(which, { "x.tl:gone" }))
     assert(#found == 1 and found[1]:find("contracts." .. which .. " names x.tl:gone, " .. unused, 1, true) ~= nil, table.concat(found, "\n"))
@@ -368,7 +368,7 @@ local function test_a_string_mode_is_flagged_and_a_string_that_is_no_mode_is_all
 end
 
 local function test_an_exported_tuple_is_flagged_and_a_single_result_or_failure_pair_is_allowed()
-  local tuple = "an exported function answers one result"
+  local tuple = "an exported function returns one result"
   breaches("M.split: " .. tuple, { "local record M end\nfunction M.split(): string, string\n  return 'a', 'b'\nend\nreturn M" })
   breaches("M.f: " .. tuple, {
     "local record M\n  f: function(): string, string\nend\nlocal function f(): string, string return 'a', 'b' end\nM.f = f\nreturn M",
@@ -461,13 +461,13 @@ local function test_a_declaration_that_declares_itself_a_binding_is_held_to_the_
   local plain = problems_of(call, nil, { ["my.drv"] = declaration })
   assert(#plain == 0, table.concat(plain, "\n"))
   local held = problems_of(call, nil, { ["my.drv"] = "--- @kind binding\n" .. declaration })
-  assert(table.concat(held, "\n"):find("calls my.drv.poke itself and answers a bare boolean", 1, true) ~= nil,
+  assert(table.concat(held, "\n"):find("calls my.drv.poke itself and returns a bare boolean", 1, true) ~= nil,
     table.concat(held, "\n"))
 end
 
 local function test_an_exported_bare_boolean_over_a_binding_is_flagged()
   local sys = "local sys = require('cosmic.sys')\nlocal record M end\n"
-  local bare = "calls cosmic.sys.unlink itself and answers a bare boolean"
+  local bare = "calls cosmic.sys.unlink itself and returns a bare boolean"
   breaches("M.rm: " .. bare, {
     sys .. "function M.rm(p: string): boolean\n  local ok, _ = sys.unlink(p)\n  return ok\nend\nreturn M",
     "local sys = require('cosmic.sys')\nlocal record M\n  rm: function(string): boolean\nend\n" ..
@@ -497,7 +497,7 @@ local function test_the_raw_process_table_is_held_as_the_syscall_table_is()
     process .. "local spawn = process.spawn\nprocess.spawn = function(options: process.SpawnOptions): integer?, string, integer\n" ..
       "  local pid, trouble, errno = spawn(options)\n  return pid, trouble, errno\nend",
   })
-  breaches("M.adopt: calls internal.cosmic.process.subreaper itself and answers a bare boolean", {
+  breaches("M.adopt: calls internal.cosmic.process.subreaper itself and returns a bare boolean", {
     process .. "local record M end\nfunction M.adopt(): boolean\n  local ok, _ = process.subreaper()\n  return ok\nend\nreturn M",
   })
 end
@@ -524,7 +524,7 @@ local function test_an_overloaded_callee_is_judged_by_the_overload_taken_but_ass
   assert(#found.problems == 0, table.concat(found.problems, "\n"))
 end
 
-local ONE_RESULT <const> = "an exported function answers one result"
+local ONE_RESULT <const> = "an exported function returns one result"
 
 --- The first problem of `found`, "" where there is none.
 local function first_problem(found: Fixture.Said): string
@@ -860,7 +860,7 @@ local function test_a_function_that_declares_a_failure_record_and_never_fails_is
   local never = "local Failure = require('cosmic.failure')\n" ..
     "local function g(n: integer): (integer) | (nil, Failure)\n  return n + 1\nend\nlocal v, e = g(1)\nuse(v)\nuse(e)\n"
   local found = problems_of(never, nil, FAILURE_MODULES)
-  assert(#found == 1 and found[1]:find("g: every return answers a value, so the declared failure never happens", 1, true) ~=
+  assert(#found == 1 and found[1]:find("g: always returns a value, so the declared failure never happens", 1, true) ~=
       nil, table.concat(found, "\n"))
   assert(#problems_of(never, exempting("exempt", { "x.tl:g" }), FAILURE_MODULES) == 0)
 end
@@ -883,7 +883,7 @@ local function test_an_effect_that_answers_a_failure_record_is_held_to_its_slot(
   local always = "local Failure = require('cosmic.failure')\n" ..
     "local function put(n: integer): (true) | (false, Failure)\n  use(n)\n  return true\nend\nlocal _, _ = put(1)\n"
   local never = problems_of(always, nil, FAILURE_MODULES)
-  assert(#never == 1 and never[1]:find("put: every return answers a value", 1, true) ~= nil, table.concat(never, "\n"))
+  assert(#never == 1 and never[1]:find("put: always returns a value", 1, true) ~= nil, table.concat(never, "\n"))
 end
 
 local function test_a_failure_record_is_read_with_its_lists_in_either_order()
@@ -952,7 +952,7 @@ local function test_a_failure_beside_lists_of_any_shape_is_held_to_rule_1()
 end
 
 local function test_a_failure_beside_lists_of_any_shape_that_never_happens_is_refused()
-  local never = "g: every return answers a value, so the declared failure never happens"
+  local never = "g: always returns a value, so the declared failure never happens"
   for _, body in ipairs({
       "local function g(n: integer): (integer, string) | (nil, Failure)\n  return n, 'x'\nend\nuse(g)",
       "local function g(n: integer): (true) | (false) | (nil, Failure)\n  if n > 0 then return true end\n  return false\nend\nuse(g)",
@@ -1069,7 +1069,7 @@ local function test_a_failure_that_no_test_reads_is_refused_where_a_value_is_han
 end
 
 local function test_a_function_that_never_fails_is_let_off_only_where_a_slot_declares_the_failure()
-  local never = "every return answers a value, so the declared failure never happens"
+  local never = "always returns a value, so the declared failure never happens"
   local get = "function get(self): (integer) | (nil, Failure)\n    return self.n + 1\n  end\n"
   for name, body in pairs({
       ["C:get"] = "local class C\n  n: integer\n  " .. get .. "end\nlocal _: C = { n = 1 }\n",

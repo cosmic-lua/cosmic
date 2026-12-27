@@ -36,7 +36,7 @@ local function test_a_join_that_cannot_tell_says_why()
   local _, twice = Unentered.join({ share(1, 2, {}), share(1, 2, {}) })
   assert(twice == "share 1 of 2 twice", twice)
   local _, counts = Unentered.join({ share(1, 2, {}), share(2, 3, {}) })
-  assert(counts == "shares of 2 and of 3", counts)
+  assert(counts == "mismatched share counts: 2 and 3", counts)
   local _, none = Unentered.join({})
   assert(none == "no share wrote its list", none)
 end

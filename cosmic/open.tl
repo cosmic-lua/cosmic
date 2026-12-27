@@ -125,16 +125,16 @@ end
 --- What is wrong with `rule`, or nil.
 local function fault(rule: Open.Rule): string?
   local template = gives(rule)
-  if template == nil then return "it has one of file, site, command and comment" end
+  if template == nil then return "must have one of file, site, command, or comment" end
   if #rule.match > PATTERN_MOST or #template > GIVES_MOST then return "it is too long" end
   local pattern, why = Regex.compile(rule.match)
   if pattern == nil then return tostring(why) end
   if rule.command ~= nil and in_quotes(template) then
-    return "a group stands in quotes, or behind a backslash, in command: write it without, as it gets the quotes that it needs"
+    return "do not quote or escape a group in command; it is quoted automatically"
   end
   for sign in template:gsub("%$%$", ""):gmatch("%$(.?)") do
     local number = if sign:find("^%d$") ~= nil then math.tointeger(tonumber(sign)) else nil end
-    if number == nil then return "a $ in what it gives stands before a digit or another $" end
+    if number == nil then return "a $ must be followed by a digit or another $" end
     if number > pattern.group_count then return "match has no group " .. sign end
   end
   return nil
@@ -143,7 +143,7 @@ end
 --- What is wrong with `size`, or nil.
 local function fault_of_size(size: Open.Size): string?
   if size.name == "" or #size.name > NAME_MOST or size.name:find("%c") ~= nil then
-    return "its name has 1 to " .. tostring(NAME_MOST) .. " bytes, and no control character"
+    return "name must be 1 to " .. tostring(NAME_MOST) .. " bytes with no control characters"
   end
   if #size.match > PATTERN_MOST then return "it is too long" end
   local pattern, why = Regex.compile(size.match)
@@ -155,7 +155,7 @@ end
 function Open.check(rules: {Open.Rule}, sizes?: {Open.Size}): (true) | (nil, Failure)
   local all = sizes or {}
   if #rules > RULES_MOST or #all > RULES_MOST then
-    return nil, Failure.new("open: more than " .. tostring(RULES_MOST) .. " rules, or sizes")
+    return nil, Failure.new("open: more than " .. tostring(RULES_MOST) .. " rules or sizes")
   end
   for i, rule in ipairs(rules) do
     local wrong = fault(rule)

@@ -205,7 +205,7 @@ local class Kernel
       return nil, Failure.new("a request has one of start, input, signal and eof")
     end
     if start ~= nil then
-      if one ~= nil then return nil, Failure.new("a program of this id runs") end
+      if one ~= nil then return nil, Failure.new("a program with this id is already running") end
       local started, why = tried(function(): (true) | (nil, Failure)
         return self:start(request.id, start)
       end)

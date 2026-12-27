@@ -110,7 +110,7 @@ function h2_rules.field_map(fields: {Hpack.Field}, from: integer, message: strin
     local name, value = field.name, field.value
     if name:sub(1, 1) == ":" then return nil, pseudo end
     if not Fields.token(name) then
-      return nil, "a field's name, " .. h2_rules.shown(name) .. ", is no token"
+      return nil, "a field's name, " .. h2_rules.shown(name) .. ", is not a token"
     end
     if name:find("[A-Z]") then return nil, "a field's name holds an uppercase letter" end
     -- Go's transport refuses the same bytes (httpguts.ValidHeaderFieldValue).

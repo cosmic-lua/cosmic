@@ -164,7 +164,7 @@ function Format.printf(format: string, args: {string}): Printed
     end
     local value = if n ~= nil then math.tointeger(n) or math.tointeger(if n < 0 then math.ceil(n) else math.floor(n) end) else nil end
     if value == nil then
-      faults[#faults + 1] = "`" .. text .. "` is no number"
+      faults[#faults + 1] = "`" .. text .. "` is not a number"
       return Number.number(text:match("^%s*[-+]?%d+") or "0") or 0
     end
     return value
@@ -205,11 +205,11 @@ function Format.printf(format: string, args: {string}): Printed
         elseif letter:find("^[fFeEgGaA]") ~= nil then
           local text = take()
           local value = number_of(text)
-          if value == nil then faults[#faults + 1] = "`" .. text .. "` is no number" end
+          if value == nil then faults[#faults + 1] = "`" .. text .. "` is not a number" end
           local shown = Format.number(value or 0, if letter == "F" then "f" else letter end, flags, width, precision)
           out[#out + 1] = shown
         else
-          faults[#faults + 1] = "%" .. letter .. " is no conversion"
+          faults[#faults + 1] = "%" .. letter .. " is not a valid conversion"
           return { text = table.concat(out), faults = faults }
         end
       end

@@ -339,7 +339,7 @@ local function test_the_loopback_client_refuses_a_request_no_client_may_write()
     local ok, why = pcall(function()
       local _, _ = client:get("/", { headers = { ["x-a"] = "1\r\nx-b: 2" } })
     end)
-    assert(not ok and tostring(why):find("send a request no client may send with `raw`", 1, true) ~= nil, tostring(why))
+    assert(not ok and tostring(why):find("use `raw` to send a request no client may send", 1, true) ~= nil, tostring(why))
     assert(assert(client:get("/")).status == 404)
   end)
 end

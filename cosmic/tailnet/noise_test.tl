@@ -203,7 +203,7 @@ local function test_a_frame_of_another_type_or_too_long_is_refused()
     return "\x04\x10\x00" .. string.rep("x", 4096)
   end)
   local got2, why2 = long:read()
-  refused(got2, why2, "past the most")
+  refused(got2, why2, "exceeds the maximum")
 end
 
 local function test_the_end_of_the_stream()
@@ -305,7 +305,7 @@ local function test_handshake_refusals()
   local _, _ = Noise.finish(used, Stream.from_string(""), Stream.collect())
   Test.raises(function()
     local _, _ = Noise.finish(used, Stream.from_string(""), Stream.collect())
-  end, "finishes once")
+  end, "initiation already finished")
 end
 
 --- Over loopback, each side reads in one task while two others write

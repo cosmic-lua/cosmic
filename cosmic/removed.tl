@@ -74,10 +74,10 @@ local replacements: {string:string} = {
     "check one file with Fs.status(path) or Fs.stat(path) (" .. fs ..
     "), find a program on PATH with Proc.find(name) (" .. proc ..
     "), and load a module with require(name), which reads the database",
-  ["io.write"] = "use Fs.stdout:write(text), which answers a result to discard on purpose: " ..
+  ["io.write"] = "use Fs.stdout:write(text), which returns a result to discard on purpose: " ..
     "local _, _ = Fs.stdout:write(text) (" .. fs .. ")",
   ["io.stdout"] = "use Fs.stdout, an Fs.File: Fs.stdout:write(text) (" .. fs .. ")",
-  ["io.stderr"] = "use Fs.stderr, an Fs.File: Fs.stderr:write(text), which answers a result to discard on " ..
+  ["io.stderr"] = "use Fs.stderr, an Fs.File: Fs.stderr:write(text), which returns a result to discard on " ..
     'purpose: local _, _ = Fs.stderr:write(text .. "\\n") (' .. fs .. "); a program's own complaints are " ..
     "Log.new(name):complain(text) of cosmic.log, which adds the name and the newline",
   ["io.stdin"] = "use Fs.stdin, an Fs.File: Fs.stdin:read(count) (" .. fs .. ")",
@@ -128,10 +128,10 @@ local replacements: {string:string} = {
   ["debug.traceback"] = "use Errors.trace(message, level) for the running " ..
     "coroutine's stack, or Errors.trace_of(co, message) for another's, which " ..
     "for one that raised is where it raised (" .. errors .. ")",
-  ["debug.getinfo"] = "there is no replacement: nothing answers a caller's file " ..
+  ["debug.getinfo"] = "there is no replacement: nothing returns a caller's file " ..
     "or line or a function's source as values, but Errors.trace(message, level) " ..
     "writes them into a traceback as text (" .. errors .. ")",
-  ["debug.getmetatable"] = "use getmetatable(value); it answers a table's or a " ..
+  ["debug.getmetatable"] = "use getmetatable(value); it returns a table's or a " ..
     "string's metatable, but its `__metatable` field in place of one that sets it, " ..
     "and there is no way past that field",
   ["debug.setmetatable"] = "there is no replacement: declare a `class` with the " ..
