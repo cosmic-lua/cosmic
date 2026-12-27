@@ -11,7 +11,7 @@ import {LOOK, PLAIN, asking, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
 import {about, desks, first, fresh, hold, leave, named as addressed, names as address, remove, tidy} from './desks.js';
 import {Agent, Asker, Hosts, named, plainly, quoted} from './agent.js';
-import {Shell} from './shell.js';
+import {Shell, WINDOWS} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
 import {Terminal, bare} from './terminal.js';
@@ -22,6 +22,7 @@ import {commands} from './commands.js';
 import {ELSEWHERE, LOCAL, runner} from './store.js';
 import {frames} from './frames.js';
 import {layouts} from './layout.js';
+import {menu} from './menu.js';
 import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
 import {commenting, noted} from './comment.js';
@@ -321,7 +322,7 @@ function lent(agent) {
 /** Where the first chat and the terminals keep the sessions of agents. */
 const SESSIONS = '/home/tab/.local/share', in_terminal = home => [...agents.values()].some(agent => agent.terminal && agent.sessions === home);
 const events = new Events();
-events.heard = event => { if (event.what === 'opened' || event.what === 'closed') { shows(); notes_shown(); layout.lays(); } };
+events.heard = event => { if (event.what === 'opened' || event.what === 'closed') { shows(); notes_shown(); layout.lays(); bare_desk(); } };
 /** Tells the programs the files of each window (windows.js). */
 function shows() {
   const files = ['ctl', 'body', 'settings'], talks = [...files, 'session'], open = [...talks, 'in', 'draft'];
@@ -391,14 +392,13 @@ function stamp() {
   const now = new Date(), two = number => String(number).padStart(2, '0');
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
 }
-/** Tells the person what the store put aside, in the first terminal, or once there is one. */
+/** The terminal of the person's that was opened first, if there is one. */
+const first_terminal = () => [...windows.values()].find(w => w.terminal && !w.agent);
+/** Tells the person `said` in a terminal, once the windows are back: a new one where there is none. */
 let untold = '';
-function put_aside(said) {
-  if (!said) return;
-  note(said.trim());
-  const w = [...windows.values()].find(w => w.main);
-  if (w) w.terminal.say(said, 'hint'); else untold += said;
-}
+function tells(said) { if (begun) (first_terminal() ?? shellWindow()).terminal.say(said, 'hint'); else untold += said; }
+/** Tells the person what the store put aside. */
+function put_aside(said) { if (said) { note(said.trim()); tells(said); } }
 let deciding = null;
 /** Has the person say which desktop goes on, this one or the one that another device saved. `begun` is whether this one is open already. */
 function elsewhere(news, begun = true) {
@@ -446,8 +446,10 @@ async function desktop(make) {
   navigator.storage.persist?.().catch(() => {});
   Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); if (!ASKS && !TRY) localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
-  if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
-  if (untold) { [...windows.values()].find(w => w.main)?.terminal.say(untold, 'hint'); untold = ''; }
+  if (scene.back) untold = scene.back + untold;
+  begun = true; bare_desk(); if (untold) tells(untold);
+  // With no terminal there is no prompt that says when the start is over.
+  if (!first_terminal()) { measures(); keyed = (await cosmic('hello')).models.length > 0; }
   setInterval(() => keep_shape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => {
     if (document.hidden) keep_shape().then(() => cosmic('store', {what: 'save'})).catch(() => {});
@@ -541,11 +543,11 @@ const leave_network = () => Promise.all([hosts.forget(), leave_sites()]);
 /** Opens the windows as they were, with the person's look over them. */
 async function back() {
   const {top, renamed} = await comes();
-  if (renamed && scene.title !== 'cosmic') windows.get('terminal 1').terminal.say('\n' + scene.motd, 'hello');
+  if (renamed && scene.title !== 'cosmic') { const w = first_terminal(); if (w) w.terminal.say('\n' + scene.motd, 'hello'); else shellWindow(); }
   pen.fresh();
   await layout.reads(true);
   if ((await tab.files()).some(file => file.path === LOOK)) await dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message));
-  front(top); if (top.shown) top.shown.focuses(); else (top.terminal ?? windows.get('terminal 1').terminal).input.focus();
+  if (top) { front(top); if (top.shown) top.shown.focuses(); else (top.terminal ?? first_terminal()?.terminal)?.input.focus(); }
 }
 /** The keys of programs, before all others that listen. */
 const asks_keys = keys({tell: key => events.tell('key', {key}), busy: () => asking() || !!document.querySelector('dialog:modal')});
@@ -562,7 +564,7 @@ let agent_count = 0;
 const look = async () => decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array());
 /** Lays the person's style over the desktop, where there is one. */
 async function dressed(css) {
-  return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node).concat($('all'), $('speak') ?? []));
+  return dress(css ?? await look(), [...windows.values()].filter(w => w.chat).map(w => w.node).concat($('all'), $('speak') ?? []));
 }
 const desk = {
   hosts, runs: doing, stop: stops, drawn: (path, text) => kernel.drawn(path, encoder.encode(text)),
@@ -720,7 +722,7 @@ const running = () => [...windows.values()].flatMap(w => w.shown ? [w, w.shown] 
 const {browse, browse_out, piece} = sites({cosmic, kernel, tab, hosts, asker, windows, shows: (key, url, agent, id) => marked(show(key, url, 780, 560, {id}), agent), finds: w => seeks.open(w), offers: (...got) => offered_at(...got)});
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (!leaving && (reporting() || document.querySelector('#remark:not([hidden]) textarea')?.value.trim() || [...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
+  if (!leaving && (reporting() || document.querySelector('#remark:not([hidden]) textarea')?.value.trim() || [...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || w.key.startsWith('site ')) || [...windows.values()].filter(w => w.terminal).length > 1)) event.preventDefault();
 });
 const apps = {machines: () => own('machines'), files: () => own('files'), search: () => search(), log: () => own('log'), guide, pen: () => pen.starts(), chat: last_chat, agent: () => { another_chat(talk()?.next); }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
@@ -799,11 +801,16 @@ async function tagged(w) {
 }
 /** Has `value` be the commands of `w` alone. */
 function tags(w, value) { w.chosen = {...w.chosen, tag: value}; return tagged(w).then(() => reread(w)); }
-/** Runs `line`, a command of the row of `w`, or opens the file of its settings. It reads what stands in the editor, so that is saved first. */
+/** Runs `line`, a command of the row of `w`, or of the desktop's own menu where that is null, or opens the file of the settings. It reads what stands in the editor, so that is saved first. */
 async function does_command(w, line) {
-  if (line === 'Settings') return void await edit(`/dev/windows/${w.id}/settings`, undefined, true);
-  if (w.unsaved && w.saves) await w.saves();
-  await runs_line(line, folder_of({w}), w);
+  if (line === 'Settings') return void await edit(w ? `/dev/windows/${w.id}/settings` : DEFAULTS, undefined, true);
+  if (w?.unsaved && w.saves) await w.saves();
+  const folder = w ? folder_of({w}) : '~', [, name] = /^open (\S+)$/.exec(line) ?? [];
+  // What opens a window or an app needs no terminal. As at a prompt, `open terminal` is one more.
+  if (WINDOWS.has(name)) return open(name === 'terminal' ? 'another' : name);
+  const app = name && await tab.meant(name, folder);
+  if (app && !app.ruled && is_app(app.to)) return void await opened(app.to);
+  await runs_line(line, folder, w);
 }
 /** Has the person type the commands of `w` in the place of the row. Enter keeps them, and Escape leaves them as they were. */
 function types_tags(w) {
@@ -903,32 +910,37 @@ async function edit(path, draft, typing = false, at = null) {
   if (typing && !PHONE.matches && (document.activeElement === had || document.activeElement === document.body)) area()?.focus();
   return w;
 }
-let terminals = 0;
+/** Whether the windows of the last time are here. */
+let begun = false;
+/** Shows on a desktop with no window how to open one. */
+function bare_desk() { $('begin').hidden = !begun || windows.size > 0; }
+/** From now on, once, what the page measures is kept. */
+let measured = false;
+function measures() {
+  if (measured) return;
+  measured = true;
+  try { Measure.begin(batch => cosmic('measured', batch), {phone: PHONE.matches, first: !seen_before, locked: tab.locked()}, () => ({programs: kernel.live.size, windows: windows.size})); } catch (error) { note(error.message); }
+}
 /** The person's terminal in front, or a new one where there is none, or where `another` is asked for: `agent`'s own, with one. */
 function shellWindow(another = false, was, agent = null) {
   const last = stack().find(w => w.terminal && !w.agent);
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
-  const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480, {id: was?.id});
-  const terminal = w.terminal = new Terminal(w.body); terminal.window = w.id;
+  let number = 1; while (windows.has('terminal ' + number)) number++;
+  const name = number === 1 ? 'Terminal' : `Terminal ${number}`, w = show('terminal ' + number, name, 760, 480, {id: was?.id});
+  const alone = !agent && !first_terminal(), terminal = w.terminal = new Terminal(w.body); terminal.window = w.id;
   const shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
   marked(w, agent); w.says = async () => ({text: terminal.text()});
   terminal.shell = shell;
-  const name = w.name = terminals === 1 ? 'Terminal' : `Terminal ${terminals}`;
+  w.name = name;
   terminal.ended = (line, status) => events.tell('ended', {window: w.id, line: bare(line), status: Number(status) || 0});
   terminal.named = running => w.title(running ? `${name}: ${running}` : name);
   if (agent) terminal.print('This terminal is the agent\'s. The agent reads all that is here, and what runs here may do no more than the agent.\n\n', 'hello'); else terminal.ran = ran;
-  if (w.key === 'terminal 1') {
-    // The one that is always there: its shell may end, and another begins in it.
-    w.node.querySelector('.close').remove(); w.main = true; w.node.classList.add('first');
-    // From the first prompt on, what the page measures is kept.
-    terminal.readies.push(() => {
-      try { Measure.begin(batch => cosmic('measured', batch), {phone: PHONE.matches, first: !seen_before, locked: tab.locked()}, () => ({programs: kernel.live.size, windows: windows.size})); } catch (error) { note(error.message); }
-    });
-  }
-  if (was) { terminal.back(was); if (was.ran) terminal.print('cosmic: the program that ran here has ended\n', 'hint'); } else if (w.main) terminal.print(scene.motd, 'hello');
+  if (number === 1) w.node.classList.add('first');
+  terminal.readies.push(measures);
+  if (was) { terminal.back(was); if (was.ran) terminal.print('cosmic: the program that ran here has ended\n', 'hint'); } else if (alone) terminal.print(scene.motd, 'hello');
   w.gone = () => { if (w.chat) { asker.over(); w.chat.shut(); } shell.stop(); };
   if (!agent) worded(w);
-  shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(scene.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
+  shell.start(() => w.shut());
   // What the person types goes on where it went.
   if (!agent) terminal.input.focus();
   return w;
@@ -938,7 +950,7 @@ function worded(w) {
   const {terminal} = w;
   w.chat = new Talk(terminal, talked(w, {}));
   terminal.prompted = () => cosmic('hello').then(async ({models}) => {
-    w.chat.on = models.length > 0; terminal.aim();
+    w.chat.on = keyed = models.length > 0; terminal.aim();
     // The command may have brought a key, or taken one.
     if (offered && offered.keys !== models.join()) for (const w of windows.values()) w.lists?.();
     // Once for a visitor: what the prompt takes, now that there is a key.
@@ -1020,7 +1032,8 @@ const stands = ({terminal}) => { const at = (terminal.prompt.textContent || term
  *  stands at the prompt. */
 async function runs_line(words, folder, like) {
   const free = w => w?.terminal?.idle && !w.agent && !w.terminal.input.value, old = free(like) ? like : stack().find(free), w = old ?? shellWindow(true), {terminal} = w;
-  const at = stands(w), {line, runs} = await cosmic('line', {words, folder, at});
+  // A new one stands at home, before its shell says so.
+  const at = old ? stands(w) : '~', {line, runs} = await cosmic('line', {words, folder, at});
   if (!line) throw new Error('that is no line of the shell');
   // Another line, or the person, may have come first.
   if (old ? !(free(w) && stands(w) === at) : terminal.input.value) return runs_line(words, folder, like);
@@ -1064,7 +1077,7 @@ const TERMINAL_LEAST = 540;
 function aside(w) {
   // What stood somewhere goes back there by itself.
   if (placing()) return;
-  const first = windows.get('terminal 1'), main = first?.node, edge = w.node.offsetLeft - 16;
+  const first = first_terminal(), main = first?.node, edge = w.node.offsetLeft - 16;
   if (!main || PHONE.matches || main.offsetLeft + main.offsetWidth <= edge || edge - 16 < TERMINAL_LEAST) return;
   main.style.width = Math.min(main.offsetWidth, edge - 16) + 'px'; main.style.left = edge - main.offsetWidth + 'px'; placed_by(first, 'layout');
 }
@@ -1096,7 +1109,9 @@ async function guide(part) {
 const talks_on = w => [...new Set([w, w?.agent?.talk?.w, ...desk.windows().sort((a, b) => (b.chat?.wrote ?? 0) - (a.chat?.wrote ?? 0))])].filter(one => one?.chat && !one.terminal && one.node.isConnected);
 const talk_on = w => talks_on(w)[0];
 /** Whether there is a talk that can take a remark on `w`, or a key for one. */
-const remarked = w => !!talk_on(w) || windows.get('terminal 1')?.chat?.on === true;
+const remarked = w => !!talk_on(w) || (first_terminal() ? [...windows.values()].some(w => w.terminal && w.chat?.on) : keyed);
+/** Whether there was a key for a model when a terminal looked last. */
+let keyed = false;
 /** Shows how many notes wait in each chat, in its title line, and marks the words that they are on. */
 function notes_shown() {
   const all = [...windows.values()].filter(w => w.noted), ranges = all.flatMap(w => w.chat.notes).map(({range}) => range).filter(Boolean);
@@ -1144,7 +1159,7 @@ function talked(w, {number, titled}) {
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
-    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
+    models: async () => { w.lists?.(); const {models} = await cosmic('hello'); keyed = models.length > 0; return models; }, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
     reports: () => tab.reports(), report: report_judge,
     undo: path => kernel.undo(path), asked: text => { if (number) (text ? kernel.write(asks, encoder.encode(text)) : kernel.bytes(asks).then(there => there && kernel.remove(asks))).catch(error => note(error.message)); },
     question: async () => { if (!number) return null; await kernel.saving; try { return JSON.parse(decoder.decode(await kernel.bytes(asks) ?? encoder.encode('null'))); } catch { return null; } },
@@ -1542,7 +1557,9 @@ const stopped = error => splash('The tab did not start', error.message, 'Load ag
 function begin() { landing ??= land().catch(stopped).finally(() => { landing = null; }); }
 // Another desktop comes with a page of its own. What the page writes in the address itself is no such event.
 addEventListener('hashchange', () => { if (addressed()) location.reload(); });
-phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {chosen: selected_now, gets: about => { const to = hearer(about); return {w: to, name: to ? named(to) : 'Your last chat'}; }, say: says_to_agent}); begin();
+/** What the menu of the desktop holds (cmd/cosmic/tabos/menu.tl), and what a press there does. */
+const started = {items: async () => (await cosmic('menu')).items, does: ({line}) => { does_command(null, line).catch(error => note(error.message)); }};
+phone($('desk'), {all: () => [...windows.values()], front, ...started}); menu($('desk'), {...started, ready: () => begun && $('gate').hidden && !asking()}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {chosen: selected_now, gets: about => { const to = hearer(about); return {w: to, name: to ? named(to) : 'Your last chat'}; }, say: says_to_agent}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
