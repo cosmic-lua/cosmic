@@ -8,24 +8,34 @@ const main=p.locator('.live .entry').first(),twice=async(loc,x=12)=>{const b=awa
 // Written, it is copied, as it is.
 await t.run("printf 'heron\\n  übër 🐦\\n' > /dev/clipboard");await until('heron\n  übër 🐦\n');
 await t.run("printf '\\377' > /dev/clipboard");await p.waitForFunction(()=>tab.front().node.innerText.includes('takes text alone'));assert.equal(await has(),'heron\n  übër 🐦\n');
-// Read, the person is asked, each time.
-for(let i=0;i<2;i++){await t.type('cat /dev/clipboard | wc -l');await says('yes',/^Let a line in a terminal read your clipboard\?$/);await t.idle();assert.match((await t.text()).split('wc -l').at(-1),/\b2\b/);}
+// A line of the person's reads it unasked, and so does what the line starts. What was written just before is what is read.
+const quiet=()=>p.evaluate(()=>{self.asks=0;new MutationObserver(()=>{if(document.body.classList.contains('asking'))asks++;}).observe(document.body,{attributes:true,attributeFilter:['class']});}),unasked=async()=>assert.equal(await p.evaluate(()=>asks),0);await quiet();
+assert.match((await t.run('cat /dev/clipboard | wc -l')).split('wc -l').at(-1),/\b2\b/);assert.match((await t.run('echo later > /dev/clipboard; cat /dev/clipboard')).split('cat /dev/clipboard').at(-1),/later/);
+const file=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);
+await file('up.tl','local Fs = require("cosmic.fs")\nlocal text = Fs.read("/dev/clipboard")!\nlocal out <close> = Fs.open_write("/dev/clipboard")!\nassert(out:write(text:upper()))\n');await t.run('cosmic up.tl');await until('LATER\n');await unasked();
+// Where the browser wants a press first, the person is asked for that. One that is stopped asks no more.
+await p.evaluate(()=>{const {clipboard}=navigator,real=clipboard.readText.bind(clipboard);clipboard.readText=()=>self.presses?(self.presses=false,real()):Promise.reject(new DOMException('no','NotAllowedError'));document.querySelector('#ask .yes').addEventListener('click',()=>{self.presses=true;},true);self.reads=()=>{clipboard.readText=real;};});
+await t.type('cat /dev/clipboard');await says('yes',/^Let a line in a terminal read your clipboard\?$/);await t.idle();assert.match((await t.text()).split('cat /dev/clipboard').at(-1),/LATER/);
 await t.type('cat /dev/clipboard');await says('no',/read your clipboard/);await t.idle();assert.match((await t.text()).split('cat /dev/clipboard').at(-1),/did not let a line in a terminal read the clipboard/);
-// One that is stopped asks no more.
-await t.type('cat /dev/clipboard');await asked();await main.focus();await p.keyboard.press('Control+c');await gone();await t.idle();
-// What was written just before is what is read.
-await t.type('echo later > /dev/clipboard; cat /dev/clipboard');await says('yes',/read/);await t.idle();assert.match((await t.text()).split('cat /dev/clipboard').at(-1),/later/);
-// A program of the person's reads it and writes it.
-await p.evaluate(()=>tab.kernel.write('up.tl',new TextEncoder().encode('local Fs = require("cosmic.fs")\nlocal text = Fs.read("/dev/clipboard")!\nlocal out <close> = Fs.open_write("/dev/clipboard")!\nassert(out:write(text:upper()))\n')));await t.type('cosmic up.tl');await says('yes',/read your clipboard/);await t.idle();await until('LATER\n');
+await t.type('cat /dev/clipboard');await asked();await main.focus();await p.keyboard.press('Control+c');await gone();await t.idle();await p.evaluate(()=>reads());
+// The person's desktop.tl asks once, also when it starts again, and once more after the yes is taken back.
+const log=()=>p.evaluate(()=>tab.desk.log().filter(one=>one.text.includes('has LATER')).length),logs=async want=>{for(let i=0;i<100&&await log()!==want;i++)await p.waitForTimeout(100);assert.equal(await log(),want);},own='print("has " .. require("cosmic.fs").read("/dev/clipboard")!)\n';
+await file('desktop.tl',own);await says('yes',/^Let desktop\.tl read your clipboard\?$/);await logs(1);await quiet();await file('desktop.tl',own+'\n');await logs(2);await unasked();
+await t.run('cosmic desktop hosts forget');await file('desktop.tl',own+'\n\n');await says('no',/desktop\.tl/);await p.evaluate(()=>tab.kernel.remove('desktop.tl'));
+// An app asks by its file: one that calls itself as another has no yes of that one's.
+const app=(name,title)=>p.evaluate(([name,title])=>{const hand=Object.assign(tab.kernel.hand(),{page:{file:`apps/${name}.tl`},from:`the app ${title}`});return import(new URL('clipboard.js',[...document.scripts].find(one=>/app\.js/.test(one.src)).src).href).then(({pastes})=>{self.got=null;pastes(hand,one=>{if(one.bytes)self.got=new TextDecoder().decode(one.bytes);if(one.why)self.got=one.why;},()=>{});});},[name,title]),got=want=>p.waitForFunction(want=>self.got?.includes(want),want);
+await app('one','“Notes”');await says('yes',/the app “Notes”/);await got('LATER');await app('one','“Notes”');await got('LATER');await app('two','“Notes”');await says('no',/the app “Notes”/);await got('did not let');
+// For an agent auto mode answers, and the person where it is off or not sure, for that once.
+const agent=answer=>p.evaluate(async answer=>{const hand=tab.kernel.hand();if(answer){hand.weighed=async does=>{self.does=does;return {answer,why:'WHY'};};}const {pastes}=await import(new URL('clipboard.js',[...document.scripts].find(one=>/app\.js/.test(one.src)).src).href);self.got=null;pastes(hand,one=>{if(one.bytes)self.got=new TextDecoder().decode(one.bytes);if(one.why)self.got=one.why;},()=>{});},answer);
+await quiet();await agent('yes');await got('LATER');assert.match(await p.evaluate(()=>does),/^read the clipboard/);await agent('no');await got('auto mode refused to let the agent read the clipboard: WHY');await unasked();
+await agent('ask');await asked();assert.match(await p.locator('#ask .why').innerText(),/Auto mode is not sure: “WHY”/);await says('yes',/^Let the agent read your clipboard\?$/);await got('LATER');await agent();await says('no',/the agent read/);await got('did not let the agent');
 // A browser that copies only after a press has the person press.
 await p.evaluate(()=>{const {clipboard}=navigator,real=clipboard.writeText.bind(clipboard);clipboard.writeText=text=>self.pressed?(self.pressed=false,real(text)):Promise.reject(new DOMException('no','NotAllowedError'));document.querySelector('#ask .yes').addEventListener('click',()=>{self.pressed=true;},true);self.again=()=>{clipboard.writeText=real;};});
 await t.type('echo pressed > /dev/clipboard');await says('yes',/^Let a line in a terminal copy 8 characters to your clipboard\?$/);await until('pressed\n');
 await t.type('for i in 1 2 3; do echo $i$i > /dev/clipboard; done; echo 4 > /dev/clipboard');await t.idle();await says('yes',/copy 2 characters/);await until('4\n');await p.waitForTimeout(500);assert(!await p.evaluate(()=>document.body.classList.contains('asking')),'the newest copy alone asks');
 await t.type('echo five > /dev/clipboard');await says('no',/copy 5/);await p.waitForFunction(()=>tab.front().node.innerText.includes('did not let a line in a terminal write to the clipboard'));await p.evaluate(()=>again());
 // What was stopped is not copied.
-await p.evaluate(()=>tab.kernel.write('half.tl',new TextEncoder().encode('local Fs = require("cosmic.fs")\nlocal out <close> = Fs.open_write("/dev/clipboard")!\nassert(out:write("half"))\nwhile true do end\n')));await t.type('cosmic half.tl');await p.waitForTimeout(700);await p.keyboard.press('Control+c');await t.idle();await p.waitForTimeout(300);assert.equal(await has(),'4\n');
-// The agent is asked for by its name, also with auto mode on.
-await p.evaluate(()=>{const hand=tab.kernel.hand();hand.desk.auto=async()=>true;self.got=null;import('./clipboard.js').then(({pastes})=>pastes(hand,one=>{if(one.bytes)self.got=new TextDecoder().decode(one.bytes);},()=>{}));});await says('yes',/^Let the agent read your clipboard\?$/);await p.waitForFunction(()=>self.got==='4\n');
+await file('half.tl','local Fs = require("cosmic.fs")\nlocal out <close> = Fs.open_write("/dev/clipboard")!\nassert(out:write("half"))\nwhile true do end\n');await t.type('cosmic half.tl');await p.waitForTimeout(700);await p.keyboard.press('Control+c');await t.idle();await p.waitForTimeout(300);assert.equal(await has(),'4\n');
 // By keys: from the output to the prompt, also where the selection has the focus.
 await t.run('echo sparrow');await twice(p.getByText('sparrow',{exact:true}).last());await p.keyboard.press('Control+c');await until('sparrow');await p.keyboard.press('Control+v');assert.equal(await main.inputValue(),'sparrow');
 await main.fill('');await twice(p.getByText('sparrow',{exact:true}).last());await p.keyboard.type('hi');assert.equal(await main.inputValue(),'hi');await main.fill('');

@@ -1,6 +1,8 @@
-// The clipboard of the person's computer as the file /dev/clipboard. What is written there is copied once the file is closed. It is outside of the
-// desktop and may hold a password from elsewhere, so a read asks the person, each time and whoever reads: their press is also what a browser wants first.
-// To write asks nobody where the browser lets the page: no word of it goes anywhere until the person pastes it.
+// The clipboard of the person's computer as the file /dev/clipboard. What is written there is copied once the file is closed: that asks nobody where the
+// browser lets the page, as no word of it goes anywhere until the person pastes it. It is outside of the desktop and may hold a password from elsewhere,
+// so who reads it needs their word. A line of theirs in a terminal is that word. For an agent, auto mode may give it, for that once, and an app or
+// desktop.tl asks once. Where a browser wants a press before a page reads, the person is asked for that.
+import {quoted} from './agent.js';
 const COPY_MOST = 4 << 20, encoder = new TextEncoder();
 
 /** What is still being copied: who reads after it finds it there. A copy drops the one before that still waits, by `newest`. */
@@ -39,16 +41,37 @@ export function copies(hand, to, on, say) {
   to({opened: true});
 }
 
-/** Gives the text of the clipboard, once the person said yes to `hand`. */
+/** Resolves where the person lets `hand` read, or a yes of theirs or of auto mode's stands for it. */
+async function lets(hand, signal) {
+  const {from, by_line, page, desk} = hand, text = `Let ${from ?? 'the agent'} read your clipboard?`, may = 'It has what you copied last, here or in another program, such as a password.';
+  if (by_line) return;
+  if (!from) {
+    const told = await hand.weighed("read the clipboard of the person's computer, which may hold a password", signal);
+    if (signal.aborted) throw new Error('stopped');
+    if (told?.answer === 'yes') return;
+    if (told?.answer === 'no') throw new Error(`auto mode refused to let the agent read the clipboard: ${told.why}`);
+    return asks(hand, text, `${told ? `Auto mode is not sure: ${quoted(told.why, 300)} ` : ''}${may} A yes is for this once.`, 'read', signal);
+  }
+  // An app names itself as it likes, but not its file.
+  const {hosts} = desk, name = `clipboard ${page?.file ?? from}`, {listened} = hosts;
+  if (listened.has(name)) return;
+  await asks(hand, text, `${may} A yes is for this program, until the page is loaded again.`, 'read', AbortSignal.any([signal, hosts.over.signal]));
+  listened.add(name);
+}
+
+/** Gives the text of the clipboard to `hand`. */
 export async function pastes(hand, to, on) {
-  const over = new AbortController();
+  const over = new AbortController(), signal = AbortSignal.any([hand.over.signal, over.signal]);
   on(() => {}, () => over.abort());
   // Whoever opens it goes on until it reads.
   to({opened: true});
   try {
-    await last;
-    await asks(hand, `Let ${hand.from ?? 'the agent'} read your clipboard?`, 'It has what you copied last, here or in another program, such as a password. A yes is for this once.', 'read', AbortSignal.any([hand.over.signal, over.signal]));
-    const text = await navigator.clipboard.readText().catch(error => refused(error, 'read'));
+    await last; await lets(hand, signal);
+    const text = await navigator.clipboard.readText().catch(async error => {
+      if (error.name !== 'NotAllowedError') throw error;
+      await asks(hand, `Let ${hand.from ?? 'the agent'} read your clipboard?`, 'This browser lets a page read it only after a press.', 'read', signal);
+      return navigator.clipboard.readText().catch(error => refused(error, 'read'));
+    });
     if (text) to({bytes: encoder.encode(text)}); to({end: true});
   } catch (error) { to({why: error.message}); }
 }
