@@ -69,6 +69,28 @@ local function test_prefix_reader_and_repeated_drain_do_not_replay()
   assert(assert(h:wait()).ok)
 end
 
+--- Both a task that waits for the child and one that reads what it writes are woken by a write of more than is read ahead.
+local function test_a_reader_beside_a_wait_loses_nothing()
+  local h <close> = start([[
+for _ = 1, 50 do
+  assert(require("cosmic.fs").stdout:write(string.rep("x", 8000)))
+  assert(require("cosmic.clock").sleep(1000000))
+end]],
+    { timeout_ns = Clock.seconds(20), stdout = "stream", capture_limit = 4096 })
+  local got = 0
+  Poll.run(function()
+    Poll.spawn(function() assert(assert(h:wait()).ok) end)
+    local out = assert(h.stdout_stream)
+    while true do
+      local bytes, why = out:read()
+      if bytes == nil then error(why) end
+      if bytes == false then break end
+      got = got + #bytes
+    end
+  end)
+  assert(got == 400000, tostring(got))
+end
+
 local function test_both_streams_are_fair_under_small_repeated_budgets()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
