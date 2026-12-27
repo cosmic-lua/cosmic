@@ -334,10 +334,10 @@ local function paged_program(tmp: string): string
       key BLOB NOT NULL, bytecode BLOB NOT NULL, tests TEXT NOT NULL, source BLOB NOT NULL);
     CREATE TABLE imports (path TEXT NOT NULL, requires TEXT NOT NULL, PRIMARY KEY (path, requires)) WITHOUT ROWID;
     INSERT INTO meta VALUES ('main', 'main');
-    INSERT INTO imports VALUES ('main', 'near'), ('main', 'far'), ('main', 'erased'), ('near', 'nearer')]]))
+    INSERT INTO imports VALUES ('near', 'wide'), ('main', 'near'), ('main', 'far'), ('main', 'erased'), ('near', 'nearer')]]))
   local sources: {string:string} = {
     main = 'local Near = require("near")\nlocal type Erased = require("erased")\nlocal function f()\n  return require("far")\nend\n',
-    near = 'local Nearer = require("nearer")\n',
+    near = "--- `require('wide')` is no code.\nlocal Nearer =\n  require 'nearer'\n",
   }
   for _, name in ipairs({ "erased", "far", "main", "near", "nearer", "wide" }) do
     local source = sources[name] or "return 1\n"
@@ -368,8 +368,11 @@ local function test_a_page_gets_what_it_runs_the_program_from(tmp: string)
   local portable = paged_program(tmp)
   assert(Fs.mkdirs(tmp .. "/site/program"))
   assert(Fs.write(tmp .. "/site/program/99.wasm", "of an earlier program"))
+  assert(Fs.write(tmp .. "/site/program/main.tl", "not of cosmic's"))
   assert(pack.page(portable, tmp .. "/site", {}))
   local split = assert(artifact.split(portable))
+  assert(Fs.status(tmp .. "/site/program/main.tl")!.exists and not Fs.status(tmp .. "/site/program/99.wasm")!.exists)
+  assert(Fs.remove(tmp .. "/site/program/main.tl"))
   local start, all = parts_of(tmp .. "/site")
   assert(Fs.read(tmp .. "/site/launcher.bin") == split.head and #all == #split.database)
   for name, wanted in pairs({ main = true, near = true, nearer = true, far = false, erased = false, wide = false }) do

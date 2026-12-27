@@ -230,14 +230,21 @@ function pack.page(bytes: string, dir: string, first: {string}): string?, string
     if row == nil then return nil, "this cosmic carries no " .. name end
     files[name] = row:bytes(1)
   end
-  -- A part that an earlier, longer program left there would be no part of this one.
-  local gone, kept = Fs.remove_tree(dir .. "/program")
-  if gone == nil then return nil, tostring(kept) end
   local made, unmade = Fs.mkdirs(dir .. "/program")
   if made == nil then return nil, tostring(unmade) end
   for name, data in pairs(files) do
     local wrote, why = Fs.write(dir .. "/" .. name, data)
     if wrote == nil then return nil, tostring(why) end
+  end
+  -- The parts that an earlier, longer program left there are none of this one.
+  local there, unlisted = Fs.list(dir .. "/program")
+  if there == nil then return nil, tostring(unlisted) end
+  for _, name in ipairs(there) do
+    local number = math.tointeger(tonumber(name:match("^(%d+)%.wasm$") or ""))
+    if number ~= nil and number >= laid.parts then
+      local gone, kept = Fs.remove(dir .. "/program/" .. name)
+      if gone == nil then return nil, tostring(kept) end
+    end
   end
   return ("the program in %s, of which a start waits for %d"):format(plural.count(laid.parts, "part"), laid.start), ""
 end

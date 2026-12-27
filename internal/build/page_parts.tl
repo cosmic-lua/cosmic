@@ -43,15 +43,22 @@ local record Held
   later: mut {string}
 end
 
---- The modules that `source` requires where it loads: a `local` at the start of a line that is no type, which Teal erases.
+--- The modules that `source` requires where it loads: in a line with no indent, or in the one that ends its `=`, but for a
+--- `local type`, which Teal erases. A name too many costs a start some pages.
 local function loads(source: string): {string:boolean}
   local out: mut {string:boolean} = {}
+  local open = false
   for line in source:gmatch("[^\n]+") do
-    if line:find("^local ") ~= nil and line:find("^local type ") == nil then
-      for name in line:gmatch("require%(\"([%w_.]+)\"%)") do
+    local at_once = open
+    if line:find("^%s") == nil then
+      at_once = line:find("^%-%-") == nil and line:find("^local type ") == nil
+    end
+    if at_once then
+      for name in line:gmatch("require%s*%(?%s*[\"']([%w_.]+)[\"']") do
         out[name] = true
       end
     end
+    open = at_once and line:find("=%s*$") ~= nil
   end
   return out
 end
@@ -179,22 +186,17 @@ function PageParts.lay(database: string, named: {string}): PageParts.Laid?, stri
     later = place_all(later)
   end
 
-  local order: mut {integer} = {}
-  for i, page in ipairs(first) do
-    order[i] = page
-  end
+  local index = Json.encode({ size = #database, page = PAGE, per = PER, start = start, first = first, sha256 = Hash.hex_sha256(database) })!
   local count = #database // PAGE
   for page = 0, count - 1 do
-    if placed[page] ~= true then order[#order + 1] = page end
+    if placed[page] ~= true then first[#first + 1] = page end
   end
-  local files: mut {string:string} = {
-    ["index.json"] = Json.encode({ size = #database, page = PAGE, per = PER, start = start, first = first, sha256 = Hash.hex_sha256(database) })!,
-  }
+  local files: mut {string:string} = { ["index.json"] = index }
   local parts = 0
   for from = 1, count, PER do
     local pages: mut {string} = {}
     for i = from, math.min(from + PER - 1, count) do
-      local at = order[i]! * PAGE
+      local at = first[i]! * PAGE
       pages[#pages + 1] = database:sub(at + 1, at + PAGE)
     end
     files[("%d.wasm"):format(parts)] = table.concat(pages)
