@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 {
   name: "fuzz",
 
@@ -72,7 +72,7 @@
       },
       "runs-on": "ubuntu-24.04",
       # As ci.yml's checked job on linux-x86_64's host: its image, started
-      # by leg-setup as every Linux leg's is (.github/scripts/leg-container.sh:
+      # by leg-setup as every Linux leg's is (ci/leg_container.tl:
       # the userns switch off, the narrowed seccomp profile,
       # the cosmic-leg AppArmor profile), so a fuzzed test confines its children as the
       # suite's do there and its workers see the tree at /tree
@@ -116,7 +116,7 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a"},
         },
 
         {
@@ -124,7 +124,7 @@
           if: "matrix.core == 'address'",
           "working-directory": ".",
           shell: "leg-shell --root {0}",
-          run: "sh .github/scripts/address-sanitizer.sh",
+          run: "bin/cosmic-bootstrap --standalone ci/address_sanitizer.tl",
         },
 
         # A restore gives each cached file a new inode, which zig reads as

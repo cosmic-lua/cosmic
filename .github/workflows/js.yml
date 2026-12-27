@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 {
   name: "js",
 
@@ -64,16 +64,7 @@
         {
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", shell: "sh"},
-        },
-        {
-          name: "restore compiles and parses",
-          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
-          with: {
-            path: "${{ runner.temp }}/build-cache",
-            key: "compiles-linux-x86_64-",
-            "restore-keys": "compiles-linux-x86_64-\n",
-          },
+          with: {leg: "linux-x86_64"},
         },
         {name: "build and boot", "working-directory": "ci", run: "cosmic-ci platform boot"},
         {

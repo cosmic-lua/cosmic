@@ -121,7 +121,7 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, ["
 -- key holds what a host's package database does not say (the TODO on
 -- internal/build/declared_key.tl's `system_identity`). Today they are keyed by
 -- the leg's container as ci.yml names it (COSMIC_HOST_ID: a hash of
--- .github/scripts/leg-container.sh and the seccomp profile, which hold
+-- ci/leg_container.tl and the seccomp profile, which hold
 -- every option and host setting it starts with, and the engine's
 -- version; COSMIC_SYSTEM_ID: the image reference). A change inside an
 -- image under the same reference, or on the runner beneath it, is not
@@ -1484,7 +1484,7 @@ local function boot(p: PlatformContext, checked_core: boolean): integer
     local _, _ = Descriptor.put(Descriptor.stderr, restat.out .. restat.err)
   end
   -- What changes in CI's restored caches after this is what the build
-  -- wrote, not the restat (.github/scripts/zig-core-delta.sh collect):
+  -- wrote, not the restat (ci/zig_core_delta.tl collect):
   -- a restat rewrites every manifest, which the next restore's restat
   -- would rewrite again.
   if seed then

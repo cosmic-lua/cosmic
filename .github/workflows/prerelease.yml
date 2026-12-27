@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 {
   name: "publish prerelease",
 
@@ -35,7 +35,7 @@
   # two such jobs, which internal/build/workflows_test.tl reads through this
   # value as it reads one written in the step.
   env: {
-    DRIVER_FILES: "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+    DRIVER_FILES: "/ci/\n/bin/cosmic-bootstrap\n/.github/actions/cosmic-driver/\n",
   },
 
   jobs: {

@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 {
   name: "tailnet-interop",
 
@@ -45,7 +45,7 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a"},
         },
         # As fuzz.yml's build: the restored zig outputs read as unchanged
         # (ci/zig_restat.tl), used in place.

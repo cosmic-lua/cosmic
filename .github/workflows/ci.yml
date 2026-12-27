@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 # ci/README.md's "the workflow" says what runs where, and why the caches,
 # the container and the concurrency are as they are.
 {
@@ -103,7 +103,7 @@
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
         # The pinned driver, fetched and checked against its pin; the
         # cosmic-driver action would restore a cache first.
-        {name: "fetch the pinned CI driver", run: "sh ../.github/scripts/cosmic-driver.sh"},
+        {name: "fetch the pinned CI driver", run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" ../bin/cosmic-bootstrap --standalone stage.tl"},
         {
           name: "refuse a cache the train's ref saved",
           if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
@@ -156,7 +156,7 @@
       "timeout-minutes": 10,
       steps: [
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
-        {name: "fetch the pinned CI driver", run: "sh ../.github/scripts/cosmic-driver.sh"},
+        {name: "fetch the pinned CI driver", run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" ../bin/cosmic-bootstrap --standalone stage.tl"},
         # Into a directory of its own: what an archive holds must not land
         # on the driver the next step runs.
         {
@@ -361,7 +361,7 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
+          with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}"},
         },
         # The host's name and the verdicts its suites stand on
         # (.github/actions/leg-verdicts).
@@ -369,17 +369,7 @@
           name: "restore the leg's verdicts",
           id: "verdicts",
           uses: "./.github/actions/leg-verdicts",
-          with: {host: "${{ matrix.leg }}", image: "${{ matrix.image }}", runner: "${{ matrix.runner }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
-        },
-        {
-          name: "restore compiles and parses",
-          id: "compiles-restore",
-          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
-          with: {
-            path: "${{ runner.temp }}/build-cache",
-            key: "compiles-${{ matrix.leg }}-",
-            "restore-keys": "compiles-${{ matrix.leg }}-\n",
-          },
+          with: {host: "${{ matrix.leg }}", image: "${{ matrix.image }}", runner: "${{ matrix.runner }}"},
         },
         # What the tree checks found in each file (internal/build/check_memo.tl's
         # shared rows, in the cache directory and apart from the compiles),
@@ -454,7 +444,7 @@
           env: {GH_TOKEN: "${{ github.token }}", CHANGED: "${{ steps.changed.outputs.paths }}"},
           run: "if [ -z \"$CHANGED\" ] || grep -qx ci/cosmic-driver.pin \"$CHANGED\"; then cosmic-ci github-reach; fi",
         },
-        # To a path that holds a space (.github/scripts/place-tree.sh). After
+        # To a path that holds a space (ci/place_tree.tl). After
         # every hashFiles, which reads the checkout.
         # TODO: move it on the macOS leg alone once no Linux step runs a
         # test unsandboxed: the tree's own suites and "check the pinned CI
@@ -464,7 +454,7 @@
         # no sandbox at all.
         {
           name: "move the tree to a path with a space",
-          run: "sh ../.github/scripts/place-tree.sh",
+          run: "cosmic-ci place-tree",
         },
         # `product` and a checked suite's job build the checked core's tool in
         # the same build, which stages the tree once.
@@ -639,7 +629,6 @@
             name: "${{ matrix.name }}",
             diagnostics: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/portable-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/checked-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/fixture-test-diagnostics\n",
             image: "${{ matrix.image }}",
-            shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}",
           },
         },
         # A train's, for main's push to save under the names given here, which
@@ -685,7 +674,7 @@
         # stopped short would leave the next only what it reached.
         {
           name: "save compiles and parses",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && !(github.event_name == 'push' && endsWith(steps.compiles-restore.outputs.cache-matched-key, github.sha)) && steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && !(github.event_name == 'push' && endsWith(steps.setup.outputs.compiles-matched-key, github.sha)) && steps.setup.outputs.compiles-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",
@@ -718,7 +707,7 @@
         # core (`<vendor>full-`, saved again above only by the weekly
         # run), what this run wrote over it, its key naming that entry:
         # this core's compiles and links and the manifests vouching for
-        # them (.github/scripts/zig-core-delta.sh): after a one-comment
+        # them (ci/zig_core_delta.tl): after a one-comment
         # edit of core/text.c, 68 files, 62 MB (28 compressed) where the
         # whole entry is 275 compressed. A later run of this core lays them
         # over the same entry (leg-setup's "restore zig build outputs of
@@ -729,9 +718,8 @@
           if: "always() && env.COSMIC_CI_SAVES == 'true' && github.event.schedule != '41 3 * * 0' && steps.assemble.outcome == 'success' && steps.setup.outputs.core-key != '' && steps.setup.outputs.core-hit != 'true'",
           # A cache it could not make costs the next run time, never a result.
           "continue-on-error": true,
-          "working-directory": ".",
           shell: "sh",
-          run: "sh .github/scripts/zig-core-delta.sh collect \"$RUNNER_TEMP/zig-build\" \"$RUNNER_TEMP/zig-core\"",
+          run: "cosmic-ci zig-core-delta collect \"$RUNNER_TEMP/zig-build\" \"$RUNNER_TEMP/zig-core\"",
         },
         {
           name: "save the zig build outputs of this core",
@@ -838,7 +826,7 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a"},
         },
         # The host's name and the verdicts its suites stand on
         # (.github/actions/leg-verdicts).
@@ -846,23 +834,13 @@
           name: "restore the leg's verdicts",
           id: "verdicts",
           uses: "./.github/actions/leg-verdicts",
-          with: {host: "${{ matrix.worker }}", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04", shell: "leg-shell {0}"},
+          with: {host: "${{ matrix.worker }}", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04"},
         },
-        {
-          name: "restore compiles and parses",
-          id: "compiles-restore",
-          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
-          with: {
-            path: "${{ runner.temp }}/build-cache",
-            key: "compiles-linux-x86_64-",
-            "restore-keys": "compiles-linux-x86_64-\n",
-          },
-        },
-        # To a path that holds a space (.github/scripts/place-tree.sh). After
+        # To a path that holds a space (ci/place_tree.tl). After
         # every hashFiles, which reads the checkout.
         {
           name: "move the tree to a path with a space",
-          run: "sh ../.github/scripts/place-tree.sh",
+          run: "cosmic-ci place-tree",
         },
         {
           name: "build release Cosmic",
@@ -923,7 +901,6 @@
             name: "${{ matrix.name }}",
             diagnostics: "${{ runner.temp }}/cosmic-ci/platform/${{ matrix.phase == 'checked' && 'checked' || 'local' }}-diagnostics",
             image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a",
-            shell: "leg-shell {0}",
           },
         },
         # Whatever failed (a failing verdict takes a passing one out),
@@ -980,7 +957,7 @@
           if: "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main'",
           "working-directory": "ci",
           shell: "sh",
-          run: "sh ../.github/scripts/cosmic-driver.sh gate",
+          run: "COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME=\"$RUNNER_TEMP/cache\" ../bin/cosmic-bootstrap --standalone stage.tl gate",
         },
         # The ref's caches again, now every job has restored what it
         # restores, whether or not it passed: a cache written to the ref

@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 {
   name: "macos",
 
@@ -75,24 +75,15 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "macos-aarch64", shell: "sh"},
+          with: {leg: "macos-aarch64"},
         },
         {
           name: "restore the leg's verdicts",
           id: "verdicts",
           uses: "./.github/actions/leg-verdicts",
-          with: {host: "macos-aarch64", runner: "macos-15", shell: "sh"},
+          with: {host: "macos-aarch64", runner: "macos-15"},
         },
-        {
-          name: "restore compiles and parses",
-          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
-          with: {
-            path: "${{ runner.temp }}/build-cache",
-            key: "compiles-macos-aarch64-",
-            "restore-keys": "compiles-macos-aarch64-\n",
-          },
-        },
-        {name: "move the tree to a path with a space", run: "sh ../.github/scripts/place-tree.sh"},
+        {name: "move the tree to a path with a space", run: "cosmic-ci place-tree"},
         {name: "build and boot", run: "cosmic-ci platform boot"},
         {name: "run the native suite", run: "cosmic-ci platform local-suite"},
         {name: "run the darwin suite", run: "cosmic-ci platform darwin-suite"},
@@ -105,7 +96,6 @@
             setup: "${{ steps.setup.outcome }}",
             name: "macos",
             diagnostics: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics",
-            shell: "sh",
           },
         },
       ],

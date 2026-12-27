@@ -4,8 +4,8 @@
 --- to the subset that YAML and JSON5 read with `#` comments
 --- (`cosmic.json`'s `hash_comments`) read alike, so the tree can read
 --- what GitHub runs without a YAML parser. A step's script longer than a
---- line or two lives under .github/scripts/, where it reads as a script
---- rather than as one string of `\n`-joined lines; an action's is one
+--- line or two is Teal: a command of ci/driver_commands.tl, or a file of
+--- ci/bootstrap-files.txt; an action's is one
 --- line. Each is also in [`internal.build.flow`]'s layout, which `cosmic fix`
 --- writes.
 local Fs = require("cosmic.fs")
@@ -15,6 +15,7 @@ local Test = require("cosmic.test")
 local flow = require("internal.build.flow")
 local String = require("cosmic.string")
 local Jobs = require("ci.jobs")
+local LegContainer = require("ci.leg_container")
 local TrainSuites = require("ci.train_suites")
 
 --- The workflows and actions, and the programs and pins they name.
@@ -214,7 +215,7 @@ end
 --- Each local action keeps to the same subset, and is a composite
 --- action whose `run` steps each name their shell -- a job's
 --- `defaults.run` does not reach them -- and are one line: a longer
---- script lives under .github/scripts/.
+--- script is Teal.
 local function test_flow_actions_keep_to_the_shared_subset()
   local actions = flow_files(action_paths())
   local count = 0
@@ -229,7 +230,7 @@ local function test_flow_actions_keep_to_the_shared_subset()
       local run = step.run
       if run ~= nil then
         assert(not run:find("\n", 1, true),
-          path .. ": step " .. tostring(i) .. "'s run is not one line: put it under .github/scripts/")
+          path .. ": step " .. tostring(i) .. "'s run is not one line: write it in Teal, as a command of ci/driver_commands.tl")
         assert(step.shell ~= nil, path .. ": step " .. tostring(i) .. " runs with no shell")
       end
     end
@@ -912,8 +913,6 @@ local function test_each_path_filter_names_what_exists()
   assert(count > 0, "no workflow has a path filter")
 end
 
-local SCRIPTS <const> = ".github/scripts"
-
 --- `path` with its `.` and `..` segments resolved. One that climbs out
 --- of the checkout's root raises: a step that starts somewhere other
 --- than its author thought -- a composite action's step, which takes no
@@ -984,25 +983,6 @@ local function holds(sparse: {string}?, path: string): boolean
   return false
 end
 
---- What `script`, which holds `text`, says it and what it starts read of
---- the checkout: the paths of its `# reads:` lines, each a file or
---- directory there is. A script a job runs from a sparse checkout must
---- name some, since the job would otherwise find a file it lacks missing
---- only when it runs.
-local function reads_of(script: string, text: string): {string}
-  local paths: mut {string} = {}
-  for line in ("\n" .. text):gmatch("\n# reads:([^\n]*)") do
-    for path in line:gmatch("%S+") do
-      local named = normal(path)
-      assert(assert(Fs.status(named)).exists, script .. " says it reads " .. path .. ", which is not there")
-      paths[#paths + 1] = named
-    end
-  end
-  assert(#paths > 0, script .. " runs from a sparse checkout and its `# reads:` lines name nothing: " ..
-      "name there each path of the checkout that it reads, or the script itself where it reads no other")
-  return paths
-end
-
 --- The metadata file of the local action in `dir`, its `action.yml` or
 --- `action.yaml`, or nil when it has neither.
 local function action_file(dir: string): string?
@@ -1019,7 +999,7 @@ local record Walk
   mut sparse?: {string}
   --- The variables a step's expressions read: the job's over the workflow's.
   mut env: {string: string}
-  scripts: mut {string}
+  files: mut {string}
   actions: mut {string: boolean}
 end
 
@@ -1028,7 +1008,7 @@ end
 --- starting where `directory` says with `holders` for defaults.
 --- A `uses: ./...` step runs a local action from the checkout, so it
 --- needs a checkout before it that holds the action's directory, and
---- its own steps are walked in turn, their scripts held to the same
+--- its own steps are walked in turn, the files they run held to the same
 --- checkout.
 local function walk_steps(where: string, steps: {Step}, holders: {{string: string}}, walk: Walk)
   for _, step in ipairs(steps) do
@@ -1063,53 +1043,33 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
         assert(present, where .. "'s sparse checkout does not hold " .. here .. ", where a step runs")
       end
     end
-    -- What `text` names under SCRIPTS, from `base` (a `run` starts in its
-    -- step's working directory; the files a `hashFiles` hashes lie
-    -- under the checkout's root wherever the step starts).
-    local function scripts_in(text: string, base: string, runs: boolean)
-      for named in text:gmatch("[%w_./%-]*%.github/scripts/[%w_./%-]+") do
-        local script = normal(base .. "/" .. named)
-        assert(walk.checkout, where .. " runs " .. script .. " before any checkout")
-        assert(holds(walk.sparse, script), where .. "'s sparse checkout does not hold " .. script)
-        if runs and walk.sparse ~= nil then
-          for _, path in ipairs(reads_of(script, (assert(Fs.read(script))))) do
-            assert(holds(walk.sparse, path), where .. "'s sparse checkout does not hold " .. path .. ", which " ..
-                script .. " reads")
-          end
-        end
-        walk.scripts[#walk.scripts + 1] = script
+    -- What a step runs on the pinned release: bin/cosmic-bootstrap, and the file it is given, each from where the step
+    -- starts. `cosmic-driver` runs one of the job's checkout too, from ci/ or its root.
+    for before, named in (run or ""):gmatch("([%w_./%-]+) %-%-standalone ([%w_./%-]+)") do
+      local base = directory(step, holders)
+      local file = normal(base .. "/" .. named)
+      assert(walk.checkout, where .. " runs " .. file .. " before any checkout")
+      assert(holds(walk.sparse, file), where .. "'s sparse checkout does not hold " .. file)
+      if before ~= "cosmic-driver" then
+        local bootstrap = normal(base .. "/" .. before)
+        assert(bootstrap == "bin/cosmic-bootstrap", where .. " runs " .. file .. " on " .. bootstrap)
+        assert(holds(walk.sparse, bootstrap), where .. "'s sparse checkout does not hold " .. bootstrap)
       end
-    end
-    local texts: mut {string} = {}
-    if run is string then texts[#texts + 1] = run end
-    for _, value in pairs(map_of(step.env)) do
-      texts[#texts + 1] = value
-    end
-    for _, text in ipairs(texts) do
-      local hashed: mut {string} = {}
-      local rest = text:gsub("hashFiles%b()", function(call: string): string
-        hashed[#hashed + 1] = call
-        return ""
-      end)
-      -- Only a `run` runs what it names; an `env` value names what it hashes.
-      if text == run then scripts_in(rest, directory(step, holders), true) end
-      for _, call in ipairs(hashed) do
-        scripts_in(call, ".", false)
-      end
+      walk.files[#walk.files + 1] = file
     end
   end
 end
 
---- Every script under SCRIPTS a step of `workflow` runs, as the path from
---- the checkout's root its `run` resolves to from where it starts, and
+--- Every file a step of `workflow` runs standalone on the pinned release, as
+--- the path from the checkout's root its `run` resolves to from where it
+--- starts, and
 --- every local action a step uses, by its directory. A job that runs
 --- either must check out a tree holding it first: it comes from the
 --- checkout, and a job that runs only on main would otherwise find it
 --- missing only there. A sparse checkout must also hold the directory
---- each `run` step starts in, and what each script it runs says it reads
---- ([`reads_of`]). An action's own steps count as the job's.
-local function scripts_run(path: string, workflow: Workflow): {string}, {string: boolean}
-  local walk: Walk = { checkout = false, scripts = {}, actions = {}, env = {} }
+--- each `run` step starts in. An action's own steps count as the job's.
+local function files_run(path: string, workflow: Workflow): {string}, {string: boolean}
+  local walk: Walk = { checkout = false, files = {}, actions = {}, env = {} }
   for name, job in pairs(workflow.jobs) do
     local env: mut {string: string} = {}
     for _, given in ipairs({ workflow.env or {}, job.env or {} }) do
@@ -1120,63 +1080,37 @@ local function scripts_run(path: string, workflow: Workflow): {string}, {string:
     walk.checkout, walk.sparse, walk.env = false, nil, env
     walk_steps(path .. ": job " .. name, job.steps, run_defaults(job, workflow), walk)
   end
-  return walk.scripts, walk.actions
+  return walk.files, walk.actions
 end
 
---- The scripts the workflows run are the ones under SCRIPTS: each one a
---- step names is a file there, found from where the step starts, and
---- each file there is one some step or its script names. So are the local actions
---- under ACTIONS: each is one some workflow uses.
-local function test_the_workflows_run_the_scripts_there_are()
-  local named: mut {string: boolean} = {}
+--- Each file a step runs standalone on the pinned release is one ci/bootstrap-files.txt lists, found from where the step
+--- starts: bin/cosmic-bootstrap would refuse another only when the job runs. Each local action under ACTIONS is one some
+--- workflow uses.
+local function test_the_workflows_run_the_files_and_actions_there_are()
+  local listed = "\n" .. assert(Fs.read("ci/bootstrap-files.txt")) .. "\n"
   local used: mut {string: boolean} = {}
+  local count = 0
   for path, workflow in pairs(decoded_workflows()) do
-    local scripts, actions = scripts_run(path, workflow)
-    for _, script in ipairs(scripts) do
-      named[script] = true
-      local st, _ = Fs.stat(script)
-      assert(st ~= nil and st.kind == "file", path .. " runs " .. script .. ", which is no file")
+    local files, actions = files_run(path, workflow)
+    for _, file in ipairs(files) do
+      count = count + 1
+      assert(listed:find("\n" .. file .. "\n", 1, true) ~= nil, path .. " runs " .. file .. ", which ci/bootstrap-files.txt does not list")
     end
     for dir in pairs(actions) do
       used[dir] = true
     end
   end
-  -- A wrapper may compile or run another file here. Follow its literal
-  -- checkout-root names as dependencies, including files that no step
-  -- names directly; dynamic script dependencies still need a declaration.
-  local pending: mut {string} = {}
-  for script in pairs(named) do
-    pending[#pending + 1] = script
-  end
-  local at = 1
-  while at <= #pending do
-    local script = pending[at]
-    at = at + 1
-    local text = assert(Fs.read(assert(script)))
-    for reference in text:gmatch("%.github/scripts/[%w_./%-]+") do
-      local dependency = normal(reference)
-      local st, _ = Fs.stat(dependency)
-      assert(st ~= nil and st.kind == "file", assert(script) .. " names " .. dependency .. ", which is no file")
-      if named[dependency] ~= true then
-        named[dependency] = true
-        pending[#pending + 1] = dependency
-      end
-    end
-  end
-  for _, name in ipairs((assert(Fs.list(SCRIPTS)))) do
-    local script = SCRIPTS .. "/" .. name
-    assert(named[script] == true, script .. " is named by no workflow or its scripts")
-  end
+  assert(count >= 10, "only " .. tostring(count) .. " files run on the bootstrap")
   for _, file in ipairs(action_paths()) do
     local dir = file:match("^(.*)/[^/]+$")
     assert(used[assert(dir)] == true, assert(dir) .. " is used by no workflow")
   end
 end
 
---- What [`scripts_run`] refuses in a workflow of one job with `steps`,
+--- What [`files_run`] refuses in a workflow of one job with `steps`,
 --- or "" when it takes it.
 local function refusal(steps: {Step}, env?: {string: string}): string
-  local ok, err = pcall(scripts_run, "w.yml", read_as(WORKFLOW, "w.yml",
+  local ok, err = pcall(files_run, "w.yml", read_as(WORKFLOW, "w.yml",
     '{"name":"w","on":{},"env":' .. assert(Json.encode_any(env or { KEPT = "" })) ..
       ',"jobs":{"j":{"steps":' .. assert(Json.encode_any(steps)) .. '}}}'))
   if ok then return "" end
@@ -1193,7 +1127,7 @@ local function test_a_local_action_needs_a_checkout_before_it()
 end
 
 --- Every job that checks out only what the pinned CI driver needs (a
---- sparse checkout holding .github/scripts/cosmic-driver.sh) checks out
+--- sparse checkout holding bin/cosmic-bootstrap) checks out
 --- the same paths, in whichever workflow: GitHub shares no value between
 --- workflows, so each keeps its own copy, and a file the driver comes to
 --- need is added to all of them or the jobs that lack it fail on main.
@@ -1211,7 +1145,7 @@ local function test_every_driver_only_checkout_holds_the_same_paths()
       for _, step in ipairs(job.steps) do
         local uses = step.uses
         local paths = if uses is string and uses:match("^actions/checkout@") ~= nil then checked_out(step, env) else nil end
-        if paths ~= nil and holds(paths, ".github/scripts/cosmic-driver.sh") then
+        if paths ~= nil and holds(paths, "bin/cosmic-bootstrap") then
           local sorted: mut {string} = {}
           for _, p in ipairs(paths) do
             sorted[#sorted + 1] = p
@@ -1237,26 +1171,17 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
     return read_as(STEP, "a checkout", '{"uses":"' .. CHECKOUT .. '","with":{"sparse-checkout":' ..
         assert(Json.encode(paths)) .. '}}')
   end
-  local got = refusal({ sparse("/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n"), { uses = DRIVER } })
+  local got = refusal({ sparse("/ci/\n/bin/cosmic-bootstrap\n"), { uses = DRIVER } })
   assert(got:find("job j's sparse checkout does not hold .github/actions/cosmic-driver, the action", 1, true), got)
-  -- The action's own steps are the job's: the script it runs must be
-  -- there too, and the directory it starts in.
+  -- The action's own steps are the job's: what it runs must be there too, and the directory it starts in.
   got = refusal({ sparse("/ci/\n/.github/actions/cosmic-driver/\n"), { uses = DRIVER } })
-  assert(got:find("(through .github/actions/cosmic-driver)'s sparse checkout does not hold " ..
-      ".github/scripts/cosmic-driver.sh", 1, true), got)
-  got = refusal({ sparse("/.github/\n"), { uses = DRIVER } })
+  assert(got:find("(through .github/actions/cosmic-driver)'s sparse checkout does not hold bin/cosmic-bootstrap", 1, true), got)
+  got = refusal({ sparse("/.github/\n/bin/\n"), { uses = DRIVER } })
   assert(got:find("does not hold ci, where a step runs", 1, true), got)
-  -- So must what the script says it reads.
-  got = refusal({ sparse("/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"), { uses = DRIVER } })
-  assert(got:find("does not hold bin/cosmic-bootstrap, which .github/scripts/cosmic-driver.sh reads", 1, true), got)
-  -- One that does not say is refused, in a sparse checkout alone.
-  local silent = { run = "sh .github/scripts/address-sanitizer.sh" }
-  got = refusal({ sparse("/.github/\n"), silent })
-  assert(got:find(".github/scripts/address-sanitizer.sh runs from a sparse checkout and its `# reads:` lines name nothing", 1, true), got)
-  assert(refusal({ { uses = CHECKOUT }, silent }) == "")
-  assert(refusal({ sparse("/.github/\n"), { env = { KEY = "${{ hashFiles('.github/scripts/address-sanitizer.sh') }}" } } }) == "")
+  got = refusal({ sparse("/bin/\n"), { run = "bin/cosmic-bootstrap --standalone ci/stage.tl" } })
+  assert(got:find("does not hold ci/stage.tl", 1, true), got)
   -- A list in the workflow's env is read as one in the step.
-  local whole = "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"
+  local whole = "/ci/\n/bin/cosmic-bootstrap\n/.github/actions/cosmic-driver/\n"
   assert(refusal({ sparse(whole), { uses = DRIVER } }) == "")
   assert(refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = whole }) == "")
   got = refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = "/ci/\n" })
@@ -1265,54 +1190,9 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
   assert(got:find("names env.ELSEWHERE, which no job or workflow sets", 1, true), got)
 end
 
---- Every `# reads:` line counts, and each path of one is there.
-local function test_a_scripts_reads_are_paths_there_are()
-  local got = reads_of("a.sh", "# reads: ci/ ./bin/zig.pin\nset -eu\n# reads: bin/cosmic-bootstrap\n")
-  assert(table.concat(got, ",") == "ci,bin/zig.pin,bin/cosmic-bootstrap", table.concat(got, ","))
-  local ok, err = pcall(reads_of, "a.sh", "# reads: ci/gone.pin\n")
-  assert(not ok and tostring(err):find("a.sh says it reads ci/gone.pin, which is not there", 1, true) ~= nil, tostring(err))
-end
-
---- A job whose `run` steps default to a shell of their own -- one that
---- drops to an unprivileged user -- passes that shell to each local
---- action it uses that takes one, since `defaults.run` does not reach a
---- composite action's steps: its bootstrap would otherwise run as root.
---- Such a job runs no job container, where an action would restore as
---- root what its steps then could not write: it starts its container in
---- a step (leg-setup), as ci.yml's Linux legs and fuzz.yml do, and its
---- actions restore on the host as that user's uid.
-local function test_a_job_passes_its_shell_to_its_actions()
-  local count = 0
-  for path, workflow in pairs(decoded_workflows()) do
-    for name, job in pairs(workflow.jobs) do
-      local shell: string? = nil
-      for _, holder in ipairs(run_defaults(job, workflow)) do
-        shell = shell or holder["shell"]
-      end
-      for _, step in ipairs(if shell ~= nil then job.steps else {} end) do -- checked: literal_needs_type
-        local uses = step.uses
-        local dir = (uses is string and uses:match("^%./") and normal(uses)) or nil
-        local file = (dir and action_file(dir)) or nil
-        if dir ~= nil and file ~= nil then
-          local inputs = read_as(ACTION, file, (assert(Fs.read(file)))).inputs or {}
-          if inputs["shell"] ~= nil then
-            count = count + 1
-            local given = param(step, "shell")
-            assert(given == shell, path .. ": job " .. name .. " runs its steps with " .. tostring(shell) ..
-                ", and passes " .. dir .. " the shell " .. tostring(given))
-            assert(job.container == nil, path .. ": job " .. name .. " runs its steps with " .. tostring(shell) ..
-                " in a job container, where " .. dir .. " restores as root")
-          end
-        end
-      end
-    end
-  end
-  assert(count > 0, "no job with a shell of its own uses an action that takes one")
-end
-
 local function test_a_path_that_climbs_out_of_the_checkout_is_refused()
-  assert(normal("ci/../.github/scripts/cosmic-driver.sh") == ".github/scripts/cosmic-driver.sh")
-  local ok, err = pcall(normal, "./../.github/scripts/cosmic-driver.sh")
+  assert(normal("ci/../bin/cosmic-bootstrap") == "bin/cosmic-bootstrap")
+  local ok, err = pcall(normal, "./../bin/cosmic-bootstrap")
   assert(not ok and tostring(err):find("climbs out of the checkout", 1, true) ~= nil, tostring(err))
 end
 
@@ -1378,7 +1258,7 @@ local function test_the_verdict_cache_is_named_by_the_host_too()
   -- STARTED is what names the container's options inside every
   -- verdict key: an input moved renames every verdict cache.
   assert(map_of(host.env)["STARTED"] == "${{ hashFiles('.github/seccomp/**', " ..
-      "'.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}", run)
+      "'ci/leg_container.tl') }}", run)
   assert(run:find('"$STARTED"', 1, true) ~= nil, run)
   local restore = step_with_id(steps, "verdicts-restore")
   assert(param(restore, "path") == "${{ runner.temp }}/verdicts" and
@@ -1431,11 +1311,11 @@ local function cache_names(): Action
   return read_as(ACTION, CACHE_NAMES, (assert(Fs.read(CACHE_NAMES .. "/action.yml"))))
 end
 
---- A job that moves its tree (.github/scripts/place-tree.sh)
+--- A job that moves its tree (ci/place_tree.tl)
 --- moves it once, after the driver's bootstrap, and puts it back once,
 --- after its last other step that runs the CI driver, only where the
 --- bootstrap succeeded (the move came after it) and before checkout's
---- post step: the script keeps the tree
+--- post step: the command keeps the tree
 --- one directory deep, as deep as the workspace, so actions/cache's
 --- paths relative to the workspace resolve with it moved and nothing
 --- puts it back for a save. What a cache step names while it is moved
@@ -1452,8 +1332,8 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
       for i, step in ipairs(steps) do
         local run = step.run
         if run is string then
-          if run:match("/place%-tree%.sh%s*$") ~= nil then moves[#moves + 1] = i end
-          if run:find("/place-tree.sh --restore", 1, true) ~= nil then
+          if run:match("^cosmic%-ci place%-tree$") ~= nil then moves[#moves + 1] = i end
+          if run:find("cosmic-ci place-tree restore", 1, true) ~= nil then
             backs[#backs + 1] = i
           elseif run:find("cosmic-driver ", 1, true) ~= nil then
             last_driver = i
@@ -1479,7 +1359,7 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
               tostring(back_step["if"]))
         end
         -- The bootstrap (the step with id "driver", or leg-setup, whose
-        -- last step it is) comes first.
+        -- first step it is) comes first.
         local bootstrap = 0
         for i, step in ipairs(steps) do
           if (step.id == "driver" and step.uses == DRIVER) or (step.id == "setup" and step.uses == LEG_SETUP) then
@@ -1500,15 +1380,19 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
     end
   end
   assert(placed >= 2, "only " .. tostring(placed) .. " jobs move their tree")
-  -- leg-setup's last step bootstraps the driver, so its outcome says the
-  -- driver is there; leg-teardown's last step puts the tree back, where
+  -- leg-setup's first step bootstraps the driver, on the host, so its outcome says the driver is there, and its first
+  -- `cosmic-ci` comes after the compiles it stands on are restored; leg-teardown's last step puts the tree back, where
   -- it is.
   local setup_steps = local_action(LEG_SETUP).runs.steps
-  local last_setup = assert(setup_steps[#setup_steps])
-  assert(last_setup.id == "driver" and last_setup.uses == DRIVER, "leg-setup ends otherwise than with the driver")
+  local first_setup = assert(setup_steps[1])
+  assert(first_setup.id == "driver" and first_setup.uses == DRIVER, "leg-setup starts otherwise than with the driver")
+  local _, restored = step_with_id(setup_steps, "compiles-restore")
+  for i = 1, restored do
+    assert((setup_steps[i]!.run or ""):find("cosmic-ci", 1, true) == nil, "leg-setup compiles ci/ before it restores the compiles")
+  end
   local teardown_steps = local_action(LEG_TEARDOWN).runs.steps
   local last = assert(teardown_steps[#teardown_steps])
-  assert((last.run or ""):find("/place-tree.sh --restore", 1, true) ~= nil and
+  assert((last.run or ""):find("cosmic-ci place-tree restore", 1, true) ~= nil and
       last["if"] == "always() && inputs.setup == 'success'", "leg-teardown puts the tree back otherwise")
   assert(step_named(teardown_steps, "say again what failed")["if"] ==
       "always() && inputs.status != 'success' && inputs.setup == 'success'",
@@ -1521,21 +1405,17 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
   end
 end
 
---- Each leg job passes its leg actions the shell its own steps run
---- under and one image: a container shell left out runs the driver as
---- the host's user, and an image the teardown is not given leaves the
+--- Each leg job passes its leg actions one image: one the teardown is not given leaves the
 --- container running.
-local function test_a_leg_job_gives_its_leg_actions_one_shell_and_image()
+local function test_a_leg_job_gives_its_leg_actions_one_image()
   local workflow = ci_workflow()
   for _, name in ipairs(LEG_JOBS) do
     local job = job_of(workflow.jobs, name)
-    local shell = assert(assert(run_defaults(job, workflow)[1])["shell"])
     local images: mut {string: boolean} = {}
     local used = 0
     for _, step in ipairs(job.steps) do
       if step.uses == LEG_SETUP or step.uses == LEG_VERDICTS or step.uses == LEG_TEARDOWN then
         used = used + 1
-        assert(param(step, "shell") == shell, name .. " passes " .. tostring(step.uses) .. " another shell")
         images[param(step, "image")] = true
       end
     end
@@ -1549,10 +1429,10 @@ local function test_a_leg_job_gives_its_leg_actions_one_shell_and_image()
 end
 
 --- A job whose steps run as an unprivileged user runs them in a leg's
---- container, through `leg-shell` (.github/scripts/leg-container.sh),
+--- container, through `leg-shell` (ci/leg_container.tl),
 --- never by dropping from a job container's root (`setpriv`), whose
 --- actions restore as root what its steps could not write. Each job that
---- starts that container passes leg-setup its own shell and removes the
+--- starts that container removes the
 --- container whatever happened: through leg-teardown, or a step of its
 --- own under always(); one left running holds the runner's next job.
 local function test_a_job_that_starts_a_leg_container_removes_it()
@@ -1572,7 +1452,6 @@ local function test_a_job_that_starts_a_leg_container_removes_it()
           where .. " runs a step in its leg's container before leg-setup starts it: " .. tostring(step.name))
         if step.uses == LEG_SETUP and image is string and image ~= "" then
           started = true
-          assert(param(step, "shell") == shell, where .. " passes leg-setup another shell than its steps'")
         end
         local condition = step["if"] or ""
         if step.uses == LEG_TEARDOWN or ((step.run or ""):find("docker rm -f cosmic-leg", 1, true) ~= nil and
@@ -1589,37 +1468,12 @@ local function test_a_job_that_starts_a_leg_container_removes_it()
   assert(checked >= 3, "only " .. tostring(checked) .. " jobs start a leg's container")
 end
 
---- The names of the variables `leg-shell` hands a step's script in the
---- leg's container, as Lua patterns: the alternatives of the `case`
---- line in .github/scripts/leg-container.sh that adds `-e "$name"`.
-local function leg_shell_passes(): {string}
-  local script = assert(Fs.read(".github/scripts/leg-container.sh"))
-  local line = script:match("\n%s*([^\n]-)%)%s*set %-%- \"%$@\" %-e \"%$name\"")
-  assert(line ~= nil, ".github/scripts/leg-container.sh has no case line that passes a variable on")
-  local patterns: mut {string} = {}
-  for alternative in line:gmatch("[^|%s]+") do
-    assert(alternative:match("^[%u%d_]+%*?$") ~= nil,
-      "leg-container.sh passes on " .. alternative .. ", which this test cannot read")
-    local literal = alternative:gsub("%*$", "")
-    patterns[#patterns + 1] = "^" .. literal .. (if alternative:sub(-1) == "*" then "" else "$" end)
-  end
-  assert(#patterns >= 4, "leg-container.sh passes on only " .. tostring(#patterns) .. " kinds of variable")
-  return patterns
-end
-
 --- A step that runs in a leg's container, through `leg-shell`, sees only
---- the variables leg-container.sh hands it (GitHub's, the runner's and cosmic's own):
+--- the variables ci/leg_container.tl hands it (GitHub's, the runner's and cosmic's own):
 --- any other a step's `env` sets stays on the runner, and the script
 --- reads it empty. Such a step names its variables as leg-shell passes
 --- them, or runs on the runner (`shell: sh`).
 local function test_a_step_in_a_leg_container_sets_only_what_leg_shell_passes()
-  local passes = leg_shell_passes()
-  local function passed(name: string): boolean
-    for _, pattern in ipairs(passes) do
-      if name:match(pattern) ~= nil then return true end
-    end
-    return false
-  end
   local checked = 0
   for path, workflow in pairs(decoded_workflows()) do
     for job_name, job in pairs(workflow.jobs) do
@@ -1633,7 +1487,7 @@ local function test_a_step_in_a_leg_container_sets_only_what_leg_shell_passes()
         if step.run ~= nil and own:find("leg-shell", 1, true) ~= nil then
           checked = checked + 1
           for name, _ in pairs(map_of(step.env)) do
-            assert(passed(name), path .. " " .. job_name .. "'s step " .. tostring(step.name) .. " sets " .. name ..
+            assert(LegContainer.passes(name), path .. " " .. job_name .. "'s step " .. tostring(step.name) .. " sets " .. name ..
                 ", which leg-shell does not pass into the leg's container: name it COSMIC_..., or run the step with shell sh")
           end
         end
@@ -1954,7 +1808,7 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
       assert(step.uses == CACHE_NAMES and step["if"] == nil, "leg-setup does not always name its caches")
       named = true
     end
-    if step.id == "zig-cache-restore" then
+    if step.id == "zig-cache-restore" or step.id == "compiles-restore" then
       assert(named, "leg-setup names its caches after restoring them")
     end
   end
@@ -1967,8 +1821,8 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
         assert(step.uses == LEG_SETUP and step["if"] == nil, job .. " does not always set its leg up")
         set_up = true
       end
-      if step.id == "compiles-restore" or (step.run or ""):find("/place-tree.sh", 1, true) ~= nil then
-        assert(set_up, job .. " names its caches after restoring them or moving the tree")
+      if (step.run or ""):find("cosmic-ci place-tree", 1, true) ~= nil then
+        assert(set_up, job .. " names its caches after moving the tree")
       end
     end
     assert(set_up, job .. " has no cache names")
@@ -2498,7 +2352,7 @@ local function test_mains_push_takes_what_its_train_left()
   assert(step_with_id(carry.steps, "keys").run ==
       'cosmic-ci carry-join "${{ matrix.leg }}" "${{ github.sha }}" "$RUNNER_TEMP/carry"', "carry reads other names")
   local restored = param(step_with_id(local_action(LEG_VERDICTS).runs.steps, "verdicts-restore"), "path")
-  local compiles = param(step_with_id(platform.steps, "compiles-restore"), "path")
+  local compiles = param(step_with_id(local_action(LEG_SETUP).runs.steps, "compiles-restore"), "path")
   assert(param(upload, "name") == "carry-${{ matrix.name }}" and
       param(upload, "path") == "${{ runner.temp }}/carry-keys\n" .. restored .. "\n" .. compiles .. "\n",
     "the train uploads other paths than the legs restore")
@@ -2509,7 +2363,7 @@ local function test_mains_push_takes_what_its_train_left()
     -- Under the name main's own suite would save it, its save's `key`, and the commit, by which that suite knows it.
     local own = step_named(platform.steps, if kind == "verdicts" then "save test verdicts" else "save compiles and parses" end)
     local named = map_of(step_with_id(platform.steps, "carry").env)
-    local matched = if kind == "verdicts" then "steps.verdicts.outputs.matched-key" else "steps.compiles-restore.outputs.cache-matched-key" end
+    local matched = if kind == "verdicts" then "steps.verdicts.outputs.matched-key" else "steps.setup.outputs.compiles-matched-key" end
     assert((own["if"] or ""):find(" && !(github.event_name == 'push' && endsWith(" .. matched .. ", github.sha)) && ", 1, true) ~= nil,
       "main's push saves the " .. kind .. " its train left again, or a scheduled run saves none")
     assert(named[kind:upper()] == param(own, "key") .. "-${{ github.sha }}", "the train names its " .. kind .. " otherwise than main")
@@ -2642,7 +2496,7 @@ local function test_a_train_refuses_its_own_refs_caches()
   assert(recheck["if"] == ON_TRAIN and recheck["continue-on-error"] == nil and
       map_of(recheck.env)["GH_TOKEN"] == "${{ github.token }}" and
       (recheck.run or ""):find("cosmic-ci ref-caches", 1, true) ~= nil and fetch["if"] == "github.event_name == 'pull_request' || " .. ON_TRAIN and
-      fetch.run == "sh ../.github/scripts/cosmic-driver.sh gate" and fetch_at < recheck_at and recheck_at < passed_at and
+      (fetch.run or ""):find("../bin/cosmic-bootstrap --standalone stage.tl gate", 1, true) ~= nil and fetch_at < recheck_at and recheck_at < passed_at and
       passed_at < action_at and action["if"] == FULL_RUNS,
     "the gate checks the train's ref's caches otherwise")
   -- That driver is ci/gate.tl, which knows two commands: a step that runs another waits for the whole driver.
@@ -2669,7 +2523,7 @@ end
 --- and, on a run that saves, sealed and saved once the check passed.
 local function test_the_format_check_stands_on_mains_memo()
   local steps = job_of(ci_workflow().jobs, "platform").steps
-  local _, compiles_at = step_with_id(steps, "compiles-restore")
+  local _, compiles_at = step_with_id(steps, "setup")
   local restore, restore_at = step_named(steps, "restore the tree checks' memo")
   local _, format_at = step_with_id(steps, "format")
   local seal, seal_at = step_with_id(steps, "checks-seal")
@@ -2991,7 +2845,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(map_of(base.env)["PR_BASE_REF"] == "${{ github.base_ref }}", "the base step is not told the branch a pull request is for")
   -- Both fetch from origin with the checkout's credentials, which git finds only at the checkout's own path
   -- (actions/checkout's `includeIf.gitdir`), so they run before the tree moves.
-  local _, moved = step_running(steps, "/place-tree.sh")
+  local _, moved = step_running(steps, "cosmic-ci place-tree")
   local _, based = step_running(steps, "cosmic-ci merge-base")
   local _, listed = step_running(steps, "cosmic-ci changed-paths")
   local parsers, held = step_running(steps, "bin/wuffs-parsers --check \"$BASE\"")

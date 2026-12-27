@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 {
   name: "desktop",
 
@@ -62,7 +62,7 @@
         {
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", shell: "sh"},
+          with: {leg: "linux-x86_64"},
         },
         {
           name: "restore compiles and parses",
@@ -128,7 +128,7 @@
         {
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", shell: "sh"},
+          with: {leg: "linux-x86_64"},
         },
         {
           name: "restore compiles and parses",

@@ -1130,7 +1130,7 @@ end
 local function test_publish_refuses_a_forbidden_tag_the_workflows_do_not_explain(tmp: string)
   local r = repo(tmp)
   r.fail["create-ref"] = ""
-  r.compare = { "internal/build/x.tl", ".github/scripts/y.sh" }
+  r.compare = { "internal/build/x.tl", ".github/dependabot.yml" }
   refused("POST repos/owner/repo/git/refs ref=refs/tags/" .. tag .. " failed (HTTP status 403)",
     function() publish(r) end)
   assert(#r.releases == 0)

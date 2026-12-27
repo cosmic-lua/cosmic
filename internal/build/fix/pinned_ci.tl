@@ -1,7 +1,7 @@
 --- The check of `ci/` on the pinned release that a run of `fix` or `check` over the whole of cosmic's own tree starts beside its own.
 --- `ci/` is a part of the tree, which the tree's run checks as it does any other, but it runs in every CI job on the
 --- release ci/cosmic-driver.pin names, from a copy of `ci/` staged outside the checkout
---- (.github/scripts/cosmic-driver.sh), since the release refuses cosmic's own tree as a project. A change in the tree
+--- (ci/stage.tl), since the release refuses cosmic's own tree as a project. A change in the tree
 --- breaks it there: a stdlib API it uses, or a file of ci/bootstrap-files.txt the release runs standalone. So the run
 --- stages `ci/` the same way and runs `check-islands` (ci/islands.tl) on the release, fetched and verified by its digest
 --- the first time: it checks the bootstrap's files, and the release's own `check` of the staged `ci/`.
