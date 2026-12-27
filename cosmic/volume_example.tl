@@ -32,4 +32,22 @@ function Example.memory()
   assert(table.concat(assert(Fs.list("/scratch")), " ") == "draft")
 end
 
+--- A moment marked before a change, what the change did, and the way back.
+function Example.snapshot()
+  local home <close> = assert(Volume.memory())
+  assert(home:mount("/home"))
+  assert(Fs.write("/home/plan.txt", "first"))
+  local before = assert(home:snapshot("before the edit"))
+  assert(Fs.write("/home/plan.txt", "second"))
+  assert(Fs.write("/home/new.txt", ""))
+  local changes = assert(home:changes(before.id))
+  assert(changes[1]!.what == "added" and changes[1]!.path == "/new.txt")
+  assert(changes[2]!.what == "changed" and changes[2]!.path == "/plan.txt")
+  local undone = assert(home:restore(before.id))
+  assert(Fs.read("/home/plan.txt") == "first")
+  -- The return is itself a change to undo.
+  assert(home:restore(undone.id))
+  assert(Fs.read("/home/plan.txt") == "second")
+end
+
 return Example

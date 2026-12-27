@@ -12,6 +12,12 @@ local sys = require("cosmic.sys")
 --- `path` is NULL for a file that has no name any more and may still be open. A file's bytes are in pieces of
 --- [`PIECE`] bytes: piece N of file F has the id F * 2^24 + N. The last piece holds what there is, and one that is
 --- missing or short is read as zeros up to `size`. An id is never used again.
+---
+--- A snapshot copies nothing when it is taken. The first change after it of a row that it holds puts the old row in `file_was`
+--- or `piece_was`, by triggers, for the newest snapshot alone. So a row as it was at a snapshot is the one kept for that
+--- snapshot, else for the first later one that has it, else the row of today. A kept row with no `path`, or no `bytes`,
+--- says that there was none. Files with an id past `last_file` came later. The bytes of a file that had no name at the newest
+--- snapshot are kept where an older one had it by a name, as it stands on them.
 local schema Files [[
   CREATE TABLE file (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -30,6 +36,75 @@ local schema Files [[
   CREATE TRIGGER file_deleted AFTER DELETE ON file BEGIN
     DELETE FROM piece WHERE id >= old.id << 24 AND id < (old.id + 1) << 24;
   END;
+
+  CREATE TABLE snapshot (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    taken INTEGER NOT NULL,
+    last_file INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE file_was (
+    id INTEGER NOT NULL,
+    snapshot INTEGER NOT NULL,
+    path TEXT,
+    kind TEXT NOT NULL,
+    mode INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    modified INTEGER NOT NULL,
+    changed INTEGER NOT NULL,
+    target TEXT,
+    directory TEXT,
+    PRIMARY KEY (id, snapshot)
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX file_was_path ON file_was (path);
+  CREATE INDEX file_was_directory ON file_was (directory);
+  CREATE INDEX file_was_snapshot ON file_was (snapshot);
+  CREATE TABLE piece_was (
+    id INTEGER NOT NULL,
+    snapshot INTEGER NOT NULL,
+    bytes BLOB,
+    PRIMARY KEY (id, snapshot)
+  ) STRICT;
+  CREATE INDEX piece_was_snapshot ON piece_was (snapshot);
+  CREATE TRIGGER file_kept_at_update BEFORE UPDATE ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target, directory)
+      SELECT old.id, s.id, old.path, old.kind, old.mode, old.size, old.modified, old.changed, old.target, old.directory
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER file_kept_at_delete BEFORE DELETE ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target, directory)
+      SELECT old.id, s.id, old.path, old.kind, old.mode, old.size, old.modified, old.changed, old.target, old.directory
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER file_kept_at_insert AFTER INSERT ON file BEGIN
+    INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target, directory)
+      SELECT new.id, s.id, NULL, new.kind, 0, 0, 0, 0, NULL, NULL
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND new.id <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id AND w.snapshot = s.id);
+  END;
+  CREATE TRIGGER piece_kept_at_update BEFORE UPDATE ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT old.id, s.id, old.bytes
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = old.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.path IS NOT NULL));
+  END;
+  CREATE TRIGGER piece_kept_at_delete BEFORE DELETE ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT old.id, s.id, old.bytes
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND old.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = old.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = old.id >> 24 AND w.path IS NOT NULL));
+  END;
+  CREATE TRIGGER piece_kept_at_insert AFTER INSERT ON piece BEGIN
+    INSERT INTO piece_was (id, snapshot, bytes) SELECT new.id, s.id, NULL
+      FROM snapshot s WHERE s.id = (SELECT max(id) FROM snapshot) AND new.id >> 24 <= s.last_file
+        AND NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = new.id AND w.snapshot = s.id)
+        AND (NOT EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id >> 24 AND w.snapshot = s.id AND w.path IS NULL)
+          OR EXISTS (SELECT 1 FROM file_was w WHERE w.id = new.id >> 24 AND w.path IS NOT NULL));
+  END;
 ]]
 
 --- How many bytes a piece holds. A write of a few bytes writes its whole piece, and a read of a large file reads a row for
@@ -44,6 +119,7 @@ local UNNAMED_FOR <const> = 10000000000
 local EIO <const> = 5
 local EBUSY <const> = 16
 local EFBIG <const> = 27
+local EROFS <const> = 30
 
 --- SQLite's code for a disk or a database with no room.
 local SQLITE_FULL <const> = 13
@@ -114,6 +190,12 @@ local record Refusal
   errno: integer
 end
 
+--- SQLite's levels of a database's lock.
+local SHARED <const> = 1
+local RESERVED <const> = 2
+local PENDING <const> = 3
+local EXCLUSIVE <const> = 4
+
 --- An open file, as the owner of a lock.
 local record Holder
   --- The file beside the database whose lock is this one's; -1 where it took none yet.
@@ -131,8 +213,12 @@ local class VolumeFiles
   log: string?
   --- The database's own file, absolute and with no link on the way; nil for one in memory.
   source: string?
+  --- The snapshot this is the volume of, which nothing changes; nil for the volume of today.
+  snapshot: integer?
   --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
   held_locks: mut {integer: mut {Holder: boolean}}
+  --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
+  database_locks: mut {integer: mut {integer: integer}}
   --- How many descriptors of this process each file has.
   opens: mut {integer: integer}
   --- The locks that tell other programs of open files with no name ([`VolumeFiles.claim`]).
@@ -140,6 +226,7 @@ local class VolumeFiles
 
   --- Runs `work` in one transaction. It returns nothing where it is done, and why and an errno where it is refused.
   function change(self, work: function(Files): (string, integer) | (nil)): (true) | (false, string, integer)
+    if self.snapshot ~= nil then return false, refused(EROFS) end
     local refusal: Refusal = { why = "", errno = 0 }
     local done, why = self.db:transact(function(): (true) | (nil, Failure)
       local said, errno = work(self.db)
@@ -254,11 +341,18 @@ local class VolumeFiles
         { joined(path, ""), past(path), at })
       if not under then return broken(under_why) end
     end
+    local lost, errno = self:claim_all()
+    if lost ~= nil then return lost, errno end
+    return self:sweep(at)
+  end
+
+  --- Claims each file that is open here and has no name.
+  function claim_all(self): (string, integer) | (nil)
     for id in pairs(self.opens) do
       local lost, errno = self:claim(id)
       if lost ~= nil then return lost, errno end
     end
-    return self:sweep(at)
+    return nil
   end
 
   --- Tells other programs, by a lock beside the database, that this one has the file `id` open, where that has no name.
@@ -302,7 +396,7 @@ local class VolumeFiles
         local done, delete_why = db:run("DELETE FROM file WHERE id = ?1", { id })
         if not done then return broken(delete_why) end
         if self.locks ~= nil then
-          for _, suffix in ipairs({ "", "-open" }) do
+          for _, suffix in ipairs({ "", "-open", "-db", "-db-shm" }) do
             local _, _ = sys.unlink(self.locks .. tostring(id) .. suffix)
           end
         end
@@ -542,6 +636,32 @@ local class VolumeFiles
     return true
   end
 
+  --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id` of a volume in memory, or goes down to it.
+  function lock_database(self, id: integer, fd: integer, level: integer): boolean
+    local levels = self.database_locks[id] or {}
+    self.database_locks[id] = levels
+    local highest = 0
+    for other, held in pairs(levels) do
+      if other ~= fd and held > highest then highest = held end
+    end
+    if level > (levels[fd] or 0) then
+      if level == SHARED and highest >= PENDING then return false end
+      if level > SHARED and highest >= RESERVED then return false end
+      if level == EXCLUSIVE and highest > 0 then
+        -- No reader more comes in, and those that are there finish.
+        levels[fd] = PENDING
+        return false
+      end
+    end
+    if level > 0 then
+      levels[fd] = level
+    else
+      levels[fd] = nil
+    end
+    if next(levels) == nil then self.database_locks[id] = nil end
+    return true
+  end
+
   --- Counts a descriptor of the file `id` more, or less where `by` is -1. The last of a file with no name deletes it.
   function count(self, id: integer, by: integer): (true) | (false, string, integer)
     local left = (self.opens[id] or 0) + by
@@ -571,9 +691,9 @@ end
 
 Module.EBUSY = EBUSY
 
---- The files of `db`, which is the file `source` or in memory, with the fields `device` and `log` as given.
-function Module.new(db: Files, device: integer, source: string?, log: string?): VolumeFiles
-  return { db = db, device = device, source = source, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, opens = {}, claims = {} }
+--- The files of `db`, which is the file `source` or in memory, with the other fields as given.
+function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer): VolumeFiles
+  return { db = db, device = device, source = source, snapshot = snapshot, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
 end
 
 --- Makes the root of a new volume.

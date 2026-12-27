@@ -271,6 +271,36 @@ local record sqlite
   open_result: function(path: string, writable?: boolean, immutable?: boolean, create?: boolean, defensive?: boolean): OpenResult
   --- Disowns every connection this process has open through this module ([`cosmic.sqlite`]'s `disown`).
   disown: function()
+  --- The file calls that SQLite makes for a database in a volume ([`cosmic.volume`]), each with a descriptor, two numbers
+  --- and a text. Nil or false, or an error, is a failure. `open`, `delete` and `access` answer -1 for a file that is in no
+  --- volume.
+  record FileCalls
+    --- `flags` has the SQLite flags for writing (2), making (4) and only making (16). It answers -2 where a file is to be made
+    --- and nothing can be.
+    open: function(fd: integer, flags: integer, at: integer, path: string): integer?
+    --- "r" for a file that nothing changes, "m" for one of this process alone, and "s" with the path of a file that takes
+    --- its locks for others.
+    beside: function(fd: integer): string?
+    close: function(fd: integer): boolean
+    read: function(fd: integer, count: integer, at: integer): string?
+    write: function(fd: integer, count: integer, at: integer, data: string): boolean
+    truncate: function(fd: integer, size: integer): boolean
+    sync: function(fd: integer): boolean
+    size: function(fd: integer): integer?
+    --- Goes to the lock level `level` of SQLite, for a file of this process alone; 0 where another has it.
+    lock: function(fd: integer, level: integer): integer?
+    --- Whether some connection means to write, as 1 or 0.
+    reserved: function(fd: integer): integer?
+    --- Whether `path` is another file by now, as 1 or 0.
+    moved: function(fd: integer, flags: integer, at: integer, path: string): integer?
+    delete: function(fd: integer, flags: integer, at: integer, path: string): integer?
+    access: function(fd: integer, flags: integer, at: integer, path: string): integer?
+    --- The whole path of one in a volume after a "v", or a path for the system to complete after an "s".
+    path: function(fd: integer, flags: integer, at: integer, path: string): string?
+  end
+  --- From now on SQLite opens by `calls` what they say is in a volume. Nil takes them away; a database that is open by
+  --- them stays so.
+  files: function(calls?: FileCalls)
   --- The SQLite library's version, such as "3.55.0".
   version: string
   --- `x` as SQLite writes a REAL as text: what `CAST(x AS TEXT)` and a

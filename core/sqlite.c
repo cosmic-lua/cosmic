@@ -1,4 +1,5 @@
 #include "sqlite.h"
+#include "volume_vfs.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -2139,6 +2140,7 @@ static const luaL_Reg module[] = {
   {"number_text", sqlite_number_text},
   {"open_result", sqlite_open_result},
   {"disown", sqlite_disown},
+  {"files", cosmic_volume_vfs_files},
   {NULL, NULL},
 };
 

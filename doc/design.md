@@ -219,6 +219,9 @@ peer's port or user, and close both directions or neither. `PrivateFiles` keeps 
 A tree of files that is one database there, as on any other system, is [`cosmic.volume`]. A mounted volume takes the
 place of the file functions of `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so that every module
 above them reads and writes it, and with none mounted those functions are the core's own.
+SQLite makes its file calls in C, so a mounted volume gives it a VFS that asks the same functions ([`core/volume_vfs.c`]):
+a database can be a file of a volume, with SQLite's locks taken on a file of the system beside the volume's own. A program
+that [`cosmic.child`] starts mounts its parent's volumes before its main module runs, from a variable of its environment.
 A large program need not come whole before it starts: `cosmic pack --page`
 lays its database out in parts, what a start loads first
 ([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
@@ -2378,6 +2381,7 @@ with the status `proposed`.
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
+[`core/volume_vfs.c`]: ../core/volume_vfs.c
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs

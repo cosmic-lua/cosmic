@@ -157,6 +157,7 @@ const core_sources = [_][]const u8{
     "trust.c",
     "vector.c",
     "vfs.c",
+    "volume_vfs.c",
     "main.c",
     "portable.c",
     "profile.c",

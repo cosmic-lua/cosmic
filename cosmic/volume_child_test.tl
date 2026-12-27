@@ -65,6 +65,17 @@ local function test_a_child_cannot_have_another_descriptor_of_a_volume(tmp: stri
   assert(sys.close(file))
 end
 
+--- The database of a volume may be a file that another holds, wherever that one is mounted.
+local function test_a_child_has_a_volume_that_lies_in_another(tmp: string)
+  local program = child(tmp)
+  local outer <close> = assert(Volume.open(tmp .. "/outer.db"))
+  assert(outer:mount(tmp .. "/a_longer_name"))
+  local inner <close> = assert(Volume.open(tmp .. "/a_longer_name/inner.db"))
+  assert(inner:mount(tmp .. "/s"))
+  local ran = assert(Child.run({ program, tmp .. "/s/made" }, { input = "text", stdout = "null", stderr = "null", timeout_ns = LONG }))
+  assert(ran.ok and Fs.read(tmp .. "/s/made") == "text")
+end
+
 --- An output that a volume does not take is told.
 local function test_an_output_that_does_not_fit_is_told(tmp: string)
   local program = child(tmp)
