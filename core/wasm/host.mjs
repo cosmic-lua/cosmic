@@ -1209,7 +1209,7 @@ export class Host {
             if (came.then) came.then(answer).catch(failed); else answer(came);
           } catch (error) { failed(error); }
         };
-        held.postMessage({module, program: shared.changes[0] ? undefined : shared.own?.bytes, changed: shared.changes, shared: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
+        held.postMessage({module, program: shared.changes?.[0] ? undefined : shared.own?.bytes, changed: shared.changes, shared: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
       });
     } finally {
       this.unseat = null;
