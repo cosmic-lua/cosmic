@@ -3,8 +3,7 @@
 --- file there, is answered from its database, and any other goes to the system. So [`cosmic.fs`], and all that stands on
 --- it, needs no word of a volume. Where none is mounted, nothing is replaced.
 ---
---- A descriptor of a volume's file is a number that the system gave for `/dev/null`, so no other file takes it. C code
---- that is handed one finds an empty file.
+--- A descriptor of a volume's file is a number that the system gave for its root directory, so no other file takes it.
 
 local Codec = require("cosmic.codec")
 local Mounts = require("internal.cosmic.mounts")
