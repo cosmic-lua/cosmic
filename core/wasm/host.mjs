@@ -1002,7 +1002,7 @@ export class Host {
     if (!this.signals || ![1, 2, 15].includes(signal)) return false;
     this.stamp = (Math.floor((this.stamp ?? 0) / STAMP_UNIT) + 1) * STAMP_UNIT + signal;
     this.signals.push(new Uint8Array([signal]));
-    this.breaks();
+    this.breaks('once');
     return true;
   }
   /** Ends the program where it waits, by the signal `signal`. */
@@ -1240,11 +1240,12 @@ export class Host {
     while (!this.stopped && !this.broken && !ready()) await new Promise(resolve => { this.wake = resolve; });
     this.wake = null; this.pausing = false;
     if (this.stopped) throw this.stopped;
+    if (this.broken === 'once') { this.broken = false; refuse(E.CANCELED); }
     if (this.broken) refuse(E.CANCELED);
   }
   /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then, and those
-   *  that it makes before it waits in `Poll` again, where it hears it. */
-  breaks() { if (!this.pausing) return; this.broken = true; this.wake?.(); }
+   *  that it makes before it waits in `Poll` again, where it hears it: with `how` 'once' that call alone. */
+  breaks(how = true) { if (!this.pausing) return; this.broken = how; this.wake?.(); }
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
    *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
    *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told

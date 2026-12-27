@@ -353,7 +353,7 @@ local function offered(): integer
   -- A signal that a guard holds ends a read that the page does not answer.
   local guard <close> = assert(Signal.guard())
   local never, _ = Fs.read("/offered/never")
-  print("cut short " .. tostring(never == nil) .. " by " .. tostring(guard:release()!))
+  print("cut short " .. tostring(never == nil) .. " by " .. tostring(guard:release()!) .. ", then " .. assert(Fs.read("/offered/word")))
   return 0
 end
 
