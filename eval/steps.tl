@@ -197,11 +197,23 @@ local function commit_refusal(commit: string): string?
   return nil
 end
 
+--- Downloads `program`'s archive to `path`, in 4 tries at most: a round that a refused download stops is not run again,
+--- but dispatched and paid anew.
+local function download(program: Steps.Program, path: string)
+  for try = 1, 4 do
+    local got, why = Http.download(program.url, path, { timeout_ns = Clock.minutes(10), roots = "mozilla", classical = true,
+      digests = { sha256 = program.sha256 } })
+    if got ~= nil then return end
+    complain(program.url .. ": " .. tostring(why))
+    assert(try < 4, "no try fetched it")
+    local _, _ = Clock.sleep(Clock.seconds(5 * try))
+  end
+end
+
 --- Puts the program `name` on the PATH of a round.
 local function install(name: string, program: Steps.Program, dir: string)
   local archive, unpacked = dir .. "/" .. name .. ".tgz", dir .. "/" .. name
-  Http.download(program.url, archive, { timeout_ns = Clock.minutes(10), roots = "mozilla", classical = true,
-    digests = { sha256 = program.sha256 } })!
+  download(program, archive)
   Archive.extract(archive, unpacked)!
   run({ "sudo", "cp", "-R", unpacked .. "/" .. program.member, program.into .. "/" })
   Fs.remove(archive)!
@@ -382,11 +394,8 @@ local function tree_prepare(env: Steps.Environment, dir: string): integer
   Fs.mkdirs(dir)!
   local program = PROGRAMS[env["EVAL_RUNNER"]!]
   if program ~= nil then install(env["EVAL_RUNNER"]!, program, dir) end
-  -- The round does not name this store: its runs are to compile what they change.
-  local store = assert(env["RUNNER_TEMP"]) .. "/build-cache"
-  Fs.mkdirs(store, 0x1c0)!
   -- 1 is a task that is unfit, which no arm runs, and a crash's too: the round prepares what is missing.
-  local status = tree(env, dir, { "--prepare" }, { COSMIC_BUILD_CACHE = store .. "/cache.db" })
+  local status = tree(env, dir, { "--prepare" }, {})
   return if status == 1 then 0 else status end
 end
 

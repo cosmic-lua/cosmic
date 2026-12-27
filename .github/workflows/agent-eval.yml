@@ -124,6 +124,7 @@
         {
           name: "gather the results",
           if: "always()",
+          env: {COSMIC_AUTO_BOOT: "0"}, # where the boot failed, there is nothing to gather
           run: "umask 022 && bin/cosmic eval/steps.tl gather",
         },
 
@@ -199,11 +200,13 @@
           },
         },
 
+        # The boot takes the compiles restored above. The round does not name
+        # them: its runs are to compile what they change.
         {
           name: "lay the tasks and prove their graders",
           id: "prepare",
           "timeout-minutes": 60,
-          run: "umask 022 && bin/cosmic eval/steps.tl tree-prepare",
+          run: "umask 022 && mkdir -p -m 0700 \"$RUNNER_TEMP/build-cache\" && COSMIC_BUILD_CACHE=\"$RUNNER_TEMP/build-cache/cache.db\" bin/cosmic eval/steps.tl tree-prepare",
         },
 
         {
@@ -216,6 +219,7 @@
         {
           name: "gather the results",
           if: "always()",
+          env: {COSMIC_AUTO_BOOT: "0"},
           run: "umask 022 && bin/cosmic eval/steps.tl tree-gather",
         },
 
