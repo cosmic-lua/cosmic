@@ -250,7 +250,8 @@ which its thread stands still, so all go on at once, a page offers its files in
 any browser, and a signal ends one that computes. A call takes some 20 µs more,
 but a program reads its own database with none. A signal
 ends one that waits, or wakes one that guards against it ([`cosmic/signal.tl`]), but
-for one that runs elsewhere, which it ends. A wait in C, as SQLite's for a lock, lets no other run. So the page may run
+for one that runs elsewhere, which it ends. A sleep in C, as SQLite's for a lock, pauses the program by JSPI, so that the lock's holder runs;
+without JSPI it lets no other run. As one that computes stops all, the page may run
 a child elsewhere (the host's `away`): the desktop gives each program of a
 shell, and each that an agent starts, a web worker and a copy of the files
 of its own, and can end it as it computes. The host joins its standard

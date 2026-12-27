@@ -437,6 +437,7 @@ in one that is gone ENOENT
 run without its mode EACCES
 `]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['pipes']), [0, 'pipes of 3\n']);
+    if (Host.PAUSES || workers) assert.deepEqual(await run({PWD: '/data'}, undefined, ['turns']), [0, "the child's turn true 0\nstopped true\n"]);
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
     // The page's own request, once the program has printed that it waits for one.
@@ -888,7 +889,7 @@ if (program) {
     pools.delete('program');
     await programs();
     await parts();
-    if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers were not tried in one worker: this Node cannot pause a program');
+    if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers, and a wait in C for another program, were not tried in one worker: this Node cannot pause a program');
   }
   await computes();
 }

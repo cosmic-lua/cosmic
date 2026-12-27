@@ -2029,7 +2029,8 @@ COSMIC_SYSCALL(flock, 3) {
    * flock could not. */
 #if defined(__wasi__)
   /* In a page the holder runs only while this program gives the thread
-   * back, which a sleep here does not: no wait brings the lock. */
+   * back, which a sleep here does not where the browser has no JSPI: no
+   * wait is sure to bring the lock. */
   if (timeout < 0) {
     if (flock(fd, operation | LOCK_NB) == 0) return cosmic_ok(L);
     return cosmic_fail_effect(L, errno == EWOULDBLOCK ? EDEADLK : errno);

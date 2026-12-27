@@ -1477,8 +1477,8 @@ export class Host {
   }
   async instance(module) {
     if (this.shared.worker) return this.seated(module);
-    // Those that may wait for what the page answers of an offered file.
-    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'path_remove_directory'].includes(name);
+    // Those that may wait for what the page answers of an offered file, and a sleep.
+    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'path_remove_directory', 'poll_oneoff'].includes(name);
     const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
     const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
     if (this.stopped) throw this.stopped;
@@ -1740,6 +1740,18 @@ export class Host {
     if (this.stopped) throw this.stopped;
     if (this.broken === 'once') { this.broken = false; refuse(E.CANCELED); }
     if (this.broken) refuse(E.CANCELED);
+  }
+  /** Resolves once `left()`, in milliseconds, is 0, for a sleep in C that the program is paused in: the others run meanwhile, as one of them may
+   *  hold the lock that this one sleeps for. Only the program's end cuts it short: C looks for a signal after each sleep. */
+  async sleeps(left) {
+    for (let ms; !this.stopped && (ms = left()) > 0;) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, Math.min(ms, 0x7fffffff));
+        this.wake = () => { if (this.stopped) { clearTimeout(timer); resolve(); } };
+      });
+    }
+    this.wake = null;
+    if (this.stopped) throw this.stopped;
   }
   /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then, and those
    *  that it makes before it waits in `Poll` again, where it hears it: with `how` 'once' that call alone. */
@@ -2134,7 +2146,7 @@ export class Host {
         if (node.kind !== 'link') refuse(E.INVAL);
         u32(at, node.bytes.read(this.bytes(to, size), 0));
       },
-      // Asked by poll(2) of what is ready now, and by a sleep that cannot give the thread back, which holds it here.
+      // Asked by poll(2) of what is ready now, and by a sleep in C. That pauses the program, or holds the thread where the browser can pause none.
       poll_oneoff: (list, to, count, at) => {
         const view = this.view, events = [];
         let first = null;
@@ -2150,26 +2162,31 @@ export class Host {
           const ready = !open || open.kind !== 'stream' || (tag === 1 ? open.readable() : open.writable());
           if (ready) events.push({said, tag, errno: !open ? E.BADF : open.failed || 0, bytes: open?.unread ?? 1, closed: open?.ended && !open.unread});
         }
+        const answer = () => {
+          events.forEach(({said, tag, errno, bytes, closed}, i) => {
+            const event = to + 32 * i;
+            this.bytes(event, 32).fill(0);
+            view.setBigUint64(event, said, true);
+            view.setUint16(event + 8, errno, true);
+            view.setUint8(event + 10, tag);
+            view.setBigUint64(event + 16, BigInt(bytes), true);
+            view.setUint16(event + 24, closed ? 1 : 0, true);
+          });
+          u32(at, events.length);
+        };
         if (events.length === 0 && first) {
-          // One in a worker sleeps there.
+          events.push({said: first.said, tag: 0, errno: 0, bytes: 0, closed: false});
+          const left = () => Number(first.until - now(first.clock)) / 1e6;
+          // One in a worker sleeps there, before it asks.
+          if (!this.shared.worker && Host.PAUSES && left() > 0) return this.sleeps(left).then(answer);
           // In a Worker no clock moves while the thread is held: the sleep is over then, as it would never be.
           for (let last = 0n, still = 0; !this.shared.worker && last < first.until && still < 1e6;) {
             const at = now(first.clock);
             still = at === last ? still + 1 : 0;
             last = at;
           }
-          events.push({said: first.said, tag: 0, errno: 0, bytes: 0, closed: false});
         }
-        events.forEach(({said, tag, errno, bytes, closed}, i) => {
-          const event = to + 32 * i;
-          this.bytes(event, 32).fill(0);
-          view.setBigUint64(event, said, true);
-          view.setUint16(event + 8, errno, true);
-          view.setUint8(event + 10, tag);
-          view.setBigUint64(event + 16, BigInt(bytes), true);
-          view.setUint16(event + 24, closed ? 1 : 0, true);
-        });
-        u32(at, events.length);
+        answer();
       },
     };
     const errno = error => {
