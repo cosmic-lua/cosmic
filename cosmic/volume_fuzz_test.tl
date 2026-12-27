@@ -52,6 +52,8 @@ local function leaves(root: string, here: string, path: string): boolean
     local above, name = at:match("^(.*)/([^/]+)/*$")
     if above == nil or name == nil then return false end
     if name == "." or name == ".." or name == "" then above, name = at, "" end
+    -- macOS answers for a file as for a directory.
+    if sys.stat(above .. "/") == nil then return false end
     local real, _, _ = sys.realpath(above .. "/")
     if real == nil then return false end
     if real ~= root and not String.starts_with(real, root .. "/") then return true end
@@ -119,6 +121,8 @@ local function run(root: string, input: string): {string}
     elseif call == "rename" then
       done, why, errno = sys.rename(path, two)
     elseif call == "rename_new" then
+      -- macOS moves a link to itself.
+      if not NUMBERS and one == two then return "skipped" end
       done, why, errno = sys.rename_new(path, two)
       -- Where the system refuses the call it tries another way, and gives the errno of that.
       if errno ~= nil then errno = sys.EINVAL end
@@ -148,11 +152,15 @@ local function run(root: string, input: string): {string}
       local target, _, target_errno = sys.readlink(path)
       return if target == nil then refusal(target_errno) else if target:sub(1, #root) == root then target:sub(#root + 1) else target end end
     elseif call == "realpath" then
+      -- macOS takes a file with a slash behind it, which it refuses in every other call.
+      if not NUMBERS and path:sub(-1) == "/" and sys.stat(path) == nil then return "skipped" end
       local real, _, real_errno = sys.realpath(path)
       return if real == nil then refusal(real_errno) else real:sub(#root + 1) end
     elseif call == "chmod" then
       done, why, errno = sys.chmod(path, 0x1c0 | (n & 0x3f))
     elseif call == "utime" then
+      -- macOS sets the time of a link that leads to itself.
+      if not NUMBERS and path:sub(-1) == "/" and sys.stat(path) == nil then return "skipped" end
       done, why, errno = sys.utimensat(path, nil, nil, m % 1000, n)
     elseif call == "chdir" then
       local moved, _, chdir_errno = sys.chdir(path)
@@ -164,6 +172,11 @@ local function run(root: string, input: string): {string}
     elseif call == "open" then
       local flags = ({ sys.O_RDONLY, sys.O_WRONLY, sys.O_RDWR, sys.O_RDWR })[n % 4 + 1]!
       if (n & 4) ~= 0 then flags = flags | sys.O_CREAT end
+      -- macOS opens a directory that is there where Linux says that none can be made.
+      local there, _, _ = sys.stat(path)
+      if not NUMBERS and (n & 4) ~= 0 and there ~= nil and there.kind == "dir" then
+        return "skipped"
+      end
       if (n & 8) ~= 0 and (n & 4) ~= 0 then flags = flags | sys.O_EXCL end
       if (n & 16) ~= 0 and n % 4 ~= 0 then flags = flags | sys.O_TRUNC end
       if (n & 32) ~= 0 then flags = flags | sys.O_APPEND end
