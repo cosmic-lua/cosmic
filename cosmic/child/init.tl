@@ -1429,6 +1429,12 @@ end
 -- promise lets it chmod), or one a surviving descendant keeps filling:
 -- the settle says so on the Result's `remains`.
 local function remove_tmp(self: Handle): string
+  local uncopy = self._uncopy
+  self._uncopy = nil
+  if uncopy ~= nil then
+    local gone, trouble = uncopy()
+    if not gone then return "child: the copy of the program was not removed: " .. trouble end
+  end
   local dir = self._tmp
   if dir == nil then return "" end
   self._tmp = nil
@@ -2087,9 +2093,11 @@ local class Handle
   mut _deadline: integer?
   --- How long SIGTERM is given before SIGKILL ([`Options.grace_ns`]).
   _grace: integer
-  --- The temporary directory made for the child, by a policy's `tmp` or for a copy of its program, removed
+  --- The temporary directory a policy's `tmp` made for the child, removed
   --- once the child is settled; nil for none.
   mut _tmp: string?
+  --- What removes the copy of the child's program, which lies in a volume; nil for none.
+  mut _uncopy: (function(): (true) | (nil, string))?
   --- The descriptor [`Hold.remove_tmp`] takes with it, or nil.
   mut _tmp_above: integer?
   --- The directory of the certificates the program is to trust, removed once
@@ -2263,7 +2271,7 @@ local function make_handle(pid: integer, process_group: boolean, limit: integer,
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
     _explicit_close = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
-    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _tmp_above = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
+    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _uncopy = nil, _tmp_above = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
     _seatbelt = nil, resolved = resolved,
   }
   -- Owned only once the handle is made, with its finalizer, so the finalizer covers the child from then.
@@ -4727,7 +4735,9 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   end
   local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
     stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
-  if (not called or pid == nil) and copy ~= nil then local _, _ = Fs.remove_tree(copy.directory) end
+  if (not called or pid == nil) and copy ~= nil and copy.remove ~= nil then
+    local _, _ = copy.remove()
+  end
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]!) end
@@ -4755,7 +4765,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
     opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp, h._tmp_above = held.tmp, held.tmp_above end
-  if copy ~= nil then h._tmp = copy.directory end
+  if copy ~= nil then h._uncopy = copy.remove end
   if cgroup ~= nil then
     h._cgroup = cgroup.path
     local _, _ = sys.close(cgroup.procs)
