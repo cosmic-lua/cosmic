@@ -744,7 +744,7 @@ function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
   if (there) { front(there); there.ticks?.(); return there; }
   const w = show(name, title, wide, tall);
-  if (w.rest) { w.title(w.name); w.has_keys(); if (w.problems.length) w.draws(); return w; }
+  if (w.rest) { w.title(w.name); w.begins(); if (w.problems.length) w.draws(); return w; }
   return teal(Object.assign(w, {file: `apps/${name}.tl`, name: title}));
 }
 /** Runs those of the desktop's own apps that are opened most before they are opened, once nothing else is to do, so that each shows at once: the person's file

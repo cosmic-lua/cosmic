@@ -394,6 +394,7 @@ export class Agent {
     const {desk} = this, had = new Set(desk.windows()), placed = w => { this.set(w, place, !had.has(w)); return this.row(w); };
     if (/^(terminal|files|machines|guide|log)$/.test(what)) {
       const w = what === 'terminal' ? desk.shell(this) : desk.open(what);
+      if (w.rest && !had.has(w)) w.opener = this;
       desk.did(this, `opened ${what}`, w); placed(w);
       const problems = w.rest && await w.check();
       return {...this.row(w), ...(problems ? {problems} : {})};

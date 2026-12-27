@@ -250,19 +250,21 @@ function fill(at, parts, tell, heard, room) {
  *  is told of each that became another. */
 export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, chose}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
-  const made = performance.now();
+  let made = performance.now();
   let live = null, next = null, turn = 0, first, title = w.name, settings = [], held = null, end_of;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   ends_known(top);
   /** The box of a message, wherever the app has it. `due`: the person writes there next, once the app shows it. */
   const box = w.box = new Message(brings.load, () => w.chat?.notes.length > 0); let due = false;
-  /** Gives the keyboard to that box, or whatever else typing goes to. */
   /** Gives the keys to the app as its window opens: to the field that typing goes to, or to the app that hears keys, where the person types nothing elsewhere. */
   w.has_keys = () => {
     const at = document.activeElement, text = starts();
     if (w.opener || !w.node.classList.contains('front') || at?.value) return;
     if (text) { if (!top.contains(at)) text.focus({preventScroll: true}); } else if (live?.keys && at?.closest('.term')) top.focus({preventScroll: true});
   };
+  /** The window of a program that ran before it opens now. Who opens it is known once the call has ended. */
+  w.begins = () => { made = performance.now(); setTimeout(w.has_keys, 0); };
+  /** Gives the keyboard to that box, or whatever else typing goes to. */
   w.focuses = () => { const text = starts(); if (text) return text.focus({preventScroll: true}); if (live) return; due = true; if (!PHONE.matches) document.activeElement?.blur(); };
   /** The field that typing goes to, where the app shows one. */
   const starts = () => !top.isConnected ? undefined : box.at ? box.text : top.querySelector('.starts')?.text;
