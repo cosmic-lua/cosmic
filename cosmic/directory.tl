@@ -16,7 +16,8 @@
 ---         end
 ---         return nil
 ---       end))
----       assert(Child.run({ "cosmic", "sh", "-c", "tr a-z A-Z < /tmp/notes/today > /tmp/notes/today" }, {}))
+---       local line = "tr a-z A-Z < /tmp/notes/today > /tmp/notes/today"
+---       assert(Child.run({ "cosmic", "sh", "-c", line }, { timeout_ns = Child.FOREVER }))
 ---     end)
 ---
 --- One function says what is at a path, and what is there says by its functions what it can do ([`Directory.File`]). A
