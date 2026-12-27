@@ -9,7 +9,8 @@ local Stream = require("cosmic.stream")
 --- A judge whose API replies `text` with `status`, and the bodies it was sent.
 local function judge(text: string, status?: integer): Judge.Options, {string}
   local sent: mut {string} = {}
-  local chunk = assert(Json.encode({ choices = Json.array({ { index = 0, delta = { content = text }, finish_reason = "stop" } }) }))
+  local chunk = assert(Json.encode({ choices = Json.array({ { index = 0, delta = { content = text }, finish_reason = "stop" } }),
+    usage = { prompt_tokens = 30, completion_tokens = 4, cost = 0.25 } }))
   return { provider = OpenRouter.provider, model = "m", sign = function(): ({string: string}) | (nil, Failure)
     return {}
   end,
@@ -66,6 +67,11 @@ local function test_an_answer_is_read()
     local verdict = Judge.ask({ ...options, rules = "RULES-OF-A-TRIAL" }, TALK, { does = "connect to a.example:443" })
     assert(verdict.answer == answer and verdict.why == "so", verdict.why)
     assert(#sent == 1 and sent[1]!:find("RULES-OF-A-TRIAL", 1, true) ~= nil, sent[1])
+    -- What it cost is told, for the session to keep.
+    local request = assert(verdict.request)
+    assert(request.judge == true and request.status == 200 and request.cost == 0.25 and request.input_tokens == 30 and
+        request.output_tokens == 4 and request.system == "RULES-OF-A-TRIAL" and request.error == nil)
+    assert(assert(request.reply):find("answer", 1, true) ~= nil, request.reply)
   end
 end
 
@@ -77,7 +83,11 @@ local function test_a_fault_asks_the_person()
     assert(Judge.ask(options, TALK, act).answer == "ask", text)
   end
   local refused = judge('{"answer": "yes"}', 402)
-  assert(Judge.ask(refused, TALK, act).answer == "ask")
+  local failed = Judge.ask(refused, TALK, act)
+  local request = assert(failed.request)
+  assert(failed.answer == "ask" and request.status == 402 and request.cost == nil and
+      assert(request.error):find("HTTP 402", 1, true) ~= nil, request.error)
   local options, sent = judge('{"answer": "yes"}')
-  assert(Judge.ask(options, TALK, { does = "run", code = ("x"):rep(50000) }).answer == "ask" and #sent == 0)
+  local unread = Judge.ask(options, TALK, { does = "run", code = ("x"):rep(50000) })
+  assert(unread.answer == "ask" and unread.request == nil and #sent == 0)
 end
