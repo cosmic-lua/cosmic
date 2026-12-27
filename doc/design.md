@@ -2366,8 +2366,8 @@ with the status `proposed`.
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
-[`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/volume_vfs.c`]: ../core/volume_vfs.c
+[`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
@@ -2416,6 +2416,7 @@ with the status `proposed`.
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
+[`cosmic.volume`]: ../cosmic/volume.tl
 [`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
@@ -2450,6 +2451,7 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl

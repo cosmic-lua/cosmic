@@ -1,6 +1,6 @@
 /*
  * The VFS that keeps SQLite's databases in the files of a mounted volume
- * ([`cosmic.volume`]): what `cosmic.sys` does for the file calls of Teal, for
+ * ([`cosmic.volume`]): what [`cosmic.sys`] does for the file calls of Teal, for
  * those that SQLite makes in C.
  */
 

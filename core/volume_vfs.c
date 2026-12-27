@@ -97,7 +97,7 @@ static int volume_close (sqlite3_file *file) {
 
 static int volume_read (sqlite3_file *file, void *buf, int amount, sqlite3_int64 at) {
   struct ask ask = { .name = "read", .fd = ((struct volume_file *)file)->fd, .amount = amount, .at = at,
-                     .out = buf, .room = (size_t)amount };
+    .out = buf, .room = (size_t)amount };
   if (!answered(&ask)) return SQLITE_IOERR_READ;
   if (ask.got == amount) return SQLITE_OK;
   memset((char *)buf + ask.got, 0, (size_t)(amount - ask.got));
@@ -106,7 +106,7 @@ static int volume_read (sqlite3_file *file, void *buf, int amount, sqlite3_int64
 
 static int volume_write (sqlite3_file *file, const void *buf, int amount, sqlite3_int64 at) {
   struct ask ask = { .name = "write", .fd = ((struct volume_file *)file)->fd, .at = at, .bytes = buf,
-                     .length = (size_t)amount };
+    .length = (size_t)amount };
   return answered(&ask) ? SQLITE_OK : SQLITE_IOERR_WRITE;
 }
 
@@ -246,7 +246,7 @@ static int volume_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f
   /* A file with no name is a temporary one, which the system keeps. */
   if (name == NULL) return system_vfs->xOpen(system_vfs, name, file, flags, out_flags);
   struct ask ask = { .name = "open", .bytes = name, .length = strlen(name),
-                     .amount = flags & (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_EXCLUSIVE) };
+    .amount = flags & (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_EXCLUSIVE) };
   if (!answered(&ask)) return SQLITE_CANTOPEN;
   if (ask.got == ELSEWHERE) return system_vfs->xOpen(system_vfs, name, file, flags, out_flags);
   f->fd = ask.got;
