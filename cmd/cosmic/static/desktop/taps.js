@@ -2,7 +2,6 @@
 // that was entered, has the row offer what can be done with it (cmd/cosmic/tabos/tap.tl). A button shows the whole line that it enters, and
 // what a program printed is never offered as a line, however much it looks like one.
 import {IOS, PHONE} from './phone.js';
-import {bare} from './terminal.js';
 
 const LINES_MOST = 5, LONG = 60, LONGEST = 200, NEAR = 8, FIRST = ['ls', 'hint'];
 /** A word that may name a file or a site. Any other has a tap open the keyboard, which the browser lets no answer from elsewhere do. */
@@ -11,8 +10,6 @@ const NAMES = /[\w)][./][\w(]|\/$|^~\/./, SIGNS = /[\d#:@=]/, ENTERED = /^~(?:\/
 const RAN = /^(~(?:\/[^\n]*?)?) [$✦] /gm, BLOCKS = '.part, pre, p, li, td, th, h1, h2, h3, h4, .mine, .theirs, .window > .body', LINE = 1000, HOLD_MS = 450;
 /** Whether a button can show all of `line`: no sign in it that is not seen, and no gap that has its end look like another line. */
 const whole = (line, most) => line.length <= most && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(line);
-/** The same for one that was entered, which may hold a key. */
-const shown = (line, most) => whole(line, most) && bare(line) === line;
 
 /** The directory where a terminal ran the line that printed what stands at `node`, `offset`, as `~/sub`; undefined where that is in no terminal. */
 export function ran_in(node, offset) {
@@ -110,7 +107,7 @@ export function taps(desk, {front, offer, ruled, remark}) {
     const w = front(), terminal = w?.terminal;
     if (!PHONE.matches || !terminal || w.agent) return row.remove();
     if (offered?.terminal !== terminal) { offered = null; mark(); }
-    const last = [...new Set([...(terminal.advised && whole(terminal.advised, LONGEST) ? [terminal.advised] : []), ...[...terminal.entered].reverse().filter(line => shown(line, LONG))])].slice(0, LINES_MOST);
+    const last = [...new Set([...(terminal.advised && whole(terminal.advised, LONGEST) ? [terminal.advised] : []), ...[...terminal.entered].reverse().filter(line => whole(line, LONG))])].slice(0, LINES_MOST);
     row.replaceChildren(...(offered
       ? [...offered.lines.map(line => button(line, () => enters(terminal, line))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : []), ...(remark(w) ? [button('Comment', () => remark(w)(offered.met))] : [])]
       : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line)))));
@@ -126,7 +123,7 @@ export function taps(desk, {front, offer, ruled, remark}) {
     const w = front(), terminal = w?.terminal, mine = ++count;
     if (!PHONE.matches || !terminal || w.agent || event.target.closest('.types, .talk, a, button') || !getSelection().isCollapsed) return;
     const met = terminal.idle ? word_at(event) : null, typing = document.body.classList.contains('typing');
-    const again = met?.line.match(ENTERED)?.[1], line = shown(again ?? '', LONGEST) && terminal.entered.includes(again) ? again : '';
+    const again = met?.line.match(ENTERED)?.[1], line = whole(again ?? '', LONGEST) && terminal.entered.includes(again) ? again : '';
     if (!met || !(NAMES.test(met.word) || (ruled() && SIGNS.test(met.word)) || (!typing && line))) { if (offered) { offered = null; mark(); draw(); } return; }
     // The terminal would open the keyboard. Where it is open, it stays.
     event.stopPropagation(); if (typing) terminal.input.focus({preventScroll: true});

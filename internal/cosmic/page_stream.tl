@@ -10,6 +10,8 @@
 ---   readable while a connection waits, what it reads is the port, and `accept:<port>` takes the connection. A program of the
 ---   page reaches it by `tcp:` and a loopback address, and the page itself by the host's `connect`;
 --- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere;
+--- - `hidden:`, open while the terminal of the program shows nothing of what is typed ([`internal.cosmic.unseen`]); refused
+---   where the program reads no terminal;
 --- - `ws:` and `wss:` URLs, a WebSocket of the browser's, whose subprotocols stand after a `#`.
 ---
 --- A host that is an IPv6 address is in brackets. The page makes a connection as it likes and may ask the person first, so it is

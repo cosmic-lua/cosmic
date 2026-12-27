@@ -35,40 +35,6 @@ local function described(verb: string): Flags.Command?
   return nil
 end
 
---- `text` with "..." for each `part`.
-local function without(text: string, part: string): string
-  local from, to = text:find(part, 1, true)
-  while from ~= nil and to ~= nil do
-    text = text:sub(1, from - 1) .. "..." .. text:sub(to + 1)
-    from, to = text:find(part, from + 3, true)
-  end
-  return text
-end
-
---- `refusal` of the line `words` with nothing that may be a secret that was typed there: `-auth-key=KEY` holds a key, and what a terminal
---- shows is read by agents. The usage that ends a refusal has nothing of the line.
-local function masked(told: string, words: {string}): string
-  local refusal, usage = told:match("^(.*)(; usage: .-)$")
-  if refusal == nil or usage == nil then refusal, usage = told, "" end
-  for i = 2, #words do
-    local word = words[i]!
-    if String.starts_with(word, "-") then
-      -- All that follows the option's name, whatever stands between.
-      local name = word:match("^%-+[%w-]*") or ""
-      local value = word:sub(#name + 1):gsub("^%p", "")
-      if value ~= "" then
-        refusal = without(refusal, word:sub(#name + 1))
-        if #value >= 6 then refusal = without(refusal, value) end
-      end
-    end
-    if #word >= 16 and not String.starts_with(word, "--") then
-      refusal = without(refusal, word)
-    end
-    if #word >= 6 and word:find("%d") ~= nil then refusal = without(refusal, word) end
-  end
-  return refusal .. usage
-end
-
 --- Why a line with more than `most` words after `path` is refused.
 local function superfluous(read: verb_spec.Read, path: {string}, most: integer): (string) | (nil, Failure)
   if #path < #read.path then
@@ -96,7 +62,6 @@ function Verbs.run(words: {string}, does: function(read: verb_spec.Read): (strin
   end
   local refusal, read, help = verb_spec.read(verb, command, words)
   if refusal ~= "" then
-    refusal = masked(refusal, words)
     keeps("cosmic: " .. bare.escape(refusal, { strict_utf8 = true, keep_tab_newline = true }))
     return { out = "", err = err, why = refusal, status = bare.refused }
   end
@@ -121,7 +86,6 @@ function Verbs.run(words: {string}, does: function(read: verb_spec.Read): (strin
   local why_not = failure.message
   local status = if failure.kind == "other" and failure.code ~= nil then failure.code else bare.undone end
   if status == bare.refused then
-    why_not = masked(why_not, words)
     refuse(why_not, table.unpack(path))
   else
     complain(why_not)

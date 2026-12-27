@@ -2,7 +2,6 @@
 // on its text scrolls with that. All are one file, marks.svg, which says in words what each is on (cmd/cosmic/tabos/marks.tl): an
 // agent reads it, and what it or a program writes there shows here. Without the file there are no marks.
 import {made} from './dom.js';
-import {bare, barred} from './terminal.js';
 
 export const FILE = 'marks.svg';
 /** A point of the pen is this far from the last, a word this far from a mark may be what it is about, a line beside a text is about so much of it, a finger is so wide, and a line ends so little outside of its window, in pixels. */
@@ -96,24 +95,19 @@ export function marking(page) {
   const under = (x, y) => { const node = document.elementsFromPoint(x, y).find(node => node.closest('.window'))?.closest('.window'); return page.windows().find(w => w.node === node); };
   /** The words that are seen in `box`, in the windows `all`, with their places from `from`. */
   function words(box, all, from) {
-    const out = [], safe = new Map();
-    // What looks like a key is left out, by the block of text that it stands in.
-    const hidden = node => {
-      if (!safe.has(node)) { const inner = document.createTreeWalker(node.parentElement.closest('.colors > div, p, li, td, .part, pre, div') ?? node.parentElement, NodeFilter.SHOW_TEXT), nodes = []; while (inner.nextNode()) nodes.push(inner.currentNode); for (const [one, parts] of barred(nodes)) safe.set(one, parts); }
-      return safe.get(node);
-    };
+    const out = [];
     for (const w of all) {
       const seen = scroller(w).getBoundingClientRect(), title = page.title(w);
       const walk = node => {
         if (out.length >= WORDS_MOST) return;
         if (node.nodeType === 1) { if (node.localName !== 'svg' && meets(node.getBoundingClientRect(), box)) for (const one of node.childNodes) walk(one); return; }
         if (node.nodeType !== 3 || !node.data.trim()) return;
-        const range = document.createRange(), keys = hidden(node), row = node.parentElement.closest('.editor .colors > div'), line = row ? [...row.parentNode.children].indexOf(row) + 1 : undefined;
+        const range = document.createRange(), row = node.parentElement.closest('.editor .colors > div'), line = row ? [...row.parentNode.children].indexOf(row) + 1 : undefined;
         for (const {0: word, index} of node.data.matchAll(/\S+/g)) {
           range.setStart(node, index); range.setEnd(node, index + word.length);
           const at = range.getBoundingClientRect(), x = at.left + at.width / 2, y = at.top + at.height / 2;
           if (!at.width || !meets(at, box) || !holds(seen, x, y) || under(x, y) !== w) continue;
-          out.push({text: keys.some(([from, to]) => from < index + word.length && to > index) ? '…' : word, x: (at.left - from.x) / zoom, y: (at.top - from.y) / zoom, width: at.width / zoom, height: at.height / zoom, window: String(w.id), title, ...(line ? {line} : {})});
+          out.push({text: word, x: (at.left - from.x) / zoom, y: (at.top - from.y) / zoom, width: at.width / zoom, height: at.height / zoom, window: String(w.id), title, ...(line ? {line} : {})});
           if (out.length >= WORDS_MOST) return;
         }
       };
@@ -142,7 +136,7 @@ export function marking(page) {
   const tools = ['Pen', 'Text', 'Erase'].map(name => made('button', {textContent: name, onclick: () => pick(name)}));
   const ask = async () => {
     await turn;
-    const open = page.windows().map(w => String(w.id)), said = marks.filter(({window}) => window === undefined || open.includes(window)).map(({says}) => `- ${bare(says ?? 'a drawing')}`);
+    const open = page.windows().map(w => String(w.id)), said = marks.filter(({window}) => window === undefined || open.includes(window)).map(({says}) => `- ${says ?? 'a drawing'}`);
     if (!said.length) return;
     ends(); page.ask(said.join('\n'));
   };
@@ -191,7 +185,7 @@ export function marking(page) {
     const sets = () => { field.style.top = Math.min(y - line_high * .78, seen.offsetTop + seen.height - line_high * 1.4 - 8) + 'px'; };
     field.style.left = x + 'px'; sets(); seen.addEventListener('resize', sets);
     field.onkeydown = event => { event.stopPropagation(); if (event.isComposing) return; if (event.key === 'Escape') field.value = ''; if (event.key === 'Enter' || event.key === 'Escape') field.blur(); };
-    field.onblur = () => { seen.removeEventListener('resize', sets); field.remove(); const note = bare(field.value.trim()); if (note) change(() => ({add: {...add, note}})); };
+    field.onblur = () => { seen.removeEventListener('resize', sets); field.remove(); const note = field.value.trim(); if (note) change(() => ({add: {...add, note}})); };
     top.append(field); field.focus();
   }
   // Two fingers make it larger, and move it.

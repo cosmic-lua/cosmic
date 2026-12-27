@@ -474,6 +474,30 @@ COSMIC_SYSCALL(tcraw, 2) {
   return cosmic_ok(L);
 }
 
+/* A terminal shows nothing of what is typed. A line's keys and Ctrl-C stay the kernel's work, but for "keys", which gives
+ * each key as it comes and not a line at Enter. The keys that stop a program or end it with a core would leave the echo
+ * off, as no program that they reach puts it back. */
+COSMIC_SYSCALL(tcsilent, 2) {
+  int fd = cosmic_checkfd(L, 1);
+  static const char *const units[] = { "line", "keys", NULL };
+  int keys = luaL_checkoption(L, 2, "line", units);
+  struct termios state;
+  if (tcgetattr(fd, &state) != 0) return cosmic_fail_effect(L, errno);
+  state.c_lflag &= (tcflag_t)~(ECHO | ECHONL);
+  state.c_cc[VQUIT] = _POSIX_VDISABLE;
+  state.c_cc[VSUSP] = _POSIX_VDISABLE;
+#ifdef VDSUSP
+  state.c_cc[VDSUSP] = _POSIX_VDISABLE;
+#endif
+  if (keys) {
+    state.c_lflag &= (tcflag_t)~ICANON;
+    state.c_cc[VMIN] = 1;
+    state.c_cc[VTIME] = 0;
+  }
+  if (tcsetattr(fd, TCSANOW, &state) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
 COSMIC_SYSCALL(tcflush, 2) {
   int fd = cosmic_checkfd(L, 1);
   static const char *const queues[] = { "both", "input", "output", NULL };

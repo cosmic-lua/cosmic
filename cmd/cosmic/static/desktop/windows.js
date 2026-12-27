@@ -4,6 +4,7 @@
 //          place X Y WIDTH HEIGHT, in pixels or in percent of the desktop, as 50%, but 280 by 160 pixels at least; whole lines at a time
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
+//   bar    read and write: a line of text in the bar of the window, beside its title; the last line that was written stands there, and an empty one takes it out
 //   settings  read: a line for each setting of the window, with its name, its value and what it may be; write: such lines, each of
 //          which sets one (cosmic/settings.tl). None of one write is set where one of its lines is wrong.
 //
@@ -19,6 +20,9 @@
 // and /dev/events has a line of JSON for each thing that happens (events.js), as it comes. It has no end, so it is not among them.
 //
 // /dev/keys takes the keys that a program asks for, a name on each line, until it is closed (keys.js).
+//
+// /dev/bar is what `bar` is, for the desktop's own bar: each window, by what runs in it, has a text of its own there until it closes, and so has a program with no
+// window until it ends. Read, it gives them all.
 //
 // /dev/clipboard is the clipboard of the person's computer (clipboard.js).
 //
@@ -47,6 +51,7 @@ async function does(hand, window, line) {
 
 async function reads(hand, cosmic, window, name) {
   if (name === 'settings' || name === 'draft') return hand.does(name, {window});
+  if (name === 'bar') { const {bar} = hand.window(window); return bar && bar + '\n'; }
   if (name === 'body') {
     const {text, type, body} = await hand.does('read', {window});
     return text ?? (await cosmic('said', {type, body})).text;
@@ -95,6 +100,14 @@ async function tells(events, agent, to, on) {
   while (!over.signal.aborted) for (const {n, ...one} of await events.next(KINDS, seen, 3_600_000, over.signal)) to({bytes: encoder.encode(JSON.stringify(one) + '\n')});
 }
 
+/** Has `puts` show the last line that is written, also one that is not whole yet, and "" where nothing is. */
+function bars(puts, to, on) {
+  const words = new TextDecoder(); let left = '', wrote = false;
+  const put = text => { try { puts(text); to({done: true}); } catch (error) { to({why: error.message}); } };
+  on(bytes => { wrote = true; const lines = (left + words.decode(bytes, {stream: true})).split('\n'); left = lines.pop(); put(left || (lines.at(-1) ?? '')); }, () => { if (!wrote) put(''); });
+  to({opened: true});
+}
+
 /** Has `asked` (keys.js) hold the keys that are written, until the file is closed. */
 function asks_keys(asked, to, on) {
   on(bytes => { try { asked.add(decoder.decode(bytes)); to({done: true}); } catch (error) { to({why: error.message}); } }, () => asked.over());
@@ -106,6 +119,9 @@ function asks_keys(asked, to, on) {
 export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'events?r') return tells(hand.desk.events, agent, to, on);
   if (rest === 'keys?w') return asks_keys(hand.desk.keys(), to, on);
+  if (rest === 'bar?w') return bars(text => hand.desk.bars(hand, text), to, on);
+  if (rest === 'bar?r') { on(() => {}, () => {}); to({opened: true}); to({bytes: encoder.encode(hand.desk.bar())}); return to({end: true}); }
+  if (rest.startsWith('bar')) return to({why: 'open it to read or to write, not both'});
   if (rest === 'clipboard?r') return pastes(hand, to, on);
   if (rest === 'clipboard?w') return copies(hand, to, on, say);
   if (rest.startsWith('clipboard')) return to({why: 'open the clipboard to read or to write, not both'});
@@ -113,7 +129,7 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
   if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.does('remove', {window: gone})).then(() => to({opened: true}), fail); }
-  const [, window, name, how] = /^(\w+)\/(ctl|body|settings|session|in|draft)\?(r?w?)$/.exec(rest);
+  const [, window, name, how] = /^(\w+)\/(ctl|body|bar|settings|session|in|draft)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (name === (how === 'r' ? 'in' : 'session')) return fail(new Error(`it is only ${how === 'r' ? 'written' : 'read'}`));
   if (name === 'draft' && how !== 'r') return fail(new Error('it is only read: the person adds notes by Comment, or by LINE | comment'));
@@ -128,6 +144,7 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
     const late = setTimeout(() => fail(new Error('the window still loads')), LOADS_MOST_MS);
     return void after(window, () => {}).then(() => reads(hand, cosmic, window, name)).then(said => { to({opened: true}); to({bytes: encoder.encode(said)}); to({end: true}); }, fail).finally(() => clearTimeout(late));
   }
+  if (name === 'bar') return bars(text => hand.window(window).bars(text), to, on);
   if (name === 'in') return hears(hand, window, to, on, say);
   const kind = hand.desk.windows().find(w => w.id === window)?.kind();
   let body, failed = false;

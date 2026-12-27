@@ -3,7 +3,6 @@
 import {el} from './dom.js';
 import {invitation, stores as invited_to_store} from './invite.js';
 import {covered} from './look.js';
-import {bare} from './terminal.js';
 
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 /** The most bytes of one part of a report, which the store takes three of. */
@@ -99,16 +98,14 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
    *  `request` and the agent's `code`. */
   function report_judge({does, answer, why, request, code}) {
     const short = text => { const bytes = encoder.encode(text); return bytes.length > REPORT_MOST ? decoder.decode(bytes.slice(0, REPORT_MOST)).replace(/\uFFFD+$/, '') + '\n…' : text; };
-    // The host is what it is about, and stays though it may look like a key.
-    const host = /(?:connect to |:\/\/(?:[^/\s@]*@)?)(\[[^\]\s]*\]|[^/\s:]+)/.exec(does)?.[1], safe = text => host ? text.split(host).map(bare).join(host) : bare(text);
-    const begins = 'What should it have done?\n', first = short(`${begins}\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${safe(does)}.\nIts reason: ${safe(why)}`);
+    const begins = 'What should it have done?\n', first = short(`${begins}\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${does}.\nIts reason: ${why}`);
     const box = el('dialog', undefined, {id: 'carry'}), words = el('textarea', first, {className: 'words', rows: 10, maxLength: REPORT_MOST}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
     const send = el('button', 'Send', {className: 'main', disabled: true}), shut = el('button', 'Close', {onclick: () => leaves() && box.close()});
     const more = [['Add what I asked for', 'I asked for', request], ["Add the agent's code", "The agent's code", code]].filter(([, , text]) => text).map(([says, head, text]) => {
-      const button = el('button', says, {onclick: () => { button.hidden = true; sure = false; words.value += `\n\n${head}:\n${safe(short(text))}`; words.scrollTop = words.scrollHeight; }});
+      const button = el('button', says, {onclick: () => { button.hidden = true; sure = false; words.value += `\n\n${head}:\n${short(text)}`; words.scrollTop = words.scrollHeight; }});
       return button;
     });
-    let sure = false, sends = false, warned;
+    let sure = false, sends = false;
     /** Whether it may close: words of theirs go at the second try alone. */
     const leaves = () => {
       if (sends) return false;
@@ -120,7 +117,6 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     send.onclick = async event => {
       const held = words.value;
       if (!event.isTrusted || event.detail > 1 || !held.trim()) return;
-      if (safe(held) !== held && warned !== held) { warned = held; said.textContent = 'This may hold a key or a password. It is not sent yet. If it holds none, press again.'; return; }
       wait(true); said.textContent = 'Sending…';
       let text;
       try {

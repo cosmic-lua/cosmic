@@ -21,12 +21,8 @@ export class Verbs {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
     if (verb === 'wireguard' || (verb === 'desktop' && /^(lock|unlock|erase|store|feedback)$/.test(rest[0] ?? '')) || rest.includes('key')) io.asks?.();
-    // A line may hold a key where a command should stand, which the tab's own program does not tell again.
-    const first = rest[0] ?? '', helps = word => /^(--help|-h)$/.test(word);
-    const keyed = (verb === 'tailscale' && ((/^[^a-z]/.test(first) && !helps(first)) || rest.some(word => /^-+auth-?key/.test(word))))
-      || (/^(tailscale|agent)$/.test(verb ?? '') && /tskey-|^sk-|^gh[a-z]_|^github_pat_/.test(first));
     // The help of a command is that of every cosmic.
-    if (keyed || (TAB.test(`${verb} ${first}`) && !rest.some(helps))) return this.talks(words, io);
+    if (TAB.test(`${verb} ${rest[0] ?? ''}`) && !rest.some(word => /^(--help|-h)$/.test(word))) return this.talks(words, io);
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
     if (works && !(await tab.hello()).models.length && !rest.includes('--help')) { io.err('cosmic: agent: there is no key for a model: cosmic agent key keeps one\n'); return 5; }
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
@@ -47,7 +43,7 @@ export class Verbs {
     }
     const own = works && !this.agent ? tab.agent(this.terminal) : null;
     if (own) Object.assign(own, {by_person, sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, hides: io.terminal ? on => this.terminal.hides(on) : undefined, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
     if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));

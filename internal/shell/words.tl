@@ -20,69 +20,6 @@ local LINES <const>, LENGTH <const> = 20, 300
 --- How long the list of the programs of `PATH` stands.
 local PROGRAMS_NS <const> = Clock.seconds(30)
 
---- The begins of the keys of some services.
-local KEYS <const>: {string} = { "tskey%-", "sk%-", "sk_live_", "sk_test_", "rk_live_", "gh[pousr]_", "github_pat_", "xox%a%-", "AKIA", "glpat%-", "npm_", "AIza", "hf_", "xai%-", "ya29%.", "eyJ" }
---- Programs that take a password after -p, -a or -u.
-local TAKERS <const>: {string: boolean} = { mysql = true, mysqldump = true, mysqladmin = true, mariadb = true, ["redis-cli"] = true, docker = true,
-  podman = true, helm = true, curl = true, wget = true, http = true, ldapsearch = true, sqlcmd = true, mongosh = true, mongo = true }
---- What stands before a secret, in a sentence or in a command.
-local NAMES <const>: {string} = { "key", "token", "secret", "pass", "passwd", "pwd", "password", "passphrase", "passcode", "credential", "credentials", "bearer", "basic" }
-
---- Whether `text` seems to hold a key or a password: words of a person's, or with `command` a line that ran, of which a
---- part that only may be one says enough.
-local function secret(text: string, command?: boolean): boolean
-  if text:find("%-%-%-%-%-BEGIN ") ~= nil or text:find("://[^%s/]*:[^%s/]*@") ~= nil then
-    return true
-  end
-  for _, begins in ipairs(KEYS) do
-    if text:find("%f[%w]" .. begins .. "[%w_%-]" .. ("[%w_%-]"):rep(7)) ~= nil then return true end
-  end
-  for word in text:gmatch("[%w+/=._-]+") do
-    -- A long word that is no path: letters and digits in one part of it.
-    if #word >= 200 then return true end
-    for part in word:gmatch("[^/._-]+") do
-      if #part >= 20 and part:find("%d") ~= nil and part:find("%a") ~= nil then return true end
-    end
-  end
-  local low = text:lower()
-  if command == true then
-    -- NAME=x, a header, an option named as a password, and -p, -a or -u of a program that takes one so.
-    if (" " .. low):find("[%s;&|(][%a_][%w_]*%+?=") ~= nil or low:find("authorization", 1, true) ~= nil or
-        low:find("%f[%w]sshpass%f[%W]") ~= nil then
-      return true
-    end
-    for name in low:gmatch("[%w_-]+") do
-      if TAKERS[name] == true and low:find("%s%-[apu]%s*[^%s-]") ~= nil then return true end
-    end
-    for _, name in ipairs(NAMES) do
-      if low:find(name .. "[%w_]*[\"']?%s*[=:]%s*%S") ~= nil or low:find("%-%-?[%w%-]*" .. name .. "[%w%-]*%s+%S") ~= nil or
-          low:find("%f[%w]" .. name .. "%s+%S*%d") ~= nil then
-        return true
-      end
-    end
-    return false
-  end
-  for _, name in ipairs(NAMES) do
-    local at = 1
-    while true do
-      local _, stop = low:find("%f[%w]" .. name .. "%f[%W]", at)
-      if stop == nil then break end
-      -- One of the next words has letters and digits: my key is abc123def.
-      local near = low:sub(stop + 1, stop + 60)
-      local count = 0
-      for word in near:gmatch("%S+") do
-        count = count + 1
-        if count > 3 then break end
-        if #word >= 6 and word:find("%d") ~= nil and word:find("%a") ~= nil and word:find("[/.]") == nil then
-          return true
-        end
-      end
-      at = stop + 1
-    end
-  end
-  return false
-end
-
 --- The words at the prompt of one shell.
 local class Prompt
   shell: Shells.Shell
@@ -197,10 +134,7 @@ local class Prompt
     self.spoke = false
     local text = String.as_utf8((line:gsub("%s+$", "")))
     if text == "" then return end
-    if secret(text, true) then
-      local first = text:match("^[%w_./-]+%f[%s]") or ""
-      text = if first == "" or secret(first, true) then "(a line that may hold a key)" else first .. " (the rest may hold a key)" end
-    elseif #text > LENGTH then
+    if #text > LENGTH then
       text = String.cut(text, LENGTH) .. " ..."
     end
     self.ran[#self.ran + 1] = "$ " .. text .. (if status ~= 0 then "  (" .. tostring(status) .. ")" else "" end)
@@ -212,10 +146,8 @@ local record Words
   type Prompt = Prompt
   --- What the shell says once, where words may go to an agent.
   HINT: string
-  secret: function(text: string, command?: boolean): boolean
 end
 
-Words.secret = secret
 Words.HINT = "Plain words go to the agent, with the commands that ran since the last ones: the sign is \u{2726} then. Ctrl-T turns it, " ..
   "and `set -o nowords` ends this."
 

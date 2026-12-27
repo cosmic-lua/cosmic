@@ -82,11 +82,10 @@ assert.equal(await run(`echo close > /dev/windows/${two}/ctl && echo closed`),'c
 // What happens comes as lines, while the shell goes on: the rest of a pipe works, and Ctrl-C ends it.
 await t.type(`cat /dev/events | grep opened | tr a-z A-Z`);await p.waitForTimeout(300);await p.evaluate(()=>tab.edit('three.txt'));await p.waitForFunction(()=>/"WHAT":"OPENED".*THREE.TXT/.test(document.querySelector('.term').innerText));
 await p.locator('.live .entry').first().focus();await p.keyboard.press('Control+c');await t.idle(5000);assert.equal(await run('echo free'),'free');assert.match(await run('echo x > /dev/events || echo failed'),/failed$/);
-// An agent reads the person's terminal by it, with no key in what it reads.
-await run('echo sk-or-v1-0123456789abcdef0123456789abcdef');
+// An agent reads the person's terminal by it.
 const said=await p.evaluate(async line=>{const agent=tab.kernel.hand();try{return await agent.act('shell',{line});}finally{agent.end();}},`cat /dev/windows/${main}/body`);
 const heard=await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await tab.kernel.write('news.txt',new TextEncoder().encode('x'));return await agent.act('shell',{line:'grep -m1 news.txt /dev/events'});}finally{agent.end();}});assert.match(heard.output,/"what":"file","path":"news.txt"/);
-assert.equal(said.status,0);assert.match(said.output,/hello from one/);assert(!/0123456789abcdef/.test(said.output),said.output);
+assert.equal(said.status,0);assert.match(said.output,/hello from one/);
 // What an agent saves leaves the old text.
 const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const {window}=await agent.act('open',{what:'two.txt'});await tab.edit('two.txt');const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;
   document.activeElement.blur();await line(`echo agents > /dev/windows/${id}/body; echo save > /dev/windows/${id}/ctl`);const free=document.activeElement===document.body;
@@ -105,9 +104,9 @@ for(const [line,runs] of [['sleep 600','sleep 600'],[`cosmic -e 'while true do e
   const told=await read();assert(told.runs?.startsWith(runs),JSON.stringify(told));await p.evaluate(async id=>{const agent=tab.kernel.hand();try{await agent.act('shell',{line:`echo stop > /dev/windows/${id}/ctl`});}finally{agent.end();}},other);
   await p.waitForFunction(id=>!tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).length,other);assert.equal((await read()).runs,undefined);
 }
-// A job is told with no secret in it, and one that is no text at all harms nothing.
-await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill("env DB_PASSWORD='correct horse battery' sleep 600 & sh -c 'sleep 601' $'\\xff' &");await second.press('Enter');await p.waitForFunction(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).length===2,other);
-const both=await p.evaluate(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(),other);assert(!/correct|horse|battery/.test(both)&&/sleep 601/.test(both),both);await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);
+// A job is told as it was typed, and one that is no text at all harms nothing.
+await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill("env WORDS='correct horse battery' sleep 600 & sh -c 'sleep 601' $'\\xff' &");await second.press('Enter');await p.waitForFunction(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).length===2,other);
+const both=await p.evaluate(id=>tab.desk.runs(tab.desk.windows().find(w=>w.id===id)).join(),other);assert(/correct horse battery/.test(both)&&/sleep 601/.test(both),both);await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);
 // A line that lasts has Stop in the title line, and one that ends at once has none.
 const halt=p.locator('.window.front > header > .stop');await p.evaluate(()=>{const stop=document.querySelector('.window.front > header > .stop');self.seen=0;self.sees=new MutationObserver(()=>{if(!stop.hidden)seen++;});sees.observe(stop,{attributes:true});});
 await second.fill('echo soon');await second.press('Enter');await p.waitForTimeout(1500);assert.equal(await p.evaluate(()=>{sees.disconnect();return seen;}),0);

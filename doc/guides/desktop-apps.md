@@ -293,6 +293,8 @@ for windows and no table of keys: what you want to happen is Teal.
   letter is then named by its place on a US keyboard. Some keys the browser keeps,
   such as Cmd-T, and a site or a drawn page that you typed in last has them all.
 - `/dev/windows/ID/ctl` tells where a window is, and takes `place` and `front`.
+- `/dev/bar` takes a text for the desktop's own bar, along its upper edge: see
+  "write in the bars" below.
 - `/dev/clipboard` is the clipboard of the person's computer. A text that is
   written there is copied when the file is closed. A read gives
   what they copied last.
@@ -404,6 +406,75 @@ or the `layout` of the desktop itself. Leave out the setting `layout columns`
 where a program does this. An address that ends in `?plain` opens the desktop
 without your `desktop.tl`, your style and your apps, to mend one that is in the way.
 Where the desktop did not come up twice, the next start leaves `desktop.tl` out by itself.
+
+## write in the bars
+
+A program puts a line of text in the desktop's own bar with `/dev/bar`, and in
+the bar of a window, beside its title, with `/dev/windows/ID/bar`. The last line
+that was written stands there, and an empty one takes it out. `cat` of the same
+file gives what is there. The desktop's bar is there only while it holds a text.
+
+This clock is a whole `desktop.tl`. It writes the time once a minute:
+
+```teal file=clock.tl
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Time = require("cosmic.time")
+
+local DAYS <const> = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+local MINUTE <const> = 60 * 1000000000
+
+while true do
+  local now = Clock.now_ns()
+  local at = Time.civil(now, Time.local_zone()!)
+  Fs.write_output("/dev/bar", string.format("%s %02d:%02d\n", DAYS[at.weekday] or "", at.hour, at.minute))!
+  Clock.sleep(MINUTE - now % MINUTE)!
+end
+```
+
+An app does the same for its own window, whose id is `WINDOWID` in its
+environment, as in that of a terminal. This one tells how long the tea still
+needs:
+
+```teal file=apps/tea.tl
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
+local Ui = require("cosmic.ui")
+
+local BAR <const> = "/dev/windows/" .. (Env.get("WINDOWID") or "") .. "/bar"
+local left: integer = 5
+
+local function tell()
+  Fs.write_output(BAR, if left > 0 then string.format("%d min\n", left) else "ready\n" end)!
+end
+
+tell()
+Ui.run({
+  title = "Tea",
+  every = 60,
+  tick = function()
+    left = math.max(0, left - 1)
+    tell()
+  end,
+  draw = function(): Ui.Node
+    return Ui.button("Again", function()
+      left = 5
+      tell()
+    end)
+  end,
+})
+```
+
+`cosmic check` looks at both before they run:
+
+```sh
+cosmic check clock.tl apps/tea.tl
+```
+
+Each window has one text of its own in the desktop's bar, so two apps do not
+write over each other. It goes when the window closes or the page is loaded
+again, and that of `desktop.tl` when the program ends. In a terminal, `cosmic test && echo passed > /dev/bar`
+leaves a word there.
 
 ## for an agent, and for scripts
 
