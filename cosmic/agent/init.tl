@@ -103,6 +103,7 @@ local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
 local Poll = require("cosmic.poll")
+local type Time = require("cosmic.time")
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
@@ -280,7 +281,7 @@ local record Agent
     --- The message, as the API takes it.
     message: Json.Value
     --- When it came, as [`Clock.now_ns`] gives it.
-    at: integer
+    at: Time.Instant
     --- The model that wrote it, where it is a reply.
     model?: string
   end
@@ -487,7 +488,7 @@ local record Agent
     --- too, where it came back whole and asked for no summary: the cache keeps
     --- what it read or wrote 5 minutes from then. Nil where none was, or
     --- the last failed or was for a summary, as `warm` would only repeat it.
-    mut sent_ns?: integer
+    mut sent_ns?: Time.Instant
     --- The tokens the last request read (those of the cache too) and its reply wrote, its reasoning included: about
     --- what the next reads before what is new. Nil until one came back, or was read from where it is kept.
     mut read?: integer
