@@ -26,6 +26,7 @@ import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js'
 import {dropping, raster} from './drop.js';
 import {commenting, noted} from './comment.js';
 import {sizing} from './sizes.js';
+import {TAG, tagging} from './tags.js';
 import {lighting} from './light.js';
 import {finding} from './find.js';
 import {FILE as MARKS, marking} from './marks.js';
@@ -333,7 +334,7 @@ const kernel = new Kernel(cosmic, COSMIC);
 let language;
 const languages = () => language ??= import('./language.js').then(({Language}) => languages.made = new Language((words, how) => kernel.start(words, how), () => [...kernel.files.keys()], async text => { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; for (const link of page.querySelectorAll('a')) link.replaceWith(...link.childNodes); return [...page.childNodes]; }, text => note(text)));
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { languages.made?.touched(path); if (path === RULES) rules = rule(); if (path === STARTUP) own_start.changed(from); if (path === DEFAULTS) { offered = null; layout.reads(); for (const w of windows.values()) { w.lists?.(); tagged(w).catch(error => note(error.message)); } } for (const w of [...running(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { languages.made?.touched(path); if (path === RULES) rules = rule(); if (path === STARTUP) own_start.changed(from); if (path === DEFAULTS) { offered = null; layout.reads(); for (const w of windows.values()) { w.lists?.(); tags.reads(w).catch(error => note(error.message)); } } for (const w of [...running(), ...ahead.values()]) if (!path.startsWith('.') || w.path === path) w.follows?.(path, from); if (!path.startsWith('.')) { events.tell('file', {path}); if (own_name(path)) unready(); ready_soon(); } if (path === MARKS) pen.fresh(); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and another desktop that may take its place ------------------------------------------------
@@ -525,15 +526,15 @@ const frame = frames({
   opens(w) {
     w.node.querySelector('.seek').onclick = () => seeks.open(w);
     w.node.querySelector('header > .stop').onclick = () => stops(w); w.node.addEventListener('turn', () => run_shown(w));
-    w.node.querySelector('.tag').onclick = () => types_tags(w);
+    tags.opens(w);
     // Once the first prompt is there, and whoever opens it has said what it is.
-    w.tag = ''; setTimeout(() => { if (w.tagging === undefined) tagged(w).catch(error => note(error.message)); }, 100);
+    w.tag = ''; setTimeout(() => { if (w.tagging === undefined) tags.reads(w).catch(error => note(error.message)); }, 100);
   },
   closes(w) { seeks.gone(w); puts_by(w); w.gone?.(); asker.forget(w.node); if (OWN[w.key]) ready_soon(300); },
 }), {windows, stack, in_front, front, placed_by, ahead, framed, show, marked, shown} = frame;
 const layout = layouts({cosmic, note, stack, placed_by, size: () => desk.size(), begins: (...what) => begins(...what)});
 const {closed, closed_read, contents, reopened, removes, puts_by, keep_shape, reopen, leave_sites, free, comes, trying, placing, tries} = shapes({
-  cosmic, kernel, tab, note, name: NAME, frames: frame, layout, tagged, shows, over: () => leaving || !lives(),
+  cosmic, kernel, tab, note, name: NAME, frames: frame, layout, tagged: w => tags.reads(w), shows, over: () => leaving || !lives(),
   opens: {own: open, app: opened, view, edit, chat, chat_key: () => chat_key(free_chat()), terminal: was => shellWindow(true, was), site: (...what) => browse(...what)},
 });
 /** Closes the windows of sites, and has each host asked for anew: the next network may be another's. */
@@ -765,7 +766,7 @@ const unready = () => { for (const w of ahead.values()) w.gone(); ahead.clear();
 /** The settings of the window `w` as a text, or, with a `text`, sets those that it names, and gives what it set. Each kind of window says
  *  what it has by `w.settings()`: rows of cosmic/settings.tl with `change(value)`. */
 async function settings(w, text) {
-  const all = [...await w.settings?.() ?? [], {...TAG, value: w.tag, change: value => tags(w, value)}], list = all.map(({change, ...one}) => one), got = await cosmic('settings', {list, text});
+  const all = [...await w.settings?.() ?? [], {...TAG, value: w.tag, change: value => tags.sets(w, value)}], list = all.map(({change, ...one}) => one), got = await cosmic('settings', {list, text});
   if (text === undefined) return got.text;
   for (const {name, value} of got.changes) await all.find(one => one.name === name).change(value);
   reread(w);
@@ -782,41 +783,22 @@ async function begins(names, list, chosen = {}) {
 }
 /** What the person's file of defaults may call the window `w`. */
 const names_of = w => w.path !== undefined ? [w.kind(), w.path, w.path.replace(/^.*\//, '')] : w.file ? ['app', w.file.slice('apps/'.length, -'.tl'.length)] : [w.kind()];
-/** The setting that each window has: the commands in the row under its title. */
-const TAG = {name: 'tag', value: ''};
-/** Reads that of `w` again, and shows the row, each command as a button that enters just what it shows. */
-async function tagged(w) {
-  const mine = w.tagging = (w.tagging ?? 0) + 1, {changes} = await cosmic('settings', {list: [TAG], names: names_of(w), chosen: w.chosen ?? {}}), tag = changes[0]?.value ?? '';
-  const {commands} = tag ? await cosmic('row', {tag, file: w.path?.replace(/^.*\//, '')}) : {commands: []};
-  if (mine !== w.tagging) return;
-  w.tag = tag;
-  const row = w.node.querySelector('.tags') ?? el('div', null, {className: 'tags'});
-  // What the person types there stays, and so does a row that is the same.
-  if (row.querySelector('input') || (commands.length && commands.join('\n') === [...row.children].map(one => one.textContent).join('\n'))) return;
-  // A program may set it: a press that meant what stood there before does nothing.
-  const since = performance.now();
-  row.replaceChildren(...commands.map(line => el('button', line, {onclick: () => { if (performance.now() - since > 500) does_command(w, line).catch(error => note(error.message)); }})));
-  if (commands.length) w.body.before(row); else row.remove();
-}
-/** Has `value` be the commands of `w` alone. */
-function tags(w, value) { w.chosen = {...w.chosen, tag: value}; return tagged(w).then(() => reread(w)); }
 /** Runs `line`, a command of the row of `w`, or opens the file of its settings. It reads what stands in the editor, so that is saved first. */
 async function does_command(w, line) {
   if (line === 'Settings') return void await edit(`/dev/windows/${w.id}/settings`, undefined, true);
   if (w.unsaved && w.saves) await w.saves();
   await runs_line(line, folder_of({w}), w);
 }
-/** Has the person type the commands of `w` in the place of the row. Enter keeps them, and Escape leaves them as they were. */
-function types_tags(w) {
-  const over = () => { row.replaceChildren(); return tagged(w); };
-  if (w.node.querySelector('.tags input')) return w.node.querySelector('.tags input').focus();
-  const row = w.node.querySelector('.tags') ?? el('div', null, {className: 'tags'}), field = el('input', null, {value: w.tag, spellcheck: false, autocapitalize: 'off', autocomplete: 'off', placeholder: w.path === undefined ? 'ls; Settings' : 'wc -w $file; Settings', ariaLabel: 'Commands of this window, with ; between them'});
-  field.onkeydown = async event => {
-    if (event.key === 'Escape') { event.stopPropagation(); return void over(); }
-    if (event.key !== 'Enter' || event.isComposing) return;
-    try { const {changes} = await cosmic('settings', {list: [{...TAG, value: w.tag}], text: `tag ${field.value}`}); if (changes.length) w.chosen = {...w.chosen, tag: changes[0].value}; await over(); reread(w); } catch (error) { w.title(error.message); }
-  };
-  row.replaceChildren(field); w.body.before(row); field.focus();
+/** Whose each line there was found to be. */
+const whose = new Map();
+/** Whether the first terminal's shell takes `line`, of such a row, for words to the agent, as it does at its prompt. Where it does not say, the line is a command. */
+async function for_agent(line) {
+  if (whose.has(line)) return whose.get(line);
+  const terminal = windows.get('terminal 1')?.terminal, late = new Promise(done => setTimeout(done, 3000, null));
+  if (!terminal) return false;
+  const said = await Promise.race([late, (terminal.began ? Promise.resolve() : new Promise(done => terminal.readies.push(done))).then(() => terminal.shell.words_in(line, false))]).catch(() => null);
+  if (said !== null) whose.set(line, said);
+  return said === true;
 }
 const DEFAULTS = '.config/cosmic/settings';
 /** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
@@ -1122,6 +1104,13 @@ const {show: offered_at, remarks, chosen: selected_now, look: pressed} = comment
 const sized = async texts => { await ruled(); return cosmic('sizes', texts); };
 sizing($('desk'), sized);
 const light = lighting($('desk'), {front: in_front, pieces: async ask => { await ruled(); return cosmic('lit', ask); }, less: sized, pressed});
+const tags = tagging($('desk'), {cosmic, note, changed: reread, row: w => ({names: names_of(w), chosen: w.chosen ?? {}, file: w.path?.replace(/^.*\//, '')}), for_agent, chosen: selected_now, runs: does_command,
+  gets: () => { const to = wrote_last(); return to ? named(to) : 'Your last chat'; }, says: (w, words, about) => {
+    const to = wrote_last();
+    offered_at(null);
+    // "Make this shorter" is about the window, where nothing in it is meant.
+    says_in(to, about ? remark_on(about, words) : w === to ? words : `${words}\n\n(From the tag of window ${w.id}, ${bare(w.path ?? w.heading())}.)`);
+  }});
 const pen = marking({
   desk: $('desk'), windows: stack, title: w => bare(w.name ?? w.heading()), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
   read: async () => decoder.decode(await kernel.bytes(MARKS) ?? new Uint8Array()), cosmic: ask => cosmic('marks', {width: $('desk').clientWidth, height: $('desk').clientHeight, ...ask}),
@@ -1224,17 +1213,24 @@ function hearer({w}) {
 }
 function says_to_agent(words, about) {
   if (about) {
-    const to = hearer(about), text = noted([{...about, remark: words}]).trimEnd();
+    const to = hearer(about), text = remark_on(about, words);
     offered_at(null);
     // The prompt has one line.
     if (to?.terminal) return to.terminal.tells(`${quoted(about.words.replace(/\s+/g, ' ').trim(), 1500)} ${words}`);
-    if (to) front(to);
-    (to ? Promise.resolve(to.chat) : last_chat().then(talk)).then(chat => chat.say(text)).catch(error => note(error.message)); return;
+    return says_in(to, text);
   }
   const w = in_front(), {terminal} = w ?? {};
   if (terminal && !w.agent && terminal.open_to_words()) return terminal.tells(words);
-  (terminal || !w?.chat ? last_chat().then(talk) : Promise.resolve(w.chat)).then(chat => chat.say(words)).catch(error => note(error.message));
+  says_in(terminal || !w?.chat ? null : w, words);
 }
+const remark_on = (about, words) => noted([{...about, remark: words}]).trimEnd();
+/** Says `text` in the chat `to`, which comes to the front, or in the person's. */
+function says_in(to, text) {
+  if (to) front(to);
+  (to ? Promise.resolve(to.chat) : last_chat().then(talk)).then(chat => chat.say(text)).catch(error => note(error.message));
+}
+/** The chat that the person wrote to last, which gets the words of a window's row. */
+const wrote_last = () => talks_on().find(one => one.chat.wrote || !one.starter);
 /** The talk with the agent: chat.js. */
 function chat(number = 1, name, model, starter, fresh = !!starter) {
   const key = chat_key(number), titled = name ?? (number === 1 ? 'Chat' : `Chat ${number}`);

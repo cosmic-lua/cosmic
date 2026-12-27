@@ -63,7 +63,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Each window has the setting `tag`: commands with a `;` between two, of which the page makes a row of buttons under the title. A button shows the
   whole command that it enters, with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]), and it runs in the folder of that file. An
   editor is saved first. The
-  word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. [`tests/tags.cjs`] tests this.
+  word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. [`tests/tags.cjs`] tests this. A
+  piece that the shell's prompt would take for words, or that begins with `✦`, has a star on its button and goes to the chat that the person wrote to last ([`tags.js`]). What is selected
+  or lit goes with it, or else the window's name. On a phone the row is one line above the bar, which opens as a list with Run or Send in each row. [`tests/taglist.cjs`] tests this.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
   for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
@@ -302,6 +304,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
+[`tags.js`]: ../cmd/cosmic/static/desktop/tags.js
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
@@ -327,6 +330,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/startup.cjs`]: tests/startup.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
+[`tests/taglist.cjs`]: tests/taglist.cjs
 [`tests/tags.cjs`]: tests/tags.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
 [`tests/times.cjs`]: tests/times.cjs
