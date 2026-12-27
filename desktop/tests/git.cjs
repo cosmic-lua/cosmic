@@ -1,7 +1,7 @@
 // From a clone to a pull request in the tab, against the stand-in for GitHub of github.tl, and what the token is kept from.
 // run.mjs makes the repository, WORK/hub, and starts github.tl.
 const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('child_process');(async()=>{
- const TOKEN='github_pat_0123456789abcdefghij',DIR=L.dir+'/git';require('fs').rmSync(DIR,{recursive:true,force:true});
+ const TOKEN='ghu_0123456789abcdefghij',DIR=L.dir+'/git';require('fs').rmSync(DIR,{recursive:true,force:true});
  const t=await L.open(DIR),asked=[];
  const forward=async route=>{const q=route.request(),h=q.headers(),cors={'access-control-allow-origin':'*','access-control-allow-headers':'authorization, content-type','access-control-allow-methods':'GET, POST, PATCH'};
   if(q.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
@@ -9,6 +9,14 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
   const a=await fetch('http://127.0.0.1:8091/',{method:'POST',body:q.postDataBuffer()??'',headers:{'x-method':q.method(),'x-url':q.url(),...(h.authorization?{'x-token':h.authorization}:{})}});
   return route.fulfill({status:a.status,headers:cors,body:Buffer.from(await a.arrayBuffer())});};
  for(const host of ['api.github.com','raw.githubusercontent.com'])await t.ctx.route(`https://${host}/**`,forward);
+ // The sign-in: the person enters the code after the first look, and the token that comes then ends too soon to be used.
+ const signs=[];let looks=0;
+ await t.ctx.route('https://cosmic-sign-in.cosmic-as.workers.dev/**',async route=>{const q=route.request(),cors={'access-control-allow-origin':'*','access-control-allow-headers':'content-type, user-agent'};
+  if(q.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
+  const said=JSON.parse(q.postData()),what=new URL(q.url()).pathname;signs.push(said.grant_type?.split(':').at(-1)??what);
+  const answer=what==='/login/device/code'?{device_code:'dc1',user_code:'WDJB-MJHT',verification_uri:'https://github.com/login/device',interval:1}:said.refresh_token?{access_token:TOKEN,refresh_token:'ghr_2',expires_in:28800}:looks++?{access_token:'ghu_of_the_code',refresh_token:'ghr_1',expires_in:60}:{error:'authorization_pending'};
+  if(said.refresh_token)assert.equal(said.refresh_token,'ghr_1');
+  return route.fulfill({status:200,headers:cors,contentType:'application/json',body:JSON.stringify(answer)});});
  const has=async(line,...parts)=>{const said=await t.run(line);for(const part of parts)assert(said.includes(part),`${line}: no ${part}`);return said;};
  await t.idle();
  // A clone goes to two hosts, and the first of them is asked for as any program's is.
@@ -30,9 +38,12 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  await has('git add . && git commit -m "Change it"','no author identity');
  await has('git config --global user.name "Ann Öberg"; git config --global user.email ann@example.com; git commit -m "Change it"','committed');
  await has('git push','cosmic agent key github');
- await t.type('cosmic agent key github');await t.p.waitForFunction(()=>/Paste a GitHub token/.test([...document.querySelectorAll('.term')].at(-1).innerText));
- await t.type(TOKEN);await t.idle();assert(!(await t.text()).includes(TOKEN));
+ // No script signs in.
+ await t.run("echo 'cosmic agent key github' > sign.sh");await has('sh ./sign.sh; rm sign.sh','only a person signs in to GitHub');assert.equal(signs.length,0);
+ await t.type('cosmic agent key github');await t.p.waitForFunction(()=>/Enter the code WDJB-MJHT at https:\/\/github\.com\/login\/device/.test([...document.querySelectorAll('.term')].at(-1).innerText));
+ await t.idle();assert(/Signed in, kept in this browser.*github\.com\/apps\//s.test(await t.text())&&!/gh[ur]_/.test(await t.text()));assert.deepEqual(signs,['/login/device/code','device_code','device_code']);
  await has('git pr','https://github.com/owner/repo/pull/');
+ assert.deepEqual(signs.slice(3),['refresh_token'],'one new token for all that a push asks');
  await has('git status','level with origin/topic');
  const git=(...a)=>execFileSync('git',['-C',L.dir+'/hub',...a],{encoding:'utf8'});
  assert.equal(git('log','-1','--format=%an|%s','topic').trim(),'Ann Öberg|Change it');

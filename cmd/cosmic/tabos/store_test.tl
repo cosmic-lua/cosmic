@@ -66,6 +66,8 @@ local record Server
   --- The key that feedback is sealed with, and what was sent.
   mut hears?: string
   feedback: mut {integer: string}
+  --- Which of it the owner sent.
+  own: mut {integer: boolean}
   mut told: integer
   --- The hash that who asks for an invite sent, and whether the owner said yes.
   mut wish?: string
@@ -75,7 +77,7 @@ local record Server
 end
 
 local function server(): Server
-  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false, hears = nil, feedback = {}, told = 0, wish = nil, yes = false, askers = {} }
+  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil, invites = {}, guest = false, hears = nil, feedback = {}, own = {}, told = 0, wish = nil, yes = false, askers = {} }
 end
 
 local function answer(status: integer, value: {string: Json.Value}): Stored.Reply
@@ -122,7 +124,7 @@ local function served(it: Server, method: string, url: string, headers: {string:
     for i = 1, it.told do
       local one = it.feedback[i]
       if one ~= nil then
-        all[#all + 1] = { number = i, name = "sam", at = now - 180000, size = #one }
+        all[#all + 1] = { number = i, name = if it.own[i] == true then "" else "sam" end, at = now - 180000, size = #one }
       end
     end
     return answer(200, { now = now, owner = not it.guest, key = it.hears or Json.null, feedback = if it.guest then Json.null else Json.array(all) end })
@@ -131,7 +133,7 @@ local function served(it: Server, method: string, url: string, headers: {string:
     return answer(201, {})
   elseif rest == "/feedback" then
     it.told = it.told + 1
-    it.feedback[it.told] = body
+    it.feedback[it.told], it.own[it.told] = body, not it.guest
     return answer(201, {})
   end
   local nth = rest:match("^/feedback/(%d+)$")
@@ -612,13 +614,21 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
     assert(run(mac, { "2" }):find("> all good\n$") ~= nil)
     assert(run(mac, { "1", "--done" }) == "Deleted.\n")
     refused("no such feedback", mac, { "1" })
-    refused("gives one number", mac, { "good", "work" })
+    refused("gives one number", mac, { "good", "--done" })
+    refused("gives one number", mac, { "0" })
     it.feedback[2] = it.feedback[2]!:sub(1, -2) .. string.char(it.feedback[2]!:byte(-1)! ~ 1)
     refused("not sealed for this desktop", mac, { "2" })
     -- What the page sends for the owner comes to them too, also where the server has no key of theirs yet.
     it.hears = nil
     assert(run(mac, {}, nil, "my own"):find("^Sent") ~= nil)
     assert(run(mac, { "3" }):find("> my own\n$") ~= nil)
+    -- So do their words in a terminal, after a yes, and they are no news to them.
+    assert(run(mac, { "note", "this" }, { "no" }) == "nothing was sent" and it.told == 3)
+    said, did = run(mac, { "note", "2", "this" }, { "yes" })
+    assert(said:find("^Sent") ~= nil and did:find("^say This is sent.*note 2 this\n\ncosmic 1, a browser") ~= nil, did)
+    assert(run(mac, { "bug" }, { "s" }):find("^Sent") ~= nil)
+    assert(news(phone) == "" and run(phone, {}):find("\n   4  you, 3 minutes ago\n   5  you, 3 minutes ago\n$") ~= nil)
+    assert(run(phone, { "4" }):find("4  you, 3 minutes ago.*> note 2 this\n") ~= nil)
   end)
 end
 
@@ -754,24 +764,31 @@ local function test_keys_of_both_stay(tmp: string)
   Poll.run(function()
     local it = server()
     local mac, phone = pair(it, tmp, function(on: Stored.Store)
-      assert(on.keys:write_all({ ["secret.github"] = "old", ["secret.openai"] = "both", ["secret.leaked"] = "a key", ["wireguard.config"] = "of the mac", ["wireguard.token"] = "its token", ["secret.suffix"] = "mac.ts.net" }))
+      assert(on.keys:write_all({ ["secret.notes"] = "old", ["secret.openai"] = "both", ["secret.leaked"] = "a key", ["wireguard.config"] = "of the mac", ["wireguard.token"] = "its token", ["secret.suffix"] = "mac.ts.net" }))
       assert(on.keys:write("tab.control", "https://control.example"))
     end)
     assert(phone.keys:kept("wireguard.token") == "its token" and phone.keys:kept("secret.suffix") == "mac.ts.net")
-    assert(phone.keys:write_all({ ["secret.github"] = "new", ["secret.openai"] = "", ["secret.suffix"] = "phone.ts.net" }))
+    assert(phone.keys:write_all({ ["secret.notes"] = "new", ["secret.openai"] = "", ["secret.suffix"] = "phone.ts.net" }))
     assert(Stored.save(phone, false))
     assert(mac.keys:write_all({ ["secret.anthropic"] = "of the mac", ["secret.leaked"] = "" }))
     assert(Stored.settle(mac, true, "before"))
-    assert(mac.keys:kept("secret.github") == "new" and mac.keys:kept("secret.anthropic") == "of the mac" and mac.keys:kept("secret.openai") == "" and mac.keys:kept("secret.leaked") == "" and mac.keys:kept("secret.suffix") == "mac.ts.net")
+    assert(mac.keys:kept("secret.notes") == "new" and mac.keys:kept("secret.anthropic") == "of the mac" and mac.keys:kept("secret.openai") == "" and mac.keys:kept("secret.leaked") == "" and mac.keys:kept("secret.suffix") == "mac.ts.net")
     assert(assert(Stored.save(mac, false)).saved, "the key that only the mac had goes to the others")
     assert(phone.keys:write("secret.openrouter", "of the phone"))
     assert(Stored.settle(phone, false, "elsewhere"))
-    assert(phone.keys:kept("secret.anthropic") == "of the mac" and phone.keys:kept("secret.openrouter") == "of the phone" and phone.keys:kept("secret.github") == "new")
+    assert(phone.keys:kept("secret.anthropic") == "of the mac" and phone.keys:kept("secret.openrouter") == "of the phone" and phone.keys:kept("secret.notes") == "new")
+    -- What renews a sign-in to GitHub serves once, so each device has its own.
+    assert(mac.keys:write("secret.github", "of the mac"))
+    assert(phone.keys:write("secret.github", "of the phone"))
+    assert(phone.keys:write("secret.notes", "newer"))
+    assert(Stored.save(phone, false))
+    assert(Stored.settle(mac, true, "before"))
+    assert(mac.keys:kept("secret.notes") == "newer" and mac.keys:kept("secret.github") == "of the mac")
     -- A tunnel is one thing: none is made of two.
     local other = device(it, tmp, "other")
-    assert(other.keys:write_all({ ["wireguard.config"] = "of the other", ["secret.github"] = "of the other" }))
+    assert(other.keys:write_all({ ["wireguard.config"] = "of the other", ["secret.notes"] = "of the other" }))
     assert(Stored.open(other, ONE, "before"))
-    assert(other.keys:kept("wireguard.config") == "of the other" and other.keys:kept("wireguard.token") == "" and other.keys:kept("secret.github") == "new")
+    assert(other.keys:kept("wireguard.config") == "of the other" and other.keys:kept("wireguard.token") == "" and other.keys:kept("secret.notes") == "newer" and other.keys:kept("secret.github") == "")
   end)
 end
 
@@ -897,7 +914,7 @@ local function test_a_key_that_gives_way_is_kept(tmp: string)
   Poll.run(function()
     local it = server()
     local mac, phone = pair(it, tmp, function(on: Stored.Store)
-      assert(on.keys:write("secret.github", "old"))
+      assert(on.keys:write("secret.openrouter", "old"))
     end)
     assert(Stored.settle(mac, true, "before"))
     local first = desk(it).held
@@ -905,23 +922,23 @@ local function test_a_key_that_gives_way_is_kept(tmp: string)
     for name, body in pairs(desk(it).pieces) do
       all[name] = body
     end
-    assert(mac.keys:write("secret.github", "new of mac"))
+    assert(mac.keys:write("secret.openrouter", "new of mac"))
     assert(assert(Stored.save(mac, false)).saved)
     desk(it).held = first
     for name, body in pairs(all) do
       desk(it).pieces[name] = body
     end
     assert(#assert(Stored.settle(mac, true, "before")).services == 1)
-    assert(phone.keys:kept("secret.github") == "old" and mac.keys:kept("secret.github") == "old" and mac.keys:kept("secret.github.other") == "new of mac")
+    assert(phone.keys:kept("secret.openrouter") == "old" and mac.keys:kept("secret.openrouter") == "old" and mac.keys:kept("secret.openrouter.other") == "new of mac")
     local said = assert(Stored.said(mac, true))
-    assert(said:find("cosmic desktop store key github", 1, true) ~= nil and assert(Stored.said(mac, false)) == said and assert(Stored.said(mac, false)) == "")
+    assert(said:find("cosmic desktop store key openrouter", 1, true) ~= nil and assert(Stored.said(mac, false)) == said and assert(Stored.said(mac, false)) == "")
     -- The other device has it too, and each of three keys stays.
-    assert(phone.keys:write("secret.github", "new of phone"))
+    assert(phone.keys:write("secret.openrouter", "new of phone"))
     assert(assert(Stored.save(mac, false)).saved)
     assert(Stored.settle(phone, false, "elsewhere"))
     assert(assert(Stored.save(phone, false)).saved)
     assert(Stored.settle(mac, true, "before"))
-    assert(mac.keys:kept("secret.github") == "new of phone" and mac.keys:kept("secret.github.other") == "new of mac", mac.keys:kept("secret.github.other"))
+    assert(mac.keys:kept("secret.openrouter") == "new of phone" and mac.keys:kept("secret.openrouter.other") == "new of mac", mac.keys:kept("secret.openrouter.other"))
   end)
 end
 
@@ -989,7 +1006,7 @@ local function test_a_key_that_gave_way_elsewhere_is_kept(tmp: string)
   Poll.run(function()
     local it = server()
     local mac, phone = pair(it, tmp, function(on: Stored.Store)
-      assert(on.keys:write("secret.github", "old"))
+      assert(on.keys:write("secret.openrouter", "old"))
     end)
     assert(Stored.settle(mac, true, "before"))
     local first = desk(it).held
@@ -1003,7 +1020,7 @@ local function test_a_key_that_gave_way_elsewhere_is_kept(tmp: string)
     for name, body in pairs(all) do
       desk(it).pieces[name] = body
     end
-    assert(phone.keys:write("secret.github", "new of phone"))
+    assert(phone.keys:write("secret.openrouter", "new of phone"))
     assert(assert(Stored.save(phone, false)).saved)
     assert(assert(Stored.look(mac)).apart)
     assert(Stored.settle(mac, false, "elsewhere"))
@@ -1011,7 +1028,7 @@ local function test_a_key_that_gave_way_elsewhere_is_kept(tmp: string)
     local news = assert(Stored.look(phone))
     assert(news.newer ~= nil and not news.changed)
     assert(Stored.settle(phone, true, "before"))
-    assert(phone.keys:kept("secret.github") == "old" and phone.keys:kept("secret.github.other") == "new of phone")
+    assert(phone.keys:kept("secret.openrouter") == "old" and phone.keys:kept("secret.openrouter.other") == "new of phone")
   end)
 end
 
@@ -1096,14 +1113,14 @@ local function test_what_is_as_it_once_was_is_a_change_too(tmp: string)
   Poll.run(function()
     local it = server()
     local mac, phone = pair(it, tmp, function(on: Stored.Store)
-      assert(on.keys:write("secret.github", "K1"))
+      assert(on.keys:write("secret.openrouter", "K1"))
     end)
     assert(Stored.settle(mac, true, "before"))
     assert(Stored.save(mac, true))
-    assert(mac.keys:write("secret.github", "K2"))
+    assert(mac.keys:write("secret.openrouter", "K2"))
     assert(assert(Stored.save(mac, false)).saved)
     assert(Stored.settle(phone, true, "before"))
-    assert(mac.keys:write("secret.github", "K1"))
+    assert(mac.keys:write("secret.openrouter", "K1"))
     away(it, mac, false)
     for i = 1, 2 do
       assert(phone.files:write("p.txt", "p" .. tostring(i)))
@@ -1111,7 +1128,7 @@ local function test_what_is_as_it_once_was_is_a_change_too(tmp: string)
     end
     local news = assert(Stored.look(mac))
     assert(Stored.settle(mac, true, "before"))
-    assert(news.changed and mac.keys:kept("secret.github") == "K1")
+    assert(news.changed and mac.keys:kept("secret.openrouter") == "K1")
   end)
 end
 
@@ -1132,20 +1149,20 @@ local function test_what_was_put_aside_is_told_after_a_cut(tmp: string)
   Poll.run(function()
     local it = server()
     local mac, phone = pair(it, tmp, function(on: Stored.Store)
-      assert(on.keys:write("secret.github", "old"))
+      assert(on.keys:write("secret.openrouter", "old"))
     end)
     assert(Stored.settle(mac, true, "before"))
-    assert(phone.keys:write("secret.github", "P"))
+    assert(phone.keys:write("secret.openrouter", "P"))
     assert(phone.files:write("x.txt", "x"))
     assert(Stored.save(phone, false))
-    assert(mac.keys:write("secret.github", "M"))
+    assert(mac.keys:write("secret.openrouter", "M"))
     assert(mac.files:write("m.txt", "m"))
     assert(mac.keys.db:exec("CREATE TRIGGER cut BEFORE INSERT ON keep WHEN NEW.name = 'store.said' BEGIN SELECT RAISE(ABORT, 'cut'); END"))
     assert(Stored.settle(mac, true, "before") == nil)
     assert(mac.keys.db:exec("DROP TRIGGER cut"))
     assert(Stored.settle(mac, true, "again"))
-    assert(mac.keys:kept("secret.github") == "P" and mac.keys:kept("secret.github.other") == "M")
-    assert(assert(Stored.said(mac, true)):find("desktop store key github", 1, true) ~= nil)
+    assert(mac.keys:kept("secret.openrouter") == "P" and mac.keys:kept("secret.openrouter.other") == "M")
+    assert(assert(Stored.said(mac, true)):find("desktop store key openrouter", 1, true) ~= nil)
   end)
 end
 

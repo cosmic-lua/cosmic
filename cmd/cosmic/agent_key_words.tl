@@ -9,11 +9,14 @@ local record AgentKeyWords
   --- Why a line with no provider that there is one of is refused.
   WANTS: string
   NONE_GIVEN: string
+  --- What follows the address where the code of a sign-in is entered.
+  WAITS: string
 end
 
 AgentKeyWords.FORGOTTEN = "Forgotten.\n"
 AgentKeyWords.WANTS = "key: want one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github; the key itself is asked for, so that no history holds it"
 AgentKeyWords.NONE_GIVEN = "key: no key was given"
+AgentKeyWords.WAITS = "\nThis waits until you have. Ctrl-C ends it."
 
 --- A line of the list: `state` says where the key of `name` is, "" for none.
 function AgentKeyWords.row(name: string, state: string): string
@@ -27,6 +30,11 @@ function AgentKeyWords.question(provider: string, url?: string): string
       "\n\nWhat you paste is not shown. Then Enter:"
   end
   return "Paste the API key of " .. provider .. ", which is not shown, then Enter:"
+end
+
+--- What is said of the `code` of a sign-in, before the address where it is entered.
+function AgentKeyWords.code(code: string): string
+  return "Enter the code " .. code .. " at "
 end
 
 --- What is said once the key of `provider` is kept in `place`.
