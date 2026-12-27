@@ -24,8 +24,11 @@
 // /dev/bar is the same for the desktop's own bar: each window, by what runs in it, has a text of its own there until it closes, and so has a program with no
 // window until it ends. Read, it gives them all.
 //
+// /dev/clipboard is the clipboard of the person's computer (clipboard.js).
+//
 // They have no more rights than an agent's calls (agent.js), which does the work.
 import {HTML_MOST} from './agent.js';
+import {copies, pastes} from './clipboard.js';
 import {KINDS} from './events.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder(), LOADS_MOST_MS = 3000, SAID_MOST = 65536;
 /** The pixels that `word` stands for on a side of `room` pixels: a whole number of them, or a part of the side, as `50%`. */
@@ -119,6 +122,9 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest === 'bar?w') return bars(text => hand.desk.bars(hand, text), to, on);
   if (rest === 'bar?r') { on(() => {}, () => {}); to({opened: true}); to({bytes: encoder.encode(hand.desk.bar())}); return to({end: true}); }
   if (rest.startsWith('bar')) return to({why: 'open it to read or to write, not both'});
+  if (rest === 'clipboard?r') return pastes(hand, to, on);
+  if (rest === 'clipboard?w') return copies(hand, to, on, say);
+  if (rest.startsWith('clipboard')) return to({why: 'open the clipboard to read or to write, not both'});
   if (rest.startsWith('keys')) return to({why: 'keys are only written, and /dev/events tells of a press'});
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];

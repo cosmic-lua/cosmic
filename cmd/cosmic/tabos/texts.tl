@@ -115,7 +115,7 @@ local function settings(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)
   return { changes = Json.array(out) }
 end
 
---- Those that the pages of agents have, and with `html`, a page that is made whole.
+--- The page `html` made whole, with the components that it names.
 local function components(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)
   local Components = require("cmd.cosmic.tabos.components")
   local list, why = files:list()
@@ -131,7 +131,7 @@ local function components(files: Home.Files, ask: Ask): (Ask) | (nil, Failure)
     return body
   end
   local html = ask["html"]
-  if not (html is string) then return { index = Components.index(names, file) } end
+  if not (html is string) then return nil, Failure.new("components takes a page") end
   local whole = Components.whole(html, names, file)
   local problems: mut {Json.Value} = {}
   for i, problem in ipairs(whole.problems) do

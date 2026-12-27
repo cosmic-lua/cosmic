@@ -409,7 +409,7 @@ local class Desk
       for _, pair in ipairs(got.headers) do
         out[#out + 1] = Json.array({ pair[1] or "", pair[2] or "" })
       end
-      return { headers = Json.array(out), secret = got.secret }
+      return { headers = Json.array(out), secret = got.secret, follows = got.follows }
     elseif what == "sizes" then
       return self:sizes_of(ask)
     elseif what == "lit" then
