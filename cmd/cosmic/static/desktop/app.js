@@ -1340,7 +1340,7 @@ async function opens(hand, what, typing) {
   // What the app of a chat does there.
   const [, does, name] = (hand.page?.chat ? /^(undo|key|judged|unnote):(.+)$/s.exec(what) : null) ?? [];
   if (does === 'undo') return hand.page.chat.undo(name);
-  if (does === 'unnote') { hand.page.chat.leaves(Number(name)); return hand.page.focuses(); }
+  if (does === 'unnote') return hand.page.chat.leaves(Number(name));
   if (does === 'judged') return hand.page.chat.reports(Number(name));
   if (does === 'key' && /^\w+$/.test(name)) return void type(`cosmic agent key ${name}`);
   const got = await tab.meant(what);
