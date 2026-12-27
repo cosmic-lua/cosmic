@@ -42,7 +42,8 @@
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
 ---   parent, and the same current directory. One that lies in a volume runs from a copy beside it, whose path it is told. A volume in
 ---   memory is the process's own: where another is mounted beneath it, the started program has the directories that lead
----   there, empty and not to be written. A program of the system, such as an editor, does not see the files, though it can have
+---   there. Those that the disk lacks are empty in it, and refuse a change with EROFS until it mounts a volume there. A
+---   program of the system, such as an editor, does not see the files, though it can have
 ---   one as a standard stream; started in a directory of a volume, it is in one where it can make no file. One that a
 ---   policy holds has no volumes, and does not start in a directory of one. A program that is started while an encrypted
 ---   volume is mounted is given its key through a pipe, which the first program that holds this module reads. In another
@@ -59,7 +60,6 @@
 --- The database's tables are `file`, a row for each with its `path`, and `piece`, the bytes, 16 KiB in each row.
 
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Mounts = require("internal.cosmic.mounts")
@@ -247,24 +247,6 @@ local function keys_in(pipe: string): string
   return keys
 end
 
---- The database, with no files, of the volumes that [`lead_to`] mounts.
-local nothing: Volume.Open? = nil
-
---- Makes the directories above `directory` that are not there: the program that started this one had them in a volume in
---- memory. Each is a volume with nothing in it, which refuses a change, as what is written there would be lost.
-local function lead_to(directory: string)
-  local above = Fs.dirname(directory)
-  local st, _, errno = sys.stat(above)
-  if st ~= nil and st.kind == "dir" then return end
-  -- In a volume that is locked nothing is found.
-  if st == nil and errno == sys.EACCES then return end
-  lead_to(above)
-  local empty = nothing or assert(Volume.memory())
-  nothing = empty
-  in_memory = in_memory + 1
-  assert(volume_calls.mount(volume_files.new(empty.files.db, (1 << 61) | in_memory, nil, nil, 0), above))
-end
-
 --- Mounts what the variable of [`./internal/cosmic/mounts.tl`] names, and goes to the directory that it names. A program loads
 --- this module before its main one where it has that variable (core/main.c).
 local function inherit(text: string)
@@ -300,20 +282,15 @@ local function inherit(text: string)
       end
       inherited[path .. ":" .. snapshot] = volume
     end
-    lead_to(directory)
-    local names: mut {string} = { directory }
-    -- A mount at a name that leads through a link gives the name without it too, but the link may not be here.
-    local above, _, _ = sys.realpath(Fs.dirname(directory))
-    if resolved ~= directory and above ~= nil and above ~= Fs.dirname(resolved) then
-      lead_to(resolved)
-      names[#names + 1] = resolved
-    end
-    for _, name in ipairs(names) do
-      local mounted, unmounted = volume:mount(name)
-      -- Beneath a volume that is locked nothing is found, and so nothing needs to be mounted.
-      if not mounted and not (locked and unmounted.errno == sys.EACCES) then error(unmounted) end
-    end
+    volume_calls.adopt(volume.files, directory, resolved)
   end
+  local empty: Volume.Open? = nil
+  volume_calls.lead(function(): volume_files.VolumeFiles
+    local with_nothing = empty or assert(Volume.memory())
+    empty = with_nothing
+    in_memory = in_memory + 1
+    return volume_files.placeholder(with_nothing.files.db, (1 << 61) | in_memory)
+  end)
   local directory = fields[1]
   if directory ~= nil and directory ~= "" then
     local there, why, errno = sys.chdir(directory)

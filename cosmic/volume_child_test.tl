@@ -7,6 +7,8 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Volume = require("cosmic.volume")
 local _ = require("internal.build.volume_child_fake")
+local volume_calls = require("internal.cosmic.volume_calls")
+local volume_files = require("internal.cosmic.volume_files")
 
 local LONG <const> = Clock.seconds(30)
 
@@ -150,6 +152,46 @@ local function test_a_child_has_a_volume_within_one_in_memory(tmp: string)
   -- What leads there takes no file, which would be lost.
   local lost = run("/", tmp .. "/m/a/lost")
   assert(not lost.ok and tostring(lost.stderr):find("ead-only", 1, true) ~= nil, tostring(lost.stderr))
+end
+
+--- The outer of two volumes was mounted last, and the disk has another file, or a link, where the parent has a directory.
+local function test_a_child_has_volumes_in_the_places_of_its_parent_whatever_the_disk_has(tmp: string)
+  local program = child(tmp)
+  assert(Fs.mkdirs(tmp .. "/m/b"))
+  assert(Fs.symlink("b", tmp .. "/m/link"))
+  assert(Fs.write(tmp .. "/m/file", ""))
+  local memory <close> = assert(Volume.memory())
+  assert(memory:mount(tmp .. "/m"))
+  local open: mut {Volume.Open} = {}
+  local names = { "/m/a/in", "/m/a", "/m/b/x", "/m/link/x", "/m/file/x" }
+  for i, name in ipairs(names) do
+    assert(Fs.mkdirs(tmp .. Fs.dirname(name)))
+    open[i] = assert(Volume.open(tmp .. "/" .. tostring(i) .. ".db"))
+    assert(open[i]!:mount(tmp .. name))
+  end
+  for _, name in ipairs(names) do
+    local ran = assert(Child.run({ program, tmp .. name .. "/made" }, { cwd = "/", input = name, stdout = "null", stderr = "capture", timeout_ns = LONG }))
+    assert(ran.ok and Fs.read(tmp .. name .. "/made") == name, name .. ": " .. tostring(ran.stderr))
+  end
+  for _, volume in ipairs(open) do
+    assert(volume:close())
+  end
+end
+
+--- A program can mount a volume at a directory that only leads to one it was given.
+local function test_a_volume_takes_the_place_of_a_directory_that_leads_to_one(tmp: string)
+  local given <close> = assert(Volume.memory())
+  volume_calls.adopt(given.files, tmp .. "/m/in", tmp .. "/m/in")
+  local empty <close> = assert(Volume.memory())
+  volume_calls.lead(function(): volume_files.VolumeFiles
+    return volume_files.placeholder(empty.files.db, 1)
+  end)
+  local _, _, errno = sys.mkdir(tmp .. "/m/new")
+  assert(errno == 30, tostring(errno))
+  assert(assert(Fs.list(tmp .. "/m"))[1] == "in")
+  local own <close> = assert(Volume.memory())
+  assert(own:mount(tmp .. "/m"))
+  assert(Fs.write(tmp .. "/m/new", "") and Fs.write(tmp .. "/m/in/new", ""))
 end
 
 --- An output that a volume does not take is told.

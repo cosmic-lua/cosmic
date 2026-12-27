@@ -1516,17 +1516,52 @@ function VolumeCalls.unpacked(text: string): {string}
   end
 end
 
+--- Mounts `files` as the program that started this one had it: at the clean path `directory`, and at `direct`, the same
+--- with no link on the way. Neither is looked up, as what leads there may have been that program's alone.
+function VolumeCalls.adopt(files: VolumeFiles, directory: string, direct: string)
+  if #mounts == 0 then
+    outside = system_directory()
+    install()
+  end
+  turns = turns + 1
+  mounts[#mounts + 1] = { directory = direct, resolved = direct, files = files, turn = turns }
+  if directory ~= direct then
+    mounts[#mounts + 1] = { directory = directory, resolved = direct, files = files, turn = turns }
+  end
+  table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
+  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program }
+end
+
+--- Has a directory at each place above a mount where there is none, with nothing in it: one that `empty` gives.
+function VolumeCalls.lead(empty: function(): VolumeFiles)
+  local directories: mut {string} = {}
+  for i, mount in ipairs(mounts) do
+    directories[i] = mount.directory
+  end
+  for _, directory in ipairs(directories) do
+    local above = parent(directory)
+    while above ~= "/" do
+      local st, _, _ = calls_stat(above)
+      if st ~= nil and st.kind == "dir" then break end
+      -- One that is locked tells nothing of what it holds.
+      local mount = mount_of(above)
+      if mount ~= nil and mount.files.locked then break end
+      VolumeCalls.adopt(empty(), above, above)
+      above = parent(above)
+    end
+  end
+end
+
 --- Puts the root of `files` at `directory`, an absolute path whose parent is there.
 --- It takes the place of a locked one there.
 function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil, string, integer)
   local clean = tidy(directory)
   for _, mount in ipairs(mounts) do
-    if mount.files.locked and mount.directory == clean then
+    if (mount.files.locked or mount.files.placeholder) and mount.directory == clean then
       local _ = VolumeCalls.unmount(mount.files, clean)
       break
     end
   end
-  if #mounts == 0 then outside = system_directory() end
   if directory:byte(1) ~= 47 or clean == "/" then return nil, refused(sys.EINVAL) end
   for _, mount in ipairs(mounts) do
     if mount.directory == clean or mount.resolved == clean then
@@ -1542,14 +1577,7 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
   for _, mount in ipairs(mounts) do
     if mount.resolved == whole then return nil, refused(volume_files.EBUSY) end
   end
-  if #mounts == 0 then install() end
-  turns = turns + 1
-  mounts[#mounts + 1] = { directory = whole, resolved = whole, files = files, turn = turns }
-  if clean ~= whole then
-    mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files, turn = turns }
-  end
-  table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
-  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program }
+  VolumeCalls.adopt(files, clean, whole)
   return true
 end
 
