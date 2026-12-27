@@ -284,6 +284,7 @@ static int volume_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f
   /* What reads a database that nothing changes may open a write-ahead log
    * that is not there: it is given an empty file of its own. */
   if (ask.got == NOWHERE) {
+    if ((flags & SQLITE_OPEN_WAL) == 0) return SQLITE_CANTOPEN;
     return system_vfs->xOpen(system_vfs, NULL, file, SQLITE_OPEN_TEMP_DB | SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
                              SQLITE_OPEN_EXCLUSIVE | SQLITE_OPEN_DELETEONCLOSE, out_flags);
   }

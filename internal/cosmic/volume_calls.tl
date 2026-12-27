@@ -1086,6 +1086,12 @@ local ELSEWHERE <const> = -1
 --- And for one that is to be made in a volume of then.
 local NOWHERE <const> = -2
 
+--- The file that SQLite closed last, where nothing was opened since. It closes a journal or a log and then deletes it by name,
+--- which may by then be the name of another file.
+local closed: {files: VolumeFiles, id: integer, path: string}? = nil
+--- The path by which SQLite opened each descriptor that it has.
+local names: mut {integer: string} = {}
+
 --- The file calls of SQLite, for a database that is a file of a volume.
 local databases: Raw.FileCalls = {
   open = function(_: integer, flags: integer, _: integer, path: string): integer?
@@ -1100,6 +1106,8 @@ local databases: Raw.FileCalls = {
     if not still and (flags & SQLITE_ONLY_MAKES) ~= 0 then wanted = wanted | sys.O_EXCL end
     local fd, _, _ = open_node(files, at.path, at.node, wanted, nil)
     if fd == nil then return nil end
+    closed = nil
+    names[fd] = at.path
     return fd
   end,
   beside = function(fd: integer): string?
@@ -1112,6 +1120,9 @@ local databases: Raw.FileCalls = {
   close = function(fd: integer): boolean
     local open = opened[fd]
     if open ~= nil then local _ = open.files:lock_database(open.id, fd, 0) end
+    local name = names[fd]
+    closed = if open ~= nil and name ~= nil then { files = open.files, id = open.id, path = name } else nil end
+    names[fd] = nil
     local done, _, _ = calls_close(fd)
     return done
   end,
@@ -1163,6 +1174,11 @@ local databases: Raw.FileCalls = {
     if at == nil then return nil end
     local files = at.files
     if files == nil then return ELSEWHERE end
+    local last, node = closed, at.node
+    closed = nil
+    if last ~= nil and last.path == at.path and last.files == files and node ~= nil and node.id ~= last.id then
+      return 1
+    end
     local gone, _, errno = files:unlink(at.path)
     if gone then return 1 end
     return if errno == sys.ENOENT then 0 else nil end

@@ -131,6 +131,9 @@ local function test_a_database_of_then_with_a_log_is_read(tmp: string)
       assert(answer(one, "SELECT t FROM a") == (if i == 1 then "one" else "one two" end), answer(one, "SELECT t FROM a"))
       assert(answer(one, "SELECT t FROM a") == answer(two, "SELECT t FROM a"))
     end
+    -- None is made there.
+    local none, _ = Sqlite.open(tmp .. "/then/new.db", { writable = true })
+    assert(none == nil)
   end
 end
 
@@ -166,6 +169,27 @@ local function test_a_return_leaves_an_open_database_whole(tmp: string)
     local last <close> = assert(Sqlite.open(home .. "/x.db"))
     assert(answer(last, "SELECT count(*) || ' ' || (SELECT integrity_check FROM pragma_integrity_check) AS t FROM a") == "100 ok")
   end
+end
+
+--- A change that is not done as the volume goes back ends in its own files, and the half of it that was in the snapshot is
+--- undone by the journal of then.
+local function test_a_return_during_a_change(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  local path = tmp .. "/v/x.db"
+  local writer <close> = assert(Sqlite.open(path, { writable = true }))
+  assert(writer:exec("CREATE TABLE a (k INTEGER, t TEXT); INSERT INTO a SELECT value, hex(randomblob(500)) FROM generate_series(1, 500)"))
+  assert(writer:exec("PRAGMA cache_size = 10; PRAGMA cache_spill = 10"))
+  local whole = assert(Fs.read(path))
+  assert(writer:exec("BEGIN; UPDATE a SET t = hex(randomblob(500)), k = k + 1"))
+  assert(assert(Fs.read(path)) ~= whole)
+  local marked = assert(volume:snapshot())
+  assert(writer:exec("UPDATE a SET k = k + 1"))
+  assert(volume:restore(marked.id))
+  assert(writer:exec("ROLLBACK"))
+  local reader <close> = assert(Sqlite.open(path, { writable = true }))
+  local said = answer(reader, "SELECT sum(k) || ' ' || (SELECT group_concat(integrity_check) FROM pragma_integrity_check) AS t FROM a")
+  assert(said == "125250 ok", said)
 end
 
 --- Programs that write one database at a time lose nothing, and one that is killed leaves nothing half done.
