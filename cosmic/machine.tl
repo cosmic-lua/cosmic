@@ -74,7 +74,7 @@ local record Machine
 
   --- What happened to the program `id`: one of `output`, `exit` and `error` is there.
   record Event
-    --- The client's name for the program; "" for a request that could not be read.
+    --- The client's name for the program; "" for a request that could not be read, or a caller that is refused.
     id: string
     --- Bytes that it wrote, in base64.
     output?: string

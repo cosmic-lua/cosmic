@@ -220,7 +220,7 @@
 --- this machine, as `exec` does from another. It joins the tailnet as a
 --- node of its own and listens at one port of it. It takes those whom the
 --- tailnet's policy grants the capability `cosmic.as/cap/machine` there,
---- and tells any other why not. A grant for it, which opens the port too:
+--- and tells any other that reaches the port why not. A grant for it, which opens the port too:
 ---
 ---     {"src": ["you@example.com"], "dst": ["tag:build"], "ip": ["tcp:2676"],
 ---      "app": {"cosmic.as/cap/machine": [{}]}}

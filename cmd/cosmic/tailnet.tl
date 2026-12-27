@@ -518,11 +518,15 @@ function verb.admit(node: Router.Node, conn: Net.Conn, say: function(line: strin
     return
   end
   say("refused: " .. why)
+  local deadline = Clock.monotonic_ns() + REFUSED_NS
   conn:set_timeout(REFUSED_NS)
   local event: Machine.Event = { id = "", error = why }
   if conn:write(assert(Json.encode_any(event)) .. "\n") == nil then return end
   -- A close with requests unread could lose what was written.
   while true do
+    local left = deadline - Clock.monotonic_ns()
+    if left <= 0 then return end
+    conn:set_timeout(left)
     local more = conn:read()
     if more == nil or more == false then return end
   end
