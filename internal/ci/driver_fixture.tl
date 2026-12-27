@@ -11,8 +11,6 @@
 ---
 --- The program runs the cosmic that runs the test for the verbs it runs
 --- (`test`, `cache trim`, a resolver), named beside it ([`Launch.cosmic`]).
---- A test of how CI starts the driver, from source on a release, starts
---- `driver.tl` itself instead.
 local Fake = require("cosmic.fake")
 local Fixture = require("internal.ci.fixture")
 local Fs = require("cosmic.fs")

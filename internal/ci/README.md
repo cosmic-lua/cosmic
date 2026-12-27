@@ -9,10 +9,10 @@ fixture input and is excluded from module and test discovery; `fixtures/` holds
 the tests the driver places in a fixture project of its own
 ([`Orchestration.fixture_project`]), which the root's `test` skips but checks.
 A module of internal/ci/ requires only `internal.ci.*` and `cosmic.*`, so the pinned release can
-run the driver from a copy of cmd/ci/ and internal/ci/ alone.
+build the driver from a copy of cmd/ci/ and internal/ci/ alone.
 
-The pinned host never tries to rebuild itself from the candidate. It runs the
-driver from a staged copy, `$RUNNER_TEMP/ci-stage`, with cwd at the stage,
+The pinned host never tries to rebuild itself from the candidate. It builds the
+driver's program from a staged copy, `$RUNNER_TEMP/ci-stage`, with cwd at the stage,
 so the host's project is the stage (a real copy, not a link: the pin resolves
 links, and refuses a project that holds `cosmic/`). Its working database lands
 in the stage's build directory, outside the checkout, where
@@ -25,13 +25,12 @@ again up to `COSMIC_BOOTSTRAP_ATTEMPTS` times (1 to 20, default 5); it first
 copies a verified release from the cosmic cache `COSMIC_CACHE_SEED` names. Each run
 hashes the cached binary against the pin again, a cache actions/cache restored
 among them, and an entry point holds the cached release it runs to the digest it
-is named by. CI sets `COSMIC_BOOTSTRAP_VERIFY`, which refuses a stand-in, and
-links the result to a runner path
-(`$RUNNER_TEMP/bin/cosmic-driver`, which CI then puts on `PATH` via
-`GITHUB_PATH`). Each job does so through one step, the local
+is named by. CI sets `COSMIC_BOOTSTRAP_VERIFY`, which refuses a stand-in.
+Each job does so through one step, the local
 `.github/actions/cosmic-driver` action, which restores that cache and
-runs [`internal/ci/stage.tl`], which stages internal/ci/ and writes a second
-wrapper, `cosmic-ci`, that runs [`cmd/ci/main.tl`] there: CI runs `cosmic-ci ...`.
+runs [`internal/ci/stage.tl`], which stages the driver and puts a wrapper on the job's
+`PATH`: CI runs `cosmic-ci ...`. The job's first `cosmic-ci` builds [`cmd/ci/main.tl`]'s
+program there, once, and each later one runs that program.
 On a pull request and a train the gate, which runs after every other job, has
 [`internal/ci/stage.tl`] stage only [`internal/ci/gate.tl`], its two commands, and what that requires.
 `COSMIC_BOOTSTRAP` names another host in place of the pin's, as it does for
@@ -39,7 +38,7 @@ bin/zig; it is refused alongside `COSMIC_BOOTSTRAP_VERIFY`, which asks for the
 pin's own.
 
 The pinned release reads cosmic's grammar by default, and
-the CI driver is put on the job's PATH by a two-line wrapper that runs the entry
+the wrapper builds the CI driver with the entry
 point (below), so the release reads `internal/ci/`, the scripts `bin/cosmic-bootstrap` runs and the
 ones `internal/build/zig.tl` runs on that release's binary (`internal/build/patch.tl`,
 `internal/build/zig_fetch.tl`, `internal/build/retire.tl`, `internal/build/seeded_boot.tl`) in the checker's grammar, held to every rule and to
@@ -64,7 +63,7 @@ holds, and what does not:
   no file, and a checkout with no list are refused. A file outside the
   checkout is not held. The `sandbox` verb, which runs any program, is refused.
   A first word `<file>.tl` alone builds the tree around the file, which is how
-  `eval/agent` runs its evals and CI runs [`cmd/ci/main.tl`] from its staged copy:
+  `eval/agent` runs its evals and the gate runs [`internal/ci/gate.tl`], and `bin/cosmic check .` the driver, from a staged copy:
   allowed for a file under `eval/` and outside the checkout, refused for any
   other file of the checkout, internal/ci/ among them. The other verbs that take files
   or a project (`test`, `fix`, `build`, `lsp`, `compile`, `-e`)
@@ -76,9 +75,8 @@ holds, and what does not:
   and then runs the release without fetching it again, and leaves no
   `COSMIC_BOOTSTRAP` variable in the release's environment. Entries accumulate
   there and are never pruned. `$(bin/cosmic-bootstrap)` in
-  [`internal/ci/stage.tl`] (the `cosmic-driver` every job puts on its
-  PATH) holds one, so a run by it is
-  held. **The guard holds every caller that takes the documented paths.** It is
+  [`internal/ci/stage.tl`] (what builds the driver, and what the driver runs its
+  verbs on) is one, so a run by it is held. **The guard holds every caller that takes the documented paths.** It is
   convention, not enforcement, for anything else: `bin/cosmic-bootstrap
   --raw-path` prints the release's own path (its only caller is
   [`internal/ci/bootstrap_test.tl`], which reads and copies the binary), and the
@@ -121,12 +119,11 @@ residual below:
   standalone are listed above; [`internal/ci/cache_trim.tl`] runs a verb of cosmic's.
 - `cosmic release get --cache` (`cmd/cosmic/help/release.tl`), which writes the verified binary
   into the bootstrap cache; it runs no file.
-- [`internal/ci/launch.tl`], which a host program of the driver (a test's, built
-  from the modules its run compiled) reads the cosmic it runs from: the
-  text beside the program. A source run, as CI runs the driver, never
-  reads it, so this changes nothing the release runs. The text is written
-  by [`internal/ci/driver_fixture.tl`], a module only tests require, as the
-  `Proc.executable()` of the test that places the program.
+- [`internal/ci/launch.tl`], which the driver's program reads the cosmic it runs from: the
+  text beside the program. [`internal/ci/stage.tl`] writes the entry point there, so
+  what CI's driver runs is held by it. For a test's program, built from the modules
+  its run compiled, [`internal/ci/driver_fixture.tl`], a module only tests require, writes
+  the `Proc.executable()` of the test. A source run never reads it.
 - Relaunches that run no file standalone (a project, a verb):
   [`internal/ci/orchestration.tl`] runs `cosmic test`, [`internal/ci/cache_trim.tl`]
   runs `cosmic cache trim`, and [`Islands.project`] checks `internal/ci/`. The

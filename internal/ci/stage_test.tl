@@ -23,14 +23,23 @@ local function runner_of(tmp: string): string
 end
 
 --- Runs stage.tl with `words` from the root of a checkout made under `tmp`, whose bootstrap prints an entry point that
---- tells what it is run with.
+--- tells what it is run with, and for a build writes a program that tells the same.
 local function staged(tmp: string, words: {string}): Child.Result
   local root, runner = tmp .. "/checkout", runner_of(tmp)
   for _, dir in ipairs({ root .. "/bin", root .. "/cmd/ci", root .. "/internal/ci/fixtures", runner }) do
     assert(Fs.mkdirs(dir))
   end
   local entry = runner .. "/entry"
-  assert(Fs.write(entry, "#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\"\n", 0x1ed))
+  assert(Fs.write(entry, [[#!/bin/sh
+if [ "$1" = build ]; then
+  echo "built: $*" | tee -a built
+  printf '#!/bin/sh\nprintf "%%s\\n" "$PWD" "$0" "$@"\n' > cmd/ci/ci
+  chmod +x cmd/ci/ci
+  exit 4 # as where a file the program does not need was refused
+else
+  printf '%s\n' "$PWD" "$@"
+fi
+]], 0x1ed))
   assert(Fs.write(root .. "/bin/cosmic-bootstrap", "cat <<'E'\n" .. entry .. "\nE\n"))
   assert(Fs.write(root .. "/cmd/ci/main.tl", (assert(Fs.read("cmd/ci/main.tl")))))
   assert(Fs.write(root .. "/internal/ci/fixtures/one.tl", "return {}\n"))
@@ -54,18 +63,25 @@ local function told(tmp: string, word: string): string
   return ran.stdout or ""
 end
 
---- The driver is staged with all of cmd/ci/ and internal/ci/, and both wrappers go on the job's PATH; a second run
---- does not replace the wrappers a job may be using.
+--- The driver is staged with all of cmd/ci/ and internal/ci/, and its wrapper goes on the job's PATH. The wrapper builds
+--- the driver's program once, says nothing of that on standard output, and runs it. A second run does not replace the
+--- wrapper a job may be using.
 local function test_the_driver_is_staged_and_put_on_path(tmp: string)
   local ran = staged(tmp, {})
   assert(ran.ok, ran.stderr)
-  assert(told(tmp, "jobs") == runner_of(tmp) .. "/ci-stage\ncmd/ci/main.tl\njobs\n", told(tmp, "jobs"))
+  for _, word in ipairs({ "jobs", "find-jobs" }) do
+    local said = told(tmp, word)
+    assert(said == runner_of(tmp) .. "/ci-stage\ncmd/ci/ci\n" .. word .. "\n", said)
+  end
+  local built = assert(Fs.read(runner_of(tmp) .. "/ci-stage/built"))
+  assert(built == "built: build --host -o cmd/ci cmd/ci\n", built)
+  assert((assert(Fs.read(runner_of(tmp) .. "/ci-stage/cmd/ci/ci.do"))) == runner_of(tmp) .. "/entry")
   local stage = runner_of(tmp) .. "/ci-stage/"
   assert(assert(Fs.status(stage .. "cmd/ci/main.tl")).exists and assert(Fs.status(stage .. "internal/ci/fixtures/one.tl")).exists)
   assert((assert(Fs.read(tmp .. "/path"))) == runner_of(tmp) .. "/bin\n")
   assert(not assert(Fs.status(tmp .. "/env")).exists, "the caches are named unasked")
   local again = staged(tmp, {})
-  assert(not again.ok and (again.stderr or ""):find("/bin/cosmic-driver exists already", 1, true) ~= nil, again.stderr)
+  assert(not again.ok and (again.stderr or ""):find("/bin/cosmic-ci exists already", 1, true) ~= nil, again.stderr)
 end
 
 local function test_a_leg_s_steps_are_pointed_at_its_caches(tmp: string)
