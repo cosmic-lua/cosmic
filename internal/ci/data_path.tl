@@ -1,6 +1,6 @@
 --- Where the JSON data files beside the driver's modules are. The driver
---- is run by its own path ([`Launch.driver`]: cmd/ci/main.tl, or a test's
---- host program of it placed in cmd/ci/), so the files are found in its project
+--- is run by its own path ([`Launch.driver`]: cmd/ci/main.tl, or
+--- its program beside that), so the files are found in its project
 --- from any directory; a run with no such path (a test's worker) reads
 --- them below the working directory, the project's root.
 local Fs = require("cosmic.fs")

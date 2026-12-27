@@ -1,6 +1,6 @@
 // The person's desktop.tl: it runs from the start, anew when it is saved, hears of its keys and lays out the windows. Needs `node desktop/serve.mjs`.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{
-const t=await L.open(L.dir+'/startup',{viewport:{width:1300,height:800}}),{p}=t;await t.idle();
+fs.rmSync(L.dir+'/startup',{recursive:true,force:true});const t=await L.open(L.dir+'/startup',{viewport:{width:1300,height:800}}),{p}=t;await t.idle();
 const until=async(does,want)=>{let got;for(let i=0;i<200;i++){got=JSON.stringify(await does());if(got===JSON.stringify(want))return;await p.waitForTimeout(100);}assert.equal(got,JSON.stringify(want));};
 const file=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);
 const log=word=>p.evaluate(word=>tab.desk.log().map(one=>one.text).filter(one=>one.includes(word)),word),runs=()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.words[0]==='desktop.tl').length);

@@ -4,14 +4,15 @@
 ---     COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME="$RUNNER_TEMP/cache" bin/cosmic-bootstrap --standalone internal/ci/stage.tl [zig-cache | gate]
 ---
 --- bin/cosmic-bootstrap fetched and verified the pinned release into that cache, where bin/zig finds it again. This
---- writes two wrappers, two lines each, of the entry point that it prints: `cosmic-driver` runs that, and
---- `cosmic-ci <command>` runs cmd/ci/main.tl on it. Both are parts of the checkout's tree, so the
---- pin runs the driver from a copy of cmd/ci/ and internal/ci/ alone, $RUNNER_TEMP/ci-stage, made again each time
---- (internal/build/fix/pinned_ci.tl checks the same copy locally).
+--- writes the wrapper `cosmic-ci <command>`, which runs the CI driver. The driver is a part of the checkout's tree, and the
+--- release refuses cosmic's own tree as a project, so what is built is a copy of cmd/ci/ and internal/ci/ alone,
+--- $RUNNER_TEMP/ci-stage, made again each time (internal/build/fix/pinned_ci.tl checks the same copy locally). The job's
+--- first `cosmic-ci` builds the program cmd/ci there with the release, some 6 s where the job restored no compiles
+--- before it and 0.6 s where it did, and every later one runs that program, in some 20 ms.
 ---
 --- `zig-cache` also points the job's later steps at the caches the platform job restores.
 --- `gate`, for the job that runs after every other, stages internal/ci/gate.tl and the modules of internal/ci/ it requires alone, and
---- `cosmic-ci <command>` runs that: the pin compiles all that is staged, some 6 s for the whole of internal/ci/.
+--- `cosmic-ci <command>` runs that from source: a build of the whole driver would take the 6 s.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -73,30 +74,34 @@ function Stage.main(argv: {string}): integer
   local driver = (found.stdout or ""):gsub("\n$", "")
   local bin = temp .. "/bin"
   assert(Fs.mkdirs(bin))
-  for _, wrapper in ipairs({ "cosmic-driver", "cosmic-ci" }) do
-    local there, _ = sys.lstat(bin .. "/" .. wrapper)
-    assert(there == nil, bin .. "/" .. wrapper .. " exists already")
-  end
+  local wrapper = bin .. "/cosmic-ci"
+  local there, _ = sys.lstat(wrapper)
+  assert(there == nil, wrapper .. " exists already")
   -- The pin's project is the directory it runs in, with the links in its path resolved, and a project that holds
   -- cosmic/ is refused: so a real copy, not a link, of the driver's directories alone, at a path that does
   -- not change, since the pin keys its build directory by it.
   local stage = temp .. "/ci-stage"
   assert(Fs.remove_tree(stage))
-  local program = "cmd/ci/main.tl"
+  -- A wrapper, not a link, so the path of the entry point is one a shell reads once, quoted.
+  local lines = { "#!/bin/sh", "set -e", "cd " .. quoted(stage) }
   if mode == "gate" then
-    program = "internal/ci/gate.tl"
     assert(Fs.mkdirs(stage .. "/internal/ci"))
     stage_module("gate.tl", stage .. "/internal/ci")
+    lines[#lines + 1] = "exec " .. quoted(driver) .. ' internal/ci/gate.tl "$@"'
   else
     for _, name in ipairs({ "cmd", "internal" }) do
       assert(Fs.mkdirs(stage .. "/" .. name))
       assert(Fs.copy_tree(name .. "/ci", stage .. "/" .. name .. "/ci"))
     end
+    -- The cosmic the program runs its verbs on (internal/ci/launch.tl).
+    assert(Fs.write(stage .. "/cmd/ci/ci.do", driver))
+    -- What the build says is no part of what a command prints. It fails for any file of the stage that does not compile,
+    -- a test among them, and has then written the program all the same where that needs none of them: such a file is
+    -- the suite's and the tree check's to refuse, and stops no job here.
+    lines[#lines + 1] = "[ -x cmd/ci/ci ] || " .. quoted(driver) .. " build --host -o cmd/ci cmd/ci >&2 || [ -x cmd/ci/ci ]"
+    lines[#lines + 1] = 'exec cmd/ci/ci "$@"'
   end
-  -- Wrappers, not links, so the path of the entry point is one a shell reads once, quoted.
-  assert(Fs.write(bin .. "/cosmic-driver", "#!/bin/sh\nexec " .. quoted(driver) .. " \"$@\"\n", 0x1ed))
-  assert(Fs.write(bin .. "/cosmic-ci", "#!/bin/sh\ncd " .. quoted(stage) .. " && exec " .. quoted(driver) .. " " .. program ..
-      " \"$@\"\n", 0x1ed))
+  assert(Fs.write(wrapper, table.concat(lines, "\n") .. "\n", 0x1ed))
   assert(Fs.append((assert(Env.get("GITHUB_PATH"), "GITHUB_PATH is not set")), bin .. "\n"))
   if mode == "zig-cache" then
     assert(Fs.append((assert(Env.get("GITHUB_ENV"), "GITHUB_ENV is not set")), caches(temp)))

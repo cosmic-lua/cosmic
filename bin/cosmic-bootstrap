@@ -196,8 +196,9 @@ verified() {
 # the same run, and only if internal/ci/bootstrap-files.txt lists it: `check-islands`
 # (internal/ci/README.md) type-checks exactly those on the pinned release. The one other
 # way a file reaches the release, `<file>` alone, builds the tree around it,
-# which is how CI runs its own driver (`cosmic-ci`, cmd/ci/main.tl in a copy of
-# it and internal/ci/ staged outside the checkout, internal/ci/stage.tl), and
+# which is how CI's gate runs its two commands (internal/ci/gate.tl in a copy
+# staged outside the checkout, internal/ci/stage.tl), how a local check runs
+# the driver (internal/build/fix/pinned_ci.tl), and
 # eval/agent its evals from eval/: projects the pinned release checks as a
 # whole. It is allowed for a file under the checkout's eval/ and refused for
 # any other of the checkout, internal/ci/ among them: internal/ci/ is a part of cosmic's own

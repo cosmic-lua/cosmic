@@ -4,9 +4,9 @@
 # The pinned CI driver, for a job that runs it: restores the bootstrap
 # cache, keyed by internal/ci/cosmic-driver.pin, then runs
 # internal/ci/stage.tl on it: bin/cosmic-bootstrap checks what was restored
-# against the pin and fetches it where it is missing, and stage.tl puts it
-# on the job's PATH as cosmic-driver, with the CI driver as cosmic-ci (run
-# on it from a staged copy). A job uses it after its checkout,
+# against the pin and fetches it where it is missing, and stage.tl puts
+# the CI driver on the job's PATH as cosmic-ci, a program the first use
+# builds on it from a staged copy. A job uses it after its checkout,
 # as one step; one that later asks whether the driver is there gives it
 # `id: driver` and reads its outcome.
 #

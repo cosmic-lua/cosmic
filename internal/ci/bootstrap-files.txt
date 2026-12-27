@@ -19,5 +19,4 @@ eval/solve.tl
 eval/summarize.tl
 internal/ci/run_local.tl
 internal/ci/address_sanitizer.tl
-internal/ci/leg_container.tl
 internal/ci/stage.tl

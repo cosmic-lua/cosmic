@@ -1044,17 +1044,15 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
       end
     end
     -- What a step runs on the pinned release: bin/cosmic-bootstrap, and the file it is given, each from where the step
-    -- starts. `cosmic-driver` runs one of the job's checkout too, from internal/ci/ or its root.
+    -- starts.
     for before, named in (run or ""):gmatch("([%w_./%-]+) %-%-standalone ([%w_./%-]+)") do
       local base = directory(step, holders)
       local file = normal(base .. "/" .. named)
       assert(walk.checkout, where .. " runs " .. file .. " before any checkout")
       assert(holds(walk.sparse, file), where .. "'s sparse checkout does not hold " .. file)
-      if before ~= "cosmic-driver" then
-        local bootstrap = normal(base .. "/" .. before)
-        assert(bootstrap == "bin/cosmic-bootstrap", where .. " runs " .. file .. " on " .. bootstrap)
-        assert(holds(walk.sparse, bootstrap), where .. "'s sparse checkout does not hold " .. bootstrap)
-      end
+      local bootstrap = normal(base .. "/" .. before)
+      assert(bootstrap == "bin/cosmic-bootstrap", where .. " runs " .. file .. " on " .. bootstrap)
+      assert(holds(walk.sparse, bootstrap), where .. "'s sparse checkout does not hold " .. bootstrap)
       walk.files[#walk.files + 1] = file
     end
   end
@@ -1334,8 +1332,6 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
           if run:match("^cosmic%-ci place%-tree$") ~= nil then moves[#moves + 1] = i end
           if run:find("cosmic-ci place-tree restore", 1, true) ~= nil then
             backs[#backs + 1] = i
-          elseif run:find("cosmic-driver ", 1, true) ~= nil then
-            last_driver = i
           end
         end
         if step.uses == DRIVER or step.uses == LEG_SETUP then last_driver = i end
@@ -2233,8 +2229,7 @@ local function test_cis_tests_run_in_the_suites_alone()
     assert(name ~= "driver", "a job checks the pinned driver apart from the tree's suite")
     for _, s in ipairs(job.steps) do
       local run = s.run or ""
-      assert(run:find("cosmic-driver test cosmic_ci", 1, true) == nil and run:find("cosmic-driver test ci", 1, true) == nil and
-          run:find("--check-types cosmic_ci", 1, true) == nil and run:find("--check-types ci", 1, true) == nil,
+      assert(run:find(" test internal/ci", 1, true) == nil and run:find("--check-types internal/ci", 1, true) == nil,
         name .. " runs internal/ci/'s tests on the pinned driver, apart from the tree's suite")
     end
   end

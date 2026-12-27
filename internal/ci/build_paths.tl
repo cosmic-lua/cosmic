@@ -22,7 +22,7 @@ local directories: mut {string:string} = {}
 --- A command line of the driver that is already running, past its
 --- launcher where it has one, with `words` after it, and the environment
 --- and descriptors to start it with (`values` added to the launcher's).
---- A host program of the driver, as a test runs it, has no launcher to
+--- The driver's program (internal/ci/launch.tl) has no launcher to
 --- go past: the line starts the cosmic [`Launch.cosmic`] names.
 --- `words` never begin `--standalone`: a file run standalone by the driver's own path is no check
 --- of bin/cosmic-bootstrap's, so the two callers that do it ([`BuildPaths.directory`], and check-islands, which
@@ -31,7 +31,7 @@ function BuildPaths.driver(words: {string}, values: {string:string}): BuildPaths
   assert(words[1] ~= "--standalone", "BuildPaths.driver does not run a file standalone; see its comment")
   local cosmic = Launch.cosmic()
   if cosmic ~= nil then
-    -- A host program of the driver relaunches itself, not cosmic.
+    -- The driver's program relaunches itself, not cosmic.
     return { argv = { cosmic, table.unpack(words) }, env = values, fds = {} }
   end
   local argv, env, fds = Proc.relaunch_command(words, values, nil, false)
