@@ -42,7 +42,7 @@ local function follow(to: string)
   if file == nil then return end
   local name = file:sub(2)
   lost = if Fs.stat(place(name)) == nil then "There is no file " .. name .. "." else "" end
-  if lost == "" then Ui.open(name) end
+  if lost == "" then Ui.open("./" .. name) end
 end
 
 Ui.run{

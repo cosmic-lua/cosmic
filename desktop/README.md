@@ -114,7 +114,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
   was, which says why. The window of files and that of search run before they are opened, but not
-  on a phone, so that its window shows at once; the person's own waits for them. [`tests/files.cjs`] tests this. To make another
+  on a phone, so that its window shows at once: the person's own too. [`tests/files.cjs`] tests this.
+  No app is special: what one may open (`opens` in [`app.js`]) is the same for each, whoever wrote it, and a site there is asked about by `reach` in
+  [`agent.js`], as each connection of a program is. [`tests/same.cjs`] tests this. To make another
   window such an app, write it in `apps/`, link it in the page's `apps/`, and name it in `OWN` of [`app.js`].
 - Cmd-F, or Ctrl-F, finds words in the window in front ([`find.js`]). It marks them by the browser's highlight API, so nothing in the window
   changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. With Shift it is the window of search,
@@ -354,6 +356,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/open.cjs`]: tests/open.cjs
 [`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
+[`tests/same.cjs`]: tests/same.cjs
 [`tests/secret.cjs`]: tests/secret.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs

@@ -1,7 +1,7 @@
 // The talk of a window, as /dev/windows/ID/session gives it: a line of JSON for each message, as `cosmic agent show --json` prints it.
 // Whoever reads gets those that are there, then each as it comes, until the talk is read anew, as after a terminal went on with it.
 //
-// The window that shows it gets more: what else happens in the talk (`tells` in chat.js), and the words as they come.
+// An app that follows it gets more: what else happens in the talk (`tells` in chat.js), and the words as they come.
 
 /** Leaves out the bytes of a picture or a file, which a reader of lines has no use for. */
 function slim(name, value) { return name === 'data' && this.type === 'base64' ? '' : value; }
