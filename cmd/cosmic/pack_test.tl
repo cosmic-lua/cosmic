@@ -202,6 +202,11 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   local moved = invoke.run({ "pack", tmp .. "/h", "--bom", "list" }, { cwd = tmp })
   assert(moved.code == 2 and moved.stderr:find("`cosmic bom <list|licenses|cyclonedx> <file>`", 1, true) ~= nil,
     moved.stderr)
+  -- A page takes the portable one, and nothing else with it.
+  local of_host = invoke.run({ "pack", tmp .. "/h", "--page", tmp .. "/none" }, { cwd = tmp })
+  assert(of_host.code ~= 0 and of_host.stderr:find("--with launcher", 1, true) ~= nil, of_host.stderr)
+  local changed = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/none", "--rebase" }, { cwd = tmp })
+  assert(changed.code == 2 and changed.stderr:find("--page writes a folder", 1, true) ~= nil, changed.stderr)
   -- Standard output holds the binary alone; what refresh says goes to stderr.
   local piped = invoke.run({ "pack", tmp .. "/p", "-o", "-", "--cacert", bundle }, { cwd = tmp })
   assert(piped.code == 0 and piped.stdout:sub(1, 10) == "#!/bin/sh\n", piped.stderr)
@@ -316,4 +321,21 @@ local function test_a_host_core_compressed_otherwise_is_laid_out_again()
   local without = assert(artifact.portable_of(host, never, { "linux-aarch64", "macos-arm64" }))
   assert(states(without.bytes) == "launcher runs, linux-x86_64 placeholder, linux-aarch64 carried, macos-arm64 carried, wasi-wasm32 placeholder",
     states(without.bytes))
+end
+
+--- A page gets the core for wasm, the database and the scripts, and a program without that core gives none.
+local function test_a_page_gets_what_it_runs_the_program_from(tmp: string)
+  local portable = portable_program()
+  assert(pack.page(portable, tmp .. "/site") == 5)
+  local split = assert(artifact.split(portable))
+  assert(Fs.read(tmp .. "/site/program.db") == split.database and Fs.read(tmp .. "/site/launcher.bin") == split.head)
+  assert(Fs.read(tmp .. "/site/core.wasm") == assert(artifact.core_of(split.head, "wasi-wasm32", decode)).bytes)
+  assert(assert(Fs.read(tmp .. "/site/host.mjs")):find("export class Host", 1, true) ~= nil)
+  assert(Fs.write(tmp .. "/p", portable))
+  local ran = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/again" }, { cwd = tmp })
+  assert(ran.code == 0 and Fs.read(tmp .. "/again/launcher.bin") == split.head, ran.stderr)
+  assert(assert(Fs.read(tmp .. "/again/worker_http.mjs")):find("export class Incoming", 1, true) ~= nil)
+  local fewer = assert(pack.repack(portable, {}, { "wasi-wasm32" }, "linux-x86_64")).bytes
+  local none, why = pack.page(fewer, tmp .. "/none")
+  assert(none == nil and why ~= "", why)
 end

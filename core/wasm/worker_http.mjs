@@ -1,6 +1,6 @@
 // HTTP between a program and what is around it, in the words of HTTP/1.1, with one exchange a connection. At Cloudflare (worker.mjs) that is a
-// request that came for the program's own server (`ask`), and one that the program makes of another (`fetched`); a page has the second alone,
-// which kernel.js makes with `Incoming` and `lines`.
+// request that came for the program's own server (`ask`), and one that the program makes of another (`fetched`); a page makes its own
+// of the second with `Incoming` and `lines`.
 
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true});
 /** The headers of one connection, which the next one has of its own. */
