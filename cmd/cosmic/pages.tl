@@ -1,7 +1,7 @@
 --- What cosmic says of itself as pages of the web, one for each address that a person may be sent to: a module
 --- (`docs/cosmic.csv`), a code of the checker (`errors/nil_not_allowed`), a guide (`guides/sql`) and a verb (`help/test`), with a list
 --- of each kind (`docs`). They hold what `cosmic docs` and `cosmic help` say of the same name, read from the database that
---- a cosmic carries. `cosmic desktop` serves them ([`cmd/cosmic/desktop.tl`]), and desktop/programs.sh writes them for
+--- a cosmic carries. `cosmic desktop` serves them ([`cmd/cosmic/desktop_site.tl`]), and desktop/programs.sh writes them for
 --- the published site.
 ---
 --- A page is text that is there at once: it needs no script and does not start the desktop. Each is made as Markdown, which

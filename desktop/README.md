@@ -226,6 +226,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   beside the files, whose size has a limit. `desk measure` shows where the time went, and `desk measure sql='SELECT …'` asks for anything else; agents and
   apps have the same call. It holds no line that was typed, no name of a host or a file, but for the person's own programs and apps, and no text of an error, and it stays in this browser:
   `cosmic desktop download` and `cosmic desktop store` leave it out. A program of the person's, a file `.tl`, tells of itself by [`cosmic.measure`], through the file `/dev/measure` that [`program.js`] takes for it. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
+- `bin/cosmic desktop/dev.tl` serves the desktop of this tree at http://localhost:8088 while a person edits it, after a boot with `-Dboot-cores=all`. A saved
+  stylesheet takes the place of the old one, any other file of the page loads it again, and so does a module of Teal, which is compiled
+  and put in the program once all that were saved compile: under two seconds from a save to a prompt. What does not compile is shown on the page. A box on the page
+  keeps notes in `notes.jsonl` here. It needs no `programs.sh` and no Node.
+  [`tests/dev.cjs`] tests it, by hand, as it edits the tree.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `site.tl` lays out the site.
   [`_redirects`] beside the page says which file answers an address, for Cloudflare, `serve.mjs` and `cosmic desktop`. The workflow [`desktop.yml`] does both on main, and puts
   the site at use.cosmic.as where the tests pass ([`cloudflare/`](cloudflare/README.md)); no one publishes by hand.
@@ -340,6 +345,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/compose.cjs`]: tests/compose.cjs
 [`tests/composewide.cjs`]: tests/composewide.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
+[`tests/dev.cjs`]: tests/dev.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
