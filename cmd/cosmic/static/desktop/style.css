@@ -106,6 +106,10 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .tags { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 8px; background: var(--bar); border-bottom: 1px solid var(--line); } .tags button { padding: 2px 9px; border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font: 12px/1.6 var(--mono); color: var(--link); } .tags input { flex: 1; min-width: 0; padding: 2px 9px; font: 12px/1.6 var(--mono); }
 .window .tag { padding: 4px 8px; color: var(--faint); font-size: 16px; line-height: 1; } .window:not(.front) .tag { visibility: hidden; }
 .window :is(.seek, .pencil) { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body .picture)) .seek, .window:not(.front) .pencil { visibility: hidden; }
+/* What a press beside the windows opens: menu.js. */
+#menu { inset: auto; margin: 0; padding: 5px; max-height: calc(100% - 16px); max-width: min(420px, calc(100% - 16px)); overflow-y: auto; border: 1px solid var(--edge); border-radius: 9px; background: var(--bar); box-shadow: 0 14px 40px rgb(0 0 0 / .6); }
+#menu button { display: block; width: 100%; min-width: 140px; padding: 4px 12px; border-radius: 5px; text-align: left; overflow-wrap: anywhere; font: 13px/1.6 var(--mono); color: var(--text); } #menu button:is(:hover, :focus-visible) { background: var(--pick); color: var(--ink); outline: none; }
+#begin { position: absolute; top: 40%; left: 50%; translate: -50%; padding: 8px 18px; border: 1px solid var(--edge); border-radius: 8px; background: var(--bar); color: var(--link); } #begin[hidden], .gazing #begin { display: none; }
 /* The pen, and what it drew: marks.js. A question of the page lies under no mark. */
 #marks, .marks { user-select: none; -webkit-user-select: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; font-family: var(--sans); stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 1px #000); } #marks { z-index: 2147481000; } body:is(.asking, .gazing) :is(#marks, .marks), .whole .marks { display: none; } .term { position: relative; } .term > .marks { filter: none; } .term > .marks [data-mark] { filter: drop-shadow(0 0 1px #000); } .marks text::highlight(found-now) { fill: #ffde80; }
 .pen :is(#marks, .marks) [data-mark] > * { pointer-events: visiblePainted; } #draw { position: absolute; right: 12px; bottom: 10px; padding: 4px; color: var(--faint); }
@@ -261,7 +265,7 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
 #said .about { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; padding-left: 9px; border-left: 3px solid var(--blue); font: 14px/1.4 var(--mono); color: var(--soft); } #said .about[hidden] { display: none; } #said .about span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #said .about button { min-width: 44px; min-height: 44px; }
 #said textarea { display: block; width: 100%; min-height: 62px; max-height: 40vh; padding: 4px; border: 0; outline: 0; resize: none; font: 20px/1.4 var(--sans); color: var(--ink); background: none; } #said .bad { margin: 0 4px 10px; font-size: 14px; color: var(--bad); } #said .bad:empty { display: none; }
 #said .do { display: flex; gap: 8px; margin: 0; } #said .do button { min-width: 62px; min-height: 48px; border-radius: 10px; } #said .do button:not(.main) { border: 1px solid var(--edge); } #said .do .main { flex: 1; } #said .ear.on { background: var(--bad); color: #0a0a0a; font: 600 14px var(--mono); } #said .who { margin: 10px 4px 0; font-size: 13px; color: var(--soft); }
-#windows .new { gap: 8px; padding-top: 10px; border: 0; } #windows .new button { flex: 1; min-height: 46px; padding: 0; border: 1px solid var(--edge); border-radius: 8px; font-size: 14px; color: var(--link); }
+#windows .new { flex-wrap: wrap; gap: 8px; padding-top: 10px; border: 0; } #windows .new button { flex: 1 0 28%; min-width: 0; min-height: 46px; padding: 0 6px; overflow-wrap: anywhere; border: 1px solid var(--edge); border-radius: 8px; font-size: 14px; color: var(--link); }
 @media (hover: none) { button:not(.main):hover { background: none; } }
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   .pens .nears { display: none; }
@@ -279,6 +283,7 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
   .window .close { min-width: 44px; font-size: 22px; } .window .tag { display: none; } .tags button { padding: 8px 12px; font-size: 14px; } .tags input { font-size: 16px; } .window :is(.seek, .pencil) { padding: 13px 11px; } 
   /* The bar of a chat has room for its name, its model and the close button, clear of the microphone: a new chat is in the list of windows, and the notes stand above the message. */
   .window:has(.told) > header > :is(.pencil, .fresh, .noted) { display: none; }
+  #menu button { min-height: 44px; font-size: 15px; }
   body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
   body:not(.typing) #words { display: flex; touch-action: pan-x; }
   /* While the keyboard is open, the text has the room. */

@@ -50,7 +50,7 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  // A browser that is made wide with the form open keeps what was written.
  await p.evaluate(()=>tab.desk.view('foo.md'));await until(buttons,'Comment');await write.tap();await field.fill('wide');await p.setViewportSize({width:1100,height:812});await wait(400);at=await box('#remark');assert(at.x>=8&&at.x+at.width<=1092&&at.y>=8&&at.width<400,JSON.stringify(at));assert.equal(await field.inputValue(),'wide');await p.setViewportSize({width:402,height:812});await wait(400);at=await box('#remark');assert.deepEqual([at.x,at.width],[0,402]);await form.getByRole('button',{name:'Drop this remark'}).tap();await shut();
  // A terminal has no such row where nothing is lit.
- await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.main)));await wait(500);assert.equal(await buttons(),'');
+ await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.key==='terminal 1')));await wait(500);assert.equal(await buttons(),'');
  // What is lit there has its buttons above the lines that a tap offers, which stay in reach.
  await t.run('echo > lost.tl');await t.run('ls');await p.evaluate(()=>{document.activeElement.blur();});await p.locator('#words').waitFor();await p.evaluate(()=>{const one=document.querySelector('.front .term');one.scrollTop-=200;});await until(buttons,/Comment/);const words=await box('#words');await until(async()=>Math.round((at=await box('#selected')).y+at.height),Math.round(words.y));await shot('terminal');
  await t.ctx.close();console.log('ok');process.exit();
