@@ -37,7 +37,7 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await list.evaluate(node=>node.hidePopover());await t.p.evaluate(()=>{self.met=[];for(const what of ['pointerdown','mousedown','click'])document.querySelector('#desk').addEventListener(what,()=>met.push(what),true)});await t.p.locator('#all').tap();
  await list.waitFor();await t.p.touchscreen.tap(200,60);assert.equal(await list.isVisible(),false);await t.p.waitForTimeout(400);assert.deepEqual(await t.p.evaluate(()=>met),[]);
  // A window that closes while the list stands is not shown by its row.
- await t.type('open files');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='Files');await t.p.locator('#all').tap();
+ await t.type('open files');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='Files');await t.p.locator('#all').tap();await list.waitFor();
  await t.p.evaluate(()=>[...document.querySelectorAll('.window')].find(w=>w.querySelector('h2').textContent==='sky.tl').querySelector('.close').click());await list.getByRole('button',{name:'sky.tl',exact:true}).tap();
  assert(await list.isVisible());assert.deepEqual((await rows()).map(text=>text.trim()),['Terminal','Terminal 2','Files']);assert.equal(await t.p.locator('.window.front').count(),1);
  // Whose a window is stays in sight beside a long name, whatever desktop.css says; so does the button, and what is behind stays there.
