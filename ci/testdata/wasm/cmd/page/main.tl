@@ -395,6 +395,10 @@ local function main(words: {string}): integer
   local held = assert(Worker.run(set, "print(1)", { cwd = "/", seconds = 5, modules = {}, policy = { grants = {} } }))
   print("held " .. tostring(held["ok"]) .. " " .. tostring(held["output"]))
   Worker.close(set)
+  -- The second takes the place of the first by its name.
+  assert(Fs.write("/data/note", "one"))
+  assert(Fs.write("/data/note", "two"))
+  assert(Fs.read("/data/note") == "two")
   local db <close> = assert(Sqlite.open("/data/visits.db", { writable = true }))
   assert(db:exec("CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY); INSERT INTO visits DEFAULT VALUES"))
   print("visits " .. tostring(assert(db:one("SELECT count(*) FROM visits")):as_text(1)))

@@ -976,7 +976,7 @@ export class SharedFiles {
   /** Has the storage take the database whose journal at `path` goes away, which is what ends a change: whoever has it go has the
    *  database for itself. */
   settle(path) {
-    const db = path.endsWith('-journal') ? this.named.get(path.slice(0, -8)) : undefined;
+    const db = path?.endsWith('-journal') ? this.named.get(path.slice(0, -8)) : undefined;
     if (db) this.gather(() => { db.save(); this.named.get(path)?.save(); });
   }
   /** Runs `save`, and commits what it wrote as one. */
