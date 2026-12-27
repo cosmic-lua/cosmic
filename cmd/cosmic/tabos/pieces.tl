@@ -1,4 +1,4 @@
---- The pieces of a text that a press on what is selected goes through, from a word to a block. What a piece is, is a pattern
+--- The pieces of a text, from a word to a block: those that one press after another goes through, and the blocks that are lit one after another. What a piece is, is a pattern
 --- with a name ([`Open.Size`]): those here, and those of the person's `open.tl`, which come before them.
 
 local Open = require("cosmic.open")
@@ -143,6 +143,105 @@ function Pieces.next(yours: {Open.Size}, text: string, start: integer, stop: int
     end
   end
   return more or least
+end
+
+--- The next smaller piece within the bytes `start` to `stop` of `text`, which are lit: the largest one at the place before byte `at` that is a part of them,
+--- or nil where they are the smallest. Where `stop` is before `start`, it is the smallest one at the place.
+function Pieces.less(yours: {Open.Size}, text: string, start: integer, stop: integer, at: integer, prose: boolean): Pieces.Piece?
+  if stop < start then return Pieces.next(yours, text, start, stop, at, prose) end
+  local lit <const> = trimmed(text, { name = "", start = start, stop = stop }) or { name = "", start = start, stop = stop }
+  local less: Pieces.Piece? = nil
+  local sizes, count = all_of(yours, prose)
+  for index, size in ipairs(sizes) do
+    local piece = if index <= count then near(text, size, at) else piece_at(text, size, at) end
+    if piece ~= nil and piece.start >= lit.start and piece.stop <= lit.stop and piece.stop - piece.start < lit.stop - lit.start and (less == nil or piece.stop - piece.start > less.stop - less.start) then
+      less = piece
+    end
+  end
+  return less
+end
+
+--- What the place before byte `at` names: a name, or else the word there; nil where there is none.
+function Pieces.named(text: string, at: integer): string?
+  for _, name in ipairs({ "Name", "Word" }) do
+    for _, size in ipairs(OWN) do
+      local piece = if size.name == name then near(text, size, at) else nil end
+      if piece ~= nil then return text:sub(piece.start, piece.stop) end
+    end
+  end
+  return nil
+end
+
+--- The most lines of a block that is lit, and about the most bytes of one of prose, whose lines are the window's.
+local LINES_MOST <const>, PROSE_MOST <const> = 8, 640
+
+--- The lines of `text` that are not empty, and in prose the sentences of each.
+function Pieces.lines(text: string, prose: boolean): {Pieces.Piece}
+  local out: mut {Pieces.Piece} = {}
+  local pattern = Regex.compile([[(?:\d+[.)] +)?[^\s][^\n]*?(?:[.?!]["')”’]*(?:\s|$)|$)]], "m")
+  local start, stop = text:find("[^\n]+")
+  while start ~= nil and stop ~= nil do
+    local line <const> = text:sub(start, stop)
+    if not prose or pattern == nil then
+      local piece = trimmed(text, { name = "Line", start = start, stop = stop })
+      if piece ~= nil then out[#out + 1] = piece end
+    else
+      for match in pattern:find_all(line) do
+        local piece = trimmed(line, { name = "Sentence", start = match.start, stop = match.stop })
+        if piece ~= nil then
+          out[#out + 1] = { name = "Sentence", start = piece.start + start - 1, stop = piece.stop + start - 1 }
+        end
+      end
+    end
+    start, stop = text:find("[^\n]+", stop + 1)
+  end
+  return out
+end
+
+--- Whether a block ends between the lines `one` and `after` of `text`: an empty line is between them, or `after` is a line of the prompt or, in prose, an item of a list.
+local function parted(text: string, one: Pieces.Piece, after: Pieces.Piece, prose: boolean): boolean
+  local between <const>, begins <const> = text:sub(one.stop + 1, after.start - 1), text:sub(after.start, after.stop)
+  if between:find("\n[^\n]*\n") ~= nil or begins:find("^~[^\n]* %$ ") ~= nil or begins:find("^~[^\n]* ✦ ") ~= nil then
+    return true
+  end
+  return prose and between:find("\n", 1, true) ~= nil and (begins:find("^%s*[-*•] ") ~= nil or begins:find("^%s*%d+[.)] ") ~= nil)
+end
+
+--- The blocks of `text`, one of which is lit: lines with none empty between them, at most [`LINES_MOST`] of them, and in prose a paragraph, or some sentences of a long
+--- one. A line of the prompt begins one, and with `rows` each line is one. Where `yours` has a size with the name Block, they are what its pattern matches.
+function Pieces.blocks(yours: {Open.Size}, text: string, prose: boolean, rows: boolean): {Pieces.Piece}
+  local out: mut {Pieces.Piece} = {}
+  for _, size in ipairs(yours) do
+    local pattern = if size.name == "Block" and size.match ~= "" then Regex.compile(size.match) else nil end
+    if pattern ~= nil then
+      for match in pattern:find_all(text) do
+        local took = if pattern.group_count > 0 then match:span(1) else { start = match.start, stop = match.stop } end
+        local piece = if took ~= nil and took.stop >= took.start then trimmed(text, { name = "Block", start = took.start, stop = took.stop }) else nil end
+        if piece ~= nil then out[#out + 1] = piece end
+      end
+      if #out > 0 then return out end
+    end
+  end
+  if rows then return Pieces.lines(text, false) end
+  -- The lines from `run` to `last` are of one block, but for its length.
+  local all <const> = Pieces.lines(text, prose)
+  local run = 1
+  while run <= #all do
+    local last = run
+    while last < #all and not parted(text, all[last]!, all[last + 1]!, prose) do last = last + 1 end
+    while run <= last do
+      local left <const> = last - run + 1
+      -- One line is not left alone.
+      local to = run + (if left == LINES_MOST + 1 then left // 2 else math.min(LINES_MOST, left) end) - 1
+      if prose then
+        to = run
+        while to < last and all[to + 1]!.stop - all[run]!.start < PROSE_MOST do to = to + 1 end
+      end
+      out[#out + 1] = { name = "Block", start = all[run]!.start, stop = all[to]!.stop }
+      run = to + 1
+    end
+  end
+  return out
 end
 
 --- How long `text` is as JavaScript counts it: two for a character past U+FFFF, and one for any other.

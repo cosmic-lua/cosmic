@@ -111,7 +111,8 @@ local class Desk
   end
 
   --- The piece that a press on what is selected in the page selects next. The text is `before`, what is selected, in two parts, `left` and `right` of the
-  --- place of the press, and `after`. The piece is a pair of lengths from the start of all four, as JavaScript counts them.
+  --- place of the press, and `after`. The piece is a pair of lengths from the start of all four, as JavaScript counts them. With `less` it is the next smaller one, and
+  --- the answer has what the place names too.
   function sizes_of(self, ask: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
     local before, left, right, after = ask["before"], ask["left"], ask["right"], ask["after"]
     if not (before is string) or not (left is string) or not (right is string) or not (after is string) then
@@ -119,9 +120,39 @@ local class Desk
     end
     local Pieces = require("cmd.cosmic.tabos.pieces")
     local text = before .. left .. right .. after
-    local got = Pieces.next(self.sizes, text, #before + 1, #before + #left + #right, #before + #left + 1, ask["prose"] == true)
-    if got == nil then return {} end
-    return { piece = Json.array({ Pieces.units(text:sub(1, got.start - 1)), Pieces.units(text:sub(1, got.stop)) }) }
+    local start, stop, at, prose = #before + 1, #before + #left + #right, #before + #left + 1, ask["prose"] == true
+    local less = ask["less"] == true
+    local got = if less then Pieces.less(self.sizes, text, start, stop, at, prose) else Pieces.next(self.sizes, text, start, stop, at, prose) end
+    local out: mut {string: Json.Value} = {}
+    if less then out["name"] = Pieces.named(text, at) or "" end
+    if got ~= nil then
+      out["piece"] = Json.array({ Pieces.units(text:sub(1, got.start - 1)), Pieces.units(text:sub(1, got.stop)) })
+    end
+    return out
+  end
+
+  --- The blocks and the lines of a text of the page, one of which is lit: where each begins and ends, one after another, as JavaScript counts. In `prose` the lines are
+  --- sentences, and each line of a table, by the name of its file, is a block.
+  function lit(self, ask: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
+    local text, name = ask["text"], Json.string_of(ask["name"]) or ""
+    if not (text is string) then return nil, Failure.new("lit takes a text") end
+    local Pieces = require("cmd.cosmic.tabos.pieces")
+    local function places(pieces: {Pieces.Piece}): {Json.Value}
+      local out: mut {Json.Value} = {}
+      local byte, units = 0, 0
+      for _, piece in ipairs(pieces) do
+        for _, to in ipairs({ piece.start - 1, piece.stop }) do
+          units = if to < byte then Pieces.units(text:sub(1, to)) else units + Pieces.units(text:sub(byte + 1, to)) end
+          byte = to
+          out[#out + 1] = units
+        end
+      end
+      return out
+    end
+    local prose = ask["prose"] == true
+    return {
+      blocks = Json.array(places(Pieces.blocks(self.sizes, text, prose, name:find("%.[ct]sv$") ~= nil))), lines = Json.array(places(Pieces.lines(text, prose))),
+    }
   end
 
   --- The page where a person signs in to OpenRouter.
@@ -359,6 +390,8 @@ local class Desk
       return { headers = Json.array(out), secret = got.secret }
     elseif what == "sizes" then
       return self:sizes_of(ask)
+    elseif what == "lit" then
+      return self:lit(ask)
     elseif what == "tap" then
       return self:meant("tap", ask)
     elseif what == "meant" then
