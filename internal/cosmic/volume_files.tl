@@ -129,6 +129,8 @@ local class VolumeFiles
   locks: string?
   --- The file that holds the last commits; nil in memory.
   log: string?
+  --- The database's own file, absolute and with no link on the way; nil for one in memory.
+  source: string?
   --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
   held_locks: mut {integer: mut {Holder: boolean}}
   --- How many descriptors of this process each file has.
@@ -569,9 +571,9 @@ end
 
 Module.EBUSY = EBUSY
 
---- The files of `db`, with the fields `device`, `locks` and `log` as given.
-function Module.new(db: Files, device: integer, locks: string?, log: string?): VolumeFiles
-  return { db = db, device = device, locks = locks, log = log, held_locks = {}, opens = {}, claims = {} }
+--- The files of `db`, which is the file `source` or in memory, with the fields `device` and `log` as given.
+function Module.new(db: Files, device: integer, source: string?, log: string?): VolumeFiles
+  return { db = db, device = device, source = source, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, opens = {}, claims = {} }
 end
 
 --- Makes the root of a new volume.

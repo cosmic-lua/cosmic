@@ -340,8 +340,18 @@ static struct {
  * the command line as a table whose slot 0 is the program's own name. It
  * returns nothing for a module that is no function. Every step here can
  * raise -- building the command line on memory, if on nothing else -- so it
- * runs under lua_pcall, and a raise is an uncaught error like any other. */
+ * runs under lua_pcall, and a raise is an uncaught error like any other.
+ *
+ * Where the program that started this one had volumes mounted, cosmic.volume
+ * mounts them as it loads: before the main module, which may be on one. A
+ * program that does not hold that module has none. */
 static int enter_main (lua_State *L) {
+  if (getenv("COSMIC_VOLUMES") != NULL) {
+    lua_pushcfunction(L, cosmic_store_run);
+    lua_pushliteral(L, "cosmic.volume");
+    lua_newtable(L);
+    lua_call(L, 2, 0);
+  }
   lua_createtable(L, entry.argc, 1);
   for (int i = 0; i < entry.argc; i++) {
     lua_pushstring(L, entry.argv[i]);
