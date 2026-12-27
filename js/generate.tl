@@ -42,12 +42,13 @@ local function build(library: Types.Library, at: string): string
   return read(at .. "/out/js")
 end
 
---- What a page waits for beside the main module: to say the version, run a chunk or a file, check a file, and start a shell. [`js/check.mjs`] holds
---- the list to those: a module that one of them requires and that is not here comes late.
+--- What a page waits for beside the main module: to say the version, run a chunk or a file, check a file, start a shell, and serve programs as a
+--- machine. [`js/check.mjs`] holds the list to those: a module that one of them requires and that is not here comes late.
 local FIRST <const>: {string} = {
   "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version", "cmd.cosmic.eval", "internal.build.chunk_requires", "internal.build.standalone",
   "internal.build.pipeline", "lang.check.entry", "cmd.cosmic.verb_list", "cmd.cosmic.verb_help", "cmd.cosmic.tree_root", "cmd.cosmic.check",
   "cmd.cosmic.help.check", "cmd.cosmic.sh", "cmd.cosmic.help.sh", "internal.build.bare", "internal.build.line_editor", "internal.shell.session",
+  "cmd.cosmic.machine", "cmd.cosmic.help.machine",
 }
 
 --- Writes this cosmic, named as the commit of the tree, in the folder `dir`.

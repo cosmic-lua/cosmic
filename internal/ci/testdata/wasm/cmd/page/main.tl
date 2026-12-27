@@ -114,6 +114,20 @@ local function family(): integer
   return 0
 end
 
+--- Three children that make pipes at the same time, where each has a worker.
+local function pipes(): integer
+  local made = 0
+  Poll.run(function()
+    for _ = 1, 3 do
+      Poll.spawn(function()
+        if child("pipe", { timeout_ns = Clock.seconds(20) }).ok then made = made + 1 end
+      end)
+    end
+  end)
+  print("pipes of " .. tostring(made))
+  return 0
+end
+
 --- The name of the errno a call failed with; "allowed" where it did not.
 local function named(errno?: integer): string
   if errno == nil then return "allowed" end
@@ -367,6 +381,21 @@ local function main(words: {string}): integer
   if word == "tries" then return tries() end
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
+  if word == "pipes" then return pipes() end
+  if word == "pipe" then
+    for i = 1, 300 do
+      local pipe = assert(sys.pipe())
+      assert(sys.write(pipe.writer, tostring(i)))
+      assert(assert(sys.read(pipe.reader, 16)) == tostring(i))
+      assert(sys.close(pipe.reader))
+      assert(sys.close(pipe.writer))
+    end
+    return 0
+  end
+  if word == "computes" then
+    print("computes")
+    while true do end
+  end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.
   local turns = 0
