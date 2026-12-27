@@ -77,6 +77,15 @@ local function test_a_name_that_was_typed_leads_to_its_addresses()
   assert(of("me:1@example.com/", false, true) == "https://me:1@example.com/", of("me:1@example.com/", false, true))
 end
 
+local function test_what_goes_to_the_api_of_github_follows_it()
+  for origin, follows in pairs({ ["https://api.github.com"] = true, ["https://api.github.com:8443"] = false, ["https://example.com"] = false }) do
+    local got = assert(Ways.send({ origin = origin, path = "/repos/o/r", headers = {}, keyed = false, inside = false }, function(_: string): string
+      return ""
+    end))
+    assert(got.follows == follows, origin)
+  end
+end
+
 local function test_the_token_goes_to_the_api_of_github_alone()
   local api, bearer = "https://api.github.com", "Bearer " .. Ways.GITHUB
   for _, path in ipairs({ "/user", "/graphql", "/repos/o/r/git/refs/heads/a%2Fb" }) do

@@ -167,6 +167,8 @@ local record Ui
     options?: {string}
     --- whether a box has its tick, or a button stands out
     on?: boolean
+    --- whether typing goes to a field: see [`Ui.FieldOptions`]
+    focus?: boolean
     --- whether a button cannot be pressed, or an editor leaves a long line whole
     off?: boolean
     --- how full a meter is, or where a slider stands, from 0 to 1
@@ -225,6 +227,9 @@ local record Ui
     change?: function(text: string)
     --- called with the text as Enter is pressed; a `long` one has a new line instead
     enter?: function(text: string)
+    --- whether typing goes to it: it has the caret as the person opens the window, and what they type while no field of the
+    --- window has it goes there, from the first letter on. A window has one such field, and [`Ui.App`]'s `key` hears no letters then
+    focus?: boolean
   end
 
   record OpenOptions
@@ -367,6 +372,7 @@ function Ui.field(label: string, value: string, opts: Ui.FieldOptions): Ui.Node
     text = label,
     hint = opts.hint,
     takes = opts.takes,
+    focus = opts.focus,
     value = value,
     does = function(event: string, text: string)
       if event == "change" and change ~= nil then change(text) end
@@ -408,8 +414,9 @@ function Ui.column(parts: {Ui.Node}): Ui.Node
 end
 
 --- Parts one below the other, of which more come at the end, as in a talk or a log. The window shows its end at first, and a reader who is there
---- stays there as more come. One who went up stays where they read. Have it be the last part of the window, and give
---- each part in it a key: see [`Ui.keyed`].
+--- stays there as more come. One who went up stays where they read. Have it be the last part of the window but for one: what
+--- comes after it, in the same column, stays in sight at the lower end, such as [`Ui.message`]. Give each part in it a key:
+--- see [`Ui.keyed`].
 function Ui.feed(parts: {Ui.Node}): Ui.Node
   return { kind = "feed", kids = parts }
 end
@@ -522,6 +529,14 @@ function Ui.surface(about: string, height: integer, draw: function(pen: Ui.Pen, 
   }
 end
 
+--- The box of a message: a field that grows, with Send, and a microphone where the browser can write down what is said. `send` is
+--- called with the text as the person presses Send or Enter; Shift-Enter makes a new line. Typing goes there while no field has the caret,
+--- as with `focus` in [`Ui.FieldOptions`]. The desktop keeps its text, so the box is empty once that is sent, and nothing that is typed
+--- is lost while the app is at work or starts again. A window has one at most.
+function Ui.message(send: function(text: string)): Ui.Node
+  return { kind = "message", does = function(_: string, text: string) send(text) end }
+end
+
 --- `node`, known by `key` among the parts beside it. Give the parts of a list keys of their own where some come and go:
 --- a caret or a tick then stays with its part, and not with its place.
 function Ui.keyed(key: string, node: Ui.Node): Ui.Node
@@ -540,6 +555,7 @@ local record Drawn
   takes?: string
   options?: {string}
   on?: boolean
+  focus?: boolean
   off?: boolean
   part?: number
   height?: integer
@@ -644,6 +660,7 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfac
     takes = node.takes,
     options = if options ~= nil then mapped(options, String.as_utf8) else nil end,
     on = node.on,
+    focus = node.focus,
     off = node.off,
     part = node.part,
     height = node.height,
@@ -741,7 +758,7 @@ end
 
 --- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
 --- `Ui.desk("shell", { line = "ls" })` runs a line in a terminal. The windows are files, in `/dev/windows`. `cosmic docs desktop-apps` lists
---- them. "agent" and "tell" cost money: each press of a button, of Enter in a field, or of Ctrl-S in an editor, pays for one of them at most, in the 5 seconds
+--- them. "agent" and "tell" cost money: each press of a button, of Enter in a field, of Send in a message, or of Ctrl-S in an editor, pays for one of them at most, in the 5 seconds
 --- after it. Nil and a [`Failure`] where the
 --- desktop refused it, or there is none.
 function Ui.desk(what: string, args?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)

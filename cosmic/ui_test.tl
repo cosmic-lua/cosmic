@@ -173,6 +173,26 @@ local function test_files_and_time_come_before_the_view()
   assert(heard(Ui.window(often), "{}").every == 1)
 end
 
+local function test_a_field_that_typing_goes_to_says_so()
+  local function draw(): Ui.Node
+    return Ui.column{ Ui.field("Find", "", { focus = true }), Ui.field("Note", "", { long = true }) }
+  end
+  local window = Ui.window({ title = "Test", draw = draw })
+  local view = Json.decode_object(Ui.hear(window, "{}")!)!
+  local kids = Json.array_of(Json.object_of(view["root"])!["kids"])!
+  assert(Json.object_of(kids[1])!["focus"] == true and Json.object_of(kids[2])!["focus"] == nil)
+end
+
+local function test_a_message_is_sent_as_it_was_written()
+  local sent = ""
+  local window = Ui.window({ title = "Test", draw = function(): Ui.Node
+    return Ui.message(function(text: string) sent = text end)
+  end })
+  local _ = Ui.hear(window, "{}")!
+  local _ = Ui.hear(window, '{"view": 1, "node": 1, "event": "send", "value": "two\\nlines", "count": 1}')!
+  assert(sent == "two\nlines")
+end
+
 local function test_a_key_comes_before_the_view()
   local seen = ""
   local function draw(): Ui.Node return Ui.text(seen) end

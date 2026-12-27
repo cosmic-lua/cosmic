@@ -15,7 +15,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
   the file `key`, or, once `cosmic desktop lock` has run, sealed by a passkey ([`lock.js`]) in the file `lock`. So a lock changes these two alone. A store
   from before this that no passkey locks is not opened: the page offers to start over.
-- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and takes what you write. What is said is drawn by an app, [`apps/chat.tl`], which follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
+- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and gives it what you write. An app, [`apps/chat.tl`], has the whole window, with the box of the message, and yours takes its place as that of any window does. It follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
+  The box is the page's ([`message.js`]), and the app only places it: so what the person writes stays whatever the app does, and what they send there is what auto mode hears. [`tests/whose.cjs`] tests it.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
   the question is kept in the window's folder until they say something. The list in its bar holds the models that
   `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
@@ -28,10 +29,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary, for every program and whoever started it: `connect` in `kernel.js`
   has the person say yes to a host before the first connection there, and the page asks before an agent opens a site. `cosmic agent` alone has the hosts of its models
   unasked, and with the keys that the tab keeps: what an agent starts spends none. A redirect that a program meets is asked about too, once for each host that leads elsewhere,
-  as the browser does not say where. No command is refused to an agent. Auto mode is on until `cosmic desktop hosts auto off`: the
+  as the browser does not say where; but what `git` or a token asks of GitHub's API follows it unasked, a push too, as to a repository with a new name. No command is refused to an agent. Auto mode is on until `cosmic desktop hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
-  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
+  said no to. The page tells the model what the person wrote by a way of its own (`wrote` in `agent.js`), and nothing else that is said in a chat counts as that. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
   a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic desktop feedback` is, and nothing goes before the person sends it. A yes of the person's is for every program: the secret `hosts` keeps
   it, `cosmic desktop hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
@@ -164,7 +165,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
   cannot write one database. Six work at a time, and they write 40 messages
   to one another before the person must do something for them, as each costs money. So an app writes to an agent only after the
-  person pressed a button in it, or Enter in a field, one `agent` or `tell` for each press, which [`views.js`] tells. The program of a chat ends a minute after its last turn, until the next.
+  person pressed a button in it, Enter in a field, or Send in a message, one `agent` or `tell` for each press, which [`views.js`] tells. The program of a chat ends a minute after its last turn, until the next.
 - [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
 - On a phone ([`phone.js`]) one window has the whole screen. Its title bar lies at the bottom, with a button that counts the windows. That
@@ -296,6 +297,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
+[`message.js`]: ../cmd/cosmic/static/desktop/message.js
 [`net.js`]: ../cmd/cosmic/static/desktop/net.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
@@ -349,6 +351,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/voice-chip.cjs`]: tests/voice-chip.cjs
 [`tests/voice.cjs`]: tests/voice.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
+[`tests/whose.cjs`]: tests/whose.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`times.js`]: ../cmd/cosmic/static/desktop/times.js
 [`Ui.surface`]: ../cosmic/ui.tl

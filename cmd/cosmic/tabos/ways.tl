@@ -48,6 +48,8 @@ local record Sent
   headers: {{string}}
   --- Whether the key of a model is in it: it is led nowhere else then.
   secret: boolean
+  --- Whether it goes on with no question to where the site leads: GitHub's API leads to the new name of a repository, and to where it keeps archives and logs.
+  follows: boolean
 end
 
 local record Ways
@@ -193,7 +195,7 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
   for name, value in pairs(more) do
     out[#out + 1] = { name, value }
   end
-  return { headers = out, secret = secret }
+  return { headers = out, secret = secret, follows = asked.origin == Ways.GIT_API }
 end
 
 return Ways
