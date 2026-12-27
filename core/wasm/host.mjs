@@ -542,7 +542,7 @@ class PooledBytes {
     this.dirty.set(number, bytes);
     this.pool.dirty.add(this);
     this.size = Math.max(this.size, number * BLOCK + bytes.length);
-    if (++this.pool.waiting > DIRTY_MOST) this.pool.commit();
+    if (++this.pool.waiting > DIRTY_MOST && !this.pool.gathers) this.pool.commit();
   }
   read(into, at) {
     let done = 0;
@@ -608,7 +608,7 @@ export class PrivateFiles {
    *  in its place, or a file cut short. */
   static async open(name, {key, module, spare = 32, wait = 0}) {
     const files = new PrivateFiles();
-    Object.assign(files, {title: name, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, closed: false,
+    Object.assign(files, {title: name, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, gathers: false, closed: false,
       cipher: await Cipher.open(key, module), dirty: new Set()});
     const root = await navigator.storage.getDirectory();
     files.directory = await root.getDirectoryHandle(name, {create: true});
@@ -816,7 +816,7 @@ const SHARED = {size: 0, changes: 2, turn: 3, table: 4}, LOCKS = 64, HOLDER = 2 
 /** The bytes of a file that programs in several workers read and write at a time, with their locks, in memory that all of them
  *  have. The worker that keeps the file makes them with `hold`, out of the bytes that it has; another takes `message` of them and has
  *  the same by `from`. A block comes from the storage when one first reads it, which the holder does: another worker has it do so
- *  by `ask`, a function that returns once the holder's `answer` to its words has. */
+ *  by `ask`, a function that gives the holder's `answer` its words, waits, and returns what that did. */
 export class SharedBytes {
   static hold(bytes, {most = 2 ** 32} = {}) {
     const blocks = Math.ceil(most / SHARED_BLOCK), bits = Math.ceil(blocks / 32), tables = 32 + 16 * LOCK_WORDS;
@@ -844,10 +844,11 @@ export class SharedBytes {
       if (this.bytes) this.load(block); else this.ask({load: block});
     }
   }
-  /** What the holder does for another worker: it brings a block and some that follow, or keeps what was written. */
+  /** What the holder does for another worker: it brings a block and some that follow, or keeps what was written, for the process
+   *  `flush`. It returns whether that is done: a program that writes a database now holds up the second, until it is through. */
   answer({load, flush}) {
     if (load !== undefined) this.need(load * SHARED_BLOCK, (load + 16) * SHARED_BLOCK);
-    if (flush) this.flush();
+    return flush === undefined || (this.keep?.(flush) ?? true);
   }
   load(block) {
     const at = block * SHARED_BLOCK, bytes = new Uint8Array(Math.min(SHARED_BLOCK, this.message.stored - at));
@@ -870,8 +871,8 @@ export class SharedBytes {
     // Marked on both sides, as the holder may take the marks, or this worker may be ended, in between.
     this.mark(at, end);
     this.data.set(from, at);
-    this.mark(at, end);
     for (let size = this.size; size < end; size = this.size) Atomics.compareExchange(this.longs, 0, BigInt(size), BigInt(end));
+    this.mark(at, end);
     this.changed();
     return from.length;
   }
@@ -891,23 +892,32 @@ export class SharedBytes {
       this.need(size, before);
       this.data.fill(0, size, before);
     }
-    this.mark(Math.min(size, before), Math.max(size, before));
     Atomics.store(this.longs, 0, BigInt(size));
+    this.mark(Math.min(size, before), Math.max(size, before));
     this.changed();
   }
-  flush() { if (this.ask) this.ask({flush: true}); else this.keep?.(); }
+  /** Has the storage take what the process `pid` wrote. The holder cannot wait for a program of another worker that writes. */
+  flush(pid = 0) {
+    if (!this.ask) { if (!this.answer({flush: pid})) refuse(E.BUSY); } else while (!this.ask({flush: pid})) Atomics.wait(this.words, SHARED.changes, this.changes, 1);
+  }
   /** Hands what changed to the bytes this holds. */
   save() {
-    const size = this.size;
-    if (size < this.bytes.size) this.bytes.resize(size);
-    for (let word = 0; word * 32 * SHARED_BLOCK < size; word++) {
+    if (this.size < this.bytes.size) this.bytes.resize(this.size);
+    for (let word = 0; word * 32 * SHARED_BLOCK < this.size; word++) {
       if (!Atomics.load(this.dirty, word)) continue;
-      const bits = Atomics.exchange(this.dirty, word, 0);
-      for (let bit = 0; bit < 32; bit++) {
-        const at = (32 * word + bit) * SHARED_BLOCK;
-        if (bits & (1 << bit) && at < size) this.bytes.write(this.data.slice(at, Math.min(at + SHARED_BLOCK, size)), at);
-      }
+      // The size is read after the marks are taken: a block past it is one that a program is adding, and stays marked.
+      const bits = Atomics.exchange(this.dirty, word, 0), size = this.size;
+      let left = bits;
+      try {
+        for (let bit = 0; bit < 32; bit++) {
+          const at = (32 * word + bit) * SHARED_BLOCK;
+          if (!(bits & (1 << bit)) || at >= size) continue;
+          this.bytes.write(this.data.slice(at, Math.min(at + SHARED_BLOCK, size)), at);
+          left &= ~(1 << bit);
+        }
+      } finally { if (left) Atomics.or(this.dirty, word, left); }
     }
+    const size = this.size;
     if (size > this.bytes.size) this.bytes.resize(size);
   }
   /** Runs `work` on the locks, a list, while no other worker has them, and puts what it returns in their place.
@@ -931,7 +941,8 @@ export class SharedBytes {
       Atomics.notify(this.words, SHARED.turn);
     }
   }
-  /** Ends the turn of the process `pid`, whose worker was ended, and lets go of its locks. */
+  /** Ends the turn of the process `pid`, whose worker was ended, and lets go of its locks. Those of flock(2) are an open file's,
+   *  whose number the holder gives, and go as it closes that. */
   ended(pid) {
     Atomics.compareExchange(this.words, SHARED.turn, pid, 0);
     this.locks(HOLDER, list => list.filter(lock => lock.owner !== pid));
@@ -939,17 +950,19 @@ export class SharedBytes {
 }
 
 /** A store ([`PrivateFiles`]) some of whose files are databases that programs in several workers have open at a time: those at
- *  `databases`, and the journal beside each, are [`SharedBytes`]. What was written to one goes to the storage as the store
- *  commits, unless a program is writing in it then: a later commit takes it. */
+ *  `databases`, the journal beside each and the files that `cosmic.volume` has beside it for the locks of its files are
+ *  [`SharedBytes`]. What was written to one goes to the storage as the store commits, unless a program is writing in it then: a
+ *  later commit takes it. */
 export class SharedFiles {
   constructor(store, {databases, most}) { Object.assign(this, {store, databases, most, named: new Map()}); }
   get low() { return this.store.low; }
   refill() { return this.store.refill(); }
-  shares(path) { return this.databases.some(name => path === name || path === name + '-journal'); }
+  guards(path) { return this.databases.some(name => path.startsWith(name + '-lock-')); }
+  shares(path) { return this.guards(path) || this.databases.some(name => path === name || path === name + '-journal'); }
   share(path, bytes) {
     if (!this.shares(path)) return bytes;
-    const shared = SharedBytes.hold(bytes, {most: this.most});
-    shared.keep = () => this.commit();
+    const shared = SharedBytes.hold(bytes, {most: this.guards(path) ? 2 ** 20 : this.most});
+    shared.keep = pid => !this.commit(pid).includes(shared);
     this.named.set(path, shared);
     return shared;
   }
@@ -960,39 +973,57 @@ export class SharedFiles {
   }
   held(bytes) { return bytes instanceof SharedBytes ? bytes.bytes : bytes; }
   chmod(bytes, mode) { this.store.chmod(this.held(bytes), mode); }
+  /** Has the storage take the database whose journal at `path` goes away, which is what ends a change: whoever has it go has the
+   *  database for itself. */
+  settle(path) {
+    const db = path.endsWith('-journal') ? this.named.get(path.slice(0, -8)) : undefined;
+    if (db) this.gather(() => { db.save(); this.named.get(path)?.save(); });
+  }
+  /** Runs `save`, and commits what it wrote as one. */
+  gather(save) {
+    this.store.gathers = true;
+    try { save(); } finally { this.store.gathers = false; }
+    this.store.commit();
+  }
   move(bytes, from, to) {
     this.commit();
+    this.settle(from);
     this.store.move(this.held(bytes), from, to);
     if (this.named.get(from) === bytes) this.named.delete(from);
     if (bytes instanceof SharedBytes) this.named.set(to, bytes);
   }
   remove(bytes, path) {
+    this.settle(path);
     this.store.remove(this.held(bytes), path);
     for (const [name, one] of this.named) if (one === bytes) this.named.delete(name);
   }
   release(bytes) { this.store.release(this.held(bytes)); }
-  /** Whether everything went to the storage. */
-  commit() {
-    let all = true;
-    for (const name of this.databases) {
-      const db = this.named.get(name), journal = this.named.get(name + '-journal');
-      if (!db) continue;
-      // As a reader of the database does (SQLite's "Database File Locking"): while it reads, no program writes in the file, and
-      // the journal at most begins the change to come.
-      try {
-        db.locks(HOLDER, list => locked(locked(list, HOLDER, 'r', PENDING, PENDING + 1), HOLDER, 'r', PENDING + 2, PENDING + 512));
-      } catch (error) {
-        if (error.errno !== E.AGAIN) throw error;
-        all = false;
-        continue;
+  /** The files that did not go to the storage, as a program other than the process `pid`, which waits, is writing in them. */
+  commit(pid = 0) {
+    const left = [];
+    this.gather(() => {
+      for (const [path, db] of this.named) {
+        if (path.endsWith('-journal') && this.named.has(path.slice(0, -8))) continue;
+        if (this.guards(path)) { db.save(); continue; }
+        const both = [db, this.named.get(path + '-journal')].filter(one => one);
+        // As a reader of the database does (SQLite's "Database File Locking"): while it reads, no program writes in the file, and
+        // the journal at most begins the change to come.
+        try {
+          db.locks(HOLDER, list => {
+            const others = locked(list.filter(lock => lock.owner !== pid), HOLDER, 'r', PENDING, PENDING + 1);
+            return [...locked(others, HOLDER, 'r', PENDING + 2, PENDING + 512), ...list.filter(lock => lock.owner === pid)];
+          });
+        } catch (error) {
+          if (error.errno !== E.AGAIN) throw error;
+          left.push(...both);
+          continue;
+        }
+        try {
+          for (const one of both) one.save();
+        } finally { db.locks(HOLDER, list => list.filter(lock => lock.owner !== HOLDER)); }
       }
-      try {
-        db.save();
-        journal?.save();
-      } finally { db.locks(HOLDER, list => list.filter(lock => lock.owner !== HOLDER)); }
-    }
-    this.store.commit();
-    return all;
+    });
+    return left;
   }
   close() { this.commit(); this.store.close(); }
 }
@@ -1635,7 +1666,7 @@ export class Host {
         if (open.rights !== undefined) u64(at + 8, open.rights & 0x1fffffffn);
       },
       fd_fdstat_set_flags: (fd, flags) => { (this.descriptors.get(fd) ?? refuse(E.BADF)).flags = flags; },
-      fd_sync: fd => { (this.descriptors.get(fd) ?? refuse(E.BADF)).node?.bytes?.flush(); }, fd_datasync: fd => table.fd_sync(fd),
+      fd_sync: fd => { (this.descriptors.get(fd) ?? refuse(E.BADF)).node?.bytes?.flush(this.pid); }, fd_datasync: fd => table.fd_sync(fd),
       fd_advise: () => {}, fd_allocate: (fd, at, length) => {
         const {node} = this.file(fd, ALLOCATES), size = place(at) + place(length);
         if (size > node.bytes.size) { node.bytes.resize(size); touched(node); }

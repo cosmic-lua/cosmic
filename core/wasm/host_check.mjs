@@ -19,7 +19,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {Worker} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
-import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedFiles} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedFiles, locked} from './host.mjs';
 import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
@@ -656,7 +656,7 @@ function blobs() {
 const counting = `
 import {parentPort, workerData} from 'node:worker_threads';
 const {SharedBytes, locked} = await import(workerData.host), {messages, pid, turns, answers} = workerData;
-const asks = file => what => { const before = Atomics.load(answers, pid); parentPort.postMessage({file, what}); Atomics.wait(answers, pid, before); };
+const asks = file => what => { const before = Atomics.load(answers, pid); parentPort.postMessage({file, what}); Atomics.wait(answers, pid, before); return Atomics.load(answers, 8 + pid) === 1; };
 const [db, journal] = messages.map((message, file) => SharedBytes.from(message, asks(file)));
 const lock = (kind, start, end) => { for (;;) try { return db.locks(pid, list => locked(list, pid, kind, start, end)); } catch (error) { if (error.errno !== 6) throw error; Atomics.wait(answers, 0, 0, .2); } };
 const bytes = new Uint8Array(8192), count = new DataView(bytes.buffer), P = 0x40000000;
@@ -664,8 +664,9 @@ for (let i = 0; i < turns; i++) {
   lock('w', P, P + 512);
   db.read(bytes, 0); journal.write(bytes, 0);
   count.setUint32(0, count.getUint32(0) + 1);
-  db.write(bytes, 0); db.write(bytes, 100000 + 8192 * (i % 20)); journal.resize(0);
-  if (i % 40 === 0) db.flush();
+  db.write(bytes, 0); db.write(bytes, 100000 + 8192 * (i % 20)); journal.write(bytes, 8192 * (i % 9)); journal.resize(0);
+  if (i % 40 === 0) db.flush(pid);
+  if (i % 40 === 20) { lock('u', P, P + 512); db.flush(pid); }
   lock('u', P, P + 512);
 }
 parentPort.postMessage({});`;
@@ -689,7 +690,7 @@ async function shares() {
       worker.on('error', reject);
       worker.on('message', ({file, what}) => {
         if (!what) return resolve();
-        [db, journal][file].answer(what);
+        Atomics.store(answers, 8 + pid, [db, journal][file].answer(what) ? 1 : 0);
         Atomics.add(answers, pid, 1);
         Atomics.notify(answers, pid);
       });
@@ -697,7 +698,7 @@ async function shares() {
     return {worker, done};
   };
   let commits = 0;
-  const timer = setInterval(() => { if (files.commit()) commits++; }, 2);
+  const timer = setInterval(() => { if (!files.commit().length) commits++; }, 2);
   await Promise.all([1, 2, 3].map(pid => start(pid, 400).done));
   // One that never ends, but for the page.
   const last = start(4, Infinity);
@@ -705,7 +706,7 @@ async function shares() {
   await last.worker.terminate();
   db.ended(4); journal.ended(4);
   clearInterval(timer);
-  assert.ok(files.commit() && commits > 0);
+  assert.ok(files.commit().length === 0 && commits > 0);
   const whole = contents(db), count = new DataView(whole.buffer).getUint32(0);
   assert.ok(count > 1200, `${count} turns`);
   assert.equal(whole[299999], first[299999]);
@@ -714,8 +715,56 @@ async function shares() {
   assert.deepEqual(contents(files.list().find(file => file.path === '/a.db').bytes), whole);
   files.close();
 }
+/** A shared database that is written whole, more than waits for a commit elsewhere, is at each stop as before or as after, and is
+ *  there before its journal goes. */
+async function sharesStops() {
+  const open = async () => new SharedFiles(await PrivateFiles.open('stopped', sealed), {databases: ['/a.db'], most: 2 ** 28});
+  const P = 0x40000000, size = 5 * 2 ** 20;
+  for (const removes of [false, true]) {
+    for (let calls = 0, done = false; !done; calls += 200 + random(900)) {
+      pools.clear();
+      let files = await open();
+      const db = files.create('/a.db', 'file'), journal = files.create('/a.db-journal', 'file');
+      db.write(new Uint8Array(size).fill(1), 0);
+      journal.write(new Uint8Array(9000).fill(1), 0);
+      files.commit();
+      storage.calls = calls;
+      try {
+        if (removes) db.locks(7, list => locked(list, 7, 'w', P, P + 512));
+        db.write(new Uint8Array(size).fill(2), 0);
+        if (removes) files.remove(journal, '/a.db-journal'); else files.commit();
+        done = true;
+      } catch (error) { if (!storage.stopped) throw error; }
+      afterStop(true);
+      files = await open();
+      const now = new Map(files.list().map(file => [file.path, contents(file.bytes)])), whole = now.get('/a.db');
+      assert.ok(whole.length === size && whole.every(byte => byte === whole[0]), `a stop after ${calls} calls`);
+      assert.ok(whole[0] === 2 || (!done && now.get('/a.db-journal')?.length === 9000), `the journal went first, after ${calls} calls`);
+      files.close();
+    }
+  }
+  // A program that writes holds up a sync of another, not its own; a database with another name is kept, and so are the locks' files.
+  pools.clear();
+  let files = await open();
+  const db = files.create('/a.db', 'file');
+  assert.ok(files.create('/a.db-lock-9', 'file').message);
+  assert.ok(!files.create('/b.db', 'file').message);
+  db.locks(7, list => locked(list, 7, 'w', P, P + 512));
+  db.write(Buffer.from('one'), 0);
+  assert.throws(() => db.flush(8), error => error.errno === 10);
+  assert.ok(!db.answer({flush: 8}) && db.answer({flush: 7}));
+  db.ended(7);
+  files.move(db, '/a.db', '/moved.db');
+  db.write(Buffer.from('two'), 0);
+  db.flush(8);
+  files.store.close();
+  files = await open();
+  assert.equal(Buffer.from(contents(files.list().find(file => file.path === '/moved.db').bytes)).toString(), 'two');
+  files.close();
+}
 
 await shares();
+await sharesStops();
 /** What a program asks by https of a page, whose `fetch` is not Cloudflare's: Node's is as a browser's, but for a redirect that it
  *  does not follow, of which a browser says nothing. */
 async function asks() {
