@@ -62,7 +62,7 @@ local HTTPS_ALONE <const> = "a web page reaches the public by https alone"
 
 local function test_a_connection_goes_the_way_that_is_said_or_nowhere(tmp: string)
   local keys = assert(Home.open(tmp))
-  assert(keys:write("secret.github", "github_pat_x"))
+  assert(keys:write("secret.github", "a sign-in"))
   local function config(allowed: string): string
     return "[Interface]\nPrivateKey = " .. Codec.base64(Key.generate("x25519").secret) .. "\nAddress = 10.77.0.2/32\nDNS = 10.77.0.1, home.test\n\n" ..
       "[Peer]\nPublicKey = " .. Codec.base64(Key.generate("x25519").public.bytes) .. "\nEndpoint = 127.0.0.1:9\nAllowedIPs = " .. allowed .. "\n"
@@ -75,6 +75,9 @@ local function test_a_connection_goes_the_way_that_is_said_or_nowhere(tmp: strin
     way, dialed = led(tmp, one[1]!, 80, one[2]!)
     assert(way == '{"way":"browser"}' and dialed:find(HTTPS_ALONE, 1, true) ~= nil, one[1]! .. ": " .. way .. dialed)
   end
+  -- No program signs in to GitHub by the desktop's own way there.
+  way, dialed = led(tmp, "cosmic-sign-in.cosmic-as.workers.dev", 443)
+  assert(way:find("is for the desktop alone", 1, true) ~= nil and dialed:find("is for the desktop alone", 1, true) ~= nil, way .. dialed)
   -- What the tunnel's config names is its own, for an agent too, which the person is asked about first.
   way, dialed = led(tmp, "nas.home.test", 80, "agent")
   assert(way == '{"way":"node"}' and dialed:find("it is not up", 1, true) ~= nil, way .. dialed)

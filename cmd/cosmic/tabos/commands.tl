@@ -5,6 +5,7 @@ local KeyWords = require("cmd.cosmic.agent_key_words")
 local Carry = require("cmd.cosmic.tabos.carry")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local type GithubDevice = require("cosmic.github_device")
 local Json = require("cosmic.json")
 local Keys = require("cosmic.agent.keys")
 local String = require("cosmic.string")
@@ -39,6 +40,8 @@ local record Desk
   sign_in: function(): (string) | (nil, Failure)
   --- The key that such a code, or a key, stands for.
   signed_in: function(pasted: string): (string) | (nil, Failure)
+  --- How the sign-in to GitHub asks: by the page, of the Worker that passes it on.
+  github: function(): GithubDevice.Options
 end
 
 --- What the page gives.
@@ -46,6 +49,8 @@ local record Asked
   read: verb_spec.Read
   --- The version of the page that runs, "" where it was not published as one.
   page: string
+  --- Whether the person typed the line, which no script and no agent did.
+  by_hand: boolean
   talk: Talk.Conversation
 end
 
@@ -159,12 +164,6 @@ local function tailscale(desk: Desk, asked: Asked): (string) | (nil, Failure)
   return ""
 end
 
---- Whether `text` has the form of a GitHub token.
-local function is_token(text: string): boolean
-  local rest = if String.starts_with(text, "github_pat_") then text:sub(12) else text:match("^gh[pous]_(.*)$") end
-  return rest ~= nil and #rest >= 20 and #rest <= 250 and rest:find("^[%w_]+$") ~= nil
-end
-
 --- Has the key of `id` that gave way to another be the one that is used, and that one be the last of those that wait.
 local function others(desk: Desk, id: string): (string) | (nil, Failure)
   local name = "secret." .. id
@@ -181,10 +180,34 @@ local function others(desk: Desk, id: string): (string) | (nil, Failure)
   return "The other key for " .. id .. " is in use.\n"
 end
 
+--- `cosmic agent key github`: signs in to GitHub by the code of cosmic's App, and keeps the sign-in.
+local function github(desk: Desk, talk: Talk.Conversation): (string) | (nil, Failure)
+  -- Opened when one signs in: what it brings is not to hold up a start.
+  local GithubSignIn = require("cosmic.agent.github_sign_in")
+  local _, over = talk:offer("")
+  if over ~= nil then return nil, over end
+  local got, why = GithubSignIn.ask(GithubSignIn.CLIENT, desk.github(), function(code: string, url: string)
+    talk:say(KeyWords.code(code))
+    talk:link(url)
+    talk:say(KeyWords.WAITS .. "\n")
+  end, function(): (true) | (nil, Failure)
+    -- It fails once the person gave the command up.
+    local there, gone = talk:lock()
+    if there == nil then return nil, gone end
+    return true
+  end)
+  if got == nil then return nil, Failure.new(KeyWords.refused(why.message)) end
+  local ok, unkept = desk.write("secret." .. Keys.GITHUB, got)
+  if ok == nil then return nil, unkept end
+  talk:say("Signed in, kept in " .. PLACE .. ". The `git` that you type in a terminal pushes and opens pull requests as you, where the App is installed: ")
+  talk:link(GithubSignIn.INSTALL)
+  return "\nPrograms and agents cannot use it.\n"
+end
+
 --- What the person gives as the key of `provider`: typed, or signed in for.
 local function given(desk: Desk, talk: Talk.Conversation, provider: string): (string) | (nil, Failure)
   talk:hush(true)
-  local begins = "g"
+  local begins = ""
   for _, one in ipairs(Ways.COMPANIES) do
     if one.id == provider then begins = one.begins end
   end
@@ -196,12 +219,8 @@ local function given(desk: Desk, talk: Talk.Conversation, provider: string): (st
       local page, lost = desk.sign_in()
       if page == nil then return nil, lost end
       url = page
-    elseif provider == Keys.GITHUB then
-      url = "https://github.com/settings/personal-access-tokens/new"
     end
-    local question = if provider == Keys.GITHUB then
-      "Paste a GitHub token, made at " .. url! .. " for the repositories to use, with Contents and Pull requests to write.\n\nWhat you paste is not shown. Then Enter:"
-      else KeyWords.question(provider, url) end
+    local question = KeyWords.question(provider, url)
     -- The address is a link in the page.
     if url ~= nil then
       local from, to = question:find(url, 1, true)
@@ -231,7 +250,7 @@ local function key(desk: Desk, asked: Asked): (string) | (nil, Failure)
   local line = asked.read.line
   local id, clear = line.words[1], line.set["--clear"] == true
   if line.values["--app"] ~= nil then
-    return Talk.refused("key: --app is not for the desktop, which takes a token of GitHub")
+    return Talk.refused("key: --app is not for the desktop, which signs in to GitHub by cosmic's own App")
   end
   if id == nil and not clear then
     local out: mut {string} = {}
@@ -244,7 +263,8 @@ local function key(desk: Desk, asked: Asked): (string) | (nil, Failure)
     for _, name in ipairs(Keys.PROVIDERS) do
       says(name)
     end
-    says(Keys.GITHUB)
+    local signed = KeyWords.row(Keys.GITHUB, if desk.read("secret." .. Keys.GITHUB) ~= "" then "signed in, kept in " .. PLACE else "" end)
+    out[#out + 1] = signed
     return table.concat(out)
   end
   if id == nil or not is_provider(id) then return Talk.refused(KeyWords.WANTS) end
@@ -257,14 +277,16 @@ local function key(desk: Desk, asked: Asked): (string) | (nil, Failure)
     end
     return KeyWords.FORGOTTEN
   end
+  if id == Keys.GITHUB then
+    -- An agent or a script could have the person enter a code at a time, or for an account, that they did not choose.
+    if not asked.by_hand then
+      return Talk.declined("key: only a person signs in to GitHub: type `cosmic agent key github` in a terminal")
+    end
+    return github(desk, asked.talk)
+  end
   local typed, unkept = given(desk, asked.talk, id)
   if typed == nil then return nil, unkept end
-  local fault: string?
-  if id == Keys.GITHUB then
-    fault = if is_token(typed) then nil else "it is no token of GitHub" end
-  else
-    fault = Keys.fault(id, typed)
-  end
+  local fault = Keys.fault(id, typed)
   if fault ~= nil then return nil, Failure.new(KeyWords.refused(fault)) end
   local ok, why = desk.write("secret." .. id, typed)
   if ok == nil then return nil, why end
@@ -402,8 +424,8 @@ function Commands.run(desk: Desk, asked: Asked): (string) | (nil, Failure)
   if command == "status" then return status(desk, asked) end
   if command == "update" then return update(desk, asked) end
   local name = asked.read.line.words[1] or ""
-  if not is_provider(name) then
-    return Talk.refused("key takes one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github")
+  if name == Keys.GITHUB or not is_provider(name) then
+    return Talk.refused("key takes one of " .. table.concat(Keys.PROVIDERS, ", "))
   end
   return others(desk, name)
 end

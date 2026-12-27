@@ -69,6 +69,10 @@ local class Network
   --- `git` with a token for GitHub. It fails where the store cannot be read, as the host may be a private one.
   function way(self, host: string, agent: boolean, git: boolean): (string) | (nil, Failure)
     if Ways.company(host) then return "browser" end
+    -- Else a program could have the person sign it in by the browser, and hold the token itself.
+    if host == Ways.SIGN_IN then
+      return nil, Failure.new(host .. " is for the desktop alone: type `cosmic agent key github` in a terminal")
+    end
     if git and host == "api.github.com" and self.keys:kept("secret.github") ~= "" then
       return "browser"
     end
