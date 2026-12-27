@@ -24,7 +24,8 @@ function HostName.under(host: string, domain: string): boolean
 end
 
 --- Whether `host` is this machine's or its own network's to name: an
---- address of the loopback, a private or a link-local network, or a name of one label or
+--- address of the loopback, a private or a link-local network, or the
+--- unspecified one (`0.0.0.0`, `::`), or a name of one label or
 --- under `localhost` or `local`. A number of one label (`134744072`) is
 --- not, as a resolver may read a public address in it.
 function HostName.is_local(host: string): boolean
