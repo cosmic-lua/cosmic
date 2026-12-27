@@ -134,9 +134,11 @@ export class Kernel {
   async bytes(path) { const file = await this.held(path); return file && new Uint8Array(await file.blob.arrayBuffer()); }
   /** The Blob of the file that `path` leads to, or with `raw` of a link itself, its mode, its type, when it changed and its number, or null. */
   async held(path, raw = false) {
-    try { return await this.cosmic('read', {path, raw}); } catch (error) {
-      if ((await this.cosmic('files')).files.some(file => file.path === path && (raw || file.mode !== LINK))) throw error;
-      return null;
+    const read = () => this.cosmic('read', {path, raw});
+    try { return await read(); } catch {
+      if (!(await this.cosmic('files')).files.some(file => file.path === path && (raw || file.mode !== LINK))) return null;
+      // A program may have made it since: only a second refusal is one.
+      return read();
     }
   }
   /** Writes `path` as a page that an agent drew: the files of the person's that this changed, by the names that `undo` takes. */
