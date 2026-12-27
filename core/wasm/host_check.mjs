@@ -407,6 +407,7 @@ made in the directory that moved true
 in one that is gone ENOENT
 run without its mode EACCES
 `]);
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['pipes']), [0, 'pipes of 3\n']);
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
     // The page's own request, once the program has printed that it waits for one.

@@ -261,7 +261,7 @@ const CALL_MOST = 1 << 20, CALL_BESIDE = 1 << 16;
 /** A program's worker, which runs this function's text alone. The program's calls go to its host: the bytes that they name are laid out in memory that
  *  both share, and the thread stands still until the host has answered. */
 function seat() {
-  let shapes, names, flags, words, bytes, memory, origin, program;
+  let shapes, names, flags, words, bytes, memory, origin, program, changed;
   /** The files that this program has sought in, which are plain files; and those of them, by their descriptors, that are its own database, whose bytes are here. */
   const plain = new Set(), read_here = new Set();
   /** The last seek, which the host is told of with the next call: `fd` is -1 for none. */
@@ -323,6 +323,21 @@ function seat() {
     }
     return 0;
   };
+  /** Asks of the descriptors in as many calls as the shared memory needs. A clock is told of where nothing else is. */
+  const polled = (list, to, count, at) => {
+    const most = 8192;
+    if (count <= most) return call('poll_oneoff', [list, to, count, at]);
+    let total = 0, clock = null;
+    for (let from = 0; from < count; from += most) {
+      const errno = call('poll_oneoff', [list + 48 * from, to + 32 * total, Math.min(most, count - from), at]);
+      if (errno) return errno;
+      const came = new DataView(memory.buffer).getUint32(at, true), first = to + 32 * total;
+      if (came === 1 && heap()[first + 10] === 0) clock ??= heap().slice(first, first + 32); else total += came;
+    }
+    if (total === 0 && clock) { heap().set(clock, to); total = 1; }
+    u32(at, total);
+    return 0;
+  };
   /** A sleep holds this thread alone. What is asked of descriptors too looks at them again and again, as only a sleep that cannot give the thread back does. */
   const poll = (list, to, count, at) => {
     const view = new DataView(memory.buffer);
@@ -335,7 +350,7 @@ function seat() {
     for (;;) {
       const left = until - now();
       if (!others && left > 0) Atomics.wait(idle, 0, 0, left);
-      const errno = call('poll_oneoff', [list, to, count, at]);
+      const errno = polled(list, to, count, at);
       if (errno || !others || until - now() <= 0 || new DataView(memory.buffer).getUint32(at, true) !== 1 || heap()[to + 10] !== 0) return errno;
       Atomics.wait(idle, 0, 0, Math.min(5, until - now()));
     }
@@ -353,7 +368,7 @@ function seat() {
     return 0;
   };
   const read = (fd, list, count, at) => {
-    if (sought.fd !== fd || !read_here.has(fd)) return call('fd_read', [fd, list, count, at]);
+    if (sought.fd !== fd || !read_here.has(fd) || Atomics.load(changed, 0)) return call('fd_read', [fd, list, count, at]);
     const view = new DataView(memory.buffer), to = heap(), start = sought.at;
     for (let one = list; one < list + 8 * count; one += 8) {
       const part = program.subarray(sought.at, sought.at + view.getUint32(one + 4, true));
@@ -399,20 +414,21 @@ function seat() {
     return status;
   };
   globalThis.onmessage = ({data}) => {
-    ({shapes, origin, program} = data);
+    ({shapes, origin, program, changed} = data);
     names = Object.keys(shapes);
     flags = new Int32Array(data.shared, 0, 8); words = new BigInt64Array(data.shared, 32, 12); bytes = new Uint8Array(data.shared, 128);
     const ends = exit => { if (sought.fd !== -1) asked('settle', [], 0, 0); postMessage({exit}); };
     run(data).then(ends, error => error.exit === undefined ? postMessage({error: String(error.stack ?? error)}) : ends(error.exit));
   };
 }
-/** A worker that runs `text`. */
-const worker = text => new Worker(URL.createObjectURL(new Blob([text], {type: 'text/javascript'})));
+/** A worker that runs `text`, the same each time. */
+let script;
+const worker = text => new Worker(script ??= URL.createObjectURL(new Blob([text], {type: 'text/javascript'})));
 
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait, but where each has a worker. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set()}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), ports: new Map(), lives: new Set()}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
   /** What `pid` names of `parent`'s children: one, a group for a number below -1, any for -1. */
   of(parent, pid) {
@@ -1070,6 +1086,9 @@ export class Host {
       const bytes = new Uint8Array(new SharedArrayBuffer(own.size));
       bytes.set(own.bytes.subarray(0, own.size));
       own.bytes = bytes;
+      // Until it is written: then all read it here.
+      const changes = this.shared.changes = new Int32Array(new SharedArrayBuffer(4));
+      for (const name of ['write', 'resize']) own[name] = (...given) => { Atomics.store(changes, 0, 1); return MemoryBytes.prototype[name].apply(own, given); };
       this.shared.own = own;
     }
     try {
@@ -1186,11 +1205,11 @@ export class Host {
           for (const kind of SHAPES[name]) for (let i = {s: 2, b: 2, r: 2, w: 2, p: 4}[kind] ?? 1; i > 0; i--) values.push(kind === 'N' ? words[values.length] : Number(words[values.length]));
           try {
             const came = name === 'wait' ? this.wait(0).then(() => E.OK) : name === 'settle' ? E.OK : calls[name](...values);
-            if (name === 'path_open') flags[6] = came === E.OK && this.descriptors.get(new DataView(ours.buffer).getUint32(values.at(-1), true)).node?.bytes === shared.own ? 1 : 0;
+            if (name === 'path_open') flags[6] = came === E.OK && shared.own && !shared.changes[0] && this.descriptors.get(new DataView(ours.buffer).getUint32(values.at(-1), true)).node?.bytes === shared.own ? 1 : 0;
             if (came.then) came.then(answer).catch(failed); else answer(came);
           } catch (error) { failed(error); }
         };
-        held.postMessage({module, program: shared.own?.bytes, shared: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
+        held.postMessage({module, program: shared.own?.bytes, changed: shared.changes, shared: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
       });
     } finally {
       this.unseat = null;
@@ -1386,12 +1405,13 @@ export class Host {
       case 'stamp': return says(String(this.stamp ?? 0));
       case 'pipe': {
         if (words[0] === 'writer') {
-          const pipe = shared.pipe ?? refuse(E.INVAL);
-          shared.pipe = null;
+          const pipe = this.pipe ?? refuse(E.INVAL);
+          this.pipe = null;
           return new PipeEnd(shared, pipe, 'writer');
         }
-        shared.pipe = {chunks: [], unread: 0, closed: {reader: false, writer: false}};
-        return new PipeEnd(shared, shared.pipe, 'reader');
+        // Its other end is asked for next, by this program: others make theirs meanwhile.
+        this.pipe = {chunks: [], unread: 0, closed: {reader: false, writer: false}};
+        return new PipeEnd(shared, this.pipe, 'reader');
       }
       case 'lock': case 'flock': {
         const open = this.descriptors.get(number(0)) ?? refuse(E.BADF), start = number(2), length = number(3);
