@@ -24,6 +24,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
+- `read -s NAME` in the shell and [`cosmic.terminal`] in a program ask for a secret: while they have the stream `hidden:` open, the terminal has its field for a password,
+  and what is typed there goes to the program alone, not to the text, the history or an agent. [`tests/secret.cjs`] tests this.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary, for every program and whoever started it: `connect` in `kernel.js`
   has the person say yes to a host before the first connection there, and the page asks before an agent opens a site. `cosmic agent` alone has the hosts of its models
   unasked, and with the keys that the tab keeps: what an agent starts spends none. A redirect that a program meets is asked about too, once for each host that leads elsewhere,
@@ -284,6 +286,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic.agent.github_sign_in`]: ../cosmic/agent/github_sign_in.tl
 [`cosmic.measure`]: ../cosmic/measure.tl
+[`cosmic.terminal`]: ../cosmic/terminal.tl
 [`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
@@ -345,6 +348,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/open.cjs`]: tests/open.cjs
 [`tests/pages.cjs`]: tests/pages.cjs
 [`tests/phone.cjs`]: tests/phone.cjs
+[`tests/secret.cjs`]: tests/secret.cjs
 [`tests/settings.cjs`]: tests/settings.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
 [`tests/sizes.cjs`]: tests/sizes.cjs

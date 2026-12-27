@@ -162,6 +162,7 @@ local Stream = require("cosmic.stream")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local Time = require("cosmic.time")
+local Terminal = require("cosmic.terminal")
 local TerminalText = require("internal.build.terminal_text")
 local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
@@ -2872,35 +2873,6 @@ local function mark_run(r: Run, mode: string): boolean
   return true
 end
 
---- The line a person types at the terminal `fd`, which does not show it; nil where they leave with Ctrl-C or Ctrl-D.
-local function unseen(fd: integer): string?
-  local before, _ = sys.tcgetattr(fd)
-  if before == nil then return nil end
-  local raw, _ = sys.tcraw(fd)
-  if not raw then return nil end
-  local line = ""
-  local left: boolean? = nil
-  while left == nil do
-    local chunk, _, errno = sys.read(fd, 4096)
-    if chunk == "" or (chunk == nil and errno ~= sys.EINTR) then left = true end
-    for c in (chunk or ""):gmatch(".") do
-      if c == "\r" or c == "\n" then
-        left = false
-        break
-      elseif c == "\3" or c == "\4" then
-        left = true
-        break
-      elseif c == "\127" or c == "\8" then
-        line = line:sub(1, -2)
-      elseif c > "\31" then
-        line = line .. c
-      end
-    end
-  end
-  local _, _ = sys.tcsetattr(fd, before)
-  return if left == true then nil else line end
-end
-
 --- `cosmic agent key github`: signs in by the code of the GitHub App whose client id is `given`, or of the one signed in by
 --- before, or of cosmic's own, and keeps the sign-in in the file `path`.
 local function github_key(r: Run, path: string, given?: string): integer
@@ -2985,11 +2957,9 @@ local function key(r: Run, got: Flags.Parsed): integer
           return bare.undone
         end
         pkce = made
-        r.io.err(KeyWords.question(provider, OpenRouterSignIn.url(made.challenge, "cosmic agent")))
-      else
-        r.io.err(KeyWords.question(provider))
       end
-      given = unseen(Fs.stdin.fd)
+      local url = if pkce ~= nil then OpenRouterSignIn.url(pkce.challenge, "cosmic agent") else nil end
+      given = Terminal.secret(KeyWords.question(provider, url) .. " ")
     else
       given = r.io.read_line("")
     end

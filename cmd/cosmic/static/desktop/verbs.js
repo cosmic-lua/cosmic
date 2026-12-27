@@ -47,7 +47,7 @@ export class Verbs {
     }
     const own = works && !this.agent ? tab.agent(this.terminal) : null;
     if (own) Object.assign(own, {by_person, sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, hides: io.terminal ? on => this.terminal.hides(on) : undefined, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
     if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));
