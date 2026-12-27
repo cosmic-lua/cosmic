@@ -216,9 +216,9 @@ end
 --- Opens what a link leads to: a site, or a file.
 local function follow(to: string)
   if to:find("^https?:") ~= nil then return Ui.open(to) end
-  local name = Url.unescape((to:gsub("^[./]+", "")))
+  local name = Url.unescape((to:gsub("^~/", ""):gsub("^[./]+", "")))
   if name ~= nil and name ~= "" and name:find("^%w+:") == nil and name:sub(1, 1) ~= "#" then
-    Ui.open(name)
+    Ui.open("./" .. name)
   end
 end
 

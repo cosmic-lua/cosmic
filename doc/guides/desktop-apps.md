@@ -147,7 +147,11 @@ cosmic apps/notes.tl # exits 1
   no field, box, list or slider has the focus, for a game or a shortcut. Where a
   field has `focus = true`, letters go there instead.
 - [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
-  work only after a press of the person's.
+  work only after a press of the person's. A site asks the person as any host does.
+  Your app may open all that the desktop's own do: `cosmic tailscale up`, `exit:` to
+  leave an exit node, `run:` to run the file that its window has, `key:openrouter` to
+  type a key, and `undo:FILE` for what an agent changed. The rules of `open.tl` hold
+  for it too.
 - [`cosmic.http`] reaches the network. The person is asked once for each host,
   and the yes is kept for all apps and agents.
   A public site answers only where it lets pages of a browser read it.
@@ -169,6 +173,7 @@ The window that `open files` shows is such an app as well. A file
 1. Type `edit apps/files.tl`. The editor begins with the program that the
    desktop has.
 2. Change it, and save. The window shows your version.
+   Your `files` and `search` run before you open them, so that they show at once.
 3. Remove the file, and the desktop's own is back. The address with `?plain`
    after it shows the desktop's own too, so a bad version locks nobody out.
 

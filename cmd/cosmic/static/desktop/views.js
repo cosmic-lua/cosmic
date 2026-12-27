@@ -243,19 +243,27 @@ function fill(at, parts, tell, heard, room) {
 }
 
 /** Has the window `w` be the app that is the file `w.file`. `text()` gives the program, `{text, own}`: `own` is one that the desktop has itself, as
- *  there is no such file, and null where it has none either. `hand(own)` gives what acts for it, and
+ *  there is no such file, and null where it has none either. `hand()` gives what acts for it, and
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
  *  A changed file is run beside the program that the window has, and takes its place once it shows something: until then, and where it does
  *  not work, the window stays as it is, and says why. `begins(settings)` gives those of its settings that it is to begin with, and `chose(name, value)`
  *  is told of each that became another. */
 export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, chose}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
-  const made = performance.now();
+  let made = performance.now();
   let live = null, next = null, turn = 0, first, title = w.name, settings = [], held = null, end_of;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   ends_known(top);
   /** The box of a message, wherever the app has it. `due`: the person writes there next, once the app shows it. */
   const box = w.box = new Message(brings.load, () => w.chat?.notes.length > 0); let due = false;
+  /** Gives the keys to the app as its window opens: to the field that typing goes to, or to the app that hears keys, where the person types nothing elsewhere. */
+  w.has_keys = () => {
+    const at = document.activeElement, text = starts();
+    if (w.opener || !w.node.classList.contains('front') || at?.value) return;
+    if (text) { if (!top.contains(at)) text.focus({preventScroll: true}); } else if (live?.keys && at?.closest('.term')) top.focus({preventScroll: true});
+  };
+  /** The window of a program that ran before it opens now. Who opens it is known once the call has ended. */
+  w.begins = () => { made = performance.now(); setTimeout(w.has_keys, 0); };
   /** Gives the keyboard to that box, or whatever else typing goes to. */
   w.focuses = () => { const text = starts(); if (text) return text.focus({preventScroll: true}); if (live) return; due = true; if (!PHONE.matches) document.activeElement?.blur(); };
   /** The field that typing goes to, where the app shows one. */
@@ -286,7 +294,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
   w.ticks = () => { if (live && live.timer !== null) { if (live.owed) live.again = true; else live.send({tick: true}); } };
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
   const run = (code, own, mine, done) => {
-    const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(own), problems = [];
+    const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(), problems = [];
     // `pressed`: the presses that no view has answered yet, each of which may open something.
     const since = performance.now(), asked = [];
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
@@ -334,9 +342,9 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       box.heard(tell, now.count); box.shown();
       if (due) { due = false; if (w.node.classList.contains('front') && !document.activeElement?.value) starts()?.focus({preventScroll: true}); }
       // Whoever typed `open NAME` plays with the next key.
-      if (now.keys === true && !one.keys && !starts() && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
-      if (starts() && !one.starts && !w.opener && typed_at < made && w.node.classList.contains('front') && !document.activeElement?.value && !top.contains(document.activeElement)) starts().focus({preventScroll: true});
+      const begins_so = (now.keys === true && !one.keys) || (starts() && !one.starts);
       one.keys = now.keys === true; one.starts = !!starts();
+      if (begins_so && typed_at < made) w.has_keys();
       const answered = one.waits.filter(ask => ask.left <= 0); one.waits = one.waits.filter(ask => ask.left > 0);
       const were = settings; settings = Array.isArray(now.settings) ? now.settings : [];
       // It begins with what it had, or with the person's defaults. What is another later, also by a button of its own, is kept.
