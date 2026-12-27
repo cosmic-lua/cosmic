@@ -9,6 +9,7 @@ local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Machine = require("internal.shell.machine")
+local Mounts = require("internal.cosmic.mounts")
 local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -94,6 +95,11 @@ local function found(name: string, launch: Shells.Launch): string?
   local path = if name:sub(1, 1) == "/" then name else launch.cwd .. "/" .. name end
   if name:find("/", 1, true) == nil then
     local at, _ = Proc.find(name, whole_path(launch.env["PATH"] or "", launch.cwd))
+    -- One of the system would not run in a directory of a volume, but beside it.
+    local mounted = Mounts.now
+    if at ~= nil and mounted ~= nil and mounted.has(launch.cwd) and not mounted.has(at) then
+      return nil
+    end
     if at == nil or not in_wasm then return at end
     path = at
   end

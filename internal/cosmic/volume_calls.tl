@@ -1292,6 +1292,11 @@ local function held(fd: integer): boolean
   return opened[fd] ~= nil
 end
 
+local function has(path: string): boolean
+  local at, _, _ = place(path, "follow")
+  return at ~= nil and at.files ~= nil
+end
+
 local function same(one: integer, other: integer): boolean
   return opened[one] ~= nil and opened[one] == opened[other]
 end
@@ -1444,7 +1449,7 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
     mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files }
   end
   table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
-  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, program = program }
+  Mounts.now = { holds = held, has = has, same = same, rest = rest, handed = handed, program = program }
   return true
 end
 

@@ -21,6 +21,8 @@ end
 local record Mounted
   --- Whether `fd` is a file of a volume, which only the functions of [`cosmic.sys`] can read or write.
   holds: function(fd: integer): boolean
+  --- Whether `path` leads into a volume.
+  has: function(path: string): boolean
   --- Whether two descriptors are one open file, as `dup` makes them.
   same: function(one: integer, other: integer): boolean
   --- What is left to read of the descriptor `fd`, which stays where it is in its file.
