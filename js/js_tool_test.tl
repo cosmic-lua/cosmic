@@ -105,6 +105,17 @@ local function test_a_module_that_waits_gives_promises_and_takes_functions_that_
   holds(stream.types, "read(max_bytes?: number | bigint): Uint8Array | null;")
 end
 
+local function test_a_field_that_may_change_is_set_and_records_are_told_apart_by_their_kind()
+  local agent = Page.write(Types.read(Types.MODULES, Types.TYPES))["agent"]
+  assert(agent ~= nil)
+  holds(agent.types, "get model(): string;")
+  holds(agent.types, "set model(value: Data);")
+  holds(agent.types, "set on(value: ((event: Agent.Event) => void | Promise<void>) | null);")
+  holds(agent.types, "provider?: Provider.Provider;")
+  -- Its methods are fields too, and stay.
+  assert(agent.types:find("set prompt(", 1, true) == nil)
+end
+
 local function test_what_a_doc_calls_internal_does_not_cross()
   local library = Types.read({ "cosmic.key" })
   local names: mut {string} = {}

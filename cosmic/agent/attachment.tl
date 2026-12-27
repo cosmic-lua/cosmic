@@ -59,7 +59,7 @@ local record Attachment
     media_type: string
     --- The bytes to send (not base64): the file's, or those of a large
     --- image made smaller.
-    data: string
+    data: Codec.Bytes
   end
 
   --- What one kind may be, in one prompt.
@@ -179,7 +179,7 @@ end
 
 --- The attachment `data` is, or nil and why: its media type is read from its bytes. Where `kind` is given, an
 --- attachment of the other kind is refused. A large image is made smaller, as the module says.
-function Attachment.new(data: string, kind?: Attachment.Kind): (Attachment.Item) | (nil, Failure)
+function Attachment.new(data: Codec.Bytes, kind?: Attachment.Kind): (Attachment.Item) | (nil, Failure)
   local sniffed = Mime.sniff(data)
   local found = if sniffed ~= nil then KINDS[sniffed] else nil end
   -- What an MP4 file holds may be told at its end, which a file cut at the limit lacks.
