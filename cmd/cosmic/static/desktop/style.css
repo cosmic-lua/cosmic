@@ -127,7 +127,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .text { font: 14px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .window .page { padding: 0 12px 14px; }
 .window .page :is(h1, h2, h3) { margin: 1.2em 0 .3em; color: var(--ink); font-size: 17px; white-space: normal; } .window .page h1 { font-size: 24px; } .window .page h2 { font-size: 19px; }
-.page p, .page li { max-width: 40em; } .page :is(a, .link) { color: var(--link); } .link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; } .page code { font: .9em var(--mono); } .page pre { padding: 10px 14px; border-radius: 4px; background: #1c1c1c; overflow-x: auto; }
+.page p, .page li { max-width: 40em; } .page :is(a, .link) { color: var(--link); } .link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; } .page code { font: 1em var(--mono); } .page pre code { font-size: .9em; } .page pre { padding: 10px 14px; border-radius: 4px; background: #1c1c1c; overflow-x: auto; }
 /* The browser looks ahead, so that few paragraphs end in one short word. Not in what the agent says now, which stands above the line of what it does: its words would move as more come. */
 :is(.page, .guide, .talk .theirs) :is(p, li, h2, h3) { text-wrap: pretty; } .busy .told .page:has(+ .ui-text) :is(p, li, h2, h3) { text-wrap: wrap; }
 /* A block quote stands out at the margin: in the transcript of an agent it is what the person said. One whose whole text is a quote, as the agent's own are there, is plain. */
@@ -177,7 +177,7 @@ body.asking :is(#selected, #remark) { display: none; } #remark { position: fixed
 .guide button { display: block; width: calc(100% + 20px); margin: 0 -10px; padding: 6px 10px 7px; text-align: left; }
 .guide button.done::after { content: "✓"; float: right; margin-top: -1.4em; color: var(--blue); }
 .guide button span { display: block; }
-.guide p code { font: 0.9em var(--mono); color: var(--link); }
+.guide p code { font: 1em var(--mono); color: var(--link); }
 .guide button code { display: block; margin-top: 1px; font: 13px/1.4 var(--mono); color: var(--link); overflow-wrap: anywhere; }
 
 .term, textarea { font: 14px/1.4 var(--mono); font-variant-ligatures: none; }
@@ -241,6 +241,8 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
 #words { display: none; flex: none; gap: 8px; padding: 6px 10px 8px; overflow-x: auto; scrollbar-width: none; user-select: none; -webkit-user-select: none; } #words button { flex: none; max-width: 85%; min-height: 40px; padding: 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; border: 1px solid var(--edge); border-radius: 20px; background: var(--bar); color: var(--link); font: 14px var(--mono); } #words.waits { opacity: .5; }
 .light { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; pointer-events: none; user-select: none; -webkit-user-select: none; } :is(.app, .term):has(> .light) { position: relative; }
 .light > i { position: absolute; box-sizing: content-box; border-radius: 3px; background: rgb(0 159 255 / .22); box-shadow: 0 0 0 2px rgb(0 159 255 / .22); } .light.block > i { margin: -4px -8px; padding: 4px 8px; border-left: 3px solid var(--blue); border-radius: 2px 5px 5px 2px; background: rgb(0 159 255 / .13); box-shadow: none; }
+/* A quote has a line of its own, which the light goes up to. */
+.light.block.quoted > i { margin-left: -14px; padding-left: 14px; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 ::highlight(noted) { background: #3a3200; text-decoration: underline var(--link); } ::highlight(tapped) { background: var(--pick); color: var(--ink); }
 /* All windows, on a phone: phone.js. The button counts them, and lies over the bar of the one in front. */
 body { counter-reset: windows; } .window { counter-increment: windows; }
@@ -266,10 +268,14 @@ body { counter-reset: windows; } .window { counter-increment: windows; }
      The others lie behind it as large as it is, so nothing in them is laid out anew; `@layer` above hides them. */
   #desk { left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); }
   .window, .window.wide { inset: 0 !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; }
-  .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 76px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
+  .window > header { order: 1; flex: none; height: calc(var(--thumb) + env(safe-area-inset-bottom, 0px)); padding: 0 90px env(safe-area-inset-bottom, 0px) 62px; border: 0; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; } .window > header h2 { font-size: 15px; }
   /* What selected text can do has the place of that row, or of the keys: the browser's own menu stands beside the text. */
-  #selected { left: 0 !important; right: 0; top: calc(var(--seen-top, 0px) + var(--seen, 100%) - var(--thumb) - env(safe-area-inset-bottom, 0px)) !important; transform: translateY(-100%); border-width: 1px 0; border-radius: 0; font-size: 16px; } .typing #selected { top: calc(var(--seen-top) + var(--seen)) !important; } #selected > button { flex: 1; min-height: 48px; }
-  .window .close { min-width: 44px; font-size: 22px; } .window .tag { display: none; } .tags button { padding: 8px 12px; font-size: 14px; } .tags input { font-size: 16px; } .window :is(.seek, .pencil) { padding: 13px 11px; } .window .fresh { padding: 12px 10px; }
+  #selected { left: 0 !important; right: 0; top: var(--foot) !important; transform: translateY(-100%); border-width: 1px 0; border-radius: 0; font-size: 16px; } .typing #selected { top: calc(var(--seen-top) + var(--seen)) !important; } #selected > button { flex: 1; min-height: 48px; }
+  /* The end of a text comes clear of them. */
+  .window > .body > .app:has(:is(.page, .text)) { padding-bottom: 64px; }
+  .window .close { min-width: 44px; font-size: 22px; } .window .tag { display: none; } .tags button { padding: 8px 12px; font-size: 14px; } .tags input { font-size: 16px; } .window :is(.seek, .pencil) { padding: 13px 11px; } 
+  /* The bar of a chat has room for its name, its model and the close button, clear of the microphone: a new chat is in the list of windows, and the notes stand above the message. */
+  .window:has(> .body > .say) > header > :is(.pencil, .fresh, .noted) { display: none; }
   body:has(.window):not(.typing, .gazing) :is(#all, #speak) { display: block; }
   body:not(.typing) #words { display: flex; touch-action: pan-x; }
   /* While the keyboard is open, the text has the room. */

@@ -132,10 +132,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - One piece of the text in the window in front is lit, so that a remark has a place with nothing selected ([`light.js`]). A scroll moves the light: it is on the first line at the top, on the
   last at the end, and a third of the way down between them. In a text too short to scroll the wheel or a finger moves it by itself. A press has it jump there, in the size that it has, and
   a press on it takes less: the block, the line, which is a sentence in prose, the name or the word, and then the block again. The microphone and Comment take what is lit where nothing is selected;
-  Open goes by the name under the press. At the end of a terminal or a chat, where new text comes, nothing is lit until a scroll or a press, and a tap in a terminal is for the keyboard there.
+  Open goes by the name under the press. On a phone their buttons stand at the foot of the window for whatever is lit, and else beside what was pressed. Run is not there for a line of prose. At the end of a terminal or a chat, where new text comes, nothing is lit until a scroll or a press, and a tap in a terminal is for the keyboard there.
   [`cmd/cosmic/tabos/pieces.tl`] says what the pieces are: a block is lines with none empty between them, 8 at most, a paragraph, an item of a list, a row of a table, or a command with its output.
   `open.tl` can name more, by a pattern each, take the place of these or take them away. In an editor nothing is lit: a press on what is selected there selects the next larger piece
-  ([`sizes.js`]). A page in a frame has none of this. [`tests/light.cjs`] and [`tests/sizes.cjs`] test it.
+  ([`sizes.js`]). A page in a frame has none of this. [`tests/light.cjs`], [`tests/lightphone.cjs`] and [`tests/sizes.cjs`] test it.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -152,6 +152,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   The program of that runtime is not in the page, so [`voice-worker.js`] runs it only if it has the sum that `voice.js` names, as with every file. It reads what was said last
   again each 0.3 s, as Earshot (github.com/rjwittams/earshot) does, so a word may still change after it is shown.
   [`tests/voice.cjs`] plays the worker, and [`tests/voice-chip.cjs`] measures the real one, by hand.
+- `cosmic agent key github` signs in by the code of cosmic's GitHub App ([`cosmic.agent.github_sign_in`]). github.com lets no page read its
+  answers, so the Worker of [`sign_in/relay.tl`] passes them on; it holds no secret and keeps nothing. The token lasts 8 hours, and the tab's own program makes the next one
+  when a `git` needs it. [`tests/git.cjs`] tests this.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
@@ -178,7 +181,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`sites.js`] is the windows of sites, of files and of drawn pages, each in a frame.
 - [`carry.js`] is `cosmic desktop download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
-  what comes along. Files, windows and the keys of models and of GitHub do; the keys of the
+  what comes along. Files, windows and the keys of models do; the sign-in to GitHub, the keys of the
   tailnet's node, the cookies of its sites and the leave to read a site do not. The page that such a file serves names it in
   `data-carries`, and asks for its key where the browser has no desktop at that address.
 - A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
@@ -266,6 +269,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
+[`cosmic.agent.github_sign_in`]: ../cosmic/agent/github_sign_in.tl
 [`cosmic.measure`]: ../cosmic/measure.tl
 [`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
@@ -296,6 +300,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`session.js`]: ../cmd/cosmic/static/desktop/session.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
+[`sign_in/relay.tl`]: sign_in/relay.tl
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
 [`sizes.js`]: ../cmd/cosmic/static/desktop/sizes.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
@@ -311,8 +316,10 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
+[`tests/git.cjs`]: tests/git.cjs
 [`tests/layout.cjs`]: tests/layout.cjs
 [`tests/light.cjs`]: tests/light.cjs
+[`tests/lightphone.cjs`]: tests/lightphone.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs

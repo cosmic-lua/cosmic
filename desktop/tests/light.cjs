@@ -60,7 +60,11 @@ const f=n=>`local function f${n}(a)\n  local s = "see src/a${n}.tl now"`;
  await file('deep/q.tl','x\n');await t.type('cd deep');await t.idle();await t.type('ls');await t.idle();await until(async()=>{await press(await place('q.tl'));await p.waitForTimeout(250);return lit();},/^~\/deep \$ ls\nq\.tl$/);await until(row,/Open/);await t.type('cd ..');await t.idle();
  // So it is in a chat, where a message is no part of the one before.
  await t.type('open chat');await p.waitForSelector('.front .message textarea');t.play.reply='The sky is blue. The sea is green.\n\n- a boat\n- a bird';await p.fill('.front .message textarea','what is there');await p.keyboard.press('Enter');await p.waitForFunction(()=>/a bird/.test(document.querySelector('.front .told').innerText)&&document.querySelector('.front > header > .stop').hidden,null,{timeout:20000});await p.waitForTimeout(500);
- assert.equal(await lit(),'');at=await place('sea is');await press(at,'The sky is blue. The sea is green.');await press(at,'The sea is green.');await press(await place('what is there'),'what is there');await press(await place('a boat'),'a boat');
+ assert.equal(await lit(),'');at=await place('sea is');await press(at,'The sky is blue. The sea is green.');await press(at,'The sea is green.');await press(await place('what is there'),'what is there');
+ // The person's words are a quote, which has a blue line already: the light has none there, and goes up to that one.
+ for(let i=0;i<4&&!await p.locator('.front .light.block').count();i++)await press(await place('what is there'),'what is there');
+ assert.deepEqual(await p.evaluate(()=>{const one=document.querySelector('.front .light > i'),quote=[...document.querySelectorAll('.front .told blockquote')].find(node=>/what is there/.test(node.textContent)&&!node.querySelector('blockquote'));return [getComputedStyle(one).borderLeftWidth,Math.round(one.getBoundingClientRect().left-quote.getBoundingClientRect().left),getComputedStyle(quote).borderLeftWidth];}),['0px',3,'3px']);
+ await press(await place('a boat'),'a boat');
  // A character of two units is not cut: a press below such a text, and one long line of them.
  await file('e.md','One.\n\n'+'😀'.repeat(30)+'\n');await view('e.md');const low=await place('😀',0);for(let i=0;i<8;i++){await p.mouse.click(low[0]+i*43,low[1]+300);await p.waitForTimeout(90);}
  await file('e.txt','a'+'😀'.repeat(20000));await view('e.txt');await view('s.csv');await press(await place('Vega'),'Vega,25');
