@@ -4,6 +4,7 @@
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
+local Socket = require("internal.cosmic.socket")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Volume = require("cosmic.volume")
@@ -242,6 +243,29 @@ local function test_a_name_of_any_bytes_is_listed(tmp: string)
   assert(not gone)
   assert(Fs.rename(home .. "/d", home .. "/\xc3"))
   assert(names(home .. "/\xc3") == name and read(home .. "/\xc3/" .. name) == "x")
+end
+
+--- A name and a time that a disk does not take get its answer.
+local function test_long_names_and_far_times(tmp: string)
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount(tmp .. "/v"))
+  local root = tmp .. "/v/"
+  assert(Fs.write(root .. ("n"):rep(255), "a"))
+  assert(table.concat(assert(Fs.list(root)), " ") == ("n"):rep(255))
+  local _, _, errno = sys.open(root .. ("n"):rep(256), sys.O_WRONLY | sys.O_CREAT)
+  assert(errno == Socket.ENAMETOOLONG)
+  local _, _, path_errno = sys.stat(root .. ("d/"):rep(2100))
+  assert(path_errno == Socket.ENAMETOOLONG)
+  local file = root .. "f"
+  assert(Fs.write(file, "a"))
+  -- 2300 and 1640.
+  assert(sys.utimensat(file, nil, nil, 10413792000, 7))
+  assert(assert(sys.stat(file)).mtime == math.maxinteger // 1000000000)
+  assert(sys.utimensat(file, nil, nil, -10413792000, 7))
+  assert(assert(sys.stat(file)).mtime == math.mininteger // 1000000000)
+  assert(sys.utimensat(file, nil, nil, -5, 7))
+  local st = assert(sys.stat(file))
+  assert(st.mtime == -5 and st.mtime_ns == 7)
 end
 
 --- A file that a program removes while it has it open is its own until it closes it, whatever other programs do.
