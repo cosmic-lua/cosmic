@@ -1103,7 +1103,7 @@ const remarked = w => !!talk_on(w) || windows.get('terminal 1')?.chat?.on === tr
 function notes_shown() {
   const all = [...windows.values()].filter(w => w.noted), ranges = all.flatMap(w => w.chat.notes).map(({range}) => range).filter(Boolean);
   for (const {noted, chat: {notes}} of all) { noted.hidden = !notes.length; noted.textContent = notes.length === 1 ? '1 note' : `${notes.length} notes`; }
-  pressed();
+  if (PHONE.matches) pressed();
   if (self.CSS?.highlights) { if (ranges.length) CSS.highlights.set('noted', new Highlight(...ranges)); else CSS.highlights.delete('noted'); }
 }
 /** Where what is selected in a window was written: the folder of its file, or that of the line that printed it. */
@@ -1112,13 +1112,13 @@ const {show: offered_at, remarks, chosen: selected_now, look: pressed} = comment
   lit: () => light.lit(),
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare,
   may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: bare(w.name ?? w.heading())})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
-  adds: (id, one) => { const w = id ? talks_on().find(w => w.id === id) : talk_on() ?? chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
+  adds: (id, one) => { const w = id ? windows_chat(id) : chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
   sends: id => { const w = windows_chat(id); if (PHONE.matches && w) front(w); tab.sends(id).catch(error => note(error.message)); },
   front: in_front, chat: w => !!w?.chat && !w.terminal,
   // The chat that has what is said in `w`, or the one that was chosen.
-  waits: (w, id) => { const to = id ? windows_chat(id) : talk_on(w); return to && {id: to.id, notes: to.chat.notes, drop: one => to.chat.drops(one), draft: !!to.chat.text.value.trim()}; },
-  drafts: w => { const {text} = talk_on(w).chat, {value} = text; text.value = ''; return value; },
-  says: (id, text) => { const w = id ? windows_chat(id) : talk_on() ?? chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); front(w); w.chat.say(text).catch(error => note(error.message)); },
+  waits: (w, id) => { const to = id ? windows_chat(id) : id === '' ? null : w?.chat && !w.terminal ? w : talks_on(w).find(w => w.chat.notes.length) ?? talk_on(w); return to && {id: to.id, notes: to.chat.notes, drop: one => to.chat.drops(one), draft: !!to.chat.text.value.trim()}; },
+  drafts: id => { const {text} = windows_chat(id).chat, {value} = text; text.value = ''; return value; },
+  says: (id, text) => { const w = id ? windows_chat(id) : chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); front(w); w.chat.say(text).catch(error => note(error.message)); },
   opens: async got => {
     const named_so = await tab.meant(got.raw.trim(), folder_of(got));
     return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));

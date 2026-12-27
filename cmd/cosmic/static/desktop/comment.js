@@ -135,6 +135,7 @@ export function commenting(page) {
   addEventListener('scroll', () => { if (PHONE.matches) soon(); else hide(); }, true);
   // The foot of the window is elsewhere once a keyboard has come or gone, and while the person types only a selection has buttons.
   for (const what of [self, self.visualViewport]) what?.addEventListener('resize', () => { if (!PHONE.matches) return; requestAnimationFrame(() => { const w = page.front(); if (w && !row.hidden) stands(w); }); soon(); });
+  PHONE.addEventListener('change', () => { hide(); soon(); });
   // The selection stays while one is pressed.
   row.onpointerdown = row.onmousedown = event => event.preventDefault();
   const does = go => async () => { if (old) await look(); const it = now; hide(); if (it) go(it); };
@@ -143,8 +144,9 @@ export function commenting(page) {
   const remarks = remarking(page, () => { ages(); soon(); });
   const beside = does(it => { const {left, top} = row.style; getSelection().removeAllRanges(); remarks(it, {left, top}); });
   // The keyboard opens only in the press itself, so what is meant comes after it.
-  comments.onclick = () => { if (!PHONE.matches) return beside(); const got = chosen(); row.hidden = true; remarks.begins(page.front(), got); getSelection().removeAllRanges(); };
-  all.onclick = () => { const {id} = page.waits(page.front()) ?? {}; if (id !== undefined) page.sends(id); };
+  comments.onclick = () => { if (!PHONE.matches) return beside(); const w = page.front(), got = page.chat(w) && page.waits(w)?.draft ? Promise.resolve(null) : chosen(); row.hidden = true; remarks.begins(w, got); getSelection().removeAllRanges(); };
+  // With what the chat could not take before.
+  all.onclick = () => { const w = page.front(), {id, draft} = page.waits(w) ?? {}; if (id === undefined) return; if (draft) page.says(id, page.drafts(id)); else page.sends(id); };
   return {
     remarks, look: () => { ages(); soon(); }, show: got => { framed = got; return show(got); }, chosen,
   };
@@ -165,7 +167,8 @@ function remarking(page, over) {
   let went = -Infinity;
   for (const what of ['touchend', 'pointerdown', 'mousedown', 'mouseup', 'click']) addEventListener(what, event => { if (event.isTrusted && performance.now() - went < AGAIN_MS) { event.stopImmediatePropagation(); event.preventDefault(); } }, {capture: true, passive: false});
   const shut = () => { if (phone && !form.hidden) went = performance.now(); form.hidden = true; now = ready = null; field.value = wrong.textContent = ''; over(); };
-  const lists = () => { const was = to.value; to.replaceChildren(...page.talks(now.w).map(({id, title}) => make('option', {value: id, textContent: title}))); if ([...to.options].some(({value}) => value === was)) to.value = was; };
+  /** Lists the chats, with the likeliest one chosen, or, `still`, the one that is. */
+  const lists = still => { const was = still ? to.value : null; to.replaceChildren(...page.talks(now.w).map(({id, title}) => make('option', {value: id, textContent: title}))); if ([...to.options].some(({value}) => value === was)) to.value = was; };
   /** Draws what waits for the chosen chat, what this is on, and what the buttons do. */
   const draw = () => {
     if (!now) return;
@@ -182,12 +185,12 @@ function remarking(page, over) {
   /** Keeps the note, and gives the chat that has it. Where that chat takes none, the line stays, and says why. */
   const adds = () => {
     const {range, words, from} = now;
-    try { const id = page.adds(to.value, {words, from, range, remark: field.value.trim()}); shut(); return id; } catch (error) { lists(); draw(); wrong.textContent = error.message; return null; }
+    try { const id = page.adds(to.value, {words, from, range, remark: field.value.trim()}); shut(); return id; } catch (error) { lists(true); draw(); wrong.textContent = error.message; return null; }
   };
   const sends = () => {
     if (now.words) { const id = adds(); if (id !== null) page.sends(id); return; }
     const text = field.value;
-    try { page.says(to.value, text); shut(); } catch (error) { lists(); draw(); wrong.textContent = error.message; }
+    try { page.says(to.value, text); shut(); } catch (error) { lists(true); draw(); wrong.textContent = error.message; }
   };
   /** Does `go` once it is known what this is on, unless it is another by then. */
   const then = go => async () => { const mine = ready; await mine; if (now && mine === ready) go(); };
@@ -205,20 +208,24 @@ function remarking(page, over) {
   };
   const begins = (w, got) => {
     phone = true; wrong.textContent = ''; now = {w}; lists();
-    const mine = ready = got.catch(() => null).then(got => { if (mine === ready && got) { now = got; lists(); draw(); } });
+    const mine = ready = got.catch(() => null).then(got => { if (mine === ready && got) { now = got; lists(true); draw(); } });
     form.hidden = false; field.focus();
     // What the chat could not take comes back to be sent.
-    const draft = page.waits(w)?.draft ? page.drafts(w) : ''; if (draft) field.value = field.value.trim() ? `${field.value} ${draft}` : draft;
+    const draft = page.chat(w) && page.waits(w)?.draft ? page.drafts(page.waits(w).id) : ''; if (draft) field.value = field.value.trim() ? `${field.value} ${draft}` : draft;
     draw();
   };
+  const places = (at = {}) => {
+    const {offsetWidth: width, offsetHeight: height} = form, room = self.visualViewport?.height ?? innerHeight, put = (wish, most) => Math.max(8, Math.min(most - 8, Number.isFinite(wish) ? wish : most / 2)) + 'px';
+    form.style.left = put(parseFloat(at.left), innerWidth - width); form.style.top = put(parseFloat(at.top), room - height);
+  };
+  // A window of the browser that grew or shrank, or a tablet that was turned: what is written stays. Only on a phone is a remark on nothing.
+  PHONE.addEventListener('change', () => { if (form.hidden) return; phone = PHONE.matches; draw(); if (!phone) places(); });
   const opens = (got, at = {}) => {
     // What was written on other words is not lost.
     if (now?.words && field.value.trim() && adds() === null) return;
     if (PHONE.matches) return begins(got.w ?? page.front(), Promise.resolve(got));
     phone = false; ready = null; now = got; wrong.textContent = ''; lists(); form.hidden = false; draw();
-    const {offsetWidth: width, offsetHeight: height} = form, room = self.visualViewport?.height ?? innerHeight, put = (wish, most) => Math.max(8, Math.min(most - 8, Number.isFinite(wish) ? wish : most / 2)) + 'px';
-    form.style.left = put(parseFloat(at.left), innerWidth - width); form.style.top = put(parseFloat(at.top), room - height);
-    field.focus();
+    places(at); field.focus();
   };
   return Object.assign(opens, {begins, open: () => !form.hidden});
 }
