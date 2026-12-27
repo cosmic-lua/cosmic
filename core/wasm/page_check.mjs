@@ -1,0 +1,95 @@
+// Checks a page that has only what `cosmic pack --page DIR` writes, in a browser:
+//
+//   node core/wasm/page_check.mjs DIR BROWSER DRIVER
+//
+// BROWSER is `chrome`, `firefox` or `safari`, and DRIVER the program that drives it by WebDriver: chromedriver, geckodriver or safaridriver.
+// It loads the page twice. Each time a web worker starts cosmic, checks a program, runs it, and reads what the page answers late; the second
+// time the files of the first are still there. It prints how long each took.
+
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {readFileSync, statSync} from 'node:fs';
+import {createServer} from 'node:http';
+import path from 'node:path';
+
+const [dir, browser, driver] = process.argv.slice(2), MOST_MS = 120_000;
+assert.ok(driver, 'usage: node core/wasm/page_check.mjs DIR BROWSER DRIVER');
+
+const page = `<!DOCTYPE html><title>loads</title><script type=module>
+const worker = new Worker('worker.js', {type: 'module'}), over = said => { window.said = said; document.title = 'over'; };
+worker.onmessage = event => over(event.data); worker.onerror = event => over({error: event.message || 'the worker did not start'});
+</script>`;
+
+// Run in the page's worker, so all it needs is within it.
+const work = async program => {
+  const {Host, PrivateFiles} = await import('./host.mjs');
+  const decoder = new TextDecoder(), steps = [], began = performance.now();
+  const [module, database] = await Promise.all([WebAssembly.compileStreaming(fetch('core.wasm')), fetch('program.db').then(answer => answer.arrayBuffer())]);
+  const files = await PrivateFiles.open('page_check', {key: new Uint8Array(32).fill(7), module, wait: 5000});
+  steps.push({name: 'load', ms: performance.now() - began});
+  const run = async (...words) => {
+    const start = performance.now();
+    let text = '';
+    const late = (url, stream) => { setTimeout(() => { stream.opened(); stream.push(new TextEncoder().encode('late')); stream.end(); }, 5); return {unsent: () => 0, close() {}, write() {}}; };
+    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': new Uint8Array(database)}, env: {HOME: '/root', PWD: '/work', PATH: '/bin'},
+      schemes: {late}, out: (_, bytes) => { text += decoder.decode(bytes); }});
+    host.parents('/root/'); host.mount('/work', files);
+    if (Host.PAUSES) host.offer('/late/word', 'late:word');
+    host.stdin.opened(); host.stdin.end();
+    const code = await host.run(module);
+    steps.push({name: words[0].slice(0, 9), ms: performance.now() - start, code, text});
+  };
+  await run('-e', `print(Fs.read("/work/kept.tl") ~= nil and "kept" or "new") assert(Fs.write("/work/kept.tl", [==[${program}]==]))`);
+  await run('check', 'kept.tl');
+  await run('kept.tl');
+  return {pauses: Host.PAUSES, steps};
+};
+const script = `(${work})(${JSON.stringify(readFileSync(new URL('../../ci/testdata/wasm/cmd/kept/main.tl', import.meta.url), 'utf8'))}).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
+
+const types = {'.mjs': 'text/javascript', '.wasm': 'application/wasm'};
+const server = createServer((request, answer) => {
+  if (request.url === '/') return answer.writeHead(200, {'content-type': 'text/html'}).end(page);
+  if (request.url === '/worker.js') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(script);
+  const file = path.join(dir, path.normalize(request.url));
+  if (!statSync(file, {throwIfNoEntry: false})?.isFile()) return answer.writeHead(404).end();
+  answer.writeHead(200, {'content-type': types[path.extname(file)] ?? 'application/octet-stream'}).end(readFileSync(file));
+});
+const free = () => new Promise(done => { const one = createServer().listen(0, '127.0.0.1', () => { const {port} = one.address(); one.close(() => done(port)); }); });
+const pause = ms => new Promise(done => setTimeout(done, ms));
+await new Promise(done => server.listen(0, done));
+const address = `http://localhost:${server.address().port}/`, port = await free(), child = spawn(driver, [`--port=${port}`], {stdio: 'ignore'});
+let failed, session;
+child.on('error', error => { failed = error; });
+const ask = async (method, path, body) => {
+  const answer = await fetch(`http://localhost:${port}${path}`, {method, headers: {'content-type': 'application/json'}, body: body && JSON.stringify(body), signal: AbortSignal.timeout(MOST_MS)});
+  const {value} = await answer.json();
+  if (value?.error) throw new Error(`${driver}: ${value.error}: ${value.message}`);
+  return value;
+};
+try {
+  for (let left = 100; ; left--) try { await ask('GET', '/status'); break; } catch (error) { if (failed || !left) throw failed ?? error; await pause(100); }
+  const options = {chrome: {'goog:chromeOptions': {args: ['--headless=new', '--no-sandbox'], ...(process.env.CHROME ? {binary: process.env.CHROME} : {})}}, firefox: {'moz:firefoxOptions': {args: ['-headless']}}};
+  const {sessionId, capabilities} = await ask('POST', '/session', {capabilities: {alwaysMatch: {browserName: browser, ...options[browser]}}});
+  session = sessionId;
+  const read = script => ask('POST', `/session/${session}/execute/sync`, {script, args: []});
+  console.log(`${capabilities.browserName} ${capabilities.browserVersion} on ${capabilities.platformName}`);
+  for (const load of [1, 2]) {
+    const until = Date.now() + MOST_MS;
+    await ask('POST', `/session/${session}/url`, {url: address});
+    while (await read('return document.title') !== 'over') { assert.ok(Date.now() < until, `load ${load} took over ${MOST_MS} ms`); await pause(50); }
+    const {error, pauses, steps} = await read('return window.said');
+    assert.equal(error, undefined, `load ${load}: ${error}`);
+    console.log(`load ${load}: ${steps.map(({name, ms}) => `${name} ${Math.round(ms)} ms`).join(', ')}${pauses ? '' : '; it cannot pause a program'}`);
+    const [, first, check, run] = steps;
+    assert.deepEqual([first.code, first.text], [0, load === 1 ? 'new\n' : 'kept\n']);
+    assert.equal(check.code, 0, check.text);
+    assert.deepEqual([run.code, run.text], [0, `runs kept: ${load}\na child\n${pauses ? 'late\n' : ''}`]);
+  }
+  console.log('page_check: PASS');
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  if (session) await ask('DELETE', `/session/${session}`).catch(() => {});
+  child.kill(); server.close(); server.closeAllConnections();
+}

@@ -409,7 +409,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   `macos-aarch64` too, in a run of its own (`macos`), which a train waits for.
   So does one that changes a path desktop.yml lists, for the browser tests of
   the desktop (`desktop`), or one that js.yml lists, for the check of the
-  JavaScript modules (`js`).
+  JavaScript modules (`js`) and of a page in Safari (`safari`).
 - **a train** (a push to `train/**`) is a branch on main that holds several
   reviewed changes, one merge commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a
