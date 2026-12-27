@@ -104,7 +104,8 @@
           name: "name the machine",
           run: "if [ -e /proc/cpuinfo ]; then lscpu | grep -E '^(Model name|CPU\\(s\\)):'; else sysctl -n machdep.cpu.brand_string hw.ncpu; fi",
         },
-        # `benches` is a word each, and none a pattern of files (`set -f`).
+        # `benches` is a word each, and none a pattern of files (`set -f`). With
+        # none, every bench of the tree would run, for hours.
         {
           name: "time the benches",
           env: {
@@ -115,7 +116,7 @@
             # How much longer a bench may take there, as on ci.yml's legs (ci/orchestration.tl's `slowdowns`).
             COSMIC_TEST_SLOWDOWN: "${{ inputs.platform == 'linux-x86_64' && '1' || '3' }}",
           },
-          run: "umask 022 && set -f && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/cosmic test --bench --against \"$OLD\" --rounds \"$ROUNDS\" -- ${BENCHES:?names no file}",
+          run: "umask 022 && set -f && cd .. && set -- $BENCHES && : \"${1:?benches names no file}\" && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/cosmic test --bench --against \"$OLD\" --rounds \"$ROUNDS\" -- \"$@\"",
         },
       ],
     },
