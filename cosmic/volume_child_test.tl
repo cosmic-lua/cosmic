@@ -54,6 +54,10 @@ local function test_a_program_in_a_volume_runs(tmp: string)
   assert(sys.setenv("TMPDIR", tmp .. "/t"))
   assert(Fs.symlink(child(tmp), tmp .. "/v/link"))
   assert(assert(Child.run({ tmp .. "/v/link", "linked" }, { cwd = tmp .. "/v/d", input = "", stdout = "null", timeout_ns = LONG })).ok)
+  assert(Fs.symlink(Fs.dirname(child(tmp)), tmp .. "/v/tools"))
+  for _, path in ipairs({ tmp .. "/v/tools/" .. Fs.basename(child(tmp)), "../../bin/" .. Fs.basename(child(tmp)) }) do
+    assert(assert(Child.run({ path, "led" }, { cwd = tmp .. "/v/d", input = "", stdout = "null", timeout_ns = LONG })).ok, path)
+  end
   assert(sys.setenv("TMPDIR", before))
   -- One that starts in a volume of memory does not have it, but runs.
   local outside = assert(Child.run({ child(tmp) }, { cwd = tmp .. "/t", input = "", stdout = "capture", stderr = "null", timeout_ns = LONG }))
