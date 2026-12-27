@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "bench",
 
@@ -53,7 +53,7 @@
       "runs-on": "${{ inputs.platform == 'macos-aarch64' && 'macos-15' || inputs.platform == 'linux-aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
       "timeout-minutes": 90,
       defaults: {
-        run: {"working-directory": "ci", shell: "sh"},
+        run: {shell: "sh"},
       },
       steps: [
         {
@@ -68,7 +68,7 @@
           with: {leg: "${{ inputs.platform }}"},
         },
 
-        # The commit the branch left main at (ci/merge_base.tl).
+        # The commit the branch left main at (internal/ci/merge_base.tl).
         {
           name: "find where the branch left main",
           id: "base",
@@ -90,7 +90,7 @@
         # build directory.
         {
           name: "build and boot",
-          run: "umask 022 && cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot",
+          run: "umask 022 && cosmic-ci zig-restat && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot",
         },
         # A bench runs once as a test first, in the test sandbox, which makes
         # user namespaces.
@@ -113,10 +113,10 @@
             BENCHES: "${{ inputs.benches }}",
             # What each platform's noise asks for (doc/performance.md).
             ROUNDS: "${{ inputs.rounds || inputs.platform == 'macos-aarch64' && '40' || '20' }}",
-            # How much longer a bench may take there, as on ci.yml's legs (ci/orchestration.tl's `slowdowns`).
+            # How much longer a bench may take there, as on ci.yml's legs (internal/ci/orchestration.tl's `slowdowns`).
             COSMIC_TEST_SLOWDOWN: "${{ inputs.platform == 'linux-x86_64' && '1' || '3' }}",
           },
-          run: "umask 022 && set -f && cd .. && set -- $BENCHES && : \"${1:?benches names no file}\" && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/cosmic test --bench --against \"$OLD\" --rounds \"$ROUNDS\" -- \"$@\"",
+          run: "umask 022 && set -f && set -- $BENCHES && : \"${1:?benches names no file}\" && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/cosmic test --bench --against \"$OLD\" --rounds \"$ROUNDS\" -- \"$@\"",
         },
       ],
     },

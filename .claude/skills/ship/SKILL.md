@@ -28,7 +28,7 @@ default and is dropped from what to change.
    say in the PR description why any are left. Review again after a
    large fix.
 4. Take the TODO list from `bin/cosmic todos`, write the PR's description to a
-   file, and run `bin/cosmic ci/driver.tl hand-over --title ... --body FILE`
+   file, and run `bin/cosmic cmd/ci/main.tl hand-over --title ... --body FILE`
    in the background: it merges main, checks and tests the branch, pushes it and opens the PR
    ready, so a train takes it once its checks are green ([`doc/contributing.md`], "merge").
    With `no-automerge`, add `--draft`.
@@ -62,9 +62,9 @@ stays in it, so fewer calls and shorter outputs cut cost most.
   (`grep -E '^(test|fix|check): (FAIL|ERROR)'`), never all of it. Pipe a
   check through `tail` only under `set -o pipefail`, or its exit
   status is lost.
-- For a failed CI run, run `bin/cosmic ci/driver.tl failed RUN` first (it
+- For a failed CI run, run `bin/cosmic cmd/ci/main.tl failed RUN` first (it
   needs GH_TOKEN): it says each failed line once, with its jobs, and
-  which tests main's newest full run failed too ([`ci/failed.tl`]). Fetch
+  which tests main's newest full run failed too ([`internal/ci/failed.tl`]). Fetch
   a job log only when that does not say enough, and then only its last
   60 lines.
 - Read a large file in parts (`grep -n`, then a range), not whole.
@@ -139,8 +139,8 @@ is correct. Keep the report under 40 lines.
 ```
 
 [`AGENTS.md`]: ../../../AGENTS.md
-[`ci/failed.tl`]: ../../../ci/failed.tl
 [`doc/contributing.md`]: ../../../doc/contributing.md
 [`doc/markers.md`]: ../../../doc/markers.md
 [`doc/testing.md`]: ../../../doc/testing.md
 [`internal/build/harness_epoch.tl`]: ../../../internal/build/harness_epoch.tl
+[`internal/ci/failed.tl`]: ../../../internal/ci/failed.tl

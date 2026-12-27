@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "zig-copy",
 
@@ -19,7 +19,7 @@
   jobs: {
     copy: {
       # Main's copy alone holds the write token: a manual run of another
-      # branch would run that branch's ci/ with it.
+      # branch would run that branch's internal/ci/ with it.
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       # To publish a release; nothing else.
       permissions: {contents: "write"},
@@ -38,7 +38,6 @@
         },
         {
           name: "publish the pinned zig's tarballs, where no release holds them",
-          "working-directory": "ci",
           env: {
             GH_TOKEN: "${{ github.token }}",
             REPOSITORY: "${{ github.repository }}",

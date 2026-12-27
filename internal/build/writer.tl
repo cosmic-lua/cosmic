@@ -1576,9 +1576,8 @@ end
 local tool_tree <const> = "EXISTS (SELECT 1 FROM whole.modules WHERE path = '" .. identity.tool_main .. "')"
 
 --- The modules a projection holds that the tool built from it does not
---- carry: its tests and examples, and the CI driver's modules under `ci/`,
---- which run on the pinned release from a copy ([`identity.is_tool`]'s
---- `not_carried`), and the files at the root and the apps under `cmd/` but `cmd/cosmic/`
+--- carry: its tests and examples, and the CI driver's modules under `internal/ci/`,
+--- which run on the pinned release from a copy ([`identity.is_tool`]), and the files at the root and the apps under `cmd/` but `cmd/cosmic/`
 --- ([`identity.apart_from_tool`]). A module a carried one requires is
 --- carried anyway, since the tool could not load without it ([`apart_required`] refuses that of a file apart from the
 --- tool, whose edits move no fingerprint). A module's
@@ -1586,7 +1585,7 @@ local tool_tree <const> = "EXISTS (SELECT 1 FROM whole.modules WHERE path = '" .
 --- this, so a row is left out only for being about one.
 local dropped_modules <const> =
   "WITH RECURSIVE carried(path) AS (" ..
-  "SELECT path FROM whole.modules WHERE kind NOT IN ('test', 'example') AND file NOT GLOB 'ci/*' " ..
+  "SELECT path FROM whole.modules WHERE kind NOT IN ('test', 'example') AND file NOT GLOB 'internal/ci/*' " ..
   "AND NOT (" .. identity.apart_from_tool_sql("file") .. " AND " .. tool_tree .. ") " ..
   "UNION SELECT i.requires FROM whole.imports i " ..
   "JOIN carried c ON i.path = c.path), " ..

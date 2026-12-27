@@ -9,7 +9,7 @@
 --   * Stage one compiles the same files again, from the tree, to stage two, which the bridge compares with the seed. The
 --     tool never depends on the pin's emitter: it is the tree's own generator applied to the tree's own source. A file
 --     whose Lua stage two writes otherwise than the seed does must be named in `lang/SEED_DIFFERS`, one path a line (a
---     change to what the generator writes adds it; the move of ci/cosmic-driver.pin to a release carrying the change
+--     change to what the generator writes adds it; the move of internal/ci/cosmic-driver.pin to a release carrying the change
 --     removes it). A seed that `COSMIC_BOOTSTRAP` names instead of the pin is not held to a listed file that does not
 --     differ (the boot of the tree by its own tool); the pinned seed is.
 --   * Stage two is loaded the same way, as [`internal.build.seed`]: its `program(root, declared)` is a build of the checker over
@@ -632,7 +632,7 @@ local function hold_to_declared(list, seed, stage_two, seed_dir, variables)
     end
     error('the seed in ' .. seed_dir .. ' differs from the build compiled by itself in ' .. joined(undeclared) ..
       table.concat(firsts) .. '\n(with COSMIC_BRIDGE_DUMP set, the Lua of both is written there): a seed that miscompiles, or a change to what the generator writes, which ' .. seed_differs_file ..
-      ' declares (one source path a line) until ci/cosmic-driver.pin names a release that carries it', 0)
+      ' declares (one source path a line) until internal/ci/cosmic-driver.pin names a release that carries it', 0)
   elseif next(stale) then
     error(seed_differs_file .. ' declares that the seed in ' .. seed_dir .. ' differs in ' .. joined(stale) ..
       ', and it does not: remove that from the file, and the file once it names nothing', 0)

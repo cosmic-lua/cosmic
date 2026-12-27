@@ -16,7 +16,7 @@ end
 local function test_a_test_and_its_data_hold_any_marker()
   local text = "local b = t[k] " .. KEY .. " nil_not_allowed\n"
   assert(#MarkedFiles.refused("cosmic/other_test.tl", text) == 0)
-  assert(#MarkedFiles.refused("testdata/other.tl", text) == 0 and #MarkedFiles.refused("ci/testdata/a/other.tl", text) == 0)
+  assert(#MarkedFiles.refused("testdata/other.tl", text) == 0 and #MarkedFiles.refused("internal/ci/testdata/a/other.tl", text) == 0)
   assert(#MarkedFiles.refused("cosmic/other_fixture.tl", text) == 1 and #MarkedFiles.refused("cosmic/other_example.tl", text) == 1)
 end
 

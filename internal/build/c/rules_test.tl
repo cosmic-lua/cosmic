@@ -20,7 +20,7 @@ local tree = require("internal.build.c.tree")
 Test.policy{
   grants = {
     { path = "bin/zig.pin", letters = "r" },
-    { path = "ci/cosmic-driver.pin", letters = "r" },
+    { path = "internal/ci/cosmic-driver.pin", letters = "r" },
     { path = "core/", letters = "r" },
     { path = "vendor/lua/src/", letters = "r" },
     { path = "vendor/aws-lc/include/", letters = "r" },

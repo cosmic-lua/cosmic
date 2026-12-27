@@ -62,7 +62,7 @@ function tree_build.requirements(build: Sqlite.Handle): {string:{string}}?, stri
   end)
 end
 
---- The requirements each fixture of the CI driver (ci/fixtures/) declares, as [`tree_build.requirements`] reads the
+--- The requirements each fixture of the CI driver (internal/ci/fixtures/) declares, as [`tree_build.requirements`] reads the
 --- tree's: by the module's path, from the working database `build`.
 function tree_build.fixture_requirements(build: Sqlite.Handle): {string:{string}}?, string
   return requirements_of(build, fixture_module)
@@ -72,7 +72,7 @@ end
 --- as the working database `build` holds their declarations. The cache is granted to start the pinned zig, as a
 --- check of the core's C does: where zig is not installed (a seeded boot) such a module fails each test on a start
 --- of bin/zig its worker cannot make, where the requirement skips it, naming the fix. A fixture of the CI driver
---- (ci/fixtures/) is left out: its worker runs unsandboxed and starts the candidate's bin/zig, which installs zig, and
+--- (internal/ci/fixtures/) is left out: its worker runs unsandboxed and starts the candidate's bin/zig, which installs zig, and
 --- its project holds no bin/zig.pin, so `pinned_zig` would skip it on every leg and leave the contract without what it
 --- writes (the format decoder). Returns the findings, or nil and why the declarations cannot be read.
 function tree_build.unguarded_zig(build: Sqlite.Handle): {string}?, string
@@ -141,7 +141,7 @@ launcher_allowed["internal.build.tree_checks.tree_checks_test"] = "plants the na
 --- reason in `excused` (by default the tree's own), then each module
 --- `excused` names that does not.
 ---
---- ci/orchestration.tl's `suite_verdicts` lets the portable
+--- internal/ci/orchestration.tl's `suite_verdicts` lets the portable
 --- suite stand on the native suite's verdicts, which is sound while the
 --- key of a worker that can see the artifact holds the launcher
 --- ([`internal.build.declared_key`]'s `launcher_identity`) and one that cannot
@@ -196,19 +196,19 @@ function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
   return out
 end
 
---- What ci/capabilities.json holds.
+--- What internal/ci/capabilities.json holds.
 local record Capabilities
   legs: {string:{string}}
 end
 
 local CAPABILITIES <const>: Shape.Typed<Capabilities> = Shape.record_of("Capabilities")
 
---- The requirements each CI leg promises, as ci/capabilities.json
+--- The requirements each CI leg promises, as internal/ci/capabilities.json
 --- under `root` lists them. The file is JSON, read alone, so the check
---- needs no module of `ci/`. Returns the names a leg promises, by the
+--- needs no module of `internal/ci/`. Returns the names a leg promises, by the
 --- leg's name.
 function tree_build.legs(root: string): {string:{string}}?, string
-  local path = root .. "/ci/capabilities.json"
+  local path = root .. "/internal/ci/capabilities.json"
   local text, read_trouble = Fs.read(path)
   if text == nil then return nil, tostring(read_trouble) end
   local capabilities, shape_trouble = Shape.decode_into(text, CAPABILITIES.spec)
@@ -231,13 +231,13 @@ local function unpromised(declared: {string:{string}}, all: {string}): {string}
       -- does not know in COSMIC_TEST_PROMISES.
       -- Nor `portable`: the portable suite, which runs a portable
       -- artifact on every leg, promises it beside the leg's names
-      -- (ci/orchestration.tl's `portable_promise`). The tree's own tool is
+      -- (internal/ci/orchestration.tl's `portable_promise`). The tree's own tool is
       -- one too, but no leg promises what its other suites run.
       local spec, _ = host_names.parse(name)
       local os_name = spec ~= nil and spec.base == "os"
       if not os_name and name ~= "portable" and not host_names.promised(all, name) then
         out[#out + 1] = string.format("%s requires %s, which no CI leg promises " ..
-            "(ci/capabilities.json): it would be n/a or skipped on every leg and run " ..
+            "(internal/ci/capabilities.json): it would be n/a or skipped on every leg and run " ..
             "nowhere, with no held run to fail for it", module, name)
       end
     end
@@ -280,7 +280,7 @@ end
 
 --- Whether `text`, a Teal source, names `word` (letters, digits and "_") whole on a line, before any `--` on it. A
 --- `--` inside a string hides what follows it, so a name there is missed, never wrongly found; the lines inside a
---- block comment (`--[[`) are read as code, and ci/orchestration.tl has none.
+--- block comment (`--[[`) are read as code, and internal/ci/orchestration.tl has none.
 local function named_in_code(text: string, word: string): boolean
   local pattern = "%f[%w_]" .. word .. "%f[^%w_]"
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
@@ -292,7 +292,7 @@ end
 
 --- What the requirements the CI driver's fixtures declare (`declared`, [`tree_build.fixture_requirements`]) say
 --- against what runs them, one line a finding. An `env:` name is set by the driver, not promised by a leg: one that
---- ci/orchestration.tl (`driver`, its text) names on no line of code is a finding, as the driver never sets it and
+--- internal/ci/orchestration.tl (`driver`, its text) names on no line of code is a finding, as the driver never sets it and
 --- the fixture would be n/a on every leg. Every other name is held to the legs' promises as
 --- [`tree_build.promises`] holds a test module's. Returns the findings, none when every name is set or promised.
 function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:{string}}, driver: string): {string}
@@ -308,7 +308,7 @@ function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:
       local variable = name:match("^env:([%w_]+)$")
       if variable ~= nil then
         if not named_in_code(driver, variable) then
-          out[#out + 1] = string.format("%s requires %s, which ci/orchestration.tl never sets: the fixture would " ..
+          out[#out + 1] = string.format("%s requires %s, which internal/ci/orchestration.tl never sets: the fixture would " ..
               "be n/a on every leg; set it where the driver runs the fixture, or drop the requirement", module, name)
         end
       else

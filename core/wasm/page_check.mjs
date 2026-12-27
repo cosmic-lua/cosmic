@@ -44,7 +44,7 @@ const work = async program => {
   await run('kept.tl');
   return {steps};
 };
-const script = `(${work})(${JSON.stringify(readFileSync(new URL('../../ci/testdata/wasm/cmd/kept/main.tl', import.meta.url), 'utf8'))}).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
+const script = `(${work})(${JSON.stringify(readFileSync(new URL('../../internal/ci/testdata/wasm/cmd/kept/main.tl', import.meta.url), 'utf8'))}).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
 
 const types = {'.mjs': 'text/javascript', '.wasm': 'application/wasm'};
 const server = createServer((request, answer) => {

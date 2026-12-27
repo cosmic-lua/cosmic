@@ -1,18 +1,18 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "ci-images",
 
   # Builds the images ci.yml's Linux legs run in
-  # (ci/images/*/Dockerfile), so a CI run installs nothing from a
+  # (internal/ci/images/*/Dockerfile), so a CI run installs nothing from a
   # package mirror. A branch push only builds them, to show the
   # Dockerfiles still work; a push to main, or a manual run on main,
   # also pushes each architecture's image to GHCR as
   # ghcr.io/<repo>-ci-<image>:<commit>-<arch>, and then joins them under
   # <commit> and writes each index's digest to the run's summary. ci.yml
-  # and ci/jobs.tl name an image by that digest, so publishing a new one changes
+  # and internal/ci/jobs.tl name an image by that digest, so publishing a new one changes
   # nothing until an edit to them moves the digest. The jobs run on
-  # the CI driver (ci/images.tl): what goes into an image, the driver's
+  # the CI driver (internal/ci/images.tl): what goes into an image, the driver's
   # code that builds and publishes one, and the driver's pin start them,
   # but not every change to the rest of the driver. Each week, and on a
   # manual run asked to, it builds fresh as well: from the newest image
@@ -34,10 +34,10 @@
         "find/**",
       ],
       paths: [
-        "ci/images/**",
+        "internal/ci/images/**",
         ".github/workflows/ci-images.yml",
-        "ci/images.tl",
-        "ci/cosmic-driver.pin",
+        "internal/ci/images.tl",
+        "internal/ci/cosmic-driver.pin",
       ],
     },
     schedule: [
@@ -58,7 +58,7 @@
 
   env: {
     # The snapshot of the Ubuntu archive the ubuntu image installs from; see
-    # ci/images/ubuntu/Dockerfile. Moving it is a deliberate edit.
+    # internal/ci/images/ubuntu/Dockerfile. Moving it is a deliberate edit.
     UBUNTU_SNAPSHOT: "20260924T120000Z",
     PUBLISH: "${{ github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected }}",
     VARIANT: "${{ (github.event_name == 'schedule' || inputs.fresh) && format('fresh-{0}', github.run_id) || '' }}",
@@ -104,7 +104,6 @@
             ARCH: "${{ matrix.arch }}",
             FRESH_FROM: "${{ env.VARIANT != '' && matrix.tag || '' }}",
           },
-          "working-directory": "ci",
           run: "cosmic-ci image-build",
         },
       ],
@@ -158,7 +157,6 @@
             ARCH: "${{ matrix.arch }}",
             FRESH_FROM: "${{ env.VARIANT != '' && matrix.tag || '' }}",
           },
-          "working-directory": "ci",
           run: "cosmic-ci image-build",
         },
       ],
@@ -201,7 +199,6 @@
             ARCHES: "${{ matrix.arches }}",
             TOKEN: "${{ secrets.GITHUB_TOKEN }}",
           },
-          "working-directory": "ci",
           run: "cosmic-ci image-publish",
         },
       ],

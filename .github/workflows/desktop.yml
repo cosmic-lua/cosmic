@@ -1,10 +1,10 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "desktop",
 
   # The desktop (desktop/README.md). A pull request that changes it runs its browser tests, and a train
-  # boards none whose newest check here did not pass (ci/train.tl's `waits`). On main the
+  # boards none whose newest check here did not pass (internal/ci/train.tl's `waits`). On main the
   # same tests run, and where they pass the desktop goes to use.cosmic.as: when a
   # change to it lands, once a day for what else of cosmic it carries, and by hand.
   "on": {
@@ -73,7 +73,7 @@
             "restore-keys": "compiles-linux-x86_64-\n",
           },
         },
-        {name: "build and boot", "working-directory": "ci", run: "cosmic-ci platform boot"},
+        {name: "build and boot", run: "cosmic-ci platform boot"},
         {
           name: "make the page's program",
           id: "programs",
@@ -139,7 +139,7 @@
             "restore-keys": "compiles-linux-x86_64-\n",
           },
         },
-        {name: "build and boot", "working-directory": "ci", run: "cosmic-ci platform boot"},
+        {name: "build and boot", run: "cosmic-ci platform boot"},
         {
           name: "make the page's program",
           # reads: desktop/programs.sh

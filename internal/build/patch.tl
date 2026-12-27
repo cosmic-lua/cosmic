@@ -296,7 +296,7 @@ end
 --- `path` opened with `flags`, `mode` for a file it makes: its descriptor,
 --- or nil and why, naming the path.
 -- TODO: read, write and sync through an Fs.File, here and in what calls
--- this, once ci/cosmic-driver.pin names a release whose Fs.File has write:
+-- this, once internal/ci/cosmic-driver.pin names a release whose Fs.File has write:
 -- bin/zig runs this module on the pinned release.
 local function opened(path: string, flags: integer, mode: integer): integer?, string
   local fd, why = sys.open(path, flags, mode)

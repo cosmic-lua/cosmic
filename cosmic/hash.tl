@@ -36,6 +36,7 @@ local Fs = require("cosmic.fs")
 -- the public surface.
 local type raw_hash = require("internal.cosmic.hash")
 
+local Mounts = require("internal.cosmic.mounts")
 local raw = require("internal.cosmic.hash")
 
 local record Hash
@@ -170,10 +171,20 @@ function Hash.file(algorithm: Hash.Algorithm, path: string): (Codec.Bytes) | (ni
   if opened == nil then return nil, open_trouble end
   -- Nothing is written through it, so a close that fails loses nothing.
   local file <close> = opened
+  local mounted = Mounts.now
+  -- The core reads a descriptor of the system's; one of a mounted volume is read as any program reads it.
+  local held = mounted ~= nil and mounted.holds(file.fd)
   while true do
-    local fed, why, errno = raw.feed_fd(hasher, file.fd, chunk_size)
-    if fed == nil then return nil, Failure.within(Failure.of_errno(errno, why), path) end
-    if fed == 0 then break end
+    if held then
+      local bytes, why = file:read(chunk_size)
+      if bytes == nil then return nil, Failure.within(why, path) end
+      if bytes == false then break end
+      hasher:update(bytes)
+    else
+      local fed, why, errno = raw.feed_fd(hasher, file.fd, chunk_size)
+      if fed == nil then return nil, Failure.within(Failure.of_errno(errno, why), path) end
+      if fed == 0 then break end
+    end
   end
   local digest, digest_trouble = hasher:digest()
   if digest == nil then return nil, Failure.within(digest_trouble, path) end

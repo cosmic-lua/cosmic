@@ -6,11 +6,11 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local artifact = require("internal.build.artifact")
 local SeededBoot = require("internal.build.seeded_boot")
-local TrainSuites = require("ci.train_suites")
+local TrainSuites = require("internal.ci.train_suites")
 local exit_status = require("internal.build.exit_status")
 
 Test.policy{ grants = { { path = "build.zig", letters = "r" }, { path = "internal/build/vendor_libs.zig", letters = "r" },
-  { path = "internal/build/wasm.zig", letters = "r" }, { path = "ci/fixtures/product_test.tl", letters = "r" } } }
+  { path = "internal/build/wasm.zig", letters = "r" }, { path = "internal/ci/fixtures/product_test.tl", letters = "r" } } }
 
 --- The records are the build's: one line a target of vendor_libs.zig's `targets`, as
 --- `targetRecord` formats it for the release configuration, in its order, then wasm.zig's, the one no launcher starts.
@@ -30,11 +30,11 @@ end
 --- The fixture that checks a whole product hashes the core of each record, so it declares each: a sandboxed one would
 --- fail on another.
 local function test_the_product_fixture_declares_every_core()
-  local source = assert(Fs.read("ci/fixtures/product_test.tl"))
+  local source = assert(Fs.read("internal/ci/fixtures/product_test.tl"))
   for line in SeededBoot.records:gmatch("[^\n]+") do
     local target = assert(line:match("\trelease\t([^\t]+)\t"))
     assert(source:find('"o/fixtures/product/cores/' .. target .. '/cosmic-core"', 1, true) ~= nil,
-      "ci/fixtures/product_test.tl does not declare the core of " .. target)
+      "internal/ci/fixtures/product_test.tl does not declare the core of " .. target)
   end
 end
 
@@ -102,7 +102,7 @@ local function test_each_mode_plans_what_it_asks_of_the_network()
   end
 end
 
---- A train that changes any of what the core is built from runs the whole checked suite (ci/train_suites.tl).
+--- A train that changes any of what the core is built from runs the whole checked suite (internal/ci/train_suites.tl).
 local function test_a_train_knows_what_the_core_is_built_from()
   for _, input in ipairs(SeededBoot.c_inputs) do
     -- A directory has no extension here.

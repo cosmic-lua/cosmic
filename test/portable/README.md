@@ -10,8 +10,8 @@ the [`internal/build/artifact.tl`] fixtures.
 
 Product assembly, transport validation, the cross-language format contract,
 launcher construction and regression, runtime construction and regression,
-self-rebuild, and identity assertions are defined in `ci/fixtures`. The pinned
-CI helpers in `ci` assemble and run them in isolated fixture
+self-rebuild, and identity assertions are defined in `internal/ci/fixtures`. The pinned
+CI helpers in `internal/ci` assemble and run them in isolated fixture
 projects.
 
 ## What each one covers
@@ -143,7 +143,7 @@ Every whole leg (the scheduled and a manual run's) builds the
 portable product from a fresh tracked-source export and runs its
 regressions and the portable suite on it. A pull request, a train
 and main's push do not run the portable suite. Its isolated project and
-command contracts are documented in `ci`.
+command contracts are documented in `internal/ci`.
 
 [`core/portable.c`]: ../../core/portable.c
 [`core/startup.h`]: ../../core/startup.h
@@ -152,7 +152,7 @@ command contracts are documented in `ci`.
 [`internal/build/launcher.tl`]: ../../internal/build/launcher.tl
 [`internal/build/paths.tl`]: ../../internal/build/paths.tl
 [`lang/check/init.tl`]: ../../lang/check/init.tl
-[`RuntimeSetup.build`]: ../../ci/runtime_setup.tl
+[`RuntimeSetup.build`]: ../../internal/ci/runtime_setup.tl
 [`test.portable`]: init.tl
 [`test.run`]: ../../internal/build/test.tl
 [`vendor/lua/PIN`]: ../../vendor/lua/PIN

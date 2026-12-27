@@ -127,18 +127,18 @@ end
 
 --- A Teal file named outside cosmic's own tree is checked alone, as it is
 --- for any other project: laid out only, a type error in it would pass.
---- The tree's own files, ci/ among them, are not, nor is a file of
+--- The tree's own files, internal/ci/ among them, are not, nor is a file of
 --- another checkout of cosmic.
 local function test_a_file_outside_the_own_tree_is_checked_alone(tmp: string)
   local own = tmp .. "/own"
   assert(Fs.mkdirs(own .. "/core"))
   assert(Fs.mkdirs(own .. "/internal/build"))
-  assert(Fs.mkdirs(own .. "/ci"))
+  assert(Fs.mkdirs(own .. "/internal/ci"))
   assert(Fs.mkdirs(own .. "/vendor/lua"))
   assert(Fs.write(own .. "/internal/build/importer.tl", "return {}\n"))
-  assert(Fs.write(own .. "/ci/step.tl", "return {}\n"))
+  assert(Fs.write(own .. "/internal/ci/step.tl", "return {}\n"))
   assert(Fs.write(tmp .. "/try.tl", "return {}\n"))
-  local picked = assert(chosen(own, { tmp .. "/try.tl", own .. "/internal/build/importer.tl", own .. "/ci/step.tl" }, true))
+  local picked = assert(chosen(own, { tmp .. "/try.tl", own .. "/internal/build/importer.tl", own .. "/internal/ci/step.tl" }, true))
   local alone = picked.alone or {}
   assert(#alone == 1 and alone[1] == tmp .. "/try.tl", table.concat(alone, ", "))
   -- A file of another checkout of cosmic is laid out only: alone, it could not see its own modules.
@@ -185,11 +185,11 @@ end
 --- tree, the tree itself, and a program whose modules cannot be read.
 local function test_changed_lays_out_only_the_paths_named(tmp: string)
   local own = tmp .. "/own"
-  for _, dir in ipairs({ "/core", "/internal/build/fix", "/cosmic", "/ci", "/lib", "/vendor/lua" }) do
+  for _, dir in ipairs({ "/core", "/internal/build/fix", "/cosmic", "/internal/ci", "/lib", "/vendor/lua" }) do
     assert(Fs.mkdirs(own .. dir))
   end
   for _, file in ipairs({ "/internal/build/importer.tl", "/internal/build/fix/init.tl", "/cosmic/thing.tl",
-      "/cosmic/other.tl", "/cosmic/string.tl", "/ci/a.tl" }) do
+      "/cosmic/other.tl", "/cosmic/string.tl", "/internal/ci/a.tl" }) do
     assert(Fs.write(own .. file, "return {}\n"))
   end
   assert(Fs.write(own .. "/core/a.c", "int a;\n"))
@@ -206,20 +206,20 @@ local function test_changed_lays_out_only_the_paths_named(tmp: string)
     return table.concat(sorted, " ")
   end
 
-  local narrowed = fix.narrowed(own, every, { "ci/a.tl", "./cosmic/thing.tl", "gone/x.tl",
+  local narrowed = fix.narrowed(own, every, { "internal/ci/a.tl", "./cosmic/thing.tl", "gone/x.tl",
     own .. "/doc/r.md" }, { db })
   assert(narrowed.widened == nil, tostring(narrowed.widened))
   assert(narrowed.whole and narrowed.every == every, "a run of --changed is not whole")
-  assert(names(narrowed.files) == "ci/a.tl cosmic/thing.tl", names(narrowed.files))
+  assert(names(narrowed.files) == "cosmic/thing.tl internal/ci/a.tl", names(narrowed.files))
   assert(#narrowed.c_files == 0 and #narrowed.flow_files == 0, "it lays out C or YAML that did not change")
   local noted = assert(narrowed.noted)
-  assert(names(noted) == "ci/a.tl cosmic/other.tl cosmic/string.tl cosmic/thing.tl",
+  assert(names(noted) == "cosmic/other.tl cosmic/string.tl cosmic/thing.tl internal/ci/a.tl",
     "it notes " .. names(noted))
 
-  narrowed = fix.narrowed(own, every, { "ci/a.tl", "lib/b.c" }, { db })
+  narrowed = fix.narrowed(own, every, { "internal/ci/a.tl", "lib/b.c" }, { db })
   noted = assert(narrowed.noted)
-  assert(narrowed.widened == nil and names(narrowed.files) == "ci/a.tl" and
-      names(noted) == "ci/a.tl cosmic/other.tl cosmic/string.tl cosmic/thing.tl",
+  assert(narrowed.widened == nil and names(narrowed.files) == "internal/ci/a.tl" and
+      names(noted) == "cosmic/other.tl cosmic/string.tl cosmic/thing.tl internal/ci/a.tl",
     "outside the standard library, it notes " .. names(noted))
   assert(names(narrowed.c_files) == "core/a.c lib/b.c", "one C file changed holds " ..
       names(narrowed.c_files) .. " to the rules")
@@ -231,7 +231,7 @@ local function test_changed_lays_out_only_the_paths_named(tmp: string)
       { "internal/build/patch.tl", "patched" },
       { ".", "the whole tree" }, { "/elsewhere/x.tl", "outside the tree" },
   }) do
-    local widened = fix.narrowed(own, every, { "ci/a.tl", support.nth(case, 1) }, { db })
+    local widened = fix.narrowed(own, every, { "internal/ci/a.tl", support.nth(case, 1) }, { db })
     local widened_widened = widened.widened
     assert(widened_widened ~= nil and widened_widened:find(support.nth(case, 2), 1, true) ~= nil and
         #widened.files == #every.files and widened.noted == nil,
@@ -240,31 +240,31 @@ local function test_changed_lays_out_only_the_paths_named(tmp: string)
   -- What checks C files alone -- core/'s headers, the zig and the cosmic clang runs from, what only the C rules
   -- require -- holds every C file to the rules and lays out only the other files named.
   for _, case in ipairs({ { "core/a.h", "core/" }, { "bin/zig.pin", "clang" }, { "bin/zig", "clang" },
-      { "ci/cosmic-driver.pin", "clang" }, { "internal/build/c.tl", "alone" }, { "internal/build/c_rules.tl", "alone" } }) do
-    local held = fix.narrowed(own, every, { "ci/a.tl", support.nth(case, 1) }, { db })
+      { "internal/ci/cosmic-driver.pin", "clang" }, { "internal/build/c.tl", "alone" }, { "internal/build/c_rules.tl", "alone" } }) do
+    local held = fix.narrowed(own, every, { "internal/ci/a.tl", support.nth(case, 1) }, { db })
     local held_why = held.c_widened
     assert(held.widened == nil and held_why ~= nil and held_why:find(support.nth(case, 2), 1, true) ~= nil and
-        names(held.files) == "ci/a.tl" and names(held.c_files) == "core/a.c lib/b.c",
+        names(held.files) == "internal/ci/a.tl" and names(held.c_files) == "core/a.c lib/b.c",
       support.nth(case, 1) .. ": " .. tostring(held.widened) .. " " .. tostring(held_why))
   end
   -- Beside a path that checks other files too, it lays out the whole tree.
   local mixed = fix.narrowed(own, every, { "core/a.h", "cosmic/string.tl" }, { db })
   assert(mixed.widened ~= nil and #mixed.files == #every.files, tostring(mixed.widened))
-  assert(fix.narrowed(own, every, { "ci/a.tl" }, { db }).c_widened == nil, "a run that changed no C rule holds every C file")
+  assert(fix.narrowed(own, every, { "internal/ci/a.tl" }, { db }).c_widened == nil, "a run that changed no C rule holds every C file")
   -- What only runs clang and zig for a check (cosmic.child), and what only it requires, checks no file; what a
   -- check also requires does.
   for _, path in ipairs({ "cosmic/child/init.tl", "cosmic/child/hold.tl", "cosmic/net.tl", "internal/cosmic/connection.tl", "cosmic/sandbox.tl" }) do
-    local runner = fix.narrowed(own, every, { "ci/a.tl", path }, { db })
+    local runner = fix.narrowed(own, every, { "internal/ci/a.tl", path }, { db })
     assert(runner.widened == nil, path .. ": " .. tostring(runner.widened))
   end
-  local shared = fix.narrowed(own, every, { "ci/a.tl", "cosmic/fs.tl" }, { db })
+  local shared = fix.narrowed(own, every, { "internal/ci/a.tl", "cosmic/fs.tl" }, { db })
   assert((shared.widened or ""):find("it checks each file alone", 1, true) ~= nil, tostring(shared.widened))
   -- A test of the core is not what the program runs on; its links are
   -- checked with every other file's, and it is not laid out.
   local tested = fix.narrowed(own, every, { "core/a_test.tl" }, { db })
   assert(tested.widened == nil and #tested.files == 0, tostring(tested.widened))
   local empty = assert(Sqlite.memory())
-  local unknown = fix.narrowed(own, every, { "ci/a.tl" }, { empty })
+  local unknown = fix.narrowed(own, every, { "internal/ci/a.tl" }, { empty })
   local unknown_widened = unknown.widened
   assert(unknown_widened ~= nil and unknown_widened:find("not among the program's modules", 1, true) ~= nil,
     tostring(unknown_widened))

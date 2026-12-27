@@ -24,7 +24,7 @@ end
 
 local function test_the_programs_of_testdata_are_left_out_of_the_program()
   local index = TreeProgram.index({
-    { "testdata/t.tl", "return 2\n" }, { "ci/testdata/b/c.tl", "return 3\n" },
+    { "testdata/t.tl", "return 2\n" }, { "internal/ci/testdata/b/c.tl", "return 3\n" },
     { "x/testdata/y.tl", "return 4\n" }, { "mytestdata/a.tl", "return 6\n" },
     { "lang/a.tl", "local x = 1\nreturn x\n" },
     { "doc/guides/g.md", "return 7\n", "doc.guides.g" }, { "gen/s.d.tl", "return 8\n", "cosmic.s", "core/s.h" },

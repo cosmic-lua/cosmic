@@ -254,7 +254,7 @@ local function prepare(_env: Steps.Environment, dir: string): integer
 end
 
 local function round(env: Steps.Environment, dir: string): integer
-  -- An access token has 7 minutes left at the least when an ask starts (ci/identity.tl).
+  -- An access token has 7 minutes left at the least when an ask starts (internal/ci/identity.tl).
   local status = status_of({ "eval/agent", "--tool", "main=" .. dir .. "/main", "--tool", "ctl=" .. dir .. "/main",
     "--control", "ctl", "--fixture", dir .. "/fixture", "--out", dir .. "/round", "--model", "haiku",
     "--tasks", env["EVAL_TASKS"]!, "--reps", env["EVAL_REPS"]!, "--no-agents-md", "--timeout", "400" }, { PATH = PATH })

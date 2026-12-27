@@ -2,11 +2,11 @@
 --- leg's verdict cache, and [`declared_key.host_cpu`], the processor's
 --- features a key holds for a module that declares `cpu_features`,
 --- are what each recorded host's vector says. CI's `leg-host-id`
---- (ci/host_id.tl) names the cache by the same kernel digest. The kernel
+--- (internal/ci/host_id.tl) names the cache by the same kernel digest. The kernel
 --- moves with what `host_identity` keys of it, so a cache named by it
 --- holds verdicts whose keys the host reaches; the processor's features
 --- move no identity. The two trees cannot require each other, so each
---- reads the recorded hosts in ci/testdata/host_features, whose kernel
+--- reads the recorded hosts in internal/ci/testdata/host_features, whose kernel
 --- digests the original shell implementation gave.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -15,12 +15,12 @@ local sys = require("cosmic.sys")
 local declared_key = require("internal.build.declared_key")
 local Test = require("cosmic.test")
 
---- The recorded hosts, which ci/host_id_test.tl holds the
+--- The recorded hosts, which internal/ci/host_id_test.tl holds the
 --- command to as well; and where a macOS host's system version is read,
 --- which no other host has.
 Test.policy{
   grants = {
-    { path = "ci/testdata/host_features/vectors.json", letters = "r" },
+    { path = "internal/ci/testdata/host_features/vectors.json", letters = "r" },
     { path = "/System/Library/CoreServices/SystemVersion.plist", letters = "r" },
   },
 }
@@ -203,15 +203,15 @@ local darwin_features: {string:string} = {
 --- names `genuine_intel` where the vendor_id line says GenuineIntel.
 local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
 
---- Each recorded host, as ci/testdata/host_features holds it -- x86_64,
+--- Each recorded host, as internal/ci/testdata/host_features holds it -- x86_64,
 --- aarch64 and a machine no audit has read, every feature a core
 --- chooses code by missing in turn, odd spacing, a missing file, and
 --- macOS's sysctl -- is named by the key as its vector says and as
---- ci/host_id.tl does (a verdict cache is renamed by a byte of
+--- internal/ci/host_id.tl does (a verdict cache is renamed by a byte of
 --- it), and the key's digest of its processor's features is that of the
 --- vector's `kept`.
 local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
-  local text = assert(Fs.read("ci/testdata/host_features/vectors.json"))
+  local text = assert(Fs.read("internal/ci/testdata/host_features/vectors.json"))
   local recorded = assert(Json.decode_array(text))
   assert(#recorded >= 30, "the recorded hosts are gone")
   for i, entry in ipairs(recorded) do
@@ -258,7 +258,7 @@ end
 --- On this host, with nothing given, the key's kernel -- `uname`'s
 --- release on Linux, the processor itself asked, on this host's machine --
 --- names it as the files the key reads give, which the vectors hold CI's
---- reading to. (The tree cannot require ci/'s module, so CI's own
+--- reading to. (The tree cannot require internal/ci/'s module, so CI's own
 --- reading of this host is not run here.) A worker whose /proc is a
 --- sandbox's own has no /proc/sys/kernel to read: it writes the files as
 --- the kernel would, of what `uname` says, which an unsandboxed run holds

@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 #
 # A leg job's verdicts, after leg-setup (the host's name runs the CI
 # driver): name the host and restore main's newest verdicts for it. A job uses it as one step with
@@ -7,8 +7,7 @@
 # decides how many tests stand, never whether a verdict is right.
 #
 # Neither a job's `defaults.run` nor its `working-directory` reaches a
-# composite action's steps (cosmic-driver's header), so each says its own:
-# the driver's steps say `ci`.
+# composite action's steps (cosmic-driver's header), so each says its own.
 {
   name: "leg-verdicts",
   description: "Name a CI leg's host and restore the verdicts its suites stand on",
@@ -37,10 +36,9 @@
       {
         name: "name the leg's host",
         id: "host-id",
-        "working-directory": "ci",
         shell: "sh",
         env: {
-          STARTED: "${{ hashFiles('.github/seccomp/**', 'ci/leg_container.tl') }}",
+          STARTED: "${{ hashFiles('.github/seccomp/**', 'internal/ci/leg_container.tl') }}",
           HOST: "${{ inputs.host }}",
           IMAGE: "${{ inputs.image }}",
           RUNNER: "${{ inputs.runner }}",

@@ -43,7 +43,7 @@ int main (int argc, char **argv) {
    *
    * Both forms are taken only with the private contract in the
    * environment, which every start that means one sets: the launcher,
-   * Proc.relaunch and ci/fixtures' runtime and identity cases. Without it
+   * Proc.relaunch and internal/ci/fixtures' runtime and identity cases. Without it
    * portable startup could only refuse, so a host program's own first
    * argument stays its own, and only a bare core is refused, below. */
   static const char joined[] = "--artifact=";

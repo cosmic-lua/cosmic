@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script is Teal (ci/README.md).
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "agent eval",
 
@@ -10,7 +10,7 @@
   #
   # There is no Claude API key: `cosmic-ci identity-run` trades the
   # job's GitHub OIDC token for a Claude token by workload identity
-  # federation (ci/identity.tl), and keeps it fresh in a file. The Console
+  # federation (internal/ci/identity.tl), and keeps it fresh in a file. The Console
   # rule must take this workflow's tokens from main (`job_workflow_ref`
   # cosmic-lua/cosmic/.github/workflows/agent-eval.yml@refs/heads/main); its id,
   # the organization's and the service account's are repository variables. It

@@ -323,7 +323,7 @@ local function real_system(): Round.System
     end,
     start = function(argv: {string}, log: string): integer?
       -- TODO: open through Fs.open_write, and write to Fs.stdout, once
-      -- ci/cosmic-driver.pin names a release whose Fs.File has write:
+      -- internal/ci/cosmic-driver.pin names a release whose Fs.File has write:
       -- this file runs on the pinned release.
       local fd, _ = sys.open(log, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
       if fd == nil then return nil end

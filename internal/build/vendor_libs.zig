@@ -103,7 +103,7 @@ pub const lua_checks = [_][]const u8{ "-DLUAI_ASSERT", "-DLUA_USE_APICHECK" };
 // builds it in the global cache with none of ours, keyed without the
 // cwd): each musl unit names the tree root of whichever checkout first
 // built libc into zig-global, so the checked core's bytes are not the
-// same from every checkout, and ci/orchestration.tl cannot
+// same from every checkout, and internal/ci/orchestration.tl cannot
 // hold every unit's DW_AT_comp_dir to `.`. No verdict's key moves with
 // it: a core carrying DWARF is keyed by its image, which leaves the
 // debug sections out (internal/build/core_image.tl). Building from a fixed cwd

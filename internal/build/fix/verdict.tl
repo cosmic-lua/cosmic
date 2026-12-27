@@ -9,7 +9,7 @@
 --- - what git answers about the tree: the paths it ignores ([`internal.build.fix.ignored`]).
 ---
 --- What the run reads beyond those is made from them: the build directory's databases, the memoed verdicts of single
---- files, and the tools the pins of the tree name ([`bin/zig.pin`], [`ci/cosmic-driver.pin`]). A key is kept only where a run exited 0 having
+--- files, and the tools the pins of the tree name ([`bin/zig.pin`], [`internal/ci/cosmic-driver.pin`]). A key is kept only where a run exited 0 having
 --- changed nothing, and only where the key read after the run is the one read before it, so a file changed while it ran
 --- is never held passed. [`OFF`] set to `0` makes a run in full.
 local Codec = require("cosmic.codec")

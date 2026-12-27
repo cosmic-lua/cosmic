@@ -90,7 +90,7 @@ end)
 --- open to the child only where it runs as root (its init is
 --- undumpable, so owned by the namespace's root), so that half is
 --- checked only in a run as root -- not CI's, which runs unprivileged,
---- nor ci/run-local's, as nobody. Run in a session of this test's own,
+--- nor internal/ci/run-local's, as nobody. Run in a session of this test's own,
 --- so a failure changes nothing of the runner's. The child is a
 --- fake program built from internal/build/syscalls_session_fake.tl, given only itself, /proc and
 --- /dev/null. Where the kernel has no autogroup there is nothing to check.

@@ -157,6 +157,7 @@ const core_sources = [_][]const u8{
     "trust.c",
     "vector.c",
     "vfs.c",
+    "volume_vfs.c",
     "main.c",
     "portable.c",
     "profile.c",
@@ -172,7 +173,7 @@ const core_sources = [_][]const u8{
 /// source's absolute path and its flags' bytes, an include directory's
 /// among them, so a file compiled where the tree is would be compiled
 /// again for every path a checkout sits at -- CI's is a new one each commit
-/// (ci/place_tree.tl). A copy sits in a directory named by
+/// (internal/ci/place_tree.tl). A copy sits in a directory named by
 /// its contents, so its path is the same from every checkout.
 ///
 /// Each source file is copied on its own, beside a copy of the headers it
@@ -504,7 +505,7 @@ pub fn build(b: *std.Build) void {
     const address_sanitizer = b.option(
         []const u8,
         "address-sanitizer",
-        "build sanitized's core with AddressSanitizer too, on the runtime at this absolute path (ci/address_sanitizer.tl)",
+        "build sanitized's core with AddressSanitizer too, on the runtime at this absolute path (internal/ci/address_sanitizer.tl)",
     );
     const portable_hook_cores = b.step(
         "portable-hook-cores",
@@ -912,7 +913,7 @@ fn unzstdStub(
 /// source: its own complaint, `file:line:column: message`, is above it.
 const seed_refused =
     "build.zig: the pinned release could not compile the seed (see the file:line above). " ++
-    "If it names a syntax error, a file of internal/build/seed.txt uses syntax the release in ci/cosmic-driver.pin " ++
+    "If it names a syntax error, a file of internal/build/seed.txt uses syntax the release in internal/ci/cosmic-driver.pin " ++
     "does not parse: move the pin to a release that parses it (doc/contributing.md, " ++
     "\"moving the driver pin\"), or name a cosmic that does with COSMIC_BOOTSTRAP=<path>.";
 
@@ -958,7 +959,7 @@ fn seedCompiler(b: *std.Build) std.Build.LazyPath {
         compile.addFileInput(b.path(name));
     }
     compile.addFileInput(listing);
-    compile.addFileInput(b.path("ci/cosmic-driver.pin"));
+    compile.addFileInput(b.path("internal/ci/cosmic-driver.pin"));
     compile.addFileInput(b.path("bin/cosmic-bootstrap"));
     // The stand-in comes as an option, not from the environment: zig
     // keys its configuration cache on the options, and a configuration
