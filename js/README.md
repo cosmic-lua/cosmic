@@ -15,7 +15,7 @@ const signature = key.sign('message');
   changes, so a browser keeps it for a year and does not ask again.
 - a call answers at once, with no promise. the first import starts cosmic, which
   all modules of one version share.
-- a function of [`cosmic.http`], [`cosmic.net`] or [`cosmic.tailnet`] gives a promise, as it may
+- a function of [`cosmic.http`], [`cosmic.net`], [`cosmic.tailnet`] or [`cosmic.agent`] gives a promise, as it may
   wait for the network. many may wait at once, and the direct calls go on meanwhile.
 - names are cosmic's own. bytes ([`Codec.Bytes`]) are a `Uint8Array`, and where
   cosmic takes bytes or text, a page may give either.
@@ -28,15 +28,16 @@ const signature = key.sign('message');
 - a function of the page may be given where cosmic takes one, and may itself call
   cosmic. it may be async where the call that takes it gives a promise. what it throws
   comes out of the call as it was, or as the `cause` of the error where cosmic says what failed by it.
-  where no call waits for it, as for `log` of a node or `serve` of [`Net.with_loopback`], it is an uncaught error of the page.
+  where no call waits for it, as for `log` of a node, `serve` of [`Net.with_loopback`] or `on` of an
+  agent with `stopping`, it is an uncaught error of the page.
 - a direct call that has to wait, as for the rest of a response that [`Stream.read_all`]
   is given, throws. the response's own `read` gives a promise.
 - one import works in a page or in a worker, each with a cosmic of its own.
 - what a `for` of Teal walks is an iterator: `for (const m of pattern.find_all(text))`.
 - text that is not UTF-8 is an error, such as a line of [`Stream.lines`] with other bytes.
 - one call carries 256 MiB at most.
-- an integer past 2^53 is an error, never a rounded number. a moment of `Time` is a
-  bigint, and a page may give a bigint for any integer.
+- an integer past 2^53 is never rounded: within JSON and a row of a database it is a bigint,
+  and anywhere else an error. a moment of `Time` is always a bigint, and a page may give a bigint for any integer.
 - a position in a text counts bytes of UTF-8, from 1, as in Teal.
 - options and objects of JSON are written-out objects: a `Map`, a `Date` or another
   class is refused.
@@ -80,6 +81,24 @@ page may read it from there.
 a node that is not ephemeral keeps its keys in `state`, a directory; the files here are
 in memory, so it is a new node when the page is loaded again.
 
+## an agent
+
+```js
+const add = {
+  name: 'add', snippet: 'Adds', guidelines: [], description: 'Adds a and b.',
+  schema: {type: 'object', properties: {a: {type: 'number'}, b: {type: 'number'}}},
+  run: async ({a, b}) => ({text: `${a + b}`, is_error: false}),
+};
+await using agent = await Agent.new({cwd: '/', sign: () => ({'x-api-key': key}), tools: [add]});
+agent.on = event => { if (event.kind === 'delta') show(event.text); };
+await agent.prompt('what is 2 and 3?');
+```
+
+what a tool throws is an error that the model reads, and the turn goes on.
+a field of an object that a program may change, such as `on` or `model`, is set as in Teal.
+`provider: OpenRouter.provider`, of `agent_openrouter.js`, asks another API. cosmic's own tool, `run`, wants a worker to run its
+snippets in, which a page cannot give yet: an agent here has the tools of the page.
+
 ## make and test
 
 ```sh
@@ -106,6 +125,7 @@ and whose CORS policy lets every site read it.
 - which modules may wait is a list in [`js/types.tl`]: all functions of one do, or none.
 
 [`Codec.Bytes`]: ../cosmic/codec.tl
+[`cosmic.agent`]: ../cosmic/agent/init.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl

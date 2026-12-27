@@ -276,6 +276,8 @@ XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
 hide or notice: how many files there are and how long, an older copy of a
 file or of a part put back, and a file cut short. Other code of the same origin is trusted.
 [`core/wasm/host_check.mjs`] stops it at random points and checks what is left.
+[`core/wasm/page_check.mjs`] runs a page of `cosmic pack --page` in Safari, Firefox and Chrome:
+cosmic checks and runs a program there, whose files are kept over a reload.
 
 The same host runs a web server as a Worker at Cloudflare
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and gives it
@@ -2370,6 +2372,7 @@ with the status `proposed`.
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
+[`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
