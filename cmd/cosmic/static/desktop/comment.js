@@ -185,6 +185,8 @@ function remarking(page, over) {
   words.append(said, none); row.append(to, off); const ear = heard_in(row, field, page.load); row.append(add, send); form.append(waiting, words, field, wrong, row); document.body.append(form);
   // `now` is what the remark is on, with `words` where it is on some, and `ready` comes once that is known. `home` is the window that it was opened in.
   let now = null, ready = null, phone = false, home = null, round = 0;
+  // The window that closed last: what is written stays in the form.
+  let gone = null;
   // What was written for no chat, or could not be kept, stands there the next time.
   let kept = '';
   // The second tap of two on a button here is for nothing that stands behind it.
@@ -273,7 +275,7 @@ function remarking(page, over) {
     stands(at); field.focus();
   };
   return Object.assign((got, at) => begins(got.w ?? page.front(), Promise.resolve(got), at), {
-    begins, open: w => !form.hidden && (phone || form.parentNode === w.node), focus: () => field.focus(), text: w => !form.hidden && home === w && to.value === w.id ? field.value.trim() : '',
-    leaves: w => { if (home !== w) return; if (!leaves()) { kept = field.value.trim(); shut(); } document.body.append(form); },
+    begins, open: w => !form.hidden && (phone || form.parentNode === w.node), focus: () => field.focus(), text: w => !form.hidden && w !== gone && to.value === w.id ? field.value.trim() : '',
+    leaves: w => { gone = w; if (home !== w) return; if (!leaves()) { kept = field.value.trim(); shut(); } document.body.append(form); },
   });
 }
