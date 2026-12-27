@@ -269,8 +269,8 @@ local class Judged
         "do it themselves, or let you do it without auto mode."
     end
     return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try it again now: " ..
-      "end your turn, tell the user what you would do and with what, and ask them to say in their own words that you may: " ..
-      "a bare yes does not tell auto mode what they mean."
+      "end your turn, and ask the user whether you may, with the target and what you would send in the question: auto mode reads " ..
+      "their answer together with it."
   end
 end
 
