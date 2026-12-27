@@ -516,7 +516,14 @@ export class Agent {
   async tell({window, say}) {
     if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
     const w = this.talk_in(window);
+    // What the person sent in the box of the message (message.js) is their word for auto mode, whoever wrote the app there.
     const here = this.page?.chat === w.chat;
+    if (here && this.page.box.takes(say)) {
+      this.pressed = 0; this.desk.asked();
+      if (w.chat.stopped) { this.page.box.puts(say, true); throw new Error('it is being stopped: send it again in a moment'); }
+      w.chat.say(say).catch(error => w.chat.note(error.message));
+      return {window};
+    }
     // The agent must see no key: what looks like one goes with a second press alone.
     if (here && bare(say) !== say && this.warned !== say) { this.warned = say; throw new Error('this may be a key or a password, which the agent would see and send to its model. It is not sent yet. If it is none, press again'); }
     await this.pays();

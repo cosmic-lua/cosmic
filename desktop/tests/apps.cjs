@@ -109,6 +109,21 @@ end })
   await open('keys');await p.keyboard.type('ls');await soft(x=>x);await wait(300);ok('who types on keeps the caret',await p.locator('.term').first().locator('.live .entry').evaluate(x=>x===document.activeElement)&&await p.locator('.term').first().locator('.live .entry').inputValue()==='ls');
   for(let i=0;i<2;i++)await p.keyboard.press('Backspace');await keys.locator('.close').click();
 
+  // The field that typing goes to.
+  await put('apps/write.tl',`local Ui = require("cosmic.ui")
+local text, sent, keys = "", "", ""
+Ui.run({ title = "Write", key = function(key: string) keys = keys .. key .. "," end, draw = function(): Ui.Node
+  return Ui.column({ Ui.text(sent .. ";" .. keys), Ui.field("Other", "", { change = function(_: string) end }), Ui.button("Rest", function() end),
+    Ui.field("", text, { hint = "Message", focus = true, change = function(now: string) text = now end, enter = function(now: string) sent, text = now, "" end }) })
+end })
+`);await open('write');const write=app('Write'),box=write.locator('.starts input'),has_it=()=>box.evaluate(x=>x===document.activeElement);
+  ok('a field with focus has the caret as its window opens',await until(()=>has_it().catch(()=>false),true));
+  await p.keyboard.type('one');await p.keyboard.press('Enter');ok('Enter is the app\'s',/^one;/.test(await shows(write,'.ui-text',x=>/one/.test(x)))&&await until(()=>box.inputValue(),'')==='',await write.innerText());
+  await write.locator('header h2').click();await p.evaluate(()=>document.activeElement.blur());await p.keyboard.type('Hi, you');ok('a letter with no field goes there, and none is lost',await box.inputValue()==='Hi, you'&&await has_it(),await box.inputValue());
+  await write.locator('button',{hasText:'Rest'}).click();await p.keyboard.press('ArrowLeft');await p.keyboard.press('Control+b');await p.keyboard.type('!');ok('also after a press of a button, and other keys are the app\'s',await box.inputValue()==='Hi, you!'&&/;ArrowLeft,$/.test(await shows(write,'.ui-text',x=>/Arrow/.test(x))),[await box.inputValue(),await write.innerText()]);
+  await write.locator('.ui-field:not(.starts) input').click();await p.keyboard.type('x');ok('another field keeps what is typed in it',await box.inputValue()==='Hi, you!');
+  await write.locator('.close').click();
+
   // What an app may not: hosts, and parts that are none.
   await put('.secret','hidden');
   await put('apps/spy.tl',`local Fs = require("cosmic.fs")

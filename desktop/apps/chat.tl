@@ -1,7 +1,9 @@
---- The talk with an agent, in the window of a chat, above the field that you write in. The desktop runs it with the id of the window,
+--- The window of a chat with an agent: the talk, and the box that you write in. The desktop runs it with the id of the window,
 --- and it follows what is said there, the file `/dev/windows/ID/session`. It is the desktop's own; as apps/chat.tl among your files it
---- is yours, and yours shows each chat: type `edit apps/chat.tl`, change it, and save. Remove that file, and this one is back. What is
---- pressed in yours goes to the agent as the word of an app, as an agent may have written that file.
+--- is yours, and yours shows each chat: type `edit apps/chat.tl`, change it, and save. Remove that file, and this one is back.
+---
+--- The box of the message is the desktop's, in yours too. What you send there is what auto mode goes by; it takes nothing else that
+--- an app says for your word.
 ---
 --- Your words are a quote with a blue line, and the agent's are plain. What it did is folded, under what it said that it is for.
 local Clock = require("cosmic.clock")
@@ -14,8 +16,8 @@ local Url = require("cosmic.url")
 
 local id = ... or ""
 
---- How many parts are shown until you ask for those before them, and how many lines of a program and of what it printed.
-local MOST <const>, LINES <const> = 100, 200
+--- How many parts are shown until you ask for those before them, how many lines of a program and of what it printed, and how many notes.
+local MOST <const>, LINES <const>, NOTES <const> = 100, 200, 3
 
 --- One field of a question.
 local record Field
@@ -36,6 +38,13 @@ end
 local record Verdict
   which: integer
   text: string
+end
+
+--- Words that you put a remark on, and the number by which the desktop knows them.
+local record Note
+  id: integer
+  words: string
+  remark: string
 end
 
 --- Something that was said or done: Markdown, words of the desktop's own, or what a turn left.
@@ -65,6 +74,10 @@ local wrong = ""
 --- What auto mode let by in this turn, and the parts with such that you opened.
 local passed: mut {Verdict} = {}
 local opened: mut {integer: boolean} = {}
+--- Why the message did not go, and the notes that go with the next one.
+local unsent = ""
+local notes: mut {Note} = {}
+local all_notes = false
 --- What a press of Undo does now for a file: "Undo", "Redo", or "" where it is done.
 local undoes: mut {string: string} = {}
 
@@ -101,7 +114,7 @@ end
 
 --- Begins with nothing.
 local function anew()
-  parts, sent, undoes, opened, passed = {}, {}, {}, {}, {}
+  parts, sent, undoes, opened, passed, notes = {}, {}, {}, {}, {}, {}
   first, all, live, now, works, keyless, question, wrong = 1, false, "", "", false, false, nil, ""
   session = Show.records()
   write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone, typed = true })
@@ -170,6 +183,12 @@ local function line(text: string)
     end
   elseif kind == "note" then
     table.insert(parts, { note = said, bad = event["bad"] == true })
+  elseif kind == "notes" then
+    notes = {}
+    for _, one in ipairs(Json.array_of(event["notes"]) or {}) do
+      local about = Json.object_of(one) or {}
+      table.insert(notes, { id = Json.integer_of(about["id"]) or 0, words = Json.string_of(about["words"]) or "", remark = Json.string_of(about["remark"]) or "" })
+    end
   elseif kind == "keyless" then
     keyless = true
   elseif kind == "ask" then
@@ -203,7 +222,36 @@ local function follow(to: string)
   end
 end
 
---- Says `text` to the agent, as your word.
+--- Sends `text`, the message, with the notes. The desktop puts it back in the box where it cannot go.
+local function send(text: string)
+  local _, why = Ui.desk("tell", { window = id, say = text })
+  unsent = if why ~= nil then why.message else "" end
+end
+
+--- The box of the message, below the notes that go with it.
+local function message(): Ui.Node
+  local rows: mut {Ui.Node} = {}
+  local from = if all_notes then 1 else math.max(1, #notes - NOTES + 1) end
+  if from > 1 then
+    table.insert(rows, Ui.keyed("more", Ui.button("Show " .. tostring(from - 1) .. " more", function()
+      all_notes = true
+    end)))
+  end
+  for i = from, #notes do
+    local note = notes[i]
+    if note ~= nil then
+      table.insert(rows, Ui.keyed("note " .. tostring(note.id), Ui.row{
+        Ui.column{ Ui.text(note.words, "soft"), Ui.text(note.remark) },
+        Ui.button("Leave out", function() Ui.open("unnote:" .. tostring(note.id)) end),
+      }))
+    end
+  end
+  if unsent ~= "" then table.insert(rows, Ui.keyed("why", Ui.text(unsent, "bad"))) end
+  table.insert(rows, Ui.keyed("message", Ui.message(send)))
+  return Ui.column(rows)
+end
+
+--- Says `text` to the agent, what you pressed and filled in in its question.
 local function say(text: string)
   local _, why = Ui.desk("tell", { window = id, say = text })
   wrong = if why ~= nil then why.message else "" end
@@ -339,6 +387,6 @@ Ui.run{
     elseif #rows == 0 then
       table.insert(rows, Ui.keyed("empty", Ui.text("Say what you want. It sees this desktop, and does things on it.", "soft")))
     end
-    return Ui.feed(rows)
+    return Ui.column{ Ui.feed(rows), message() }
   end,
 }
