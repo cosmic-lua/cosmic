@@ -131,10 +131,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - One piece of the text in the window in front is lit, so that a remark has a place with nothing selected ([`light.js`]). A scroll moves the light: it is on the first line at the top, on the
   last at the end, and a third of the way down between them. In a text too short to scroll the wheel or a finger moves it by itself. A press has it jump there, in the size that it has, and
   a press on it takes less: the block, the line, which is a sentence in prose, the name or the word, and then the block again. The microphone and Comment take what is lit where nothing is selected;
-  Open goes by the name under the press. At the end of a terminal or a chat, where new text comes, nothing is lit until a scroll or a press, and a tap in a terminal is for the keyboard there.
+  Open goes by the name under the press. On a phone their buttons stand at the foot of the window for whatever is lit, and else beside what was pressed. Run is not there for a line of prose. At the end of a terminal or a chat, where new text comes, nothing is lit until a scroll or a press, and a tap in a terminal is for the keyboard there.
   [`cmd/cosmic/tabos/pieces.tl`] says what the pieces are: a block is lines with none empty between them, 8 at most, a paragraph, an item of a list, a row of a table, or a command with its output.
   `open.tl` can name more, by a pattern each, take the place of these or take them away. In an editor nothing is lit: a press on what is selected there selects the next larger piece
-  ([`sizes.js`]). A page in a frame has none of this. [`tests/light.cjs`] and [`tests/sizes.cjs`] test it.
+  ([`sizes.js`]). A page in a frame has none of this. [`tests/light.cjs`], [`tests/lightphone.cjs`] and [`tests/sizes.cjs`] test it.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -317,6 +317,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/git.cjs`]: tests/git.cjs
 [`tests/layout.cjs`]: tests/layout.cjs
 [`tests/light.cjs`]: tests/light.cjs
+[`tests/lightphone.cjs`]: tests/lightphone.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs
