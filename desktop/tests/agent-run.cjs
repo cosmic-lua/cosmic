@@ -12,7 +12,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   const mine=(await ids()).find(([,k])=>k==='terminal')[0];
   if(PART!=='2'){
   await run(D+'print(1)');
-  ok('knows the desktop from the start',/[a-z]\w{3} terminal, \d+x\d+ at .*Files in \/home\/tab: .*sky\.tl.*tailnet: no; locked with a passkey: no; GitHub key kept: no\. They began this session in terminal [a-z][a-z0-9]{3}:/.test(t.system())&&!/0123456789abcdef/.test(t.system()),t.system().slice(-1500));
+  ok('knows the desktop from the start',/[a-z]\w{3} terminal, \d+x\d+ at .*Files in \/home\/tab: .*sky\.tl.*tailnet: no; locked with a passkey: no; signed in to GitHub: no\. They began this session in terminal [a-z][a-z0-9]{3}:/.test(t.system())&&!/0123456789abcdef/.test(t.system()),t.system().slice(-1500));
   const {plain,secret}=await t.p.evaluate(async()=>{
    const {bare}=await import([...performance.getEntriesByType('resource')].map(r=>r.name).find(n=>/terminal\.js/.test(n))??'/terminal.js');
    const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','DB_PASS='+S,'mysql -p'+S,'curl -ubob:'+S,'postgres://bob:p@'+S+'@db','machine h password '+S,'-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));

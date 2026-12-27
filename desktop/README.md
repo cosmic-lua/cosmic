@@ -152,6 +152,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   The program of that runtime is not in the page, so [`voice-worker.js`] runs it only if it has the sum that `voice.js` names, as with every file. It reads what was said last
   again each 0.3 s, as Earshot (github.com/rjwittams/earshot) does, so a word may still change after it is shown.
   [`tests/voice.cjs`] plays the worker, and [`tests/voice-chip.cjs`] measures the real one, by hand.
+- `cosmic agent key github` signs in by the code of cosmic's GitHub App ([`cosmic.agent.github_sign_in`]). github.com lets no page read its
+  answers, so the Worker of [`sign_in/relay.tl`] passes them on; it holds no secret and keeps nothing. The token lasts 8 hours, and the tab's own program makes the next one
+  when one is needed. A program holds a word in place of it, which becomes the token on the way to api.github.com alone. [`tests/git.cjs`] tests this.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
@@ -178,7 +181,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`sites.js`] is the windows of sites, of files and of drawn pages, each in a frame.
 - [`carry.js`] is `cosmic desktop download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
-  what comes along. Files, windows and the keys of models and of GitHub do; the keys of the
+  what comes along. Files, windows and the keys of models do; the sign-in to GitHub, the keys of the
   tailnet's node, the cookies of its sites and the leave to read a site do not. The page that such a file serves names it in
   `data-carries`, and asks for its key where the browser has no desktop at that address.
 - A file keeps its time and its inode number from one program to the next, so `git status` and a build read few of them twice. What a build left (its tool,
@@ -230,8 +233,8 @@ peer (`--origin` names this page). The relay sees only what WireGuard encrypted.
 tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. The names and addresses of a tailnet that
 the tab is on go to it alone, and those of the config's `DNS` domains to the tunnel alone. A tunnel that takes most
 addresses is one for everything: while it is not up, nothing goes another way, until `cosmic wireguard down`. Not so are
-the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and `git` with a GitHub
-token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
+the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and api.github.com with the
+sign-in: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
 [`tests/wireguard.cjs`] tests it.
 
 [`_redirects`]: ../cmd/cosmic/static/desktop/_redirects
@@ -266,6 +269,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`cmd/cosmic/tabos/tap.tl`]: ../cmd/cosmic/tabos/tap.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
+[`cosmic.agent.github_sign_in`]: ../cosmic/agent/github_sign_in.tl
 [`cosmic.measure`]: ../cosmic/measure.tl
 [`cosmic/open.tl`]: ../cosmic/open.tl
 [`cosmic/settings.tl`]: ../cosmic/settings.tl
@@ -295,6 +299,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`session.js`]: ../cmd/cosmic/static/desktop/session.js
 [`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`shape.js`]: ../cmd/cosmic/static/desktop/shape.js
+[`sign_in/relay.tl`]: sign_in/relay.tl
 [`sites.js`]: ../cmd/cosmic/static/desktop/sites.js
 [`sizes.js`]: ../cmd/cosmic/static/desktop/sizes.js
 [`speak.js`]: ../cmd/cosmic/static/desktop/speak.js
@@ -311,6 +316,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
+[`tests/git.cjs`]: tests/git.cjs
 [`tests/layout.cjs`]: tests/layout.cjs
 [`tests/light.cjs`]: tests/light.cjs
 [`tests/lightphone.cjs`]: tests/lightphone.cjs

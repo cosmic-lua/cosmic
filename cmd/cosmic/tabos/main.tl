@@ -7,6 +7,8 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local type GithubDevice = require("cosmic.github_device")
+local GithubToken = require("cmd.cosmic.tabos.github_token")
 local Home = require("cmd.cosmic.tabos.home")
 local type HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -34,6 +36,8 @@ local type Ask = {string: Json.Value}
 --- The directory of the store, "" where nothing says.
 local DATA <const> = Env.get("TAB_DATA") or ""
 local MOST <const> = 24 * 1024 * 1024
+--- Where the Worker of the sign-in to GitHub is.
+local SIGN_IN <const> = "https://cosmic-sign-in.cosmic-as.workers.dev"
 --- How many of its own works the program notes until the page asks it to keep them.
 local TOOK_MOST <const> = 5000
 
@@ -51,6 +55,8 @@ local class Desk
   agents: mut {integer: McpServer.Instance}
   --- What the page's challenge of a sign-in to OpenRouter was made from, until one signed in.
   mut pkce?: Oauth.Pkce
+  --- The sign-in to GitHub, whose token goes with what programs ask of GitHub's API.
+  github_token: GithubToken.Kept
   --- What the tab measured, once something is kept of it, and what this did since the last time.
   mut measured?: Measure.Measures
   mut took: mut {Measure.Took}
@@ -168,6 +174,13 @@ local class Desk
     return OpenRouterSignIn.url(pkce.challenge, "cosmic in a tab")
   end
 
+  --- How the sign-in to GitHub asks: [`desktop.sign_in.relay`] passes it on, as github.com answers no page.
+  function github(self): GithubDevice.Options
+    return { timeout_ns = Clock.seconds(30), web = SIGN_IN, request = function(method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
+      return self:browse(method, url, how)
+    end }
+  end
+
   --- Does the words of a command of the terminal that is the tab's own work, which the page knows by the number `talk`, typed in the folder `cwd`.
   function command(self, ask: Ask): Ask
     local number = Json.integer_of(ask["talk"]) or 0
@@ -261,16 +274,17 @@ local class Desk
         if got == nil then return nil, why end
         self.pkce = nil
         return got
-      end }
+      end,
+      github = function(): GithubDevice.Options return self:github() end }
   end
 
   --- The variables that a program is started with: the words that stand for the keys kept here.
-  function env(self, git: boolean): Ask
+  function env(self): Ask
     local out: mut {string: Json.Value} = {}
     for _, one in ipairs(Ways.COMPANIES) do
       if self.keys:kept("secret." .. one.id) ~= "" then out[one.env] = one.stands end
     end
-    if git and self.keys:kept("secret.github") ~= "" then
+    if self.keys:kept("secret.github") ~= "" then
       out["GITHUB_TOKEN"] = Ways.GITHUB
     end
     return out
@@ -368,20 +382,28 @@ local class Desk
       self.network.tunnel:cancel()
       return {}
     elseif what == "env" then
-      return { env = self:env(ask["git"] == true) }
+      return { env = self:env(), word = Ways.GITHUB }
     elseif what == "request" then
       -- What the browser is to send for a program, a key put in where the program holds the word for it.
-      local origin, method, path = ask["origin"], ask["method"], ask["path"]
-      if not (origin is string) or not (method is string) or not (path is string) then
-        return nil, Failure.new("request takes an origin, a method and a path")
+      local origin, path = ask["origin"], ask["path"]
+      if not (origin is string) or not (path is string) then
+        return nil, Failure.new("request takes an origin and a path")
       end
+      local token = ""
       local headers: mut {{string}} = {}
       for _, pair in ipairs(Json.array_of(ask["headers"]) or {}) do
         local both = Json.array_of(pair) or {}
         headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
+        if origin == Ways.GIT_API and Ways.asks_token(Json.string_of(both[2]) or "") then
+          local got, why = self.github_token:now(self:github())
+          if got == nil then return nil, why end
+          token = got
+        end
       end
-      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, query = Json.string_of(ask["query"]), git = ask["git"] == true, keyed = ask["keyed"] == true, inside = ask["inside"] == true },
-        function(name: string): string return self.keys:kept("secret." .. name) end)
+      local got, why = Ways.send({ origin = origin, path = path, headers = headers, keyed = ask["keyed"] == true, inside = ask["inside"] == true },
+        function(name: string): string
+          return if name == "github" then token else self.keys:kept("secret." .. name) end
+        end)
       if got == nil then return nil, why end
       local out: mut {Json.Value} = {}
       for _, pair in ipairs(got.headers) do
@@ -460,7 +482,7 @@ return function(_argv: {string}): integer
     local page, ca = Page.new(out), Env.get("TAB_CA") or ""
     local network = Network.new(page, keys, files)
     local desk: Desk = { page = page, keys = keys, files = files, filing = Filing.new(page, files), network = network, connections = Connections.new(page, network, ca),
-      browsing = Browsing.new(page, network, keys, ca), saving = Saving.new(page, DATA, keys, files), agents = {}, pkce = nil, measured = nil, took = {}, rules = {}, sizes = {} }
+      browsing = Browsing.new(page, network, keys, ca), saving = Saving.new(page, DATA, keys, files), agents = {}, pkce = nil, github_token = GithubToken.new(keys), measured = nil, took = {}, rules = {}, sizes = {} }
     page:event("ready", {})
     if network.tunnel:wanted() then
       Poll.spawn(function() network.tunnel:resume() end)
