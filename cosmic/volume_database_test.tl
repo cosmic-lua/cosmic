@@ -110,6 +110,64 @@ local function test_a_database_of_then_is_read(tmp: string)
   assert(not same:run("INSERT INTO a VALUES ('three')"))
 end
 
+--- A database in write-ahead mode is read as it was, with and without a log beside it.
+local function test_a_database_of_then_with_a_log_is_read(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  local ids: mut {integer} = {}
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true, wal = true }))
+    assert(db:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
+    ids[#ids + 1] = assert(volume:snapshot()).id
+    assert(db:exec("INSERT INTO a VALUES ('two')"))
+  end
+  ids[#ids + 1] = assert(volume:snapshot()).id
+  for i, id in ipairs(ids) do
+    local past <close> = assert(volume:at(id))
+    assert(past:mount(tmp .. "/then"))
+    for _ = 1, 2 do
+      local one <close> = assert(Sqlite.open(tmp .. "/then/x.db"))
+      local two <close> = assert(Sqlite.open(tmp .. "/then/x.db"))
+      assert(answer(one, "SELECT t FROM a") == (if i == 1 then "one" else "one two" end), answer(one, "SELECT t FROM a"))
+      assert(answer(one, "SELECT t FROM a") == answer(two, "SELECT t FROM a"))
+    end
+  end
+end
+
+--- A connection that is open as the volume goes back leaves the database of then as it is.
+local function test_a_return_leaves_an_open_database_whole(tmp: string)
+  for _, wal in ipairs({ true, false }) do
+    local home = tmp .. (if wal then "/w" else "/v" end)
+    local volume <close> = assert(Volume.open(home .. ".db"))
+    assert(volume:mount(home))
+    local rows = "INSERT INTO a SELECT printf('%0100d', value) FROM generate_series(1, 300)"
+    local undone: Volume.Snapshot
+    do
+      local open <close> = assert(Sqlite.open(home .. "/x.db", { writable = true, wal = wal }))
+      assert(open:exec("CREATE TABLE a (t TEXT); " .. rows))
+      local marked = assert(volume:snapshot())
+      assert(open:exec("DELETE FROM a WHERE rowid > 100; CREATE TABLE b (t TEXT)"))
+      undone = assert(volume:restore(marked.id))
+      assert(answer(open, "SELECT count(*) AS t FROM a") == "100")
+      do
+        local new <close> = assert(Sqlite.open(home .. "/x.db", { writable = true }))
+        assert(answer(new, "SELECT count(*) AS t FROM a") == "300")
+        -- What the first still writes, if it may, is in the file that lost its name.
+        local _, _ = open:exec("DELETE FROM a")
+        assert(new:exec(rows))
+      end
+      local _, _ = open:exec("DELETE FROM a")
+    end
+    do
+      local again <close> = assert(Sqlite.open(home .. "/x.db"))
+      assert(answer(again, "SELECT count(*) || ' ' || (SELECT integrity_check FROM pragma_integrity_check) AS t FROM a") == "600 ok")
+    end
+    assert(volume:restore(undone.id))
+    local last <close> = assert(Sqlite.open(home .. "/x.db"))
+    assert(answer(last, "SELECT count(*) || ' ' || (SELECT integrity_check FROM pragma_integrity_check) AS t FROM a") == "100 ok")
+  end
+end
+
 --- Programs that write one database at a time lose nothing, and one that is killed leaves nothing half done.
 local function test_programs_share_a_database_in_a_volume(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))

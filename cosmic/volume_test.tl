@@ -229,3 +229,41 @@ local function test_a_file_is_hashed_and_copied_out(tmp: string)
   assert(assert(Fs.stat(tmp .. "/v/back/f")).mtime_ns == assert(Fs.stat(tmp .. "/v/d/f")).mtime_ns)
   assert((assert(Fs.stat(tmp .. "/out/f")).mode & 0x1ff) == 0x1ed)
 end
+
+--- A name of bytes that are no UTF-8 is in its directory as any other.
+local function test_a_name_of_any_bytes_is_listed(tmp: string)
+  local home = tmp .. "/v"
+  local _volume <close> = mounted(home)
+  assert(Fs.mkdirs(home .. "/d"))
+  local name = "\xa9\xc3\xa9"
+  assert(Fs.write(home .. "/d/" .. name, "x"))
+  assert(names(home .. "/d") == name)
+  local gone, _, _ = sys.rmdir(home .. "/d")
+  assert(not gone)
+  assert(Fs.rename(home .. "/d", home .. "/\xc3"))
+  assert(names(home .. "/\xc3") == name and read(home .. "/\xc3/" .. name) == "x")
+end
+
+--- A file that a program removes while it has it open is its own until it closes it, whatever other programs do.
+local function test_an_open_file_with_no_name_stays(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  local fd = assert(sys.open(tmp .. "/v/f", sys.O_RDWR | sys.O_CREAT))
+  assert(sys.write(fd, "kept"))
+  assert(sys.unlink(tmp .. "/v/f"))
+  assert(Fs.write(tmp .. "/v/g", "gone"))
+  assert(Fs.remove(tmp .. "/v/g"))
+  -- As if it was all long ago, for the volume of another program.
+  local db <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
+  assert(db:exec("UPDATE file SET changed = 1 WHERE path IS NULL"))
+  local other <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(other:mount(tmp .. "/w"))
+  assert(Fs.write(tmp .. "/w/h", ""))
+  assert(Fs.remove(tmp .. "/w/h"))
+  assert(sys.pread(fd, 10, 0) == "kept")
+  assert(sys.write(fd, " on"))
+  assert(sys.close(fd))
+  assert(Fs.write(tmp .. "/w/h", ""))
+  assert(Fs.remove(tmp .. "/w/h"))
+  assert(assert(db:rows("SELECT count(*) FROM file WHERE path IS NULL AND changed = 1"))[1]!:integer(1) == 0)
+end
