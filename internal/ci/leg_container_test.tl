@@ -1,3 +1,6 @@
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local DriverFixture = require("internal.ci.driver_fixture")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local LegContainer = require("internal.ci.leg_container")
@@ -5,8 +8,12 @@ local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 
 Test.policy{
+  profiles = { "cosmic", "system" },
   grants = {
     { path = ".github/seccomp/default.json", letters = "r" },
+    { path = "cmd/ci/", letters = "r" },
+    { path = "internal/ci/", letters = "r" },
+    { path = "o/bin", letters = "rx" },
   },
 }
 
@@ -60,4 +67,24 @@ local function test_root_has_a_cache_of_its_own()
   assert(got == "exec -u root -w /w/the tree/ci -e COSMIC_CACHE_SEED=/t/cache/cosmic -e PATH=/image/bin " ..
       "-e XDG_CACHE_HOME=/root/.cache cosmic-leg sh -e /t/step.sh", got)
   assert(exec("root", { PATH = "/usr/bin" }) == "exec -u root -w /w/the tree/ci -e PATH=/image/bin cosmic-leg sh -e /t/step.sh")
+end
+
+--- `leg-shell` hands the driver its words, an option among them, and runs in the directory the step does.
+local function test_leg_shell_runs_the_script_where_the_step_does(tmp: string)
+  local stage, bin, at = tmp .. "/ci-stage", tmp .. "/leg/bin", tmp .. "/a step"
+  local program = DriverFixture.placed(stage)
+  assert(Fs.symlink(Fs.basename(program), Fs.dirname(program) .. "/ci"))
+  for _, directory in ipairs({ bin, at }) do
+    assert(Fs.mkdirs(directory))
+  end
+  assert(Fs.write(bin .. "/leg-shell", LegContainer.LEG_SHELL, 0x1ed))
+  assert(Fs.write(bin .. "/docker", "#!/bin/sh\necho \"$*\"\n", 0x1ed))
+  assert(Fs.write(tmp .. "/leg/host-path", "/usr/bin:/bin"))
+  assert(Fs.write(tmp .. "/leg/container-path", "/image/bin"))
+  for user, words in pairs({ runner = { "/t/step.sh" }, root = { "--root", "/t/step.sh" } }) do
+    local ran = assert(Child.run({ bin .. "/leg-shell", table.unpack(words) }, { cwd = at, stdout = "capture", stderr = "capture",
+      env = { PATH = bin .. ":/usr/bin:/bin", RUNNER_TEMP = tmp, PWD = at }, timeout_ns = Clock.seconds(20) }))
+    assert(ran.ok and ran.stdout == "exec -u " .. user .. " -w " .. at .. " -e PATH=" .. bin .. ":/image/bin -e RUNNER_TEMP " ..
+        "cosmic-leg sh -e /t/step.sh\n", (ran.stdout or "") .. (ran.stderr or ""))
+  end
 end
