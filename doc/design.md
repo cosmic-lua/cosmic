@@ -1405,7 +1405,7 @@ list above:
   /tree. so its key holds the tree's path whole
   ([`internal/build/declared_key.tl`]'s [`Spec.tree`]). CI moves its checkout,
   and the tool with it, to a path with a space
-  ([`.github/scripts/place-tree.sh`]), other than /tree and a user's
+  ([`ci/place_tree.tl`]), other than /tree and a user's
   own. so a test that breaks the rule fails where one of them breaks it.
 - *a stat's times and inode*, by rule ([`internal/build/test_key.tl`], above
   `declared_of`). a key holds a file of the tree by its contents. so a
@@ -2284,7 +2284,7 @@ with the status `proposed`.
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
-[`.github/scripts/place-tree.sh`]: ../.github/scripts/place-tree.sh
+[`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
 [`core/bzip2.c`]: ../core/bzip2.c

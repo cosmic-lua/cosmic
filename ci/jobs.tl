@@ -30,7 +30,7 @@ local record Leg
   runner: string
   target: string
   --- The container its `run` steps run in as an unprivileged `runner`
-  --- (.github/scripts/leg-container.sh), pinned by digest: ci/images/, which
+  --- (ci/leg_container.tl), pinned by digest: ci/images/, which
   --- ci-images.yml builds. "" for none, on macOS.
   image: string
 end

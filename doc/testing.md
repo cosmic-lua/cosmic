@@ -1182,7 +1182,7 @@ the full contract.
   100 bytes: the wide loops of the core's C read 32 or 64 at a time, some
   only after the first 16, and a short input does not enter them. To have that
   core on Ubuntu 24.04 (x86_64), run
-  `sudo sh .github/scripts/address-sanitizer.sh`, then
+  `sudo bin/cosmic-bootstrap --standalone ci/address_sanitizer.tl`, then
   `bin/zig build sanitized -Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a`,
   then the build directory's `sanitized/bin/cosmic test --fuzz-deep` with
   the tests to fuzz and `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker

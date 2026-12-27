@@ -90,7 +90,7 @@ local tree_marker <const> = "\0tree"
 ---
 --- Nothing here can see a test break either rule. CI moves its checkout,
 --- before it builds the tool it runs, to a path with a space
---- (.github/scripts/place-tree.sh), which catches a test that such a
+--- (ci/place_tree.tl), which catches a test that such a
 --- path breaks, on a run that runs the test.
 function key_parts.tree_name(path: string, tree: string, output?: string): string
   if ("/" .. path .. "/"):find("/%.%./") ~= nil then return path end

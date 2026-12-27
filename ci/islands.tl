@@ -5,7 +5,7 @@
 ---     cosmic-ci check-islands [ROOT]
 ---
 --- ROOT is the checkout (default GITHUB_WORKSPACE); the driver runs from a copy of its `ci/`, staged at `ci/` of the
---- working directory (.github/scripts/cosmic-driver.sh). The files are those ci/bootstrap-files.txt
+--- working directory (ci/stage.tl). The files are those ci/bootstrap-files.txt
 --- lists. The list is enforced where the run happens: bin/cosmic-bootstrap refuses `--standalone` on a file of its
 --- checkout that is not listed, and the entry point it hands out (what `$(bin/cosmic-bootstrap)` prints) applies the
 --- same check, so a file cannot run on the pinned release unlisted by either; every listed file is checked here. Each is
