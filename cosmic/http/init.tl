@@ -95,7 +95,7 @@ local class OneRead is Stream.Reader
   mut cut: boolean
   skip?: function(OneRead, n: integer): (true) | (nil, Failure)
 
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+  function read(self, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
       error("http: read's max_bytes must be positive", 2)
     end
@@ -152,7 +152,7 @@ local class Response is Stream.Reader
   --- once this one is read to its end, so it is refused. A read that a
   --- raise or the end of its task cut short is the last: the next one
   --- closes the response and says so.
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+  function read(self, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     return self.body:read(max_bytes)
   end
 
@@ -523,7 +523,7 @@ local record Http
     --- `roots = "none"` these alone are trusted, and Mozilla's distrust
     --- dates and OneCRL, which come with the carried roots, may not be
     --- read.
-    ca?: string
+    ca?: Codec.Bytes
     --- Public key pins, `sha256//<base64>`, one of which the server's
     --- key must match. They are the URL's origin's: a redirect to
     --- another origin fails.
@@ -582,7 +582,7 @@ local record Http
     --- read after it ends the body. With "HEAD" a Reader raises. The task reading
     --- it ends with the transfer, or when the response from
     --- [`Http.open`] is closed: close each one.
-    body?: string | Stream.Reader
+    body?: Codec.Bytes | Stream.Reader
     --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
     --- Content-Length. A body that ends shorter, or reads longer, fails
     --- the request. Only with a Reader `body`; one with a string raises.
@@ -612,7 +612,7 @@ local record Http
     --- read after it ends the body. With "HEAD" a Reader raises. The task reading
     --- it ends with the transfer, or when the response from
     --- [`Http.open`] is closed: close each one.
-    body?: string | Stream.Reader
+    body?: Codec.Bytes | Stream.Reader
     --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
     --- Content-Length. A body that ends shorter, or reads longer, fails
     --- the request. Only with a Reader `body`; one with a string raises.
@@ -628,7 +628,7 @@ local record Http
     --- Request headers, name to value.
     headers?: {string:string}
     --- The request body.
-    body?: string
+    body?: Codec.Bytes
     --- How long the whole request may take, in nanoseconds ([`Clock.seconds`]): 30 seconds by default. As for any other
     --- request, [`Http.FOREVER`] is no limit, and 0 raises.
     timeout_ns?: integer
@@ -680,7 +680,7 @@ local record Http
     --- The final response's HTTP status code, after any redirect taken.
     status: integer
     --- The whole body, as bytes.
-    body: string
+    body: Codec.Bytes
     --- The response headers, keyed by lower-case name, as [`Response.headers`].
     headers: {string:string}
     --- Of [`Http.fetch`] alone: whether the body was longer than the most it reads, and cut there. The others refuse
@@ -798,7 +798,7 @@ local class DecodingReader is Stream.Reader
     return out
   end
 
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+  function read(self, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     local failed = self.failed
     if failed ~= nil then return nil, failed end
     while true do
@@ -1041,7 +1041,7 @@ end
 --- that takes them.
 local record Sent
   method?: string
-  body?: string | Stream.Reader
+  body?: Codec.Bytes | Stream.Reader
   --- A streamed body's length in bytes, as `opts.body_length` gives it.
   length?: integer
 end

@@ -2,7 +2,7 @@
 --- test of it meets a second tunnel of its own. It runs only where
 --- `COSMIC_WIREGUARD_INTEROP` is set, as the tailnet-interop workflow sets
 --- it (.github/workflows/tailnet-interop.yml), by
---- .github/scripts/wireguard-interop.sh: that gives this machine an
+--- test/interop/wireguard.tl: that gives this machine an
 --- interface at 10.77.0.1 and fd77::1, with two peers, and the variable
 --- holds the config file of each, in base64 and apart by a space. The
 --- first connects to the interface, with a preshared key. The interface

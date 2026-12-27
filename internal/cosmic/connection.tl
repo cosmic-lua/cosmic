@@ -8,6 +8,7 @@ local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local Tls = require("cosmic.tls")
 local sys = require("cosmic.sys")
+local type Codec = require("cosmic.codec")
 local type Stream = require("cosmic.stream")
 local type raw_socket = require("internal.cosmic.socket")
 local type raw_tls = require("internal.cosmic.tls")
@@ -406,7 +407,7 @@ local class SocketConn is Duplex
   --- bytes are there to take. Nil and any other Failure is every read's after, with the errno of the
   --- system call that failed ([`sys.ECONNRESET`]), in the clear and over TLS. A failed read leaves
   --- writing be. A `max_bytes` below 1 raises.
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+  function read(self, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
       error("net: read's max_bytes must be positive", 2)
     end

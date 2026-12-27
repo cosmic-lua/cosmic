@@ -1,6 +1,6 @@
 --- The merge base of a run's commit with main, against which ci.yml tells
 --- what the commit changed (ci/changed_paths.tl, ci/jobs.tl, the parsers of
---- .github/scripts/wuffs-parsers.sh), and bench.yml which commit to compare with:
+--- `bin/wuffs-parsers --check`), and bench.yml which commit to compare with:
 --- `driver.tl merge-base` finds it with the checkout's git alone
 --- (SHA, EVENT, REF, and on a pull request
 --- PR_BASE_REF, the branch it is for), from origin with the credentials
