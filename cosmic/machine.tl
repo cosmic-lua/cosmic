@@ -29,7 +29,7 @@
 ---     local conn <close> = assert(node:dial("hub", Machine.PORT))
 ---     local status = assert(Machine.call(conn, conn, {
 ---       start = { words = { "sh", "-c", "uname" } },
----       output = function(_: integer, bytes: string): (true) | (nil, Failure) return Stream.stdout:write(bytes) end,
+---       output = function(_: integer, bytes: string): (true) | (nil, Failure) return Stream.to_fd(1):write(bytes) end,
 ---     }))
 
 local Channel = require("cosmic.channel")
@@ -297,42 +297,17 @@ end
 
 --- Runs one program on the machine whose requests go to `requests` and whose events come from `events`, and returns its
 --- status, as a shell has it. Nil and a [`Failure`] where the events end or fail before the program does, or `call.output`
---- fails; the program ends once the caller closes the streams.
+--- or `call.input` fails; the program ends once the caller closes the streams.
 function Machine.call(events: Stream.Reader, requests: Stream.Writer, call: Machine.Call): (integer) | (nil, Failure)
   local ID <const> = "1"
   local status: integer? = nil
   local trouble: Failure? = nil
-  Poll.within(function()
-    local turn = Poll.lock("machine: outside a task")
-    -- One that cannot be sent has a stream that is over, and the events say so.
-    local function ask(request: Machine.Request): boolean
-      local text = assert(Json.encode_any(request))
-      if turn:acquire() == nil then return false end
-      local _ <close> = Defer.new(function() turn:release() end)
-      return requests:write(text .. "\n") ~= nil
-    end
-    local asking = Poll.spawn(function()
-      if not ask({ id = ID, start = call.start }) then return end
-      local input = call.input
-      while input ~= nil do
-        local bytes = input:read()
-        if bytes == nil or bytes == false then break end
-        if not ask({ id = ID, input = Codec.base64(bytes) }) then return end
-      end
-      local _ = ask({ id = ID, eof = true })
-    end)
-    local signalling = Poll.spawn(function()
-      local signals = call.signals
-      while signals ~= nil do
-        local signal = signals:receive()
-        if signal == nil or signal == false or not ask({ id = ID, signal = signal }) then return end
-      end
-    end)
+  local function hear()
     local lines = Stream.lines(events, math.maxinteger)
     while status == nil and trouble == nil do
       local line, lost = lines:next()
       if line == nil then
-        trouble = lost
+        trouble = trouble or lost
         break
       end
       if line == false then
@@ -359,10 +334,49 @@ function Machine.call(events: Stream.Reader, requests: Stream.Writer, call: Mach
       if put == nil then trouble = unput end
       status = event.exit
     end
-    for _, task in ipairs({ asking, signalling }) do
-      task:cancel()
-      ended(task)
+  end
+  Poll.within(function()
+    local hearing = Poll.spawn(hear)
+    local turn = Poll.lock("machine: outside a task")
+    -- One that cannot be sent has a stream that is over, and the events say so.
+    local function ask(request: Machine.Request): boolean
+      local text = assert(Json.encode_any(request))
+      if turn:acquire() == nil then return false end
+      local _ <close> = Defer.new(function() turn:release() end)
+      return requests:write(text .. "\n") ~= nil
     end
+    local asking = Poll.spawn(function()
+      if not ask({ id = ID, start = call.start }) then return end
+      local input = call.input
+      while input ~= nil do
+        local bytes, why = input:read()
+        if bytes == nil then
+          -- As its end, the program would take what came for the whole. After the program, this is the read's own cancel.
+          if status == nil and trouble == nil then
+            trouble = Failure.within(why, "the program's input")
+            hearing:cancel()
+          end
+          return
+        end
+        if bytes == false then break end
+        if not ask({ id = ID, input = Codec.base64(bytes) }) then return end
+      end
+      local _ = ask({ id = ID, eof = true })
+    end)
+    local signalling = Poll.spawn(function()
+      local signals = call.signals
+      while signals ~= nil do
+        local signal = signals:receive()
+        if signal == nil or signal == false or not ask({ id = ID, signal = signal }) then return end
+      end
+    end)
+    local _, _ = hearing:join()
+    Poll.shielded(function()
+      for _, task in ipairs({ hearing, asking, signalling }) do
+        task:cancel()
+        ended(task)
+      end
+    end)
   end)
   local why = trouble
   if why ~= nil then return nil, why end

@@ -749,7 +749,6 @@ local function near(host: string): NetProxy.Dial?
       local _, _ = conn:close()
       return nil, Failure.within(why, "the proxy that " .. chosen.variable .. " names")
     end
-    conn:set_timeout(nil)
     return conn
   end
 end
@@ -814,6 +813,8 @@ function shared.exec(of: shared.Node?, host: string, port: integer, words: {stri
         return
       end
       local conn <close> = made
+      -- The dial's limit: a program may be quiet for longer.
+      conn:set_timeout(nil)
       runs = true
       local typed: Typed = { io = here, skip = nil }
       local ended, why = Machine.call(conn, conn, {

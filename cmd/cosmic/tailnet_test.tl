@@ -243,7 +243,8 @@ end
 local function test_exec_leaves_the_commands_words_alone()
   local host: Host = { last = "laptop" }
   local lines: {{string}} = {
-    { "exec", "mack", "sh", "-c", "a b", "--", "--port" }, { "exec", "mack", "--", "sh", "-c", "a b", "--", "--port" },
+    { "exec", "mack", "sh", "-c", "a b", "--", "--port" }, { "exec", "--", "mack", "sh", "-c", "a b", "--", "--port" },
+    { "exec", "mack", "--", "sh", "-c", "a b", "--", "--port" },
   }
   for _, line in ipairs(lines) do
     local code, _, said = run({ "tailscale", table.unpack(line) }, nil, host)

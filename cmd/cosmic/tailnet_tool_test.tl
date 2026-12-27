@@ -14,9 +14,11 @@ local Net = require("cosmic.net")
 local NetProxy = require("cosmic.net.proxy")
 local Poll = require("cosmic.poll")
 local Router = require("cosmic.net.router")
+local Stream = require("cosmic.stream")
 local type Tailscale = require("cosmic.tailscale")
 local type pipe = require("internal.build.sandbox_connect")
 local shared = require("cmd.cosmic.tailnet_run")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 --- The program itself, which its tests start.
@@ -51,7 +53,11 @@ local function maker(far: integer): shared.Make
         return if name == "mack" then "100.64.0.1" else nil end
       end,
       dial = function(_: Joined, _: string, _: integer): (Net.Conn) | (nil, Failure)
-        return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = WAIT })
+        local conn, why = Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = WAIT })
+        if conn == nil then return nil, why end
+        -- As a node's dial leaves its own limit.
+        conn:set_timeout(Clock.ms(50))
+        return conn
       end,
       up = function(_: Joined): (true) | (nil, Failure) return true end,
       close = function(_: Joined) end,
@@ -88,7 +94,7 @@ local function test_exec_runs_a_command_there()
   Net.with_loopback(function(conn: Net.Conn) local _, _ = Machine.serve(conn, conn) end, function(far: integer)
     local out, err, said: mut {string}, mut {string}, mut {string} = {}, {}, {}
     local function complain(line: string) said[#said + 1] = line end
-    local words = { "sh", "-c", "wc -c; echo err >&2; exit 3" }
+    local words = { "sh", "-c", "wc -c; sleep 0.3; echo err >&2; exit 3" }
     local of: shared.Node = { hostname = "laptop", ephemeral = true }
     local big = string.rep("x", 200000)
     assert(shared.exec(of, "mack", 2676, words, complain, maker(far), ends(big, out), ends("", err)) == 3, table.concat(said, "; "))
@@ -111,5 +117,40 @@ local function test_exec_runs_a_command_there()
       assert(shared.exec(nil, "mack", 2676, { "sh", "-c", "exit 4" }, complain, nil, ends("", out), ends("", err)) == 4, table.concat(said, "; "))
     end))
     assert(serving:join(WAIT))
+  end)
+end
+
+--- A signal is the program's, and input that cannot be read is told, not taken for its end.
+local function test_exec_passes_a_signal_and_tells_of_lost_input()
+  -- A machine in this process would hear the signal too, so this one is played.
+  local function played(conn: Net.Conn)
+    if conn:write('{"id":"1","output":"b24K","fd":1}\n') == nil then return end
+    for line in Stream.lines(conn):each() do
+      if line:find('"signal":2', 1, true) ~= nil then
+        local _, _ = conn:write('{"id":"1","exit":130}\n')
+        return
+      end
+    end
+  end
+  Net.with_loopback(played, function(far: integer)
+    local out, err, said: mut {string}, mut {string}, mut {string} = {}, {}, {}
+    local function complain(line: string) said[#said + 1] = line end
+    local of: shared.Node = { hostname = "laptop", ephemeral = true }
+    local io = ends("", out)
+    local typed: pipe.Io = {
+      getenv = io.getenv, err = io.err, read = io.read, finish = io.finish,
+      write = function(data: string): boolean, string
+        assert(sys.kill(sys.getpid(), sys.SIGINT))
+        return io.write(data)
+      end,
+    }
+    assert(shared.exec(of, "mack", 2676, { "sh", "-c", "echo on; sleep 1000" }, complain, maker(far), typed, ends("", err)) == 130, table.concat(said, "; "))
+    assert(#said == 0 and table.concat(out) == "on\n")
+    local broken: pipe.Io = {
+      getenv = io.getenv, err = io.err, write = io.write, finish = io.finish,
+      read = function(): string?, string return nil, "Is a directory" end,
+    }
+    assert(shared.exec(of, "mack", 2676, { "sh", "-c", "cat; exit 0" }, complain, maker(far), broken, ends("", err)) == 5)
+    assert(#said == 1 and said[1]!:find("the program's input: Is a directory", 1, true) ~= nil, said[1])
   end)
 end

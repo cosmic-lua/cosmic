@@ -533,6 +533,7 @@ local function machine(of: shared.Node, port: integer, err: function(line: strin
         local _, _ = Machine.serve(conn, conn)
       end
     end,
+    -- The signal that stops this ends the programs too: each wait for one reads the server's guard.
     grace_ns = 0,
     on_error = function(trouble: string)
       err("cosmic: tailscale: " .. bare.escape(trouble, { strict_utf8 = true, keep_tab_newline = true }))

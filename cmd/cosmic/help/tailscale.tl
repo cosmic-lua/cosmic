@@ -234,9 +234,10 @@
 --- The first runs `cosmic sh -c ...` there: a shell, which runs any
 --- program of that machine. The command reads the standard input given
 --- here, and its two outputs come out as the two here. SIGHUP, SIGINT and
---- SIGTERM are passed to it. Where `http_proxy` names a proxy on this
---- machine (a `proxy`, a `run`, a sandbox), `exec` goes through that one,
---- unless you name a node; else through the node `run` would use. It exits
+--- SIGTERM are passed to it; SIGQUIT (Ctrl-\) ends `exec` itself, where the
+--- machine no longer answers. Where `http_proxy` or `all_proxy` names a proxy
+--- on this machine (a `proxy`, a `run`, a sandbox), `exec` goes through that
+--- one, unless you name a node or its control server; else through the node `run` would use. It exits
 --- 5 where the machine could not be reached, or was lost before the
 --- command ended. `connect host 2676` gives a program the machine's own
 --- messages ([`cosmic.machine`]), for more than one command at a time.
@@ -264,7 +265,9 @@ local function own_words(argv: {string}, from: integer, named: integer): integer
     if word == "--" and left == 0 then
       return if argv[slot + 1] ~= nil then slot + 1 else nil end
     end
-    if word:sub(1, 1) == "-" and left == named then
+    if word == "--" and left == named then
+      slot = slot + 1
+    elseif word:sub(1, 1) == "-" and left == named then
       slot = slot + (if word:find("=", 1, true) ~= nil then 1 else 2 end)
     elseif left == 0 then
       return slot
@@ -429,6 +432,7 @@ local command: Flags.Command = {
         ["--state"] = { value = "dir",
           about = "where the node keeps its keys (default $XDG_DATA_HOME/cosmic/tailnet/<hostname>)" },
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
+        ["--control-key"] = { value = "key", about = "that server's public key, mkey:…, which a program in a web page cannot ask it for" },
       },
       usage = "[options] host command [args...]",
       rest = function(argv: {string}, from: integer): integer? return own_words(argv, from, 1) end,
