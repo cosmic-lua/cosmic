@@ -656,7 +656,7 @@ async function asks() {
     const parts = [];
     for await (const part of request) parts.push(part);
     const {method, url, headers} = request, body = Buffer.concat(parts);
-    asked.push([method, url, headers['x-key'] ?? null, headers['content-length'] ?? null]);
+    asked.push([method, url, headers['x-key'] ?? null, headers.accept]);
     if (url === '/led') return answer.writeHead(302, {location: '/there?a'}).end();
     if (url === '/packed') {
       const packed = deflateSync('unpacked'.repeat(100));
@@ -688,8 +688,8 @@ async function asks() {
     assert(packed.endsWith('\r\n\r\n' + 'unpacked'.repeat(100)) && !/content-(encoding|length)/.test(packed), packed);
     asked.length = 0;
     // The program follows it by itself, and says then what it sends there.
-    assert.equal(await run('GET /led HTTP/1.1\r\nUser-Agent: cosmic\r\nAccept: */*\r\n\r\n'), `HTTP/1.1 302 Found\r\nconnection: close\r\ncontent-length: 0\r\nlocation: ${base}/there?a\r\n\r\n`);
-    assert.deepEqual(asked, [['GET', '/led', null, null], ['GET', '/led', null, null], ['GET', '/there?a', null, null]]);
+    assert.equal(await run('GET /led HTTP/1.1\r\nUser-Agent: cosmic\r\nAccept: a/b\r\n\r\n'), `HTTP/1.1 302 Found\r\nconnection: close\r\ncontent-length: 0\r\nlocation: ${base}/there?a\r\n\r\n`);
+    assert.deepEqual(asked, [['GET', '/led', null, 'a/b'], ['GET', '/led', null, 'a/b'], ['GET', '/there?a', null, 'a/b']]);
     asked.length = 0;
     assert.match(await run('POST /led HTTP/1.1\r\nContent-Length: 1\r\n\r\nx'), /^tls:a\.example:443: it leads this request elsewhere/);
     assert.match(await run(`GET /led HTTP/1.1\r\n${head}\r\n`), /it leads this request elsewhere/);
