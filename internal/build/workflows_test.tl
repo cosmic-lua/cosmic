@@ -3083,7 +3083,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local _, moved = step_running(steps, "/place-tree.sh")
   local _, based = step_running(steps, "cosmic-ci merge-base")
   local _, listed = step_running(steps, "cosmic-ci changed-paths")
-  local parsers, held = step_running(steps, "wuffs-parsers.sh \"$BASE\"")
+  local parsers, held = step_running(steps, "bin/wuffs-parsers --check \"$BASE\"")
   assert(based < moved and listed < moved and held < moved, "a step fetches from origin after the tree moved, without the checkout's credentials")
   -- Go, which compiles the Wuffs parsers, is on the host: the leg's container has none.
   assert(parsers["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && " ..

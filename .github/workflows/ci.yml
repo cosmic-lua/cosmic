@@ -427,7 +427,7 @@
           "working-directory": ".",
           shell: "sh",
           env: {BASE: "${{ steps.merge-base.outputs.sha }}"},
-          run: "sh .github/scripts/wuffs-parsers.sh \"$BASE\"",
+          run: "bin/wuffs-parsers --check \"$BASE\"",
         },
         # On a pull request and a train, what the commit changed since
         # that base, whose tree a train held to the check: the
