@@ -18,7 +18,7 @@ const code='#invite='+'a'.repeat(25);await p.goto(URL0+'/try/cosmic.csv.lines'+c
 await t.p.goto(URL0+'/try/cosmic.csv.lines'+code);await t.idle();await t.p.locator('.window h2',{hasText:'Keep your desktop'}).waitFor();assert(!(await there()).some(one=>one.includes('csv_lines')));
 await t.p.goto(URL0+'/try/none.such');await t.p.getByText('there is no example none.such').first().waitFor();await t.idle();
 }
-// All of them, in two parts of about 90 s, or in one with no PART. A new one that a browser cannot run belongs in HOST of cmd/cosmic/pages.tl.
+// All of them, in two parts of about 90 s, or in one with no PART. A new one that a browser cannot run belongs in HOST of cmd/cosmic/docs_book.tl.
 const lies=__dirname+'/../out/pages/text/try/',all=fs.readdirSync(lies);assert(all.length>400,`${all.length} examples`);
 const mine=all.filter((name,i)=>!part||i%2===part-1);
 await t.p.evaluate(async all=>{for(const[name,text]of all)await tab.kernel.write('all/'+name,new TextEncoder().encode(text));},mine.map(name=>[name.replace(/\.txt$/,'.tl'),fs.readFileSync(lies+name,'utf8')]));

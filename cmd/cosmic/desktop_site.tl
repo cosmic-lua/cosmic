@@ -51,7 +51,7 @@ function DesktopSite.named(shown: string): string
   return (shown:gsub(LOOPBACK, "localhost%1"))
 end
 
---- The pages to read ([`cmd.cosmic.pages`]) of this cosmic.
+--- What this cosmic says of itself ([`cmd.cosmic.docs_book`]).
 local function book_of(): (DocsBook.Book) | (nil, Failure)
   local databases = Store.databases()
   return DocsBook.read(Array.at(databases, #databases))

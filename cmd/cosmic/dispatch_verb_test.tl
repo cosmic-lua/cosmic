@@ -32,4 +32,10 @@ local function test_a_verb_loads_its_own_cli_module_alone(tmp: string)
   assert(ran.code == 0, "exited with status " .. tostring(ran.code) .. "; stderr: " .. ran.stderr)
   local loaded = clis()
   assert(#loaded == 1 and loaded[1] == "cmd.cosmic.help.time", "`cosmic time` loads " .. table.concat(loaded, ", "))
+  -- Only its --book needs the others.
+  local asked = invoke.run({ "docs", "--help" }, { cwd = tmp })
+  assert(asked.code == 0, asked.stderr)
+  for _, name in ipairs(clis()) do
+    assert(name == "cmd.cosmic.help.time" or name == "cmd.cosmic.help.docs", "`cosmic docs` loads " .. name)
+  end
 end
