@@ -73,19 +73,12 @@ local session = Show.records()
 local page: mut {string} = {}
 local write = Show.transcript(function(text: string) table.insert(page, text) end, { most_lines = LINES, zone = zone, typed = true })
 
---- What the desktop puts before the answer to a question, for the agent: chat.js.
-local ANSWERED <const> = "(What was pressed and filled in, in your question. You wrote its buttons, and what stood in its fields.)\n"
-
 --- Adds what `records` say, each a part of its own.
 local function add(records: {Show.Record})
   for _, record in ipairs(records) do
-    local one = record
-    if one.kind == "user" and String.starts_with(one.text, ANSWERED) then
-      one = { kind = "user", text = one.text:sub(#ANSWERED + 1), at = one.at }
-    end
     page = {}
-    write(one)
-    if one.kind == "clear" then first = #parts + 1 end
+    write(record)
+    if record.kind == "clear" then first = #parts + 1 end
     table.insert(parts, { page = table.concat(page) })
   end
 end

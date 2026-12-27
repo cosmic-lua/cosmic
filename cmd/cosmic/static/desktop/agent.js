@@ -153,7 +153,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. `by_person`: they wrote what begins it, so that auto mode may go by that. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, by_person: false, judged: null, said: new Map(), asking: new Map(), heard: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), program: null, pressed: 0});
+    Object.assign(this, {id, desk, asker, terminal, talk, by_person: false, judged: null, words: [], said: new Map(), asking: new Map(), heard: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), program: null, pressed: 0});
   }
   /** Has the program of the agent say whether it may do something, by the stream of which `to` and `on` are its ends: a small model
    *  that reads what the person wrote and the code that runs (cmd/cosmic/agent_auto.tl). What the agent starts has no such stream. */
@@ -166,7 +166,12 @@ export class Agent {
       for (const line of lines) { const {n, answer, why} = JSON.parse(line); judge.asked.get(n)?.({answer, why: plainly(String(why)).slice(0, 500)}); }
     }, () => { if (this.judged === judge) this.judged = null; for (const done of judge.asked.values()) done(null); });
     this.judged = judge; to({opened: true});
+    // Others write in a chat too.
+    if (this.talk) judge.ask({tells: true});
+    for (const said of this.words.splice(0)) judge.ask({said});
   }
+  /** Tells the judge what the person wrote: this is all that it takes for their word. Empty: they pressed or filled in what the agent wrote. */
+  wrote(said) { if (this.judged) this.judged.ask({said}); else this.words.push(said); }
   /** What the judge says of `does`, {answer, why}, where auto mode is on: null where there is none, or no answer in time. */
   async weighed(does, signal) {
     const {judged} = this;
