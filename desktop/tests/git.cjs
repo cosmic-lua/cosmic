@@ -3,7 +3,7 @@
 const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('child_process');(async()=>{
  const TOKEN='ghu_0123456789abcdefghij',DIR=L.dir+'/git';require('fs').rmSync(DIR,{recursive:true,force:true});
  const t=await L.open(DIR),asked=[];
- const forward=async route=>{const q=route.request(),h=q.headers(),cors={'access-control-allow-origin':'*','access-control-allow-headers':'authorization, content-type','access-control-allow-methods':'GET, POST, PATCH'};
+ const forward=async route=>{const q=route.request(),h=q.headers(),cors={'access-control-allow-origin':'*','access-control-allow-headers':'authorization, content-type','access-control-allow-methods':'GET, POST, PATCH, DELETE'};
   if(q.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
   asked.push(`${q.method()} ${q.url()} ${h.authorization??''}`);assert(!h['x-github-api-version']);
   const a=await fetch('http://127.0.0.1:8091/',{method:'POST',body:q.postDataBuffer()??'',headers:{'x-method':q.method(),'x-url':q.url(),...(h.authorization?{'x-token':h.authorization}:{})}});
@@ -52,6 +52,8 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  for(const how of [{},{inside:true,guarded:true,typed:true}]){const said=await t.p.evaluate(async how=>{let text='';const one=tab.kernel.start(['git','push'],{...how,env:{PWD:'/home/tab/repo'},out:bytes=>{text+=new TextDecoder().decode(bytes);}});return `${await one.done} ${text}`;},how);assert(said.startsWith('0 '),said);}
  // What the tab cannot keep fails the program that wrote it.
  await has('cosmic -e \'assert(require("cosmic.fs").write("big", ("x"):rep(65 << 20)))\'; echo "status $?"','big was not kept','status 5');
+ // The agent's own program pushes by the git of its terminal.
+ assert.match(await t.p.evaluate(async()=>{let text='';const one=tab.kernel.start(['-e','print(require("cosmic.env").get("GITHUB_TOKEN"))'],{guarded:true,env:{GITHUB_TOKEN:'github-token-kept-by-this-tab'},out:bytes=>{text+=new TextDecoder().decode(bytes);}});await one.done;return text;}),/^nil$/m);
  // Any request to the API takes it, whoever sends it.
  for(const [method,path,by] of [['GET','/user',{}],['DELETE','/repos/owner/repo/git/refs/heads/x',{inside:true,agent:{}}]]){
   await t.p.evaluate(([method,path,by])=>new Promise(done=>tab.kernel.fetched({host:'api.github.com',port:443,...by},{method,path,headers:[['authorization','token github-token-kept-by-this-tab']]},undefined,m=>{if(m.why||m.end)done();},new AbortController().signal)),[method,path,by]);

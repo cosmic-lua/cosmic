@@ -248,7 +248,7 @@ export class Kernel {
       const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
       // A shell that began before a sign-out has the word yet. And the agent's own way to push speaks git's protocol, which github.com lets no page do:
       // the git of its terminal pushes.
-      if (env.GITHUB_TOKEN === word && (!held.GITHUB_TOKEN || (agent && !inside))) delete env.GITHUB_TOKEN;
+      if (env.GITHUB_TOKEN === word && (!held.GITHUB_TOKEN || (program.guarded && !inside))) delete env.GITHUB_TOKEN;
       const given = {}, mine = words.some(word => /^--mcp(=|$)/.test(word));
       if (agent && !inside && mine) say('the servers are those of --mcp alone, so the agent does not see the desktop\n');
       if (agent && !inside && !mine) {

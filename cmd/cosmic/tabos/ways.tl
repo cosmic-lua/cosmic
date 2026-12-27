@@ -138,7 +138,7 @@ local function takes(one: Company, path: string): boolean
   return false
 end
 
---- Whether `value`, that of a header `authorization`, holds the word for GitHub's token, in any way that GitHub reads one: `Bearer` or `token`.
+--- Whether `value`, that of a header `authorization`, holds the word for GitHub's token as it is, after `Bearer` or `token`.
 function Ways.asks_token(value: string): boolean
   return String.ends_with(value, " " .. Ways.GITHUB)
 end
