@@ -1532,53 +1532,70 @@ function VolumeCalls.adopt(files: VolumeFiles, directory: string, direct: string
   Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program }
 end
 
---- Has a directory at each place above a mount where there is none, with nothing in it: one that `empty` gives.
-function VolumeCalls.lead(empty: function(): VolumeFiles)
-  local directories: mut {string} = {}
-  for i, mount in ipairs(mounts) do
-    directories[i] = mount.directory
-  end
-  for _, directory in ipairs(directories) do
-    local above = parent(directory)
-    while above ~= "/" do
-      local st, _, _ = calls_stat(above)
-      if st ~= nil and st.kind == "dir" then break end
-      -- One that is locked tells nothing of what it holds.
-      local mount = mount_of(above)
-      if mount ~= nil and mount.files.locked then break end
-      VolumeCalls.adopt(empty(), above, above)
-      above = parent(above)
-    end
-  end
-end
-
---- Puts the root of `files` at `directory`, an absolute path whose parent is there.
---- It takes the place of a locked one there.
+--- Puts the root of `files` at `directory`, an absolute path whose parent is there. It takes the place of a volume there
+--- that is locked, and of a directory of [`VolumeCalls.lead`].
 function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil, string, integer)
   local clean = tidy(directory)
-  for _, mount in ipairs(mounts) do
-    if (mount.files.locked or mount.files.placeholder) and mount.directory == clean then
-      local _ = VolumeCalls.unmount(mount.files, clean)
-      break
-    end
-  end
   if directory:byte(1) ~= 47 or clean == "/" then return nil, refused(sys.EINVAL) end
-  for _, mount in ipairs(mounts) do
-    if mount.directory == clean or mount.resolved == clean then
-      return nil, refused(volume_files.EBUSY)
-    end
-  end
   local there, why, errno = sys.stat(parent(clean))
   if there == nil then return nil, why, errno end
   if there.kind ~= "dir" then return nil, refused(sys.ENOTDIR) end
   local above, above_why, above_errno = sys.realpath(parent(clean))
   if above == nil then return nil, above_why, above_errno end
   local whole = (if above == "/" then "" else above end) .. clean:match("/[^/]*$")!
-  for _, mount in ipairs(mounts) do
-    if mount.resolved == whole then return nil, refused(volume_files.EBUSY) end
+  local before = mounts
+  local locked: VolumeFiles? = nil
+  for _, mount in ipairs(before) do
+    if mount.directory == clean and mount.files.locked then locked = mount.files end
+  end
+  for _, mount in ipairs(before) do
+    local here_too = mount.directory == clean or mount.resolved == clean or mount.resolved == whole
+    if here_too and mount.files ~= locked and not mount.files.placeholder then
+      return nil, refused(volume_files.EBUSY)
+    end
+  end
+  for _, mount in ipairs(before) do
+    if mount.directory == clean or mount.directory == whole then
+      local _ = VolumeCalls.unmount(mount.files, mount.directory)
+    end
   end
   VolumeCalls.adopt(files, clean, whole)
   return true
+end
+
+--- Has a directory at `path` and at each place above it. A new one is a volume that `empty` gives. Where the path is
+--- `straight`, no part of it was a link for the program that mounted a volume beneath it, so one that the disk has is hidden.
+local function lead_to(path: string, straight: boolean, empty: function(): VolumeFiles)
+  if path == "/" then return end
+  if not straight then
+    local st, _, _ = calls_stat(path)
+    if st ~= nil and st.kind == "dir" then return end
+  end
+  -- One that is locked tells nothing of what it holds.
+  local mount = mount_of(path)
+  if mount ~= nil and mount.files.locked then return end
+  lead_to(parent(path), straight, empty)
+  if straight then
+    local st, _, _ = calls_lstat(path)
+    if st ~= nil and st.kind == "dir" then return end
+  end
+  local files = empty()
+  local mounted, _, _ = VolumeCalls.mount(files, path)
+  -- What a link leads to may be a volume that was not at this name.
+  if mounted == nil then VolumeCalls.adopt(files, path, path) end
+end
+
+--- Has a directory at each place above a mount where there is none: one that `empty` gives, which holds nothing but the way
+--- to that mount.
+function VolumeCalls.lead(empty: function(): VolumeFiles)
+  -- What is added is among the mounts at once.
+  local given: mut {Mount} = {}
+  for i, mount in ipairs(mounts) do
+    given[i] = mount
+  end
+  for _, mount in ipairs(given) do
+    lead_to(parent(mount.directory), mount.directory == mount.resolved, empty)
+  end
 end
 
 --- Takes `files` from `directory`, or from every directory where that is nil. Its descriptors stay open.

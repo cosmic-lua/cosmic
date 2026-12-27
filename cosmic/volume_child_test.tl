@@ -190,8 +190,33 @@ local function test_a_volume_takes_the_place_of_a_directory_that_leads_to_one(tm
   assert(errno == 30, tostring(errno))
   assert(assert(Fs.list(tmp .. "/m"))[1] == "in")
   local own <close> = assert(Volume.memory())
+  -- A mount that is refused leaves it there.
+  assert(not own:mount((tmp .. "/m"):sub(2)) and Fs.list(tmp .. "/m") ~= nil)
   assert(own:mount(tmp .. "/m"))
   assert(Fs.write(tmp .. "/m/new", "") and Fs.write(tmp .. "/m/in/new", ""))
+end
+
+--- A link of the disk gives a directory that leads to a volume two names, and is none itself where the parent had none.
+local function test_directories_that_lead_to_a_volume_and_links_of_the_disk(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/real/b"))
+  assert(Fs.symlink("real", tmp .. "/ln"))
+  local real = assert(Fs.absolute(assert(sys.realpath(tmp .. "/real"))))
+  assert(Fs.symlink("b", real .. "/link"))
+  local given <close> = assert(Volume.memory())
+  volume_calls.adopt(given.files, tmp .. "/ln/q/in", real .. "/q/in")
+  volume_calls.adopt(given.files, real .. "/link/in", real .. "/link/in")
+  local empty <close> = assert(Volume.memory())
+  volume_calls.lead(function(): volume_files.VolumeFiles
+    return volume_files.placeholder(empty.files.db, 1)
+  end)
+  local own <close> = assert(Volume.memory())
+  assert(own:mount(tmp .. "/ln/q"))
+  assert(Fs.write(tmp .. "/ln/q/new", "") and Fs.read(real .. "/q/new") == "")
+  local before = assert(sys.getcwd())
+  assert(sys.chdir(real .. "/link"))
+  assert(sys.getcwd() == real .. "/link")
+  assert(Fs.write("in/relative", "") and Fs.read(real .. "/link/in/relative") == "")
+  assert(sys.chdir(before))
 end
 
 --- An output that a volume does not take is told.
