@@ -134,25 +134,31 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
     event.preventDefault(); if (!event.repeat) shut();
   });
-  let keeps = null;
+  let keeps = null, copied = false;
+  /** The letter of a key, also on a keyboard of other letters; and whether the key that this system has for such things is held with it. */
+  const letter = ({key, code}) => (/^[a-z]$/i.test(key) ? key : code?.replace(/^Key/, '') ?? '').toLowerCase(), held = event => MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   addEventListener('keydown', event => {
-    if (!keeps || /^(Control|Meta|Shift|Alt|CapsLock)$/.test(event.key) || ((event.metaKey || event.ctrlKey) && /^Key[AC]$/.test(event.code))) return;
-    if (event.target === keeps && !getSelection().isCollapsed) keeps.setSelectionRange(0, keeps.value.length);
+    if (!keeps || /^(Control|Meta|Shift|Alt|CapsLock)$/.test(event.key) || (held(event) && letter(event) === 'a')) return;
+    // A copy leaves what is selected. Where Ctrl-C also ends a program, the second one does.
+    if (held(event) && (letter(event) === 'c' || event.key === 'Insert') && !copied) { copied = !MAC; return; }
+    if (event.target === keeps) keeps.setSelectionRange(0, keeps.value.length);
     keeps = null;
   }, true);
   // Cmd-A, or Ctrl-A, takes the text of the window in front, and not the whole page. A field has it for its own text; the line of a prompt or of a chat, where it is empty or
   // all selected already, gives it to the window.
   addEventListener('keydown', event => {
-    if (event.defaultPrevented || (/^[a-z]$/i.test(event.key) ? event.key.toLowerCase() !== 'a' : event.code !== 'KeyA') || event.altKey || event.shiftKey || !(MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
+    if (event.defaultPrevented || letter(event) !== 'a' || event.altKey || event.shiftKey || !held(event)) return;
     const w = in_front(), field = event.target.closest?.('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button])'), {selectionStart: from, selectionEnd: to, value} = field ?? {};
     if (document.querySelector('dialog:modal') || (field && !(field.matches('.window.front :is(.entry, .say textarea)') && from === 0 && to === value.length))) return;
     event.preventDefault();
     if (!w) return;
     const typed = w.body.querySelector('.editor textarea');
     if (typed && !w.body.querySelector('.page, .text')) { typed.focus({preventScroll: true}); typed.select(); return; }
+    const all = w.body.querySelector('.term > :first-child, .told') ?? w.body;
+    if (!all.textContent) return;
     // iOS shows no selection beside a field that has the focus. Elsewhere the prompt keeps the keys: the next one but a copy goes there.
-    if (IOS) field?.blur(); else keeps = field;
-    getSelection().selectAllChildren(w.body.querySelector('.term > :first-child, .told') ?? w.body);
+    if (IOS) field?.blur(); else { keeps = field; copied = false; }
+    getSelection().selectAllChildren(all);
   });
   // An app that is in front has the keys that no field takes.
   addEventListener('keydown', event => { if (!event.defaultPrevented && (event.target === document.body || event.target.closest?.('.window.front')) && in_front()?.takes_key?.(event)) event.preventDefault(); });

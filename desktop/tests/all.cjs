@@ -11,6 +11,9 @@ await p.keyboard.press('ControlOrMeta+c');await p.waitForTimeout(300);got=await 
 await p.locator('.window.front .entry').fill('');await p.locator('.window.front .entry').focus();assert.match(await all(),/3000$/);
 // The prompt still has the keys: what is typed goes there.
 await p.keyboard.type('x');await p.waitForFunction(()=>document.querySelector('.window.front .entry').value==='x');await p.keyboard.press('Backspace');
+// Where nothing stands above the prompt, it keeps the keys too; and a program ends at the second Ctrl-C, as the first one copies.
+await p.keyboard.type('sleep 60');await p.keyboard.press('Enter');await p.waitForTimeout(600);await all();await p.keyboard.press('Control+c');await p.keyboard.press('Control+c');await t.idle();
+await p.keyboard.type('clear');await p.keyboard.press('Enter');await p.waitForTimeout(500);await all();await p.keyboard.type('y');await p.waitForFunction(()=>document.querySelector('.window.front .entry').value==='y');await p.keyboard.press('Backspace');
 // A keyboard with other letters, and a box to tick, which has no text of its own.
 await view('one.md');await p.evaluate(()=>{getSelection().removeAllRanges();const box=Object.assign(document.createElement('input'),{type:'checkbox',id:'tick'});document.querySelector('.window.front .page').append(box);box.focus();});assert.equal(await all(),'One\nA heron.');
 await p.evaluate(()=>{document.querySelector('#tick').remove();getSelection().removeAllRanges();const how=/Mac/.test(navigator.platform)?{metaKey:true}:{ctrlKey:true};document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ф',code:'KeyA',bubbles:true,cancelable:true,...how}));});assert.equal(await chosen(),'One\nA heron.');
