@@ -100,9 +100,12 @@ local record Machine
 
   --- The port of a tailnet node that `cosmic tailscale machine` serves at, where it is given none.
   PORT: integer
+  --- The capability that the tailnet's policy must grant whoever runs programs there.
+  CAPABILITY: string
 end
 
 Machine.PORT = 2676
+Machine.CAPABILITY = "cosmic.as/cap/machine"
 
 local EVENT <const> = Shape.record_of("Machine.Event")
 
@@ -296,7 +299,7 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (n
 end
 
 --- Runs one program on the machine whose requests go to `requests` and whose events come from `events`, and returns its
---- status, as a shell has it. Nil and a [`Failure`] where the events end or fail before the program does, or `call.output`
+--- status, as a shell has it. Nil and a [`Failure`] where the machine refuses the caller, the events end or fail before the program does, or `call.output`
 --- or `call.input` fails; the program ends once the caller closes the streams.
 function Machine.call(events: Stream.Reader, requests: Stream.Writer, call: Machine.Call): (integer) | (nil, Failure)
   local ID <const> = "1"
@@ -320,6 +323,10 @@ function Machine.call(events: Stream.Reader, requests: Stream.Writer, call: Mach
         break
       end
       local output, refused = event.output, event.error
+      if event.id ~= ID and refused ~= nil then
+        trouble = Failure.new(refused)
+        break
+      end
       local put, unput: true?, Failure? = true, nil
       if output ~= nil then
         local bytes, garbled = Codec.unbase64(output)

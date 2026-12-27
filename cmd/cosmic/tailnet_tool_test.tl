@@ -9,6 +9,7 @@ local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
+local type Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local NetProxy = require("cosmic.net.proxy")
@@ -18,6 +19,7 @@ local Stream = require("cosmic.stream")
 local type Tailscale = require("cosmic.tailscale")
 local type pipe = require("internal.build.sandbox_connect")
 local shared = require("cmd.cosmic.tailnet_run")
+local tailnet = require("cmd.cosmic.tailnet")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
@@ -153,5 +155,50 @@ local function test_exec_passes_a_signal_and_tells_of_lost_input()
     }
     assert(shared.exec(of, "mack", 2676, { "sh", "-c", "cat; exit 0" }, complain, maker(far), broken, ends("", err)) == 5)
     assert(#said == 1 and said[1]!:find("the program's input: Is a directory", 1, true) ~= nil, said[1])
+  end)
+end
+
+--- A machine takes a peer that the policy grants it, and tells one it does not, and one that no node has, why.
+local function test_a_machine_takes_whom_the_policy_grants()
+  local caps: {string: {Json.Value}} = {}
+  local known = true
+  local node: Joined = {
+    lookup = function(_: Joined, _: string): string? return nil end,
+    dial = function(_: Joined, _: string, _: integer): (Net.Conn) | (nil, Failure)
+      return nil, Failure.new("stub")
+    end,
+    up = function(_: Joined): (true) | (nil, Failure) return true end,
+    close = function(_: Joined) end,
+    suffix = function(_: Joined): string return "example.ts.net" end,
+    whois = function(_: Joined, address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+      assert(address == "127.0.0.1" and at == "127.0.0.1", "asked of the peer, at the address it reached")
+      if not known then return false end
+      return {
+        node = { id = 1, stable_id = "n1", name = "laptop.example.ts.net", host_name = "laptop", os = "", user_id = 2, addresses = {}, tags = {} },
+        user = { id = 2, login_name = "will@example.com", display_name = "" }, tagged = false, caps = caps, own = false,
+      }
+    end,
+  }
+  local logged: mut {string} = {}
+  Net.with_loopback(function(conn: Net.Conn)
+    tailnet.admit(node, conn, function(line: string) logged[#logged + 1] = line end)
+  end, function(far: integer)
+    local out, err, said: mut {string}, mut {string}, mut {string} = {}, {}, {}
+    local of: shared.Node = { hostname = "laptop", ephemeral = true }
+    local function exec(): integer
+      return shared.exec(of, "mack", 2676, { "sh", "-c", "echo ran; exit 3" }, function(line: string)
+        said[#said + 1] = line
+      end,
+        maker(far), ends("typed", out), ends("", err))
+    end
+    caps = { ["example.com/cap/other"] = {} }
+    assert(exec() == 5 and #out == 0)
+    local why = "the tailnet's policy does not grant cosmic.as/cap/machine to laptop.example.ts.net (will@example.com) here"
+    assert(said[1]!:find(why, 1, true) ~= nil, said[1])
+    assert(logged[1] == "refused: " .. why, logged[1])
+    known = false
+    assert(exec() == 5 and #out == 0 and said[2]!:find("no node of the tailnet has the address 127.0.0.1", 1, true) ~= nil, said[2])
+    known, caps = true, { ["cosmic.as/cap/machine"] = {} }
+    assert(exec() == 3 and table.concat(out) == "ran\n")
   end)
 end

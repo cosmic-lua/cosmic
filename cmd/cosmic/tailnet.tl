@@ -33,6 +33,7 @@ local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
+local Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -491,9 +492,45 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   return bare.ok
 end
 
---- Joins the tailnet and serves this machine ([`Machine.serve`]) at `port`
---- until a signal, one for each connection: whoever the tailnet lets
---- reach the port runs programs here as this user. Other commands share the
+--- How long a client that was refused has to read why.
+local REFUSED_NS <const> = Clock.seconds(5)
+
+--- Why the peer of `conn`, a connection of `node`'s, may not run programs here; nil where the tailnet's policy grants it
+--- [`Machine.CAPABILITY`] at the address that it reached.
+local function refusal(node: Router.Node, conn: Net.Conn): string?
+  local peer, nobody = conn:peer()
+  if peer == nil then return tostring(nobody) end
+  local at, nowhere = conn:address()
+  if at == nil then return tostring(nowhere) end
+  local who, unknown = node:whois(assert(peer.host), at.host)
+  if who == nil then return tostring(unknown) end
+  if who == false then return "no node of the tailnet has the address " .. peer.host! end
+  if who.caps[Machine.CAPABILITY] ~= nil then return nil end
+  return ("the tailnet's policy does not grant %s to %s (%s) here"):format(Machine.CAPABILITY, who.node.name, who.user.login_name)
+end
+
+--- Serves this machine to the peer of `conn` where the policy lets it, and else says why not, to it and on `say`.
+function verb.admit(node: Router.Node, conn: Net.Conn, say: function(line: string))
+  local why = refusal(node, conn)
+  if why == nil then
+    -- One that is lost has ended its programs, and has nobody to tell.
+    local _, _ = Machine.serve(conn, conn)
+    return
+  end
+  say("refused: " .. why)
+  conn:set_timeout(REFUSED_NS)
+  local event: Machine.Event = { id = "", error = why }
+  if conn:write(assert(Json.encode_any(event)) .. "\n") == nil then return end
+  -- A close with requests unread could lose what was written.
+  while true do
+    local more = conn:read()
+    if more == nil or more == false then return end
+  end
+end
+
+--- Joins the tailnet and serves this machine ([`verb.admit`]) at `port`
+--- until a signal, one for each connection: whoever the tailnet's policy
+--- grants it runs programs here as this user. Other commands share the
 --- node by its socket, as they share a proxy's.
 local function machine(of: shared.Node, port: integer, err: function(line: string)): integer
   local say = shared.sayer(err)
@@ -522,15 +559,14 @@ local function machine(of: shared.Node, port: integer, err: function(line: strin
     on_end = function() node:close() end,
     on_ready = function(_: {Net.Address}, _: Net.Server)
       if of.kept == true then shared.remember(of.hostname) end
-      say(("%s is on the tailnet as %s; whoever the tailnet lets reach port %d runs programs here"):format(
-        of.hostname, table.concat(node:addresses(), " "), port))
+      say(("%s is on the tailnet as %s; whoever its policy grants %s runs programs here, by port %d"):format(
+        of.hostname, table.concat(node:addresses(), " "), Machine.CAPABILITY, port))
     end,
     serve = function(conn: Net.Conn)
       if shared.is_own(conn) then
         NetProxy.serve(conn, { dial = dial, timeouts = { idle_ns = shared.idle_ns } })
       else
-        -- One that is lost has ended its programs, and has nobody to tell.
-        local _, _ = Machine.serve(conn, conn)
+        verb.admit(node, conn, say)
       end
     end,
     -- The signal that stops this ends the programs too: each wait for one reads the server's guard.

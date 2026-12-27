@@ -218,11 +218,17 @@
 ---
 --- `cosmic tailscale machine [options]`: lets the tailnet run programs on
 --- this machine, as `exec` does from another. It joins the tailnet as a
---- node of its own and listens at one port of it. Whoever the tailnet's
---- policy lets reach that port runs any program here, as the user who
---- started it and in the directory it was started in; nothing else is
---- asked of them. The programs of a connection end with it. It runs until
---- it is stopped.
+--- node of its own and listens at one port of it. It takes those whom the
+--- tailnet's policy grants the capability `cosmic.as/cap/machine` there,
+--- and tells any other why not. A grant for it, which opens the port too:
+---
+---     {"src": ["you@example.com"], "dst": ["tag:build"], "ip": ["tcp:2676"],
+---      "app": {"cosmic.as/cap/machine": [{}]}}
+---
+--- Whoever has it runs any program here, as the user who started `machine`
+--- and in the directory it was started in. The policy is asked as a
+--- connection begins: one that is open outlives the grant. The programs of
+--- a connection end with it. It runs until it is stopped.
 ---
 --- `cosmic tailscale exec [options] host command [args...]`: runs a
 --- command of cosmic on the machine `host`, where `machine` runs, and
@@ -238,7 +244,7 @@
 --- machine no longer answers. Where `http_proxy` or `all_proxy` names a proxy
 --- on this machine (a `proxy`, a `run`, a sandbox), `exec` goes through that
 --- one, unless you name a node or its control server; else through the node `run` would use. It exits
---- 5 where the machine could not be reached, or was lost before the
+--- 5 where the machine could not be reached, refused, or was lost before the
 --- command ended. `connect host 2676` gives a program the machine's own
 --- messages ([`cosmic.machine`]), for more than one command at a time.
 ---
