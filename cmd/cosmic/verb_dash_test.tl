@@ -40,7 +40,6 @@ local no_dash <const>: {string:string} = {
 
 --- Each command whose usage names a file word with no `|-` beside it, as "<verb> [<subcommand>...]", with why.
 local no_dash_word <const>: {string:string} = {
-  ["wireguard up"] = "the desktop reads the file by its name in the tab, where a pipe does not reach",
   ["release launcher"] = "it writes its pin beside the launcher, as <file>.pin",
   ["standalone"] = "`cosmic -` runs standard input, with no tree, as --standalone runs a file",
   ["json"] = "its path is a JSONPath into the value, not a file",

@@ -20,7 +20,6 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Net = require("cosmic.net")
 local Proxy = require("cosmic.net.proxy")
-local PageOnly = require("cmd.cosmic.page_only")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local TerminalText = require("cosmic.terminal_text")
 local Wireguard = require("cosmic.wireguard")
@@ -129,8 +128,6 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("wireguard", err)
   local parsed = read.line
   local word = read.path[1]!
-  local elsewhere = PageOnly.refused("wireguard", word, complain)
-  if elsewhere ~= nil then return elsewhere end
   local function refuse(why: string): integer
     return Flags.refuser(Verb, "cosmic wireguard", complain)(why, word)
   end

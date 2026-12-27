@@ -1,5 +1,5 @@
 --- Settings as a text that a person or a program can read and write: a line for each, with its name, its value and, behind
---- a ` # `, what it may be. The desktop that `cosmic desktop` serves shows those of each window so, in the file
+--- a ` # `, what it may be. The desktop of use.cosmic.as shows those of each window so, in the file
 --- `/dev/windows/ID/settings`, and an app has some of its own with [`cosmic.ui`]'s `settings`.
 ---
 ---     local Settings = require("cosmic.settings")

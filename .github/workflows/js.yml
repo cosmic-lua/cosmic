@@ -4,7 +4,7 @@
   name: "js",
 
   # The library as JavaScript modules (js/README.md). A pull request that changes how they are made has them made, and held to what
-  # Node says, and a train boards none whose newest check here did not pass. What else changes the library is held by the types alone (js/js_tool_test.tl),
+  # Node says, as a program that runs as a Worker is to Cloudflare's own runtime, and a train boards none whose newest check here did not pass. What else changes the library is held by the types alone (js/js_tool_test.tl),
   # and by the day's run. That one, or one by hand, does the same for the newest release, with the js/ of that release, and puts them at
   # run.cosmic.as/VERSION/, with the name that a pin of the release has, to stay there as they are.
   "on": {
@@ -13,6 +13,7 @@
       paths: [
         ".github/workflows/js.yml",
         "core/wasm/**",
+        "cosmic/cloudflare/**",
         "js/**",
       ],
     },
@@ -44,7 +45,7 @@
         },
       ],
     },
-    # It holds no secret.
+    # It holds no secret. All it runs from elsewhere is wrangler, by the digests of its lock file.
     js: {
       name: "js",
       needs: "release",
@@ -81,6 +82,16 @@
           name: "hold them to what Node says",
           # reads: js/check.mjs
           run: "node js/check.mjs \"$RUNNER_TEMP/js/modules\"",
+        },
+        {
+          name: "fetch wrangler",
+          run: "mkdir \"$RUNNER_TEMP/wrangler\" && cp core/wasm/worker_check/package.json core/wasm/worker_check/package-lock.json \"$RUNNER_TEMP/wrangler\" && cd \"$RUNNER_TEMP/wrangler\" && npm ci --ignore-scripts --no-audit --no-fund",
+        },
+        {
+          name: "run the tests of a program as a Worker",
+          "timeout-minutes": 5,
+          # reads: core/wasm/worker_check.mjs
+          run: "node core/wasm/worker_check.mjs \"$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler\"",
         },
         {
           name: "lay beside them what puts them up",

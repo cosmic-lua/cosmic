@@ -1,5 +1,4 @@
---- Internal: the database that measures are kept in, of a program (cosmic.measure) and of the desktop
---- (cmd/cosmic/tabos/measure.tl): what happened, and how long each kind of work took.
+--- Internal: the database that measures are kept in, (cosmic.measure): what happened, and how long each kind of work took.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")

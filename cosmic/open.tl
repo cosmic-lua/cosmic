@@ -1,4 +1,4 @@
---- What a person's own words open on the desktop that `cosmic desktop` serves. The file `open.tl` of the desktop is a program
+--- What a person's own words open on the desktop of use.cosmic.as. The file `open.tl` of the desktop is a program
 --- that gives rules, which come before what the desktop knows by itself: a file, a site, an app. They hold for a click with Cmd or
 --- Ctrl, for a tap on a phone, and for `open`.
 ---

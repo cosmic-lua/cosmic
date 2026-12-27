@@ -1,5 +1,4 @@
---- What `cosmic agent key` asks and says, the same where a file keeps the keys ([`cmd.cosmic.agent`]) and where the desktop does
---- ([`cmd.cosmic.tabos.commands`]).
+--- What `cosmic agent key` asks and says ([`cmd.cosmic.agent`]).
 
 local Keys = require("cosmic.agent.keys")
 

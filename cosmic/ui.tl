@@ -1,4 +1,4 @@
---- A program with a window on the desktop that `cosmic desktop` serves, written in Teal alone: it says what its window
+--- A program with a window on the desktop of use.cosmic.as, written in Teal alone: it says what its window
 --- shows, as data, and what each part of it does. The desktop draws it, in the look of all its windows.
 ---
 ---     local Ui = require("cosmic.ui")

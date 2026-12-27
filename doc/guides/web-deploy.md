@@ -274,7 +274,7 @@ service manager keeps a service's environment. It needs no `cosmic` and no sourc
 
 ## at Cloudflare
 
-A program of the project's own, [`cmd/deploy/main.tl`], puts it at Cloudflare as
+A program of the project's own, `cmd/deploy/main.tl`, puts it at Cloudflare as
 a Worker, built for wasm, with no server to look after. It says what is to be
 there, and [`cosmic.cloudflare`] does the work:
 
@@ -423,7 +423,6 @@ test: 5 tests passed
 [`Assets.directory`]: ../../cosmic/web/assets.tl
 [`Assets.embedded`]: ../../cosmic/web/assets.tl
 [`Assets.memory`]: ../../cosmic/web/assets.tl
-[`cmd/deploy/main.tl`]: ../../cmd/deploy/main.tl
 [`cosmic.cloudflare.d1`]: ../../cosmic/cloudflare/d1.tl
 [`cosmic.cloudflare.kv`]: ../../cosmic/cloudflare/kv.tl
 [`cosmic.cloudflare`]: ../../cosmic/cloudflare/init.tl

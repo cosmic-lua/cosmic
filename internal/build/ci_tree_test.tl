@@ -22,7 +22,6 @@ Test.policy{
     { path = "eval/", letters = "r" },
     { path = "cmd/", letters = "r" },
     { path = "doc/", letters = "r" },
-    { path = "desktop/", letters = "r" },
     { path = "js/", letters = "r" },
     { path = "ci/run_names.json", letters = "r" },
     { path = ".github/workflows", letters = "r" },
@@ -98,8 +97,6 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- `cosmic git` reads the token where a person runs it; its test hands one in. Its help names the variable.
   ["cmd/cosmic/git.tl"] = { GITHUB_TOKEN = true },
   ["cmd/cosmic/help/git.tl"] = { GITHUB_TOKEN = true },
-  -- The desktop's node gives the programs of a tab a placeholder by this name; it reads none.
-  ["cmd/cosmic/tabos/main.tl"] = { GITHUB_TOKEN = true },
   -- `cosmic agent` reads its GitHub credential from its own env at start, never in a suite's worker; the tests hand
   -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
   ["cmd/cosmic/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
@@ -190,10 +187,10 @@ local function test_the_platform_lists_name_test_modules_of_the_tree()
   end
 end
 
---- Each path macos.yml, desktop.yml and js.yml list names a file, or a pattern (`dir/**`, or a `*` in the last part) that a file matches, so
+--- Each path macos.yml and js.yml list names a file, or a pattern (`dir/**`, or a `*` in the last part) that a file matches, so
 --- that a rename drops none out of the pull requests that run there.
 local function test_the_paths_that_run_a_check_name_files()
-  for _, workflow in ipairs({ "macos.yml", "desktop.yml", "js.yml" }) do
+  for _, workflow in ipairs({ "macos.yml", "js.yml" }) do
     local list = assert(assert(Fs.read(".github/workflows/" .. workflow)):match("\n      paths: %[\n(.-)\n      %]"))
     local count = 0
     for directory, pattern in list:gmatch('"([^"]+)/([^"/]+)"') do

@@ -523,13 +523,11 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   end
   -- A line that names no subcommand, or one that is none, gets the words every verb refuses those with.
   local none = run(tmp, {}, nil, true)
-  assert(none.err:find("^cosmic: tailscale: needs a command: browse, cert, connect, down, file, forward, logout, ping, proxy, run, serve, status, up, whois;") ~= nil, none.err)
+  assert(none.err:find("^cosmic: tailscale: needs a command: browse, cert, connect, file, forward, ping, proxy, run, status, whois;") ~= nil, none.err)
   local mistyped = run(tmp, { "stauts" })
   assert(mistyped.err:find("^cosmic: tailscale: no such command: stauts; did you mean status%?;") ~= nil, mistyped.err)
   local action = run(tmp, { "file", "lsit" })
   assert(action.err:find("^cosmic: tailscale: file: no such command: lsit; did you mean list%?;") ~= nil, action.err)
-  local elsewhere = run(tmp, { "up" }, nil, true)
-  assert(elsewhere.code == 5 and elsewhere.err:find("^cosmic: tailscale: up: this runs only in a terminal of the desktop") ~= nil and #elsewhere.seen == 0, elsewhere.err)
   local helped = run(tmp, { "--help" }, nil, true)
   assert(helped.code == 0 and helped.err == "" and #helped.seen == 0, helped.err)
 end

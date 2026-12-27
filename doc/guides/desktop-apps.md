@@ -2,7 +2,7 @@
 
 <!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
 
-The desktop of use.cosmic.as, which `cosmic desktop` serves too, runs in a
+The desktop of use.cosmic.as runs in a
 browser tab. Its windows can be programs of yours. This guide shows how to
 write one in Teal, how to replace a window of the desktop's own, and what else
 of the desktop you or an agent can change.

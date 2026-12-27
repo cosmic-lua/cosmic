@@ -338,7 +338,6 @@ The other workflows, by job, run:
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-copy.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
 - probe-branches.yml `sweep`: `probe-branches`, [`ci/probe_branches.tl`]
-- desktop.yml `desktop` and `site`: `platform`
 - js.yml `js`: `platform`
 - bench.yml `bench`: `merge-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
@@ -407,9 +406,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   `standing_events`), so it runs only the tests the change reaches. It
   saves nothing. One that changes a path macos.yml lists runs the native suite of
   `macos-aarch64` too, in a run of its own (`macos`), which a train waits for.
-  So does one that changes a path desktop.yml lists, for the browser tests of
-  the desktop (`desktop`), or one that js.yml lists, for the check of the
-  JavaScript modules (`js`).
+  So does one that changes a path js.yml lists, for the check of the
+  JavaScript modules and of a program as a Worker (`js`).
 - **a train** (a push to `train/**`) is a branch on main that holds several
   reviewed changes, one merge commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a

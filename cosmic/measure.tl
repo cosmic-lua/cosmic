@@ -23,7 +23,7 @@
 --- What was measured is written at most once a second, with the next call that is measured, and as the program ends. A program
 --- that a signal ends may lose what waited.
 ---
---- In the desktop of `cosmic desktop`, each program of the person's is measured so from its start, into the desktop's own measures:
+--- In the desktop of use.cosmic.as, each program of the person's is measured so from its start, into the desktop's own measures:
 --- `desk measure`.
 
 local Clock = require("cosmic.clock")
@@ -50,7 +50,7 @@ local record Keeper
   shut: function()
 end
 
---- The file that a desktop takes the measures of its programs from (cmd/cosmic/static/desktop/program.js), and keeps them itself.
+--- The file that a desktop takes the measures of its programs from and keeps them itself.
 local DESKTOP <const> = "/dev/measure"
 
 --- Hands the measures to the desktop that the program runs in, a line of JSON for each count and event.

@@ -1,5 +1,5 @@
 --- An application at Cloudflare: the Workers that should be there, and the D1 databases and KV namespaces that they use. A
---- project says it in a program of its own, as [`cmd/deploy/main.tl`], and [`Cloudflare.main`] makes what is there agree with it.
+--- project says it in a program of its own, such as `cmd/deploy/main.tl`, and [`Cloudflare.main`] makes what is there agree with it.
 ---
 ---     local Cloudflare = require("cosmic.cloudflare")
 ---
