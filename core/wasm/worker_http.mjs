@@ -167,16 +167,20 @@ export async function pour(body, stream, at) {
   }
 }
 
-/** What `fetch` of a browser is told besides: no cookie of the page's own goes with what its program asks. */
-const PAGE = {credentials: 'omit', referrerPolicy: 'no-referrer'};
+/** What `fetch` of a browser is told besides, so that neither the page's cookies nor what the browser keeps are in what its program asks. */
+const PAGE = {cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer'};
+/** The headers that say nothing of who asks, which cosmic/http/fetch.tl too sends to another origin. */
+const PLAIN = /^(accept|accept-encoding|accept-language|cache-control|content-length|content-type|range|if-.*)$/;
 
 /** The scheme `tls:` of host.mjs: the program writes a request in the clear to the host and port that `url` names, and `reach`
  *  makes it, as `fetch` does. It follows no redirect, which the program's own client does.
  *
- *  A browser's `fetch` differs from Cloudflare's, and so does what the program gets of it. It sends a body once all of it is there.
- *  It does not say that it undid a compression, so the program is told no length. It reads only what a site lets other pages read
- *  (CORS). It does not say where a redirect leads, so for a GET or a HEAD that is asked by going there, with no header of the
- *  program's. A program that is `held` to some hosts may not be led to others so, and its request fails, as any other does. */
+ *  A browser's `fetch` differs from Cloudflare's, and so does what the program gets of it. It sends a body once all of it is there,
+ *  with no word of how far it is, so one that takes more than the client's `low_speed_ns` fails. It does not say that it undid a
+ *  compression, so the program is told no length. It passes on no cookie, either way. It reads only what a site lets other pages
+ *  read (CORS). It does not say where a redirect leads, so that is asked by going there, for a GET or a HEAD with no header that may
+ *  say who asks: such a one could be led elsewhere without it. Another request that is led on fails, and so does each of a program
+ *  that is `held` to some hosts, as it may not be led to others. */
 export const fetching = reach => Object.assign((url, stream, held) => {
   const came = new Incoming(), gone = new AbortController(), page = typeof FixedLengthStream === 'undefined', handler = {
     stopped: false, taken: null,
@@ -193,14 +197,16 @@ export const fetching = reach => Object.assign((url, stream, held) => {
     // Some browsers send it, and then first ask the site whether they may.
     if (page) headers.delete('user-agent');
     let body;
-    if (head.chunked || head.length) {
-      if (page) body = await came.whole(head);
-      else body = streamed(came.body(head), () => {});
-      if (!page && head.length) body = body.pipeThrough(new FixedLengthStream(head.length));
-    }
-    const answer = await reach(to, {...how, headers, redirect: 'manual', body});
+    if (page && (head.chunked || head.length)) body = await came.whole(head);
+    else if (head.chunked || head.length) body = streamed(came.body(head), () => {});
+    if (!page && head.length) body = body.pipeThrough(new FixedLengthStream(head.length));
+    const asked = more => reach(to, {...how, ...more}).catch(error => {
+      throw page && error instanceof TypeError ? new Error(`the browser did not reach it, or it does not let other pages read it (CORS): ${error.message}`) : error;
+    });
+    const answer = await asked({headers, redirect: 'manual', body});
     if (answer.type === 'opaqueredirect') {
-      const led = !held && /^(GET|HEAD)$/.test(method) ? await reach(to, {...how, redirect: 'follow'}) : null;
+      const plain = !held && /^(GET|HEAD)$/.test(method) && [...headers.keys()].every(name => PLAIN.test(name));
+      const led = plain ? await asked({headers, redirect: 'follow'}) : null;
       led?.body?.cancel().catch(() => {});
       if (!led?.redirected) throw new Error('it leads this request elsewhere, and the browser does not say where: name the address that it leads to');
       stream.push(encoder.encode(`HTTP/1.1 302 Found\r\nconnection: close\r\ncontent-length: 0\r\nlocation: ${led.url}\r\n\r\n`));
@@ -213,10 +219,7 @@ export const fetching = reach => Object.assign((url, stream, held) => {
     stream.push(encoder.encode(`HTTP/1.1 ${answer.status} ${answer.statusText}\r\nconnection: close\r\n${sized}${lines(told)}\r\n`));
     if (answer.body) await pour(answer.body, stream, handler);
     stream.end();
-  })().catch(error => {
-    if (handler.stopped) return;
-    stream.fail(page && error instanceof TypeError ? `the browser did not reach it, or it does not let other pages read it (CORS): ${error.message}` : error.message);
-  });
+  })().catch(error => { if (!handler.stopped) stream.fail(error.message); });
   stream.opened();
   return handler;
 }, {direct: true});

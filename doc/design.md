@@ -208,10 +208,10 @@ program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
 or `tls:<host>:<port>`, where they would dial: the page says where it leads,
 and the TLS is the page's. For `tls:` there is `fetched` of
-[`core/wasm/worker_http.mjs`], which has `fetch` make the request, in any
-page as at Cloudflare. A browser hides where a redirect leads, so there it
-asks a second time, with none of the program's headers, to find out, and the
-program follows by its own rules. [`Net.listen`] opens
+[`core/wasm/worker_http.mjs`], which has `fetch` make the request, in a
+page and at Cloudflare. A browser hides where a redirect leads, so in a page it
+follows one to find out, and the program then goes there by its own rules. A
+request with a key or a body that is led elsewhere fails. [`Net.listen`] opens
 `listen:<host>:<port>:<backlog>`, a port of a loopback that the programs of one
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no

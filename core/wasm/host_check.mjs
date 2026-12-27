@@ -658,13 +658,16 @@ async function asks() {
     const {method, url, headers} = request, body = Buffer.concat(parts);
     asked.push([method, url, headers['x-key'] ?? null, headers['content-length'] ?? null]);
     if (url === '/led') return answer.writeHead(302, {location: '/there?a'}).end();
-    if (url === '/packed') return answer.writeHead(200, {'content-encoding': 'deflate'}).end(deflateSync('unpacked'.repeat(100)));
+    if (url === '/packed') {
+      const packed = deflateSync('unpacked'.repeat(100));
+      return answer.writeHead(200, {'content-encoding': 'deflate', 'content-length': packed.length}).end(packed);
+    }
     answer.writeHead(200, {'content-type': 'text/plain'}).end(method === 'POST' ? body : url);
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}`;
   const tls = fetching(async (url, how) => {
-    assert(how.credentials === 'omit' && !how.headers?.has('user-agent') && !(how.body instanceof ReadableStream));
+    assert(how.credentials === 'omit' && how.cache === 'no-store' && !how.headers?.has('user-agent') && !(how.body instanceof ReadableStream));
     if (url.endsWith('/closed')) throw new TypeError('Failed to fetch');
     const got = await fetch(url.replace('https://a.example:443', base), how);
     return how.redirect === 'manual' && got.status === 302 ? {type: 'opaqueredirect', status: 0, headers: new Headers(), body: null} : got;
@@ -672,7 +675,7 @@ async function asks() {
   const run = async (text, policies = []) => {
     const said = [], host = new Host({schemes: {tls}, policies, out: (_, bytes) => said.push(bytes)}), stream = host.openUrl('tls:a.example:443');
     stream.write(Buffer.from(text));
-    while (!stream.ended) await new Promise(done => setTimeout(done, 1));
+    for (let i = 0; !stream.ended; i++) { assert(i < 10000, 'no answer'); await new Promise(done => setTimeout(done, 1)); }
     if (stream.failed) return Buffer.concat(said).toString();
     const into = new Uint8Array(1 << 21);
     return Buffer.from(into.subarray(0, stream.read(into))).toString();
@@ -685,12 +688,13 @@ async function asks() {
     assert(packed.endsWith('\r\n\r\n' + 'unpacked'.repeat(100)) && !/content-(encoding|length)/.test(packed), packed);
     asked.length = 0;
     // The program follows it by itself, and says then what it sends there.
-    assert.equal(await run(`GET /led HTTP/1.1\r\n${head}\r\n`), `HTTP/1.1 302 Found\r\nconnection: close\r\ncontent-length: 0\r\nlocation: ${base}/there?a\r\n\r\n`);
-    assert.deepEqual(asked, [['GET', '/led', 'secret', null], ['GET', '/led', null, null], ['GET', '/there?a', null, null]]);
+    assert.equal(await run('GET /led HTTP/1.1\r\nUser-Agent: cosmic\r\nAccept: */*\r\n\r\n'), `HTTP/1.1 302 Found\r\nconnection: close\r\ncontent-length: 0\r\nlocation: ${base}/there?a\r\n\r\n`);
+    assert.deepEqual(asked, [['GET', '/led', null, null], ['GET', '/led', null, null], ['GET', '/there?a', null, null]]);
     asked.length = 0;
     assert.match(await run('POST /led HTTP/1.1\r\nContent-Length: 1\r\n\r\nx'), /^tls:a\.example:443: it leads this request elsewhere/);
+    assert.match(await run(`GET /led HTTP/1.1\r\n${head}\r\n`), /it leads this request elsewhere/);
     assert.match(await run('GET /led HTTP/1.1\r\n\r\n', [new Policy(JSON.stringify({connect: ['a.example:443']}))]), /it leads this request elsewhere/);
-    assert.deepEqual(asked.map(([method, url]) => method + url), ['POST/led', 'GET/led'], 'a program that is held is led nowhere');
+    assert.deepEqual(asked.map(([method, url]) => method + url), ['POST/led', 'GET/led', 'GET/led'], 'one with a key is led nowhere, nor is a program that is held');
     assert.match(await run('GET /closed HTTP/1.1\r\n\r\n'), /does not let other pages read it \(CORS\): Failed to fetch/);
   } finally { server.close(); }
 }
