@@ -506,11 +506,11 @@ These flags change it:
 - `--connect host:port`: one more target. An address written out may
   be loopback or private (`--connect 127.0.0.1:8123`).
 - `--auto`: auto mode. A small model, the judge, says whether the tools
-  may connect to a host that no flag names. It reads what you wrote and
-  the code that asks, and nothing that a tool said; for a path it also
-  reads where the agent works. What you pipe into `ask` counts as your
-  words. It leaves a mail address or an account that you did not write
-  to you. Its yes holds for that host while the
+  may connect to a host that no flag names. It reads what you wrote,
+  what the agent had told you right before, and the code that asks, and
+  nothing that a tool said; for a path it also reads where the agent works. What you pipe into `ask` counts as your
+  words. It leaves a mail address or an account that you did not write, or
+  agree to where the agent asked, to you. Its yes holds for that host while the
   calls of that reply run, and its no gives the model a reason. After 3
   refusals in a row, or 20 in all, it is not asked again until you write. Where it is not
   sure, `chat` asks you, and the other commands refuse. It is a model,
@@ -526,9 +526,8 @@ These flags change it:
   A push that adds more than 50 commits it cannot judge. Commits
   that the origin has only under refs that this clone never fetched
   count too, so run `git fetch` first where others pushed. Where it is not sure, a `chat` at a terminal asks you about that
-  act. Elsewhere the model is told to end its turn and ask you: say what
-  you allow in your own words, as a bare yes does not tell the judge what
-  you mean. In a `chat` at a terminal, `/auto` turns auto mode on or off
+  act. Elsewhere the model is told to end its turn and ask you, and the
+  judge reads your answer with its question. In a `chat` at a terminal, `/auto` turns auto mode on or off
   (`/auto on`, `/auto off`).
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
   say more. A snippet can also ask for a path as the session runs, with
