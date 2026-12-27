@@ -13,8 +13,6 @@
 local record Components
   --- One component.
   record Component
-    --- What it is, for who writes a page.
-    about: string
     markup: string
     css: string
   end
@@ -42,37 +40,35 @@ local TAGS_MOST <const> = 5000
 local RAW <const>: {string: boolean} = { script = true, style = true, textarea = true, title = true }
 
 Components.OWN = {
+  -- a box with a title and what it holds: title, body
   card = {
-    about = "a box with a title and what it holds: title, body",
     markup = '<section class="c-card"><h3>{{title}}</h3>{{body}}</section>',
     css = ".c-card { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); } " ..
       ".c-card > h3 { margin: 0 0 8px; font-size: 14px; } .c-card > h3:empty { display: none; } .c-card > :last-child { margin-bottom: 0; }",
   },
+  -- a big number and what it counts: value, label
   stat = {
-    about = "a big number and what it counts: value, label",
     markup = '<div class="c-stat"><b>{{value}}</b><span>{{label}}</span></div>',
     css = ".c-stat { display: inline-flex; flex-direction: column; min-width: 90px; margin: 0 20px 12px 0; } " ..
       ".c-stat b { color: var(--ink); font-size: 28px; line-height: 1.2; font-variant-numeric: tabular-nums; } .c-stat span { color: var(--soft); font-size: 13px; }",
   },
+  -- a row of a bar chart: label, value, max (100 without it), shown (the value as text)
   bar = {
-    about = "a row of a bar chart: label, value, max (100 without it), shown (the value as text)",
     markup = '<div class="c-bar"><span>{{label}}</span><i><u style="width: calc(100% * {{value|0}} / {{max|100}})"></u></i><b>{{shown|{{value}}}}</b></div>',
     css = ".c-bar { display: grid; grid-template-columns: 8em 1fr 4em; align-items: center; gap: 10px; margin: 6px 0; } .c-bar span { overflow-wrap: anywhere; } " ..
       ".c-bar i { height: 12px; border-radius: 6px; background: var(--field); overflow: hidden; } .c-bar u { display: block; height: 100%; border-radius: 6px; background: var(--blue); } " ..
       ".c-bar b { color: var(--soft); font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }",
   },
+  -- a remark that stands out: body
   note = {
-    about = "a remark that stands out: body",
     markup = '<aside class="c-note">{{body}}</aside>',
     css = ".c-note { margin: 0 0 12px; padding: 8px 14px; border-left: 3px solid var(--blue); background: var(--field); color: var(--text); }",
   },
 }
 
---- The component that a file of the text `html` is, with the style `css`.
+--- The component that a file of the text `html` is, without the comment that it begins with, with the style `css`.
 function Components.read(html: string, css?: string): Components.Component
-  local about, rest = html:match("^%s*<!%-%-%s*(.-)%s*%-%->%s*(.*)$")
-  if about == nil or rest == nil then return { about = "", markup = html, css = css or "" } end
-  return { about = (about:gsub("%s+", " ")), markup = rest, css = css or "" }
+  return { markup = html:match("^%s*<!%-%-.-%-%->%s*(.*)$") or html, css = css or "" }
 end
 
 --- The component `name`; nil where there is none. `file` reads a file of `components/` by its name.
@@ -99,17 +95,6 @@ local function names_of(files: {string}): {string}
   end
   table.sort(names)
   return names
-end
-
---- All that are there, a line for each: `c-stat: a big number and what it counts: value, label`.
-function Components.index(files: {string}, file: function(name: string): string?): string
-  local lines: mut {string} = {}
-  for _, name in ipairs(names_of(files)) do
-    local one = found(name, file)
-    local about = if one ~= nil then one.about else "" end
-    lines[#lines + 1] = "c-" .. name .. (if about ~= "" then ": " .. about else "" end)
-  end
-  return table.concat(lines, "\n")
 end
 
 --- The attributes that `html` has from `at` on, within a tag; where the tag ends, and whether it closes itself. Nil where

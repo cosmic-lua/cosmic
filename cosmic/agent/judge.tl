@@ -51,6 +51,8 @@ local record Judge
     usage?: {string: Json.Value}
     --- How long it took.
     ns: integer
+    --- The request that was made, with what it cost, for sessions.db ([`Sessions.request`]); nil where none was.
+    request?: Sessions.Request
   end
 
   --- What a judge asks with.
@@ -133,6 +135,9 @@ local EARLIER <const> = 6
 
 --- How long a request may take, all of it.
 local TIMEOUT <const> = Clock.seconds(20)
+
+--- The most tokens a reply may be, its thinking included.
+local MOST_TOKENS <const> = 4000
 
 --- `text`, its middle left out where it is longer than `most`.
 local function shortened(text: string, most: integer): string
@@ -314,26 +319,39 @@ end
 --- the reply, 20 seconds at most, and always answers: what fails is "ask".
 function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Act): Judge.Verdict
   local started = Clock.monotonic_ns()
+  local provider, rules, effort = options.provider, options.rules or Judge.RULES, options.effort or "low"
+  local request: Sessions.Request = { started = Clock.now_ns() // Clock.ms(1), ms = 0, model = options.model, effort = effort,
+    max_tokens = MOST_TOKENS, betas = provider.betas, system = rules, status = 0, headers = "{}", shape = "{}", judge = true }
+  local sent = false
+  local function answered(answer: Judge.Answer, why: string, usage?: {string: Json.Value}): Judge.Verdict
+    local ns = Clock.monotonic_ns() - started
+    request.ms = ns // Clock.ms(1)
+    return { answer = answer, why = why, usage = usage, ns = ns, request = if sent then request else nil end }
+  end
   local function unsure(why: string, usage?: {string: Json.Value}): Judge.Verdict
-    return { answer = "ask", why = why, usage = usage, ns = Clock.monotonic_ns() - started }
+    request.error = why
+    return answered("ask", why, usage)
   end
   if #act.does + #(act.code or "") + #(act.given or "") > MOST_CODE then
     return unsure("the act is too long to be judged")
   end
   local said, said_why = Judge.record_of(messages, act)
   if said == nil then return unsure("the judge could not be asked: " .. tostring(said_why)) end
-  local provider = options.provider
-  local body, body_why = Json.encode(provider.body({ model = options.model, effort = options.effort or "low",
-    system = options.rules or Judge.RULES, where = "", tools = Json.array({}), messages = { { role = "user", content = said } },
-    max_tokens = 4000, stream = true }))
+  local body, body_why = Json.encode(provider.body({ model = options.model, effort = effort,
+    system = rules, where = "", tools = Json.array({}), messages = { { role = "user", content = said } },
+    max_tokens = MOST_TOKENS, stream = true }))
   if body == nil then return unsure("the judge could not be asked: " .. tostring(body_why)) end
   local signed, sign_why = options.sign()
   if signed == nil then return unsure("the judge could not be asked: " .. tostring(sign_why)) end
   local send = options.send or open
+  local headers = provider.headers(signed, false)
+  request.betas = headers["anthropic-beta"] or provider.betas
+  sent = true
   local got, send_why = send((options.base_url or provider.base_url) .. provider.path, { method = "POST",
-    headers = provider.headers(signed, false), body = body, timeout_ns = TIMEOUT,
+    headers = headers, body = body, timeout_ns = TIMEOUT,
     retry = { attempts = 2, statuses = { 429, 500, 502, 503, 504, 529 } } })
   if got == nil then return unsure("the judge could not be asked: " .. tostring(send_why)) end
+  request.status, request.request_id = got.status, got.headers["request-id"]
   local reader = got.body
   if got.status ~= 200 then
     local _, _ = reader:close()
@@ -344,6 +362,9 @@ function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Ac
   end)
   local _, _ = reader:close()
   if reply == nil then return unsure("the judge's reply broke off: " .. tostring(reply_why)) end
+  request.reply = Json.encode(reply)
+  request.served, request.stop_reason = Json.string_of(reply["model"]), Json.string_of(reply["stop_reason"])
+  Agent.counted(request, reply)
   local usage = Json.object_of(reply["usage"])
   if reply["stop_reason"] ~= "end_turn" then
     return unsure("the judge did not finish its answer", usage)
@@ -355,7 +376,7 @@ function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Ac
     if block["type"] == "text" and text is string then words[#words + 1] = text end
   end
   local said_so = read(table.concat(words))
-  return { answer = said_so.answer, why = said_so.why, usage = usage, ns = Clock.monotonic_ns() - started }
+  return answered(said_so.answer, said_so.why, usage)
 end
 
 return Judge

@@ -257,7 +257,7 @@ export class Kernel {
         const found = files.some(([path]) => path === name) && await this.held(name);
         let own = {};
         if (found) try { own = JSON.parse(await found.blob.text()); if (own?.constructor !== Object) throw new Error('it is no object'); } catch (error) { say(`${config} is left out: ${error.message}\n`); }
-        given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about(files.map(([path]) => path), words.some(word => /^(resume|--(continue|session|fork)(=.*)?)$/.test(word)))}}}));
+        given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about()}}}));
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
       }
       const built = [...(keeper === this && BUILDING.test(words[0]) ? await this.left() : keeper?.built) ?? []];
@@ -405,11 +405,11 @@ export class Kernel {
       const own = headers.filter(([name]) => !OWN_HEADERS.test(name));
       // The tab's own program puts a key in, where the program holds the word for one and may send it there. A request with none of the
       // headers that it looks at goes as it is: a clone sends thousands.
-      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, keyed, inside, headers: own});
+      const {headers: sent, secret, follows} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, keyed, inside, headers: own});
       for (const [name, value] of sent) kept.append(name, value);
       const asks = redirect => fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect});
-      let answer = await asks('manual');
-      // The site leads elsewhere, and the browser does not say where: that is new access too. What changed something there is not sent twice.
+      let answer = await asks(follows && leads ? 'follow' : 'manual');
+      // The site leads elsewhere, and the browser does not say where: that is new access too.
       if (answer.type === 'opaqueredirect') {
         if (secret || !leads || !/^(GET|HEAD)$/.test(method)) throw new Error(`${host} leads this request elsewhere, and the browser does not say where: name the address that it leads to`);
         await leads(signal); answer = await asks('follow');
