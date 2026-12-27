@@ -42,7 +42,7 @@ await p.evaluate(()=>tab.desk.windows().find(w=>w.app).shut());await p.evaluate(
 await p.evaluate(()=>tab.edit('c.txt'));await wait(500);assert.deepEqual(await p.evaluate(()=>{const e=document.querySelector('[data-path="c.txt"]').parentNode;return [e.classList.contains('long'),e.classList.contains('numbered')];}),[false,true]);
 await run('open dial');await p.getByText('size 12',{exact:true}).waitFor();
 // And a chat has its model, as its bar shows it.
-await run('open chat');await p.waitForSelector('.say textarea');await wait(1500);const chat=await id('chat');assert.match(await run(`cat /dev/windows/${chat}/settings`),/^model anthropic\/claude-sonnet-5.6 +# .*two\/small/);
+await run('open chat');await p.waitForSelector('.told .ui-feed');await wait(1500);const chat=await id('chat');assert.match(await run(`cat /dev/windows/${chat}/settings`),/^model anthropic\/claude-sonnet-5.6 +# .*two\/small/);
 await run(`echo model two/small > /dev/windows/${chat}/settings`);assert.equal(await p.locator('header select.model').inputValue(),'two/small');assert.equal(await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').chat.next),'two/small');
 await run('cosmic agent model three/other');assert.match(await run('cat .config/cosmic/settings'),/dial: size 12\n# agent: model one\/big\nagent: model three\/other/);
 assert.match(await run(`echo model four > /dev/windows/${chat}/settings`),/model is one of/);

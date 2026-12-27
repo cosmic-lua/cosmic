@@ -24,6 +24,8 @@ export function ends(node, wants = () => true) {
   // The browser tells of a scroll later: what came since is below, and only one who goes up leaves the end.
   node.addEventListener('scroll', () => { there = at_end() || there && node.scrollTop >= last; last = node.scrollTop; });
   node.addEventListener('toggle', () => { if (at_end()) there = true; }, true);
+  // Nor does the reader go up where parts are taken out to be drawn anew: the browser does, as there is less to scroll for a moment.
+  new MutationObserver(all => { if (there && all.some(({removedNodes}) => removedNodes.length)) last = Math.min(last, node.scrollTop); }).observe(node, {childList: true, subtree: true});
   // What the person opens grows below them, and moves nothing.
   node.addEventListener('click', event => { if (event.target.closest('summary')) there = false; }, true);
   // While a finger scrolls, and what it pushed glides on or springs back, a part that comes in sight and turns out higher does not have it go to the end.

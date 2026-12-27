@@ -15,7 +15,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
   the file `key`, or, once `cosmic desktop lock` has run, sealed by a passkey ([`lock.js`]) in the file `lock`. So a lock changes these two alone. A store
   from before this that no passkey locks is not opened: the page offers to start over.
-- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and takes what you write. What is said is drawn by an app, [`apps/chat.tl`], which follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
+- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and gives it what you write. An app, [`apps/chat.tl`], has the whole window below the title, and yours takes its place as that of any window does. It follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
+  The box is the page's ([`message.js`]), and the app only places it: so what the person writes stays whatever the app does, and what they send there is what auto mode hears. [`tests/whose.cjs`] tests it.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
   the question is kept in the window's folder until they say something. The list in its bar holds the models that
   `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
@@ -29,7 +30,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   as the browser does not say where. No command is refused to an agent. Auto mode is on until `cosmic desktop hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
-  said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
+  said no to. The page tells the model what the person wrote by a way of its own (`wrote` in `agent.js`), and nothing else that is said in a chat counts as that. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
   a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic desktop feedback` is, and nothing goes before the person sends it. A yes of the person's is for every program: the secret `hosts` keeps
   it, `cosmic desktop hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
@@ -70,9 +71,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `desktop.tl` in the home directory is a program of the person's that runs for as long as the desktop is open ([`startup.js`]): it starts once the
   command line has loaded, and again when the file changes, and what it prints goes to the log. It has the rights of any program there. `/dev/keys` ([`keys.js`])
   gives it the keys that it asks for, as events of the kind `key`. A start with `?plain`, or after two that failed, leaves it out. [`tests/startup.cjs`] tests this.
+- `/dev/clipboard` ([`clipboard.js`]) is the clipboard of the person's computer: what is written there is copied, and a read gives what they copied last. The page asks
+  only where the browser wants a press of theirs first; of several copies, the newest alone waits for it. Auto mode reviews an agent's read as it does a connection. [`tests/clipboard.cjs`] tests this.
 - `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
   change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
-  for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
+  in the line for a message; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
 - A window keeps what is its own in `.local/share/windows/ID`: the sessions of its agent, and, once it is closed, what it showed. So a closed
   chat or terminal, or a text that was not saved, is still in `/dev/windows`, with `"open":false` in its `ctl`, until `rm -r /dev/windows/ID`
   removes it with that folder. An agent and an app close and remove windows as the person does, with no question. One whose change cannot be kept, such as an app's, stays open at `close`; `rm -r` drops it. Of a window that an agent opened for itself (`yours`), only what was not saved or sent is kept. `open ID` opens it again. A window that only shows a file leaves nothing.
@@ -122,9 +125,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
   same rules as a click. Run enters one line in a terminal, in the folder of the file or of the line that printed it ([`cmd/cosmic/tabos/line.tl`]);
-  several stand at the prompt, to be read first. Comment opens a line for a remark: Add keeps it as a note, with the
-  words and where they are from, and Send sends all the notes that wait. On a phone this is the one place to write to an agent, at the foot of the screen, and a chat has no message field: Write stands there where nothing is lit, and Send all
-  sends what waits. The keyboard opens only in the press itself, so the line opens first and then learns what it is on. [`tests/compose.cjs`] tests this. The notes stand above the message field of the chat too, and go with its next message; its title line says how many
+  several stand at the prompt, to be read first. Comment opens a line for a remark, with the words and where they are from: Add, or Ctrl and Enter, keeps it as a note, and Send,
+  or Enter, sends it with all the notes that wait. This is the one place to write to an agent. A chat has no message field: at the foot of its window stands Comment, or Write where nothing is lit, and
+  Send all where notes wait. Typing in a chat opens the line too, and it stands below the text there. On a phone it is at the foot of the screen in every window. The keyboard opens only in the
+  press itself, so the line opens first and then learns what it is on. A message that is left stays in its chat, which then says Edit message. [`tests/compose.cjs`] (a phone) and
+  [`tests/composewide.cjs`] test this. The notes stand below the talk too, and go with its next message; its title line says how many
   wait, and the words that they are on are marked. The one who gets them is the agent whose words or window it is, or else the one that the person wrote to last, and the line can
   name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
   sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
@@ -145,7 +150,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   While the pen is out, two fingers, or Ctrl and the wheel, show the desktop up to six times as large, and the pen draws finer.
   They may write the file too: the page draws a short list of shapes from it, and none of its markup. A new mark is added to the end of what
   is there; the eraser writes the file anew, with those shapes alone. [`tests/marks.cjs`] tests this.
-- [`hear.js`] takes what the person says after a press on the microphone, and the words come into the message field while they are said, to be
+- [`hear.js`] takes what the person says after a press on the microphone, and the words come into the line while they are said, to be
   read before they are sent. On an iPhone the browser's own recognition hears it, by Apple. A computer hears by itself where its browser lends pages a graphics chip
   ([`voice.js`]). Anything else has no microphone here.
 - What a computer hears by is loaded only when the person presses "Load" in the chat, some 300 MB: Cohere Transcribe 2 Nano, from Hugging Face, and ONNX Runtime, which runs it.
@@ -160,7 +165,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
   cannot write one database. Six work at a time, and they write 40 messages
   to one another before the person must do something for them, as each costs money. So an app writes to an agent only after the
-  person pressed a button in it, or Enter in a field, one `agent` or `tell` for each press, which [`views.js`] tells. The program of a chat ends a minute after its last turn, until the next.
+  person pressed a button in it, Enter in a field, or Send in a message, one `agent` or `tell` for each press, which [`views.js`] tells. The program of a chat ends a minute after its last turn, until the next.
 - [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
 - On a phone ([`phone.js`]) one window has the whole screen. Its title bar lies at the bottom, with a button that counts the windows. That
@@ -254,6 +259,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`clipboard.js`]: ../cmd/cosmic/static/desktop/clipboard.js
 [`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
@@ -290,6 +296,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
+[`message.js`]: ../cmd/cosmic/static/desktop/message.js
 [`net.js`]: ../cmd/cosmic/static/desktop/net.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
@@ -311,7 +318,9 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/clipboard.cjs`]: tests/clipboard.cjs
 [`tests/compose.cjs`]: tests/compose.cjs
+[`tests/composewide.cjs`]: tests/composewide.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
@@ -342,6 +351,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/voice-chip.cjs`]: tests/voice-chip.cjs
 [`tests/voice.cjs`]: tests/voice.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
+[`tests/whose.cjs`]: tests/whose.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`times.js`]: ../cmd/cosmic/static/desktop/times.js
 [`Ui.surface`]: ../cosmic/ui.tl

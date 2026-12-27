@@ -47,7 +47,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, place
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
     if (w.chat && !w.terminal) one.name = w.name;
     if (w.chat && !w.terminal && w.chat.unsent(false)) one.draft = w.chat.unsent(false);
-    if (w.chat?.notes.length) one.notes = w.chat.notes.map(({range, ...note}) => note);
+    if (w.chat?.notes.length) one.notes = w.chat.notes.map(({range, id, ...note}) => note);
     if (w.label) one.label = w.label;
     // What a chat was set to is its session's once it has answered.
     const chosen = {...(w.chat && !w.terminal ? {...(w.chosen?.tag === undefined ? {} : {tag: w.chosen.tag}), ...(w.chat.picked ? {model: w.chat.picked} : {})} : w.chosen)}; if (Object.keys(chosen).length) one.chosen = chosen;
@@ -79,7 +79,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, place
     if (w.lost || !KEPT[w.kind()]) return;
     // Of a talk whose program did not start yet, only its files say whether there is one.
     const talked = w.chat?.id > 0 || (w.chat?.id === 0 && !w.terminal && (w.chat.busy || w.chat.sent.length > 0)), unsure = !!w.chat && w.chat.id === null, one = record(w), {id} = w;
-    // Any program may write the file of a closed chat, so its notes, which are the person's word, stand in the message field, where all of them is seen.
+    // Any program may write the file of a closed chat, so its notes, which are the person's word, come back as a message that was not sent, where all of them is seen.
     if (one.notes) { one.draft = w.chat.unsent(); delete one.notes; }
     // One that an agent opened is kept for what was not saved or sent in it alone.
     if ((w.agent && one.draft === undefined) || !(talked || unsure || one.draft !== undefined || w.terminal?.past.length)) return;
@@ -195,7 +195,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, place
     if (one.key.startsWith('edit ') && DEVICE.test(one.key.slice(5))) { devices.push(one); return null; }
     if (one.key.startsWith('edit ')) { opens.edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
     else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) opens.own(one.key);
-    else if (/^chat( \d+)?$/.test(one.key)) { const talk = opens.chat(Number(one.key.slice(5) || 1), one.name).chat, {text} = talk; for (const note of one.notes ?? []) talk.adds(note); if (one.draft) { text.value = one.draft; text.dispatchEvent(new Event('input')); } } else return null;
+    else if (/^chat( \d+)?$/.test(one.key)) { const talk = opens.chat(Number(one.key.slice(5) || 1), one.name).chat; for (const note of one.notes ?? []) talk.adds(note); if (one.draft) talk.keeps(one.draft); } else return null;
     return placed_as(windows.get(one.key), one);
   }
   /** Whether the tab is on no tailnet that a window of a site would wait for. */
