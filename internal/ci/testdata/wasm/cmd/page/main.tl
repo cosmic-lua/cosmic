@@ -15,6 +15,7 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local Tls = require("cosmic.tls")
+local Volume = require("cosmic.volume")
 local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
 
@@ -459,6 +460,12 @@ local function main(words: {string}): integer
   local db <close> = assert(Sqlite.open("/data/visits.db", { writable = true }))
   assert(db:exec("CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY); INSERT INTO visits DEFAULT VALUES"))
   print("visits " .. tostring(assert(db:one("SELECT count(*) FROM visits")):as_text(1)))
+  local volume <close> = assert(Volume.open("/data/home.db"))
+  assert(volume:mount("/home"))
+  assert(Fs.mkdirs("/home/notes"))
+  assert(Fs.append("/home/notes/visits", "x"))
+  assert(sys.chdir("/home/notes"))
+  print("in a volume " .. assert(Fs.read("visits")) .. " in " .. assert(sys.getcwd()))
   return 7
 end
 

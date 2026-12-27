@@ -216,6 +216,9 @@ request with a key or a body that is led elsewhere fails. [`Net.listen`] opens
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no
 peer's port or user, and close both directions or neither. `PrivateFiles` keeps files in the browser's private storage.
+A tree of files that is one database there, as on any other system, is [`cosmic.volume`]. A mounted volume takes the
+place of the file functions of `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so that every module
+above them reads and writes it, and with none mounted those functions are the core's own.
 A large program need not come whole before it starts: `cosmic pack --page`
 lays its database out in parts, what a start loads first
 ([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
@@ -2216,7 +2219,7 @@ target. a name marked intended is no module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
   [`cosmic.codec`], [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.stream`] and [`cosmic.template`]. SSE is
+  [`cosmic.stream`], [`cosmic.template`] and [`cosmic.volume`]. SSE is
   [`cosmic.web.sse`]. a UUID is [`Rand.uuid`]. a fetch is the `cosmic
   fetch` verb over [`cosmic.http`]. intended: `re`, `ip`, `ksuid`,
   `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy` and
@@ -2425,6 +2428,7 @@ with the status `proposed`.
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
+[`cosmic.volume`]: ../cosmic/volume.tl
 [`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
@@ -2460,6 +2464,7 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl

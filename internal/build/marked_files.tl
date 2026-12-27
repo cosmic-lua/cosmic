@@ -48,6 +48,8 @@ local ROWS <const>: {string: Row} = {
   ["internal/build/coverage_hits.tl"] = HANDED,
   ["internal/build/removed_fix.tl"] = { codes = { "is_on_record" },
     why = "tells a function by its type, whose parameters nothing can check as it runs" },
+  ["internal/cosmic/volume_calls.tl"] = { codes = { "field_fixed" },
+    why = "answers the calls of the system for the files of a mounted volume, and puts the system's own back" },
   ["internal/build/standalone.tl"] = { codes = { "is_on_record", "cast_refused", "unchecked_binding" },
     why = ARG .. "; and tells a program's `main` by its type" },
   ["internal/build/syntax_match.tl"] = { codes = { "any_use" },

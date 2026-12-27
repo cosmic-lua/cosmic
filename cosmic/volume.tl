@@ -1,0 +1,134 @@
+--- A file system in one SQLite database: a tree of files, directories and links whose names and bytes are rows.
+---
+--- [`Volume.open`] opens one, or makes it, and `volume:mount(directory)` puts it under a directory of this process. From
+--- then on [`cosmic.fs`], and all that stands on it, reads and writes the volume's files by their paths there: the shell
+--- ([`cosmic.shell`]), [`cosmic.git`], the checker. It is the same on Linux, on macOS and in a web page, and the whole
+--- tree is one file to copy, to keep or to send.
+---
+---     local home <close> = assert(Volume.open("home.db"))
+---     assert(home:mount("/home"))
+---     assert(Fs.mkdirs("/home/notes"))
+---     assert(Fs.write("/home/notes/today.txt", "hello"))
+---     print(Fs.read("/home/notes/today.txt"))  -- hello
+---
+--- Several programs can have one volume open at a time. Each change is a transaction of its own, so what one wrote the
+--- others read at once, and a program that stops leaves no file half renamed. As on a disk, a change is sure to outlast a
+--- loss of power once the file is synced ([`Fs.File.sync`]).
+---
+--- What differs from a disk:
+---
+--- - Only this process has the mount. A program of the system that it starts, such as an editor, does not see it, and
+---   cannot be given one of its files as a standard stream.
+--- - There are no hard links, named pipes or devices: to make one fails with EPERM.
+--- - A file belongs to the user that runs the program, and its permission bits are kept but refuse nobody.
+--- - The time of the last access is that of the last change.
+--- - A file that one program removes while another has it open can be used there for 10 seconds more.
+---
+--- Files whose names begin as the database's, such as `home.db-lock-7`, hold the locks of the volume's files for other
+--- programs. They are empty, and can go once no program has the volume open.
+---
+--- The database's tables are `file`, a row for each with its `path`, and `piece`, the bytes, 16 KiB in each row.
+
+local Failure = require("cosmic.failure")
+local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
+local volume_calls = require("internal.cosmic.volume_calls")
+local volume_files = require("internal.cosmic.volume_files")
+local Wasm = require("internal.cosmic.wasm")
+
+--- How many volumes in memory this process made, which tells their files apart.
+local in_memory = 0
+
+--- An open volume. Hold it in a `<close>` variable, or close it with `close`.
+local class Open
+  --- The tree in the database. Leave it to the calls of this class.
+  files: volume_files.VolumeFiles
+  --- Whether the volume is closed.
+  mut closed: boolean
+
+  --- Puts the volume's root at `directory`, an absolute path, for this process. The directory above it must be there; one
+  --- at `directory` itself need not be, and is hidden while the volume is mounted. A volume can be mounted at several
+  --- directories, and within another volume.
+  function mount(self, directory: string): (true) | (nil, Failure)
+    if self.closed then return nil, Failure.new("the volume is closed", directory) end
+    local done, why, errno = volume_calls.mount(self.files, directory)
+    if not done then return nil, Failure.of_errno(errno, why, directory) end
+    return true
+  end
+
+  --- Takes the volume from `directory`; a failure where it is not mounted there. A file of it that is open stays so.
+  function unmount(self, directory: string): (true) | (nil, Failure)
+    if volume_calls.unmount(self.files, directory) then return true end
+    return nil, Failure.new("the volume is not mounted here", directory)
+  end
+
+  --- Closes the files of the volume that are open, takes it from every directory, and closes its database. A second close
+  --- does nothing.
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    volume_calls.close(self.files)
+    local _ = volume_calls.unmount(self.files)
+    return self.files.db:close()
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
+local record Volume
+  --- An open volume, as [`Volume.open`] gives it.
+  type Open = Open
+end
+
+--- The volume in `db`, whose file is at `path`, or that is in memory.
+local function volume_of(db: volume_files.Files, path: string?, log: string?, device: integer): (Open) | (nil, Failure)
+  local files = volume_files.new(db, device, if path ~= nil then path .. "-lock-" else nil end, log)
+  local begun, why = volume_files.begin(files)
+  if not begun then
+    local _, _ = db:close()
+    return nil, why
+  end
+  return { files = files, closed = false }
+end
+
+--- Opens the volume in the database file `path`, and makes it where there is none. A database of anything else is refused.
+function Volume.open(path: string): (Volume.Open) | (nil, Failure)
+  local opened, why = Sqlite.open(path, { writable = true, schema = volume_files.Files })
+  if opened == nil then return nil, why end
+  local db = opened
+  local function refused(trouble: Failure): (nil, Failure)
+    local _, _ = db:close()
+    return nil, trouble
+  end
+  local real, real_why, real_errno = sys.realpath(path)
+  if real == nil then return refused(Failure.of_errno(real_errno, real_why, path)) end
+  local st, stat_why, stat_errno = sys.stat(real)
+  if st == nil then return refused(Failure.of_errno(stat_errno, stat_why, path)) end
+  -- A commit is whole whenever the program stops, and `sync` of a file of the volume is what has the disk keep it.
+  local log = real
+  if Wasm.here then
+    -- A page has no shared memory for a write-ahead log. Its files change on the storage only as the program waits or
+    -- syncs, all at once, so the journal is for a program that stops in a transaction.
+    local set, set_why = db:exec("PRAGMA journal_mode = PERSIST; PRAGMA synchronous = OFF")
+    if not set then return refused(set_why) end
+  else
+    log = real .. "-wal"
+    local set, set_why = db:wal()
+    if not set then return refused(set_why) end
+    local eased, eased_why = db:exec("PRAGMA synchronous = NORMAL")
+    if not eased then return refused(eased_why) end
+  end
+  return volume_of(db, real, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff))
+end
+
+--- A new volume in memory, gone once it is closed.
+function Volume.memory(): (Volume.Open) | (nil, Failure)
+  local db, why = Sqlite.memory({ schema = volume_files.Files })
+  if db == nil then return nil, why end
+  in_memory = in_memory + 1
+  return volume_of(db, nil, nil, (1 << 61) | in_memory)
+end
+
+return Volume
