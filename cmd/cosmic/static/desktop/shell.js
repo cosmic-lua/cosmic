@@ -31,17 +31,17 @@ const taken = io => new Promise(done => {
   io.begun(one);
 });
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
-const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'pen', 'search', 'terminal']);
+export const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'pen', 'search', 'terminal']);
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
   constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {jobs: [], ends: null, terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
-  /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
+  /** Starts the shell, and another where it broke or was killed, until `stop`. `ended` is called once it ends by itself, as by `exit`. */
   async start(ended) {
     while (!this.over) {
       const began = Date.now(), {terminal} = this, {columns, rows} = terminal.cells();
-      this.opened = new Set();
+      this.opened = new Set(); this.killed = false;
       this.break = this.words = this.ends = null; this.jobs = []; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), hides: on => terminal.hides(on), serve: (...stream) => this.serve(...stream), exec: (asked, run) => this.exec(asked, run), agent: this.agent, inside: !!this.agent,
@@ -55,7 +55,7 @@ export class Shell {
       for (const answer of this.answers.values()) answer(null);
       this.answers.clear(); terminal.idle = false; terminal.attach(null);
       if (this.over) return;
-      ended(status);
+      if (status !== 134 && !this.killed) return ended();
       // One that cannot start is not started for ever.
       if (status === 134 && Date.now() - began < 5000) { terminal.print('\ncosmic: sh: it does not start; load the page again\n', 'bad'); return; }
     }
@@ -65,7 +65,7 @@ export class Shell {
   interrupt() {
     const now = Date.now();
     if (this.prompted) { this.prompted = false; this.broke = now; }
-    if (this.break && now - this.broke < 2000) this.break(encoder.encode('\x03')); else if (this.program) { this.terminal.print('The shell began again.\n', 'soft'); this.program?.kill(); }
+    if (this.break && now - this.broke < 2000) this.break(encoder.encode('\x03')); else if (this.program) { this.terminal.print('The shell began again.\n', 'soft'); this.killed = true; this.program.kill(); }
   }
   /** How the word at the end of `line` may go on: `{from, words}`, or null. */
   complete(line) {
