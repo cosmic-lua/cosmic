@@ -170,6 +170,10 @@ local function test_refusals_say_what_to_do(tmp: string)
   w.token = "wrong"
   passes(w, "switch", "-c", "topic")
   fails(w, 5, "Bad credentials", "push")
+  fails(w, 5, "`cosmic agent key github` signs in again", "push")
+  -- One that the App is not installed on is not there for its token.
+  w.token = "secret"
+  fails(w, 5, "choose it at https://github.com/apps/", "clone", "https://github.com/owner/other")
 end
 
 --- A branch needs nobody's name; `init` makes a repository, and `config --global` one file for all.

@@ -89,10 +89,10 @@ function switches(desk, {all, front, items, does}) {
   let whole = false;
   list.addEventListener('beforetoggle', async event => {
     if (event.newState !== 'open') return;
-    if (whole) { whole = false; return draw(); }
+    if (whole) return draw();
     event.preventDefault();
-    more.replaceChildren(...(await items()).map(item => make('button', {textContent: item.text, onclick: () => { list.hidePopover(); does(item); }})));
-    whole = true; list.showPopover();
+    more.replaceChildren(...(await items().catch(() => [])).map(item => make('button', {textContent: item.text, onclick: () => { list.hidePopover(); does(item); }})));
+    whole = true; list.showPopover(); whole = false;
   });
   // One may have closed since the list was drawn.
   const goes = w => { if (!all().includes(w)) return draw(); list.hidePopover(); front(w); };

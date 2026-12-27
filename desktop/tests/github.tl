@@ -5,7 +5,7 @@ local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local GithubHostFixture = require("internal.build.github_host_fixture")
 
-local host = GithubHostFixture.host((assert(arg[1], "github.tl DIR")), "owner/repo", "github_pat_0123456789abcdefghij", false)
+local host = GithubHostFixture.host((assert(arg[1], "github.tl DIR")), "owner/repo", "ghu_0123456789abcdefghij", false)
 assert(HttpServer.serve({
   listeners = { Net.tcp("127.0.0.1", 8091) },
   handle = function(req: HttpServer.Request): HttpServer.Reply

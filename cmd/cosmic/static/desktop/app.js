@@ -447,7 +447,7 @@ async function desktop(make) {
   navigator.storage.persist?.().catch(() => {});
   Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); if (!ASKS && !TRY) localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
-  if (scene.back) first_terminal()?.terminal.say(scene.back, 'hint');
+  if (scene.back) untold = scene.back + untold;
   begun = true; bare_desk(); if (untold) tells(untold);
   // With no terminal there is no prompt that says when the start is over.
   if (!first_terminal()) { measures(); keyed = (await cosmic('hello')).models.length > 0; }
@@ -1339,7 +1339,8 @@ async function opens(hand, what, typing) {
   const [, does, name] = (hand.page?.chat ? /^(undo|key|judged):(.+)$/s.exec(what) : null) ?? [];
   if (does === 'undo') return hand.page.chat.undo(name);
   if (does === 'judged') return hand.page.chat.reports(Number(name));
-  if (does === 'key' && /^\w+$/.test(name)) return void type(`cosmic agent key ${name}`);
+  // Of a model alone: to sign in to GitHub is the person's own idea, not that of an app which an agent may have written.
+  if (does === 'key' && /^(anthropic|openai|openrouter)$/.test(name)) return void type(`cosmic agent key ${name}`);
   const got = await tab.meant(what);
   if (typing) return edit(got?.kind === 'file' ? got.to : what.replace(/^(\/home\/tab\/|(\.?\/)+)/, ''), undefined, true, got);
   if (Object.hasOwn(apps, what)) return void open(what);
