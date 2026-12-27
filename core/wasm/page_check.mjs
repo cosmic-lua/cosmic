@@ -20,8 +20,13 @@ const page = `<!DOCTYPE html><title>loads</title><script type=module>
 import {askPasskey, makePasskey} from './passkey.mjs';
 const worker = new Worker('worker.js', {type: 'module'}), over = said => { window.said = said; document.title = 'over'; };
 worker.onmessage = event => over(event.data); worker.onerror = event => over({error: event.message || 'the worker did not start'});
-const load = location.hash.slice(1), passkey = {make1: () => makePasskey('page_check'), ask2: () => askPasskey()}[load];
-try { worker.postMessage(passkey ? (await passkey()).key : new Uint8Array(32).fill(9)); } catch (error) { over({error: String(error)}); }
+const key = async () => {
+  if (location.search !== '?passkey') return new Uint8Array(32).fill(9);
+  const {key} = await (localStorage.made ? askPasskey() : makePasskey('page_check'));
+  localStorage.made = 'yes';
+  return key;
+};
+try { worker.postMessage(await key()); } catch (error) { over({error: String(error)}); }
 </script>`;
 
 // Run in the page's worker, so all it needs is within it.
@@ -67,7 +72,7 @@ const script = `onmessage = ({data}) => (${work})(${JSON.stringify(readFileSync(
 
 const types = {'.mjs': 'text/javascript', '.wasm': 'application/wasm'};
 const server = createServer((request, answer) => {
-  if (request.url.startsWith('/?')) return answer.writeHead(200, {'content-type': 'text/html'}).end(page);
+  if (request.url === '/' || request.url === '/?passkey') return answer.writeHead(200, {'content-type': 'text/html'}).end(page);
   if (request.url === '/worker.js') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(script);
   const file = path.join(dir, path.normalize(request.url));
   if (!statSync(file, {throwIfNoEntry: false})?.isFile()) return answer.writeHead(404).end();
@@ -96,7 +101,8 @@ try {
     hasUserVerification: true, isUserVerified: true, extensions: ['prf']});
   for (const load of [1, 2]) {
     const until = Date.now() + MOST_MS;
-    await ask('POST', `/session/${session}/url`, {url: `${address}?${load}#${browser === 'chrome' ? ['make', 'ask'][load - 1] : 'none'}${load}`});
+    // At one address, or the browser may keep the first page, whose worker has the files.
+    await ask('POST', `/session/${session}/url`, {url: address + (browser === 'chrome' ? '?passkey' : '')});
     while (await read('return document.title') !== 'over') { assert.ok(Date.now() < until, `load ${load} took over ${MOST_MS} ms`); await pause(50); }
     const {error, steps} = await read('return window.said');
     assert.equal(error, undefined, `load ${load}: ${error}`);
