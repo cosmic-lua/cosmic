@@ -18,11 +18,19 @@ await t.type('echo later > /dev/clipboard; cat /dev/clipboard');await says('yes'
 // A program of the person's reads it and writes it.
 await p.evaluate(()=>tab.kernel.write('up.tl',new TextEncoder().encode('local Fs = require("cosmic.fs")\nlocal text = Fs.read("/dev/clipboard")!\nlocal out <close> = Fs.open_write("/dev/clipboard")!\nassert(out:write(text:upper()))\n')));await t.type('cosmic up.tl');await says('yes',/read your clipboard/);await t.idle();await until('LATER\n');
 // A browser that copies only after a press has the person press.
-await p.evaluate(()=>{const {clipboard}=navigator,real=clipboard.writeText.bind(clipboard);let first=true;clipboard.writeText=text=>first?(first=false,Promise.reject(new DOMException('no','NotAllowedError'))):real(text);});
+await p.evaluate(()=>{const {clipboard}=navigator,real=clipboard.writeText.bind(clipboard);clipboard.writeText=text=>self.pressed?(self.pressed=false,real(text)):Promise.reject(new DOMException('no','NotAllowedError'));document.querySelector('#ask .yes').addEventListener('click',()=>{self.pressed=true;},true);self.again=()=>{clipboard.writeText=real;};});
 await t.type('echo pressed > /dev/clipboard');await says('yes',/^Let a line in a terminal copy 8 characters to your clipboard\?$/);await until('pressed\n');
+await t.type('for i in 1 2 3; do echo $i$i > /dev/clipboard; done; echo 4 > /dev/clipboard');await t.idle();await says('yes',/copy 2 characters/);await until('4\n');await p.waitForTimeout(500);assert(!await p.evaluate(()=>document.body.classList.contains('asking')),'the newest copy alone asks');
+await t.type('echo five > /dev/clipboard');await says('no',/copy 5/);await p.waitForFunction(()=>tab.front().node.innerText.includes('did not let a line in a terminal write to the clipboard'));await p.evaluate(()=>again());
+// What was stopped is not copied.
+await p.evaluate(()=>tab.kernel.write('half.tl',new TextEncoder().encode('local Fs = require("cosmic.fs")\nlocal out <close> = Fs.open_write("/dev/clipboard")!\nassert(out:write("half"))\nwhile true do end\n')));await t.type('cosmic half.tl');await p.waitForTimeout(700);await p.keyboard.press('Control+c');await t.idle();await p.waitForTimeout(300);assert.equal(await has(),'4\n');
+// The agent is asked for by its name, also with auto mode on.
+await p.evaluate(()=>{const hand=tab.kernel.hand();hand.desk.auto=async()=>true;self.got=null;import('./clipboard.js').then(({pastes})=>pastes(hand,one=>{if(one.bytes)self.got=new TextDecoder().decode(one.bytes);},()=>{}));});await says('yes',/^Let the agent read your clipboard\?$/);await p.waitForFunction(()=>self.got==='4\n');
 // By keys: from the output to the prompt, also where the selection has the focus.
 await t.run('echo sparrow');await twice(p.getByText('sparrow',{exact:true}).last());await p.keyboard.press('Control+c');await until('sparrow');await p.keyboard.press('Control+v');assert.equal(await main.inputValue(),'sparrow');
 await main.fill('');await twice(p.getByText('sparrow',{exact:true}).last());await p.keyboard.type('hi');assert.equal(await main.inputValue(),'hi');await main.fill('');
+// The pen has its own keys.
+await twice(p.getByText('sparrow',{exact:true}).last());await p.evaluate(()=>document.querySelector('.window.front .pencil').click());await p.waitForFunction(()=>document.body.classList.contains('pen'));await p.keyboard.type('x');assert.equal(await main.inputValue(),'');await p.keyboard.press('Escape');await p.waitForFunction(()=>!document.body.classList.contains('pen'));
 // From a file that is shown into the editor, and from there.
 await p.evaluate(async()=>{const put=(name,text)=>tab.kernel.write(name,new TextEncoder().encode(text));await put('v.txt','wagtail\n');await put('e.txt','');await tab.desk.view('v.txt');});
 const front=p.locator('.window.front');await front.getByText('wagtail').waitFor();await twice(front.getByText('wagtail'));await p.keyboard.press('Control+c');await until('wagtail');
