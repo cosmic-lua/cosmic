@@ -91,6 +91,7 @@
           if: "failure()",
           "working-directory": ".",
           shell: "sh",
+          env: {COSMIC_AUTO_BOOT: "0"}, # where the boot failed, there is nothing to show
           run: "bin/cosmic test/interop/tailnet.tl logs; bin/cosmic test/interop/wireguard.tl logs",
         },
         {
@@ -98,6 +99,7 @@
           if: "always()",
           "working-directory": ".",
           shell: "sh",
+          env: {COSMIC_AUTO_BOOT: "0"},
           run: "bin/cosmic test/interop/tailnet.tl stop",
         },
         {
