@@ -243,7 +243,7 @@ function fill(at, parts, tell, heard, room) {
 }
 
 /** Has the window `w` be the app that is the file `w.file`. `text()` gives the program, `{text, own}`: `own` is one that the desktop has itself, as
- *  there is no such file, and null where it has none either. `hand(own)` gives what acts for it, and
+ *  there is no such file, and null where it has none either. `hand()` gives what acts for it, and
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
  *  A changed file is run beside the program that the window has, and takes its place once it shows something: until then, and where it does
  *  not work, the window stays as it is, and says why. `begins(settings)` gives those of its settings that it is to begin with, and `chose(name, value)`
@@ -286,7 +286,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
   w.ticks = () => { if (live && live.timer !== null) { if (live.owed) live.again = true; else live.send({tick: true}); } };
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
   const run = (code, own, mine, done) => {
-    const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(own), problems = [];
+    const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(), problems = [];
     // `pressed`: the presses that no view has answered yet, each of which may open something.
     const since = performance.now(), asked = [];
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;

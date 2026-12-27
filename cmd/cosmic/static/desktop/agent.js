@@ -296,11 +296,11 @@ export class Agent {
   /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
   async read({window}) {
     const shut = this.desk.closed.get(window);
-    if (shut) { if (!this.own) this.desk.did(this, `read “${shut.title}”`); return {title: shut.title, text: (await this.desk.contents(window))?.body ?? ''}; }
+    if (shut) { if (!this.page) this.desk.did(this, `read “${shut.title}”`); return {title: shut.title, text: (await this.desk.contents(window))?.body ?? ''}; }
     const w = this.window(window), name = w.name ?? w.heading();
     const got = await w.says();
     // A program of the desktop's own, as the search, reads for the person.
-    if (!this.own) this.desk.did(this, `read “${name}”`);
+    if (!this.page) this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
   /** What the desktop measured of itself. */
@@ -347,7 +347,7 @@ export class Agent {
   app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }
   async machines() {
     // An app may ask every few seconds.
-    if (!this.own && !this.asked) { this.asked = !!this.page; this.desk.did(this, 'read the list of machines'); }
+    if (!this.page) this.desk.did(this, 'read the list of machines');
     return this.desk.machines();
   }
   /** What was logged. That this was read is not, as an app looks at each line. */
@@ -501,11 +501,11 @@ export class Agent {
     return w;
   }
   /** Gives the talk of `window` to `gives`, as lines (session.js), until what this returns is called, or until it ends, as that of a closed
-   *  one does. `all` is for the window's own app. */
+   *  one does. `all` is for an app: also what is no message. */
   async session({window, gives, over, all = false}) {
     const shut = this.desk.closed.get(window), w = shut ? null : this.window(window);
     if (shut ? shut.kind !== 'chat' : !w.chat) throw new Error(`window ${window} is no chat: agents() lists them`);
-    if (!all) this.desk.did(this, `read “${shut?.title ?? w.name ?? w.heading()}”`);
+    if (!this.page) this.desk.did(this, `read “${shut?.title ?? w.name ?? w.heading()}”`);
     if (w) return w.chat.session.read(gives, over, all);
     await this.desk.said(window, gives); over();
     return () => {};

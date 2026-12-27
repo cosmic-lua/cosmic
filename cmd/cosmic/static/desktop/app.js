@@ -10,7 +10,7 @@ import {STARTUP, startup} from './startup.js';
 import {LOOK, PLAIN, asking, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
 import {about, desks, first, fresh, hold, leave, named as addressed, names as address, remove, tidy} from './desks.js';
-import {Agent, Asker, Hosts, named, plainly, quoted} from './agent.js';
+import {Agent, Asker, Hosts, named, plainly, quoted, reached} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
@@ -744,16 +744,15 @@ function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
   if (there) { front(there); there.ticks?.(); return there; }
   const w = show(name, title, wide, tall);
-  if (w.rest) { if (w.problems.length) w.draws(); return w; }
+  if (w.rest) { w.title(w.name); if (w.problems.length) w.draws(); return w; }
   return teal(Object.assign(w, {file: `apps/${name}.tl`, name: title}));
 }
-/** Runs those of the desktop's own apps that are opened most before they are opened, once nothing else is to do, so that each shows at once. The person's file in the place of
- *  one waits until they open it, as it may do anything. */
+/** Runs those of the desktop's own apps that are opened most before they are opened, once nothing else is to do, so that each shows at once: the person's file
+ *  in the place of one too. */
 async function readies() {
   if (FIRST.every(name => windows.has(name) || ahead.has(name))) return;
-  const there = await names();
   if (!loaded || PHONE.matches || PLAIN || tries() > 2 || changing || document.hidden) return;
-  for (const name of FIRST) if (!windows.has(name) && !ahead.has(name) && !there.has(`apps/${name}.tl`)) ahead.set(name, teal(Object.assign(framed(name), {file: `apps/${name}.tl`, name: OWN[name][0]})));
+  for (const name of FIRST) if (!windows.has(name) && !ahead.has(name)) ahead.set(name, teal(Object.assign(framed(name), {file: `apps/${name}.tl`, name: OWN[name][0]})));
 }
 let readying, loaded = false;
 /** How long after all of cosmic has loaded those programs start. */
@@ -1297,7 +1296,7 @@ function teal(w) {
     async follows(path, hand, gives) {
       const [, window] = /^\/dev\/windows\/(\w+)\/session$/.exec(path) ?? [];
       if (!window) throw new Error(`${path} is not to be followed: want /dev/windows/ID/session`);
-      return hand.does('session', {window, gives, over() {}, all: window === w.id && !!w.chat});
+      return hand.does('session', {window, gives, over() {}, all: true});
     },
     async markdown(text, go) { const page = new DOMParser().parseFromString(await rendered(text), 'text/html').body; if (w.chat) named_files(page, new Set((await tab.files()).map(({path}) => path))); const all = [...page.childNodes]; for (const node of all) node.markup = node.outerHTML ?? node.data; linked(page, go); return all; }},
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
@@ -1307,41 +1306,41 @@ function teal(w) {
       if (window !== undefined) front(at);
       if (at && find !== undefined) seeks.open(at, [...String(find)].slice(0, FIND_MOST).join(''));
     },
-    hand: own => Object.assign(tab.hand(), {page: w, own: own === true, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null})});
+    hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null})});
   return w;
 }
-/** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, or a site, which `hand` asks for. */
+/** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, a command, or a site, which `hand` asks for as
+ *  for any other connection. It is the same for each app, whoever wrote it. */
 async function opens(hand, what, typing) {
-  // What the app of a chat does there.
-  const [, does, name] = (hand.page?.chat ? /^(undo|key|judged|unnote):(.+)$/s.exec(what) : null) ?? [];
-  if (does === 'undo') return hand.page.chat.undo(name);
-  if (does === 'unnote') { hand.page.chat.leaves(Number(name)); return hand.page.focuses(); }
-  if (does === 'judged') return hand.page.chat.reports(Number(name));
+  const {page} = hand, [, does, name] = /^(undo|key|judged|unnote):(.+)$/s.exec(what) ?? [];
   if (does === 'key' && /^\w+$/.test(name)) return void type(`cosmic agent key ${name}`);
+  if (does && does !== 'key') {
+    // In the chat of its own window, or else in the one that the person wrote to last.
+    const w = page.chat ? page : talk_on();
+    if (!w) throw new Error('there is no chat to do that in');
+    if (does === 'undo') return w.chat.undo(name);
+    if (does === 'judged') return w.chat.reports(Number(name));
+    w.chat.leaves(Number(name)); return w === page ? page.focuses() : undefined;
+  }
   const got = await tab.meant(what);
   if (typing) return edit(got?.kind === 'file' ? got.to : what.replace(/^(\/home\/tab\/|(\.?\/)+)/, ''), undefined, true, got);
   if (Object.hasOwn(apps, what)) return void open(what);
-  // What the window of machines does, as the person who pressed there: it runs a command, or ends the way out. The name of a machine has a slash after it.
+  // It runs the file of its window, or what the window of machines has it run.
   if (what === 'run:') {
-    if (!hand.own || !hand.page.keeps) throw new Error("only the desktop's own editor runs a file in a terminal");
-    return run_here(`cosmic ${/^[\w./-]+$/.test(hand.page.path) ? hand.page.path : `'${hand.page.path.replaceAll("'", `'\\''`)}'`}`);
+    if (page.path === undefined || page.chat) throw new Error('this window has no file to run');
+    return run_here(`cosmic ${/^[\w./-]+$/.test(page.path) ? page.path : `'${page.path.replaceAll("'", `'\\''`)}'`}`);
   }
-  if (/^(cosmic tailscale up( --exit-node=[\w.:-]*)?|exit:)$/.test(what)) {
-    if (!hand.own || hand.page.key !== 'machines') throw new Error(`only the desktop's own window does that: type ${what === 'exit:' ? 'cosmic tailscale up --exit-node=' : what} in a terminal`);
-    if (what !== 'exit:') return void type(what);
-    await cosmic('exit', {name: ''}); return looks();
+  if (/^cosmic tailscale up( --exit-node=[\w.:-]*)?$/.test(what)) return void type(what);
+  if (what === 'exit:') { await cosmic('exit', {name: ''}); return looks(); }
+  const site = got?.kind === 'site' ? got.to : got?.ruled ? null : /^https?:/.test(what) ? what : /^(\[[\da-f:.]+\]|[\w-]+(\.[\w-]+)*)\/$/i.test(what) ? `http://${what}` : null;
+  if (site !== null) {
+    if (!URL.canParse(site)) throw new Error(`${site} is no address`);
+    // The person pressed there now, whatever they said before.
+    hand.forgive();
+    await hand.reach(...reached(new URL(site)), {text: `Go to ${site.slice(0, 1000)} ?`, about: page.node});
+    return void await browse_out(site);
   }
-  if (got?.ruled) {
-    if (/^com/.test(got.kind) && !hand.own) throw new Error(`a rule of open.tl makes this ${got.kind} of it: ${got.to}`);
-    // Its own `open` goes by the rules, and asks.
-    return hand.own || got.kind !== 'site' ? goes(got, what) : void await hand.act('open', {what});
-  }
-  const site = /^https?:/.test(what) ? what : /^[\w-]+(\.[\w-]+)*\/$/.test(what) ? `http://${what}` : got?.kind === 'site' ? got.to : null;
-  if (hand.own && hand.page.key === 'machines' && (site || what.endsWith('/'))) return void browse(what);
-  // An agent may have written the file with this link: the address may tell the site what the agent read.
-  if (hand.own && site) { if (await asker.ask(`Go to ${site.slice(0, 1000)} ?`, `The page ${named(hand.page)} has this link.`, {about: hand.page.node})) await browse_out(site); return; }
-  if (site) return void await hand.act('open', {what: site});
-  if (got) return goes(got);
+  if (got) return goes(got, what);
   throw new Error(`there is no file ${what}`);
 }
 /** Opens `got`, which is no site, and gives its window. */
