@@ -59,7 +59,7 @@ local record Provider
     last_reply?: string
     --- Whether thinking that came under other instructions or tools than the request has is dropped, not refused, by a
     --- provider that binds it to them (the Messages API); or not sent, to one that cannot read it (OpenAI, for a key of
-    --- another organization).
+    --- another organization; Gemini).
     drops_thinking?: boolean
     --- What names the conversation, the same for each of its requests, for a provider that routes a conversation
     --- to the server that holds its cache (OpenRouter; the Messages API needs none); nil for a session kept nowhere.

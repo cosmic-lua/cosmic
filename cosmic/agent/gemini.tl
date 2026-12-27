@@ -11,7 +11,8 @@
 --- message of the model's as its text and its calls, and the result of a call, its images and sounds too, as a function
 --- response. The model's thinking is not shown, but signs the parts of its reply; the conversation keeps the signatures
 --- on the reply and sends them back with the same parts to the model that wrote them, so the model keeps its thinking
---- across tool turns. --effort goes as the thinking level, xhigh and max as high.
+--- across tool turns. --effort goes as the thinking level, xhigh and max as
+--- the highest that the model is known to take.
 ---
 --- A long conversation is summed up as [`cosmic.agent.compaction`] says, the summary sent as a user message. What a model
 --- takes is read once a run from the API. The cache is Google's own, which needs no mark and no warming. A reply does not
@@ -122,13 +123,16 @@ local function parts_as_came(blocks: {Json.Value}, details: {Json.Value}): {Json
   local out: mut {Json.Value} = {}
   -- How much of each block's text is sent.
   local done: mut {integer: integer} = {}
+  local called = false
   for _, each in ipairs(details) do
     local detail = Json.object_of(each) or NO_INPUT
     local at, length = Json.integer_of(detail["part"]) or 0, Json.integer_of(detail["length"])
     local signature = detail["thoughtSignature"]
     local block = Json.object_of(blocks[at]) or NO_INPUT
     if length == nil then
-      out[#out + 1] = call_of(block, signature)
+      local call = call_of(block, if signature is string or called then signature else UNSIGNED end)
+      out[#out + 1] = call
+      called = true
     else
       local text, from = block["text"], done[at] or 0
       local part: mut {string: Json.Value} = { text = if text is string then text:sub(from + 1, from + length) else "" end }
@@ -212,6 +216,14 @@ end
 
 --- The thinking level of each effort.
 local LEVELS <const>: {string: string} = { low = "LOW", medium = "MEDIUM", high = "HIGH", xhigh = "HIGH", max = "HIGH" }
+--- The models that are known to take the level XHIGH. The API refuses it for others, such as gemini-3.5-flash-lite.
+local DEEPEST <const>: {string: boolean} = { ["gemini-helium"] = true, ["gemini-4-hydrogen"] = true }
+
+--- The thinking level of a request to `model` with `effort`.
+local function level_of(model: string, effort: string): string
+  if DEEPEST[model] == true and (effort == "xhigh" or effort == "max") then return "XHIGH" end
+  return LEVELS[effort] or "MEDIUM"
+end
 
 --- The body of a request for `input`, with `ask`, where one is given, as the user's words after the conversation.
 local function body_of(input: Provider.Input, ask?: string): {string: Json.Value}
@@ -224,7 +236,7 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
     contents = Json.array(contents),
     generationConfig = { maxOutputTokens = input.max_tokens,
       -- A summary leaves the most of its tokens for its words.
-      thinkingConfig = { thinkingLevel = if ask ~= nil then "LOW" else LEVELS[input.effort] or "MEDIUM" end } },
+      thinkingConfig = { thinkingLevel = if ask ~= nil then "LOW" else level_of(input.model, input.effort) end } },
   }
   local system: mut {Json.Value} = {}
   for _, text in ipairs({ input.system, input.where }) do

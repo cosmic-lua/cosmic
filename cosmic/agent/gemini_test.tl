@@ -2,9 +2,14 @@
 
 local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
+local Failure = require("cosmic.failure")
 local Gemini = require("cosmic.agent.gemini")
+local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Judge = require("cosmic.agent.judge")
 local Provider = require("cosmic.agent.provider")
+local Sessions = require("cosmic.agent.sessions")
+local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Test = require("cosmic.test")
 
@@ -56,11 +61,13 @@ end
 
 local function test_a_request_holds_the_system_prompt_the_tools_and_the_effort()
   local body = assert(Json.encode(Gemini.provider.body(asking({ { role = "user", content = "hi" } }))))
-  for _, part in ipairs({ '"systemInstruction":{"parts":[{"text":"sys"},{"text":"here"}]}', '"maxOutputTokens":9', '"thinkingLevel":"HIGH"',
+  for _, part in ipairs({ '"systemInstruction":{"parts":[{"text":"sys"},{"text":"here"}]}', '"maxOutputTokens":9', '"thinkingLevel":"XHIGH"',
       '"tools":[{"functionDeclarations":[{"description":"d","name":"run","parametersJsonSchema":{"type":"object"}}]}]' }) do
     assert(has(body, part), part .. " is not in " .. body)
   end
   assert(not has(body, "toolConfig"))
+  body = assert(Json.encode(Gemini.provider.body({ ...asking({ { role = "user", content = "hi" } }), model = "gemini-3.5-flash-lite" })))
+  assert(has(body, '"thinkingLevel":"HIGH"'), body)
   local summary = assert(Json.encode(Gemini.provider.summary(asking({ { role = "user", content = "hi" } }))))
   assert(has(summary, '"mode":"NONE"') and has(summary, '"thinkingLevel":"LOW"'), summary)
 end
@@ -111,6 +118,14 @@ local function test_a_reply_is_read_and_goes_back_as_it_came()
   end
 end
 
+--- A first call that came with no signature goes back with the words that stand for one.
+local function test_an_unsigned_call_beside_a_signed_text()
+  local m = assert(Gemini.provider.message(reading(chunk('{"text":"a","thoughtSignature":"S"},{"functionCall":{"id":"f","name":"run"}}') .. USAGE)))
+  local back = sent(assert(Json.encode(Json.array({ { role = "assistant", content = m["content"]!,
+    reasoning_details = m["reasoning_details"]!, reasoning_model = "gemini-helium" } }))))
+  assert(has(back, '"name":"run"},"thoughtSignature":"skip_thought_signature_validator"}'), back)
+end
+
 --- A signature may come alone, after the last of the text or with no text at all.
 local function test_a_signature_alone_is_kept()
   for first, want in pairs({ ['{"text":"a"}'] = '{"text":"a"},{"text":"","thoughtSignature":"S"}', ['{"text":""}'] = '{"text":"","thoughtSignature":"S"}' }) do
@@ -120,6 +135,48 @@ local function test_a_signature_alone_is_kept()
       reasoning_details = m["reasoning_details"]!, reasoning_model = "gemini-helium" } }))))
     assert(back == '[{"parts":[' .. want .. '],"role":"model"}]', back)
   end
+end
+
+--- A turn with a call sends the signatures back, and keeps neither the key nor the conversation with its requests.
+local function test_a_turn_of_an_agent()
+  local db = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/w", "gemini-helium", 1))
+  local urls, bodies: mut {string}, mut {string} = {}, {}
+  local s = Agent.new({ provider = Gemini.provider, model = "gemini-helium", cwd = "/w", system = "sys", db = db, id = id,
+    tools = { agent_fixture.SAY }, sign = function(): ({string: string}) | (nil, Failure)
+      return { ["x-goog-api-key"] = "SECRET" }
+    end,
+    send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+      if opts.method == "GET" then
+        return { status = 200, headers = {}, body = Stream.from_string('{"inputTokenLimit":1000000}') }
+      end
+      local body = opts.body
+      urls[#urls + 1], bodies[#bodies + 1] = url, if body is string then body else "" end
+      local wire = if #bodies == 1 then chunk('{"functionCall":{"id":"f1","name":"say","args":{"text":"x"}},"thoughtSignature":"S1"}') else chunk('{"text":"done"}') end
+      return { status = 200, headers = {}, body = Stream.from_string(wire .. USAGE) }
+    end })
+  assert(s:prompt("PROMPTED"))
+  assert(#bodies == 2 and urls[1] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse", urls[1])
+  assert(has(bodies[2]!, '"thoughtSignature":"S1"') and has(bodies[2]!, '"functionResponse":{"id":"f1","name":"say"'), bodies[2])
+  for _, row in ipairs(assert(db:rows("SELECT request_headers FROM requests"))) do
+    assert(not has(row:text(1), "SECRET"), row:text(1))
+  end
+  for _, row in ipairs(assert(db:rows("SELECT body FROM shapes"))) do
+    assert(has(row:text(1), "generationConfig") and not has(row:text(1), "PROMPTED") and not has(row:text(1), "systemInstruction"), row:text(1))
+  end
+end
+
+local function test_the_judge_asks_its_model()
+  local asked = ""
+  local verdict = Judge.ask({ provider = Gemini.provider, model = Judge.MODELS["gemini"]!, sign = function(): ({string: string}) | (nil, Failure)
+    return {}
+  end,
+    send = function(url: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+      asked = url
+      return { status = 200, headers = {}, body = Stream.from_string(chunk('{"text":"{\\"answer\\":\\"yes\\",\\"why\\":\\"asked\\"}"}') .. USAGE) }
+    end }, { { role = "user", content = "do it" } }, { does = "it" })
+  assert(has(asked, "/models/gemini-3.5-flash-lite:streamGenerateContent"), asked)
+  assert(verdict.answer == "yes", verdict.why)
 end
 
 local function test_how_a_reply_ends()

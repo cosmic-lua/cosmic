@@ -72,7 +72,8 @@ Ways.COMPANIES = {
     begins = "sk-",
     origin = "https://api.openai.com", paths = { "/v1/responses", "/v1/chat/completions", "/v1/models" }, under = false, headers = {} },
   { id = "gemini", name = "Google", env = "GEMINI_API_KEY", stands = "AIza-kept-by-this-tab",
-    begins = "AIza",
+    -- Or AQ. for a newer one.
+    begins = "A",
     origin = "https://generativelanguage.googleapis.com", paths = { "/v1beta/models" }, under = true, headers = {} },
   { id = "openrouter", name = "OpenRouter", env = "OPENROUTER_API_KEY", stands = "sk-or-v1-kept-by-this-tab",
     begins = "sk-or-",

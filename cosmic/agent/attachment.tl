@@ -24,7 +24,7 @@
 ---
 --- The conversation keeps an image as the Messages API writes it, a
 --- block of type `image` with its bytes in base64, and a sound as a block
---- of type `input_audio` (the form OpenRouter takes); each request sends
+--- of type `input_audio` (OpenRouter's form); each request sends
 --- them again (the cache holds them), so a long session that carries many
 --- costs more input. A request takes at most 32 MB, so a session keeps at
 --- most 24 MiB of them in base64 ([`Attachment.SESSION_MAX`]): a prompt

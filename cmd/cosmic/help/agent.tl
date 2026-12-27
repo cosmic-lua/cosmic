@@ -53,8 +53,8 @@
 ---   request, and runs no tool; the session behind it does, held to the
 ---   sandbox as every session is. Close the page and the session goes on;
 ---   open the URL again and the page shows what happened.
---- - `key [provider]` keeps the API key of `anthropic`, `openai` or
----   `openrouter`, for runs whose environment sets none. It asks for the
+--- - `key [provider]` keeps the API key of `anthropic`, `openai`,
+---   `gemini` or `openrouter`, for runs whose environment sets none. It asks for the
 ---   key and does not show it, or reads a line of standard input. At a
 ---   terminal `key openrouter` also names a page to sign in at, and takes
 ---   the code that page gives in place of a key. The key
@@ -301,7 +301,7 @@ local ask_spec = session_spec()
 ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 32 MiB; a large one is made smaller) with the prompt; " ..
     "may be repeated, up to 20" }
 ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound (WAV, MP3, M4A, Ogg or FLAC, up to 10 MiB) with the prompt, to a model that hears; " ..
-    "needs --provider openrouter; may be repeated, up to 5" }
+    "needs --provider gemini or openrouter; may be repeated, up to 5" }
 ask_spec["--run-text"] = run_text
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
@@ -334,7 +334,7 @@ local command: Flags.Command = {
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--commands"] = commands } },
-    key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
+    key = { about = "keep a provider's API key (anthropic, openai, gemini, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
       usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
         ["--app"] = { value = "id", about = "the client id of a GitHub App to sign in by in place of cosmic's" } } },
     model = { about = "choose the model of fresh sessions, by a name that --model takes; with none, list those there are a key for",
