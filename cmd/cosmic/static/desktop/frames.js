@@ -149,7 +149,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
   addEventListener('keydown', event => {
     if (event.defaultPrevented || letter(event) !== 'a' || event.altKey || event.shiftKey || !held(event)) return;
     const w = in_front(), field = event.target.closest?.('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button])'), {selectionStart: from, selectionEnd: to, value} = field ?? {};
-    if (document.querySelector('dialog:modal') || (field && !(field.matches('.window.front :is(.entry, .say textarea)') && from === 0 && to === value.length))) return;
+    if (document.querySelector('dialog:modal') || (field && !(field.matches('.window.front :is(.entry, .message textarea)') && from === 0 && to === value.length))) return;
     event.preventDefault();
     if (!w) return;
     const typed = w.body.querySelector('.editor textarea');

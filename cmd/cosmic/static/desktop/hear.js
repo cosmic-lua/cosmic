@@ -90,3 +90,27 @@ export class Ear {
   }
   drop() { this.gone = true; ears.delete(this); clearInterval(this.clock); this.live?.abort(); this.done?.(); }
 }
+
+/** Puts a microphone for the field `text` in `node`, which has it. What it has to say stands there too: why there are no words, or an offer to load what this
+ *  computer hears by, which `load(told)` does (voice.js). */
+export function heard_in(node, text, load) {
+  const el = (name, className, textContent = '') => Object.assign(document.createElement(name), {className, textContent});
+  let said = null;
+  const says = (...kids) => { said?.remove(); said = el('div', 'hearer'); said.append(...kids); node.append(said); };
+  const ear = new Ear(text, why => says(el('p', '', why)), size => {
+    // An offer that stands stays, also while it loads.
+    if (said?.querySelector('button')) return;
+    const label = `Load ${Math.ceil(size / 1e6)} MB`, starts = el('button', 'main', label), off = el('button', '', 'Not now');
+    starts.type = off.type = 'button'; off.onclick = () => { said.remove(); said = null; };
+    starts.onclick = async () => {
+      starts.disabled = true; off.hidden = true;
+      try { await load(part => { starts.textContent = `${Math.floor(part * 100)}%`; }); says(el('p', '', 'The model is here: press the microphone, and speak.')); }
+      catch (error) { starts.disabled = off.hidden = false; starts.textContent = label; says(el('p', '', `It did not load: ${error.message}`), starts, off); }
+    };
+    says(el('p', '', 'This computer can write down what you say, while you say it, and the sound goes to nobody. For that it needs a model of Cohere, which comes from Hugging Face once and is kept in this browser. It takes about 1 GB of memory while you speak.'), starts, off);
+  });
+  // What was said of it is over once the person goes on. An offer stays. A press says it is over before it begins anew, as that may fail at once.
+  for (const [on, what] of [[ear.node, 'click'], [text, 'input']]) on.addEventListener(what, event => { if (event.isTrusted && said && !said.querySelector('button')) { said.remove(); said = null; } }, true);
+  node.append(ear.node);
+  return ear;
+}
