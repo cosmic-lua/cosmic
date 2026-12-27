@@ -92,8 +92,29 @@ static bool answered (struct ask *ask) {
   return false;
 }
 
+/* The database that SQLite locked last. It locks one and then looks for its
+ * journal and its log, by name. */
+static struct volume_file *locked_last;
+
+/* Whether the name of `f` is another file's by now, or none's. */
+static bool has_moved (const struct volume_file *f) {
+  struct ask ask = { .name = "moved", .fd = f->fd, .bytes = f->name, .length = strlen(f->name) };
+  return !answered(&ask) || ask.got != 0;
+}
+
+/* Whether `path` is the journal or the log beside the database locked last,
+ * and that no longer has its name: they are then another database's. */
+static bool is_of_another (const char *path) {
+  if (locked_last == NULL || locked_last->name == NULL) return false;
+  size_t length = strlen(locked_last->name);
+  if (strncmp(path, locked_last->name, length) != 0) return false;
+  if (strcmp(path + length, "-journal") != 0 && strcmp(path + length, "-wal") != 0) return false;
+  return has_moved(locked_last);
+}
+
 static int volume_close (sqlite3_file *file) {
   struct volume_file *f = (struct volume_file *)file;
+  if (locked_last == f) locked_last = NULL;
   if (f->beside != NULL) {
     if (f->beside->pMethods != NULL) f->beside->pMethods->xClose(f->beside);
     sqlite3_free(f->beside);
@@ -147,6 +168,7 @@ static int go_to (struct volume_file *f, int level) {
 
 static int volume_lock (sqlite3_file *file, int level) {
   struct volume_file *f = (struct volume_file *)file;
+  locked_last = f;
   if (f->beside != NULL) return f->beside->pMethods->xLock(f->beside, level);
   return f->level >= level ? SQLITE_OK : go_to(f, level);
 }
@@ -169,8 +191,7 @@ static int volume_check_reserved (sqlite3_file *file, int *out) {
 static int volume_control (sqlite3_file *file, int op, void *arg) {
   struct volume_file *f = (struct volume_file *)file;
   if (op == SQLITE_FCNTL_HAS_MOVED && f->name != NULL) {
-    struct ask ask = { .name = "moved", .fd = f->fd, .bytes = f->name, .length = strlen(f->name) };
-    *(int *)arg = !answered(&ask) || ask.got != 0;
+    *(int *)arg = has_moved(f);
     return SQLITE_OK;
   }
   if (op != SQLITE_FCNTL_VFSNAME) return SQLITE_NOTFOUND;
@@ -277,6 +298,7 @@ static int volume_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f
   memset(f, 0, sizeof *f);
   /* A file with no name is a temporary one, which the system keeps. */
   if (name == NULL) return system_vfs->xOpen(system_vfs, name, file, flags, out_flags);
+  if ((flags & SQLITE_OPEN_WAL) != 0 && is_of_another(name)) return SQLITE_CANTOPEN;
   struct ask ask = { .name = "open", .bytes = name, .length = strlen(name),
     .amount = flags & (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_EXCLUSIVE) };
   if (!answered(&ask)) return SQLITE_CANTOPEN;
@@ -322,6 +344,8 @@ static int volume_delete (sqlite3_vfs *vfs, const char *name, int sync) {
 
 static int volume_access (sqlite3_vfs *vfs, const char *name, int flags, int *out) {
   (void)vfs;
+  *out = 0;
+  if (is_of_another(name)) return SQLITE_OK;
   struct ask ask = { .name = "access", .bytes = name, .length = strlen(name) };
   if (!answered(&ask)) return SQLITE_IOERR_ACCESS;
   if (ask.got == ELSEWHERE) return system_vfs->xAccess(system_vfs, name, flags, out);
