@@ -382,9 +382,7 @@ end
 
 --- The script `name` that this program carries: `cosmic`, or one that `cosmic build` made of a deploy.
 local function script(name: string): string?, string
-  -- The desktop's page has these two as well, and one copy does for both.
-  local path = (if name == "host.mjs" or name == "worker_http.mjs" then "desktop/" else "worker/" end) .. name
-  local rows = own():rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = path } })
+  local rows = own():rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = "worker/" .. name } })
   local row = rows and rows[1]
   if row == nil then
     return nil, "this program carries no Worker: `cosmic build` puts one in for each `program = \"cmd/NAME\"` that the source writes out"

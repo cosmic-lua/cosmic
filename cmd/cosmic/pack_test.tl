@@ -317,3 +317,16 @@ local function test_a_host_core_compressed_otherwise_is_laid_out_again()
   assert(states(without.bytes) == "launcher runs, linux-x86_64 placeholder, linux-aarch64 carried, macos-arm64 carried, wasi-wasm32 placeholder",
     states(without.bytes))
 end
+
+--- A page gets the core for wasm, the database and the scripts, and a program without that core gives none.
+local function test_a_page_gets_what_it_runs_the_program_from(tmp: string)
+  local portable = portable_program()
+  assert(pack.page(portable, tmp .. "/site") == 5)
+  local split = assert(artifact.split(portable))
+  assert(Fs.read(tmp .. "/site/program.db") == split.database and Fs.read(tmp .. "/site/launcher.bin") == split.head)
+  assert(Fs.read(tmp .. "/site/core.wasm") == assert(artifact.core_of(split.head, "wasi-wasm32", decode)).bytes)
+  assert(assert(Fs.read(tmp .. "/site/host.mjs")):find("export class Host", 1, true) ~= nil)
+  local fewer = assert(pack.repack(portable, {}, { "wasi-wasm32" }, "linux-x86_64")).bytes
+  local none, why = pack.page(fewer, tmp .. "/none")
+  assert(none == nil and why ~= "", why)
+end

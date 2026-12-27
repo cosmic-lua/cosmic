@@ -21,6 +21,8 @@ local embed = require("internal.build.embed")
 local refresh = require("cmd.cosmic.refresh")
 local type raw_store = require("internal.cosmic.store")
 local clock = require("internal.build.clock")
+local Array = require("cosmic.array")
+local Store = require("cosmic.store")
 local plural = require("internal.build.plural")
 local logger = require("internal.build.logger")
 local log = logger.log
@@ -199,6 +201,36 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
   return { bytes = host, said = "a host program for " .. system .. " that keeps the launcher" .. more }, ""
 end
 
+--- The scripts that run a wasm program in a page, which this cosmic carries.
+local SCRIPTS <const>: {string} = { "host.mjs", "worker_http.mjs" }
+
+--- Writes in the folder `dir` what a page of the web needs to run the program `bytes`: how many files, or nil and why not.
+function pack.page(bytes: string, dir: string): integer?, string
+  local split, split_trouble = artifact.split(bytes)
+  if split == nil then return nil, split_trouble end
+  local core, coreless = artifact.core_of(split.head, artifact.wasm_system, decode)
+  if core == nil then return nil, coreless end
+  local files: mut {string: string} = { ["core.wasm"] = core.bytes, ["program.db"] = split.database, ["launcher.bin"] = split.head }
+  local databases = Store.databases()
+  local own = Array.at(databases, #databases)
+  for _, name in ipairs(SCRIPTS) do
+    local rows, why = own:rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = "worker/" .. name } })
+    if rows == nil then return nil, tostring(why) end
+    local row = rows[1]
+    if row == nil then return nil, "this cosmic carries no " .. name end
+    files[name] = row:bytes(1)
+  end
+  local made, unmade = Fs.mkdirs(dir)
+  if made == nil then return nil, tostring(unmade) end
+  local count = 0
+  for name, data in pairs(files) do
+    local wrote, why = Fs.write(dir .. "/" .. name, data)
+    if wrote == nil then return nil, tostring(why) end
+    count = count + 1
+  end
+  return count, ""
+end
+
 --- The system this cosmic runs on, by its own core's identity, as the
 --- launcher of the portable program `bytes` names it; nil for a host
 --- program, or where its launcher has no arm for this core.
@@ -274,7 +306,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   if #parsed.words > 1 then return refuse("it takes one file") end
   if parsed.words[1] == "" then return refuse("an empty file name") end
-  for _, option in ipairs({ "-o", "--cacert", "--onecrl", "--tzdata" }) do
+  for _, option in ipairs({ "-o", "--page", "--cacert", "--onecrl", "--tzdata" }) do
     if parsed.values[option] == "" then return refuse(option .. ": an empty file name") end
   end
   local out = parsed.values["-o"]
@@ -298,6 +330,10 @@ local function run_parsed(parsed: Flags.Parsed): integer
     if parsed.values["--" .. dataset.name] ~= nil then refreshes = true end
   end
   local changes = #with > 0 or #without > 0 or arch ~= nil or rebase or refreshes
+  local page = parsed.values["--page"]
+  if page ~= nil and (out ~= nil or changes) then
+    return refuse("--page writes a folder and changes nothing: pack the change with -o first")
+  end
   if out == nil and changes then
     return refuse("--with, --without, --arch, --rebase and --refresh change a copy, which -o names")
   end
@@ -334,6 +370,13 @@ local function run_parsed(parsed: Flags.Parsed): integer
   -- rest of the file would spread.
   local whole, damage = artifact.intact(bytes)
   if whole == nil then return fail(path .. ": " .. damage) end
+  if page ~= nil then
+    local count, trouble = pack.page(bytes, page)
+    if count == nil then return fail(path .. ": " .. trouble) end
+    log:say(page)
+    local _, _ = logger.summary("pack", "wrote " .. plural.count(count, "file") .. " for a page, " .. clock.took(started))
+    return 0
+  end
   if out == nil then
     local lines, trouble = pack.describe(bytes)
     if lines == nil then return fail(path .. ": " .. trouble) end
