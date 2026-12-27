@@ -2902,21 +2902,21 @@ local function unseen(fd: integer): string?
 end
 
 --- `cosmic agent key github`: signs in by the code of the GitHub App whose client id is `given`, or of the one signed in by
---- before, and keeps the sign-in in the file `path`.
+--- before, or of cosmic's own, and keeps the sign-in in the file `path`.
 local function github_key(r: Run, path: string, given?: string): integer
   local kept, why = Keys.read(path)
   if kept == nil then
     r.complain("key: " .. tostring(why))
     return bare.undone
   end
-  local client = given or GithubSignIn.client(kept[Keys.GITHUB] or "")
-  if client == nil or not GithubSignIn.is_client(client) then
-    r.complain("key: name the GitHub App to sign in by, with its client id: cosmic agent key github --app Iv23li... " ..
-        "(an App of yours, from https://github.com/settings/apps, with device flow on, and Contents and Pull requests to write)")
+  local client = given or GithubSignIn.client(kept[Keys.GITHUB] or "") or GithubSignIn.CLIENT
+  if not GithubSignIn.is_client(client) then
+    r.complain("key: --app takes the client id of a GitHub App, as Iv23li... " ..
+        "(one of yours, from https://github.com/settings/apps, with device flow on, and Contents and Pull requests to write)")
     return bare.refused
   end
   local got, refused = GithubSignIn.ask(client, { timeout_ns = Clock.seconds(30) }, function(code: string, url: string)
-    r.io.err("Open " .. url .. " and enter the code " .. code .. "\nThis waits until you have. Ctrl-C ends it.")
+    r.io.err(KeyWords.code(code) .. url .. KeyWords.WAITS)
   end)
   if got == nil then
     r.complain("key: " .. tostring(refused) .. "; nothing is kept")
@@ -2928,7 +2928,8 @@ local function github_key(r: Run, path: string, given?: string): integer
     return bare.undone
   end
   return bare.written(r.complain, r.io.out("Signed in, kept in " .. path .. ". Agents push branches and open pull requests as you, " ..
-      "where the App is installed. The agent's sandboxed tools cannot read it.\n"))
+      "where the App is installed" .. (if client == GithubSignIn.CLIENT then ": " .. GithubSignIn.INSTALL else "." end) ..
+      "\nThe agent's sandboxed tools cannot read it.\n"))
 end
 
 --- `cosmic agent key [provider]`: keeps a provider's key ([`Keys`]), forgets it, or with no provider says which are set.
