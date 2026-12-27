@@ -72,7 +72,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   gives it the keys that it asks for, as events of the kind `key`. A start with `?plain`, or after two that failed, leaves it out. [`tests/startup.cjs`] tests this.
 - `/dev/clipboard` ([`clipboard.js`]) is the clipboard of the person's computer. It is outside of the desktop and may hold a password, so who
   reads it needs the person's word. A line of theirs in a terminal is that word; for an agent, auto mode answers, or the person, for that once; an app or `desktop.tl` asks
-  once, until the page is loaded again. Where a browser lets a page read only after a press, the page asks for one. To write asks only where the browser wants a
+  once, until an agent changes a program (`.tl`) or the page is loaded again. Where a browser lets a page read only after a press, the page asks for one. To write asks only where the browser wants a
   press for that too, as nothing leaves by it until the person pastes. The newest copy alone waits for that press. [`tests/clipboard.cjs`] tests this.
 - `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
   change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words

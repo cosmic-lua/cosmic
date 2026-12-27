@@ -588,7 +588,7 @@ end
 
 --- Answers what the page of a desktop asks at `conn`, until it ends: each line `{"n": 1, "does": "connect to a.example:443"}`
 --- with `{"n": 1, "answer": "yes", "why": "..."}`, and more than one at a time. `talk` is the session's, whose messages by others
---- than the person count for nothing. A line `{"n": 1, "gone": true}` says that nobody waits for that any more. The judge is not
+--- than the person count for nothing. A line `{"n": 1, "gone": true}` says that nobody waits for that any more, and with `"each": true` a yes is for that one time. The judge is not
 --- asked where no word of the person's is at hand. The first `kept_before` messages come from an earlier run, and count for nothing too; `note` hears each yes and no once.
 function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function(): (Talk) | (nil, Failure), note: function(note: Note))
   local judged = Auto.new(function(): (Talk) | (nil, Failure)
@@ -619,11 +619,12 @@ function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function():
       continue
     end
     if not (does is string) then return end
+    local each = asked["each"] == true
     running[n] = Poll.spawn(function()
       local now, _ = judged.talk()
       local found: Kept? = if now ~= nil and Judge.said(now.messages) == 0 then
         { answer = "ask", why = "it has no words of yours at hand that it can go by", told = Poll.notifier() }
-        else judged:judge(does) end
+        else judged:judge(does, nil, each) end
       if found ~= nil then
         local taken = writing:acquire()
         if taken ~= nil then

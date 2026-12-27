@@ -139,7 +139,7 @@ export class Kernel {
     }
   }
   /** Writes `path` as a page that an agent drew: the files of the person's that this changed, by the names that `undo` takes. */
-  async drawn(path, bytes) { return (await this.write(path, bytes, {inside: true})).theirs; }
+  async drawn(path, bytes) { this.by_agent?.(path); return (await this.write(path, bytes, {inside: true})).theirs; }
   /** Gives `path` and the version from before each other's place: whether `path` is now what an agent wrote, or null where the
    *  agent had removed it, and it is back. */
   undo(path) { return this.next(async () => { const {changed, agent = null} = await this.cosmic('undo', {path}); await this.told(changed); return agent; }); }
@@ -147,6 +147,7 @@ export class Kernel {
   save(put, gone, say, from) {
     return this.next(async () => {
       let saved;
+      if (from.agent) for (const path of [...put.map(([path]) => path), ...gone]) this.by_agent?.(path);
       try { saved = await this.keep(put, gone, from, true); } catch (error) { saved = {theirs: [], lost: [...put.map(([path]) => path), ...gone].map(path => ({path, why: error.message}))}; }
       for (const path of [...put.map(([path]) => path), ...gone]) from.lost.delete(path);
       for (const {path, why} of saved.lost) { from.lost.add(path); say(`${path} was not ${gone.includes(path) ? 'removed' : 'kept'}: ${why}\n`); }
