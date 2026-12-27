@@ -340,7 +340,7 @@ The other workflows, by job, run:
 - probe-branches.yml `sweep`: `probe-branches`, [`ci/probe_branches.tl`]
 - desktop.yml `desktop` and `site`: `platform`
 - js.yml `js`: `platform`
-- bench.yml `bench`: `merge-base` and `zig-restat`
+- bench.yml `bench`: `merge-base`, `bench-old` ([`ci/bench_old.tl`]) and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `failed` ([`ci/failed.tl`]: what
@@ -698,6 +698,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`BuildPaths.directory`]: build_paths.tl
 [`BuildPaths.driver`]: build_paths.tl
 [`ci/aarch64-linux-tests.txt`]: aarch64-linux-tests.txt
+[`ci/bench_old.tl`]: bench_old.tl
 [`ci/bootstrap-files.txt`]: bootstrap-files.txt
 [`ci/bootstrap_test.tl`]: bootstrap_test.tl
 [`ci/build_paths.tl`]: build_paths.tl
