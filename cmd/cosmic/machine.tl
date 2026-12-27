@@ -4,6 +4,7 @@ local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Machine = require("cosmic.machine")
 local Poll = require("cosmic.poll")
+local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Verb = require("cmd.cosmic.help.machine")
 local bare = require("internal.build.bare")
@@ -28,14 +29,52 @@ local class Requests is Stream.Reader
   function close(self): (true) | (nil, Failure) return self.input:close() end
 end
 
+--- The most bytes that a pipe with room takes with no wait, on every system (PIPE_BUF).
+local PIECE <const> = 512
+
+--- Standard output, written only where a write does not wait: a client that is slow to read stops no request.
+local class Events is Stream.Writer
+  output: Stream.Writer
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    for at = 1, #bytes, PIECE do
+      local ready, why = Poll.writable(1)
+      if ready == nil then return nil, why end
+      local put, trouble = self.output:write(bytes:sub(at, at + PIECE - 1))
+      if put == nil then return nil, trouble end
+    end
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure) return self.output:close() end
+
+  function abort(self): (true) | (nil, Failure) return self.output:abort() end
+end
+
 local function run(read: verb_spec.Read): integer
   local given = read.line.words[1]
   if given ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("takes no words, given " .. bare.shown(given))
   end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
-  local ok, why = Machine.serve(requests, Stream.to_fd(1))
-  if ok ~= nil then return 0 end
+  local events: Events = { output = Stream.to_fd(1) }
+  -- A signal ends the programs first, and then this one.
+  local guard <close> = assert(Signal.guard())
+  local troubles: mut {Failure} = {}
+  Poll.run(function()
+    local serving = Poll.spawn(function()
+      local ok, why = Machine.serve(requests, events)
+      if ok == nil then troubles[#troubles + 1] = why end
+    end)
+    local watching = Poll.spawn(function()
+      if guard:wait() ~= nil then serving:cancel() end
+    end)
+    local _, _ = serving:join()
+    watching:cancel()
+  end)
+  local why = troubles[1]
+  if why == nil then return 0 end
+  if guard:count() > 0 then return bare.undone end
   bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
   return bare.undone
 end

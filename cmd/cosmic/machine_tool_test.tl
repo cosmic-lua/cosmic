@@ -118,12 +118,55 @@ local function test_a_bad_request_is_told(tmp: string)
   assert(client:hear().id == "")
   client:ask({ id = "a" })
   assert(client:hear().error == "a request has one of start, input, signal and eof")
-  client:ask({ id = "a", start = { words = {} } })
-  assert(client:hear().error == "start names no program")
+  client:ask({ id = "a", eof = true, input = "" })
+  assert(client:hear().error == "a request has one of start, input, signal and eof")
+  local starts: {Machine.Start} = {
+    { words = {} }, { words = { "sh" }, cwd = "" }, { words = { "a\0b" } }, { words = { "sh" }, env = { ["a=b"] = "" } },
+  }
+  for _, start in ipairs(starts) do
+    client:ask({ id = "a", start = start })
+    assert(client:hear().error ~= nil)
+    assert(client:hear().exit == 126)
+  end
   client:types("gone", "nobody reads this")
   client:ask({ id = "sh", start = { words = { "sh" } } })
   client:ask({ id = "sh", start = { words = { "sh" } } })
   assert(client:hear().error == "a program of this id runs")
+  client:ask({ id = "sh", signal = -1 })
+  assert(client:hear().error ~= nil)
+  client:ask({ id = "sh", eof = true })
+  assert(client:status("sh") == 0)
+end
+
+--- A client that does not read yet is still heard: what it sends is taken, and a signal ends what floods it.
+local function test_a_client_that_does_not_read_is_heard(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "cat", start = { words = { "sh", "-c", "wc -c" } } })
+  client:ask({ id = "flood", start = { words = { "sh", "-c", "yes" } } })
+  local piece = string.rep("x", 60000)
+  for _ = 1, 40 do
+    client:types("cat", piece)
+  end
+  client:ask({ id = "cat", eof = true })
+  client:ask({ id = "flood", signal = sys.SIGTERM })
+  client:ask({ id = "last", start = { words = { "sh", "-c", "echo last" } } })
+  local left = 3
+  while left > 0 do
+    if client:hear().exit ~= nil then left = left - 1 end
+  end
+  assert(client.said["cat:1"]!:find("2400000", 1, true) ~= nil)
+end
+
+--- A signal ends the programs of the machine, and what they started, before it.
+local function test_a_signal_ends_the_machine_and_all(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "sh", start = { words = { "sh", "-c", "cosmic sh -c 'echo $$; sleep 1000'; echo on" } } })
+  client:until_said("sh", 1, "\n")
+  local pid = assert(math.tointeger(tonumber((client.said["sh:1"]!:gsub("%s", "")))))
+  assert(client.child:stop(sys.SIGTERM))
+  assert(assert(client.child:wait()).signal == sys.SIGTERM)
+  local alive, _ = sys.kill(pid, 0)
+  assert(not alive, "the program outlived its machine")
 end
 
 --- The machine ends with its requests, and what runs ends with it.

@@ -72,7 +72,7 @@ local record Machine
     fd?: integer
     --- It has ended, with this status; 128 and the number of the signal that ended it.
     exit?: integer
-    --- Why a request was refused.
+    --- Why a request was refused. Where that was a start, the `exit` of the program follows, but for one whose `id` runs.
     error?: string
   end
 end
@@ -82,11 +82,27 @@ local REQUEST <const> = Shape.record_of("Machine.Request")
 --- The longest line of a request.
 local LINE_MOST <const> = 16 << 20
 
+--- The status of a program that could not be started, as a shell has it.
+local CANNOT_START <const> = 126
+
 --- A program that runs.
 local record Running
   child: Child.Handle
   --- What it is still to read. It holds all that comes, so that a signal passes a program that does not read.
   input: Channel.Queue<string>
+end
+
+--- What `asks` answers, with what it raises as a failure too: a client's mistake ends no machine.
+local function tried(asks: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
+  local troubles: mut {Failure} = {}
+  local ran, raised = pcall(function()
+    local done, why = asks()
+    if done == nil then troubles[#troubles + 1] = why end
+  end)
+  if not ran then return nil, Failure.new(tostring(raised)) end
+  local trouble = troubles[1]
+  if trouble ~= nil then return nil, trouble end
+  return true
 end
 
 local class Kernel
@@ -112,8 +128,15 @@ local class Kernel
     end
   end
 
+  --- Tells why a request was refused, with no wait: requests are read meanwhile.
+  function refuse(self, id: string, why: Failure, exit?: integer)
+    Poll.spawn(function()
+      self:tell({ id = id, error = why.message })
+      if exit ~= nil then self:tell({ id = id, exit = exit }) end
+    end)
+  end
+
   function start(self, id: string, start: Machine.Start): (true) | (nil, Failure)
-    if self.running[id] ~= nil then return nil, Failure.new("a program of this id runs") end
     if #start.words == 0 then return nil, Failure.new("start names no program") end
     local env = Env.all()
     for name, value in pairs(start.env or {}) do
@@ -166,28 +189,45 @@ local class Kernel
   end
 
   function take(self, request: Machine.Request): (true) | (nil, Failure)
-    local start, input, signal = request.start, request.input, request.signal
-    if start ~= nil then return self:start(request.id, start) end
+    local start, input, signal, eof = request.start, request.input, request.signal, request.eof
     local one = self.running[request.id]
-    if input ~= nil then
+    local asked = 0
+    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true }) do
+      if there then asked = asked + 1 end
+    end
+    if asked ~= 1 then
+      return nil, Failure.new("a request has one of start, input, signal and eof")
+    end
+    if start ~= nil then
+      if one ~= nil then return nil, Failure.new("a program of this id runs") end
+      local started, why = tried(function(): (true) | (nil, Failure)
+        return self:start(request.id, start)
+      end)
+      if started == nil then self:refuse(request.id, why, CANNOT_START) end
+    elseif input ~= nil then
       local bytes, why = Codec.unbase64(input)
       if bytes == nil then return nil, why end
       if one ~= nil then local _, _ = one.input:send(bytes) end
     elseif signal ~= nil then
-      if one ~= nil then local _, _ = one.child:stop(signal) end
-    elseif request.eof == true then
-      if one ~= nil then one.input:close() end
-    else
-      return nil, Failure.new("a request has one of start, input, signal and eof")
+      -- One that has just ended hears none.
+      if one ~= nil then
+        return tried(function(): (true) | (nil, Failure)
+          local _, _ = one.child:stop(signal)
+          return true
+        end)
+      end
+    elseif one ~= nil then
+      one.input:close()
     end
     return true
   end
 end
 
 --- Serves the machine to the client that writes requests to `input` and reads events from `output`, until `input` ends;
---- then ends what still runs. Nil and a [`Failure`] where `input` fails. Call it in no task of [`Poll.run`]. A read of
+--- then ends what still runs. Nil and a [`Failure`] where `input` fails. In a task
+--- of [`Poll.run`] the last events may go out after it returns, and a cancel ends it as a failed read does. A read of
 --- `input` that finds nothing must wait by [`Poll.wait`], as one of a descriptor in non-blocking mode does: the programs
---- are heard meanwhile.
+--- are heard meanwhile. So must a write to `output` that finds no room.
 function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (nil, Failure)
   local lines = Stream.lines(input, LINE_MOST)
   Poll.within(function()
@@ -195,10 +235,10 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (n
     for line in lines:each() do
       local request, unread = Shape.decode_into(line, REQUEST.spec)
       if request == nil then
-        kernel:tell({ id = "", error = unread.message })
+        kernel:refuse("", unread)
       else
         local taken, why = kernel:take(request)
-        if taken == nil then kernel:tell({ id = request.id, error = why.message }) end
+        if taken == nil then kernel:refuse(request.id, why) end
       end
     end
     for _, one in pairs(kernel.running) do
