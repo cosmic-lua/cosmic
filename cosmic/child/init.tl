@@ -4708,13 +4708,6 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   end
   local copy: Mounts.Copied? = nil
   if mounted ~= nil and held == nil then
-    local made, why, code = mounted.program(path!, cwd)
-    if made ~= nil then
-      copy, path = made, made.path
-    elseif why ~= "" then
-      unwire(wiring, false)
-      return nil, Failure.system(code, nil, "child: start: " .. path! .. ": " .. why)
-    end
     local handed = mounted.handed(cwd)
     if handed.refused ~= nil then
       unwire(wiring, false)
@@ -4737,6 +4730,13 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
         more[given_number] = fd
       end
       extra = more
+    end
+    local made, why, code = mounted.program(path!, cwd)
+    if made ~= nil then
+      copy, path = made, made.path
+    elseif why ~= "" then
+      unwire(wiring, false)
+      return nil, Failure.system(code, nil, "child: start: " .. path! .. ": " .. why)
     end
     local given: mut {string:string} = {}
     for name, value in pairs(env or sys.environ()) do

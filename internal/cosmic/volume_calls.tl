@@ -1457,8 +1457,9 @@ end
 
 local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, string, integer)
   local whole = if cwd ~= nil and path:byte(1) ~= 47 then cwd .. "/" .. path else path end
-  local at, _, _ = place(whole, "follow")
-  -- What is not there is for the start to refuse.
+  local at, why_not, not_errno = place(whole, "follow")
+  -- What is not there is for the start to refuse, but a volume that is locked can hide a file of the system.
+  if at == nil and not_errno == sys.EACCES then return nil, why_not, not_errno end
   if at == nil then return nil, "", 0 end
   local files, node = at.files, at.node
   if files == nil then

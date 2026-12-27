@@ -40,11 +40,11 @@
 --- What differs from a disk:
 ---
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
----   parent, and the same current directory. One that lies in a volume runs from a copy beside it, whose path it is told. A volume in
+---   parent, and the same current directory. One that lies in a volume runs from a copy beside it, whose path it is told: a
+---   plain one, for as long as it runs, also where the volume is encrypted. A volume in
 ---   memory is the process's own: where another is mounted beneath it, the started program has the directories that lead
 ---   there. Those that the disk lacks hold nothing else, and each refuses a change with EROFS until a volume is
----   mounted at it. A
----   program of the system, such as an editor, does not see the files, though it can have
+---   mounted at it. A program of the system, such as an editor, does not see the files, though it can have
 ---   one as a standard stream; started in a directory of a volume, it is in one where it can make no file. One that a
 ---   policy holds has no volumes, and does not start in a directory of one. A program that is started while an encrypted
 ---   volume is mounted is given its key through a pipe, which the first program that holds this module reads. In another
