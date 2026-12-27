@@ -66,7 +66,9 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
 - Words: [`Ui.text`], with a tone such as `"title"`, `"soft"` or `"bad"`.
 - To press: [`Ui.button`], and [`Ui.check`], a box with a tick.
 - To fill in: [`Ui.field`], of one line or several, [`Ui.choice`], and
-  [`Ui.slider`], a knob from 0 to 1.
+  [`Ui.slider`], a knob from 0 to 1. A field with `focus = true` is the one that
+  typing goes to: it has the caret as the window opens, and a letter that is
+  typed while no field has it goes there.
 - To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
 - For what grows at its end, such as a talk or a log: [`Ui.feed`]. A reader who is
   at the end stays there.
@@ -141,7 +143,8 @@ cosmic apps/notes.tl # exits 1
 - `tick` is called each `every` seconds while the desktop is seen, for a clock or a site that is read
   again.
 - `key` is called with each key that is pressed while the window is in front and
-  no field, box, list or slider has the focus, for a game or a shortcut.
+  no field, box, list or slider has the focus, for a game or a shortcut. Where a
+  field has `focus = true`, letters go there instead.
 - [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
   work only after a press of the person's.
 - [`cosmic.http`] reaches the network. The person is asked once for each host,

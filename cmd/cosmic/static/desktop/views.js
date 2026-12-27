@@ -31,13 +31,18 @@ const holds = (node, name, value, heard) => { if (heard && node[name] !== value)
  *  within it lie in `kids(node)`, or in it. */
 const field = tag => ({
   make: does => {
-    const text = el(tag), node = el('label', el('span'), text);
+    const text = el(tag), node = Object.assign(el('label', el('span'), text), {text});
     text.oninput = () => { node.typed = true; does('change', text.value); };
     if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); if (event.repeat) return; node.typed = false; does('enter', text.value); } };
     return node;
   },
-  set: (node, {text, hint, value, takes}, heard) => { const [label, field] = node.children; if (tag === 'input') { field.type = ['number', 'date'].includes(takes) ? takes : 'text'; field.step = 'any'; } label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
+  set: (node, {text, hint, value, takes, focus}, heard) => { const [label, field] = node.children; node.classList.toggle('starts', focus === true); if (tag === 'input') { field.type = ['number', 'date'].includes(takes) ? takes : 'text'; field.step = 'any'; } label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
 });
+/** Whether `event` types a letter or a sign: one with Option or AltGr is typed too, and one with Ctrl, Command or Alt is not. A space scrolls. */
+function types(event) {
+  const {key, ctrlKey, metaKey, altKey} = event;
+  return (/^\S$/u.test(key) || key === 'Dead' || key === 'Process') && !metaKey && (event.getModifierState('AltGraph') || (!ctrlKey && !(altKey && /^[a-z0-9]$/i.test(key))));
+}
 /** Has `node` take what `soon` gives, unless it is told of another meanwhile. */
 function shown(node, soon, take, fails = error => { node.textContent = error.message; }) {
   if (!soon) return;
@@ -243,6 +248,8 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
   let live = null, next = null, turn = 0, first, title = w.name, settings = [], held = null, end_of;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   ends_known(top);
+  /** The field that typing goes to, where the app shows one. */
+  const starts = () => top.isConnected ? top.querySelector('.starts')?.text : undefined;
   const has_feed = () => !!top.querySelector('.ui-feed');
   const say = (text, ...more) => { keeps(); top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
   /** The text of the editor that is not saved, `{label, value, from, to, top}`: it outlives the program, and the next one is told of it. An app
@@ -293,7 +300,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
         end(live); live = one; next = null; w.html = code; w.problems = problems;
       }
       // What was typed in the version before is told to this one, whose parts are where they were.
-      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
+      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.text.value, node.text.ariaLabel]) : [];
       const fed = has_feed();
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
       if (has_feed()) {
@@ -304,7 +311,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       if (now.count === count && ![...top.querySelectorAll('.ui-editor')].some(text => text.waits)) w.unsaved = now.unsaved === true;
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
       if (!w.unsaved) w.sure = false;
-      for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
+      for (const [node, value, label] of typed) if (node.isConnected && node.text.ariaLabel === label && node.text.value !== value) { node.text.value = value; node.typed = true; tell(node.does, 'change', value); }
       if (fresh && kept) {
         const {value, from, to, top: scrolled} = kept, text = area(), node = text.parentNode; kept = null;
         if (text.value !== value) { text.value = value; text.setSelectionRange(from, to); node.typed = true; node.given = undefined; node.draw(); tell.typed(); tell(node.does, 'typed', value); }
@@ -316,7 +323,8 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
       // Whoever typed `open NAME` plays with the next key.
       if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
-      one.keys = now.keys === true;
+      if (starts() && !one.starts && !w.opener && typed_at < made && w.node.classList.contains('front') && !document.activeElement?.value && !top.contains(document.activeElement)) starts().focus({preventScroll: true});
+      one.keys = now.keys === true; one.starts = !!starts();
       const answered = one.waits.filter(ask => ask.left <= 0); one.waits = one.waits.filter(ask => ask.left > 0);
       const were = settings; settings = Array.isArray(now.settings) ? now.settings : [];
       // It begins with what it had, or with the person's defaults. What is another later, also by a button of its own, is kept.
@@ -405,10 +413,13 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
   w.settings = async () => { await answers(first); return live ? settings.map(({name, value, choices, least, most}) => ({name, value, choices, least, most, change: value => answers(live?.sets(name, value))})) : []; };
   // One that is folded away on a phone has no text as it is seen.
   w.says = async () => { await Promise.all([...top.querySelectorAll('.ui')].map(node => node.ready)); return {text: w.body.innerText || w.body.textContent}; };
-  /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */
+  /** Gives a letter that no field has to the field that typing goes to, or tells the app the key of `event`, where it takes keys: whether it did. One that is held is told as the app has time for it. */
   w.takes_key = event => {
     const {key, repeat, target} = event;
-    if (!live?.keys || !HEARD.test(key) || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || target.closest?.('input, textarea, select') || document.querySelector('dialog:modal')) return false;
+    if (!live || event.isComposing || target.closest?.('input, textarea, select') || document.querySelector('dialog:modal')) return false;
+    // The field has the caret before the letter comes, so the browser puts it there.
+    if (starts() && !top.inert && types(event)) { starts().focus({preventScroll: true}); return false; }
+    if (!live.keys || !HEARD.test(key) || event.ctrlKey || event.altKey || event.metaKey) return false;
     // A button that was reached by keys is pressed by them, and one that was clicked is not.
     if ((key === 'Enter' || key === ' ') && target.closest?.('button') && !target.clicked) return false;
     if (live.owed < (repeat ? 1 : KEYS_MOST)) live.send({key});
