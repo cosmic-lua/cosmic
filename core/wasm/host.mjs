@@ -648,6 +648,8 @@ const HEADER = 4096, BYTES = 2 * HEADER, BLOCK = 4096, NONCE = 24, TAG = 16, SEA
 const FOR = {header: 0, block: 1, pool: 2, log: 3};
 // How many blocks written wait for a commit, and how much a file grows at once at most.
 const DIRTY_MOST = 1024, GROWTH_MOST = 2 ** 30;
+// How long the log is from the start: so many blocks, and the words that say where they go.
+const LOG = DIRTY_MOST * (BLOCK + SEAL) + 2 ** 18;
 
 function digest(bytes) {
   let sum = 0x811c9dc5;
@@ -703,7 +705,11 @@ const NO_ID = new Uint8Array(16);
 /** One file of the pool, `number` its name there. Each block of its bytes is sealed; the last is as long as what it holds. A block half
  *  written opens as none, so what is written waits in `dirty` until the pool commits it ([`PrivateFiles`]' `commit`). */
 class PooledBytes {
-  constructor(pool, number, handle) { Object.assign(this, {pool, number, handle, turn: 0, place: 1, size: 0, named: false, dirty: new Map()}); }
+  constructor(pool, number, handle) {
+    // How long the file is, and where in it ends what a commit wrote: behind that lies place taken for more.
+    const length = handle.getSize();
+    Object.assign(this, {pool, number, handle, turn: 0, place: 1, size: 0, length, kept: length, named: false, dirty: new Map()});
+  }
   header(place) {
     const sealed = new Uint8Array(HEADER);
     if (this.handle.read(sealed, {at: place * HEADER}) < HEADER) return null;
@@ -736,6 +742,8 @@ class PooledBytes {
     const view = new DataView(block.buffer);
     view.setUint32(4, text.length, true);
     view.setUint32(0, digest(block.subarray(4)), true);
+    // The place of the other header too: the name can then be taken off where the storage is full.
+    if (this.handle.getSize() < BYTES) this.handle.truncate(BYTES);
     this.put(this.pool.cipher.seal(FOR.header, this.pool.id, 2 * this.number + place, block), place * HEADER);
     this.handle.flush();
     Object.assign(this, {turn, place, named: 'path' in entry, path: entry.path});
@@ -746,7 +754,39 @@ class PooledBytes {
   begin(entry) {
     this.id = Uint8Array.from(entry?.id ?? crypto.getRandomValues(new Uint8Array(16)));
     this.last = null;
-    this.ends(this.handle.getSize());
+    this.length = this.handle.getSize();
+    this.kept = this.written();
+    this.ends(this.kept);
+  }
+  /** Where the bytes that a commit wrote end: what `takes` took for others is zeros behind them, as no seal is. */
+  written() {
+    const whole = this.handle.getSize(), part = new Uint8Array(65536), step = BLOCK + SEAL;
+    let end = whole;
+    while (end > BYTES) {
+      const from = Math.max(BYTES, end - part.length), got = part.subarray(0, end - from);
+      this.handle.read(got, {at: from});
+      const last = got.findLastIndex(byte => byte !== 0);
+      end = from + last + 1;
+      if (last >= 0) break;
+    }
+    if (end === whole || end === BYTES) return end;
+    // The seal itself may end with zeros: it is as long as it opens.
+    const number = Math.floor((end - 1 - BYTES) / step), at = BYTES + number * step, sealed = new Uint8Array(Math.min(step, whole - at));
+    this.handle.read(sealed, {at});
+    for (let size = end - at; size <= sealed.length; size++) if (this.pool.cipher.unseal(FOR.block, this.id, number, sealed.subarray(0, size))) return at + size;
+    return whole;
+  }
+  /** Takes the place of `size` bytes in the storage, before any of them is accepted: a full one refuses here, and a commit has
+   *  what it needs. */
+  takes(size) {
+    const end = this.end(size);
+    if (end <= this.length) return;
+    // More than that at once, where there is more: each time is a call of the system.
+    for (const length of [Math.min(2 * end, end + 2 ** 20), end]) try {
+      this.handle.truncate(length);
+      this.length = length;
+      return;
+    } catch (error) { if (length === end || error.name !== 'QuotaExceededError') throw error; }
   }
   /** Takes the size of a file that ends at `end`. */
   ends(end) {
@@ -760,13 +800,14 @@ class PooledBytes {
       this.handle.flush();
     }
     this.size = 0;
+    this.length = this.kept = BYTES;
     this.last = null;
     this.dirty.clear();
     this.pool.dirty.delete(this);
     this.pool.logged = this.pool.logged.filter(one => one.bytes !== this);
   }
   /** Where the blocks of the first `size` bytes end in the file. */
-  end() { return BYTES + this.size + Math.ceil(this.size / BLOCK) * SEAL; }
+  end(size = this.size) { return BYTES + size + Math.ceil(size / BLOCK) * SEAL; }
   load(number) {
     const dirty = this.dirty.get(number);
     if (dirty) return dirty;
@@ -798,6 +839,7 @@ class PooledBytes {
     return done;
   }
   write(from, at) {
+    this.takes(at + from.length);
     if (at > this.size) this.resize(at);
     let done = 0;
     while (done < from.length) {
@@ -813,6 +855,7 @@ class PooledBytes {
   }
   resize(size) {
     if (size > this.size + GROWTH_MOST) refuse(E.NOSPC);
+    this.takes(size);
     if (size < this.size) {
       const number = Math.floor(size / BLOCK), kept = size % BLOCK > 0 ? this.load(number).slice(0, size % BLOCK) : null;
       for (const at of this.dirty.keys()) if (at >= number) this.dirty.delete(at);
@@ -831,7 +874,8 @@ class PooledBytes {
   flush() { this.pool.commit(); }
   /** Puts sealed blocks, `[number, bytes]`, in their places in a file that ends at `end`. */
   place_blocks(blocks, end) {
-    if (this.handle.getSize() > end) this.handle.truncate(end);
+    if (this.kept > end) this.handle.truncate(this.length = end);
+    this.kept = end;
     for (const [number, sealed] of blocks) this.put(sealed, BYTES + number * (BLOCK + SEAL));
     this.handle.flush();
   }
@@ -862,6 +906,8 @@ export class PrivateFiles {
       files.count = numbers.reduce((most, at) => Math.max(most, at + 1), 0);
       files.check(mark, numbers.length > 0);
       files.log = await files.handle('log');
+      // A storage that is full now may have room later: a commit that needs more asks again.
+      try { if (files.log.getSize() < LOG) files.log.truncate(LOG); } catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
       const found = [];
       for (const number of numbers) {
         const bytes = await files.pooled(number);
