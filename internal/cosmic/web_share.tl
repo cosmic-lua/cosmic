@@ -3,7 +3,7 @@
 --- app's `max_streams` and `max_streams_per_client`.
 
 local Attempts = require("cosmic.web.attempts")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local type Types = require("cosmic.web.types")
 
 local record Share end

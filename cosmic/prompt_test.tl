@@ -1,6 +1,6 @@
 --- Holds which lines of a prompt that takes both go to the shell, and which to the agent.
 
-local Whose = require("internal.shell.whose")
+local Prompt = require("cosmic.prompt")
 
 local NAMES <const> = "ls cat cd find sort git grep echo open who which kill time test type help sh tar source deploy yes make_dir mkdir touch rm head date for if while case export cosmic files edit uniq diff watch sleep vi cp mv read let set tell send"
 
@@ -12,7 +12,7 @@ local function agents(line: string, replies?: boolean): boolean
   local function file(name: string): boolean
     return name == "stars.csv" or name == "notes" or name == "all"
   end
-  return Whose.agents(line, { names = names, own = { deploy = true }, file = file, replies = replies == true })
+  return Prompt.for_agent(line, { names = names, own = { deploy = true }, file = file, replies = replies == true })
 end
 
 local function test_a_command_is_the_shells()

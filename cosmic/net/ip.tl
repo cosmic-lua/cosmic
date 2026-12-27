@@ -1,3 +1,4 @@
+--- @public
 --- The one reader of numeric IP addresses that cosmic has: every module
 --- that takes an address as text (the relay and its grants, the web
 --- framework's Host and proxy checks, URLs, DNS records, mDNS, the LSP's
@@ -11,9 +12,9 @@
 --- [`Ip.mask`] and [`Ip.contains`] test addresses against: WireGuard's
 --- AllowedIPs and a tailnet node's packet filter share them.
 ---
----     local Ip = require("internal.cosmic.ip")
+---     local Ip = require("cosmic.net.ip")
 ---     assert(Ip.loopback4("127.0.0.1") and not Ip.loopback4("127.0.0.01"))
----     assert(#Ip.address("::ffff:192.0.2.7") == 16)
+---     assert(#Ip.address("::ffff:192.0.2.7")! == 16)
 --- @computes
 
 local record Ip
@@ -219,7 +220,7 @@ end
 --- or `[ip]:port` for IPv6, port 0 to 65535; nil where it is neither.
 ---
 ---     local bytes, port = Ip.endpoint("[::1]:41641")
----     assert(#bytes == 16 and port == 41641)
+---     assert(#bytes! == 16 and port == 41641)
 function Ip.endpoint(text: string): ({integer}, integer) | (nil)
   local host, port_text = text:match("^%[([^%]]+)%]:(%d+)$")
   if host == nil then host, port_text = text:match("^([^:]+):(%d+)$") end

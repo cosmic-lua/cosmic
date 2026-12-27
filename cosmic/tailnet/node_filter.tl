@@ -28,7 +28,7 @@
 
 local Json = require("cosmic.json")
 local Packet = require("cosmic.netstack.packet")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local PrefixTable = require("internal.cosmic.prefix_table")
 
 --- The protocols of a rule that names none, as Go's filter has them:

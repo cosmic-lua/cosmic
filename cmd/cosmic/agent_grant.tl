@@ -12,7 +12,7 @@
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 
 local record AgentGrant
   --- One such request.

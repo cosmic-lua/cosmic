@@ -1,6 +1,6 @@
 local Grant = require("cosmic.relay.grant")
 local Test = require("cosmic.test")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Sandbox = require("cosmic.sandbox")
 local Address = require("cosmic.relay.address")
 

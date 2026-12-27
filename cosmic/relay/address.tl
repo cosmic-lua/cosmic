@@ -56,7 +56,7 @@
 
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 
 local record relay_address
   --- One address a name resolved to, as [`Net.resolve`] returns it.

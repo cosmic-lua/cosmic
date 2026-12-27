@@ -30,7 +30,7 @@
 local DnsMessage = require("internal.cosmic.dns_message")
 local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local raw = require("internal.cosmic.dns")
 local String = require("cosmic.string")
 

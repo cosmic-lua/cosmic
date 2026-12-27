@@ -2,9 +2,9 @@
 --- longest prefix that holds a destination routes it by
 --- ([`internal.cosmic.prefix_table`]). A peer is named by a string (its
 --- public key). Prefixes are the bytes of an address and a length, which
---- internal.cosmic.ip reads from text.
+--- cosmic.net.ip reads from text.
 
-local type Ip = require("internal.cosmic.ip")
+local type Ip = require("cosmic.net.ip")
 local PrefixTable = require("internal.cosmic.prefix_table")
 
 local type Prefix = Ip.Prefix

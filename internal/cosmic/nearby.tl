@@ -3,7 +3,7 @@
 --- responds to it by unicast, so a query that names a far address as its
 --- own draws no response to it.
 
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 
 local record Nearby
   --- Where a responder bound at a port sends its response to a query:

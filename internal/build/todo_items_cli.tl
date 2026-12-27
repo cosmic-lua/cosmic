@@ -10,7 +10,7 @@ local logger = require("internal.build.logger")
 local plural = require("internal.build.plural")
 local Code = require("internal.build.todo_code")
 local Todos = require("internal.build.todo_items")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 
 --- Says `line` on stdout, with what a terminal would act on in it escaped: it quotes a TODO of the tree or an item.
 local function say(line: string)

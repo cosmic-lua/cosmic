@@ -12,7 +12,7 @@ local docs_verb = require("cmd.cosmic.docs")
 local logger = require("internal.build.logger")
 local narrow = require("internal.build.narrow")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local log = logger.log
 
 local record uses_verb

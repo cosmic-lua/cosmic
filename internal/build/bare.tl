@@ -10,7 +10,7 @@
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local type Json = require("cosmic.json")
 local type Stream = require("cosmic.stream")
 

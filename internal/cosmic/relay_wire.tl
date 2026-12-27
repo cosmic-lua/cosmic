@@ -48,7 +48,7 @@ local String = require("cosmic.string")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Grant = require("cosmic.relay.grant")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 
 local record relay_wire
   --- What a reader has decided so far.

@@ -18,7 +18,7 @@
 --- @computes
 
 local Failure = require("cosmic.failure")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local sums = require("internal.cosmic.compress")
 
 local HEADER_BYTES <const> = 20

@@ -1,5 +1,5 @@
 local Test = require("cosmic.test")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 
 --- 127/8 in its one spelling is loopback; a name, ::1, a port or another
 --- spelling of the same number is not.

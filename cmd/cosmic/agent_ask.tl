@@ -13,11 +13,11 @@
 local type Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local String = require("cosmic.string")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local Url = require("cosmic.url")
 
 --- How long a question is open before a line answers it, so that one typed at another question, or at none, does not.

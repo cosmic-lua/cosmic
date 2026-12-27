@@ -51,7 +51,7 @@
 local Clock = require("cosmic.clock")
 local Grant = require("cosmic.relay.grant")
 local Failure = require("cosmic.failure")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
 local String = require("cosmic.string")

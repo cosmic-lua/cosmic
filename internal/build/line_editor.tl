@@ -12,7 +12,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local sys = require("cosmic.sys")
 
 --- One character at the start of a text, or at its end.

@@ -5,7 +5,7 @@
 --- them all.
 
 local Fs = require("cosmic.fs")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local plural = require("internal.build.plural")
 
 local record Findings

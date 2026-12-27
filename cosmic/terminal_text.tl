@@ -1,6 +1,10 @@
+--- @public
 --- Text another party chose, made safe to print: a file name, a source line, a server's words. What a terminal would act
---- on in it is escaped. It requires nothing, since every start of the tool loads it with
---- [`internal.build.logger`].
+--- on in it is escaped.
+---
+---     assert(TerminalText.escape("a\27[2Jb") == "a\\x1B[2Jb")
+
+-- It requires nothing, since every start of the tool loads it.
 
 local record TerminalText
   --- How `escape` writes what it finds.

@@ -33,7 +33,7 @@
 local Clock = require("cosmic.clock")
 local Config = require("internal.cosmic.relay_config")
 local Address = require("cosmic.relay.address")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Resolver = require("internal.cosmic.resolver")
 local ResolverConfig = require("internal.cosmic.resolver_config")
 local type rules = require("cosmic.sandbox")

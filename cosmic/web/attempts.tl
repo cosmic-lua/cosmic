@@ -61,7 +61,7 @@
 --- @public
 
 local Clock = require("cosmic.clock")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Response = require("cosmic.web.response")
 local Types = require("cosmic.web.types")
 

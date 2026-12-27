@@ -20,7 +20,7 @@
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 local Key = require("cosmic.key")
 local Packet = require("cosmic.netstack.packet")
 

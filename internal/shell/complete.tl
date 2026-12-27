@@ -6,7 +6,7 @@ local Fs = require("cosmic.fs")
 local type Shells = require("internal.shell.shell")
 local Machine = require("internal.shell.machine")
 local Syntax = require("internal.shell.syntax")
-local Whose = require("internal.shell.whose")
+local Prompt = require("cosmic.prompt")
 
 local record Complete
   record Answer
@@ -123,14 +123,14 @@ function Complete.whose(shell: Shells.Shell, replies: boolean, programs?: {strin
   for name in RESERVED:gmatch("%a+") do
     names[name] = true
   end
-  local place: Whose.Place = {
+  local place: Prompt.Place = {
     names = names, own = own, replies = replies,
     file = function(name: string): boolean
       local at, _ = Fs.stat(shell:place(name))
       return at ~= nil
     end,
   }
-  return function(line: string): boolean return Whose.agents(line, place) end
+  return function(line: string): boolean return Prompt.for_agent(line, place) end
 end
 
 function Complete.words(shell: Shells.Shell, line: string): Complete.Answer

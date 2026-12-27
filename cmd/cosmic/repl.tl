@@ -12,7 +12,7 @@ local Proc = require("cosmic.proc")
 local Repl = require("internal.build.repl")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 

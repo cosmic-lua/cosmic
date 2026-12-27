@@ -7,7 +7,7 @@ local clock = require("internal.build.clock")
 local docs = require("internal.build.docs")
 local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local log = logger.log
 
 local record docs_verb

@@ -6,7 +6,7 @@
 local Fuzz = require("cosmic.fuzz")
 local AllowedIps = require("cosmic.wireguard.device.allowedips")
 local Test = require("cosmic.test")
-local Ip = require("internal.cosmic.ip")
+local Ip = require("cosmic.net.ip")
 
 Test.policy{}
 

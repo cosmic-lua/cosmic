@@ -18,7 +18,7 @@ local reboot = require("internal.build.reboot")
 local todos = require("internal.build.todos")
 local todo_scan = require("internal.build.todo_scan")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local TerminalText = require("internal.build.terminal_text")
+local TerminalText = require("cosmic.terminal_text")
 local log = logger.log
 
 local record verb
