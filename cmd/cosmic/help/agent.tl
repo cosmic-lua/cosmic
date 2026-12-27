@@ -8,7 +8,7 @@
 --- To start, go to the directory to work in and set the API key of a
 --- provider: `ANTHROPIC_API_KEY` (Claude; for other credentials, see
 --- `cosmic docs cosmic.agent.auth`), `OPENAI_API_KEY` (the GPT models,
---- Codex's too) or `OPENROUTER_API_KEY` (models of many makers). Or keep
+--- Codex's too), `GEMINI_API_KEY` (Google's) or `OPENROUTER_API_KEY` (models of many makers). Or keep
 --- one with `cosmic agent key`:
 ---
 ---     cosmic agent ask 'what does this repository do?'
@@ -25,7 +25,7 @@
 ---   with it, a large one made smaller first; repeat it for more, up to 20
 ---   (`cosmic agent ask --image shot.png 'what is wrong here?'`).
 ---   `--audio path` sends a sound (WAV, MP3, M4A, Ogg or FLAC, up to
----   10 MiB) the same way, to a model that hears it, with `--provider openrouter`: the other
+---   10 MiB) the same way, to a model that hears it, of Google or OpenRouter: the other
 ---   providers take no audio here.
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
@@ -53,8 +53,8 @@
 ---   request, and runs no tool; the session behind it does, held to the
 ---   sandbox as every session is. Close the page and the session goes on;
 ---   open the URL again and the page shows what happened.
---- - `key [provider]` keeps the API key of `anthropic`, `openai` or
----   `openrouter`, for runs whose environment sets none. It asks for the
+--- - `key [provider]` keeps the API key of `anthropic`, `openai`,
+---   `gemini` or `openrouter`, for runs whose environment sets none. It asks for the
 ---   key and does not show it, or reads a line of standard input. At a
 ---   terminal `key openrouter` also names a page to sign in at, and takes
 ---   the code that page gives in place of a key. The key
@@ -88,16 +88,18 @@
 ---   `opus`, `sonnet` or `haiku`, the latest of each, of Anthropic
 ---   (`ANTHROPIC_API_KEY`); `astra`, `sol`, `terra` or `luna`, the
 ---   latest of each, or a full `gpt-...` name, of OpenAI
----   (`OPENAI_API_KEY`, `cosmic docs cosmic.agent.openai`); and a maker
+---   (`OPENAI_API_KEY`, `cosmic docs cosmic.agent.openai`); `carbon`,
+---   `neon`, `helium` or `lite`, or a full `gemini-...` name, of Google
+---   (`GEMINI_API_KEY`, `cosmic docs cosmic.agent.gemini`); and a maker
 ---   and model (`anthropic/claude-haiku-5.5`), any that takes tools, of
 ---   OpenRouter (`OPENROUTER_API_KEY`, `cosmic docs
 ---   cosmic.agent.openrouter`).
 --- - With no `--model`, a session goes on with its own model, and a fresh
 ---   one takes what `cosmic agent model` chose, else the first provider whose key is set: `opus` of Anthropic,
----   else `sol` of OpenAI, else `anthropic/claude-sonnet-5.6` of
+---   else `sol` of OpenAI, else `helium` of Google, else `anthropic/claude-sonnet-5.6` of
 ---   OpenRouter. Unless Anthropic's is the only key, a line on standard
 ---   error says which model answers.
---- - `--provider anthropic|openai|openrouter`, or `COSMIC_AGENT_PROVIDER`,
+--- - `--provider anthropic|openai|gemini|openrouter`, or `COSMIC_AGENT_PROVIDER`,
 ---   sets the provider outright. A key goes to its own provider alone.
 --- - `--effort low|medium|high|xhigh|max` sets how hard it thinks
 ---   (default low for haiku, medium for the rest).
@@ -225,11 +227,12 @@
 local Flags = require("cosmic.flags")
 
 local model: Flags.Option = { value = "name",
-  about = "opus, sonnet or haiku; astra, sol, terra, luna or gpt-... of OpenAI; vendor/name of OpenRouter " ..
+  about = "opus, sonnet or haiku; astra, sol, terra, luna or gpt-... of OpenAI; " ..
+    "carbon, neon, helium, lite or gemini-... of Google; vendor/name of OpenRouter " ..
     "(default the session's own, else what `cosmic agent model` chose, else one by the key that is set)" }
 local provider: Flags.Option = { value = "name", about = "where the conversation goes (default COSMIC_AGENT_PROVIDER, else the " ..
     "model's, else the first whose key is set)",
-  choices = { "anthropic", "openai", "openrouter" } }
+  choices = { "anthropic", "openai", "gemini", "openrouter" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }
 local continue_: Flags.Option = { about = "go on with the newest session in this directory, not a fresh one" }
@@ -298,7 +301,7 @@ local ask_spec = session_spec()
 ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 32 MiB; a large one is made smaller) with the prompt; " ..
     "may be repeated, up to 20" }
 ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound (WAV, MP3, M4A, Ogg or FLAC, up to 10 MiB) with the prompt, to a model that hears; " ..
-    "needs --provider openrouter; may be repeated, up to 5" }
+    "needs --provider gemini or openrouter; may be repeated, up to 5" }
 ask_spec["--run-text"] = run_text
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
@@ -331,7 +334,7 @@ local command: Flags.Command = {
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--commands"] = commands } },
-    key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
+    key = { about = "keep a provider's API key (anthropic, openai, gemini, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
       usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
         ["--app"] = { value = "id", about = "the client id of a GitHub App to sign in by in place of cosmic's" } } },
     model = { about = "choose the model of fresh sessions, by a name that --model takes; with none, list those there are a key for",

@@ -139,7 +139,7 @@ end
 
 --- What signs requests, from the environment `env` reads: nil and why where it has no key.
 function OpenRouter.sign(env: function(string): string?): (Auth.Sign) | (nil, Failure)
-  return Auth.bearer(env, "OPENROUTER_API_KEY", "cosmic.agent.openrouter")
+  return Auth.keyed(env, "OPENROUTER_API_KEY", "cosmic.agent.openrouter")
 end
 
 --- The text of a message's content, which is a string or blocks.
@@ -619,7 +619,7 @@ end
 OpenRouter.provider = {
   name = "openrouter",
   base_url = ROOT,
-  path = "/chat/completions",
+  path = function(_: string): string return "/chat/completions" end,
   betas = "",
   warms = false,
   diagnoses = false,

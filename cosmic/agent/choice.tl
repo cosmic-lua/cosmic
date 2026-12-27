@@ -11,6 +11,7 @@
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Gemini = require("cosmic.agent.gemini")
 local Keys = require("cosmic.agent.keys")
 local OpenAI = require("cosmic.agent.openai")
 local Settings = require("cosmic.settings")
@@ -25,6 +26,7 @@ function Choice.provider(name: string): string?
   if name == "opus" or name == "sonnet" or name == "haiku" or name:sub(1, 7) == "claude-" then
     return "anthropic"
   end
+  if Gemini.MODELS[name] ~= nil or name:sub(1, 7) == "gemini-" then return "gemini" end
   return if OpenAI.MODELS[name] ~= nil or name:sub(1, 4) == "gpt-" then "openai" else nil end
 end
 

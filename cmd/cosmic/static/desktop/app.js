@@ -1200,7 +1200,7 @@ function picker(w) {
     const now = rows.find(row => row.model === model || row.name === model) ?? (model ? {name: model, model, provider: 'This chat'} : rows.find(row => row.fresh));
     const all = now && !rows.includes(now) ? [now, ...rows] : rows, groups = new Map();
     for (const {name, model, provider} of all) {
-      if (!groups.has(provider)) groups.set(provider, el('optgroup', null, {label: {anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter'}[provider] ?? provider}));
+      if (!groups.has(provider)) groups.set(provider, el('optgroup', null, {label: {anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google', openrouter: 'OpenRouter'}[provider] ?? provider}));
       groups.get(provider).append(el('option', name, {value: name, title: model}));
     }
     list.replaceChildren(...groups.values()); list.hidden = !all.length; if (now) list.value = now.name;

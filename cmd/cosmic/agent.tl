@@ -126,6 +126,7 @@ local Ip = require("cosmic.net.ip")
 local Judge = require("cosmic.agent.judge")
 local KeyWords = require("cmd.cosmic.agent_key_words")
 local Keys = require("cosmic.agent.keys")
+local Gemini = require("cosmic.agent.gemini")
 local OpenAI = require("cosmic.agent.openai")
 local Oauth = require("cosmic.oauth")
 local GithubSignIn = require("cosmic.agent.github_sign_in")
@@ -805,7 +806,7 @@ end
 --- those whose key `cosmic agent key` kept ([`with_kept`]).
 local function signed_in(r: Run): {string}
   local signed: {string: boolean} = { anthropic = Auth.from(r.io.env, "") ~= nil, openai = OpenAI.sign(r.io.env) ~= nil,
-    openrouter = OpenRouter.sign(r.io.env) ~= nil }
+    gemini = Gemini.sign(r.io.env) ~= nil, openrouter = OpenRouter.sign(r.io.env) ~= nil }
   local kept = " " .. (r.io.env(KEPT) or "") .. " "
   local out: mut {string} = {}
   local later: mut {string} = {}
@@ -857,8 +858,8 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (n
     asked, chose = choice, "; you chose " .. choice .. ", and cosmic agent model NAME chooses another"
   end
   local name = asked or kept
-  if named ~= nil and named ~= "anthropic" and named ~= "openai" and named ~= "openrouter" then
-    return nil, { why = "--provider is anthropic, openai or openrouter", code = bare.refused }
+  if named ~= nil and named ~= "anthropic" and named ~= "openai" and named ~= "gemini" and named ~= "openrouter" then
+    return nil, { why = "--provider is anthropic, openai, gemini or openrouter", code = bare.refused }
   end
   local of = if name ~= nil then Choice.provider(name) else nil end
   -- Behind another root, OpenAI's API may serve models by any name.
@@ -878,6 +879,12 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (n
     local sign, sign_why = OpenAI.sign(r.io.env)
     if sign == nil then return nil, { why = tostring(sign_why) .. chose, code = bare.undone } end
     return { provider = OpenAI.provider, model = OpenAI.MODELS[wanted] or wanted, sign = sign, base = base }
+  elseif chosen == "gemini" then
+    local wanted = name or Gemini.MODEL
+    local base = Gemini.base_url(r.io.env)
+    local sign, sign_why = Gemini.sign(r.io.env)
+    if sign == nil then return nil, { why = tostring(sign_why) .. chose, code = bare.undone } end
+    return { provider = Gemini.provider, model = Gemini.MODELS[wanted] or wanted, sign = sign, base = base }
   elseif chosen == "openrouter" then
     local wanted = name or OpenRouter.MODEL
     if wanted:find("/", 1, true) == nil then
@@ -896,13 +903,13 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (n
       elseif alias == "haiku" then Agent.MODELS.haiku else nil end
     if model == nil then
       return nil, { why = "--model takes opus, sonnet or haiku, not " .. bare.shown(tostring(alias)) ..
-          " (an OpenAI model is astra, sol, terra, luna or gpt-...; an OpenRouter one, vendor/name)" .. chose, code = bare.refused }
+          " (an OpenAI model is astra, sol, terra, luna or gpt-...; a Gemini one carbon, neon, helium, lite or gemini-...; an OpenRouter one, vendor/name)" .. chose, code = bare.refused }
     end
   end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   local sign, sign_why = Auth.from(r.io.env, base)
   if sign == nil then
-    return nil, { why = tostring(sign_why) .. "; or OPENAI_API_KEY or OPENROUTER_API_KEY; or keep a key with cosmic agent key" .. chose,
+    return nil, { why = tostring(sign_why) .. "; or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY; or keep a key with cosmic agent key" .. chose,
       code = bare.undone }
   end
   return { provider = Anthropic.provider, model = assert(model), sign = sign, base = base }
@@ -1195,7 +1202,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if chosen == nil then return refused(unsigned.why, unsigned.code) end
   for _, item in ipairs(items) do
     if item.kind == "audio" and not chosen.provider.takes_audio then
-      return refused("--audio: the " .. chosen.provider.name .. " provider takes no audio: use --provider openrouter " ..
+      return refused("--audio: the " .. chosen.provider.name .. " provider takes no audio: use --provider gemini, or openrouter " ..
           "with a model that hears")
     end
   end
@@ -2301,7 +2308,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   if api ~= nil then connect[#connect + 1] = api end
   -- Another provider's too, where it is asked for or its key is set.
   local wanted = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER") or Choice.provider(got.values["--model"] or "")
-  local others: {{string}} = { { "openai", OpenAI.base_url(r.io.env) }, { "openrouter", OpenRouter.base_url(r.io.env) } }
+  local others: {{string}} = { { "openai", OpenAI.base_url(r.io.env) }, { "gemini", Gemini.base_url(r.io.env) },
+    { "openrouter", OpenRouter.base_url(r.io.env) } }
   local signed = " " .. table.concat(signed_in(r), " ") .. " "
   for _, other in ipairs(others) do
     local name = other[1] or ""

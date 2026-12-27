@@ -148,7 +148,7 @@ end
 --- The modules that work in a page: they compute, their files may as well be in memory, or they reach the network by what a browser has. What needs a process or a
 --- terminal has no place there, and the helpers for Lua's own tables and strings nothing to add.
 types.MODULES = {
-  "cosmic.agent", "cosmic.agent.sessions", "cosmic.agent.openrouter", "cosmic.agent.openai", "cosmic.agent.anthropic", "cosmic.agent.attachment",
+  "cosmic.agent", "cosmic.agent.sessions", "cosmic.agent.openrouter", "cosmic.agent.openai", "cosmic.agent.gemini", "cosmic.agent.anthropic", "cosmic.agent.attachment",
   "cosmic.bigint", "cosmic.cbor", "cosmic.cipher", "cosmic.codec", "cosmic.compress", "cosmic.csv", "cosmic.diff", "cosmic.dns", "cosmic.hash", "cosmic.highlight",
   "cosmic.html", "cosmic.http", "cosmic.image", "cosmic.jose", "cosmic.json", "cosmic.jsonschema", "cosmic.key", "cosmic.markdown", "cosmic.mime", "cosmic.net", "cosmic.password", "cosmic.plist",
   "cosmic.protobuf", "cosmic.qr", "cosmic.rand", "cosmic.regex", "cosmic.sqlite", "cosmic.srp", "cosmic.stream", "cosmic.svg", "cosmic.tailnet", "cosmic.tar", "cosmic.time", "cosmic.url", "cosmic.vector",
@@ -160,7 +160,7 @@ types.TYPES = { "cosmic.agent.auth", "cosmic.agent.provider", "cosmic.agent.tool
 
 --- The modules whose functions may wait, as for the network: all of them, so that nobody has to know which.
 local WAITS <const>: {string: boolean} = {
-  ["cosmic.agent"] = true, ["cosmic.agent.anthropic"] = true, ["cosmic.agent.attachment"] = true, ["cosmic.agent.auth"] = true, ["cosmic.agent.openai"] = true, ["cosmic.agent.openrouter"] = true,
+  ["cosmic.agent"] = true, ["cosmic.agent.anthropic"] = true, ["cosmic.agent.attachment"] = true, ["cosmic.agent.auth"] = true, ["cosmic.agent.gemini"] = true, ["cosmic.agent.openai"] = true, ["cosmic.agent.openrouter"] = true,
   ["cosmic.agent.provider"] = true, ["cosmic.agent.sessions"] = true, ["cosmic.agent.tools"] = true, ["cosmic.http"] = true, ["cosmic.net"] = true, ["cosmic.netstack"] = true, ["cosmic.tailnet"] = true }
 
 --- A declaration of a module: `path` is its name there, with those around it.

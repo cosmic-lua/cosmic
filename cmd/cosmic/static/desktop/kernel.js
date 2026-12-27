@@ -9,11 +9,12 @@ import * as Measure from './measure.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 /** The companies whose models `cosmic agent` asks (cmd/cosmic/tabos/ways.tl): where they are, and the variable of a program that holds
  *  a word in place of the key. */
-const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.openai.com', OPENROUTER_API_KEY: 'openrouter.ai'};
+const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.openai.com', GEMINI_API_KEY: 'generativelanguage.googleapis.com',
+  OPENROUTER_API_KEY: 'openrouter.ai'};
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 // Those that `Ways.send` (cmd/cosmic/tabos/ways.tl) refuses, changes or leaves out.
-const KEY_HEADERS = /^(authorization|x-api-key|x-github-api-version)$/;
+const KEY_HEADERS = /^(authorization|x-api-key|x-goog-api-key|x-github-api-version)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
 const MEETS_MS = 30_000, DESKTOP = '/run/desktop.sock', JUDGE = '/run/judge.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/';

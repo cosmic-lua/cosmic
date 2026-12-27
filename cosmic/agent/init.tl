@@ -109,6 +109,7 @@ local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Prompt = require("cosmic.agent.prompt")
+local Gemini = require("cosmic.agent.gemini")
 local OpenAI = require("cosmic.agent.openai")
 local Provider = require("cosmic.agent.provider")
 local Tools = require("cosmic.agent.tools")
@@ -628,6 +629,12 @@ local PRICES <const>: {string: Agent.Price} = {
   ["gpt-6.1-sol"] = { input = 2, output = 10, cache_read = 0.1, long = { input = 4, output = 15, cache_read = 0.2 } },
   ["gpt-6.1-terra"] = { input = 1, output = 5, cache_read = 0.05, long = { input = 2, output = 7.5, cache_read = 0.1 } },
   ["gpt-6-luna"] = { input = 0.1, output = 0.5, cache_read = 0.01, long = { input = 0.2, output = 0.75, cache_read = 0.02 } },
+  ["gemini-4-carbon"] = { input = 4, output = 20, cache_read = 0.2 },
+  ["gemini-4-neon"] = { input = 3, output = 15, cache_read = 0.15 },
+  ["gemini-helium"] = { input = 1.5, output = 7.5, cache_read = 0.075 },
+  ["gemini-4-hydrogen"] = { input = 1.5, output = 7.5, cache_read = 0.075 },
+  ["gemini-3.5-flash-lite"] = { input = 0.3, output = 2.5, cache_read = 0.03 },
+  ["gemini-3.1-pro-preview"] = { input = 2, output = 12, cache_read = 0.2, long = { input = 4, output = 18, cache_read = 0.4 } },
 }
 local MAX_TOKENS <const> = 32000
 --- The most a summary of the conversation may be, with the thinking before it: Anthropic asks for 16000 at least of Opus 5.6.
@@ -1186,7 +1193,7 @@ function Agent.cost(model: string, usage: {string: Json.Value}): number?
   if split ~= nil then
     five, hour = n(split["ephemeral_5m_input_tokens"]), n(split["ephemeral_1h_input_tokens"])
   end
-  local short = Anthropic.SHORT_PROMPT[model] or (if model:sub(1, 4) == "gpt-" then OpenAI.SHORT_PROMPT else nil end)
+  local short = Anthropic.SHORT_PROMPT[model] or Gemini.SHORT_PROMPT[model] or (if model:sub(1, 4) == "gpt-" then OpenAI.SHORT_PROMPT else nil end)
   local p = if short ~= nil and input + read + five + hour > short then listed.long or listed else listed end
   return (input * p.input + output * p.output + read * p.cache_read + five * 1.25 * p.input + hour * 2 * p.input) / 1e6
 end
@@ -1359,7 +1366,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
   if not provider.takes_audio and s.holds_audio then
     return failed(Failure.new("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
-        "go on with --provider openrouter, or start a fresh session with cosmic agent ask"))
+        "go on with a model of --provider gemini or openrouter, or start a fresh session with cosmic agent ask"))
   end
   local input = input_of(s, warming, cut)
   local body = if cut ~= nil then provider.summary(input) else provider.body(input) end
@@ -1368,18 +1375,18 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   if text == nil then return failed(why) end
   -- The body less what is kept elsewhere: the messages, the system
   -- prompt, the diagnostics, which name the reply before (its row's), and the session's routing key, so the sessions
-  -- of one shape share its row. OpenAI has other names for three of them.
+  -- of one shape share its row. OpenAI and Google have other names for some of them.
   local rest: mut {string: Json.Value} = {}
   for k, v in pairs(body) do
     if k ~= "messages" and k ~= "system" and k ~= "diagnostics" and k ~= "session_id" and k ~= "input" and
-        k ~= "instructions" and k ~= "prompt_cache_key" then
+        k ~= "instructions" and k ~= "prompt_cache_key" and k ~= "contents" and k ~= "systemInstruction" then
       rest[k] = v
     end
   end
   local shape, _ = Json.encode(rest)
   r.shape = shape or "{}"
   local send: Agent.Send = s.send or open
-  local url = (s.base_url or provider.base_url) .. provider.path
+  local url = (s.base_url or provider.base_url) .. provider.path(s.model)
   local signed, sign_why = headers(s)
   if signed == nil then return failed(sign_why) end
   r.betas = signed["anthropic-beta"] or provider.betas
@@ -2006,7 +2013,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     -- An empty reply is no turn: the API takes no empty assistant message back.
     if #said > 0 then
       local answer: mut {string: Json.Value} = { role = "assistant", content = said }
-      -- A provider's own record of the model's reasoning (OpenRouter's, OpenAI's), kept to send back with the message.
+      -- A provider's own record of the model's reasoning (OpenRouter's, OpenAI's, Google's), kept to send back with the message.
       local thought = reply["reasoning_details"]
       if thought ~= nil then
         -- With the model that wrote it: another model is not sent it.
@@ -2229,8 +2236,8 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
   local items = attachments or {}
   for _, item in ipairs(items) do
     if item.kind == "audio" and not s.provider.takes_audio then
-      return nil, Failure.new("the " .. s.provider.name .. " provider takes no audio: use --provider openrouter " ..
-          "with a model that hears (https://openrouter.ai/models?input_modalities=audio), or send the prompt without audio")
+      return nil, Failure.new("the " .. s.provider.name .. " provider takes no audio: use --provider gemini, or " ..
+          "openrouter with a model that hears (https://openrouter.ai/models?input_modalities=audio), or send the prompt without audio")
     end
   end
   local fits, fit_why = Attachment.check(items)

@@ -40,6 +40,9 @@ local function test_a_key_goes_to_its_company_alone()
   assert(sent("https://api.anthropic.com", "/v1/messages", "x-api-key", claude, false, true):find("cannot use the Anthropic key", 1, true) ~= nil)
   assert(sent("https://api.openai.com", "/v1/responses", "authorization", "Bearer " .. openai) == "true authorization=Bearer KEY-openai")
   assert(sent("https://openrouter.ai", "/api/v1/models/x/endpoints", "authorization", "Bearer " .. router) == "true authorization=Bearer KEY-openrouter")
+  local google, gemini = "https://generativelanguage.googleapis.com", "AIza-kept-by-this-tab"
+  assert(sent(google, "/v1beta/models/gemini-helium:streamGenerateContent", "x-goog-api-key", gemini) == "true x-goog-api-key=KEY-gemini")
+  assert(sent(google, "/v1beta/models", "x-goog-api-key", "AIza-other", true):find("cosmic agent key gemini", 1, true) ~= nil)
   assert(sent("https://api.openai.com", "/v1/responses", "authorization", "Bearer sk-other") == "false authorization=Bearer sk-other")
   assert(sent("https://api.openai.com", "/v1/responses", "authorization", "Bearer sk-other", true):find("cosmic agent key openai", 1, true) ~= nil)
   assert(sent("https://api.openai.com", "/v1/responses", "authorization", "Bearer " .. openai, true) == "true authorization=Bearer KEY-openai")
@@ -52,6 +55,7 @@ local function test_a_key_goes_to_its_company_alone()
     { "https://api.openai.com", "/v1/responses/x", "authorization", "Bearer " .. openai },
     { "https://api.openai.com", "/v1/models", "x-api-key", claude },
     { "https://api.anthropic.com", "/v1/files", "x-api-key", claude },
+    { google, "/v1beta/files", "x-goog-api-key", gemini },
     { "https://openrouter.ai", "/api/v1/keys", "authorization", "Bearer " .. router },
     { "https://openrouter.ai", "/api/v1/modelsx", "authorization", "Bearer " .. router },
     { "https://openrouter.ai", "/api/v1/models/..%2Fkeys", "authorization", "Bearer " .. router },
