@@ -76,7 +76,8 @@ local function live_in(file: string): (true) | (nil, Failure)
   -- the system runs.
   local cache, _ = Fs.program_cache_dir("cosmic", { make = false })
   if cache ~= nil then assert(sys.setenv("XDG_CACHE_HOME", Fs.dirname(cache))) end
-  assert(sys.setenv("PATH", HOME .. "/bin:" .. (Env.read("PATH") or "")))
+  local path = Env.read("PATH")
+  assert(sys.setenv("PATH", HOME .. "/bin" .. (if path ~= nil and path ~= "" then ":" .. path else "" end)))
   assert(sys.setenv("HOME", HOME))
   assert(sys.setenv("PWD", HOME))
   local there, chdir_why, errno = sys.chdir(HOME)
