@@ -55,7 +55,7 @@ After an edit of a `.wuffs` file, run
 commit both files. A build needs no Go.
 [`internal/build/wuffs_parsers_test.tl`] fails where the header was made
 from another text, and CI where it is not what the
-compiler makes ([`.github/scripts/wuffs-parsers.sh`]).
+compiler makes (`bin/wuffs-parsers --check`).
 
 The compiler has two faults to write around: no public function may return
 `base.bool`, and one with a `base.io_reader` or `base.io_writer` argument
@@ -146,7 +146,6 @@ stops at undefined behavior and failed assertions:
 `bin/cosmic test --checked cosmic/string_test.tl` builds it and runs the
 file on it. [`doc/contributing.md`] lists the rest of the checks.
 
-[`.github/scripts/wuffs-parsers.sh`]: ../.github/scripts/wuffs-parsers.sh
 [`core/allocation_test.tl`]: ../core/allocation_test.tl
 [`core/check.h`]: ../core/check.h
 [`core/chunks.wuffs`]: ../core/chunks.wuffs

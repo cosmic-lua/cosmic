@@ -388,7 +388,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), holds the core's Wuffs parsers
-  to their compiler where one changed (`.github/scripts/wuffs-parsers.sh`),
+  to their compiler where one changed (`bin/wuffs-parsers --check`),
   and runs the root caller's tests and, where the change reaches it, the
   proof of run-local as root (`.github/scripts/run-local-proof.sh`). It then
   runs what else a train or macOS alone would fail of the
