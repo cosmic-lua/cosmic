@@ -333,11 +333,18 @@ local class VolumeFiles
         { joined(path, ""), past(path), at })
       if not under then return broken(under_why) end
     end
+    local lost, errno = self:claim_all()
+    if lost ~= nil then return lost, errno end
+    return self:sweep(at)
+  end
+
+  --- Claims each file that is open here and has no name.
+  function claim_all(self): (string, integer) | (nil)
     for id in pairs(self.opens) do
       local lost, errno = self:claim(id)
       if lost ~= nil then return lost, errno end
     end
-    return self:sweep(at)
+    return nil
   end
 
   --- Tells other programs, by a lock beside the database, that this one has the file `id` open, where that has no name.

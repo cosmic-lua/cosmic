@@ -5,6 +5,7 @@ local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
 
 local type Files = volume_files.Files
+local type VolumeFiles = volume_files.VolumeFiles
 
 --- A moment of a volume that can be read, compared and gone back to.
 local record Snapshot
@@ -19,6 +20,7 @@ end
 --- One file that differs between a snapshot and now.
 local record Change
   --- "added" since the snapshot, "removed", "moved" to another path, whether or not it changed too, or "changed".
+  --- A file that a return gave its bytes of then is another one, so its later move is a removal and an addition.
   what: string
   --- Its path in the volume now, or its last one where it is removed.
   path: string
@@ -145,7 +147,8 @@ local FRESH <const> = [[
 ]]
 
 --- Makes every file what it was at the snapshot `id`, after a snapshot called `name` of what is there now, which it returns.
-function History.restore(db: Files, id: integer, name: string): (Snapshot) | (nil, Failure)
+function History.restore(files: VolumeFiles, id: integer, name: string): (Snapshot) | (nil, Failure)
+  local db = files.db
   local before: Snapshot? = nil
   local done, failed = db:transact(function(): (true) | (nil, Failure)
     local there, absent = known(db, id)
@@ -164,7 +167,7 @@ function History.restore(db: Files, id: integer, name: string): (Snapshot) | (ni
     local taken, take_why = History.take(db, name)
     if taken == nil then return nil, take_why end
     before = taken
-    return db:exec(FRESH .. [[
+    local put, put_why = db:exec(FRESH .. [[
       UPDATE file SET path = NULL, directory = NULL, changed = (SELECT max(taken) FROM snapshot) WHERE id IN (SELECT id FROM file_then);
       INSERT INTO piece (id, bytes) SELECT r.id << 24 | (p.id & 0xffffff), p.bytes
         FROM fresh r CROSS JOIN piece p ON p.id >= r.was << 24 AND p.id < (r.was + 1) << 24 WHERE p.id NOT IN (SELECT id FROM piece_then);
@@ -186,6 +189,10 @@ function History.restore(db: Files, id: integer, name: string): (Snapshot) | (ni
       DROP TABLE together;
       DROP TABLE fresh;
     ]])
+    if not put then return nil, put_why end
+    local lost, errno = files:claim_all()
+    if lost ~= nil then return nil, Failure.of_errno(errno, lost) end
+    return true
   end)
   if not done then return nil, failed end
   return before!
