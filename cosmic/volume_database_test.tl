@@ -192,6 +192,41 @@ local function test_a_return_during_a_change(tmp: string)
   assert(said == "125250 ok", said)
 end
 
+--- A connection that is open as the volume goes back leaves the journal and the log of then to the database of then.
+local function test_an_older_connection_takes_no_journal_of_then(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  do
+    local path = tmp .. "/v/x.db"
+    local older <close> = assert(Sqlite.open(path, { writable = true }))
+    assert(older:exec("CREATE TABLE a (k INTEGER, t TEXT); INSERT INTO a SELECT value, hex(randomblob(500)) FROM generate_series(1, 500)"))
+    assert(older:exec("PRAGMA cache_size = 10; PRAGMA cache_spill = 10; BEGIN; UPDATE a SET t = hex(randomblob(500)), k = k + 1"))
+    local marked = assert(volume:snapshot())
+    assert(older:exec("COMMIT; DELETE FROM a WHERE k > 100"))
+    assert(volume:restore(marked.id))
+    assert(answer(older, "SELECT sum(k) AS t FROM a") == "5049")
+    local reader <close> = assert(Sqlite.open(path, { writable = true }))
+    assert(answer(reader, "SELECT sum(k) AS t FROM a") == "125250")
+  end
+  local path = tmp .. "/v/y.db"
+  do
+    local older <close> = assert(Sqlite.open(path, { writable = true, wal = true }))
+    assert(older:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('then')"))
+    local marked = assert(volume:snapshot())
+    assert(older:exec("PRAGMA journal_mode = DELETE; INSERT INTO a VALUES ('now')"))
+    assert(volume:restore(marked.id))
+    assert(answer(older, "SELECT t FROM a") == "then now")
+    local new <close> = assert(Sqlite.open(path, { writable = true }))
+    for _ = 1, 5 do
+      local _, _ = older:exec("PRAGMA journal_mode = WAL; INSERT INTO a SELECT 'older' FROM generate_series(1, 300)")
+      assert(new:exec("INSERT INTO a SELECT 'new' FROM generate_series(1, 700)"))
+    end
+  end
+  local last <close> = assert(Sqlite.open(path))
+  local said = answer(last, "SELECT count(*) || ' ' || (SELECT group_concat(integrity_check) FROM pragma_integrity_check) AS t FROM a")
+  assert(said == "3501 ok", said)
+end
+
 --- Programs that write one database at a time lose nothing, and one that is killed leaves nothing half done.
 local function test_programs_share_a_database_in_a_volume(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
