@@ -332,6 +332,7 @@ local class VolumeFiles
       if node.kind == "dir" and to:sub(1, #from + 1) == from .. "/" then
         return refused(sys.EINVAL)
       end
+      if from:sub(1, #to + 1) == to .. "/" then return refused(sys.ENOTEMPTY) end
       local at = now()
       if there ~= nil then
         if node.kind == "dir" and there.kind ~= "dir" then return refused(sys.ENOTDIR) end

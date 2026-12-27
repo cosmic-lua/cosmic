@@ -47,10 +47,10 @@ local record Place
   path: string
   --- What is there, in a volume.
   node: Node?
-  --- Whether a link of a volume was followed on the way.
-  linked: boolean
   --- Whether the path ends in a slash, and so names a directory.
   slashed: boolean
+  --- The errno a call that removes or moves the name gives where that name is "." or "..".
+  mut dotted?: integer
   --- The path as a program would write it, with no link: that of a file in a volume.
   whole: string
 end
@@ -61,8 +61,14 @@ local mounts: mut {Mount} = {}
 --- What each descriptor of a volume is open to.
 local opened: mut {integer: Open} = {}
 
+--- A directory of a volume, held as the system holds a current directory: by itself, whatever its name becomes.
+local record Within
+  mount: Mount
+  id: integer
+end
+
 --- The current directory where it is in a volume.
-local inside: string? = nil
+local inside: Within? = nil
 
 --- The system's own current directory, for a relative path that leads into a volume.
 local outside = "/"
@@ -168,11 +174,11 @@ local function parent(path: string): string
   return path:match("^(.+)/[^/]*$") or "/"
 end
 
---- The parts of `path` between its slashes, less the empty ones and each ".".
+--- The parts of `path` between its slashes, less the empty ones.
 local function parts_of(path: string): mut {string}
   local parts: mut {string} = {}
   for part in path:gmatch("[^/]+") do
-    if part ~= "." then parts[#parts + 1] = part end
+    parts[#parts + 1] = part
   end
   return parts
 end
@@ -183,7 +189,7 @@ local function tidy(path: string): string
   for _, part in ipairs(parts_of(path)) do
     if part == ".." then
       kept[#kept] = nil
-    else
+    elseif part ~= "." then
       kept[#kept + 1] = part
     end
   end
@@ -196,100 +202,151 @@ local function is_tidy(path: string): boolean
     (path:sub(-1) ~= "/" or path == "/")
 end
 
---- Follows the absolute `path` a part at a time. Of what the system has, it follows no link.
-local function walk(path: string, follow: boolean, slashed: boolean): (Place) | (nil, string, integer)
+--- Whether a volume is mounted beneath the clean path `path`, so that no part of it is a link that matters.
+local function is_above_mount(path: string): boolean
+  for _, mount in ipairs(mounts) do
+    if path == "/" or mount.directory:sub(1, #path + 1) == path .. "/" then return true end
+  end
+  return false
+end
+
+--- Follows the absolute `path` a part at a time, in volumes and in what the system has. Where `straight`, a link is refused.
+local function walk(path: string, follow: boolean, slashed: boolean, straight: boolean): (Place) | (nil, string, integer)
   local parts = parts_of(path)
   local at = 1
   local links = 0
   local whole = "/"
-  local last: Place = { files = nil, path = "/", node = nil, linked = false, slashed = slashed, whole = "/" }
   while at <= #parts do
     local part = parts[at]!
     if part == ".." then
       whole = parent(whole)
-    else
+    elseif part ~= "." then
       whole = (if whole == "/" then "" else whole end) .. "/" .. part
     end
+    local last = at == #parts
     local mount = mount_of(whole)
-    local node: Node? = nil
+    local kind: sys.Kind = "dir"
+    local target = ""
     if mount ~= nil then
       local found, why, errno = mount.files:find(within(mount, whole))
-      if found == nil then
-        if errno ~= sys.ENOENT or at < #parts then return nil, why, errno end
-      elseif found.kind == "link" and (at < #parts or follow) then
-        links = links + 1
-        if links > MOST_LINKS then return nil, refused(sys.ELOOP) end
-        local rest = parts_of(found.target)
-        for later = at + 1, #parts do
-          rest[#rest + 1] = parts[later]!
-        end
-        whole = if found.target:sub(1, 1) == "/" then "/" else parent(whole) end
-        parts = rest
-        at = 1
-        last = { files = nil, path = whole, node = nil, linked = true, slashed = slashed, whole = whole }
-        if #parts > 0 then continue end
-        mount = mount_of(whole)
-        if mount ~= nil then
-          local root, root_why, root_errno = mount.files:find(within(mount, whole))
-          if root == nil then return nil, root_why, root_errno end
-          node = root
-        end
-      else
-        if found.kind ~= "dir" and at < #parts then return nil, refused(sys.ENOTDIR) end
-        node = found
+      if found ~= nil then
+        kind, target = found.kind, found.target
+      elseif errno ~= sys.ENOENT or not last then
+        return nil, why, errno
+      end
+    elseif not is_above_mount(whole) then
+      local st, why, errno = real.lstat(whole)
+      if st ~= nil then
+        kind = st.kind
+      elseif not last then
+        return nil, why, errno
+      end
+      if kind == "link" and (not last or follow) then
+        local read, read_why, read_errno = real.readlink(whole)
+        if read == nil then return nil, read_why, read_errno end
+        target = read
       end
     end
-    last = {
-      files = if mount ~= nil then mount.files else nil end,
-      path = if mount ~= nil then within(mount, whole) else whole end,
-      node = node,
-      linked = links > 0,
-      slashed = slashed,
-      whole = whole,
-    }
-    at = at + 1
+    if kind == "link" and straight then return nil, refused(sys.ELOOP) end
+    if kind == "link" and (not last or follow) then
+      links = links + 1
+      if links > MOST_LINKS then return nil, refused(sys.ELOOP) end
+      local rest = parts_of(target)
+      for later = at + 1, #parts do
+        rest[#rest + 1] = parts[later]!
+      end
+      whole = if target:sub(1, 1) == "/" then "/" else parent(whole) end
+      parts = rest
+      at = 1
+    else
+      if kind ~= "dir" and not last then return nil, refused(sys.ENOTDIR) end
+      at = at + 1
+    end
   end
-  local node = last.node
-  if slashed and node ~= nil and node.kind ~= "dir" then return nil, refused(sys.ENOTDIR) end
-  return last
+  local mount = mount_of(whole)
+  if mount == nil then
+    -- A name that must be a directory's is left to the system to judge.
+    local ended = if slashed and whole ~= "/" then whole .. "/" else whole end
+    return { files = nil, path = ended, node = nil, slashed = slashed, whole = whole }
+  end
+  local inner = within(mount, whole)
+  local node, why, errno = mount.files:find(inner)
+  if node == nil and errno ~= sys.ENOENT then return nil, why, errno end
+  return { files = mount.files, path = inner, node = node, slashed = slashed, whole = whole }
 end
 
---- Where `path` leads; a link at its end is followed where `follow`.
-local function place(path: string, follow: boolean): (Place) | (nil, string, integer)
+--- The path of the current directory.
+local function here(): (string) | (nil, string, integer)
+  local at = inside
+  if at == nil then return outside end
+  local node, why, errno = at.mount.files:held(at.id)
+  if node == nil then return nil, why, errno end
+  local path = node.path
+  if path == nil then return nil, refused(sys.ENOENT) end
+  return if path == "/" then at.mount.resolved else at.mount.resolved .. path end
+end
+
+--- Makes `to` the current directory, or one of the system's where that is nil.
+local function enter(to: Within?)
+  local before = inside
+  if to ~= nil then local _, _ = to.mount.files:count(to.id, 1) end
+  inside = to
+  if before ~= nil then local _, _ = before.mount.files:count(before.id, -1) end
+end
+
+--- What becomes of a link at the end of a path: "follow" it; "keep" it, but where a slash after it asks for the directory
+--- it leads to; take it for the "name" that a call makes or removes. With "straight", a link anywhere is refused.
+local enum Links
+  "follow"
+  "keep"
+  "name"
+  "straight"
+end
+
+--- Where `path` leads.
+local function place(path: string, links: Links): (Place) | (nil, string, integer)
   local whole = path
   if path:byte(1) ~= 47 then
-    if path == "" then
-      return { files = nil, path = path, node = nil, linked = false, slashed = false, whole = path }
-    end
-    whole = (inside or outside) .. "/" .. path
+    if path == "" then return nil, refused(sys.ENOENT) end
+    local current, why, errno = here()
+    if current == nil then return nil, why, errno end
+    whole = current .. "/" .. path
   end
   local clean = is_tidy(whole)
   local direct = if clean then whole else tidy(whole) end
   local mount = mount_of(direct)
   if mount == nil and (clean or mount_of(whole) == nil) then
     -- The system reads its own path, but for one that starts in a volume.
-    return { files = nil, path = if inside ~= nil then whole else path end, node = nil, linked = false, slashed = false, whole = direct }
+    return { files = nil, path = if inside ~= nil then whole else path end, node = nil, slashed = false, whole = direct }
   end
   if path:find("\0", 1, true) ~= nil then return nil, refused(sys.EINVAL) end
-  local slashed = whole:sub(-1) == "/" or whole:sub(-2) == "/."
+  local slashed = whole:sub(-1) == "/"
   if mount ~= nil and clean then
     -- A row for the whole path is there only where no part above it is a link.
     local inner = within(mount, whole)
     local node, why, errno = mount.files:find(inner)
     if node ~= nil then
-      if node.kind ~= "link" or not follow then
-        return { files = mount.files, path = inner, node = node, linked = false, slashed = false, whole = whole }
+      if node.kind ~= "link" or links ~= "follow" then
+        return { files = mount.files, path = inner, node = node, slashed = false, whole = whole }
       end
     elseif errno ~= sys.ENOENT then
       return nil, why, errno
     else
       local above, _, _ = mount.files:find(parent(inner))
       if above ~= nil and above.kind == "dir" then
-        return { files = mount.files, path = inner, node = nil, linked = false, slashed = false, whole = whole }
+        return { files = mount.files, path = inner, node = nil, slashed = false, whole = whole }
       end
     end
   end
-  return walk(whole, follow or slashed, slashed)
+  local at, why, errno = walk(whole, links == "follow" or (links == "keep" and slashed), slashed, links == "straight")
+  if at == nil then return nil, why, errno end
+  local node = at.node
+  if slashed and links ~= "name" and node ~= nil and node.kind ~= "dir" then
+    return nil, refused(sys.ENOTDIR)
+  end
+  local dots = whole:match("/(%.%.?)/*$")
+  if dots ~= nil then at.dotted = if dots == "." then sys.EINVAL else sys.ENOTEMPTY end end
+  return at
 end
 
 --- A number for a new descriptor, which the system gives to nothing else.
@@ -326,7 +383,7 @@ local function masked(mode: integer): integer
 end
 
 --- Opens what is at `path` of `files`, `node` or nothing.
-local function open_node(files: VolumeFiles, path: string, node: Node?, flags: integer, mode: integer?): (integer) |
+local function open_node(files: VolumeFiles, path: string, node: Node?, flags: integer, mode: integer?, names?: boolean): (integer) |
     (nil, string, integer)
   local access = flags & (sys.O_WRONLY | sys.O_RDWR)
   local writes = access ~= sys.O_RDONLY
@@ -350,7 +407,7 @@ local function open_node(files: VolumeFiles, path: string, node: Node?, flags: i
   if there.kind == "dir" and (writes or (flags & sys.O_CREAT) ~= 0) then
     return nil, refused(sys.EISDIR)
   end
-  if (flags & sys.O_TRUNC) ~= 0 and writes and there.size > 0 then
+  if (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil then
     local cut, why, errno = files:resize(there.id, 0)
     if not cut then return nil, why, errno end
   end
@@ -358,7 +415,7 @@ local function open_node(files: VolumeFiles, path: string, node: Node?, flags: i
     files = files,
     id = there.id,
     directory = there.kind == "dir",
-    reads = access ~= sys.O_WRONLY,
+    reads = access ~= sys.O_WRONLY and names ~= true,
     writes = writes,
     appends = (flags & sys.O_APPEND) ~= 0,
     at = 0,
@@ -367,11 +424,14 @@ local function open_node(files: VolumeFiles, path: string, node: Node?, flags: i
   })
 end
 
+--- Whether `name` is the name of one file, and no way to another directory.
+local function is_name(name: string): boolean
+  return name ~= "" and name ~= "." and name ~= ".." and name:find("[/\0]") == nil
+end
+
 --- Where `name` in the directory that `open` holds is, as [`cosmic.sys.openat`] and the others take one.
 local function beside(open: Open, name: string): (string) | (nil, string, integer)
-  if name == "" or name == "." or name == ".." or name:find("[/\0]") ~= nil then
-    return nil, refused(sys.EINVAL)
-  end
+  if not is_name(name) then return nil, refused(sys.EINVAL) end
   if not open.directory then return nil, refused(sys.ENOTDIR) end
   local node, why, errno = open.files:held(open.id)
   if node == nil then return nil, why, errno end
@@ -393,9 +453,9 @@ end
 local temporaries = 0
 
 local function moved(from: string, to: string, new: boolean): (true) | (false, string, integer)
-  local old, why, errno = place(from, false)
+  local old, why, errno = place(from, "name")
   if old == nil then return false, why, errno end
-  local target, to_why, to_errno = place(to, false)
+  local target, to_why, to_errno = place(to, "name")
   if target == nil then return false, to_why, to_errno end
   local files = old.files
   if files == nil and target.files == nil then
@@ -403,6 +463,14 @@ local function moved(from: string, to: string, new: boolean): (true) | (false, s
     return real.rename(old.path, target.path)
   end
   if files == nil or files ~= target.files then return false, refused(sys.EXDEV) end
+  if old.dotted == nil and target.dotted ~= nil and new then return false, refused(sys.EEXIST) end
+  if old.dotted ~= nil or target.dotted ~= nil then return false, refused(volume_files.EBUSY) end
+  local node, there = old.node, target.node
+  if node == nil then return false, refused(sys.ENOENT) end
+  if there ~= nil and new then return false, refused(sys.EEXIST) end
+  if node.kind ~= "dir" and (old.slashed or target.slashed) then
+    return false, refused(sys.ENOTDIR)
+  end
   return files:rename(old.path, target.path, new)
 end
 
@@ -429,18 +497,19 @@ end
 
 local function calls_open(path: string, flags: integer, mode?: integer): (integer) | (nil, string, integer)
   local exclusive = (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0
-  local at, why, errno = place(path, not exclusive and (flags & sys.O_NOFOLLOW) == 0)
+  local makes_directory = (flags & sys.O_CREAT) ~= 0 and path:sub(-1) == "/"
+  local at, why, errno = place(path, if exclusive or makes_directory then "name" elseif (flags & sys.O_NOFOLLOW) ~= 0 then "keep" else "follow" end)
   if at == nil then return nil, why, errno end
   local files = at.files
   if files == nil then return real.open(at.path, flags, mode) end
-  if at.node == nil and at.slashed and (flags & sys.O_CREAT) ~= 0 then
-    return nil, refused(sys.EISDIR)
+  if makes_directory then
+    return nil, refused(if exclusive and at.dotted ~= nil then sys.EEXIST else sys.EISDIR end)
   end
   return open_node(files, at.path, at.node, flags, mode)
 end
 
 local function calls_open_temporary(path: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
   local files = at.files
   if files == nil then return real.open_temporary(at.path, mode) end
@@ -468,8 +537,8 @@ end
 local function calls_read(fd: integer, count: integer): (string) | (nil, string, integer)
   local open = opened[fd]
   if open == nil then return real.read(fd, count) end
-  if open.directory then return nil, refused(sys.EISDIR) end
   if not open.reads then return nil, refused(sys.EBADF) end
+  if open.directory then return nil, refused(sys.EISDIR) end
   local data, why, errno = open.files:read(open.id, open.at, count)
   if data == nil then return nil, why, errno end
   open.at = open.at + #data
@@ -479,8 +548,8 @@ end
 local function calls_pread(fd: integer, count: integer, offset: integer): (string) | (nil, string, integer)
   local open = opened[fd]
   if open == nil then return real.pread(fd, count, offset) end
-  if open.directory then return nil, refused(sys.EISDIR) end
   if not open.reads then return nil, refused(sys.EBADF) end
+  if open.directory then return nil, refused(sys.EISDIR) end
   if offset < 0 then return nil, refused(sys.EINVAL) end
   return open.files:read(open.id, offset, count)
 end
@@ -507,6 +576,7 @@ end
 local function calls_lseek(fd: integer, offset: integer, whence: integer): (integer) | (nil, string, integer)
   local open = opened[fd]
   if open == nil then return real.lseek(fd, offset, whence) end
+  if not open.reads and not open.writes then return nil, refused(sys.EBADF) end
   local base = 0
   if whence == sys.SEEK_CUR then
     base = open.at
@@ -529,7 +599,7 @@ local function calls_fstat(fd: integer): (sys.Stat) | (nil, string, integer)
 end
 
 local function calls_stat(path: string): (sys.Stat) | (nil, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, "follow")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.stat(at.path) end
@@ -538,7 +608,7 @@ local function calls_stat(path: string): (sys.Stat) | (nil, string, integer)
 end
 
 local function calls_lstat(path: string): (sys.Stat) | (nil, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.lstat(at.path) end
@@ -547,7 +617,7 @@ local function calls_lstat(path: string): (sys.Stat) | (nil, string, integer)
 end
 
 local function calls_mkdir(path: string, mode?: integer): (true) | (false, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "name")
   if at == nil then return false, why, errno end
   local files = at.files
   if files == nil then return real.mkdir(at.path, mode) end
@@ -557,23 +627,30 @@ local function calls_mkdir(path: string, mode?: integer): (true) | (false, strin
 end
 
 local function calls_rmdir(path: string): (true) | (false, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "name")
   if at == nil then return false, why, errno end
   local files = at.files
   if files == nil then return real.rmdir(at.path) end
+  local dotted = at.dotted
+  if dotted ~= nil then return false, refused(dotted) end
+  local node = at.node
+  if at.slashed and node ~= nil and node.kind ~= "dir" then return false, refused(sys.ENOTDIR) end
   return files:rmdir(at.path)
 end
 
 local function calls_unlink(path: string): (true) | (false, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "name")
   if at == nil then return false, why, errno end
   local files = at.files
   if files == nil then return real.unlink(at.path) end
+  local node = at.node
+  if at.slashed and node ~= nil and node.kind ~= "dir" then return false, refused(sys.ENOTDIR) end
   return files:unlink(at.path)
 end
 
 local function calls_remove_tree(path: string): (true) | (false, string, integer)
-  local at, why, errno = place(path:match("^(.-)/*$") or path, false)
+  if path == "" then return real.remove_tree(path) end
+  local at, why, errno = place(path:match("^(.-)/*$") or path, "name")
   if at == nil then
     if errno == sys.ENOENT or errno == sys.ENOTDIR then return true end
     return false, why, errno
@@ -582,6 +659,7 @@ local function calls_remove_tree(path: string): (true) | (false, string, integer
   if files == nil then
     return real.remove_tree(if path:find("[^/]") == nil then path else at.path end)
   end
+  if at.dotted ~= nil then return false, refused(sys.EINVAL) end
   return files:remove_tree(at.path)
 end
 
@@ -594,13 +672,13 @@ local function calls_rename_new(from: string, to: string): (true) | (false, stri
 end
 
 local function calls_open_dir(path: string): (integer) | (nil, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "straight")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.open_dir(at.path) end
-  if at.linked or (node ~= nil and node.kind == "link") then return nil, refused(sys.ELOOP) end
+  if node ~= nil and node.kind == "link" then return nil, refused(sys.ELOOP) end
   if node ~= nil and node.kind ~= "dir" then return nil, refused(sys.ENOTDIR) end
-  return open_node(files, at.path, node, sys.O_RDONLY, nil)
+  return open_node(files, at.path, node, sys.O_RDONLY, nil, true)
 end
 
 local function calls_open_dir_at(dir: integer, name: string): (integer) | (nil, string, integer)
@@ -611,7 +689,7 @@ local function calls_open_dir_at(dir: integer, name: string): (integer) | (nil, 
   local node, find_why, find_errno = open.files:find(path)
   if node == nil then return nil, find_why, find_errno end
   if node.kind == "file" then return nil, refused(sys.ENOTDIR) end
-  return open_node(open.files, path, node, sys.O_RDONLY, nil)
+  return open_node(open.files, path, node, sys.O_RDONLY, nil, true)
 end
 
 local function calls_openat(dir: integer, name: string, flags: integer, mode?: integer): (integer) | (nil, string, integer)
@@ -647,6 +725,7 @@ end
 local function calls_renameat(dir: integer, from: string, to: string): (true) | (false, string, integer)
   local open = opened[dir]
   if open == nil then return real.renameat(dir, from, to) end
+  if not is_name(to) then return false, refused(sys.EINVAL) end
   local old, why, errno = beside(open, from)
   if old == nil then return false, why, errno end
   local new, new_why, new_errno = beside(open, to)
@@ -715,7 +794,7 @@ local function calls_chmodat(dir: integer, name: string, mode: integer): (true) 
 end
 
 local function calls_chmod(path: string, mode: integer): (true) | (false, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, "follow")
   if at == nil then return false, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.chmod(at.path, mode) end
@@ -730,21 +809,21 @@ local function calls_fchmod(fd: integer, mode: integer): (true) | (false, string
 end
 
 local function calls_chown(path: string, uid: integer, gid: integer): (true) | (false, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, "follow")
   if at == nil then return false, why, errno end
   if at.files == nil then return real.chown(at.path, uid, gid) end
   return owned(at.node, uid, gid)
 end
 
 local function calls_lchown(path: string, uid: integer, gid: integer): (true) | (false, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "keep")
   if at == nil then return false, why, errno end
   if at.files == nil then return real.lchown(at.path, uid, gid) end
   return owned(at.node, uid, gid)
 end
 
 local function calls_linked_names(path: string, skip?: {string: boolean}): (sys.LinkedNames) | (nil, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, "follow")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.linked_names(at.path, skip) end
@@ -760,7 +839,7 @@ local function calls_linked_names(path: string, skip?: {string: boolean}): (sys.
 end
 
 local function calls_readdir(path: string): ({string: sys.Kind}) | (nil, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, "follow")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
   local names: mut {string: sys.Kind} = {}
@@ -787,30 +866,31 @@ local function calls_readdir(path: string): ({string: sys.Kind}) | (nil, string,
 end
 
 local function calls_getcwd(): (string) | (nil, string, integer)
-  local here = inside
-  if here ~= nil then return here end
-  return real.getcwd()
+  if inside == nil then return real.getcwd() end
+  return here()
 end
 
 local function calls_chdir(path: string): (true) | (false, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, "follow")
   if at == nil then return false, why, errno end
   local node = at.node
   if at.files == nil then
     local done, chdir_why, chdir_errno = real.chdir(at.path)
     if not done then return false, chdir_why, chdir_errno end
-    inside = nil
+    enter(nil)
     outside = system_directory()
     return true
   end
   if node == nil then return false, refused(sys.ENOENT) end
   if node.kind ~= "dir" then return false, refused(sys.ENOTDIR) end
-  inside = resolved(at.whole)
+  local mount = mount_of(at.whole)
+  if mount == nil then return false, refused(sys.ENOENT) end
+  enter({ mount = mount, id = node.id })
   return true
 end
 
 local function calls_realpath(path: string): (string) | (nil, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, "follow")
   if at == nil then return nil, why, errno end
   if at.files == nil then return real.realpath(at.path) end
   if at.node == nil then return nil, refused(sys.ENOENT) end
@@ -820,7 +900,7 @@ end
 local function calls_mkdtemp(template: string): (string) | (nil, string, integer)
   local stem = template:match("^(.*)XXXXXX$")
   if stem == nil then return real.mkdtemp(template) end
-  local at, why, errno = place(template, false)
+  local at, why, errno = place(template, "name")
   if at == nil then return nil, why, errno end
   local files = at.files
   if files == nil then
@@ -837,21 +917,22 @@ local function calls_mkdtemp(template: string): (string) | (nil, string, integer
 end
 
 local function calls_symlink(target: string, path: string): (true) | (false, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "name")
   if at == nil then return false, why, errno end
   local files = at.files
   if files == nil then return real.symlink(target, at.path) end
   if target == "" then return false, refused(sys.ENOENT) end
   if target:find("\0", 1, true) ~= nil then return false, refused(sys.EINVAL) end
+  if at.slashed and at.node == nil then return false, refused(sys.ENOENT) end
   local made, make_why, make_errno = files:make(at.path, "link", 0x1ff, target)
   if made == nil then return false, make_why, make_errno end
   return true
 end
 
 local function calls_link(existing: string, path: string): (true) | (false, string, integer)
-  local from, why, errno = place(existing, false)
+  local from, why, errno = place(existing, "name")
   if from == nil then return false, why, errno end
-  local to, to_why, to_errno = place(path, false)
+  local to, to_why, to_errno = place(path, "keep")
   if to == nil then return false, to_why, to_errno end
   if from.files == nil and to.files == nil then return real.link(from.path, to.path) end
   if from.files ~= to.files then return false, refused(sys.EXDEV) end
@@ -860,7 +941,7 @@ local function calls_link(existing: string, path: string): (true) | (false, stri
 end
 
 local function calls_readlink(path: string): (string) | (nil, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
   if at.files == nil then return real.readlink(at.path) end
   local node = at.node
@@ -871,7 +952,7 @@ end
 
 local function calls_utimensat(path: string, atime_s?: integer, atime_ns?: integer, mtime_s?: integer, mtime_ns?: integer): (true) |
     (false, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "keep")
   if at == nil then return false, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.utimensat(at.path, atime_s, atime_ns, mtime_s, mtime_ns) end
@@ -903,6 +984,7 @@ end
 local function calls_ftruncate(fd: integer, length: integer): (true) | (false, string, integer)
   local open = opened[fd]
   if open == nil then return real.ftruncate(fd, length) end
+  if not open.reads and not open.writes then return false, refused(sys.EBADF) end
   if not open.writes or length < 0 then return false, refused(sys.EINVAL) end
   return open.files:resize(open.id, length)
 end
@@ -936,7 +1018,7 @@ local function calls_flock_kind(fd: integer): (string) | (nil, string, integer)
 end
 
 local function calls_access(path: string, mode: integer): (true) | (false, string, integer)
-  local at, why, errno = place(path, true)
+  local at, why, errno = place(path, "follow")
   if at == nil then return false, why, errno end
   if at.files == nil then return real.access(at.path, mode) end
   local node = at.node
@@ -948,7 +1030,7 @@ local function calls_access(path: string, mode: integer): (true) | (false, strin
 end
 
 local function calls_mkfifo(path: string, mode?: integer): (true) | (false, string, integer)
-  local at, why, errno = place(path, false)
+  local at, why, errno = place(path, "name")
   if at == nil then return false, why, errno end
   if at.files == nil then return real.mkfifo(at.path, mode) end
   return false, refused(sys.EPERM)
@@ -1146,8 +1228,14 @@ function VolumeCalls.unmount(files: VolumeFiles, directory?: string): boolean
   end
   local found = #kept < #mounts
   mounts = kept
-  local here = inside
-  if here ~= nil and mount_of(here) == nil then inside = nil end
+  local at_present = inside
+  if at_present ~= nil then
+    local stays = false
+    for _, mount in ipairs(mounts) do
+      if mount == inside!.mount then stays = true end
+    end
+    if not stays then enter(nil) end
+  end
   if #mounts == 0 and next(opened) == nil then
     uninstall()
     Mounts.holds = nil
