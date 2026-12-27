@@ -789,16 +789,11 @@ async function does_command(w, line) {
   if (w.unsaved && w.saves) await w.saves();
   await runs_line(line, folder_of({w}), w);
 }
-/** Whose each line there was found to be. */
-const whose = new Map();
-/** Whether the first terminal's shell takes `line`, of such a row, for words to the agent, as it does at its prompt. Where it does not say, the line is a command. */
+/** Whether the first terminal's shell takes `line`, of such a row, for words to the agent, as it does at its prompt, once it is there. Null where it does not say. */
 async function for_agent(line) {
-  if (whose.has(line)) return whose.get(line);
-  const terminal = windows.get('terminal 1')?.terminal, late = new Promise(done => setTimeout(done, 3000, null));
-  if (!terminal) return false;
-  const said = await Promise.race([late, (terminal.began ? Promise.resolve() : new Promise(done => terminal.readies.push(done))).then(() => terminal.shell.words_in(line, false))]).catch(() => null);
-  if (said !== null) whose.set(line, said);
-  return said === true;
+  const terminal = windows.get('terminal 1')?.terminal; if (!terminal) return null;
+  if (!terminal.began) await new Promise(done => terminal.readies.push(done));
+  return (await terminal.shell.asks({line, whose: true, replies: false}).catch(() => null))?.agent ?? null;
 }
 const DEFAULTS = '.config/cosmic/settings';
 /** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
@@ -1078,13 +1073,14 @@ async function guide(part) {
 }
 /** The chats that may take a remark on `w`: where the words are, that of the agent whose window it is, those that the person wrote to, the last one first, and the others. */
 const talks_on = w => [...new Set([w, w?.agent?.talk?.w, ...desk.windows().sort((a, b) => (b.chat?.wrote ?? 0) - (a.chat?.wrote ?? 0))])].filter(one => one?.chat && !one.terminal && one.node.isConnected);
-const talk_on = w => talks_on(w)[0];
+const talk_on = w => talks_on(w)[0], windows_chat = id => talks_on().find(w => w.id === id), new_chat = () => windows.has('chat') ? another_chat() : chat();
 /** Whether there is a talk that can take a remark on `w`, or a key for one. */
 const remarked = w => !!talk_on(w) || windows.get('terminal 1')?.chat?.on === true;
 /** Shows how many notes wait in each chat, in its title line, and marks the words that they are on. */
 function notes_shown() {
   const all = [...windows.values()].filter(w => w.noted), ranges = all.flatMap(w => w.chat.notes).map(({range}) => range).filter(Boolean);
   for (const {noted, chat: {notes}} of all) { noted.hidden = !notes.length; noted.textContent = notes.length === 1 ? '1 note' : `${notes.length} notes`; }
+  if (PHONE.matches) pressed();
   if (self.CSS?.highlights) { if (ranges.length) CSS.highlights.set('noted', new Highlight(...ranges)); else CSS.highlights.delete('noted'); }
 }
 /** Where what is selected in a window was written: the folder of its file, or that of the line that printed it. */
@@ -1093,8 +1089,13 @@ const {show: offered_at, remarks, chosen: selected_now, look: pressed} = comment
   lit: () => light.lit(),
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare,
   may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: bare(w.name ?? w.heading())})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
-  adds: (id, one) => { const w = id ? talks_on().find(w => w.id === id) : talk_on() ?? chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
-  sends: id => { tab.sends(id).catch(error => note(error.message)); },
+  adds: (id, one) => { const w = id ? windows_chat(id) : new_chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
+  sends: id => { const w = windows_chat(id); if (PHONE.matches && w) front(w); tab.sends(id).catch(error => note(error.message)); },
+  front: in_front, chat: w => !!w?.chat && !w.terminal,
+  // The chat that has what is said in `w`, or the one that was chosen.
+  waits: (w, id) => { const to = id ? windows_chat(id) : id === '' ? null : w?.chat && !w.terminal ? w : talks_on(w).find(w => w.chat.notes.length) ?? talk_on(w); return to && {id: to.id, notes: to.chat.notes, drop: one => to.chat.drops(one), draft: !!to.chat.text.value.trim()}; },
+  drafts: id => { const {text} = windows_chat(id).chat, {value} = text; text.value = ''; return value; },
+  says: (id, text) => { const w = id ? windows_chat(id) : new_chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); front(w); w.chat.say(text).catch(error => note(error.message)); },
   opens: async got => {
     const named_so = await tab.meant(got.raw.trim(), folder_of(got));
     return named_so && named_so.kind !== 'folder' && (() => goes(named_so, got.raw, {about: got.w.node, ...(named_so.ruled ? {} : {why: `${named(got.w)} shows this address.`})}).catch(error => note(error.message)));
@@ -1105,8 +1106,8 @@ const sized = async texts => { await ruled(); return cosmic('sizes', texts); };
 sizing($('desk'), sized);
 const light = lighting($('desk'), {front: in_front, pieces: async ask => { await ruled(); return cosmic('lit', ask); }, less: sized, pressed});
 const tags = tagging($('desk'), {cosmic, note, changed: reread, row: w => ({names: names_of(w), chosen: w.chosen ?? {}, file: w.path?.replace(/^.*\//, '')}), for_agent, chosen: selected_now, runs: does_command,
-  gets: () => { const to = wrote_last(); return to ? named(to) : 'Your last chat'; }, says: (w, words, about) => {
-    const to = wrote_last();
+  gets: () => { const to = wrote_last(); return {to, name: to ? named(to) : 'A new chat'}; }, says: (w, words, about, to) => {
+    if (to && !to.node.isConnected) throw new Error('That chat is closed.');
     offered_at(null);
     // "Make this shorter" is about the window, where nothing in it is meant.
     says_in(to, about ? remark_on(about, words) : w === to ? words : `${words}\n\n(From the tag of window ${w.id}, ${bare(w.path ?? w.heading())}.)`);

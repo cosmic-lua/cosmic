@@ -45,7 +45,7 @@ local function answers(dir: string, asks: {{string: Json.Value}}): {string}
   return out
 end
 
---- What `asks` for the ways to `host` and for a connection there answer, for the person, an agent and `git`.
+--- What `asks` for the ways to `host` and for a connection there answer, for the person and an agent.
 local function led(dir: string, host: string, port: integer, by?: string): string, string
   local ask: mut {string: Json.Value} = { host = host, port = port }
   if by ~= nil then ask[by] = true end
@@ -62,7 +62,7 @@ local HTTPS_ALONE <const> = "a web page reaches the public by https alone"
 
 local function test_a_connection_goes_the_way_that_is_said_or_nowhere(tmp: string)
   local keys = assert(Home.open(tmp))
-  assert(keys:write("secret.github", "github_pat_x"))
+  assert(keys:write("secret.github", "a sign-in"))
   local function config(allowed: string): string
     return "[Interface]\nPrivateKey = " .. Codec.base64(Key.generate("x25519").secret) .. "\nAddress = 10.77.0.2/32\nDNS = 10.77.0.1, home.test\n\n" ..
       "[Peer]\nPublicKey = " .. Codec.base64(Key.generate("x25519").public.bytes) .. "\nEndpoint = 127.0.0.1:9\nAllowedIPs = " .. allowed .. "\n"
@@ -71,7 +71,7 @@ local function test_a_connection_goes_the_way_that_is_said_or_nowhere(tmp: strin
   assert(keys:write_all({ ["wireguard.config"] = config("0.0.0.0/0"), ["wireguard.on"] = "yes" }))
   local way, dialed = led(tmp, "example.com", 80)
   assert(way == '{"way":"node"}' and dialed:find("carries this site, and it is not up", 1, true) ~= nil, way .. dialed)
-  for _, one in ipairs({ { "example.com", "agent" }, { "api.anthropic.com", "agent" }, { "api.anthropic.com", "none" }, { "api.github.com", "git" } }) do
+  for _, one in ipairs({ { "example.com", "agent" }, { "api.anthropic.com", "agent" }, { "api.anthropic.com", "none" }, { "api.github.com", "none" } }) do
     way, dialed = led(tmp, one[1]!, 80, one[2]!)
     assert(way == '{"way":"browser"}' and dialed:find(HTTPS_ALONE, 1, true) ~= nil, one[1]! .. ": " .. way .. dialed)
   end

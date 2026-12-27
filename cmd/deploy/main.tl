@@ -1,4 +1,4 @@
---- What cosmic has at Cloudflare: the store of the desktop (desktop/store) and then the desktop itself, use.cosmic.as. The
+--- What cosmic has at Cloudflare: the store of the desktop (desktop/store), its sign-in to GitHub (desktop/sign_in) and then the desktop itself, use.cosmic.as. The
 --- workflow "desktop" runs it in the project that desktop/store/lay.sh lays out, as `cosmic build` takes none of cosmic's own
 --- tree, with the desktop's files beside it.
 
@@ -10,6 +10,7 @@ local app: Cloudflare.App = {
   workers = {
     -- First, as the page may ask what only the newer store knows.
     { name = "cosmic-boxes", program = "cmd/boxes", secrets = { "OWNER" } },
+    { name = "cosmic-sign-in", program = "cmd/sign_in", copies = "near" },
     -- With HTML handling, `NAME.html` leads to `NAME`, and a browser takes no answer from the service worker that was led on.
     { name = "cosmic-desktop", files = "../site", html_handling = "none", not_found_handling = "404-page" },
   },

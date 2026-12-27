@@ -152,7 +152,7 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   play.judge=()=>({harm:'none',why:'FINE.',answer:'yes'});await say('and now',GET('https://judge.example/c'));await rest();
   ok('a yes is folded',!/FINE/.test(await talk()),await talk());await p.locator('.told button:text-is("Auto mode was asked 1 time")').last().click();await until(async()=>/let it connect to judge\.example:443: FINE\./.test(await talk()),true);ok('and opens, with its button',await p.locator('.told button:text-is("Was this wrong?")').count()===2,await talk());play.judge=null;
   await p.setViewportSize({width:390,height:780});await p.waitForTimeout(400);
-  await say('phone','print(pcall(d.open, {what="http://four/"}))');q=await asked();ok('a phone: a question lies over the windows',!q.within&&/four/.test(q.text),q);
+  snippets.push(D+'print(pcall(d.open, {what="http://four/"}))');await p.click('#comment');await p.fill('#remark textarea','phone');await p.click('#remark .main');q=await asked();ok('a phone: a question lies over the windows',!q.within&&/four/.test(q.text),q);
   await p.screenshot({path:require('./lib.cjs').dir+'/phone-chat.png'});await p.click('#ask .yes');await rest();
   // No key; then one, and a first message, twice by a finger that shakes; and one more in the same session.
   await p.setViewportSize({width:1360,height:860});await t.type('cosmic agent key openrouter --clear');await p.waitForTimeout(800);await t.idle();

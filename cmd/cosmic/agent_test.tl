@@ -548,7 +548,7 @@ local function test_key_keeps_a_key_and_says_which_are_set()
   assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
   assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\nopenrouter: none\ngithub: none")
   for _, bad in ipairs({ { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
-      { "key", "github" }, { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do
+      { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do
     local refused = cli(bad, {}, {}, { secret })
     assert(refused.code == Flags.REFUSED and not refused.err:find(secret, 1, true), refused.err)
   end
