@@ -49,8 +49,6 @@ local record Asked
   read: verb_spec.Read
   --- The version of the page that runs, "" where it was not published as one.
   page: string
-  --- Whether the person typed the line, which no script and no agent did.
-  by_hand: boolean
   talk: Talk.Conversation
 end
 
@@ -199,9 +197,9 @@ local function github(desk: Desk, talk: Talk.Conversation): (string) | (nil, Fai
   if got == nil then return nil, Failure.new(KeyWords.refused(why.message)) end
   local ok, unkept = desk.write("secret." .. Keys.GITHUB, got)
   if ok == nil then return nil, unkept end
-  talk:say("Signed in, kept in " .. PLACE .. ". The `git` that you type in a terminal pushes and opens pull requests as you, where the App is installed: ")
+  talk:say("Signed in, kept in " .. PLACE .. ". `git` here pushes and opens pull requests as you, where the App is installed: ")
   talk:link(GithubSignIn.INSTALL)
-  return "\nPrograms and agents cannot use it.\n"
+  return "\nAgents and programs use it too.\n"
 end
 
 --- What the person gives as the key of `provider`: typed, or signed in for.
@@ -277,13 +275,7 @@ local function key(desk: Desk, asked: Asked): (string) | (nil, Failure)
     end
     return KeyWords.FORGOTTEN
   end
-  if id == Keys.GITHUB then
-    -- An agent or a script could have the person enter a code at a time, or for an account, that they did not choose.
-    if not asked.by_hand then
-      return Talk.declined("key: only a person signs in to GitHub: type `cosmic agent key github` in a terminal")
-    end
-    return github(desk, asked.talk)
-  end
+  if id == Keys.GITHUB then return github(desk, asked.talk) end
   local typed, unkept = given(desk, asked.talk, id)
   if typed == nil then return nil, unkept end
   local fault = Keys.fault(id, typed)
