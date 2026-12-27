@@ -797,7 +797,11 @@ local class Shell
     for fd, open in pairs(self.fds) do
       if fd ~= 2 then
         open:drop()
-        if not self:keeps(open) and status == 0 then status = 1 end
+        -- With nowhere to say it, saying it ends no more than itself.
+        local told = self:guarded(function(): integer
+          return if self:keeps(open) then 0 else 1 end
+        end)
+        if status == 0 then status = told end
       end
     end
     if errors ~= nil then
@@ -808,6 +812,7 @@ local class Shell
         end)
       end
       errors:drop()
+      if errors.lost ~= nil and status == 0 then status = 1 end
     end
     self.fds = {}
     return status

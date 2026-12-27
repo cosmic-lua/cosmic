@@ -1,6 +1,6 @@
 --- The child of cosmic/directory_test.tl, a main for [`Fake.build`]: "read", "write", "append", "cancelled" (a task that is
 --- cancelled as it holds the file open), "both" (an append to a file that is read too), "many" (as many reads at once) or
---- "follow", and the file; or "upper", which copies its input in capitals.
+--- "follow", and the file; or "upper" or "lower", which copies its input in such letters.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -47,6 +47,8 @@ local function main(words: {string}): integer
       end
     end)
     print(got)
+  elseif verb == "lower" then
+    assert(Fs.stdout:write(assert(Stream.read_all(Stream.from_fd(0))):lower()))
   elseif verb == "upper" then
     assert(Fs.stdout:write(assert(Stream.read_all(Stream.from_fd(0))):upper()))
   else

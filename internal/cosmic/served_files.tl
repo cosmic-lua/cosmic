@@ -79,6 +79,7 @@ end
 local class Handle
   node: Node
   draft?: Draft
+  reads: boolean
   --- Whether each write goes to the server at once, to be appended.
   live: boolean
   --- Why such a write was refused. The close fails too, as who wrote may not have looked: the pump of a program's output
@@ -291,6 +292,7 @@ local class ServedFiles is MountedFiles.Files
     self.handles[self.last] = {
       node = node,
       draft = draft,
+      reads = how.reads,
       live = live,
       lost = nil,
       text = text,
@@ -369,7 +371,7 @@ local class ServedFiles is MountedFiles.Files
         handle.lost = { why = why, errno = errno }
         return nil, why, errno
       end
-      handle.more[#handle.more + 1] = data
+      if handle.reads then handle.more[#handle.more + 1] = data end
       handle.size = handle.size + #data
       return handle.size
     end
