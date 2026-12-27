@@ -264,10 +264,10 @@ function handle(all) {
 
 // The functions of the page that cosmic may call, by the number it has of each, until it says that nothing there holds one.
 const lent = new Map();
-let last = 0, lending = {mine: []}, depth = 0;
+let last = 0, lending = {mine: []}, depth = 0, newest = 0;
 /** Calls the function of the page that cosmic asks for, and sends what it gives, or that it threw: later, for one that gives a promise. */
 function lend(all) {
-  open(all, 5); const id = get.count(), of = get.count(), one = lent.get(get.integer());
+  open(all, 5); const id = get.count(), of = get.count(), one = lent.get(get.integer()); newest = id;
   // A call may have tasks of its own, as http has for `dial`: then it is the one that the function was given to, while that runs.
   const by = calls.get(of) ?? (one?.to.running ? one.to : undefined);
   const give = work => {
@@ -281,15 +281,15 @@ function lend(all) {
         return;
       }
       sent = message(GIVEN, () => { put.count(id); put.byte(0); if (one.gives.length === 1) within('what the function gave', () => one.gives[0].put(v)); else one.gives.forEach((type, i) => within(`what the function gave, ${i + 1}`, () => type.put(v[i]))); });
-      // What an earlier one threw, cosmic has dealt with.
-      if (by) by.thrown = undefined;
+      // What one threw before cosmic asked for this one, it has dealt with.
+      if (by?.thrown?.newest < id) by.thrown = undefined;
     } catch (error) {
       if (broken) throw broken;
       let words = 'a function of the page threw';
       try { words = lenient.decode(encoder.encode(String(error?.message ?? error).slice(0, 500))) || words; } catch { /* It has no words. */ }
       // A task of the library called it, as to log: no call would throw this, and it would end the program.
       if (of === 0 && one?.gives.length === 0) { queueMicrotask(() => { throw error; }); post(message(GIVEN, () => { put.count(id); put.byte(0); })); return; }
-      if (by) by.thrown = {error, words};
+      if (by) by.thrown = {error, words, newest};
       sent = message(GIVEN, () => { put.count(id); put.byte(1); put.text(words); });
     }
     post(sent);

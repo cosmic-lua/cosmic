@@ -28,7 +28,8 @@ const signature = key.sign('message');
 - a function of the page may be given where cosmic takes one, and may itself call
   cosmic. it may be async where the call that takes it gives a promise. what it throws
   comes out of the call as it was, or as the `cause` of the error where cosmic says what failed by it.
-  where no call waits for it, as for `log` of a node or `serve` of [`Net.with_loopback`], it is an uncaught error of the page.
+  where no call waits for it, as for `log` of a node, `serve` of [`Net.with_loopback`] or `on` of an
+  agent with `stopping`, it is an uncaught error of the page.
 - a direct call that has to wait, as for the rest of a response that [`Stream.read_all`]
   is given, throws. the response's own `read` gives a promise.
 - one import works in a page or in a worker, each with a cosmic of its own.
@@ -74,6 +75,7 @@ agent.on = event => { if (event.kind === 'delta') show(event.text); };
 await agent.prompt('what is 2 and 3?');
 ```
 
+what a tool throws is an error that the model reads, and the turn goes on.
 a field of an object that a program may change, such as `on` or `model`, is set as in Teal.
 `provider: OpenRouter.provider`, of `agent_openrouter.js`, asks another API. cosmic's own tool, `run`, wants a worker to run its
 snippets in, which a page cannot give yet: an agent here has the tools of the page.
