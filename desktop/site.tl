@@ -69,7 +69,7 @@ local function version_in(dir: string, page: string): string
     local data = assert(Fs.read(root .. "/" .. name))
     assert(#data <= FILE_MOST, name .. " is too large for Cloudflare")
     put(making .. "/" .. name, data)
-    -- The service worker does not keep launcher.bin, which `cosmic download` alone asks for.
+    -- The service worker does not keep launcher.bin, which `cosmic desktop download` alone asks for.
     if name ~= "launcher.bin" then sizes[name] = #data end
   end
   for _, name in ipairs(ours) do

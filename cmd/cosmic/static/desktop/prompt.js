@@ -157,7 +157,7 @@ export class Talk extends Chat {
   // A word alone may be an answer now, or no more.
   rest(...how) { super.rest(...how); this.terminal.aimed = {line: null, agent: false}; this.terminal.aim(); }
   /** There is a key where words come here at all. One that went since is asked for at the prompt. */
-  keyless() { this.on = false; this.note('There is no key for a model any more: cosmic key openrouter'); }
+  keyless() { this.on = false; this.note('There is no key for a model: `cosmic agent key openrouter` keeps one.'); }
   /** What a program sees of it, or a page that is loaded again: the words, without what it did. */
   static words(node) { return said(node, [...node.children].filter(one => one.matches('.mine, .theirs, .aside') && !(node.classList.contains('asked') && one === node.firstChild))) + '\n'; }
 }

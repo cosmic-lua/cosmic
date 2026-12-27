@@ -13,7 +13,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `programs.sh` as files. [`tests/pages.cjs`] tests them.
 - `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet: `cosmic desktop --node`, which the page starts.
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
-  the file `key`, or, once `cosmic lock` has run, sealed by a passkey ([`lock.js`]) in the file `lock`. So a lock changes these two alone. A store
+  the file `key`, or, once `cosmic desktop lock` has run, sealed by a passkey ([`lock.js`]) in the file `lock`. So a lock changes these two alone. A store
   from before this that no passkey locks is not opened: the page offers to start over.
 - [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and takes what you write. What is said is drawn by an app, [`apps/chat.tl`], which follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
@@ -26,12 +26,12 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary, for every program and whoever started it: `connect` in `kernel.js`
   has the person say yes to a host before the first connection there, and the page asks before an agent opens a site. `cosmic agent` alone has the hosts of its models
   unasked, and with the keys that the tab keeps: what an agent starts spends none. A redirect that a program meets is asked about too, once for each host that leads elsewhere,
-  as the browser does not say where. No command is refused to an agent. Auto mode is on until `cosmic hosts auto off`: the
+  as the browser does not say where. No command is refused to an agent. Auto mode is on until `cosmic desktop hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
   said no to, and what a script, an app, another agent or a button of the agent's says is not the person's word for it. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
-  a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic feedback` is, and nothing goes before the person sends it. A yes of the person's is for every program: the secret `hosts` keeps
-  it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
+  a dialog, which no agent reads, moves or styles, shows all that would go to the owner of the store, sealed as `cosmic desktop feedback` is, and nothing goes before the person sends it. A yes of the person's is for every program: the secret `hosts` keeps
+  it, `cosmic desktop hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
   for themselves, and the chat has an Undo. A tailnet, a
@@ -84,7 +84,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - An app is Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
   runs it and draws that, from a closed list of parts, so no markup, style, address or script of the app's comes to the page: its window needs no
   wall, and works in every browser. The program has an agent's rights, whoever wrote it: the person is asked for each host, and
-  what was in a file before it changed it stays in `.old/`. A lock or `cosmic download` starts it again. Apps open again with
+  what was in a file before it changed it stays in `.old/`. A lock or `cosmic desktop download` starts it again. Apps open again with
   the desktop, unless the address has `?plain` or the last two starts did not last, and are there again at the start after.
   [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
 - An app may draw on a canvas ([`Ui.surface`]). The page hands the canvas to the program's worker, where [`surface.js`] draws what the
@@ -169,7 +169,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`store.js`] runs the worker of cosmic that has the store open. [`questions.js`] is
   what the person is asked about it, and about a tailnet that a link leads to, and how they report that auto mode was wrong.
 - [`sites.js`] is the windows of sites, of files and of drawn pages, each in a frame.
-- [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
+- [`carry.js`] is `cosmic desktop download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
   what comes along. Files, windows and the keys of models and of GitHub do; the keys of the
   tailnet's node, the cookies of its sites and the leave to read a site do not. The page that such a file serves names it in
@@ -180,24 +180,24 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   memory, so a reload drops it. A tool or a verdict that code of the person's own build changed stays with the rest: `cosmic cache clean` drops it.
 - A browser keeps several desktops side by side ([`desks.js`]), each in a directory of its own, with its files, keys and lock, and one tab at a time has
   it. `/#ID` opens one, `/#new` makes another, and `/#open`, or an id that the browser does not have, brings one from the store. The plain address opens
-  the only one, or has the person pick. `cosmic desktops` lists them.
+  the only one, or has the person pick. `cosmic desktop list` lists them.
   A page from before this erases every desktop but the one it opens: do not take the site back to a version without `desks.js`. [`tests/desks.cjs`] tests this.
-- `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
+- `cosmic desktop store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
   makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
   A desktop has an id of 4 letters, the same on each device. Each passkey is called by that id, when and on what it was made; the locked page
-  says which passkey it takes, and `cosmic store` which one opens the stored desktop.
-  What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
+  says which passkey it takes, and `cosmic desktop store` which one opens the stored desktop.
+  What comes along is what `cosmic desktop download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
   its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
   the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself.
-- `cosmic status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand, and what runs in
-  each window; `cosmic update` loads the newer one, and asks first where that ends something. `doing` in `app.js` says what runs, for all of these;
+- `cosmic desktop status` in the tab says which version runs, whether the site has a newer one, and how the lock, the networks and the store stand, and what runs in
+  each window; `cosmic desktop update` loads the newer one, and asks first where that ends something. `doing` in `app.js` says what runs, for all of these;
   the shell of a terminal tells it of its jobs (`&`). A version is the folder that the site's page names, and `programs.sh` writes the commit in the program.
   [`cmd/cosmic/tabos/commands.tl`] reads both.
 - The desktop measures itself. [`measure.js`] notes what happens and how long it takes: starts, programs, requests, windows, slow frames and keys,
   what jumps, errors by their place in the code. Every ten seconds [`cmd/cosmic/tabos/measure.tl`] keeps that in `measure.db`, a SQLite database of its own
   beside the files, whose size has a limit. `desk measure` shows where the time went, and `desk measure sql='SELECT …'` asks for anything else; agents and
   apps have the same call. It holds no line that was typed, no name of a host or a file, but for the person's own programs and apps, and no text of an error, and it stays in this browser:
-  `cosmic download` and `cosmic store` leave it out. A program of the person's, a file `.tl`, tells of itself by [`cosmic.measure`], through the file `/dev/measure` that [`program.js`] takes for it. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
+  `cosmic desktop download` and `cosmic desktop store` leave it out. A program of the person's, a file `.tl`, tells of itself by [`cosmic.measure`], through the file `/dev/measure` that [`program.js`] takes for it. To measure one thing more, call `event` or `time` there with words of the code's own. [`tests/measure.cjs`] tests it.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `site.tl` lays out the site.
   [`_redirects`] beside the page says which file answers an address, for Cloudflare, `serve.mjs` and `cosmic desktop`. The workflow [`desktop.yml`] does both on main, and puts
   the site at use.cosmic.as where the tests pass ([`cloudflare/`](cloudflare/README.md)); no one publishes by hand.
@@ -212,7 +212,7 @@ A link can bring the key to join a tailnet with ([`invite.js`]):
 with `&control-key=mkey:…` where that server does not let a page read its key. The page names the server and asks first.
 What follows the `#` reaches no server, and the page takes it out of the address bar at once; the browser's history may
 still hold it, so make a key that serves once and ends soon. [`tests/exit.cjs`] tests the link and the exit node.
-`https://use.cosmic.as/#invite=CODE`, which `cosmic store invite NAME` makes, offers to store the desktop.
+`https://use.cosmic.as/#invite=CODE`, which `cosmic desktop store invite NAME` makes, offers to store the desktop.
 `https://use.cosmic.as/invite` opens the window that asks for one.
 `https://use.cosmic.as/try/cosmic.csv.decode` opens that example of the docs in an editor, and nothing runs until the person
 says so. Where the desktop is open in another tab, that one takes it.

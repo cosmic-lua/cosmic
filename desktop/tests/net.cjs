@@ -14,7 +14,7 @@ const L=require('./lib.cjs'),fs=require('fs'),net=require('net'),assert=require(
  assert.match(await t.run('{ read line; echo "it says $line"; echo bye >&3; cat; } 3<> /net/peers/gopeer/tcp/9911 <&3'),/it says hello from afar\n+so long/);
  assert.match(await t.run('cat /net/peers/gopeer/tcp/9; cat /net/peers/gopeer/tcp/70000; cat /net/peers/none/status'),/tcp\/9: .*(refused|reset)[^]*70000: No such file[^]*none\/status: No such file/i);
  // An agent asks.
- await t.run('cosmic hosts forget'); const asks=line=>p.evaluate(line=>{const agent=tab.kernel.hand();self.done=agent.act('shell',{line}).then(got=>JSON.stringify(got),error=>error.message).finally(()=>agent.end());},line);
+ await t.run('cosmic desktop hosts forget'); const asks=line=>p.evaluate(line=>{const agent=tab.kernel.hand();self.done=agent.act('shell',{line}).then(got=>JSON.stringify(got),error=>error.message).finally(()=>agent.end());},line);
  await asks('cat /net/peers/gopeer/status; echo mine > /net/peers/gopeer/tcp/9911');await p.waitForSelector('#ask .no');assert.match(await p.locator('#ask').innerText(),/connect to gopeer:9911, which is 100\./);await p.click('#ask .no');assert.match(await p.evaluate(()=>done),/did not let/);assert(!heard.includes('mine'));
  await p.evaluate(()=>{for(const w of tab.desk.windows())if(w.agent)w.node.querySelector('.close').click();});
  // Listens once the person lets it, and the first that calls is read and answered.

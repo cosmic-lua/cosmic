@@ -32,7 +32,7 @@ const told=()=>p.evaluate(()=>tab.desk.events.all.get('key').map(one=>one.key)),
 await p.waitForTimeout(500);await main.click();for(const key of ['F6','Control+Shift+ArrowLeft','Alt+j','F7'])await p.keyboard.press(key);await until(since,['f6','ctrl+shift+left']);await until(async()=>(await log('got')).length,2);
 // While the page asks something, no key is told, and none of a field for a secret.
 await p.evaluate(()=>{self.hand=tab.kernel.hand();hand.reach('example.com',443,true).catch(()=>{});});await p.waitForFunction(()=>document.body.classList.contains('asking'));await p.keyboard.press('F6');await p.evaluate(()=>hand.end());await p.waitForFunction(()=>!document.body.classList.contains('asking'));assert.equal((await since()).length,2);
-await t.type('cosmic key openrouter');await p.waitForFunction(()=>document.activeElement.type==='password');await p.keyboard.press('F6');await p.keyboard.press('Control+c');await t.idle();assert.equal((await since()).length,2);
+await t.type('cosmic agent key openrouter');await p.waitForFunction(()=>document.activeElement.type==='password');await p.keyboard.press('F6');await p.keyboard.press('Control+c');await t.idle();assert.equal((await since()).length,2);
 // It keeps nothing from being copied or replaced, and goes on after that.
 await p.evaluate(()=>tab.whole.idle());const saw=await p.evaluate(()=>tab.whole.still(async()=>[...tab.kernel.live].filter(one=>one.words[0]==='desktop.tl').length));assert.equal(saw,0);await until(runs,1);
 // After two starts that did not come up it is left out, and the log says so.

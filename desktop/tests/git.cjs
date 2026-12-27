@@ -29,8 +29,8 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  await has('git diff','+changed');
  await has('git add . && git commit -m "Change it"','no author identity');
  await has('git config --global user.name "Ann Öberg"; git config --global user.email ann@example.com; git commit -m "Change it"','committed');
- await has('git push','cosmic key github');
- await t.type('cosmic key github');await t.p.waitForFunction(()=>/GitHub token/.test([...document.querySelectorAll('.term')].at(-1).innerText));
+ await has('git push','cosmic agent key github');
+ await t.type('cosmic agent key github');await t.p.waitForFunction(()=>/Paste a GitHub token/.test([...document.querySelectorAll('.term')].at(-1).innerText));
  await t.type(TOKEN);await t.idle();assert(!(await t.text()).includes(TOKEN));
  await has('git pr','https://github.com/owner/repo/pull/');
  await has('git status','level with origin/topic');
@@ -52,5 +52,5 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  // After a reload the repository is as it was.
  await t.p.reload();await t.idle();await has('cd repo; git log --oneline; git status','Change it','nothing changed');
  assert(asked.filter(line=>line.includes('raw.')).every(line=>line.endsWith(' ')),'the token goes to the API alone');
- await has('cosmic key github --clear','Forgotten');
+ await has('cosmic agent key github --clear','Forgotten');
  console.log('PASS');await t.ctx.close();})().catch(e=>{console.log(e);process.exit(1)});

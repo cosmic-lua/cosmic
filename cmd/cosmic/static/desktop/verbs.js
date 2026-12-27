@@ -1,8 +1,8 @@
 // What the word `cosmic` does in a terminal: some verbs are done by the tab's own program, which talks with the person here (commands.js), and every
 // other is cosmic itself, a program of its own.
 
-/** The verbs that the tab's own program does, and those of others that it does (cmd/cosmic/tabos). */
-const TAB = /^(desktops|download|erase|feedback|hosts|key|lock|status|store|unlock|update)$/, OF = /^(tailscale (up|down|logout|serve)|wireguard (up|down|status))$/;
+/** The commands that the tab's own program does (cmd/cosmic/page_only.tl and tabos/verbs.tl), as it has the keys, which no program in the tab is to read. */
+const TAB = /^(desktop (status|update|lock|unlock|list|erase|download|hosts|store|feedback)|agent key|tailscale (up|down|logout|serve)|wireguard (up|down|status))$/;
 
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
@@ -10,7 +10,7 @@ export class Verbs {
   /** Waits for `promise`, or fails once Ctrl-C is pressed. */
   held(promise, undo) {
     return new Promise((done, fail) => {
-      this.stop = () => { undo?.(); fail(new Error('stopped')); };
+      this.stop = () => { undo?.(); fail(Object.assign(new Error('stopped'), {status: 130})); };
       promise.then(done, fail);
     }).finally(() => { this.stop = null; });
   }
@@ -20,12 +20,15 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
-    if (/^(key|lock|unlock|erase|wireguard|store|feedback)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
-    // Here the page keeps the keys, as no program in the tab is to read one.
-    const asked = verb === 'help' && rest.length === 1 ? [rest[0], '--help'] : verb === 'agent' && rest[0] === 'key' ? rest : words;
-    if (TAB.test(asked[0] ?? '') || (OF.test(`${verb} ${rest[0]}`) && !(verb === 'wireguard' && (rest.includes('--help') || rest.includes('-h'))))) return this.talks(asked, io);
+    if (verb === 'wireguard' || (verb === 'desktop' && /^(lock|unlock|erase|store|feedback)$/.test(rest[0] ?? '')) || rest.includes('key')) io.asks?.();
+    // A line may hold a key where a command should stand, which the tab's own program does not tell again.
+    const first = rest[0] ?? '', helps = word => /^(--help|-h)$/.test(word);
+    const keyed = (verb === 'tailscale' && ((/^[^a-z]/.test(first) && !helps(first)) || rest.some(word => /^-+auth-?key/.test(word))))
+      || (/^(tailscale|agent)$/.test(verb ?? '') && /tskey-|^sk-|^gh[a-z]_|^github_pat_/.test(first));
+    // The help of a command is that of every cosmic.
+    if (keyed || (TAB.test(`${verb} ${first}`) && !rest.some(helps))) return this.talks(words, io);
     const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
-    if (works && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
+    if (works && !(await tab.hello()).models.length && !rest.includes('--help')) { io.err('cosmic: agent: there is no key for a model: cosmic agent key keeps one\n'); return 5; }
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // Auto mode believes what the person wrote: what a script says, or a file that is read in, is not that.
     const by_person = works && !this.agent && io.terminal && this.terminal.by_hand(words);
@@ -39,7 +42,7 @@ export class Verbs {
     let sessions = given;
     // One program at a time writes the sessions: where another does, a new one has its own.
     if ((goes_on || works) && tab.talking?.(given)) {
-      if (goes_on || given !== usual) throw new Error('an agent works on these sessions already, in a chat or in another terminal: stop it first');
+      if (goes_on || given !== usual) { io.err('cosmic: agent: another agent works on these sessions, in a chat or a terminal; stop it first\n'); return 5; }
       sessions = tab.beside(); io.err(`Another agent works, so this session is kept apart: XDG_DATA_HOME=${sessions} cosmic agent resume\n`);
     }
     const own = works && !this.agent ? tab.agent(this.terminal) : null;
@@ -56,14 +59,14 @@ export class Verbs {
     return status;
   }
 
-  /** Has the tab's own program do `words`, and shows here what it says and asks. */
+  /** Has the tab's own program do `words`, and shows here what it says and asks: its status. */
   async talks(words, io) {
     const {tab, terminal} = this, over = new AbortController();
     let hushed = false;
     // What is typed ahead of a question is not shown, and goes to nothing else.
     const hush = on => { hushed = on; if (on) io.asks?.(); terminal.hush(on); }, say = text => terminal.print(text);
     const place = {
-      terminal, say: ({text}) => say(text), link: ({url}) => terminal.link(url), hush: ({on}) => hush(on), holds: () => { this.stop = null; },
+      terminal, say: ({text}) => say(text), warn: ({text}) => io.err(text), link: ({url}) => terminal.link(url), hush: ({on}) => hush(on), holds: () => { this.stop = null; },
       state: () => ({locked: tab.locked(), offered: io.terminal && tab.unsealed()}),
       // Words are typed in sight, and several lines of them are one answer.
       async ask({question, hidden, by_hand, words}) {
@@ -75,6 +78,11 @@ export class Verbs {
     };
     try {
       io.out(await this.held(tab.command(words, place, {signal: over.signal, cwd: io.cwd, by_hand: !this.agent && terminal.by_hand(words)}), () => over.abort()));
+      return 0;
+    } catch (error) {
+      if (!error.status) throw error;
+      if (error.said) io.err(error.said);
+      return error.status;
     } finally { if (hushed) hush(false); }
   }
 }

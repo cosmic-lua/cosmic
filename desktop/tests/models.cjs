@@ -49,15 +49,15 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   // A key that is added while the program runs, and then the only one there is, once the program has gone.
   await ctx.route(u=>u.hostname==='api.openai.com',r=>{const q=r.request();if(q.method()==='POST')asked.push('openai '+JSON.parse(q.postData()).model);return r.fulfill({status:q.method()==='OPTIONS'?204:400,headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','content-type':'application/json'},body:q.method()==='OPTIONS'?undefined:'{"error":{"message":"not today"}}'});});
   const last=()=>asked.at(-1).split(' '),mine=async()=>(await chat.locator('.told .page > blockquote:has(> :not(blockquote))').allInnerTexts()).join();
-  await t.type('cosmic key openai');await wait(300);await t.type('sk-proj-0123456789abcdef0123456789abcdef');await t.idle();
+  await t.type('cosmic agent key openai');await wait(300);await t.type('sk-proj-0123456789abcdef0123456789abcdef');await t.idle();
   ok('a new key brings its models',await until(async()=>(await names()).includes('sol')),await names());
   await list.selectOption('sol');await say('by another');ok('which answer at once',last()[0]==='openai'&&(await mine()).endsWith('twice,by another'),[asked.slice(-3),await chat.locator('.told').innerText()]);
   await list.selectOption('one/big');await say('back again');ok('and go again',asked.at(-1)==='one/big',asked.slice(-3));
-  await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&!x.inside&&x.kill()));await t.type('cosmic key openrouter --clear');await wait(500);await t.idle();
+  await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&!x.inside&&x.kill()));await t.type('cosmic agent key openrouter --clear');await wait(500);await t.idle();
   await list.selectOption('sol');const before=await mine();await say('rescued');
   ok('a pick goes on with a talk whose model has no key now',last()[0]==='openai'&&(await mine())===before+',rescued',[asked.slice(-3),await chat.locator('.told').innerText()]);
   // The other way round, and found by a page that is loaded again: a message that no model gets loses no talk.
-  await t.type('cosmic key openrouter');await wait(300);await t.type('sk-or-v1-0123456789abcdef');await wait(300);await t.idle();await t.type('cosmic key openai --clear');await wait(3000);await t.idle();
+  await t.type('cosmic agent key openrouter');await wait(300);await t.type('sk-or-v1-0123456789abcdef');await wait(300);await t.idle();await t.type('cosmic agent key openai --clear');await wait(3000);await t.idle();
   await p.reload();await chat.locator('.say textarea').waitFor({timeout:30000});await until(async()=>(await names()).includes('one/big'));await wait(1500);
   const none=asked.length;await say('stuck');ok('a model with no key is asked nothing, and the chat says why',asked.length===none&&/credential/.test(await chat.locator('.told').innerText())&&!await busy(),[asked.slice(-2),await chat.locator('.told').innerText()]);
   await list.selectOption('one/big');await say('mended');

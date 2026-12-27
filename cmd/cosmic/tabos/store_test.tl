@@ -12,6 +12,8 @@ local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Poll = require("cosmic.poll")
 local StoreCommand = require("cmd.cosmic.tabos.store_command")
+local Verbs = require("cmd.cosmic.tabos.verbs")
+local type verb_spec = require("cmd.cosmic.verb_spec")
 local Stored = require("cmd.cosmic.tabos.store")
 local TalkFixture = require("cmd.cosmic.tabos.talk_fixture")
 local Test = require("cosmic.test")
@@ -423,7 +425,7 @@ local function test_who_may_begin_and_what_ends(tmp: string)
     assert(Stored.begin(mac, INVITE, ONE))
     -- The passkey of one desktop makes no other.
     got, why = Stored.begin(phone, INVITE, ONE)
-    assert(got == nil and why.message:find("cosmic store open", 1, true) ~= nil, why!.message)
+    assert(got == nil and why.message:find("cosmic desktop store open", 1, true) ~= nil, why!.message)
     -- A second passkey opens the same one.
     assert(Stored.door(mac, OTHER))
     assert(Stored.open(phone, OTHER, "before"))
@@ -441,11 +443,13 @@ local function test_who_may_begin_and_what_ends(tmp: string)
   end)
 end
 
---- What `cosmic store` with `words` says to `person` at the end, or why it did not go; and what the page did for it.
+--- What `cosmic desktop store` with `words` says to `person` at the end, or why it did not go; and what the page did for it.
 local function talked(on: Stored.Store, words: {string}, person: TalkFixture.Person, written?: string): string, string
   local played = TalkFixture.play(person)
-  local got, why = StoreCommand.run(on, { words = words, talk = played.talk, stamp = "2026-01-02-0304", written = written }, "", false)
-  return got or why!.message, table.concat(played.did, "|")
+  local said = Verbs.run({ "desktop", "store", table.unpack(words) }, function(read: verb_spec.Read): (string) | (nil, Failure)
+    return StoreCommand.run(on, { read = read, talk = played.talk, stamp = "2026-01-02-0304", written = written }, "", false)
+  end)
+  return said.out .. said.why, table.concat(played.did, "|")
 end
 
 local function test_a_desktop_is_stored_and_opened_by_a_talk(tmp: string)
@@ -453,36 +457,36 @@ local function test_a_desktop_is_stored_and_opened_by_a_talk(tmp: string)
     local it = server()
     local mac, phone = device(it, tmp, "mac"), device(it, tmp, "phone")
     local said, did = talked(mac, {}, {})
-    assert(said:find("on this device alone", 1, true) ~= nil and did == "")
-    assert(talked(mac, { "on", "--help" }, {}):find("^usage: cosmic store") ~= nil)
+    assert(said:find("store      off\n", 1, true) ~= nil and did == "")
+    assert(talked(mac, { "on", "--help" }, {}):find("cosmic desktop store on", 1, true) ~= nil)
     -- What is given up on the way stores nothing.
     said, did = talked(mac, { "on" }, {})
-    assert(said == "stopped" and did:find("|ask hidden Invite code: $") ~= nil and not mac:on(), did)
-    assert(talked(mac, { "on" }, { typed = { "" } }) == "Nothing was stored.\n")
+    assert(said == "stopped" and did == "ask hidden Invite code: " and not mac:on(), did)
+    assert(talked(mac, { "on" }, { typed = { "" } }):find("nothing was stored", 1, true) ~= nil)
     -- The code of a link is asked for nowhere.
     said, did = talked(mac, { "on" }, { refuses = { passkey = "refused" } }, INVITE)
     assert(said == "refused" and did:find("Invite code", 1, true) == nil and not mac:on(), did)
     said, did = talked(mac, { "on" }, { typed = { INVITE }, refuses = { passkey = "refused" } })
-    assert(said == "refused" and did:find('it locks this one too: a lost passkey means lost files.\n|passkey {"which":"own"}', 1, true) ~= nil and not mac:on(), did)
+    assert(said == "refused" and did:find('locks this desktop too. A lost passkey means lost files.\n|passkey {"which":"own"}', 1, true) ~= nil and not mac:on(), did)
     assert(talked(mac, { "on" }, { typed = { INVITE }, secret = ONE }):find("^Stored") ~= nil)
-    assert(talked(mac, { "on" }, {}) == "this desktop is stored already")
+    assert(talked(mac, { "on" }, {}) == "store: this desktop is stored already")
     local stands = talked(mac, {}, {})
-    assert(stands:find("The last save here was at noon, and nothing changed here since.", 1, true) ~= nil, stands)
-    assert(stands:find("no name of its own. `cosmic lock` makes", 1, true) ~= nil and talked(mac, {}, { locked = true }):find("`cosmic unlock`, then", 1, true) ~= nil)
+    assert(stands:find("saved      noon\nchanges    none\n", 1, true) ~= nil, stands)
+    assert(stands:find("passkey    one with no name: `cosmic desktop unlock`, then", 1, true) ~= nil)
     assert(mac.files:write("new.txt", "x"))
-    assert(talked(mac, {}, {}):find("noon. What changed here since is not saved yet.", 1, true) ~= nil)
+    assert(talked(mac, {}, {}):find("noon\nchanges    not saved yet\n", 1, true) ~= nil)
     -- It names the passkey that has a door, not the one that locks this device; and only a title that the page made.
     local title = "cosmic k7f2, 2026-01-02 03:04:05, Mac"
     assert(Stored.called(mac, title))
-    assert(talked(mac, {}, {}):find('by your passkey "' .. title .. '". The last', 1, true) ~= nil)
+    assert(talked(mac, {}, {}):find("passkey    " .. title .. "\n", 1, true) ~= nil)
     assert(Stored.due(mac))
     -- The next one gets no door yet, so the one before it is still the one to use.
     it.only = 0
     assert(Stored.door(mac, OTHER) == nil)
     it.only = nil
     local due = talked(mac, {}, {})
-    assert(due:find('"' .. title .. '"', 1, true) ~= nil and due:find("does not open the stored one yet", 1, true) ~= nil)
-    assert(talked(mac, { "on" }, { secret = OTHER, locked = true, title = "cosmic k7f2, 2026-01-02 03:04:06, Mac" }) == "This passkey opens the stored desktop now.\n")
+    assert(due:find("passkey    " .. title .. "; ", 1, true) ~= nil and due:find("does not open the stored one yet", 1, true) ~= nil)
+    assert(talked(mac, { "on" }, { secret = OTHER, locked = true, title = "cosmic k7f2, 2026-01-02 03:04:06, Mac" }) == "The passkey opens the stored desktop.\n")
     assert(talked(mac, {}, {}):find("03:04:06, Mac", 1, true) ~= nil)
     for _, odd in ipairs({ "", "cosmic", title .. "\27[2J", title .. "\n" }) do
       assert(Stored.called(mac, odd))
@@ -493,26 +497,26 @@ local function test_a_desktop_is_stored_and_opened_by_a_talk(tmp: string)
     said, did = talked(phone, { "open", "--here" }, { refuses = { idle = "an agent works in a chat: stop it first" } })
     assert(said:find("an agent works", 1, true) ~= nil and did == "idle {}", "nothing is asked where it could not come")
     said, did = talked(phone, { "open", "--here" }, { typed = { "no" }, secret = ONE })
-    assert(said == "Nothing was changed.\n" and not phone:on() and did:find('passkey {"which":"any"}', 1, true) ~= nil and did:find("replace", 1, true) == nil, did)
+    assert(said == "store: nothing was changed" and not phone:on() and did:find('passkey {"which":"any"}', 1, true) ~= nil and did:find("replace", 1, true) == nil, did)
     -- From the yes on nothing cuts it off, and the key that comes with it is sealed before.
     said, did = talked(phone, { "open", "--here" }, { typed = { "yes" }, secret = ONE, refuses = { seal = "no lock" } })
     assert(said == "no lock" and not phone:on())
     said, did = talked(phone, { "open", "--here" }, { typed = { "yes" }, secret = ONE, title = title })
-    assert(said == "" and did:find("|ask by hand Open it here? Type yes: |replace {}|seal {}|say Your desktop is here.\n|reload {}", 1, true) ~= nil, did)
+    assert(said == "" and did:find("|ask by hand Open the desktop saved at noon in the place of this one%?.* %[y/n%] |replace {}|seal {}|reload {}") ~= nil, did)
     assert(phone:on() and phone.keys:kept("store.title") == title)
     -- A desktop has the same id on each device.
     local id = assert(Carry.id(mac.keys))
-    assert(#id == 4 and assert(Carry.id(phone.keys)) == id and talked(phone, {}, {}):find("^Stored as desktop " .. id .. ",") ~= nil)
+    assert(#id == 4 and assert(Carry.id(phone.keys)) == id and talked(phone, {}, {}):find("^desktop    " .. id .. "\nstore      on\n") ~= nil)
     -- One that was stored before it had an id gets the same on both.
     for _, one in ipairs({ mac, phone }) do
       assert(one.keys:write("secret.id", ""))
     end
     assert(assert(Carry.id(mac.keys)) == assert(Carry.id(phone.keys)))
-    assert(talked(phone, { "off" }, { typed = { "no" } }) == "Nothing was deleted.\n" and phone:on())
+    assert(talked(phone, { "off" }, { typed = { "no" } }) == "store: nothing was deleted" and phone:on())
     assert(talked(phone, { "off" }, { typed = { "yes" } }):find("^Deleted") ~= nil and not phone:on())
-    assert(talked(phone, { "off" }, {}) == "this desktop is not stored")
+    assert(talked(phone, { "off" }, {}) == "store: this desktop is not stored")
     for _, words in ipairs({ { "away" }, { "on", "now" }, { "open", "--here", "now" }, { "save", "--here" } }) do
-      assert(talked(phone, words, {}):find("takes ask, on, save, open, off", 1, true) ~= nil)
+      assert(talked(phone, words, {}) ~= "" and not phone:on())
     end
   end)
 end
@@ -529,7 +533,7 @@ local function test_the_owner_invites(tmp: string)
     end
     refused("is not stored", { "invites" })
     assert(Stored.begin(mac, INVITE, ONE))
-    assert(run({ "invites" }):find("^Nobody") ~= nil)
+    assert(run({ "invites" }) == "")
     -- The server has what the code's hash is, and not the code.
     local link = run({ "invite", "sam" })
     local code = link:match("https://use%.cosmic%.as/#invite=([a-z2-9]+)\n$")
@@ -538,20 +542,21 @@ local function test_the_owner_invites(tmp: string)
       assert(body:find(code, 1, true) == nil)
     end
     assert(run({ "invite", "kim-2" }) ~= link)
-    assert(run({ "invite", "kim-2" }):find("for kim-2 before does not work any more", 1, true) ~= nil and link:find("before", 1, true) == nil)
+    local _, told = talked(mac, { "invite", "kim-2" }, {})
+    assert(told == 'warn {"text":"cosmic: desktop: store: the last link for kim-2 no longer works\\n"}', told)
     it.invites["sam"]!.size = 1250000
-    assert(run({ "invites" }) == "kim-2  not used yet, ends in 2 hours\nsam    1.2 MB, saved 3 minutes ago\n2 in all, 1.2 MB\n", run({ "invites" }))
+    assert(run({ "invites" }) == "kim-2  not used yet, ends in 2 hours\nsam    1.2 MB, saved 3 minutes ago\n", run({ "invites" }))
     -- One that nobody used goes at once, and one with a desktop once the person says so.
-    assert(run({ "invite", "--drop", "kim-2" }) == "The invite of kim-2 is gone.\n" and it.invites["kim-2"] == nil)
+    assert(run({ "invite", "--drop", "kim-2" }) == "Removed kim-2.\n" and it.invites["kim-2"] == nil)
     local said, did = talked(mac, { "invite", "sam", "--drop" }, {})
-    assert(said == "stopped" and did:find("^say sam: 1%.2 MB.*|ask by hand Delete it%? Type yes: $") ~= nil and it.invites["sam"] ~= nil, did)
-    assert(run({ "invite", "sam", "--drop" }, "no"):find("^Nothing") ~= nil and it.invites["sam"] ~= nil)
-    assert(run({ "invite", "sam", "--drop" }, "yes"):find("is gone", 1, true) ~= nil and it.invites["sam"] == nil)
+    assert(said == "stopped" and did == "ask by hand Delete the desktop that sam stored (1.2 MB, saved 3 minutes ago)? [y/n] " and it.invites["sam"] ~= nil, did)
+    assert(run({ "invite", "sam", "--drop" }, "no") == "store: nothing was deleted" and it.invites["sam"] ~= nil)
+    assert(run({ "invite", "sam", "--drop" }, "yes") == "Removed sam.\n" and it.invites["sam"] == nil)
     refused("no such invite", { "invite", "sam", "--drop" })
     for _, words in ipairs({ { "invite" }, { "invite", "Sam" }, { "invite", "a/b" }, { "invite", ("a"):rep(41) } }) do
       refused("takes a name", words)
     end
-    refused("takes one name", { "invite", "sam", "kim" })
+    refused("takes one word", { "invite", "sam", "kim" })
     it.guest = true
     refused("only the owner", { "invite", "sam" })
   end)
@@ -564,8 +569,10 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
     local function run(on: Stored.Store, words: {string}, typed?: {string}, written?: string): string, string
       it.guest = on == sam
       local played = TalkFixture.play({ typed = typed })
-      local got, why = Feedback.run(on, { words = words, talk = played.talk, written = written, about = "cosmic 1, a browser" })
-      return got or why!.message, table.concat(played.did, "|")
+      local said = Verbs.run({ "desktop", "feedback", table.unpack(words) }, function(read: verb_spec.Read): (string) | (nil, Failure)
+        return Feedback.run(on, { line = read.line, talk = played.talk, written = written, about = "cosmic 1, a browser" })
+      end)
+      return said.out .. said.why, table.concat(played.did, "|")
     end
     local function news(on: Stored.Store): string
       it.guest = on == sam
@@ -575,22 +582,22 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
       local said = run(on, words, nil, written)
       assert(said:find(what, 1, true) ~= nil, said)
     end
-    refused("has a stored desktop", sam, {})
+    refused("not stored", sam, {})
     assert(news(sam) == "")
     assert(Stored.begin(mac, INVITE, ONE))
     assert(Stored.open(phone, ONE, "before"))
     assert(Stored.begin(sam, INVITE, OTHER))
     -- Nothing seals to an owner who never looked.
-    refused("cannot get feedback yet", sam, { "hello" })
+    refused("cannot receive any yet", sam, { "hello" })
     assert(news(mac) == "" and it.hears ~= nil)
     -- It shows what goes, and sends it after a yes.
     local said, did = run(sam, {})
-    assert(said == "stopped" and did == "ask words What do you want to say? ", did)
-    assert(run(sam, {}, { " " }) == "Nothing was sent.\n")
+    assert(said == "stopped" and did == "ask words Feedback: ", did)
+    assert(run(sam, {}, { " " }) == "nothing was sent")
     said, did = run(sam, {}, { "it broke\27[2J", "no" })
-    assert(said == "Nothing was sent.\n" and it.told == 0 and did:find("it broke\\x1B[2J\n\ncosmic 1, a browser", 1, true) ~= nil, did)
+    assert(said == "nothing was sent" and it.told == 0 and did:find("it broke\\x1B[2J\n\ncosmic 1, a browser", 1, true) ~= nil, did)
     assert(run(sam, {}, { "it broke\27[2J", "yes" }):find("^Sent") ~= nil)
-    said, did = run(sam, { "all", "good" }, { "short" })
+    said, did = run(sam, { "all", "good" }, { "s" })
     assert(said:find("^Sent") ~= nil and it.told == 2 and did:find("^say This is sent.*all good\n\ncosmic 1, a browser") ~= nil, did)
     refused("too long", sam, {}, ("a"):rep(200000))
     for _, body in ipairs(it.seen) do
@@ -601,11 +608,11 @@ local function test_feedback_is_for_the_owner_alone(tmp: string)
     assert(run(phone, {}):find("^   1  sam, 3 minutes ago\n   2  sam") ~= nil)
     assert(news(phone) == "")
     local whole = run(mac, { "1" })
-    assert(whole:find("from sam, 3 minutes ago", 1, true) ~= nil and whole:find("\n> it broke\\x1B[2J\n> \n> cosmic 1, a browser\n", 1, true) ~= nil, whole)
+    assert(whole:find("1  sam, 3 minutes ago", 1, true) ~= nil and whole:find("\n> it broke\\x1B[2J\n> \n> cosmic 1, a browser\n", 1, true) ~= nil, whole)
     assert(run(mac, { "2" }):find("> all good\n$") ~= nil)
     assert(run(mac, { "1", "--done" }) == "Deleted.\n")
     refused("no such feedback", mac, { "1" })
-    refused("takes a number", mac, { "good", "work" })
+    refused("gives one number", mac, { "good", "work" })
     it.feedback[2] = it.feedback[2]!:sub(1, -2) .. string.char(it.feedback[2]!:byte(-1)! ~ 1)
     refused("not sealed for this desktop", mac, { "2" })
     -- What the page sends for the owner comes to them too, also where the server has no key of theirs yet.
@@ -619,26 +626,28 @@ local function test_who_asks_is_invited(tmp: string)
   Poll.run(function()
     local it = server()
     local mac, sam = device(it, tmp, "mac"), device(it, tmp, "sam")
-    local function read(words: {string}): (string) | (nil, Failure)
-      return Feedback.run(mac, { words = words, talk = TalkFixture.play({}).talk, about = "" })
+    local function read(words: {string}): Verbs.Said
+      return Verbs.run({ "desktop", "feedback", table.unpack(words) }, function(line: verb_spec.Read): (string) | (nil, Failure)
+        return Feedback.run(mac, { line = line.line, talk = TalkFixture.play({}).talk, about = "" })
+      end)
     end
-    assert(talked(sam, { "ask" }, {}):find("nobody can be asked yet", 1, true) ~= nil)
+    assert(talked(sam, { "ask" }, {}):find("cannot be asked yet", 1, true) ~= nil)
     assert(Stored.begin(mac, INVITE, ONE))
     assert(Feedback.news(mac) == "")
     local said, did = talked(sam, { "ask" }, {})
     assert(said == "stopped" and did == "ask words Who are you, and what do you want to keep here? ", did)
     said, did = talked(sam, { "ask" }, { typed = { "I am sam", "no" } })
-    assert(said == "Nothing was sent.\n" and did:find("I am sam", 1, true) ~= nil and it.wish == nil and Feedback.granted(sam) == "")
+    assert(said == "nothing was sent" and did:find("I am sam", 1, true) ~= nil and it.wish == nil and Feedback.granted(sam) == "")
     assert(talked(sam, { "ask" }, { typed = { "I am sam", "yes" } }):find("^Sent") ~= nil and it.wish ~= nil)
     for _, body in ipairs(it.seen) do
       assert(body:find("I am sam", 1, true) == nil)
     end
-    assert(talked(sam, { "ask" }, {}):find("asked already", 1, true) ~= nil and Feedback.granted(sam) == "")
+    assert(talked(sam, { "ask" }, {}):find("no answer yet", 1, true) ~= nil and Feedback.granted(sam) == "")
     assert(talked(sam, { "on" }, {}) == "stopped" and Feedback.news(sam) == "")
-    assert(read({ "1", "--invite", "Sam" }) == nil)
+    assert(read({ "1", "--invite", "Sam" }).status == 2)
     -- The owner reads it and says yes; then the desktop has its code, which nobody sent.
-    assert(assert(read({ "1" })):find("> I am sam\n$") ~= nil)
-    assert(assert(read({ "1", "--invite", "sam" })):find("^Invited") ~= nil)
+    assert(read({ "1" }).out:find("> I am sam\n$") ~= nil)
+    assert(read({ "1", "--invite", "sam" }).out:find("^Invited") ~= nil)
     local code = assert(Feedback.granted(sam))
     assert(#code == 25 and Hash.hex_sha256(code) == it.wish)
     for _, body in ipairs(it.seen) do
@@ -649,7 +658,7 @@ local function test_who_asks_is_invited(tmp: string)
     -- An invite that serves no more is none, and one may ask again.
     it.wish, it.yes = nil, false
     said, did = talked(sam, { "on" }, {})
-    assert(did:find("|ask hidden Invite code: ", 1, true) ~= nil, did)
+    assert(did == "ask hidden Invite code: ", did)
     assert(talked(sam, { "ask" }, { typed = { "me again", "yes" } }):find("^Sent") ~= nil)
     assert(it.wish ~= nil and it.wish ~= Hash.hex_sha256(code) and #it.askers == 2 and it.askers[1] ~= it.askers[2])
     it.yes = true
@@ -657,7 +666,7 @@ local function test_who_asks_is_invited(tmp: string)
     -- The invite that the owner gave is asked for by nobody.
     said, did = talked(sam, { "on" }, { secret = OTHER })
     assert(said:find("^Stored") ~= nil and did:find("ask ", 1, true) == nil and sam:on() and Feedback.granted(sam) == "", did)
-    assert(talked(sam, { "ask" }, {}) == "this desktop is stored already")
+    assert(talked(sam, { "ask" }, {}) == "store: this desktop is stored already")
   end)
 end
 
@@ -905,7 +914,7 @@ local function test_a_key_that_gives_way_is_kept(tmp: string)
     assert(#assert(Stored.settle(mac, true, "before")).services == 1)
     assert(phone.keys:kept("secret.github") == "old" and mac.keys:kept("secret.github") == "old" and mac.keys:kept("secret.github.other") == "new of mac")
     local said = assert(Stored.said(mac, true))
-    assert(said:find("cosmic key github --other", 1, true) ~= nil and assert(Stored.said(mac, false)) == said and assert(Stored.said(mac, false)) == "")
+    assert(said:find("cosmic desktop store key github", 1, true) ~= nil and assert(Stored.said(mac, false)) == said and assert(Stored.said(mac, false)) == "")
     -- The other device has it too, and each of three keys stays.
     assert(phone.keys:write("secret.github", "new of phone"))
     assert(assert(Stored.save(mac, false)).saved)
@@ -1036,7 +1045,7 @@ local function test_a_store_without_the_desktop_says_what_helps(tmp: string)
     end
     assert(mac.files:write("a.txt", "two"))
     local got, why = Stored.save(mac, true)
-    assert(got == nil and why.message:find("cosmic store off", 1, true) ~= nil)
+    assert(got == nil and why.message:find("cosmic desktop store off", 1, true) ~= nil)
     assert(Stored.finish(mac))
     assert(Stored.begin(mac, INVITE, ONE))
   end)
@@ -1136,7 +1145,7 @@ local function test_what_was_put_aside_is_told_after_a_cut(tmp: string)
     assert(mac.keys.db:exec("DROP TRIGGER cut"))
     assert(Stored.settle(mac, true, "again"))
     assert(mac.keys:kept("secret.github") == "P" and mac.keys:kept("secret.github.other") == "M")
-    assert(assert(Stored.said(mac, true)):find("--other", 1, true) ~= nil)
+    assert(assert(Stored.said(mac, true)):find("desktop store key github", 1, true) ~= nil)
   end)
 end
 

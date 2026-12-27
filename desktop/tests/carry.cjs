@@ -1,11 +1,11 @@
-// The desktop goes elsewhere: `cosmic download` saves a cosmic with all of it in, which runs, and whose own page opens it
+// The desktop goes elsewhere: `cosmic desktop download` saves a cosmic with all of it in, which runs, and whose own page opens it
 // with the key alone, behind a passkey of that address.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert'),{spawn,execFileSync}=require('child_process');const PORT=8095,AT=`127.0.0.1:${PORT}`,FILE=L.dir+'/my-cosmic';let served;(async()=>{
 const passkeys=async t=>{const c=await t.ctx.newCDPSession(t.p);await c.send('WebAuthn.enable');await c.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,hasPrf:true,isUserVerified:true,automaticPresenceSimulation:true}});};
 const fresh=async(name,how)=>{const d=L.dir+'/carry-'+name;fs.rmSync(d,{recursive:true,force:true});return L.open(d,how);};
 const secret=(t,name)=>t.p.evaluate(async name=>(await tab.cosmic('secret',{name})).value,name);
-/** Runs `cosmic download`, and saves its file: its key. */
-const download=async t=>{await t.type('cosmic download');await t.p.waitForSelector('#carry',{timeout:60000});const key=await t.p.textContent('#carry code');assert.match(key,/^([a-z0-9]{5}-){4}[a-z0-9]{5}$/);const [file]=await Promise.all([t.p.waitForEvent('download'),t.p.click('#carry .main')]);assert.equal(file.suggestedFilename(),'my-cosmic');await file.saveAs(FILE);await t.p.click('#carry button:text("Done")');await t.idle();assert.match(await t.text(),/Saved\. Where you want/);assert(!(await t.text()).includes(key.slice(0,11)));return key;};
+/** Runs `cosmic desktop download`, and saves its file: its key. */
+const download=async t=>{await t.type('cosmic desktop download');await t.p.waitForSelector('#carry',{timeout:60000});const key=await t.p.textContent('#carry code');assert.match(key,/^([a-z0-9]{5}-){4}[a-z0-9]{5}$/);const [file]=await Promise.all([t.p.waitForEvent('download'),t.p.click('#carry .main')]);assert.equal(file.suggestedFilename(),'my-cosmic');await file.saveAs(FILE);await t.p.click('#carry button:text("Done")');await t.idle();assert.match(await t.text(),/Saved my-cosmic\./);assert(!(await t.text()).includes(key.slice(0,11)));return key;};
 /** Serves the page of the file, which came with no mode that lets it run. */
 const serve=async()=>{fs.chmodSync(FILE,0o644);execFileSync('sh',[FILE,'time','now']);served=spawn('sh',[FILE,'desktop','--listen',AT],{stdio:['ignore','ignore','pipe']});await new Promise((done,fail)=>{served.stderr.on('data',text=>/the desktop is at/.test(text)&&done());served.on('exit',code=>fail(new Error('it stopped: '+code)));});};
 const ended=()=>new Promise(done=>{served.removeAllListeners('exit');served.on('exit',done);served.kill();});
@@ -13,7 +13,7 @@ const ended=()=>new Promise(done=>{served.removeAllListeners('exit');served.on('
 let t=await fresh('from');await t.idle();
 await t.run('echo print\\(40 + 2\\) > sum.tl');await t.run('mkdir empty');
 await t.p.evaluate(async()=>{await tab.cosmic('secret',{name:'openrouter',value:'sk-or-v1-of-a-test'});await tab.kernel.write('theirs.tl',new TextEncoder().encode('print("agent")'),{inside:true});});
-const [,id]=/desktop +(\w{4})\n/.exec(await t.run('cosmic status'));let key=await download(t);await t.ctx.close();
+const [,id]=/desktop +(\w{4})\n/.exec(await t.run('cosmic desktop status'));let key=await download(t);await t.ctx.close();
 assert(!fs.readFileSync(FILE).includes('sk-or-v1-of-a-test'));
 await serve();const URL=process.env.URL=`http://localhost:${PORT}/`;
 // The number leads to the name, where a browser has passkeys.
@@ -27,7 +27,7 @@ await p.evaluate(()=>{const post=Worker.prototype.postMessage;Worker.prototype.p
 await p.fill('#gate input',key);await p.click('#act');await p.waitForFunction(()=>self.stopped);await p.reload();await p.waitForFunction(()=>/passkey/.test(act.textContent)&&!act.disabled);await p.click('#act');await p.waitForSelector('#gate input');
 await p.fill('#gate input',key.toUpperCase());await p.click('#act');await t.idle();
 // Its passkey is called by the desktop that came, whose id came too.
-const [,came]=/desktop +(\w{4})\n/.exec(await t.run('cosmic status'));assert.equal(came,id);
+const [,came]=/desktop +(\w{4})\n/.exec(await t.run('cosmic desktop status'));assert.equal(came,id);
 const same=async()=>{assert.match(await t.run('cosmic sum.tl; ls'),/42[^]*empty/);assert.equal(await secret(t,'openrouter'),'sk-or-v1-of-a-test');assert.match(await t.run('cat theirs.tl'),/agent/);};
 await same();
 // No program there finds the sealed part, though the page has it.

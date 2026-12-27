@@ -157,7 +157,7 @@ write to, and a token for it.
 Keep a GitHub token in this tab. It says where to make one, and what the token needs:
 
 ```sh
-cosmic key github
+cosmic agent key github
 ```
 
 Say who commits:
@@ -185,7 +185,7 @@ git add . && git commit -m "Say what changed" && git pr
 ```
 
 Only a `git` that you start in a terminal uses the token. An agent can change files and commit, but it cannot push. `cd`
-brings you back to the files of this guide, and `cosmic key github --clear` forgets the token.
+brings you back to the files of this guide, and `cosmic agent key github --clear` forgets the token.
 
 ## 8. Make this tab yours
 
@@ -212,10 +212,10 @@ cat /net/listen/8000
 Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a model with cosmic as its tool: `cosmic agent ask`:
 
 ```sh
-cosmic key openrouter
+cosmic agent key openrouter
 ```
 
-The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. Before it opens a site or reaches a host, a small model weighs that by what you asked for (auto mode), and you are asked where it is not sure; `cosmic hosts auto off` has you asked each time. If your desktop is stored, “Was this wrong?” beside a decision tells the owner of the store, who alone can read what you send. The rest of the desktop is free to it. A text that you had not saved stays with its window when that closes, and what was in a file before it changed it stays in `.old/`:
+The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. Before it opens a site or reaches a host, a small model weighs that by what you asked for (auto mode), and you are asked where it is not sure; `cosmic desktop hosts auto off` has you asked each time. If your desktop is stored, “Was this wrong?” beside a decision tells the owner of the store, who alone can read what you send. The rest of the desktop is free to it. A text that you had not saved stays with its window when that closes, and what was in a file before it changed it stays in `.old/`:
 
 ```sh
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
@@ -322,19 +322,19 @@ one is in your way at the start, add `?plain` to the address: the desktop starts
 Lock what this tab keeps with a passkey:
 
 ```sh
-cosmic lock
+cosmic desktop lock
 ```
 
-See the version, whether the lock and your networks are on, and what runs in your windows. `cosmic update` loads a newer version when there is one:
+See the version, whether the lock and your networks are on, and what runs in your windows. `cosmic desktop update` loads a newer version when there is one:
 
 ```sh
-cosmic status
+cosmic desktop status
 ```
 
 Go on at another computer, with all that is here in one file:
 
 ```sh
-cosmic download
+cosmic desktop download
 ```
 
 The file is a cosmic that runs on a Mac and on Linux, and `sh my-cosmic desktop` opens this desktop there. The page shows its

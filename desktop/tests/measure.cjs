@@ -61,8 +61,8 @@ const ended=await p.evaluate(async()=>{const url=performance.getEntriesByType('r
 assert(ended.times.some(one=>one.name==='held')&&ended.events.at(-1).name==='node',JSON.stringify(ended));
 // Where the files stay, the terminal says why, though the tab's program ended for it.
 await p.evaluate(()=>{const {prototype}=FileSystemDirectoryHandle;self.removes=prototype.removeEntry;prototype.removeEntry=async()=>{throw new Error('in use');};});
-await t.type('cosmic erase');await p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Type yes'));await t.type('yes');await p.waitForFunction(()=>document.querySelector('.term').innerText.includes('were not erased'));await t.idle();
+await t.type('cosmic desktop erase');await p.waitForFunction(()=>document.querySelector('.term').innerText.includes('[y/n]'));await t.type('yes');await p.waitForFunction(()=>document.querySelector('.term').innerText.includes('were not erased'));await t.idle();
 await p.reload();await t.idle();
-await t.type('cosmic erase');await p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Type yes'));await Promise.all([p.waitForNavigation(),t.type('yes')]);await t.idle();
+await t.type('cosmic desktop erase');await p.waitForFunction(()=>document.querySelector('.term').innerText.includes('[y/n]'));await Promise.all([p.waitForNavigation(),t.type('yes')]);await t.idle();
 await p.waitForTimeout(300);assert.equal((await ask("SELECT count(*) AS n FROM event WHERE kind = 'start'"))[0].n,1);assert(!(await ask("SELECT count(*) AS n FROM event WHERE kind = 'program' AND start = 0"))[0].n);
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

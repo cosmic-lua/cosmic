@@ -9,11 +9,11 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
   if(!phone){
     const dir=L.dir+'/words-none';fs.rmSync(dir,{recursive:true,force:true});const t=await L.open(dir);p=t.p;const asked=[];await t.ctx.route(u=>!/^(localhost|127\.0\.0\.1)$/.test(u.hostname),r=>{asked.push(r.request().url());return r.abort();});
     await t.idle();await wait(1500);ok('with no key, all is the shell\'s',!await aims('what is in this folder?'));
-    await t.run('what is in this folder?');await wait(700);ok('words are not found',/not found/.test(await text())&&!/plain words here/.test(await text()),(await text()).slice(-400));ok('and nothing is sent',!asked.length,asked);await t.ctx.close();
+    await t.run('what is in this folder?');await wait(700);ok('words are not found',/not found/.test(await text())&&!/takes plain words/.test(await text()),(await text()).slice(-400));ok('and nothing is sent',!asked.length,asked);await t.ctx.close();
   }
   const t=await start(L.dir+'/words'+(phone?'-phone':''),opt);p=t.p;const {play,snippets,said}=t,sh=async line=>{await t.type(line);await wait(300);await t.idle();await wait(100);};
   const busy=()=>p.evaluate(()=>[...tab.windows?.values?.()??[]].some(w=>w.chat?.busy)||!![...document.querySelectorAll('.window:has(.term) > header > .stop')].find(x=>!x.hidden)),rest=async()=>{await wait(300);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy');await wait(100);}await wait(250);};
-  await wait(500);ok('it says what the prompt takes now',/You can use plain words here now/.test(await text()),(await text()).slice(-300));
+  await wait(500);ok('it says what the prompt takes now',/prompt takes plain words too/.test(await text()),(await text()).slice(-300));
   ok('words are the agent\'s',await aims('what is in this folder?'));ok('a command is not',!await aims('ls -la'));ok('nor a slip',!await aims('gti status'));
   await input().pressSequentially('make a list of my files');await wait(250);ok('a star stands at the prompt',/✦/.test(await term().locator('.live').innerText()));await shot('typed');
   snippets.push('print(require("cosmic.fs").exists("stars.csv"))');play.reply='You have **stars.csv**.\n\nShall I open it?';await p.keyboard.press('Enter');await wait(100);await shot('works');await rest();

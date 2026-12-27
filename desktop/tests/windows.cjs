@@ -114,7 +114,7 @@ await second.fill('echo soon');await second.press('Enter');await p.waitForTimeou
 await second.fill('sleep 3 &');await second.press('Enter');await halt.waitFor({timeout:2500});await halt.waitFor({state:'hidden',timeout:5000});
 await second.fill('sleep 602');await second.press('Enter');await halt.waitFor({timeout:5000});assert.match(await halt.getAttribute('title'),/^Ends sleep 602$/);await halt.click();await halt.waitFor({state:'hidden',timeout:5000});
 // One that asks is stopped too, and the next line is a command again.
-await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill('cosmic key anthropic');await second.press('Enter');const asks=yes=>p.waitForFunction(yes=>!!document.querySelector('.window.front .live input[type=password]')===yes,yes);await asks(true);
+await p.evaluate(id=>tab.desk.front(tab.desk.windows().find(w=>w.id===id)),other);await second.fill('cosmic agent key anthropic');await second.press('Enter');const asks=yes=>p.waitForFunction(yes=>!!document.querySelector('.window.front .live input[type=password]')===yes,yes);await asks(true);
 await p.evaluate(id=>tab.desk.stop(tab.desk.windows().find(w=>w.id===id)),other);await asks(false);await p.locator('.window.front .live .entry:visible').fill('echo a$((1+1))b');await p.keyboard.press('Enter');await p.waitForFunction(()=>/^a2b$/m.test(document.querySelector('.window.front .term').innerText));
 await p.evaluate(id=>tab.desk.windows().find(w=>w.id===id).node.querySelector('.close').click(),other);
 // Opened again, a text that is edited is the window that it has.

@@ -380,7 +380,7 @@ local function hang(store: Store, secret: string, key: string, invite: string): 
   local door = found.door
   if door ~= nil then
     if door.key == key then return known_door(store, found.key) end
-    return nil, Failure.new("this passkey has a stored desktop already: `cosmic store open` says how to open it")
+    return nil, Failure.new("this passkey has a stored desktop already: `cosmic desktop store open` says how to open it")
   end
   local ok, why2 = made(store, found.free, "door", invite)
   if ok == nil then return nil, why2 end
@@ -402,7 +402,7 @@ local function newest(store: Store, key: string): (Save | false) | (nil, Failure
   local got, why = store:ask(box, "GET", "", "")
   if got == nil then return nil, why end
   if got.status == 404 then
-    return nil, Failure.new("the store does not have this desktop any more: " .. (if store:on() then "`cosmic store off`, then " else "" end) .. "`cosmic store on` stores the one here")
+    return nil, Failure.new("the store does not have this desktop any more: " .. (if store:on() then "`cosmic desktop store off`, then " else "" end) .. "`cosmic desktop store on` stores the one here")
   end
   if got.status ~= 200 then return nil, refused(store, got) end
   local held = Json.object_of((Json.array_of(object(got.body)["held"]) or {})[1])
@@ -620,7 +620,7 @@ local function told(aside: Carry.Aside): string
     out[1] = (if #aside.paths == 1 then "1 file" else tostring(#aside.paths) .. " files" end) .. " of the desktop that gave way: " .. aside.folder .. "\n"
   end
   for _, id in ipairs(aside.services) do
-    out[#out + 1] = "Each device had another key for " .. id .. ". `cosmic key " .. id .. " --other` uses the one that gave way.\n"
+    out[#out + 1] = "The devices had different keys for " .. id .. ": `cosmic desktop store key " .. id .. "` changes to the other one.\n"
   end
   return table.concat(out)
 end
@@ -690,7 +690,7 @@ local function asked(store: Store, method: string, path: string, body: string): 
   local _ <close> = turn
   local key = Codec.unhex(store.keys:kept("store.key"))
   if key == nil or not store:on() then
-    return nil, Failure.new("this desktop is not stored: `cosmic store on` begins")
+    return nil, Failure.new("this desktop is not stored: `cosmic desktop store on` begins")
   end
   local got, why = store:ask(desk_of(key), method, path, body)
   if got == nil then return nil, why end
@@ -735,7 +735,7 @@ end
 
 --- Has the passkey of `secret` open the stored desktop of `key`, which is this one.
 local function hung(store: Store, secret: string, key: string): (true) | (nil, Failure)
-  -- Until that is done, `cosmic store` says that it is not.
+  -- Until that is done, `cosmic desktop store` says that it is not.
   local ok, why = store.keys:write("store.due", "yes")
   if ok == nil then return nil, why end
   ok, why = hang(store, secret, key, store.keys:kept("store.invite"))
@@ -799,7 +799,7 @@ function Stored.begin(store: Store, invite: string, secret: string): (true) | (n
     if there.status ~= 410 and there.status ~= 404 then
       local ended, why8 = finish(store, key)
       if ended == nil then return nil, why8 end
-      return nil, Failure.new("this passkey has a stored desktop already: `cosmic store open` says how to open it")
+      return nil, Failure.new("this passkey has a stored desktop already: `cosmic desktop store open` says how to open it")
     end
     local gone, why7 = store:ask(door.box, "DELETE", "", "")
     if gone == nil then return nil, why7 end
@@ -825,7 +825,7 @@ function Stored.door(store: Store, secret: string): (true) | (nil, Failure)
 end
 
 --- Why a passkey opens nothing: a keeper may hold several for this page.
-local NO_DOOR <const> = "no stored desktop opens with this passkey. On a device that has yours, `cosmic store` says what its passkey is called"
+local NO_DOOR <const> = "no stored desktop opens with this passkey. On a device that has yours, `cosmic desktop store` says what its passkey is called"
 
 --- Keeps the title of the passkey that was the last to get a door here, or to open one: what its keeper lists it as. One that the
 --- page did not make is none.

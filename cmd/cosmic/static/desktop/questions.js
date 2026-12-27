@@ -30,10 +30,10 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     say(`The link that opened this page wants to add this tab to the tailnet, a private network, that ${host} controls.`,
       ...(link.server && link.server !== TAILSCALE ? [] : ['That is Tailscale itself. The link does not say whose tailnet it is.']),
       'Its owner and its machines will see this tab as a machine named "cosmic", and the names you open there lead where its owner says. They do not see your files unless you serve them.',
-      'Join only if you know who gave you the link.', ...(tab.unsealed() ? ['A passkey seals what this tab keeps, the key of its machine first. A lost passkey means lost files.'] : []));
+      'Join only if you know who gave you the link.', ...(tab.unsealed() ? ['A passkey locks what this browser keeps, the key of this machine too. A lost passkey means lost files.'] : []));
     const no = el('button', 'Do not join', {className: 'main', onclick: () => { w.node.querySelector('.close').click(); }});
     // Not at once: a click that was on its way when the page came to the front is no answer.
-    const bare = !tab.unsealed(), yes = el('button', bare ? `Join ${host}` : 'Join, sealed by a passkey', {disabled: true}), without = bare ? [] : [el('button', 'Join without one', {disabled: true})], tools = el('div', null, {className: 'answers'});
+    const bare = !tab.unsealed(), yes = el('button', bare ? `Join ${host}` : 'Join, locked by a passkey', {disabled: true}), without = bare ? [] : [el('button', 'Join without a passkey', {disabled: true})], tools = el('div', null, {className: 'answers'});
     const over = new AbortController(), {signal} = over;
     let timer;
     const settle = () => { clearTimeout(timer); const both = [yes, ...without], set = off => { for (const one of both) one.disabled = off; }; set(true); if (!document.hidden && document.hasFocus()) timer = setTimeout(set, 1000, false); };
@@ -42,9 +42,9 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     const go = async seal => {
       // Without the passkey that was asked for, nobody joins.
       if (seal && !tab.locked()) {
-        say('Your browser asks twice: to make a passkey, then to use it.');
+        say('The browser asks twice: to make a passkey, then to use it.');
         try { await tab.lock(); } catch (error) {
-          if (link) { say(`This tab is not sealed, and has not joined: ${error.message}`); yes.textContent = 'Try the passkey again'; w.body.append(tools); settle(); }
+          if (link) { say(`Not locked, and not joined: ${error.message}`); yes.textContent = 'Try the passkey again'; w.body.append(tools); settle(); }
           return;
         }
       } else if (!bare && !seal) await tab.leave_open();
@@ -66,10 +66,10 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
     tools.append(no, yes, ...without); w.body.append(tools); no.focus();
   }
-  /** `cosmic store ask` in a window: words for the owner of the store, who alone can read them. */
+  /** `cosmic desktop store ask` in a window: words for the owner of the store, who alone can read them. */
   async function ask_here() {
     const w = show('ask', 'Ask for an invite', 520, 460), over = new AbortController(), {signal} = over, say = (...parts) => w.body.replaceChildren(...parts.map(one => typeof one === 'string' ? el('p', one, {className: 'empty'}) : one));
-    const words = el('textarea', null, {className: 'words', rows: 5, maxLength: 4000}), wrong = el('p', '', {className: 'empty'}), send = el('button', 'Send, sealed', {className: 'main'}), tools = el('div', null, {className: 'answers'});
+    const words = el('textarea', null, {className: 'words', rows: 5, maxLength: 4000}), wrong = el('p', '', {className: 'empty'}), send = el('button', 'Send', {className: 'main'}), tools = el('div', null, {className: 'answers'});
     const written = () => new Promise(done => { send.disabled = false; send.onclick = () => { send.disabled = true; done(words.value); }; });
     tools.append(send); w.gone = () => over.abort();
     for (let typed = null; !signal.aborted;) {
@@ -80,13 +80,13 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
         asked = true;
         if (typed === null) {
           words.placeholder = question.trim();
-          say('Your desktop can be kept for your other devices, sealed so that nobody else reads it. There is little room yet, so it takes an invite.', words,
+          say('A stored desktop opens on your other devices too. It is encrypted on this device, so nobody else can read it. It takes an invite, as there is little room.', words,
             'Only the owner of the store can read it. The server notes your network address for a day, to limit how often one asks. This desktop tells you once you are invited.', wrong, tools);
           words.focus(); typed = await written();
         }
         return {typed};
       };
-      try { return say(await tab.command(['store', 'ask'], {say() {}, ask}, {signal})); } catch (error) {
+      try { return say(await tab.command(['desktop', 'store', 'ask'], {say() {}, ask}, {signal})); } catch (error) {
         if (typed === null) return say(`You cannot ask now: ${error.message}`);
         wrong.textContent = `That did not work: ${error.message}`; typed = await written();
       }
@@ -103,7 +103,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     const host = /(?:connect to |:\/\/(?:[^/\s@]*@)?)(\[[^\]\s]*\]|[^/\s:]+)/.exec(does)?.[1], safe = text => host ? text.split(host).map(bare).join(host) : bare(text);
     const begins = 'What should it have done?\n', first = short(`${begins}\n\nAuto mode ${{yes: 'let the agent', no: 'refused to let the agent'}[answer] ?? 'asked before the agent could'} ${safe(does)}.\nIts reason: ${safe(why)}`);
     const box = el('dialog', undefined, {id: 'carry'}), words = el('textarea', first, {className: 'words', rows: 10, maxLength: REPORT_MOST}), said = el('p', undefined, {role: 'status'}), tools = el('div', undefined, {className: 'answers'});
-    const send = el('button', 'Send, sealed', {className: 'main', disabled: true}), shut = el('button', 'Close', {onclick: () => leaves() && box.close()});
+    const send = el('button', 'Send', {className: 'main', disabled: true}), shut = el('button', 'Close', {onclick: () => leaves() && box.close()});
     const more = [['Add what I asked for', 'I asked for', request], ["Add the agent's code", "The agent's code", code]].filter(([, , text]) => text).map(([says, head, text]) => {
       const button = el('button', says, {onclick: () => { button.hidden = true; sure = false; words.value += `\n\n${head}:\n${safe(short(text))}`; words.scrollTop = words.scrollHeight; }});
       return button;
@@ -121,10 +121,10 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
       const held = words.value;
       if (!event.isTrusted || event.detail > 1 || !held.trim()) return;
       if (safe(held) !== held && warned !== held) { warned = held; said.textContent = 'This may hold a key or a password. It is not sent yet. If it holds none, press again.'; return; }
-      wait(true); said.textContent = 'One moment.';
+      wait(true); said.textContent = 'Sending…';
       let text;
       try {
-        text = await tab.command(['feedback'], {say() {}}, {written: held});
+        text = await tab.command(['desktop', 'feedback'], {say() {}}, {written: held});
         words.remove(); send.remove(); for (const one of more) one.remove();
       } catch (error) { text = `That did not work: ${error.message}`; }
       wait(false); said.textContent = text;
@@ -141,7 +141,7 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     // A press that was on its way when it came up sends nothing.
     setTimeout(() => { if (!sends) send.disabled = false; }, 1000);
   }
-  /** Offers to store the desktop, with the invite that a link brought: `cosmic store on` with its code. */
+  /** Offers to store the desktop, with the invite that a link brought: `cosmic desktop store on` with its code. */
   async function keep_here() {
     asking = true;
     const w = show('invitation', 'Keep your desktop?', 520, 340), say = (...words) => w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))), over = new AbortController(), {signal} = over;
@@ -155,19 +155,19 @@ export function questions({cosmic, tab, note, show, windows, opens, joining, TAI
     const place = {say: ({text}) => say(text), passed() { passed = true; }};
     const no = el('button', 'Not now', {onclick: () => { w.node.querySelector('.close').click(); }}), yes = el('button', 'Keep it, with a passkey', {className: 'main', disabled: true}), tools = el('div', null, {className: 'answers'});
     yes.onclick = async () => {
-      say('One moment…'); passed = false;
+      say('Storing…'); passed = false;
       try {
-        const text = await tab.command(['store', 'on'], place, {signal, written: link.code});
+        const text = await tab.command(['desktop', 'store', 'on'], place, {signal, written: link.code});
         if (gone) return note(text);
         say(text); ends();
       } catch (error) {
-        if (gone) return passed ? note(`Your desktop may not open elsewhere yet: ${error.message}. \`cosmic store\` says how it stands.`) : undefined;
+        if (gone) return passed ? note(`Your desktop may not open elsewhere yet: ${error.message}. \`cosmic desktop store\` says how it stands.`) : undefined;
         yes.textContent = 'Try again'; say(`That did not work: ${error.message}`); w.body.append(tools);
       }
     };
     say('You are invited to keep this desktop: its files, keys and windows are saved as you work, and your passkey opens it on your other devices.',
-      'It is sealed on this device, so nobody else can read it, not even the server. A lost passkey means lost files.',
-      'If you have a stored desktop on another device already, `cosmic store open` in the terminal says how to open it here.');
+      'It is encrypted on this device, so nobody else can read it, not even the server. A lost passkey means lost files.',
+      'If you have a stored desktop on another device already, `cosmic desktop store open` in the terminal says how to open it here.');
     // Not at once, as an answer that was on its way is none.
     tools.append(no, yes); w.body.append(tools); no.focus(); setTimeout(() => { yes.disabled = false; }, 1000);
   }

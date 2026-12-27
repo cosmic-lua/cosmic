@@ -27,17 +27,17 @@ const PLAYED={
   await t.type('open chat');await t.p.locator('.told button.main').click();await t.p.waitForFunction(()=>[...tab.desk.windows()].some(w=>w.terminal?.asking));
   const page=new URL(await t.p.locator('.term a').last().getAttribute('href'));assert(page.origin+page.pathname==='https://openrouter.ai/auth'&&page.searchParams.get('code_challenge_method')==='S256');
   await t.type('OTHER_KEY=abc');await t.idle();assert.equal(traded.length,0);has(await t.text(),'neither a code nor a key');
-  has(await keep('cosmic key openrouter','bad-code'),'Invalid code');assert.match(await t.run('cosmic key'),/openrouter: none/);
-  has(await keep('cosmic key openrouter','the-code'),'for openrouter.ai');assert.equal(traded.at(-1)[1],undefined);
+  has(await keep('cosmic agent key openrouter','bad-code'),'Invalid code');assert.match(await t.run('cosmic agent key'),/openrouter: none/);
+  has(await keep('cosmic agent key openrouter','the-code'),'It goes to openrouter alone');assert.equal(traded.at(-1)[1],undefined);
   const made=new URL(await t.p.locator('.term a').last().getAttribute('href')).searchParams.get('code_challenge'),hash=require('crypto').createHash('sha256').update(traded.at(-1)[0].code_verifier).digest('base64url');assert.equal(made,hash);
-  assert.match(await t.run('cosmic key'),/openrouter: kept/);assert(!(await t.text()).includes(KEYS.openrouter));await t.run('cosmic key openrouter --clear');
+  assert.match(await t.run('cosmic agent key'),/openrouter: kept in this browser/);assert(!(await t.text()).includes(KEYS.openrouter));await t.run('cosmic agent key openrouter --clear');
   await t.p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').shut());
-  has(await keep('cosmic key openai',KEYS.anthropic),'that is no OpenAI key');
-  has(await keep('cosmic agent key openai',KEYS.openai),'for api.openai.com');
+  has(await keep('cosmic agent key openai',KEYS.anthropic),'a key of openai begins with sk-; nothing is kept');
+  has(await keep('cosmic agent key openai',KEYS.openai),'It goes to openai alone');
   let said=await t.run('cosmic agent ask hi');has(said,'by openai');has(said,'gpt-6.2-sol answers, by openai');
   assert.deepEqual(last('api.openai.com'),{host:'api.openai.com',path:'/v1/responses',key:'Bearer '+KEYS.openai,direct:undefined,model:'gpt-6.2-sol'});
-  has(await keep('cosmic key openrouter',KEYS.openrouter),'for openrouter.ai');has(await keep('cosmic key anthropic',KEYS.anthropic),'for api.anthropic.com');
-  said=await t.run('cosmic key');for(const id in KEYS)has(said,id+': kept in this tab');
+  has(await keep('cosmic agent key openrouter',KEYS.openrouter),'It goes to openrouter alone');has(await keep('cosmic agent key anthropic',KEYS.anthropic),'It goes to anthropic alone');
+  said=await t.run('cosmic agent key');for(const id in KEYS)has(said,id+': kept in this browser');
   said=await t.run('cosmic agent ask hi');has(said,'by anthropic');has(said,'claude-opus-5-6 answers, by anthropic');
   assert.deepEqual(last('api.anthropic.com'),{host:'api.anthropic.com',path:'/v1/messages',key:KEYS.anthropic,direct:'true',model:'claude-opus-5-6'});
   has(await t.run('cosmic agent ask --model luna hi'),'by openai');assert.equal(last('api.openai.com').model,'gpt-6-luna');
@@ -55,9 +55,9 @@ const PLAYED={
     return new Promise(end=>tab.kernel.fetched({host:url.hostname,port:443},{method:'GET',path:url.pathname,headers:[[name,value]]},null,got=>end(got.why??'sent'),new AbortController().signal));
   },[host,name,value]),/goes to the models of .* alone/);
   // What an agent starts spends no key, also where the person lets it reach the company.
-  assert.match(await t.p.evaluate(()=>new Promise(end=>tab.kernel.fetched({host:'api.openai.com',port:443,inside:true},{method:'GET',path:'/v1/models',headers:[['authorization','Bearer sk-kept-by-this-tab']]},null,got=>end(got.why??'sent'),new AbortController().signal))),/asks no model/);
+  assert.match(await t.p.evaluate(()=>new Promise(end=>tab.kernel.fetched({host:'api.openai.com',port:443,inside:true},{method:'GET',path:'/v1/models',headers:[['authorization','Bearer sk-kept-by-this-tab']]},null,got=>end(got.why??'sent'),new AbortController().signal))),/cannot use the OpenAI key/);
   assert.equal(seen.length,n);
-  await t.run('cosmic key anthropic --clear');has(await t.run('cosmic agent ask hi'),'by openai');
+  await t.run('cosmic agent key anthropic --clear');has(await t.run('cosmic agent ask hi'),'by openai');
   console.log('all passed');
  }catch(e){console.log('FAILED',e.message);process.exitCode=1;}
  await t.p.screenshot({path:L.dir+'/keys.png'});await t.ctx.close();

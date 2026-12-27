@@ -6,13 +6,16 @@
 --- (`PartedBytes` of core/wasm/host.mjs). core/wasm/parts.mjs lays the parts out for a slow network, with what a start
 --- reads in the first ones; here each lies where it is.
 
+local Verb = require("cmd.cosmic.help.desktop")
 local Array = require("cosmic.array")
 local Defer = require("cosmic.defer")
 local Embed = require("internal.build.embed")
 local Failure = require("cosmic.failure")
+local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local PageOnly = require("cmd.cosmic.page_only")
 local Pages = require("cmd.cosmic.pages")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Server = require("cosmic.http.server")
@@ -225,15 +228,12 @@ verb.spec = {
   tests = { "cmd.cosmic.desktop_tool_test" },
   bare = true,
   parsed = function(read: verb_spec.Read): integer
-    if #read.line.words > 0 then
-      bare.err("cosmic: desktop: it takes no words, only --listen host:port")
-      return 2
-    end
+    local elsewhere = PageOnly.refused("desktop", read.path[1] or "", say)
+    if elsewhere ~= nil then return elsewhere end
+    local refuse, word = Flags.refuser(Verb, "cosmic desktop", say), read.line.words[1]
+    if word ~= nil then return refuse("no such command: " .. bare.shown(word)) end
     local at, astray = ProxyLine.listen(read.line.values["--listen"]!)
-    if at == nil then
-      bare.err("cosmic: desktop: " .. astray)
-      return 2
-    end
+    if at == nil then return refuse(astray) end
     local core, coreless = Embed.arch_core(WASM)
     if core == nil then
       say("this cosmic has no core for a browser: " .. coreless)
@@ -241,7 +241,7 @@ verb.spec = {
     end
     return serve(at, core.bytes, say)
   end,
-  exits = "`desktop` serves until stopped: it exits 0 on a stop, 2 when it refuses the command line, and 5 where it cannot listen or this cosmic has no core for wasm.",
+  exits = "`desktop` serves until stopped: it exits 0 on a stop, 2 when it refuses the command line, and 5 where it cannot listen or this cosmic has no core for wasm. Its other commands run only in a terminal of the desktop, and exit 5 elsewhere.",
   passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/desktop_tool_test.tl)",
 }
 

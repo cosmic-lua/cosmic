@@ -71,7 +71,7 @@ exports.start=async(dir,opt)=>{
  // The person's terminal is the first; the agent's own comes after it.
  t.type=async l=>{await t.p.locator('.term').first().locator('.live .entry').fill(l);await t.p.keyboard.press('Enter');};
  await t.idle();await t.p.waitForTimeout(3000);await t.idle();
- await t.type('cosmic key openrouter');await t.p.waitForTimeout(200);await t.type('sk-or-v1-0123456789abcdef');await t.idle();
+ await t.type('cosmic agent key openrouter');await t.p.waitForTimeout(200);await t.type('sk-or-v1-0123456789abcdef');await t.idle();
  const ask=()=>t.p.evaluate(()=>document.getElementById('ask')?.hidden??true?null:document.querySelector('#ask .text').textContent);
  /** Runs `code` as the agent; answers the questions with `yes` in turn. */
  const run=async(code,yes=[])=>{

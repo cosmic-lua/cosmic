@@ -1,4 +1,4 @@
---- The desktop as a whole, kept elsewhere: at the server of `cosmic store`, saved as it changes, and in a cosmic that carries it.
+--- The desktop as a whole, kept elsewhere: at the server of `cosmic desktop store`, saved as it changes, and in a cosmic that carries it.
 --- The story is here too, as another desktop that comes in place of this one has its own.
 
 local Clock = require("cosmic.clock")

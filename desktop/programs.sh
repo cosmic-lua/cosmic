@@ -5,7 +5,7 @@
 set -e
 tree=$(cd "$(dirname "$0")/.." && pwd); out=$tree/desktop/out
 made=$(mktemp -d); trap 'rm -r "$made"' EXIT
-# The program is of a copy that has the commit as its name, so that `cosmic --version` and `cosmic status` say it there.
+# The program is of a copy that has the commit as its name, so that `cosmic --version` and `cosmic desktop status` say it there.
 # `pack` first builds a tool anew that is older than its tree, which `-e` does not.
 cd "$tree"; "$tree/bin/cosmic" pack > "$made/tool"
 "$tree/bin/cosmic" -e "local Row, Stamp = require('ci.artifact_row'), require('internal.build.commit_stamp')
