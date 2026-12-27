@@ -9,7 +9,6 @@ await t.idle();await t.lets('api.github.com','raw.githubusercontent.com');await 
 const by=s=>t.p.locator('.guide button',{hasText:s});
 const click=async s=>{const was=(await t.text()).length;await by(s).evaluate(x=>x.click());await t.p.waitForTimeout(200);await t.idle();const said=(await t.text()).slice(was);console.log('###',s,'\n'+said);return said;};
 const paste=async s=>{await by(s).evaluate(x=>x.click());await t.p.waitForTimeout(200);assert((await by(/Copied\. Paste it here/).count())>0);await t.p.waitForFunction(()=>![...document.querySelectorAll('.guide button')].some(one=>/^Copied/.test(one.textContent)));const line=await t.p.evaluate(()=>navigator.clipboard.readText());return t.run(line);};
-// The words come after the prompt.
 assert.match(await click('Clone a public repository'),/cloned https/);
 await by('Keep a GitHub token').evaluate(x=>x.click());await t.p.waitForTimeout(800);await t.type('github_pat_0123456789abcdefghij');await t.idle();console.log((await t.text()).slice(-300));
 await paste('Say who commits');

@@ -253,6 +253,12 @@ local function test_the_tour_begins_at_its_beginning()
   -- A later step that is done before `hint` does not say where the visitor stands.
   assert(after(story, "cosmic sql 'SELECT name, magnitude FROM stars' stars.csv") == "")
   has(hint(story), ":\7ls\27")
+  dir = Fs.mkdtemp("story")!
+  keys, files = Home.open(dir)
+  if keys == nil then error(files.message) end
+  story = Story.open(keys, files)
+  assert(story:act({ about = "arrive", name = "database" }))
+  has(hint(story), ":\7ls\27")
 end
 
 local function test_a_picture_of_the_visitor_is_left_alone()

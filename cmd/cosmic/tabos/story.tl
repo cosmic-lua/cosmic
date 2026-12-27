@@ -627,7 +627,9 @@ local class Story
     self.seen["here"] = true
     if named then self.seen[at_name] = true end
     for at, step in ipairs(STEPS) do
-      if step.name == scene.first and not (self.seen[step.name] == true) and (named or self.offered == 0) then
+      -- A step within the story is not where a tour begins.
+      local begins = at == 1 or at > STORY or self:touring()
+      if begins and step.name == scene.first and not (self.seen[step.name] == true) and (named or self.offered == 0) then
         self.offered = at
         self.seen["said-" .. step.name] = true
       end

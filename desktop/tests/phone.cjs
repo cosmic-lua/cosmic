@@ -10,7 +10,7 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await shot(1);const help=await t.run('help'),wide=await t.p.evaluate(()=>tab.front().cells().columns);
  assert(help.split('\n').every(line=>line.length<=wide),`${wide}: ${help}`);
  // The keyboard as iOS 26 tells of it: 443 px are seen, which end above its bar.
- await t.p.evaluate(()=>keyboard(443,301));await t.p.waitForTimeout(200);await t.p.screenshot({path:'/tmp/shots/p.png'});
+ await t.p.evaluate(()=>keyboard(443,301));await t.p.waitForTimeout(200);await shot(2);
  let b=await t.p.locator('#desk').boundingBox();assert.deepEqual([b.y,b.height],[301,443]);b=await box('.live');assert(b.y>=301&&b.y+b.height<=301+443,'the prompt is seen: '+JSON.stringify(b));
  // Who has scrolled back stays there when the page moves or is touched.
  await t.p.evaluate(()=>{document.querySelector('.term').scrollTop=0;keyboard(443,290)});await t.p.locator('.term').click({position:{x:200,y:60}});assert.equal(await t.p.evaluate(()=>document.querySelector('.term').scrollTop),0);
