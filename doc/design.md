@@ -264,22 +264,26 @@ wait, so nothing can preempt a busy process. With the `workers` option,
 in a page whose headers isolate it from others, each process gets its
 own worker instead. It calls the host over shared memory while its
 thread blocks. Processes then run in parallel, a page can offer files in
-any browser, and a signal can stop a busy process. Each host call adds
-about 20 µs, though reading the program's own database needs no host
-call. A signal stops a waiting process or wakes one that catches it
-([`cosmic/signal.tl`]), except for a process running elsewhere, which it
-always stops.
+any browser, and a signal can stop a busy process. A call that the host
+answers at once takes about 3 µs, because the host and the program each
+look for the other's word for a moment before their thread sleeps.
+Reading the program's own database needs no host call. When a process
+ends, its worker runs the next one. A signal stops a waiting process or
+wakes one that catches it ([`cosmic/signal.tl`]), except for a process
+running elsewhere, which it always stops.
 
-A wait in C, such as SQLite waiting for a lock, blocks all other
-processes in the same worker. The page can therefore run a child
-elsewhere with the host's `away` option. The desktop gives each shell
-program and each agent-started program its own web worker and copy of
-the files, and can stop it while it runs. The host connects its standard
-streams, exit status, and policy to the start request. A pipe buffers up
-to 64 MB of unread data before refusing writes. A file keeps the mode it
-was given, as Linux does for root. Mode bits are enforced only when
-starting a program, which requires execute permission. Starting a
-process with different credentials or a terminal is refused.
+A sleep in C, such as SQLite waiting for a lock, pauses the program with
+JSPI, so the process that holds the lock can run. Without JSPI, or in a
+program that a page starts by itself (js/core.js), the sleep blocks all
+other processes. Because a busy process blocks all others, the page can
+run a child elsewhere with the host's `away` option. The desktop gives
+each shell program and each agent-started program its own web worker and
+copy of the files, and can stop it while it runs. The host connects its
+standard streams, exit status, and policy to the start request. A pipe
+buffers up to 64 MB of unread data before refusing writes. A file keeps
+the mode it was given, as Linux does for root. Mode bits are enforced
+only when starting a program, which requires execute permission.
+Starting a process with different credentials or a terminal is refused.
 
 When a program starts with a policy, the host enforces it because every
 file, stream, process, and signal goes through the host

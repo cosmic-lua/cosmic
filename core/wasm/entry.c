@@ -124,7 +124,8 @@ bool cosmic_wait_parks (lua_State *L, struct pollfd *fds, nfds_t count, int64_t 
     parked = true;
     return true;
   }
-  /* The clock goes on while the thread is held, but no descriptor does. */
+  /* The clock goes on while the thread is held, but no descriptor does: a
+   * host pauses a sleep at most (core/wasm/host.mjs). */
   if (timeout_ns != 0 && count > 0 && poll(fds, count, 0) == 0)
     luaL_error(L, "a program in a page can wait for a descriptor in its main function or in a task of `cosmic.poll`, "
                   "not in another coroutine or under a call of C");
