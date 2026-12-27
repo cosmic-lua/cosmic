@@ -8,7 +8,7 @@ const main=p.locator('.live .entry').first(),twice=async(loc,x=12)=>{const b=awa
 // Written, it is copied, as it is.
 await t.run("printf 'heron\\n  übër 🐦\\n' > /dev/clipboard");await until('heron\n  übër 🐦\n');
 await t.run("printf '\\377' > /dev/clipboard");await p.waitForFunction(()=>tab.front().node.innerText.includes('takes text alone'));assert.equal(await has(),'heron\n  übër 🐦\n');
-// A line of the person's reads it unasked, and so does what the line starts. What was written just before is what is read.
+// A read asks nothing. What was written just before is what is read.
 const quiet=()=>p.evaluate(()=>{self.asks=0;new MutationObserver(()=>{if(document.body.classList.contains('asking'))asks++;}).observe(document.body,{attributes:true,attributeFilter:['class']});}),unasked=async()=>assert.equal(await p.evaluate(()=>asks),0);await quiet();
 assert.match((await t.run('cat /dev/clipboard | wc -l')).split('wc -l').at(-1),/\b2\b/);assert.match((await t.run('echo later > /dev/clipboard; cat /dev/clipboard')).split('cat /dev/clipboard').at(-1),/later/);
 const file=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);
@@ -18,20 +18,12 @@ await p.evaluate(()=>{const {clipboard}=navigator,real=clipboard.readText.bind(c
 await t.type('cat /dev/clipboard');await says('yes',/^Let a line in a terminal read your clipboard\?$/);await t.idle();assert.match((await t.text()).split('cat /dev/clipboard').at(-1),/LATER/);
 await t.type('cat /dev/clipboard');await says('no',/read your clipboard/);await t.idle();assert.match((await t.text()).split('cat /dev/clipboard').at(-1),/did not let a line in a terminal read the clipboard/);
 await t.type('cat /dev/clipboard');await asked();await main.focus();await p.keyboard.press('Control+c');await gone();await t.idle();await p.evaluate(()=>reads());
-// The person's desktop.tl asks once, also when it starts again, and once more after the yes is taken back.
-const log=()=>p.evaluate(()=>tab.desk.log().filter(one=>one.text.includes('has LATER')).length),logs=async want=>{for(let i=0;i<100&&await log()!==want;i++)await p.waitForTimeout(100);assert.equal(await log(),want);},own='print("has " .. require("cosmic.fs").read("/dev/clipboard")!)\n';
-await file('desktop.tl',own);await says('yes',/^Let desktop\.tl read your clipboard\?$/);await logs(1);await quiet();await file('desktop.tl',own+'\n');await logs(2);await unasked();
-await p.evaluate(()=>tab.kernel.drawn('lib.tl',new TextEncoder().encode('return {}\n')));await file('desktop.tl',own+'\n--\n');await says('yes',/desktop\.tl/);await logs(3);
-await t.run('cosmic desktop hosts forget');await file('desktop.tl',own+'\n\n');await says('no',/desktop\.tl/);await p.evaluate(()=>tab.kernel.remove('desktop.tl'));
-// An app asks by its file: one that calls itself as another has no yes of that one's.
-const app=(name,title)=>p.evaluate(([name,title])=>{const hand=Object.assign(tab.kernel.hand(),{page:{file:`apps/${name}.tl`},from:`the app ${title}`});return import(new URL('clipboard.js',[...document.scripts].find(one=>/app\.js/.test(one.src)).src).href).then(({pastes})=>{self.got=null;pastes(hand,one=>{if(one.bytes)self.got=new TextDecoder().decode(one.bytes);if(one.why)self.got=one.why;},()=>{});});},[name,title]),got=want=>p.waitForFunction(want=>self.got?.includes(want),want);
-await app('one','“Notes”');await says('yes',/the app “Notes”/);await got('LATER');await app('one','“Notes”');await got('LATER');await app('two','“Notes”');await says('no',/the app “Notes”/);await got('did not let');
-// For an agent auto mode answers, and the person where it is off or not sure, for that once.
-const agent=answer=>p.evaluate(async answer=>{const hand=self.last_hand=answer==='again'?last_hand:tab.kernel.hand();if(answer&&answer!=='again'){hand.weighed=async does=>{self.does=does;return {answer,why:'WHY'};};}const {pastes}=await import(new URL('clipboard.js',[...document.scripts].find(one=>/app\.js/.test(one.src)).src).href);self.got=null;pastes(hand,one=>{if(one.bytes)self.got=new TextDecoder().decode(one.bytes);if(one.why)self.got=one.why;},()=>{});},answer);
-await quiet();await agent('yes');await got('LATER');assert.match(await p.evaluate(()=>does),/^read the clipboard/);await agent('no');await got('auto mode refused to let the agent read the clipboard: WHY');await unasked();
-await agent('ask');await asked();assert.match(await p.locator('#ask .why').innerText(),/Auto mode is not sure: “WHY”/);await says('yes',/^Let the agent read your clipboard\?$/);await got('LATER');await agent();await says('no',/the agent read/);await got('did not let the agent');
-// A no of the person's stands against auto mode until they write again.
-await p.evaluate(()=>{last_hand.weighed=async()=>({answer:'yes',why:''});});await quiet();await agent('again');await got('did not let the agent');await p.evaluate(()=>last_hand.forgive());await agent('again');await got('LATER');await unasked();
+// Nor does the person's desktop.tl.
+await quiet();await file('desktop.tl','print("has " .. require("cosmic.fs").read("/dev/clipboard")!)\n');await p.waitForFunction(()=>tab.desk.log().some(one=>one.text.includes('has LATER')));await p.evaluate(()=>tab.kernel.remove('desktop.tl'));await unasked();
+// Of an agent's read auto mode is asked, and the person where it is off or not sure.
+const agent=answer=>p.evaluate(answer=>{const hand=tab.kernel.hand();if(answer)hand.weighed=async does=>{self.does=does;return {answer,why:'WHY'};};self.got='';tab.kernel.start(['-e','print("has " .. require("cosmic.fs").read("/dev/clipboard")!)'],{agent:hand,inside:true,out:bytes=>{self.got+=new TextDecoder().decode(bytes);}}).done.then(()=>hand.end());},answer),got=want=>p.waitForFunction(want=>self.got.includes(want),want);
+await agent('yes');await got('has LATER');assert.equal(await p.evaluate(()=>does),'read the clipboard of the person');await agent('no');await got('auto mode refused to let the agent read the clipboard: WHY');await unasked();
+await agent('ask');await asked();assert.match(await p.locator('#ask .why').innerText(),/Auto mode is not sure: “WHY”/);await says('yes',/^Let the agent read your clipboard\?$/);await got('has LATER');await agent();await says('no',/the agent read/);await got('did not let the agent');
 // A browser that copies only after a press has the person press.
 await p.evaluate(()=>{const {clipboard}=navigator,real=clipboard.writeText.bind(clipboard);clipboard.writeText=text=>self.pressed?(self.pressed=false,real(text)):Promise.reject(new DOMException('no','NotAllowedError'));document.querySelector('#ask .yes').addEventListener('click',()=>{self.pressed=true;},true);self.again=()=>{clipboard.writeText=real;};});
 await t.type('echo pressed > /dev/clipboard');await says('yes',/^Let a line in a terminal copy 8 characters to your clipboard\?$/);await until('pressed\n');

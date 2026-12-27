@@ -246,8 +246,8 @@ each message as JSON, then the next ones as they come:
 echo "How far are you?" > /dev/windows/k7f2/in
 ```
 
-`/dev/clipboard` is the clipboard of your computer. What you write there is copied, and you can paste it in any other program. A line of yours
-reads it too. As it may hold a password, an app or `desktop.tl` asks you once before it reads, and for an agent auto mode answers, or you do:
+`/dev/clipboard` is the clipboard of your computer. What you write there is copied, and you can paste it in any other program. A read gives
+what you copied last, here or in another program:
 
 ```console
 wc -l notes.md > /dev/clipboard

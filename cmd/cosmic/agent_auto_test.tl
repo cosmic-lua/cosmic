@@ -320,15 +320,6 @@ local function test_a_page_is_answered(tmp: string)
     local said = answers(1)
     assert(said:find('"n":31', 1, true) ~= nil and said:find('"yes"', 1, true) ~= nil and said:find('"why":"W"', 1, true) ~= nil, said)
     assert(table.concat(s.notes) == "true connect to a.test:443", table.concat(s.notes))
-    -- A yes stands for the next that asks the same, but not for what is judged each time.
-    assert(page:write('{"n":32,"does":"connect to a.test:443"}\n'))
-    local _ = answers(1)
-    assert(s.asked == 31, tostring(s.asked))
-    for n = 33, 34 do
-      assert(page:write('{"n":' .. tostring(n) .. ',"does":"read the clipboard","each":true}\n'))
-      local _ = answers(1)
-    end
-    assert(s.asked == 33, tostring(s.asked))
     assert(page:close())
     assert(serving:join())
   end)

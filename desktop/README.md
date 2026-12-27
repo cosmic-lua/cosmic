@@ -70,10 +70,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `desktop.tl` in the home directory is a program of the person's that runs for as long as the desktop is open ([`startup.js`]): it starts once the
   command line has loaded, and again when the file changes, and what it prints goes to the log. It has the rights of any program there. `/dev/keys` ([`keys.js`])
   gives it the keys that it asks for, as events of the kind `key`. A start with `?plain`, or after two that failed, leaves it out. [`tests/startup.cjs`] tests this.
-- `/dev/clipboard` ([`clipboard.js`]) is the clipboard of the person's computer. It is outside of the desktop and may hold a password, so who
-  reads it needs the person's word. A line of theirs in a terminal is that word; for an agent, auto mode answers, or the person, for that once; an app or `desktop.tl` asks
-  once, until an agent changes a program (`.tl`) or the page is loaded again. Where a browser lets a page read only after a press, the page asks for one. To write asks only where the browser wants a
-  press for that too, as nothing leaves by it until the person pastes. The newest copy alone waits for that press. [`tests/clipboard.cjs`] tests this.
+- `/dev/clipboard` ([`clipboard.js`]) is the clipboard of the person's computer: what is written there is copied, and a read gives what they copied last. The page asks
+  only where the browser wants a press of theirs first; of several copies, the newest alone waits for it. Auto mode reviews an agent's read as it does a connection. [`tests/clipboard.cjs`] tests this.
 - `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
   change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
   for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.

@@ -35,8 +35,6 @@ export class Hosts {
   /** Keeps what the person said, `yes` or not, of `name`, which is at `host`. */
   async heard(yes, host, name) { const nos = await this.noes(); nos.delete(`${host} ${name}`); if (!yes) nos.add(`${host} ${name}`); await this.secret('noes', JSON.stringify([...nos].slice(-NOES_KEPT))); if (yes) await this.add(name); }
   async refused(host) { return [...await this.noes()].some(one => one.startsWith(host + ' ')); }
-  /** Has each program ask again before it reads the clipboard (clipboard.js). */
-  relisten() { for (const one of this.listened) if (String(one).startsWith('clipboard ')) this.listened.delete(one); }
   /** Asks for each anew: also for what is asked now, and by who was let through before. A no stays. */
   forget() { this.listened.clear(); this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
 }
@@ -164,9 +162,8 @@ export class Agent {
     }, () => { if (this.judged === judge) this.judged = null; for (const done of judge.asked.values()) done(null); });
     this.judged = judge; to({opened: true});
   }
-  /** What the judge says of `does`, {answer, why}, where auto mode is on: null where there is none, or no answer in time. With `each`, a yes is for
-   *  this one time. */
-  async weighed(does, signal, each) {
+  /** What the judge says of `does`, {answer, why}, where auto mode is on: null where there is none, or no answer in time. */
+  async weighed(does, signal) {
     const {judged} = this;
     if (!judged || !await this.desk.auto() || signal.aborted) return null;
     const n = ++judged.count, ended = new AbortController(), told = await new Promise(done => {
@@ -174,7 +171,7 @@ export class Agent {
       const late = setTimeout(done, JUDGE_MS, null);
       ended.signal.addEventListener('abort', () => clearTimeout(late));
       signal.addEventListener('abort', () => done(null), {once: true, signal: ended.signal});
-      judged.ask({n, does, each});
+      judged.ask({n, does});
     });
     ended.abort(); judged.asked.delete(n);
     if (!told) judged.ask({n, gone: true});

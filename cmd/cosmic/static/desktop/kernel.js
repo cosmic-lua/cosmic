@@ -139,7 +139,7 @@ export class Kernel {
     }
   }
   /** Writes `path` as a page that an agent drew: the files of the person's that this changed, by the names that `undo` takes. */
-  async drawn(path, bytes) { this.by_agent?.(path); return (await this.write(path, bytes, {inside: true})).theirs; }
+  async drawn(path, bytes) { return (await this.write(path, bytes, {inside: true})).theirs; }
   /** Gives `path` and the version from before each other's place: whether `path` is now what an agent wrote, or null where the
    *  agent had removed it, and it is back. */
   undo(path) { return this.next(async () => { const {changed, agent = null} = await this.cosmic('undo', {path}); await this.told(changed); return agent; }); }
@@ -147,7 +147,6 @@ export class Kernel {
   save(put, gone, say, from) {
     return this.next(async () => {
       let saved;
-      if (from.agent) for (const path of [...put.map(([path]) => path), ...gone]) this.by_agent?.(path);
       try { saved = await this.keep(put, gone, from, true); } catch (error) { saved = {theirs: [], lost: [...put.map(([path]) => path), ...gone].map(path => ({path, why: error.message}))}; }
       for (const path of [...put.map(([path]) => path), ...gone]) from.lost.delete(path);
       for (const {path, why} of saved.lost) { from.lost.add(path); say(`${path} was not ${gone.includes(path) ? 'removed' : 'kept'}: ${why}\n`); }
@@ -171,7 +170,6 @@ export class Kernel {
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
    *  `typed`: the shell of a terminal starts it, for the person.
-   *  `by_line` of the program: a line of the person's in a terminal started it, or what that line started did.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
    *  `paints(id)` hears that it has painted a canvas of its window for the first time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures.
@@ -182,7 +180,7 @@ export class Kernel {
     let finish, live = false, over = false, printed = 0;
     const began = performance.now(), took = {};
     const missed = [], runs = new Map(), git = typed && !agent && !inside && words[0] === 'git';
-    const program = {git, words, shell: !!serve, by_line: !agent && (typed || !!serve), lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
+    const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: (message, moved) => { if (live) worker.postMessage(message, moved); else waiting.push([message, moved]); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -204,7 +202,6 @@ export class Kernel {
     // What it starts by itself, as an agent does its worker: held as it is.
     exec ??= ({args: [, ...list], env: {TERM_PROGRAM, COSMIC_WINDOW, ...env}, terminal: [types, shows], policies}, run) => {
       const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, policies, out: (bytes, fd) => run.said(fd, bytes)});
-      child.by_line = program.by_line;
       run.begun(child);
       return child.done;
     };
@@ -309,7 +306,7 @@ export class Kernel {
   /** What asks the person for `program`: its agent, or a hand of its own, where the person or a program of theirs started it. */
   hand_of(program) {
     if (program.agent || program.hand) return program.agent ?? program.hand;
-    const hand = program.hand = this.hand(); hand.by_line = program.by_line; hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
+    const hand = program.hand = this.hand(); hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
     program.done.then(() => hand.end());
     return hand;
   }
