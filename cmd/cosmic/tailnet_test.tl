@@ -128,10 +128,11 @@ end
 
 local function test_options()
   local code, plan, said = run({ "tailscale", "proxy", "--listen", "[::1]:8080", "--hostname", "work-laptop",
-    "--ephemeral", "--control-url", "https://hs.example" })
+    "--ephemeral", "--control-url", "https://hs.example",
+    "--control-key", "mkey:" .. ("0a"):rep(32) })
   assert(code == 0 and plan ~= nil, said)
   assert(plan.shown == "[::1]:8080" and plan.hostname == "work-laptop" and plan.ephemeral and plan.state == nil)
-  assert(plan.control_url == "https://hs.example")
+  assert(plan.control_url == "https://hs.example" and plan.control_key!.bytes == ("\n"):rep(32))
 end
 
 local function test_a_tunnel_is_read_before_the_node_starts()
