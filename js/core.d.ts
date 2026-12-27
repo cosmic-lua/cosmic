@@ -1,7 +1,7 @@
 /// <reference lib="esnext.disposable" />
 /** Text, which is sent as UTF-8, or bytes. */
 export type Data = string | ArrayBuffer | ArrayBufferView;
-/** What JSON can say. An integer from cosmic past what a number holds is an error. */
+/** What JSON can say. An integer from cosmic past 2^53 is a bigint, which `JSON.stringify` refuses and `Json.encode` writes. */
 export type JsonValue = null | boolean | number | bigint | string | JsonValue[] | {[key: string]: JsonValue};
 /** A value of SQLite. */
 export type SqlValue = null | number | bigint | string | boolean | Uint8Array;

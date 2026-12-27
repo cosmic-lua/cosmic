@@ -479,7 +479,7 @@ function Tree.solve(world: Tree.World, options: Tree.Options, job: Tree.Job, slo
     if spent.printed[Printed.PINNED] ~= nil then
       grade, why = "fail", "it called the pinned release, whose docs may tell the fix"
     end
-    -- Its first line is what agent-eval.sh finds the failed runs by.
+    -- Its first line is what eval/steps.tl finds the failed runs by.
     assert(Fs.write(kept .. "/grade.txt", "grade: " .. grade .. "\n" .. (if why ~= nil then why .. "\n" else "" end) .. ran.stdout .. ran.stderr))
   end
   cleared(world, slot)
