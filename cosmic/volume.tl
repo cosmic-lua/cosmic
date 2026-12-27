@@ -26,7 +26,8 @@
 --- What differs from a disk:
 ---
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
----   parent, and the same current directory. One that lies in a volume runs from a copy beside it, whose path it is told. A volume in
+---   parent, and the same current directory. One that lies in a volume runs from a copy on the disk, whose path it is told, and which
+---   goes when the program ends, or with the next such start where its parent was killed. A volume in
 ---   memory is the process's own. A program of the system, such as an editor, does not see the files, though it can have
 ---   one as a standard stream; started in a directory of a volume, it is in one where it can make no file. One that a
 ---   policy holds has no volumes, and does not start in a directory of one.

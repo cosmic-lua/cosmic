@@ -555,6 +555,23 @@ local class VolumeFiles
     return table.concat(parts)
   end
 
+  --- Writes all of the file `id` to the empty file `fd` of the system.
+  function copy(self, id: integer, fd: integer): (true) | (nil, string, integer)
+    local node, held_why, held_errno = self:held(id)
+    if node == nil then return nil, held_why, held_errno end
+    local base = id << PIECE_BITS
+    -- A piece that is missing is a hole.
+    local put, why = self.db:write_rows(fd, "SELECT (id - ?1) * ?3, bytes FROM piece WHERE id BETWEEN ?1 AND ?2 ORDER BY id",
+      { base, base + (1 << PIECE_BITS) - 1, PIECE })
+    if not put then
+      if why.kind == "system" then return nil, refused(why.errno) end
+      return nil, broken(why)
+    end
+    local sized, size_why, size_errno = sys.ftruncate(fd, node.size)
+    if not sized then return nil, size_why, size_errno end
+    return true
+  end
+
   --- Writes `data` in the file `id`, at `at` or at its end where that is nil, and returns the place after it.
   function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
     local ends = 0

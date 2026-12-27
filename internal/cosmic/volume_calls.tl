@@ -1418,32 +1418,61 @@ local function handed(cwd?: string): Mounts.Handed
   return { text = packed(fields), cwd = system }
 end
 
---- Copies the file that `fd` has open to a new file at `path` with the permission bits `mode`.
-local function copied(fd: integer, path: string, mode: integer): (true) | (nil, string, integer)
+--- A directory for the copy of one program, in one that all copies of this user share. It goes with a call of
+--- [`Copies.remove`], or with the next copy that is made once this process has died ([`Fs.scratch`]).
+local class Copies
+  scratch: Fs.Scratch
+  --- The directory, which holds the copy alone.
+  directory: string
+
+  --- Not by `scratch` itself: a volume that was mounted since may be over its path.
+  function remove(self): (true) | (nil, string)
+    local removed, why, _ = real.remove_tree(self.directory)
+    -- `owner` lets the next copy remove what is left here, so it goes last.
+    if removed then removed, why = real.remove_tree(self.scratch.path) end
+    local _, _ = real.close(self.scratch.owner)
+    self.scratch.owner = -1
+    if not removed then return nil, why! end
+    return true
+  end
+end
+
+local function copies(): (Copies) | (nil, string, integer)
+  local temporary = Fs.temp_dir()
+  local above, _, _ = place(temporary, "follow")
+  if above == nil or above.files ~= nil then temporary = "/tmp" end
+  local all = temporary .. "/cosmic-programs-" .. tostring(sys.geteuid())
+  local made, made_why, made_errno = real.mkdir(all, 0x1c9)
+  if not made and made_errno ~= sys.EEXIST then return nil, all .. ": " .. made_why, made_errno end
+  -- Others can make a name in /tmp too, and could then change the copy.
+  local st, _, _ = real.lstat(all)
+  if st == nil or st.kind ~= "dir" or st.uid ~= sys.geteuid() or (st.mode & 0x12) ~= 0 then
+    return nil, all .. ": it is not a directory that only this user can write", sys.EACCES
+  end
+  local scratch, why = Fs.scratch(all)
+  if scratch == nil then return nil, why.message, why.errno end
+  local directory = scratch.path .. "/program"
+  local made_in, in_why, in_errno = real.mkdir(directory, 0x1c9)
+  if not made_in then
+    local _cleanup <close> = scratch
+    return nil, directory .. ": " .. in_why, in_errno
+  end
+  -- Whatever the umask: the program may run as another user, who is to reach the copy as it reached the program.
+  for _, path in ipairs({ all, scratch.path, directory }) do
+    local _, _ = real.chmod(path, 0x1c9)
+  end
+  return { scratch = scratch, directory = directory }
+end
+
+--- Copies the file `node` of `files` to a new file at `path`.
+local function copied(files: VolumeFiles, node: Node, path: string): (true) | (nil, string, integer)
   local to, why, errno = real.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1c0)
   if to == nil then return nil, why, errno end
-  local from = 0
-  while true do
-    local data, read_why, read_errno = calls_pread(fd, 1 << 20, from)
-    if data == nil then
-      local _, _ = real.close(to)
-      return nil, read_why, read_errno
-    end
-    if data == "" then break end
-    from = from + #data
-    local rest_of = data
-    while rest_of ~= "" do
-      local wrote, write_why, write_errno = real.write(to, rest_of)
-      if wrote == nil then
-        local _, _ = real.close(to)
-        return nil, write_why, write_errno
-      end
-      rest_of = rest_of:sub(wrote + 1)
-    end
-  end
+  local put, put_why, put_errno = files:copy(node.id, to)
   local shut, close_why, close_errno = real.close(to)
+  if not put then return nil, put_why, put_errno end
   if not shut then return nil, close_why, close_errno end
-  local set, set_why, set_errno = real.chmod(path, mode)
+  local set, set_why, set_errno = real.chmod(path, node.mode & 0x1ed)
   if not set then return nil, set_why, set_errno end
   return true
 end
@@ -1467,31 +1496,15 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
   if node == nil then return nil, "", 0 end
   local st = files:stat(node)
   if st.kind ~= "file" or (st.mode & 0x49) == 0 then return nil, refused(sys.EACCES) end
-  local temporary = Fs.temp_dir()
-  local above, _, _ = place(temporary, "follow")
-  if above == nil or above.files ~= nil then temporary = "/tmp" end
-  local directory, why, errno = real.mkdtemp(temporary .. "/cosmic-program-XXXXXX")
-  if directory == nil then return nil, "a copy in " .. temporary .. ": " .. why, errno end
-  local remove = function(): (true) | (nil, string)
-    local removed, remove_why, _ = real.remove_tree(directory)
-    if not removed then return nil, remove_why end
-    return true
-  end
-  -- The program may run as another user, who is to reach the copy as it reached the program.
-  local _, _ = real.chmod(directory, 0x1c9)
-  local fd, open_why, open_errno = open_node(files, at.path, node, sys.O_RDONLY, nil)
-  if fd == nil then
-    local _, _ = remove()
-    return nil, open_why, open_errno
-  end
-  local copy = directory .. "/" .. whole:match("([^/]+)/*$")!
-  local made, copy_why, copy_errno = copied(fd, copy, st.mode & 0x1ed)
-  local _, _ = sys.close(fd)
+  local copy, why, errno = copies()
+  if copy == nil then return nil, "a copy of it: " .. why, errno end
+  local to = copy.directory .. "/" .. whole:match("([^/]+)/*$")!
+  local made, copy_why, copy_errno = copied(files, node, to)
   if made == nil then
-    local _, _ = remove()
+    local _, _ = copy:remove()
     return nil, copy_why, copy_errno
   end
-  return { path = copy, remove = remove }
+  return { path = to, remove = function(): (true) | (nil, string) return copy:remove() end }
 end
 
 --- The fields of a text that `packed` made; as many as it holds whole.

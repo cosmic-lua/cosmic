@@ -123,6 +123,9 @@ local record sqlite
     --- The column at `index` of the current row, as its bytes: text
     --- and blobs alike, `""` for an empty value.
     bytes: function(Statement, index: integer): string
+    --- Writes the bytes of the column at `index` of the current row to the file `fd` at the place `at`, with no string
+    --- made of them: true, or false, why and the errno.
+    pwrite_bytes: function(Statement, index: integer, fd: integer, at: integer): boolean, string?, integer?
     --- Rewinds the statement to run again and clears every binding, so
     --- each parameter binds again before the next step; an unbound
     --- parameter is NULL. Returns true, with no table made, or the

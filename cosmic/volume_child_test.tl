@@ -54,7 +54,8 @@ local function test_a_program_in_a_volume_runs(tmp: string)
   assert(assert(started:wait()).ok and Fs.read(tmp .. "/v/d/made") == "")
   assert(sys.setenv("TMPDIR", before))
   assert(over:close())
-  assert(#assert(Fs.list(tmp .. "/t")) == 0)
+  -- What is left is the file that a start locks.
+  assert(#assert(Fs.walk(tmp .. "/t")) == 1)
 end
 
 --- Ways that lead out of a volume to a program, one that starts in a volume of memory, and a file that is no program.

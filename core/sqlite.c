@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/uio.h>
+#include <unistd.h>
 
 #include "chars.h"
 #include "check.h"
@@ -20,6 +21,7 @@
 #include "meta.h"
 #include "process.h"
 #include "regex.h"
+#include "retry.h"
 #include "sqlite3.h"
 #include "vector.h"
 
@@ -1835,6 +1837,35 @@ static int statement_bytes (lua_State *L) {
   return 1;
 }
 
+/* pwrite_bytes(index, fd, at): writes a column's bytes to a file at `at`,
+ * with no string made of them: true, or false, why and the errno. */
+static int statement_pwrite_bytes (lua_State *L) {
+  struct statement *s = checked_statement(L);
+  int index = checked_column(L, s);
+  int fd = cosmic_checkfd(L, 3);
+  lua_Integer at = luaL_checkinteger(L, 4);
+  luaL_argcheck(L, at >= 0, 4, "a file has no place before its start");
+  const char *data = sqlite3_column_blob(s->stmt, index);
+  size_t left = (size_t)sqlite3_column_bytes(s->stmt, index);
+  int number = data == NULL && left > 0 ? ENOMEM : 0;
+  while (number == 0 && left > 0) {
+    ssize_t put;
+    COSMIC_RETRY(put, pwrite(fd, data, left, (off_t)at));
+    if (put <= 0) {
+      number = put < 0 ? errno : EIO;
+    } else {
+      data += put;
+      at += put;
+      left -= (size_t)put;
+    }
+  }
+  lua_pushboolean(L, number == 0);
+  if (number == 0) return 1;
+  lua_pushstring(L, strerror(number));
+  lua_pushinteger(L, number);
+  return 3;
+}
+
 /* Rewinds the statement and drops every binding, as SQLite's code. Its
  * sqlite3_reset reports the previous step's failure, and still rewinds. */
 static int rewound (struct statement *s) {
@@ -2078,6 +2109,7 @@ static const luaL_Reg statement_methods[] = {
   {"integer", statement_integer},
   {"number", statement_number},
   {"bytes", statement_bytes},
+  {"pwrite_bytes", statement_pwrite_bytes},
   {"reset_result", statement_reset_result},
   {"wait_ns", statement_wait_ns},
   {"finalize", statement_finalize},
