@@ -76,7 +76,7 @@ holds, and what does not:
   `COSMIC_BOOTSTRAP` variable in the release's environment. Entries accumulate
   there and are never pruned. `$(bin/cosmic-bootstrap)` in
   `.github/scripts/cosmic-driver.sh` (the `cosmic-driver` every job puts on its
-  PATH) and `.github/scripts/run-local-proof.sh` hold one, so a run by either is
+  PATH) holds one, so a run by it is
   held. **The guard holds every caller that takes the documented paths.** It is
   convention, not enforcement, for anything else: `bin/cosmic-bootstrap
   --raw-path` prints the release's own path (its only caller is
@@ -114,9 +114,6 @@ residual below:
   listed). [`BuildPaths.driver`] refuses a `--standalone` of its own.
 - [`ci/run_local.tl`], which starts only `internal/build/paths.tl` that way and cannot use
   ci/'s modules: it runs standalone, which finds none.
-- [`ci/run_local_proof.tl`] (`Proc.relaunch()`), which reads and hashes the cached
-  binary; it runs the proof's runner through the entry point it is given, so
-  that run is held.
 - [`BuildPaths.driver`] itself, where the driver's command line is made
   (`Proc.relaunch_command`, or the cosmic [`ci/launch.tl`] names for a host
   program of the driver): it starts nothing. Its callers that run a file
@@ -389,8 +386,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), holds the core's Wuffs parsers
   to their compiler where one changed (`bin/wuffs-parsers --check`),
-  and runs the root caller's tests and, where the change reaches it, the
-  proof of run-local as root (`.github/scripts/run-local-proof.sh`). It then
+  and runs the root caller's tests. It then
   runs what else a train or macOS alone would fail of the
   change's tests ([`ci/changed_tests.tl`]): the test modules it changed,
   with `--check-types` (`changed-types`) and unsandboxed
@@ -416,8 +412,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64-1of2`, `linux-x86_64-2of2` and `check`; the
   native suites of `linux-aarch64` and, in halves too (whole, one of the two ended last in 11 of 15 trains), `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
-  them, and the fixed-point one, which a pull request leaves out); and both phases of the checked job. A leg's suite job runs the
-  credential proofs too.
+  them, and the fixed-point one, which a pull request leaves out); and both phases of the checked job.
   What only a whole leg runs is met after a change lands, on the daily run
   or a manual run, and holds up the prerelease: the portable suite, the comparison of the
   products, and the regressions on linux-aarch64 and alpine-x86_64. Their
@@ -732,7 +727,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/release_promote.tl`]: release_promote.tl
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
-[`ci/run_local_proof.tl`]: run_local_proof.tl
 [`ci/runs.tl`]: runs.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
