@@ -29,7 +29,8 @@ if [ -n "$base" ]; then
   git -C "$root" cat-file -e "$base^{commit}" 2>/dev/null ||
     git -C "$root" fetch --quiet --no-tags --depth=1 origin "$base" || :
   if git -C "$root" diff --quiet "$base" HEAD -- 'core/*.wuffs' 'core/*_wuffs.h' vendor/wuffs/PIN \
-    bin/wuffs-parsers internal/build/write_wuffs_parsers.tl internal/build/wuffs_parsers.tl; then
+    bin/wuffs-parsers ci/cosmic-driver.pin internal/build/write_wuffs_parsers.tl internal/build/wuffs_parsers.tl \
+    internal/build/c_tokens.tl internal/build/c/layout.tl; then
     echo "no Wuffs parser changed since $base"
     exit 0
   fi
