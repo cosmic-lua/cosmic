@@ -256,6 +256,7 @@ local unbuilt <const>: {string: string} = {
   ["process.SpawnOptions"] = "a caller builds it",
   ["process.Unveil"] = "a caller builds it",
   ["process.ChildStatus"] = "it takes a child; core/syscalls_test.tl reads one",
+  ["sqlite.FileCalls"] = "a caller builds it",
   ["process.User"] = "it takes the host's accounts; core/proc_user_test.tl reads its uid",
   ["store.ArtifactFile"] = "it takes a retained artifact, which a worker on a sealed database has none of",
   ["sqlite.Value"] = "a caller builds it, but for the empty `NULL`",

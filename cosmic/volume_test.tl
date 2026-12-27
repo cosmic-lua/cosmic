@@ -1,0 +1,231 @@
+--- [`cosmic.volume`]: the files, directories and links of a mounted volume, through cosmic.fs and cosmic.sys.
+--- ./volume_fuzz_test.tl holds the calls to those of a real directory.
+
+local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
+local Hash = require("cosmic.hash")
+local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
+local Volume = require("cosmic.volume")
+
+--- A volume in memory at `directory`.
+local function mounted(directory: string): Volume.Open
+  local volume = assert(Volume.memory())
+  assert(volume:mount(directory))
+  return volume
+end
+
+local function names(directory: string): string
+  return table.concat(assert(Fs.list(directory)), " ")
+end
+
+local function read(path: string): string
+  return (assert(Fs.read(path)))
+end
+
+local function test_files_are_written_read_and_listed(tmp: string)
+  local home = tmp .. "/home"
+  local volume <close> = mounted(home)
+  assert(Fs.mkdirs(home .. "/a/b"))
+  assert(Fs.write(home .. "/a/b/one.txt", "first"))
+  assert(Fs.append(home .. "/a/b/one.txt", " second"))
+  assert(read(home .. "/a/b/one.txt") == "first second")
+  assert(names(home .. "/a") == "b" and names(tmp) == "home")
+  local st = assert(Fs.stat(home .. "/a/b/one.txt"))
+  assert(st.size == 12 and st.kind == "file" and (st.mode & 0x180) == 0x180)
+  assert(Fs.rename(home .. "/a", home .. "/c"))
+  assert(read(home .. "/c/b/one.txt") == "first second")
+  assert(not assert(Fs.status(home .. "/a/b")).exists)
+  assert(Fs.remove_tree(home .. "/c"))
+  assert(names(home) == "")
+  assert(volume:unmount(home))
+  assert(names(tmp) == "")
+end
+
+--- What a program wrote is there when the volume is opened again, and only there.
+local function test_a_volume_is_kept_in_one_file(tmp: string)
+  do
+    local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/kept", ("x"):rep(50000)))
+    local file = assert(Fs.create(tmp .. "/v/synced"))
+    assert(file:write("kept"))
+    assert(file:sync())
+    assert(file:close())
+  end
+  assert(names(tmp) == "v.db", names(tmp))
+  assert(not assert(Fs.status(tmp .. "/v/kept")).exists)
+  local again <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(again:mount(tmp .. "/w"))
+  assert(read(tmp .. "/w/kept") == ("x"):rep(50000))
+  assert(names(tmp .. "/w") == "kept synced")
+end
+
+local function test_a_database_of_something_else_is_refused(tmp: string)
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/other.db", { writable = true }))
+    assert(db:exec("CREATE TABLE note (body TEXT)"))
+  end
+  local volume, why = Volume.open(tmp .. "/other.db")
+  assert(volume == nil and why.path == tmp .. "/other.db", tostring(why))
+end
+
+--- Two handles of one volume, as two programs have, see each other's files at once.
+local function test_two_programs_share_a_volume(tmp: string)
+  local one <close> = assert(Volume.open(tmp .. "/v.db"))
+  local two <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(one:mount(tmp .. "/one"))
+  assert(two:mount(tmp .. "/two"))
+  assert(Fs.write(tmp .. "/one/f", ("a"):rep(40000)))
+  local reader <close> = assert(Fs.open_read(tmp .. "/two/f"))
+  assert(reader:read(5) == "aaaaa")
+  -- A file that is replaced stays whole for who has it open.
+  assert(Fs.write(tmp .. "/one/f", "b"))
+  assert(assert(sys.pread(reader.fd, 100000, 0)) == ("a"):rep(40000))
+  assert(read(tmp .. "/two/f") == "b")
+  local left = assert(Fs.open_read(tmp .. "/one/f"))
+  local right = assert(Fs.open_read(tmp .. "/two/f"))
+  assert(sys.flock(left.fd, "exclusive", 0))
+  local got, _, _ = sys.flock(right.fd, "exclusive", 0)
+  assert(not got)
+  assert(left:close())
+  assert(sys.flock(right.fd, "exclusive", 0))
+  assert(right:close())
+end
+
+local function test_a_lock_in_memory_is_held_by_an_open_file(tmp: string)
+  local _volume <close> = mounted(tmp .. "/v")
+  assert(Fs.write(tmp .. "/v/f", ""))
+  local left = assert(Fs.open_read(tmp .. "/v/f"))
+  local right <close> = assert(Fs.open_read(tmp .. "/v/f"))
+  assert(sys.flock(left.fd, "shared", 0))
+  assert(sys.flock(right.fd, "shared", 0))
+  local got, _, _ = sys.flock(right.fd, "exclusive", 0)
+  assert(not got)
+  assert(left:close())
+  assert(sys.flock(right.fd, "exclusive", 0))
+end
+
+local function test_links_lead_within_out_of_and_back_to_a_volume(tmp: string)
+  local _volume <close> = mounted(tmp .. "/v")
+  assert(Fs.write(tmp .. "/outside", "out"))
+  assert(Fs.mkdirs(tmp .. "/v/d/e"))
+  assert(Fs.write(tmp .. "/v/d/f", "in"))
+  assert(Fs.symlink("d", tmp .. "/v/near"))
+  assert(Fs.symlink(tmp .. "/outside", tmp .. "/v/far"))
+  assert(Fs.symlink("../outside", tmp .. "/v/up"))
+  assert(Fs.symlink("loop", tmp .. "/v/loop"))
+  assert(read(tmp .. "/v/near/f") == "in" and read(tmp .. "/v/near/../d/e/../f") == "in")
+  assert(read(tmp .. "/v/far") == "out" and read(tmp .. "/v/up") == "out")
+  assert(Fs.absolute(tmp .. "/v/near/e") == assert(Fs.absolute(tmp)) .. "/v/d/e")
+  local looped, why = Fs.read(tmp .. "/v/loop")
+  assert(looped == nil and why.errno == sys.ELOOP, tostring(why))
+  -- Through a link to a missing file, the file is made.
+  assert(Fs.symlink("d/new", tmp .. "/v/dangling"))
+  local file <close> = assert(Fs.open_write(tmp .. "/v/dangling"))
+  assert(file:write("made"))
+  assert(read(tmp .. "/v/d/new") == "made")
+end
+
+--- A relative path starts at a directory of the volume once that is the current one.
+local function test_the_current_directory_can_be_in_a_volume(tmp: string)
+  local before = assert(sys.getcwd())
+  local real = assert(Fs.absolute(tmp))
+  local volume <close> = mounted(tmp .. "/v")
+  assert(Fs.mkdirs(tmp .. "/v/d"))
+  assert(Fs.write(tmp .. "/outside", "out"))
+  assert(sys.chdir(tmp .. "/v/d"))
+  assert(sys.getcwd() == real .. "/v/d")
+  assert(Fs.write("here", "relative"))
+  assert(read(tmp .. "/v/d/here") == "relative" and read("../../outside") == "out")
+  assert(sys.chdir("../.."))
+  assert(read("outside") == "out" and read("v/d/here") == "relative")
+  assert(sys.chdir("v"))
+  assert(volume:close())
+  assert(sys.getcwd() == real)
+  assert(sys.chdir(before))
+end
+
+--- Where standard output is a file of a volume, what is written to it goes there, and it is put back.
+local function test_a_descriptor_is_copied_onto_another(tmp: string)
+  local _volume <close> = mounted(tmp .. "/v")
+  local target = assert(sys.open(tmp .. "/plain", sys.O_RDWR | sys.O_CREAT))
+  local kept = assert(sys.dup(target))
+  local file = assert(sys.open(tmp .. "/v/f", sys.O_WRONLY | sys.O_CREAT))
+  assert(sys.dup2(file, target))
+  assert(sys.write(file, "one "))
+  assert(sys.close(file))
+  assert(sys.write(target, "two"))
+  assert(read(tmp .. "/v/f") == "one two")
+  assert(sys.dup2(kept, target))
+  assert(sys.write(target, "three"))
+  assert(sys.close(target))
+  assert(sys.close(kept))
+  assert(read(tmp .. "/v/f") == "one two" and read(tmp .. "/plain") == "three")
+end
+
+--- Closing a volume closes its files and leaves the system's functions as they were.
+local function test_a_closed_volume_leaves_nothing(tmp: string)
+  local open, close = sys.open, sys.close
+  local volume = mounted(tmp .. "/v")
+  assert(sys.open ~= open)
+  local file <close> = assert(Fs.open_write(tmp .. "/v/f"))
+  assert(volume:close())
+  assert(volume:close())
+  assert(sys.open == open and sys.close == close)
+  local wrote, why = file:write("x")
+  assert(not wrote and why.errno == sys.EBADF, tostring(why))
+  local again, closed = volume:mount(tmp .. "/v")
+  assert(not again and closed.path == tmp .. "/v", tostring(closed))
+end
+
+local function test_a_mount_needs_a_directory_above_it(tmp: string)
+  local volume <close> = assert(Volume.memory())
+  local cases: {{string | integer}} = {
+    { tmp .. "/no/v", sys.ENOENT }, { "relative", sys.EINVAL }, { "/", sys.EINVAL },
+  }
+  for _, case in ipairs(cases) do
+    local done, why = volume:mount(tostring(case[1]))
+    assert(not done and why.errno == case[2], tostring(why))
+  end
+  local gone, why = volume:unmount(tmp .. "/v")
+  assert(not gone and why.path == tmp .. "/v", tostring(why))
+end
+
+--- A volume within another, and a removed tree with its rows.
+local function test_a_volume_can_be_mounted_in_a_volume(tmp: string)
+  local outer <close> = mounted(tmp .. "/v")
+  local inner <close> = mounted(tmp .. "/v/in")
+  assert(Fs.write(tmp .. "/v/in/f", "inner"))
+  assert(names(tmp .. "/v") == "in")
+  local moved, why = Fs.rename(tmp .. "/v/in/f", tmp .. "/v/f")
+  assert(not moved and why.errno == sys.EXDEV, tostring(why))
+  assert(inner:close())
+  assert(names(tmp .. "/v") == "")
+  assert(outer:close())
+end
+
+--- A repository in a volume: cosmic.git writes and reads it as it does one on a disk.
+local function test_git_works_in_a_volume(tmp: string)
+  local _volume <close> = mounted(tmp .. "/v")
+  local repo = assert(Git.init(tmp .. "/v/repo"))
+  local person: Git.Person = { name = "V", email = "v@example.com", time = 1, tz = "+0000" }
+  assert(Fs.write(tmp .. "/v/repo/a.txt", "a\n"))
+  assert(repo:add({ "a.txt" }))
+  local commit = assert(repo:commit({ message = "first", author = person, committer = person }))
+  assert(#tostring(commit) > 0)
+  assert(repo:commit_info(commit))
+end
+
+local function test_a_file_is_hashed_and_copied_out(tmp: string)
+  local _volume <close> = mounted(tmp .. "/v")
+  assert(Fs.mkdirs(tmp .. "/v/d"))
+  assert(Fs.write(tmp .. "/v/d/f", ("ab"):rep(30000), 0x1ed))
+  assert(Fs.symlink("f", tmp .. "/v/d/l"))
+  assert(Hash.file("sha256", tmp .. "/v/d/f") == Hash.sha256(("ab"):rep(30000)))
+  assert(Fs.copy_tree(tmp .. "/v/d", tmp .. "/out"))
+  assert(Fs.copy_tree(tmp .. "/out", tmp .. "/v/back"))
+  assert(read(tmp .. "/v/back/l") == ("ab"):rep(30000))
+  assert(assert(Fs.stat(tmp .. "/v/back/f")).mtime_ns == assert(Fs.stat(tmp .. "/v/d/f")).mtime_ns)
+  assert((assert(Fs.stat(tmp .. "/out/f")).mode & 0x1ff) == 0x1ed)
+end

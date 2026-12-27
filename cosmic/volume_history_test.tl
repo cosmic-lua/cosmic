@@ -1,0 +1,188 @@
+--- The snapshots of a [`cosmic.volume`]: what they show, what differs from them, and the way back.
+
+local Fs = require("cosmic.fs")
+local Fuzz = require("cosmic.fuzz")
+local Hash = require("cosmic.hash")
+local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
+local Volume = require("cosmic.volume")
+
+--- Every file beneath `root`, with what it is, a line for each.
+local function tree(root: string): string
+  local lines: mut {string} = {}
+  local function walk(path: string)
+    local names = assert(Fs.list(root .. path))
+    for _, name in ipairs(names) do
+      local whole = path .. "/" .. name
+      local st = assert(sys.lstat(root .. whole))
+      local holds = if st.kind == "file" then assert(Fs.read(root .. whole)) elseif st.kind == "link" then
+        assert(Fs.readlink(root .. whole)) else "" end
+      local shown = if #holds > 40 then Hash.hex_sha256(holds) else holds end
+      lines[#lines + 1] = ("%s %o %d %d %s"):format(whole, st.mode, st.mtime_ns, #holds, shown)
+      if st.kind == "dir" then walk(whole) end
+    end
+  end
+  walk("")
+  return table.concat(lines, "\n")
+end
+
+local function told(changes: {Volume.Change}): string
+  local lines: mut {string} = {}
+  for _, change in ipairs(changes) do
+    lines[#lines + 1] = change.what .. " " .. change.path .. (if change.from ~= nil then " from " .. change.from else "" end)
+  end
+  return table.concat(lines, ", ")
+end
+
+local function test_a_volume_goes_back_and_forward(tmp: string)
+  local home = tmp .. "/v"
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount(home))
+  assert(Fs.mkdirs(home .. "/d"))
+  assert(Fs.write(home .. "/d/kept", "kept"))
+  assert(Fs.write(home .. "/d/changed", "one"))
+  assert(Fs.write(home .. "/removed", "removed"))
+  assert(Fs.write(home .. "/moved", "moved"))
+  assert(Fs.append(home .. "/log", ("a"):rep(40000)))
+  local first = tree(home)
+  local one = assert(volume:snapshot("first"))
+  assert(told(assert(volume:changes(one.id))) == "")
+  assert(Fs.write(home .. "/d/changed", "two"))
+  assert(Fs.remove(home .. "/removed"))
+  assert(Fs.rename(home .. "/moved", home .. "/d/elsewhere"))
+  assert(Fs.write(home .. "/added", "added"))
+  assert(Fs.append(home .. "/log", "b"))
+  assert(Fs.mkdirs(home .. "/new"))
+  local second = tree(home)
+  local changes = told(assert(volume:changes(one.id)))
+  assert(changes == "added /added, changed /d/changed, moved /d/elsewhere from /moved, changed /log, added /new, removed /removed",
+    changes)
+  local undo = assert(volume:restore(one.id))
+  assert(tree(home) == first, tree(home))
+  assert(told(assert(volume:changes(one.id))) == "", told(assert(volume:changes(one.id))))
+  assert(volume:restore(undo.id))
+  assert(tree(home) == second, tree(home))
+  local names: mut {string} = {}
+  for _, snapshot in ipairs(assert(volume:snapshots())) do
+    names[#names + 1] = snapshot.name
+  end
+  assert(#names == 3 and names[1] == "first" and names[2] == "before a return to snapshot 1", table.concat(names, ", "))
+end
+
+local function test_a_snapshot_is_mounted_beside_the_volume(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.mkdirs(tmp .. "/v/d"))
+  assert(Fs.write(tmp .. "/v/d/f", "then"))
+  local before = tree(tmp .. "/v")
+  local taken = assert(volume:snapshot())
+  assert(Fs.write(tmp .. "/v/d/f", "now"))
+  assert(Fs.write(tmp .. "/v/new", "now"))
+  local past <close> = assert(volume:at(taken.id))
+  assert(past:mount(tmp .. "/past"))
+  assert(tree(tmp .. "/past") == before, tree(tmp .. "/past"))
+  local wrote, why = Fs.write(tmp .. "/past/d/f", "changed")
+  assert(not wrote and why.errno == 30, tostring(why))
+  assert(Fs.read(tmp .. "/v/d/f") == "now")
+  local none, missing = volume:at(taken.id + 1)
+  assert(none == nil and tostring(missing):find("no snapshot", 1, true) ~= nil, tostring(missing))
+end
+
+--- A volume with many snapshots, after random changes, drops and returns, shows at each what was there when it was taken.
+local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
+  local runs = 0
+  return Fuzz.target({
+    name = "volume snapshots",
+    gen = function(src: Fuzz.Source): string
+      local calls: mut {string} = {}
+      repeat
+        calls[#calls + 1] = ("%s %s %s %d"):format(
+          Fuzz.pick(src, { "write", "write", "put", "put", "remove", "move", "link", "cut", "take", "take", "drop", "restore" }),
+          Fuzz.pick(src, { "a", "b", "d/a", "d/b", "d/e/a" }), Fuzz.pick(src, { "a", "b", "d/a", "d/b", "e" }), src:int(0, 40000))
+      until not Fuzz.more(src, #calls, 40)
+      return table.concat(calls, "\n")
+    end,
+    check = function(input: string): boolean, string
+      runs = runs + 1
+      local path = ("%s/%d.db"):format(tmp, runs)
+      local root = ("%s/v%d"):format(tmp, runs)
+      -- One in memory forgets a removed file at once, and shows its past only by going back to it.
+      local in_memory = #input % 2 == 0
+      local volume <close> = assert(if in_memory then Volume.memory() else Volume.open(path) end)
+      assert(volume:mount(root))
+      assert(Fs.mkdirs(root .. "/d/e"))
+      local ids: mut {integer} = {}
+      local trees: mut {integer: string} = {}
+      for call, one, two, number in input:gmatch("(%l+) (%S+) (%S+) (%d+)") do
+        local n = math.tointeger(tonumber(number)) or 0
+        local file, other = root .. "/" .. one, root .. "/" .. two
+        if call == "write" then
+          local _, _ = Fs.write(file, number:rep(n // 5 + 1))
+        elseif call == "put" then
+          local fd, _, _ = sys.open(file, sys.O_WRONLY | sys.O_CREAT)
+          if fd ~= nil then
+            assert(sys.lseek(fd, n, sys.SEEK_SET))
+            assert(sys.write(fd, number))
+            assert(sys.close(fd))
+          end
+        elseif call == "cut" then
+          local fd, _, _ = sys.open(file, sys.O_WRONLY)
+          if fd ~= nil then
+            assert(sys.ftruncate(fd, n))
+            assert(sys.close(fd))
+          end
+        elseif call == "remove" then
+          local _, _ = Fs.remove(file)
+        elseif call == "move" then
+          local _, _ = Fs.rename(file, other)
+        elseif call == "link" then
+          local _, _ = Fs.symlink(two, file)
+        elseif call == "take" then
+          local taken = assert(volume:snapshot())
+          ids[#ids + 1] = taken.id
+          trees[taken.id] = tree(root)
+        elseif #ids > 0 then
+          local id = ids[n % #ids + 1]!
+          if call == "drop" then
+            assert(volume:drop(id))
+            table.remove(ids, n % #ids + 1)
+          else
+            local was = tree(root)
+            local undo = assert(volume:restore(id))
+            if tree(root) ~= trees[id] then
+              return false, "a return to " .. tostring(id) .. " gave\n" .. tree(root) .. "\nnot\n" .. trees[id]!
+            end
+            Fuzz.label("restored")
+            ids[#ids + 1] = undo.id
+            trees[undo.id] = was
+          end
+        end
+      end
+      if in_memory then
+        for _, id in ipairs(ids) do
+          assert(volume:restore(id))
+          if tree(root) ~= trees[id] then
+            return false, "at last " .. tostring(id) .. "\n" .. tree(root) .. "\nnot\n" .. trees[id]!
+          end
+        end
+        return true, ""
+      end
+      for _, id in ipairs(ids) do
+        local past <close> = assert(volume:at(id))
+        assert(past:mount(root .. "-then"))
+        local then_ = tree(root .. "-then")
+        if then_ ~= trees[id] then
+          return false, "at " .. tostring(id) .. "\n" .. then_ .. "\nnot\n" .. trees[id]!
+        end
+      end
+      for _, id in ipairs(ids) do
+        assert(volume:drop(id))
+      end
+      assert(volume:close())
+      local db <close> = assert(Sqlite.open(path))
+      local kept = assert(db:one("SELECT (SELECT count(*) FROM file_was) + (SELECT count(*) FROM piece_was)")):integer(1)
+      return kept == 0, tostring(kept) .. " rows are kept for no snapshot"
+    end,
+    requires = { "restored" },
+  })
+end
