@@ -1,8 +1,8 @@
 # a shell in cosmic
 
-`cosmic sh` is a shell with its commands in it. `ls`, `grep`, `sed`,
+`cosmic sh` is a shell with its commands built in. `ls`, `grep`, `sed`,
 `awk`, `tar` and about 120 others are part of cosmic, so a script that
-uses them runs the same on every machine, also where none of them is
+uses them runs the same on every machine, even where none of them are
 installed.
 
 ```text
@@ -11,64 +11,67 @@ cosmic sh -c 'ls | wc -l'       one line
 cosmic sh build.sh all          a file, with a word for it
 ```
 
-At the prompt, `help` lists the commands and `help sort` describes one. At a
-terminal its line has the keys of `cosmic repl`: the arrows move in it and bring
-back the lines before, and Tab ends the name of a command or a file.
+At the prompt, `help` lists the commands and `help sort` describes one.
+At a terminal, the prompt uses the same keys as `cosmic repl`. The arrow
+keys move along the line and recall earlier lines, and Tab completes a
+command or file name.
 
 ## which command runs
 
-A name is looked up in this order:
+The shell looks up a name in this order:
 
 1. a function or an alias of the script;
 2. a command of the shell itself, such as `cd`, `read` or `test`;
 3. one of cosmic's own commands, such as `ls`;
 4. a program on `PATH`.
 
-So `ls` is always cosmic's. A path runs the machine's: `/bin/ls`.
-`type NAME` says which one a name is. `cosmic` in a script is the
-binary that runs the shell. `git` is the machine's, or `cosmic git` where
-there is none.
+Because of this order, `ls` is always cosmic's. Use a path such as
+`/bin/ls` to run the machine's program. `type NAME` shows which one a
+name is. `cosmic` in a script is the binary that runs the shell. `git`
+runs the machine's `git`, or `cosmic git` if the machine has none.
 
 ## the language
 
-It is that of a POSIX shell: variables, quotes, `$(…)`, `$((…))`, globs,
-pipes, `<`, `>`, `<<`, `&&`, `||`, `&`, `if`, `for`, `while`, `case`,
-functions, `trap`, `set -e`, `set -u`. From bash it takes `[[ … ]]`, `<<<`,
-`((…))`, `|&`, `&>`, `$'…'`, `${x/a/b}`, `${x:1:2}`, `+=`, `local` and
-`set -o pipefail`.
+The language is a POSIX shell: variables, quotes, `$(…)`, `$((…))`,
+globs, pipes, `<`, `>`, `<<`, `&&`, `||`, `&`, `if`, `for`, `while`,
+`case`, functions, `trap`, `set -e` and `set -u`. From bash it adds
+`[[ … ]]`, `<<<`, `((…))`, `|&`, `&>`, `$'…'`, `${x/a/b}`,
+`${x:1:2}`, `+=`, `local` and `set -o pipefail`.
 
-It has no arrays, no `<(…)`, no `for ((…))` and no `{a,b}`. A script that uses
-an array, `<(…)` or `for ((…))` is refused with a message. `{a,b}` stays as it is
-written, as in other small shells.
+The shell has no arrays, no `<(…)`, no `for ((…))` and no `{a,b}`. A
+script that uses an array, `<(…)` or `for ((…))` fails with an error
+message. `{a,b}` stays as written, as in other small shells.
 
-Patterns of `grep`, `sed` and `awk` are matched in a time that grows only with
-the text, and so a pattern cannot refer back to a group: `\(a\)\1`
-is refused. Of the ways to match `a|ab`, the first is taken, not the longest.
+`grep`, `sed` and `awk` match patterns in time that grows only with the
+text length. Because of that, a pattern cannot refer back to a group,
+and `\(a\)\1` is refused. In an alternation such as `a|ab`, the first
+alternative that matches is taken, not the longest.
 
 ## jobs, signals and limits
 
-`cmd &` runs a command beside the shell. It has no input. `$!` is a number of the
-shell's own, from 10000001 up, and never that of a process: `kill` and `wait`
-take it, and so they take `%1`, but a program such as `/bin/kill` does not. At
-its end a script waits for its jobs, and a prompt ends them. Ctrl-Z
-stops nothing.
+`cmd &` runs a command in the background with no input. `$!` is a number
+assigned by the shell, from 10000001 up, and never a process ID. `kill`
+and `wait` accept `$!` and `%1`, but a program such as `/bin/kill` does
+not. At its end, a script waits for its jobs. A prompt ends its jobs on
+exit. Ctrl-Z stops nothing.
 
 A signal that ends a script ends its jobs too.
 
-`trap` catches `EXIT`, `HUP`, `INT` and `TERM`. It refuses the signals that it
-cannot catch, such as `USR1`. `trap '' HUP` holds for the shell and not for the
-programs that it starts.
+`trap` catches `EXIT`, `HUP`, `INT` and `TERM`, and refuses signals it
+cannot catch, such as `USR1`. `trap '' HUP` applies to the shell, not to
+the programs the shell starts.
 
-`ulimit` sets the limits of files, sizes, processor time and processes. In a
-subshell they hold for the programs that it starts, and not for cosmic's own
-commands. In the first shell they hold for those too, and a command that goes past
-`-f` or `-t` there ends the shell.
+`ulimit` sets limits on files, sizes, processor time and processes. In a
+subshell, these limits apply to the programs the subshell starts, not to
+cosmic's own commands. In the first shell, they apply to cosmic's
+commands too, and a command that exceeds `-f` or `-t` there ends the
+shell.
 
 ## words for the agent
 
-Once there is a key for a model ([`cosmic agent key`](agent.md)), the prompt at a terminal
-takes plain words too. The sign of the prompt says before Enter where a line goes: `$` is
-the shell, and `✦` is the agent.
+Once a model key is set ([`cosmic agent key`](agent.md)), the terminal
+prompt also accepts plain words. Before you press Enter, the prompt sign
+shows where the line goes: `$` is the shell, and `✦` is the agent.
 
 ```text
 ~ $ cat strs.csv
@@ -76,21 +79,23 @@ cat: strs.csv: No such file or directory
 ~ ✦ why did that fail?
 ```
 
-Ctrl-T turns the sign, and so gives the line to the other one. A
-command is the shell's, and so is a slip of one such as `gti status`. But a sentence may
-begin with the name of a command, as `find the files that changed` does, and it is the agent's. The
-rule guesses, so read the sign.
+Ctrl-T switches the sign, so Enter then gives the line to the other one.
+A command goes to the shell, including a mistyped command such as
+`gti status`. A sentence that starts with a command name, such as
+`find the files that changed`, goes to the agent. Because the rule
+guesses, check the sign.
 
-The words run `cosmic agent ask`, with its sandbox and its cost. Each shell has one
-session, which its next words go on with, and `cosmic agent model haiku` has another model
-answer them. With them go the commands that ran since
-the last ones as they were typed, and the status of each that failed, but not what
-they printed. So type no key or password in a command: `read -s` takes one that is
-neither in the terminal nor in those commands, as [below](#a-key-or-a-password).
+Plain words run `cosmic agent ask`, with its sandbox and its cost. Each
+shell keeps one session across prompts. Run `cosmic agent model haiku`
+to switch to another model. Each prompt also sends the commands you
+typed since the previous prompt and the exit status of each failed
+command. It does not send their output. Do not type a key or password in
+a command. Use `read -s` so the secret stays out of both the terminal
+and the sent commands, as [below](#a-key-or-a-password).
 
-What is pasted with its end of line, or comes all at once, is the shell's, and so are the
-lines of a text that goes on. `set -o nowords`, or `cosmic sh -o nowords`, leaves
-the prompt to commands alone.
+Input pasted with a newline, input that arrives all at once, and
+continuation lines go to the shell. `set -o nowords` or
+`cosmic sh -o nowords` restricts the prompt to commands.
 
 ## a key or a password
 
@@ -101,16 +106,16 @@ terminal's text nor in the history:
 read -s -p 'Token: ' TOKEN; export TOKEN
 ```
 
-What is exported goes to each program that you start from that shell, an
-agent too: `unset TOKEN` ends that. For one program alone, leave the
-`export` out and write `TOKEN="$TOKEN" program`. A terminal keeps no more
-than 4095 bytes of a line, on macOS 1024. A program in Teal asks by
-itself with [`Terminal.secret`].
+An exported variable goes to every program you start from that shell,
+including an agent. Run `unset TOKEN` to stop sharing it. For one
+program alone, leave `export` out and write `TOKEN="$TOKEN" program`. A
+terminal accepts at most 4095 bytes per line (1024 on macOS). A Teal
+program reads a secret directly with [`Terminal.secret`].
 
 ## what a command does not do
 
-A command refuses an option that it does not have, and `help NAME` lists
-those that it has. Some faces differ from the GNU ones:
+A command refuses unknown options, and `help NAME` lists the options it
+supports. Some commands differ from GNU:
 
 - `find -execdir` takes one file at a time, not `+`;
 - `tar` packs a file with two names twice;
@@ -119,8 +124,9 @@ those that it has. Some faces differ from the GNU ones:
 
 ## in a web page
 
-A cosmic program built as WebAssembly has the same shell. What the page's
-system does not have, a command says: files there have no links or owners,
-there is no `umask`, and `ps` and `free` have nothing to read.
+A cosmic program built as WebAssembly has the same shell. When the
+page's environment lacks a feature, the command reports it: files have
+no links or owners, there is no `umask`, and `ps` and `free` have
+nothing to read.
 
 [`Terminal.secret`]: ../../cosmic/terminal.tl

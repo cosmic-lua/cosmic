@@ -9,11 +9,11 @@ a hole fails this doc until the hole moves to [closed](#closed).
 
 A program that passes the checker is meant to hold no value that breaks
 its declared type. The holes here are where that is known to be false.
-The checker takes three things without proof, and each can hide more:
-the declarations of the bindings of C, those of the Lua library
+The checker trusts three things without proof, and each can hide more
+holes: the C binding declarations, the Lua library declarations
 ([`lang/stdlib.d.tl`], [`lang/prelude.d.tl`]), and the findings that the
 tree's markers hold. A program needs no marker to meet a false
-declaration, so one that is known has a section.
+declaration, so each known false declaration has a section.
 [`doc/design.md`] has the rules of the language.
 
 ## add a hole
@@ -34,15 +34,20 @@ for the hole and nothing else.
 
 ## what a checked run finds
 
-A checked run (`cosmic test --check-types`) finds a false type where a
-test narrowed a place, at a typed parameter, at the declaration of a
-`local` that has a type or takes what a function of the Lua library
-returns, and at most returns and writes of a record's field.
+A checked run (`cosmic test --check-types`) finds a false type in these
+places:
+
+- where a test narrowed a place
+- at a typed parameter
+- at a `local` declaration that has a type or takes what a Lua library
+  function returns
+- at most returns and writes of a record's field
+
 [`doc/testing.md`] has the limits. Of the open programs:
 
-- it reports the computed pattern, and fails nothing.
-- it misses the chunk of `load`, because Lua loaded at run time holds no
-  check.
+- It reports the computed pattern, and fails nothing.
+- It misses the chunk of `load`, because Lua loaded at run time is not
+  checked.
 
 ## open
 
@@ -102,13 +107,14 @@ string
 
 ### a loop fills an optional parameter that a type hides
 
-A `for` calls its iterator with the state and the last first value, also
-where the iterator is declared to take nothing. So a function with an
-optional second parameter is no `function(): T?`, unless the parameter
-takes what the function answers. A type whose one parameter takes no nil
-may hide a second, so a loop over a value of it is refused, a function
-`M.step` of a module among them. A loop over a `local function`, or over
-a `local` given a function literal and no type, sees each parameter.
+A `for` loop calls its iterator with the state and the last first value,
+even when the iterator is declared to take nothing. So a function with
+an optional second parameter is not a `function(): T?` unless that
+parameter takes what the function returns. A function type whose one
+parameter takes no nil may hide a second parameter, so a loop over a
+value of that type is refused, including a module function `M.step`. A
+loop over a `local function`, or over a `local` given a function literal
+with no type, sees each parameter.
 
 ```teal file=hidden_parameter.tl
 local n = 0
@@ -155,10 +161,10 @@ integer
 ### a coroutine is sent nothing
 
 `coroutine.yield` is dynamically scoped, so what a coroutine yields and
-returns is `any`. The declarations let no program send a value in: a
-body with an optional parameter is a `function()`, and the value would
-fill that parameter whatever its type. A body reads the locals around
-it.
+returns is `any`. The declarations do not let a program send a value in.
+A body with an optional parameter is a `function()`, so a sent value
+would fill that parameter regardless of its type. A body reads the
+locals around it.
 
 ```teal file=coroutine_sent.tl
 local co = coroutine.create(function(first?: string)
@@ -193,11 +199,11 @@ true
 
 ### a fixed field is a view of a field that changes
 
-The record of a literal with no type has a `mut` field where the program
-assigns one. A test of a fixed field holds across a call. So where the
-type of the field may be tested (a union, an optional or an enum), such
-a record is not below one that declares the field fixed: the call could
-write another member through the literal's own name.
+An untyped record literal has a `mut` field wherever the program assigns
+to that field. A test of a fixed field holds across a call. When the
+field's type can be tested (a union, an optional or an enum), such a
+record is not a subtype of one that declares the field fixed. Otherwise,
+the call could write another member through the literal's own name.
 
 ```teal file=fixed_view.tl
 local record Job
@@ -268,9 +274,9 @@ function
 
 ### table.unpack spreads nil for a range outside the array
 
-The values of `table.unpack` with a range are each a `T?`, but for a
-range that the checker can place within the array. So the array below,
-unpacked from 0, is refused where a `...: integer` takes it.
+Each value returned by `table.unpack` with a range is a `T?`, except
+when the checker can place the range within the array. So the array
+below, unpacked from 0, is refused where `...: integer` is expected.
 
 ```teal file=unpack_range.tl
 local function kinds(...: integer)
@@ -358,9 +364,9 @@ number	string
 
 ### a comparator of table.sort that shortens the array is given nil
 
-Lua takes the length of the list once and sorts in place. So a
-comparator that took elements away was given nil. `table.sort` now sorts
-a copy and writes it back.
+Lua takes the length of the list once and sorts in place, which would
+pass nil to a comparator that removes elements. To prevent that,
+`table.sort` sorts a copy and writes it back.
 
 ```teal file=sort_shrinks.tl
 local xs: mut {integer} = { 4, 3, 2, 1 }
@@ -445,12 +451,13 @@ cosmic iterator_values.tl # exits 4
 ### a field of a module is read and never given
 
 A record used as a value, such as a module, is a table that its module
-fills: `Limits.most = 8` or `function Limits.of(...)`. A declared field
-that no such statement gave was read as its type, and was nil. A read of
-it is refused, and so is a read that runs before the statement. The
-statement is one of the module itself, not of a block or a function,
-which may not run. For a record declared in a block or a function, any
-statement counts, and no read before it is refused.
+fills with statements like `Limits.most = 8` or
+`function Limits.of(...)`. Reading a declared field that no such
+statement assigns is refused, because the field would be nil. Reading it
+before the assignment runs is also refused. The assignment must be at
+the module level, not inside a block or a function, which may not run.
+For a record declared in a block or a function, any assignment counts,
+and reads before it are not refused.
 
 ```teal file=static_field.tl
 local record Limits

@@ -1,179 +1,261 @@
 # landing and pins
 
-what happens to a pull request once it is open, and how the pins move.
-[`doc/contributing.md`] holds what a change needs before that.
+This guide explains what happens to a pull request once it is open, and
+how the pins move. [`doc/contributing.md`] holds what a change needs
+before that.
 
 ## trains
 
-main moves only to a commit whose `ci` check passed, and only a train's
-push reports one before the commit lands. a train is a branch `train/N`
-on main's tip that holds several reviewed changes, one merge commit each. its
-push runs the train's tests once for all of them ([`.github/workflows/ci.yml`]);
-when they pass, main moves to that very commit. GitHub then marks each pull request in
-it as merged, so one that is closed did not land. train.yml builds and lands the trains, from the pull requests
-that are ready and whose checks passed ([`internal/ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
-locally, are the branch's.
+main moves only to a commit whose `ci` check passed. Only a train push
+reports `ci` before a commit lands. A train is a branch `train/N` on
+main's tip that holds several reviewed changes, one merge commit each.
+Pushing the train runs the train tests once for all of its changes
+([`.github/workflows/ci.yml`]). When the tests pass, main moves to that
+commit. GitHub then marks each pull request in the train as merged, so a
+pull request that is closed did not land. train.yml builds and lands
+trains from pull requests that are ready and have passing checks
+([`internal/ci/train.tl`]). A push to any other branch runs no CI. The
+checks run locally are the branch's checks.
 
-a pull request runs four jobs. `check` runs `cosmic check` of what it
-changed, with the checks spanning files over the whole tree, and what of the change's tests the native suite does not say
-([`internal/ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
-with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
-regressions, and those tests of the checked core that load what the change changed.
-`linux-x86_64-1of2` and `linux-x86_64-2of2` run a half each of the native suite, which stands on main's verdicts and
-so runs only the tests the change reaches. each shows its own failures, whatever the other found. its last check is named `gate`,
-not `ci`, since these jobs are not enough to move main. a train takes a pull
-request that is ready once `gate` is green, so one that was reviewed before its push is
-opened ready; one still to be reviewed is opened with `--draft`. the trains comment on it only
-where one failed or could not take it, and the
-comment says why. where it puts the head off, push a fix, and it boards
-again. joining a train and landing leave no comment: the train's merge commit names the
-pull request. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects, the change at fault in it is looked for or it stands on another train that still runs, and the others board the next. do not merge it by the button, and do not turn auto-merge
-on. a next PR may start from this one's branch: once this one has landed, it shows its own changes alone.
+A pull request runs four jobs:
 
-main's own line is its first parents, one merge a pull request: read it with `git log --first-parent`, and
-search it with `git bisect start --first-parent`. to take a pull request back, `git revert -m 1` its merge. git
-then holds its commits for merged, so to land it again, revert that revert first.
+- `check` runs `cosmic check` on what the pull request changed, with
+  cross-file checks over the whole tree. It also runs the changed tests
+  that the native suite does not cover
+  ([`internal/ci/changed_tests.tl`]): the changed test modules with
+  `--check-types` and with `COSMIC_TEST_SANDBOX=0`.
+- `product` runs linux-x86_64's assemble and regressions, plus the
+  checked-core tests that load what the pull request changed.
+- `linux-x86_64-1of2` and `linux-x86_64-2of2` each run half of the
+  native suite. They reuse main's verdicts and run only the tests the
+  change reaches. Each job shows its own failures, regardless of what
+  the other finds.
 
-a change under .github/workflows/ is put off with a comment, since the App that
-pushes a train may not push one. land it by hand, from a clone, as someone who may
-push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
+The final check on a pull request is named `gate`, not `ci`, because
+these jobs are not enough to move main. A train takes a ready pull
+request once `gate` passes. Open a pull request as ready if it was
+reviewed before pushing; open it with `--draft` if it still needs
+review.
+
+The train workflow comments on a pull request only when a train fails or
+cannot take it, and the comment explains why. If the workflow puts the
+head commit off, push a fix and the pull request boards again. Joining a
+train and landing leave no comment because the train's merge commit
+names the pull request.
+
+To keep a change from landing, make the pull request a draft again. The
+next run of the train action drops that train unless one of these holds:
+
+- the train holds suspects
+- the action is looking for the failing change in the train
+- the train stands on another train that still runs
+
+The other pull requests then board the next train. Do not merge a pull
+request with the GitHub button, and do not turn on auto-merge. You can
+start a follow-up pull request from an open pull request's branch; once
+the first pull request lands, the follow-up shows only its own changes.
+
+main's history follows its first parents, with one merge commit per pull
+request. Read it with `git log --first-parent`, and search it with
+`git bisect start --first-parent`. To revert a pull request, run
+`git revert -m 1` on its merge commit. Git still treats the original
+commits as merged, so to land the change again, revert that revert
+first.
+
+A change under .github/workflows/ is put off with a comment because the
+App that pushes trains cannot push workflow changes. Land it by hand
+from a clone as someone who can push to main, with `GH_TOKEN` set
+(`export GH_TOKEN=$(gh auth token)`):
 
     bin/cosmic cmd/ci/main.tl train-by-hand 123 124
     bin/cosmic cmd/ci/main.tl train-by-hand train/hand-123-124-1797912345
 
-the first builds a train of the ready, green pull requests it names, on the
-running train if no test of it has failed and it holds no suspects of a failed one, pushes it, which starts its tests, and prints
-its name. the second, once they passed, moves main to it: only where `ci`
-passed on that very commit, main did not move to anything else, and each pull request in it
-is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
-again. never push to main in any other way: GitHub does not stop an
-admin's push of an untested commit. land it as soon as it passed and the train it
-stands on, if any, landed: the others wait for it some five minutes more, and one that
-lands first means that yours is to be built again. while its tests run no new train
-starts, but one that already runs beside it lands if it passes. where it fails, the train action runs its failed jobs
-again once, as soon as the train it stands on, if any, landed, unless one test failed in two jobs, the tree does not build or a pull request in it was pushed to since;
-cancel that run to let others go before it ends.
+The first command builds a train from the ready, green pull requests you
+list. If a train is already running, has no failed tests, and holds no
+suspects from a failed train, the new train builds on top of it. The
+command pushes the train to start its tests and prints the train name.
 
-on a failure, find the cause, fix it in the worktree, re-run the checks
-and push. never skip or disable a test to get green.
+Once the tests pass, the second command moves main to the train commit,
+never by force. It succeeds only when all of these hold:
 
-a push to a pull request does not stop the train it is on: the tested commit
-lands, and the pull request stays open for the rest. to stop a train that would land a fault, make the
-pull request a draft.
+- `ci` passed on that exact commit
+- main has not moved to another commit
+- each pull request in the train is open, is not a draft, and still
+  holds the tested commit
 
-a train runs every Linux leg's native suite, linux-x86_64's
-assemble and regressions, and the format check of
-what its changes touched. of the checked suite and the checked narrowing run
-it runs one share of four, the next train the next, and the whole checked
-suite where a change reaches the core's build ([`internal/ci/train_suites.tl`]). the
-other legs' regressions and the product suite run in the daily run and before
-a prerelease. a pull request that changes how a program
-starts, spawns a child or is sandboxed (the paths
-[`.github/workflows/macos.yml`] lists) also runs the native suite on macOS,
-about 25 minutes, and no train takes it until that passed. where main itself
-fails there, wait for its fix, merge main and push. no train runs
-macOS, so another failure only macOS shows turns main's next prerelease red
-after the change lands; fix it, or revert the change, at once. what else
-macOS may handle otherwise (what the core is built from, vendored code and
-the zig pin among it, code that names macOS, the launcher, the product or its
-fixtures) runs CI on its branch first, with macOS: a manual run
-(`workflow_dispatch` on the branch, from the Actions tab or
-`gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
-daily run does. without `macos` a branch's manual run runs no macOS.
-while you work on it, run only the tests you need there:
+If the command refuses, it says why; build the train again. Never push
+to main in any other way, because GitHub does not stop an admin from
+pushing an untested commit.
+
+Land the train as soon as its tests pass and any train it stands on has
+landed. Other trains wait about five minutes for it; if another train
+lands first, you must build yours again. While your train's tests run,
+no new train starts, but a train already running beside it still lands
+if it passes.
+
+If your train fails, the train action runs its failed jobs again once,
+as soon as any train it stands on has landed. It skips the rerun if any
+of these hold:
+
+- one test failed in two jobs
+- the tree does not build
+- a pull request in the train received a new push since
+
+Cancel that rerun to let other trains go before it ends.
+
+On a failure, find the cause, fix it in your worktree, re-run the
+checks, and push. Never skip or disable a test to get green.
+
+Pushing to a pull request does not stop the train it is on. The tested
+commit lands, and the pull request stays open for the remaining commits.
+To stop a train that would land a fault, make the pull request a draft.
+
+A train runs every Linux leg's native suite, linux-x86_64's assemble and
+regressions, and the format check on touched files. For the checked
+suite and the checked narrowing run, each train runs one quarter and the
+next train runs the next quarter. If a change reaches the core's build,
+the train runs the whole checked suite
+([`internal/ci/train_suites.tl`]). The other legs' regressions and the
+product suite run in the daily run and before a prerelease.
+
+A pull request that changes how a program starts, spawns a child, or is
+sandboxed (the paths [`.github/workflows/macos.yml`] lists) also runs
+the native suite on macOS. That run takes about 25 minutes, and no train
+takes the pull request until it passes. If main itself fails on macOS,
+wait for a fix, merge main, and push. Because no train runs macOS, any
+other macOS-only failure turns main's next prerelease red after landing;
+fix it or revert the change at once.
+
+If a change touches other areas that macOS may handle differently, run
+CI with macOS on your branch first. These areas include what the core is
+built from (such as vendored code and the zig pin), code that names
+macOS, the launcher, the product, and its fixtures. Start a manual run
+from the Actions tab (`workflow_dispatch`) or with
+`gh workflow run ci.yml --ref <branch> -f macos=true`. That runs what
+main's daily run does. Without `macos`, a manual run on a branch skips
+macOS.
+
+While you work on a fix, run only the tests you need on a platform:
 `gh workflow run tests.yml --ref <branch> -f platform=macos-aarch64 -f tests="cosmic/net_test.tl"`.
-it takes some 5 minutes, and at most 30 of tests. `linux-aarch64`, `alpine-x86_64` and `linux-x86_64` are the
-other platforms, for a test that fails on one of them alone. read
-in its log how many tests ran (`tests passed in`): one that needs what the platform lacks does
-not run, and the run is green.
+This takes about 5 minutes, with at most 30 minutes of tests. The other
+platforms are `linux-aarch64`, `alpine-x86_64`, and `linux-x86_64`, for
+a test that fails on one platform alone. Check the log to see how many
+tests ran (`tests passed in`): a test that needs what the platform lacks
+does not run, and the run still passes.
 
 To read whole public test sets of XML, tar and zip with cosmic and with
 Python, and compare the two, start `format-sets.yml` by hand:
-`gh workflow run format-sets.yml --ref <branch>`. `bin/cosmic test/format_sets/run.tl`
-does the same on your machine, and needs python3 and the network.
+`gh workflow run format-sets.yml --ref <branch>`.
+`bin/cosmic test/format_sets/run.tl` does the same on your machine and
+needs python3 and the network.
 
-to time a change on Linux or macOS runners, start `bench.yml` by hand: see
-[Performance](performance.md).
+To time a change on Linux or macOS runners, start `bench.yml` by hand.
+See [Performance](performance.md).
 
-a train tests each change with the others in it, so it can fail where each
-change passed alone. every job runs, unless two failed the same test, and a suite runs every
-test, so one run names most failures. but where the compiler refuses a
-file of the tree, each job ends at its boot, in minutes, and names the file: each change of
-the train is then built alone on the ones before it, and the first one that does not build is put off. where tests failed,
-they alone run again on each change of the train, in some 5 minutes, and the first one they
-fail with is put off, with a comment; the others ride the next train. where that names none and the train fails again, it is halved until the change that
-fails is alone; where one of them was pushed to since, the rest first ride together once. the other pull requests land meanwhile, on a train of their own. a break in a share of the checked suites may land with a train that ran
-another share, and fail a later one: main is then tested alone, and where it
-fails too, nobody's change is put off. the failed pull requests wait, a comment on them
-says what main fails and what landed since it last passed, and the one that
-repairs main boards before them. a change left out for a conflict, or for
-an error in code it did not touch, has met another change: once that one
-has landed, merge `origin/main` into its branch and fix what the checks
-report. a flake or a runner's loss is not this: find its cause as above.
+A train tests each change with the others in it, so a train can fail
+even when each change passed alone. Every job runs unless two jobs fail
+the same test, and each suite runs every test, so one run identifies
+most failures.
+
+How the train action isolates a failure depends on what broke:
+
+- **Compile failure**: If the compiler refuses a file of the tree, each
+  job ends at boot in minutes and names the file. The action builds each
+  change in the train alone on top of the preceding changes and puts off
+  the first one that does not build.
+- **Test failure**: If tests fail, those tests alone run again on each
+  change in the train (about 5 minutes). The first change that fails is
+  put off with a comment, and the others ride the next train.
+- **Unidentified failure**: If neither step names a culprit and the
+  train fails again, the action halves the train until the failing
+  change is alone. If one of the pull requests received a new push
+  since, the rest first ride together once. Meanwhile, other pull
+  requests land on a train of their own.
+
+A breakage in one quarter of the checked suites can land with a train
+that ran another quarter and fail a later train. When that happens, the
+action tests main alone. If main also fails, nobody's change is put off.
+The failed pull requests wait, a comment on them lists what main fails
+and what landed since it last passed, and the pull request that repairs
+main boards before them.
+
+A change left out for a conflict, or for an error in code it did not
+touch, collided with another change. Once that other change lands, merge
+`origin/main` into the branch of the change that was left out, and fix
+what the checks report. A flake or
+a runner's loss is different: find its cause as described above.
 
 ## moving the driver pin
 
-[`bin/zig`], [`bin/vendor`], `internal/ci/` and the standalone scripts run on the
-release [`internal/ci/cosmic-driver.pin`] names, not on the tree. what a change
-adds reaches them only once the pin moves, and it can only move after
-the change merges and a prerelease that holds it is published. main
-publishes one, `<YYYYMMDD>-<commit>`, from its daily scheduled run and
-from a manual run of `ci` on main, not from each merge
-([`.github/workflows/prerelease.yml`], [`internal/ci/README.md`]). a green push
-starts a manual run where none started in the last six hours, so the
-newest is some hours behind main, and it may name a later commit than
-the merge's own.
+[`bin/zig`], [`bin/vendor`], `internal/ci/` and the standalone scripts
+run on the release [`internal/ci/cosmic-driver.pin`] names, not on the
+tree. A change reaches them only when the pin moves. The pin can move
+only after the change merges and a prerelease carrying it is published.
+main publishes a prerelease, `<YYYYMMDD>-<commit>`, from its daily
+scheduled run and from a manual run of `ci` on main, not on each merge
+([`.github/workflows/prerelease.yml`], [`internal/ci/README.md`]). A
+green push starts a manual run if none started in the last six hours.
+Because of that, the newest prerelease can be some hours behind main and
+may name a later commit than the merge's own.
 
 [`bin/zig`], [`bin/vendor`] and [`bin/verify-codesign`] each run their
-Teal ([`internal/build/zig.tl`], ...) through [`bin/cosmic-bootstrap`], which
-fetches that release once and caches it by digest. [`bin/cosmic`] asks
-[`internal/build/paths.tl`] for the build directory the same way.
-`COSMIC_BOOTSTRAP=<path>` makes [`bin/cosmic-bootstrap`] use another
-cosmic instead, such as the tree's own tool (by its path in the build
-directory, which `bin/cosmic build` prints; [`bin/cosmic`] itself is
-refused), for all of them and for CI's driver step alike.
+Teal ([`internal/build/zig.tl`], ...) through [`bin/cosmic-bootstrap`].
+[`bin/cosmic-bootstrap`] fetches the pinned release once and caches it
+by digest. [`bin/cosmic`] asks [`internal/build/paths.tl`] for the build
+directory the same way. Setting `COSMIC_BOOTSTRAP=<path>` makes
+[`bin/cosmic-bootstrap`] use another cosmic instead for all of those
+scripts and for CI's driver step. You can point it to the tree's own
+tool in the build directory, whose path `bin/cosmic build` prints.
+[`bin/cosmic`] itself is refused.
 
-when a change adds what a `TODO:` waiting on the pin needs, or API those
-scripts would use, open a follow-up once a prerelease holds it. move
-the pin to it with `cosmic release`, giving the commit main merged it as
-(a later release carries it too; with no `--commit` it takes the
-newest):
+If a change adds what a `TODO:` waiting on the pin needs, or adds an API
+those scripts use, open a follow-up once a prerelease holds it. Move the
+pin to that prerelease with `cosmic release`, passing the commit main
+merged the change as. A later release carries it too, and omitting
+`--commit` picks the newest release:
 
 ```text
 bin/cosmic release pin --commit <commit> internal/ci/cosmic-driver.pin
 ```
 
-it writes the pin's three lines (commit, URL and SHA-256) only once the
-binary it downloads has the digest the release records. then take up
-every `TODO:` the release unblocks, which
-`bin/cosmic todos list '"cosmic-driver.pin"'` lists. otherwise say in the PR
-that the pin was left alone.
+It writes the pin's three lines (commit, URL and SHA-256) only after the
+downloaded binary matches the digest the release records. Then address
+every `TODO:` that the release unblocks.
+`bin/cosmic todos list '"cosmic-driver.pin"'` lists them. Otherwise, say
+in the PR that the pin was left alone.
 
-the pin is also the seed a boot compiles the tool's compiler from: a
-`build.zig` step runs the release's `cosmic compile` over the
-files of [`internal/build/seed.txt`] ([`internal/build/seed.tl`] and what it requires), and the
-bridge ([`core/bridge.lua`]) loads the Lua it writes as the boot's first
-stage. The first stage compiles the same files again from the tree (the
-second stage, the tree's own generator applied to the tree's own source), and
-the second stage compiles everything up to [`internal.build.boot`]. The seed's source
-may use only what that release parses; a boot whose seed refuses it fails
-naming the file and line, and the pin must move to a release that parses it.
-the guide examples in `doc/guides/` are checked while the tool boots, with
-the seed's checker, so an example cannot show a checker rule or a language
-change until the pin moves to a release that has it.
-a change to what the generator in [`lang/codegen.tl`] writes also differs from
-the seed, which the bridge refuses unless the change adds `lang/SEED_DIFFERS`
-naming, one a line, each seed source whose Lua differs ([`lang/codegen.tl`], ...):
-source paths, no comments. a difference in a file not listed still fails the
-boot, as does a listed file that does not differ; the pin move that takes a
+The pin is also the seed that a boot compiles the tool's compiler from.
+A `build.zig` step runs the release's `cosmic compile` over the files in
+[`internal/build/seed.txt`] ([`internal/build/seed.tl`] and what it
+requires). The bridge ([`core/bridge.lua`]) loads the resulting Lua as
+the boot's first stage. The first stage compiles the same files again
+from the tree to form the second stage, applying the tree's own
+generator to the tree's own source. The second stage compiles everything
+up to [`internal.build.boot`].
+
+The seed's source may use only what the pinned release parses. If the
+seed refuses it, the boot fails with the file and line, and the pin must
+move to a release that parses it. The guide examples in `doc/guides/`
+are checked during boot with the seed's checker. An example cannot show
+a checker rule or a language change until the pin moves to a release
+that has it.
+
+A change to what the generator in [`lang/codegen.tl`] writes also makes
+the output differ from the seed. The bridge refuses that difference
+unless the change adds `lang/SEED_DIFFERS` listing each seed source
+whose Lua differs ([`lang/codegen.tl`], ...), one source path per line,
+with no comments. A difference in an unlisted file still fails the boot,
+and so does a listed file that does not differ. The pin move to a
 release carrying the change empties the list and removes the file.
-`COSMIC_BOOTSTRAP` names another cosmic for the seed too. a seed that is not
-the pinned release is not held to a listed file that does not differ: the
-tree's own tool as the seed compiles every file as the second stage does, so
-a standing entry would always fail, and the pinned boot (unset
-`COSMIC_BOOTSTRAP`, as CI boots) still refuses it, which removes the entry at
-the pin move. a difference not listed fails the boot under any seed, since
-the tool named can be older than the tree's generator.
+
+`COSMIC_BOOTSTRAP` sets the cosmic binary for the seed too. A seed other
+than the pinned release is not held to listed files that do not differ.
+Using the tree's own tool as the seed compiles every file the same way
+as the second stage, so a standing entry would always fail. The pinned
+boot (with `COSMIC_BOOTSTRAP` unset, as CI runs) still refuses an
+unchanged listed file, which ensures the entry is removed at the pin
+move. An unlisted difference fails the boot under any seed, because the
+named tool can be older than the tree's generator.
 
 [`.github/workflows/ci.yml`]: ../.github/workflows/ci.yml
 [`.github/workflows/macos.yml`]: ../.github/workflows/macos.yml
