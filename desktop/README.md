@@ -250,6 +250,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`clipboard.js`]: ../cmd/cosmic/static/desktop/clipboard.js
 [`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
@@ -278,8 +279,6 @@ token: those go by the browser. The config and the token lie with the node's key
 [`frames.js`]: ../cmd/cosmic/static/desktop/frames.js
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
-[`clipboard.js`]: ../cmd/cosmic/static/desktop/clipboard.js
-[`tests/clipboard.cjs`]: tests/clipboard.cjs
 [`keys.js`]: ../cmd/cosmic/static/desktop/keys.js
 [`layout.js`]: ../cmd/cosmic/static/desktop/layout.js
 [`light.js`]: ../cmd/cosmic/static/desktop/light.js
@@ -306,6 +305,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/clipboard.cjs`]: tests/clipboard.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
