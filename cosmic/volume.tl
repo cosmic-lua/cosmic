@@ -24,11 +24,15 @@
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
 ---   parent, and the same current directory, where that program holds this module, as the `cosmic` tool does. A volume in
 ---   memory is the process's own. A program of the system, such as an editor, does not see the files, though it can have
----   one as a standard stream.
+---   one as a standard stream; started in a directory of a volume, it is in one where it can make no file. One that a
+---   policy holds has no volumes, and does not start in a directory of one.
 --- - There are no hard links, named pipes or devices: to make one fails with EPERM.
 --- - A file belongs to the user that runs the program, and its permission bits are kept but refuse nobody.
 --- - The time of the last access is that of the last change.
---- - A file that is removed while another program has it open can be read there for 10 seconds more.
+--- - A file that one program removes while another has it open can be used there for 10 seconds more.
+---
+--- Files whose names begin as the database's, such as `home.db-lock-7`, hold the locks of the volume's files for other
+--- programs. They are empty, and can go once no program has the volume open.
 ---
 --- The database's tables are `file`, a row for each with its `path`, and `piece`, the bytes, 16 KiB in each row.
 
@@ -193,8 +197,7 @@ local inherited: mut {string: Volume.Open} = {}
 --- this module before its main one where it has that variable (core/main.c).
 local function inherit(text: string)
   local fields = volume_calls.unpacked(text)
-  -- A volume mounted within another comes after it.
-  for i = #fields - 2, 2, -3 do
+  for i = 2, #fields - 2, 3 do
     local directory, path, snapshot = fields[i], fields[i + 1], fields[i + 2]
     if directory == nil or path == nil or snapshot == nil then break end
     local volume = inherited[path .. ":" .. snapshot]

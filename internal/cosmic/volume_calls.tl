@@ -20,7 +20,12 @@ local record Mount
   --- The same with no link on it. A mount whose `directory` leads through a link is in `mounts` under both names.
   resolved: string
   files: VolumeFiles
+  --- Its place in the order of the calls of `mount`: a volume's database may lie in one that was mounted before.
+  turn: integer
 end
+
+--- How often a volume was mounted.
+local turns = 0
 
 --- What a descriptor of a volume is open to. Descriptors that `dup` made share one.
 local class Open
@@ -1211,6 +1216,13 @@ local function rest(fd: integer): (string) | (nil, string)
   return table.concat(parts)
 end
 
+--- Whether the directory `cwd`, or the current one where that is nil, is in a volume.
+local function lies_within(cwd?: string): boolean
+  if cwd == nil then return inside ~= nil end
+  local at, _, _ = place(cwd, "follow")
+  return at ~= nil and at.files ~= nil
+end
+
 local function handed(cwd?: string): Mounts.Handed
   local directory: string? = nil
   local system: string? = nil
@@ -1225,15 +1237,24 @@ local function handed(cwd?: string): Mounts.Handed
     local current, _, _ = here()
     directory = current
   end
-  -- The directory is the volume's: the system has another beneath its name, or none.
-  if directory ~= nil then system = "/" end
+  -- The directory is the volume's, and the system has another beneath its name, or none. A program that knows of no volume
+  -- finds itself in one where nothing can be made, rather than in one that it was not to touch.
+  if directory ~= nil then
+    local empty, _, _ = real.stat("/dev/fd/.")
+    system = if empty ~= nil then "/dev/fd" else "/" end
+  end
   local fields: mut {string} = { directory or "" }
   -- To mount at a name that leads through a link gives the other name too.
   local linked: mut {string: boolean} = {}
   for _, mount in ipairs(mounts) do
     if mount.directory ~= mount.resolved then linked[mount.resolved] = true end
   end
-  for _, mount in ipairs(mounts) do
+  local ordered: mut {Mount} = {}
+  for i, mount in ipairs(mounts) do
+    ordered[i] = mount
+  end
+  table.sort(ordered, function(a: Mount, b: Mount): boolean return a.turn < b.turn end)
+  for _, mount in ipairs(ordered) do
     if linked[mount.directory] == true then continue end
     local source = mount.files.source
     -- One in memory is this process's own.
@@ -1281,12 +1302,13 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
     if mount.resolved == whole then return nil, refused(volume_files.EBUSY) end
   end
   if #mounts == 0 then install() end
-  mounts[#mounts + 1] = { directory = whole, resolved = whole, files = files }
+  turns = turns + 1
+  mounts[#mounts + 1] = { directory = whole, resolved = whole, files = files, turn = turns }
   if clean ~= whole then
-    mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files }
+    mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files, turn = turns }
   end
   table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
-  Mounts.now = { holds = held, same = same, rest = rest, handed = handed }
+  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within }
   return true
 end
 
