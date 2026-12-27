@@ -1329,7 +1329,8 @@ local function refused_as_sent(s: Agent.Session, r: Sessions.Request, said: stri
     local _, _ = Sessions.request(db, id, { ...r, reply = said, ms = (now - started) // Clock.ms(1),
       error = s.provider.explain(r.status, said) })
   end
-  r.started = now // Clock.ms(1)
+  -- Nothing came back of the next one yet.
+  r.started, r.status, r.headers, r.request_id = now // Clock.ms(1), 0, "{}", nil
 end
 
 --- Sends `s`'s conversation once, as `r`, which it fills in with what

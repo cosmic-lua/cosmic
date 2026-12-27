@@ -36,19 +36,21 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and tostring(why):find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1 to 6 is made version 10, with an empty table pushed, which has no table kept, its sessions as they
+--- A database of version 1 to 9 is made version 10, with an empty table pushed, which has no table kept, its sessions as they
 --- were and its requests none of them a summary.
 local function test_an_older_database_is_made_version_10(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
   -- Version 1 had no table kept; version 2 had one, here with a row; from version 4 on it had a table pushed.
-  for version = 1, 6 do
+  for version = 1, 9 do
     local path = tmp .. "/old" .. tostring(version) .. ".db"
     local db = assert(Sessions.open(path))
     local id = assert(Sessions.start(db, "/", "m", 0))
     assert(Sessions.request(db, id, { started = 0, ms = 0, model = "m", effort = "low", max_tokens = 1, betas = "",
       system = "s", status = 200, headers = "{}", shape = "{}" }))
-    assert(db:exec("ALTER TABLE requests DROP COLUMN judge; ALTER TABLE requests DROP COLUMN place; ALTER TABLE sessions DROP COLUMN at_start; ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; " ..
+    assert(db:exec("ALTER TABLE requests DROP COLUMN judge; ALTER TABLE requests DROP COLUMN place; " ..
+        (if version < 9 then "ALTER TABLE sessions DROP COLUMN at_start; " else "" end) ..
+        (if version < 7 then "ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; " else "" end) ..
         (if version < 6 then "DROP TABLE allowed; " else "" end) .. (if version < 5 then "ALTER TABLE requests DROP COLUMN summary; " else "" end) ..
         (if version < 4 then "DROP TABLE pushed; " else "" end) .. (if version == 2 then kept else "" end) .. "PRAGMA user_version = " ..
         tostring(version)))

@@ -326,6 +326,18 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
     assert(try:text(6) == s3.where and (try:text(7):find(drops, 1, true) ~= nil) == (i > 1), try:text(7))
   end
   assert(tries[1]!:text(4):find("different conversation", 1, true) ~= nil and tries[1]!:text(3):find("HTTP 400", 1, true) ~= nil)
+  -- The second one is not answered, as the key is gone by then: it has nothing of what came back for the first.
+  local s5, _, db5 = kept({ bound })
+  local sign, signs = s5.sign, 0
+  s5.sign = function(): ({string: string}) | (nil, Failure)
+    signs = signs + 1
+    if signs > 1 then return nil, Failure.new("the key is gone") end
+    return sign()
+  end
+  assert(not s5:prompt("go"))
+  local unanswered = assert(db5:rows("SELECT status, request_id, headers FROM requests ORDER BY id"))
+  assert(#unanswered == 2 and unanswered[1]!:integer(1) == 400 and unanswered[2]!:integer(1) == 0 and unanswered[2]!:null(2) and
+      unanswered[2]!:text(3) == "{}")
   local s4, a4 = kept({ bound, bound })
   local went, went_why = s4:prompt("go")
   assert(not went and #a4.sent == 2 and tostring(went_why):find("different conversation", 1, true) ~= nil, went_why)
