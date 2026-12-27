@@ -15,7 +15,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
   the file `key`, or, once `cosmic desktop lock` has run, sealed by a passkey ([`lock.js`]) in the file `lock`. So a lock changes these two alone. A store
   from before this that no passkey locks is not opened: the page offers to start over.
-- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and takes what you write. What is said is drawn by an app, [`apps/chat.tl`], which follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
+- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and gives it what you write. An app, [`apps/chat.tl`], has the whole window, with the box of the message, and yours takes its place as that of any window does. It follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
+  The box is the page's ([`message.js`]), and the app only places it: so what the person writes stays whatever the app does, and what they send there is what auto mode hears. [`tests/whose.cjs`] tests it.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
   the question is kept in the window's folder until they say something. The list in its bar holds the models that
   `cosmic agent model` names. The one that is picked answers the next message, and new chats and the terminals' prompts from then on. [`tests/models.cjs`] tests it.
@@ -26,7 +27,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary, for every program and whoever started it: `connect` in `kernel.js`
   has the person say yes to a host before the first connection there, and the page asks before an agent opens a site. `cosmic agent` alone has the hosts of its models
   unasked, and with the keys that the tab keeps: what an agent starts spends none. A redirect that a program meets is asked about too, once for each host that leads elsewhere,
-  as the browser does not say where. No command is refused to an agent. Auto mode is on until `cosmic desktop hosts auto off`: the
+  as the browser does not say where; but what `git` or a token asks of GitHub's API follows it unasked, a push too, as to a repository with a new name. No command is refused to an agent. Auto mode is on until `cosmic desktop hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
   said no to. The page tells the model what the person wrote by a way of its own (`wrote` in `agent.js`), and nothing else that is said in a chat counts as that. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
@@ -36,8 +37,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
   for themselves, and the chat has an Undo. A tailnet, a
   WireGuard relay and `cosmic tailscale serve on` ask the same way, as they bring a network in. A key is typed by the person alone.
-  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
-  and the files' names, and the calls, which are written there once, as types with their descriptions.
+  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a session where it runs, the calls, which are
+  written there once, as types with their descriptions, and the lines that print what is there: the windows, the files, the keys. It holds none of that itself, so it is
+  the same in every window and at each turn, and the provider reads a session from its cache.
 - All use the desktop by the same calls (`open`, `draw`, `shell`, `agent`, … in [`agent.js`]): an agent as
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens,
@@ -70,6 +72,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `desktop.tl` in the home directory is a program of the person's that runs for as long as the desktop is open ([`startup.js`]): it starts once the
   command line has loaded, and again when the file changes, and what it prints goes to the log. It has the rights of any program there. `/dev/keys` ([`keys.js`])
   gives it the keys that it asks for, as events of the kind `key`. A start with `?plain`, or after two that failed, leaves it out. [`tests/startup.cjs`] tests this.
+- `/dev/clipboard` ([`clipboard.js`]) is the clipboard of the person's computer: what is written there is copied, and a read gives what they copied last. The page asks
+  only where the browser wants a press of theirs first; of several copies, the newest alone waits for it. Auto mode reviews an agent's read as it does a connection. [`tests/clipboard.cjs`] tests this.
 - `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
   change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
   for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
@@ -153,13 +157,13 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   [`tests/voice.cjs`] plays the worker, and [`tests/voice-chip.cjs`] measures the real one, by hand.
 - `cosmic agent key github` signs in by the code of cosmic's GitHub App ([`cosmic.agent.github_sign_in`]). github.com lets no page read its
   answers, so the Worker of [`sign_in/relay.tl`] passes them on; it holds no secret and keeps nothing. The token lasts 8 hours, and the tab's own program makes the next one
-  when a `git` needs it. [`tests/git.cjs`] tests this.
+  when one is needed. A program holds a word in place of it, which becomes the token on the way to api.github.com alone. [`tests/git.cjs`] tests this.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
   cannot write one database. Six work at a time, and they write 40 messages
   to one another before the person must do something for them, as each costs money. So an app writes to an agent only after the
-  person pressed a button in it, or Enter in a field, one `agent` or `tell` for each press, which [`views.js`] tells. The program of a chat ends a minute after its last turn, until the next.
+  person pressed a button in it, Enter in a field, or Send in a message, one `agent` or `tell` for each press, which [`views.js`] tells. The program of a chat ends a minute after its last turn, until the next.
 - [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
 - On a phone ([`phone.js`]) one window has the whole screen. Its title bar lies at the bottom, with a button that counts the windows. That
@@ -232,8 +236,8 @@ peer (`--origin` names this page). The relay sees only what WireGuard encrypted.
 tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. The names and addresses of a tailnet that
 the tab is on go to it alone, and those of the config's `DNS` domains to the tunnel alone. A tunnel that takes most
 addresses is one for everything: while it is not up, nothing goes another way, until `cosmic wireguard down`. Not so are
-the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and `git` with a GitHub
-token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
+the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and api.github.com with the
+sign-in: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
 [`tests/wireguard.cjs`] tests it.
 
 [`_redirects`]: ../cmd/cosmic/static/desktop/_redirects
@@ -253,6 +257,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`clipboard.js`]: ../cmd/cosmic/static/desktop/clipboard.js
 [`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
@@ -289,6 +294,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`marks.js`]: ../cmd/cosmic/static/desktop/marks.js
 [`measure.js`]: ../cmd/cosmic/static/desktop/measure.js
+[`message.js`]: ../cmd/cosmic/static/desktop/message.js
 [`net.js`]: ../cmd/cosmic/static/desktop/net.js
 [`phone.js`]: ../cmd/cosmic/static/desktop/phone.js
 [`picture.js`]: ../cmd/cosmic/static/desktop/picture.js
@@ -310,6 +316,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/clipboard.cjs`]: tests/clipboard.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
@@ -340,6 +347,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/voice-chip.cjs`]: tests/voice-chip.cjs
 [`tests/voice.cjs`]: tests/voice.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
+[`tests/whose.cjs`]: tests/whose.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`times.js`]: ../cmd/cosmic/static/desktop/times.js
 [`Ui.surface`]: ../cosmic/ui.tl

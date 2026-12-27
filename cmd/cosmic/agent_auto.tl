@@ -80,6 +80,8 @@ local record Talk
   judge: Judge.Options
   --- What of the person's words the messages lack ([`Judge.Act`]).
   left_out?: string
+  --- Keeps a request of the judge's with those of the session.
+  keep?: function(request: Sessions.Request)
 end
 
 --- The judge of one session.
@@ -172,6 +174,8 @@ local class Judged
       else
         self.asked = self.asked + 1
         verdict = Judge.ask(talk.judge, talk.messages, act)
+        local request, keep_request = verdict.request, talk.keep
+        if request ~= nil and keep_request ~= nil then keep_request(request) end
         -- Cancelled, as the connection ended: what the judge said then is no answer.
         local here, _ = Clock.sleep(0)
         if here == nil then return nil end

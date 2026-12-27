@@ -33,14 +33,9 @@ end
 --- What a program asks of a site by the browser.
 local record Request
   origin: string
-  method: string
   path: string
   --- Its headers, a name in small letters and a value each.
   headers: {{string}}
-  --- What it sends to the GraphQL API of GitHub, "" for any other.
-  query?: string
-  --- Whether it is `git`, started by a terminal's shell for the person.
-  git: boolean
   --- Whether it is an agent, which reaches the models with no question: the keys that go there are the tab's alone then, as
   --- another's would tell its account what the agent read.
   keyed: boolean
@@ -51,8 +46,10 @@ end
 --- A request as the browser is to send it.
 local record Sent
   headers: {{string}}
-  --- Whether a key is in it: it is led nowhere else then.
+  --- Whether the key of a model is in it: it is led nowhere else then.
   secret: boolean
+  --- Whether it goes on with no question to where the site leads: GitHub's API leads to the new name of a repository, and to where it keeps archives and logs.
+  follows: boolean
 end
 
 local record Ways
@@ -60,10 +57,10 @@ local record Ways
   type Request = Request
   type Sent = Sent
   COMPANIES: {Company}
-  --- What `git` holds in place of the token for GitHub.
+  --- What a program holds in place of the token for GitHub.
   GITHUB: string
-  --- The host of the Worker that passes the sign-in to GitHub on ([`desktop.sign_in.relay`]).
-  SIGN_IN: string
+  --- Where that token goes, and nowhere else.
+  GIT_API: string
 end
 
 Ways.COMPANIES = {
@@ -80,8 +77,7 @@ Ways.COMPANIES = {
     under = true, headers = {} },
 }
 Ways.GITHUB = "github-token-kept-by-this-tab"
-Ways.SIGN_IN = "cosmic-sign-in.cosmic-as.workers.dev"
-local GIT_HOST_API <const> = "https://api.github.com"
+Ways.GIT_API = "https://api.github.com"
 
 --- Whether the public is never asked for `host`: a name or an address of a tailnet, whose names end in `suffix` ("" for
 --- none known), or of a private network. What the browser would read as an address, though it is not written as one
@@ -144,27 +140,9 @@ local function takes(one: Company, path: string): boolean
   return false
 end
 
---- Whether `body` asks GitHub's GraphQL API for texts of one repository, as [`cosmic.github_carrier`] does, and for nothing else: that
---- API could change all that the token may.
-local function asks_texts(body: string): boolean
-  local inner = body:match('^{"query":"query{repository%(owner:\\"[%w-]+\\",name:\\"[%w_.-]+\\"%){(.*)}}"}$')
-  if inner == nil then return false end
-  return (inner .. " "):gsub('b%d+:object%(oid:\\"%x+\\"%){%.%.%.on Blob{text}} ', "") == ""
-end
-
---- Whether the token for GitHub goes with `method` to `path`: what `git` and `git pr` ask, and nothing else of the account.
-local function takes_token(method: string, path: string, query: string): boolean
-  if path == "/graphql" then return method == "POST" and asks_texts(query) end
-  local rest = path:match("^/repos/[%w_.-]+/[%w_.-]+(.*)$")
-  if rest == nil then return false end
-  if method == "GET" then
-    if rest == "" then return true end
-    local part = (rest .. "/"):match("^/(%l+)/")
-    return part == "git" or part == "commits" or part == "pulls"
-  elseif method == "POST" then
-    return rest == "/pulls" or rest == "/git/blobs" or rest == "/git/trees" or rest == "/git/commits" or rest == "/git/refs"
-  end
-  return method == "PATCH" and rest:find("^/git/refs/heads/.") ~= nil
+--- Whether `value`, that of a header `authorization`, holds the word for GitHub's token as it is, after `Bearer` or `token`.
+function Ways.asks_token(value: string): boolean
+  return String.ends_with(value, " " .. Ways.GITHUB)
 end
 
 --- `asked` as the browser is to send it, with the key that `key` gives for a name of the store in place of the word that
@@ -198,15 +176,15 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
         more[beside] = said
       end
     end
-    if name == "authorization" and value == "Bearer " .. Ways.GITHUB then
-      if not asked.git or asked.origin ~= GIT_HOST_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path, asked.query or "") then
-        return nil, Failure.new("the GitHub token goes to api.github.com's repositories alone, for `git`")
+    if name == "authorization" and Ways.asks_token(value) then
+      if asked.origin ~= Ways.GIT_API then
+        return nil, Failure.new("the GitHub token goes to api.github.com alone")
       end
-      put = "Bearer " .. key("github")
-      secret = true
+      -- Where GitHub leads to another host, as for the archive of a repository, the browser leaves this header out.
+      put = value:sub(1, -#Ways.GITHUB - 1) .. key("github")
     end
     -- GitHub takes the version of its API that it answers with anyway, and not every browser may name it.
-    if asked.origin == GIT_HOST_API and name == "x-github-api-version" then continue end
+    if asked.origin == Ways.GIT_API and name == "x-github-api-version" then continue end
     headers[#headers + 1] = { name, put }
   end
   -- Once each, whatever the program sent.
@@ -217,7 +195,7 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
   for name, value in pairs(more) do
     out[#out + 1] = { name, value }
   end
-  return { headers = out, secret = secret }
+  return { headers = out, secret = secret, follows = asked.origin == Ways.GIT_API }
 end
 
 return Ways
