@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 #
 # What each of ci.yml's leg jobs, and macos.yml's, does after its suites, before its
 # saves: keep a failed run's diagnostics, remove a Linux leg's container, say again what
@@ -10,8 +10,8 @@
 # job's status from `status`, under `always()`.
 #
 # Neither a job's `defaults.run` nor its `working-directory` reaches a
-# composite action's steps (cosmic-driver's header), so the job passes
-# its shell as `shell`, and the driver's steps say `ci`.
+# composite action's steps (cosmic-driver's header), so each says its own:
+# the driver's steps say `ci`.
 {
   name: "leg-teardown",
   description: "Keep a failed CI leg's diagnostics, remove its container and move its tree back",
@@ -25,11 +25,6 @@
       description: "The Linux leg's container image; empty for none (macOS)",
       required: false,
       default: "",
-    },
-    shell: {
-      description: "The shell the job's steps run under (`leg-shell {0}` in a container, else sh)",
-      required: false,
-      default: "sh",
     },
   },
 
@@ -53,7 +48,7 @@
         if: "always() && inputs.status == 'failure' && inputs.image != ''",
         "working-directory": "/",
         shell: "sh",
-        run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :; docker inspect cosmic-leg-admin || :; docker logs cosmic-leg-admin || :",
+        run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :",
       },
       # Whatever came before, so nothing left running there writes to
       # the tree the last step moves back.
@@ -62,7 +57,7 @@
         if: "always() && inputs.image != ''",
         "working-directory": "/",
         shell: "sh",
-        run: "docker rm -f cosmic-leg cosmic-leg-admin || :",
+        run: "docker rm -f cosmic-leg || :",
       },
       # As late as the tree is in place, so that a failed job's log ends
       # near why it failed: the lines its failed commands said of that
@@ -78,13 +73,13 @@
       },
       # Before checkout's post step, whose git refuses the repository at
       # another path, and before the saves, whose paths actions/cache
-      # names relative to the workspace (.github/scripts/place-tree.sh).
+      # names relative to the workspace (ci/place_tree.tl).
       {
         name: "move the tree back to where it was checked out",
         if: "always() && inputs.setup == 'success'",
         "working-directory": "ci",
         shell: "sh",
-        run: "sh ../.github/scripts/place-tree.sh --restore",
+        run: "cosmic-ci place-tree restore",
       },
     ],
   },

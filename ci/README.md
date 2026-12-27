@@ -29,10 +29,10 @@ links the result to a runner path
 (`$RUNNER_TEMP/bin/cosmic-driver`, which CI then puts on `PATH` via
 `GITHUB_PATH`). Each job does so through one step, the local
 `.github/actions/cosmic-driver` action, which restores that cache and
-runs `.github/scripts/cosmic-driver.sh`, which stages ci/ and writes a second
+runs [`ci/stage.tl`], which stages ci/ and writes a second
 wrapper, `cosmic-ci`, that runs [`ci/driver.tl`] there: CI runs `cosmic-ci ...`.
-On a pull request and a train the gate, which runs after every other job, has the
-script stage only [`ci/gate.tl`], its two commands, and what that requires.
+On a pull request and a train the gate, which runs after every other job, has
+[`ci/stage.tl`] stage only [`ci/gate.tl`], its two commands, and what that requires.
 `COSMIC_BOOTSTRAP` names another host in place of the pin's, as it does for
 bin/zig; it is refused alongside `COSMIC_BOOTSTRAP_VERIFY`, which asks for the
 pin's own.
@@ -75,8 +75,8 @@ holds, and what does not:
   and then runs the release without fetching it again, and leaves no
   `COSMIC_BOOTSTRAP` variable in the release's environment. Entries accumulate
   there and are never pruned. `$(bin/cosmic-bootstrap)` in
-  `.github/scripts/cosmic-driver.sh` (the `cosmic-driver` every job puts on its
-  PATH) and `.github/scripts/run-local-proof.sh` hold one, so a run by either is
+  [`ci/stage.tl`] (the `cosmic-driver` every job puts on its
+  PATH) holds one, so a run by it is
   held. **The guard holds every caller that takes the documented paths.** It is
   convention, not enforcement, for anything else: `bin/cosmic-bootstrap
   --raw-path` prints the release's own path (its only caller is
@@ -114,9 +114,6 @@ residual below:
   listed). [`BuildPaths.driver`] refuses a `--standalone` of its own.
 - [`ci/run_local.tl`], which starts only `internal/build/paths.tl` that way and cannot use
   ci/'s modules: it runs standalone, which finds none.
-- [`ci/run_local_proof.tl`] (`Proc.relaunch()`), which reads and hashes the cached
-  binary; it runs the proof's runner through the entry point it is given, so
-  that run is held.
 - [`BuildPaths.driver`] itself, where the driver's command line is made
   (`Proc.relaunch_command`, or the cosmic [`ci/launch.tl`] names for a host
   program of the driver): it starts nothing. Its callers that run a file
@@ -215,8 +212,7 @@ lists for it (a `requires` name of a test module's policy): the driver
 gives every suite's `cosmic test` the list as `COSMIC_TEST_PROMISES` and
 the leg's name (`COSMIC_WORKER`) as `COSMIC_TEST_LEG`, and that
 run, held or not, fails a module whose promised requirement is absent. A worker that is no
-leg's (provenance, fuzz) promises none; the root caller's tests
-(`.github/scripts/root-tests.sh`) and tailnet-interop.yml's give their lists themselves; and `run-local` sets neither
+leg's (provenance, fuzz) promises none; tailnet-interop.yml's gives its list itself; and `run-local` sets neither
 variable, so a local run only reports. `bin/cosmic check .` fails a
 requirement no leg promises.
 
@@ -241,12 +237,13 @@ stays warm; not where another user than root could change what the seed's path l
 three Linux legs run their actions (checkout, caches, uploads) on the host,
 as the host runner user, and their `run:` steps in a container of the image
 `ci/images/` builds, which a step starts with the options spawn's sandbox
-needs (`.github/scripts/leg-container.sh`): each step runs there through the
+needs ([`ci/leg_container.tl`]): each step runs there through the
 `leg-shell` shell as an unprivileged `runner` user created, as root, with
 the same uid as the host runner, so it owns what the actions wrote with no
 hand-over. See `.github/workflows/ci.yml` and its leg actions
 (`.github/actions/leg-*`) for the exact step order, and
-"the workflow", below, for the container's options and why each is needed.
+"the workflow", below, for the container's options and why each is needed. A step's root has a cache of its own in there, which takes the
+pinned release from the runner's (`COSMIC_CACHE_SEED`).
 
 Orchestration copies `ci/` once per fixture into a separate, external
 fixture project, since each fixture needs a fresh working database; each runs
@@ -387,10 +384,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   format over the paths the pull request changed since its merge base with
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
-  that base among them, over the whole tree), holds the core's Wuffs parsers
-  to their compiler where one changed (`bin/wuffs-parsers --check`),
-  and runs the root caller's tests and, where the change reaches it, the
-  proof of run-local as root (`.github/scripts/run-local-proof.sh`). It then
+  that base among them, over the whole tree), and holds the core's Wuffs parsers
+  to their compiler where one changed (`bin/wuffs-parsers --check`). It then
   runs what else a train or macOS alone would fail of the
   change's tests ([`ci/changed_tests.tl`]): the test modules it changed,
   with `--check-types` (`changed-types`) and unsandboxed
@@ -416,8 +411,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64-1of2`, `linux-x86_64-2of2` and `check`; the
   native suites of `linux-aarch64` and, in halves too (whole, one of the two ended last in 11 of 15 trains), `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
-  them, and the fixed-point one, which a pull request leaves out); and both phases of the checked job. A leg's suite job runs the
-  credential proofs too.
+  them, and the fixed-point one, which a pull request leaves out); and both phases of the checked job.
   What only a whole leg runs is met after a change lands, on the daily run
   or a manual run, and holds up the prerelease: the portable suite, the comparison of the
   products, and the regressions on linux-aarch64 and alpine-x86_64. Their
@@ -499,7 +493,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
   keys its verdicts by the tree's path, which is the same in each run
-  (`.github/scripts/place-tree.sh`).
+  ([`ci/place_tree.tl`]).
 
 Each job is a plain sequence of steps on one runner, and none waits on
 another but the gate and, on main's push, the suites on `carry`. main's
@@ -583,27 +577,21 @@ of them, and each item says what failed without it:
 1. The host's `kernel.apparmor_restrict_unprivileged_userns=1` (GitHub's
    hosts set it) withholds a new user namespace's capabilities from a
    process no AppArmor profile lets have them: with it on, no container
-   option let any part that needs a namespace hold. `leg-container.sh`
+   option let any part that needs a namespace hold. [`ci/leg_container.tl`]
    turns it off before the container starts.
 2. Docker's default seccomp profile allows `unshare`, `mount`, `umount2`,
    `mount_setattr`, `open_tree` and `move_mount` (a root binds each path
    from a checked descriptor) only with `CAP_SYS_ADMIN`, and `pivot_root`
    to none, so a user namespace is refused with EPERM.
-   `seccomp-profile.sh` narrows `.github/seccomp/default.json` (moby's
+   [`ci/leg_container.tl`] narrows `.github/seccomp/default.json` (moby's
    default at a pinned commit, checked by its sha256) to allow just
    those seven, not `seccomp=unconfined`, which drops every other rule.
    A sandbox started in a sandbox needs `chroot` too, which the default
    allows with `CAP_SYS_CHROOT`, one of Docker's own.
-   The container holds no extra capability. The root step (`root-tests.sh`)
-   makes idmapped mounts, which need `CAP_SYS_ADMIN` in the host's user
-   namespace and a file system that maps: it runs through
-   `leg-shell --admin` in a second container, `cosmic-leg-admin`, the same
-   but with `--cap-add SYS_ADMIN`, which that step starts. Both bind
-   `$RUNNER_TEMP/leg/tmp` (the host's ext4) at `/tmp`, as Docker's
-   overlayfs refuses an idmapped mount with EINVAL.
+   The container holds no extra capability.
 3. Docker's default AppArmor profile denies mount: with the narrowed
    seccomp profile alone, unveil still failed with EACCES. So
-   `leg-container.sh` loads `cosmic-leg`, docker-default's rules with
+   [`ci/leg_container.tl`] loads `cosmic-leg`, docker-default's rules with
    mount, umount, pivot_root and userns allowed, and starts the
    container under it; docker-default's other denials hold.
 4. Docker's masked `/proc` paths keep a confined child from a procfs of
@@ -620,7 +608,7 @@ nobody collects). The runners are ephemeral VMs.
 Every declared-key verdict's key holds what of the host no file on it
 tells (`COSMIC_HOST_ID`, `internal/build/declared_key.tl`'s `host_identity`): on
 a Linux leg how its container is started (all of it
-`leg-container.sh`'s and `seccomp-profile.sh`'s, which are hashed) and
+[`ci/leg_container.tl`]'s, which is hashed) and
 the engine's version; on macOS the runner's image label. What the host
 has installed is named apart (`COSMIC_SYSTEM_ID`, `system_identity`),
 which only the key of a module given the system's paths holds: a Linux
@@ -635,10 +623,9 @@ neither the name nor a key. The processor's
 features are in neither the name nor a key, but for the key of a module
 that declares `cpu_features` (doc/testing.md, "processor features"), so
 runners of other processors restore one cache; the step logs the kernel,
-the machine and the processor's model where /proc/cpuinfo names one, to show which differs. The step was "name the leg's container", as
-`leg-container.sh` still calls it: an edit to that file moves every
+the machine and the processor's model where /proc/cpuinfo names one, to show which differs. An edit to [`ci/leg_container.tl`] moves every
 Linux leg's `COSMIC_HOST_ID`, and so its verdicts, which an edit to
-ci.yml does not, so the stale name waits for its next real change.
+ci.yml does not.
 
 ### the caches
 
@@ -723,8 +710,10 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/islands.tl`]: islands.tl
 [`ci/jobs.tl`]: jobs.tl
 [`ci/launch.tl`]: launch.tl
+[`ci/leg_container.tl`]: leg_container.tl
 [`ci/merge_base.tl`]: merge_base.tl
 [`ci/orchestration.tl`]: orchestration.tl
+[`ci/place_tree.tl`]: place_tree.tl
 [`ci/prerelease.tl`]: prerelease.tl
 [`ci/prerelease_next.tl`]: prerelease_next.tl
 [`ci/probe_branches.tl`]: probe_branches.tl
@@ -732,8 +721,8 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/release_promote.tl`]: release_promote.tl
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
-[`ci/run_local_proof.tl`]: run_local_proof.tl
 [`ci/runs.tl`]: runs.tl
+[`ci/stage.tl`]: stage.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
 [`ci/train.tl`]: train.tl

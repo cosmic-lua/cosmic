@@ -222,8 +222,6 @@ local spelled: {string: string} = {
   ["ci/orchestration.tl"] = "checks that a source archive it made holds no o/, a checkout's " ..
     "build directory by its name in the tree, which ci/ cannot ask internal.build.paths for: it runs " ..
     "on the pinned release from a copy of ci/ alone",
-  ["ci/run_local_proof.tl"] = "plants a fake cosmic at o/bin of a fixture checkout, where " ..
-    "bin/cosmic looks for it there; ci/ runs from a copy of ci/ alone and cannot ask internal.build.paths",
   ["internal/build/identity.tl"] = "skips a checkout-local o/ from the input walk (a stale ci/o, " ..
     "from when ci/ was a tree of its own), by its name in the tree, which a stale one " ..
     "keeps wherever the build directory goes",

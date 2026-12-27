@@ -19,7 +19,8 @@
 ---   sum up where that is not known.
 ---
 --- [`cosmic.agent.anthropic`] is the Messages API,
---- [`cosmic.agent.openai`] is OpenAI's Responses API, and
+--- [`cosmic.agent.openai`] is OpenAI's Responses API,
+--- [`cosmic.agent.gemini`] is Google's Gemini API, and
 --- [`cosmic.agent.openrouter`] is OpenRouter, which serves many models
 --- through the chat completions API. `cosmic agent` picks one with
 --- `--provider`; a program sets `provider` of [`cosmic.agent.Options`].
@@ -58,7 +59,7 @@ local record Provider
     last_reply?: string
     --- Whether thinking that came under other instructions or tools than the request has is dropped, not refused, by a
     --- provider that binds it to them (the Messages API); or not sent, to one that cannot read it (OpenAI, for a key of
-    --- another organization).
+    --- another organization; Gemini).
     drops_thinking?: boolean
     --- What names the conversation, the same for each of its requests, for a provider that routes a conversation
     --- to the server that holds its cache (OpenRouter; the Messages API needs none); nil for a session kept nowhere.
@@ -79,8 +80,8 @@ local record Provider
   name: string
   --- The API's root, unless one is given.
   base_url: string
-  --- Where a request goes, after the root.
-  path: string
+  --- Where a request to `model` goes, after the root.
+  path: function(model: string): string
   --- The beta features a request asks for, kept with it; "" for none.
   betas: string
   --- Whether a request that asks for no reply keeps the conversation in the provider's cache.

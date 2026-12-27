@@ -505,7 +505,7 @@ pub fn build(b: *std.Build) void {
     const address_sanitizer = b.option(
         []const u8,
         "address-sanitizer",
-        "build sanitized's core with AddressSanitizer too, on the runtime at this absolute path (.github/scripts/address-sanitizer.sh)",
+        "build sanitized's core with AddressSanitizer too, on the runtime at this absolute path (ci/address_sanitizer.tl)",
     );
     const portable_hook_cores = b.step(
         "portable-hook-cores",

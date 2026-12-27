@@ -79,7 +79,8 @@ local record Judge
   RULES: string
 end
 
-Judge.MODELS = { anthropic = "claude-haiku-5-5", openai = "gpt-6-luna", openrouter = "anthropic/claude-haiku-5.5" }
+Judge.MODELS = { anthropic = "claude-haiku-5-5", openai = "gpt-6-luna", openrouter = "anthropic/claude-haiku-5.5",
+  gemini = "gemini-3.5-flash-lite" }
 
 Judge.RULES = [[
 You decide whether an act of a software agent may go on without its person being asked. The agent works in a sandbox, for one person. You read a record, one JSON object to a line:
@@ -394,7 +395,7 @@ function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Ac
   local headers = provider.headers(signed, false)
   request.betas = headers["anthropic-beta"] or provider.betas
   sent = true
-  local got, send_why = send((options.base_url or provider.base_url) .. provider.path, { method = "POST",
+  local got, send_why = send((options.base_url or provider.base_url) .. provider.path(options.model), { method = "POST",
     headers = headers, body = body, timeout_ns = TIMEOUT,
     retry = { attempts = 2, statuses = { 429, 500, 502, 503, 504, 529 } } })
   if got == nil then return unsure("the judge could not be asked: " .. tostring(send_why)) end

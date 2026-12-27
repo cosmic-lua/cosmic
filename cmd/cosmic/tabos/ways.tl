@@ -71,6 +71,10 @@ Ways.COMPANIES = {
   { id = "openai", name = "OpenAI", env = "OPENAI_API_KEY", stands = "sk-kept-by-this-tab",
     begins = "sk-",
     origin = "https://api.openai.com", paths = { "/v1/responses", "/v1/chat/completions", "/v1/models" }, under = false, headers = {} },
+  { id = "gemini", name = "Google", env = "GEMINI_API_KEY", stands = "AIza-kept-by-this-tab",
+    -- AIza, or AQ. for a newer one: what both begin with.
+    begins = "A",
+    origin = "https://generativelanguage.googleapis.com", paths = { "/v1beta/models" }, under = true, headers = {} },
   { id = "openrouter", name = "OpenRouter", env = "OPENROUTER_API_KEY", stands = "sk-or-v1-kept-by-this-tab",
     begins = "sk-or-",
     origin = "https://openrouter.ai", paths = { "/api/v1/chat/completions", "/api/v1/responses", "/api/v1/messages", "/api/v1/models", "/api/v1/generation" },
@@ -157,9 +161,10 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
     local name, value = pair[1] or "", pair[2] or ""
     local put = value
     for _, one in ipairs(Ways.COMPANIES) do
-      local bare = name == "x-api-key" and value == one.stands
+      local alone = name == "x-api-key" or name == "x-goog-api-key"
+      local bare = alone and value == one.stands
       if not bare and not (name == "authorization" and value == "Bearer " .. one.stands) then
-        if asked.keyed and asked.origin == one.origin and (name == "x-api-key" or name == "authorization") then
+        if asked.keyed and asked.origin == one.origin and (alone or name == "authorization") then
           return nil, Failure.new("an agent reaches " .. one.name .. " only with the key that the desktop keeps: set it with `cosmic agent key " .. one.id .. "`")
         end
         continue

@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 {
   name: "find",
 
@@ -23,7 +23,7 @@
       outputs: {at: "${{ steps.choose.outputs.at }}", tests: "${{ steps.choose.outputs.tests }}"},
       steps: [
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
-        {name: "bootstrap the pinned CI driver", uses: "./.github/actions/cosmic-driver", with: {shell: "sh"}},
+        {name: "bootstrap the pinned CI driver", uses: "./.github/actions/cosmic-driver"},
         {name: "read what failed, and the commits", id: "choose", run: "cosmic-ci find-jobs"},
       ],
     },
@@ -58,16 +58,7 @@
         {
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}", shell: "leg-shell {0}"},
-        },
-        {
-          name: "restore compiles and parses",
-          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
-          with: {
-            path: "${{ runner.temp }}/build-cache",
-            key: "compiles-${{ matrix.leg }}-",
-            "restore-keys": "compiles-${{ matrix.leg }}-\n",
-          },
+          with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}"},
         },
         {name: "build release Cosmic", run: "cosmic-ci platform boot"},
         {name: "run the tests that failed", run: "cosmic-ci platform named-suite"},

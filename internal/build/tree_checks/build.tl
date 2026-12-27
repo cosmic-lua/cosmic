@@ -134,8 +134,6 @@ launcher_allowed["cosmic.test_cosmic_test"] = "replaces Proc.relaunch with a mad
   "start and holds Test.cosmic's reading of it, not this process's"
 launcher_allowed["internal.build.tree_checks.tree_checks_test"] = "plants the names in the fixture sources of the check's " ..
   "own test"
-launcher_allowed["internal.build.workflows_test"] = "reads COSMIC_PORTABLE_CACHE in the text of a workflow " ..
-  "step, not from its own process"
 
 --- Each module of `db` that is a test of the tree, runs sealed (`unsealed`
 --- does not hold it) and names the portable launcher's contract in code
@@ -277,24 +275,6 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
   for _, line in ipairs(unpromised(declared, all)) do
     out[#out + 1] = line
   end
-  return out
-end
-
---- The test modules of `declared` that require `root` and that `script`, the text of .github/scripts/root-tests.sh,
---- does not run, one line each: no other run of CI has a root worker, so such a module would run nowhere. Returns
---- the findings, none when the script names every such module.
-function tree_build.unrun_as_root(declared: {string:{string}}, script: string): {string}
-  local out: mut {string} = {}
-  for module, names in pairs(declared) do
-    for _, name in ipairs(names) do
-      local file = module:gsub("%.", "/") .. ".tl"
-      if name == "root" and script:find(" " .. file .. " ", 1, true) == nil then
-        out[#out + 1] = string.format("%s requires root, and .github/scripts/root-tests.sh, the one run of CI " ..
-            "with a root worker, does not name %s: it would run nowhere", module, file)
-      end
-    end
-  end
-  table.sort(out)
   return out
 end
 

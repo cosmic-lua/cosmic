@@ -356,7 +356,7 @@ end
 ---   run names one (AGENTS.md's Bootstrap).
 --- - COSMIC_ZIG, COSMIC_ZIG_CACHE and COSMIC_ZIG_GLOBAL_CACHE: the zig
 ---   internal/build/zig.tl runs and where it keeps its caches, which CI restores
----   (the driver sets the project cache, cosmic-driver.sh the global).
+---   (the driver sets the project cache, ci/stage.tl the global).
 --- - ZIG_LIB_DIR, ZIG_GLOBAL_CACHE_DIR and ZIG_LOCAL_CACHE_DIR: zig's own,
 ---   which internal/build/zig.tl leaves as the caller names them.
 --- - SDKROOT, DEVELOPER_DIR, TOOLCHAINS and MACOSX_DEPLOYMENT_TARGET: where

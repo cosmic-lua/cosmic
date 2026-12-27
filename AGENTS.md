@@ -19,8 +19,8 @@ request, the checks a change needs), [`doc/landing.md`] (trains, the pins),
 - Workflows and `.github/actions/` are flow-style YAML ([`internal/build/flow.tl`]).
   After a change under `.github/`, run `bin/cosmic fix` and
   `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`. A script longer than a line or
-  two is Teal where a cosmic is there to run it, else lives under `.github/scripts/`; a job gets the pinned CI driver with
-  `uses: ./.github/actions/cosmic-driver`.
+  two is Teal: a command of [`ci/driver_commands.tl`], or a file `bin/cosmic-bootstrap --standalone` runs ([`ci/bootstrap-files.txt`]).
+  A job gets the pinned CI driver with `uses: ./.github/actions/cosmic-driver`.
 - `ci/` is part of the tree (modules `ci.*`, which require only `ci.*` and
   `cosmic.*`), but CI runs it on the pinned release, from a staged copy.
   `bin/cosmic check .` (and `--changed`) at the root checks it with
@@ -126,7 +126,9 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`bin/verify-codesign`]: bin/verify-codesign
 [`bin/wuffs-parsers`]: bin/wuffs-parsers
 [`bin/zig`]: bin/zig
+[`ci/bootstrap-files.txt`]: ci/bootstrap-files.txt
 [`ci/cosmic-driver.pin`]: ci/cosmic-driver.pin
+[`ci/driver_commands.tl`]: ci/driver_commands.tl
 [`ci/README.md`]: ci/README.md
 [`ci/run-local`]: ci/run-local
 [`doc/c.md`]: doc/c.md

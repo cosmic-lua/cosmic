@@ -544,9 +544,9 @@ local function test_key_keeps_a_key_and_says_which_are_set()
   assert(assert(Fs.read(home .. "/.config/cosmic/agent-keys.json")) == '{"openai":"' .. secret .. '"}\n')
   local listed = cli({ "key" }, KEYED, {})
   assert(listed.out == "anthropic: set by ANTHROPIC_API_KEY\nopenai: kept in " .. home ..
-      "/.config/cosmic/agent-keys.json\nopenrouter: none\ngithub: none", listed.out)
+      "/.config/cosmic/agent-keys.json\ngemini: none\nopenrouter: none\ngithub: none", listed.out)
   assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
-  assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\nopenrouter: none\ngithub: none")
+  assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\ngemini: none\nopenrouter: none\ngithub: none")
   for _, bad in ipairs({ { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
       { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do
     local refused = cli(bad, {}, {}, { secret })
@@ -758,7 +758,7 @@ local function test_the_model_or_the_keys_choose_the_provider()
         return { status = 404, headers = {}, body = Stream.from_string("") }
       end
       local headers, body = opts.headers or {}, opts.body
-      url, by = to, (headers["authorization"] or headers["x-api-key"] or "") .. " " ..
+      url, by = to, (headers["authorization"] or headers["x-api-key"] or headers["x-goog-api-key"] or "") .. " " ..
         tostring(assert(Json.decode_object(if body is string then body else "" end))["model"])
       return { status = 200, headers = {}, body = Stream.from_string(wire) }
     end
@@ -773,6 +773,11 @@ local function test_the_model_or_the_keys_choose_the_provider()
   assert(by == "k " .. Agent.MODELS.opus and err:find(Agent.MODELS.opus .. " answers, by anthropic", 1, true) ~= nil, by .. err)
   url, by = asked({ "ask", "x" }, { OPENROUTER_API_KEY = "r" })
   assert(url == "https://openrouter.ai/api/v1/chat/completions" and by == "Bearer r " .. OpenRouter.MODEL, url .. " " .. by)
+  local google = "https://generativelanguage.googleapis.com/v1beta/models/"
+  url, by = asked({ "ask", "x" }, { GEMINI_API_KEY = "g" })
+  assert(url == google .. "gemini-helium:streamGenerateContent?alt=sse" and by == "g nil", url .. " " .. by)
+  url = asked({ "ask", "--model", "gemini-9", "x" }, { GEMINI_API_KEY = "g", OPENAI_API_KEY = "o" })
+  assert(url == google .. "gemini-9:streamGenerateContent?alt=sse", url)
   url, by, err = asked({ "ask", "--model", "luna", "x" }, both)
   assert(by == "Bearer o gpt-6-luna" and not err:find("answers", 1, true), by .. err)
   url, by = asked({ "ask", "--continue", "x" }, both)

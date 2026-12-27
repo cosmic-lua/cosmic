@@ -18,4 +18,6 @@ eval/round.tl
 eval/solve.tl
 eval/summarize.tl
 ci/run_local.tl
-ci/run_local_proof.tl
+ci/address_sanitizer.tl
+ci/leg_container.tl
+ci/stage.tl

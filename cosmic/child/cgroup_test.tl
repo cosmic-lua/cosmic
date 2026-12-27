@@ -1,4 +1,4 @@
---- Where a sandbox's cgroup is made and which grants reach it. A live one is in cosmic/child_policy_cgroup_test.tl.
+--- Where a sandbox's cgroup is made and which grants reach it.
 
 local Cgroup = require("cosmic.child.cgroup")
 

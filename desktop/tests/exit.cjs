@@ -1,5 +1,5 @@
 // run.mjs: by hand
-// The exit node and the link that joins, beside .github/scripts/tailnet-interop.sh with a site at example.com that only
+// The exit node and the link that joins, beside test/interop/tailnet.tl with a site at example.com that only
 // its exit node, gopeer, reaches. AUTH is a key of that tailnet, CA the site's certificate authority, a file.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
 (async()=>{const d=L.dir+'/exit',base=process.env.URL??'http://localhost:8090/',{AUTH}=process.env,ckey=L.key();fs.rmSync(d,{recursive:true,force:true});

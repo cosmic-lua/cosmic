@@ -30,6 +30,7 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local type Key = require("cosmic.key")
 local HostName = require("cosmic.net.host_name")
 local NetProxy = require("cosmic.net.proxy")
 local Router = require("cosmic.net.router")
@@ -50,6 +51,8 @@ local record shared
     state?: string
     ephemeral?: boolean
     control_url?: string
+    --- The control server's public key; nil to ask it.
+    control_key?: Key.Public
     --- The exit node it reaches the internet through; nil for none.
     exit_node?: string
     --- Whether its hostname is kept as the default of later commands once
@@ -253,7 +256,7 @@ function shared.node(of: shared.Node, err: function(line: string)): Tailnet.Node
   local say = shared.sayer(err)
   return Tailnet.new{
     hostname = of.hostname, state = of.state, ephemeral = of.ephemeral, control_url = of.control_url,
-    exit_node = of.exit_node,
+    control_key = of.control_key, exit_node = of.exit_node,
     on_login_url = function(url: string)
       -- Not opened in `browse`'s browser: its PAC file is not served
       -- until the node is up, which this sign-in is for.

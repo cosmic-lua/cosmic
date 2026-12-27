@@ -2,7 +2,7 @@
 --- request and a train, after every other job: the driver's own
 --- ([`ci.driver_commands`]) under the names it gives them, without the rest
 --- of the driver, which that job would compile while nothing else runs.
---- `cosmic-driver.sh gate` stages this file and the modules it requires alone.
+--- `stage.tl gate` stages this file and the modules it requires alone.
 local Descriptor = require("ci.descriptor")
 local RefCaches = require("ci.ref_caches")
 local Unentered = require("ci.unentered")

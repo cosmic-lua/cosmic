@@ -83,6 +83,9 @@ local function whole_path(path: string, cwd: string): string
   return table.concat(out, ":")
 end
 
+--- What an SQLite database begins with.
+local DATABASE <const> = "SQLite format 3\0"
+
 --- What starts the program `name`: the words before its arguments; nil where there is none.
 local function found(name: string, launch: Shells.Launch): string?
   -- `cosmic` is this one, not another on the way.
@@ -96,13 +99,16 @@ local function found(name: string, launch: Shells.Launch): string?
   end
   local file, _ = Fs.open_read(path)
   if file == nil then return nil end
-  local head = file:read(6)
+  local start, _ = file:read(#DATABASE)
   local _, _ = file:close()
+  -- What a build in a web page writes: a program there is its database alone.
+  if start == DATABASE then return path end
+  local head = if start == nil or start == false then "" else start:sub(1, 6) end
   -- What the page does itself (program.js of the desktop).
   if in_wasm and head == "#!page" then return path end
   -- A file with no mark of a program is one of the shell's own commands. So is a script in a web page, which has no other
   -- program to read it.
-  if head == nil or head == false or ((in_wasm or head:sub(1, 2) ~= "#!") and head:find("[^\t\n\r -~]") == nil) then
+  if head == "" or ((in_wasm or head:sub(1, 2) ~= "#!") and head:find("[^\t\n\r -~]") == nil) then
     return nil
   end
   return path

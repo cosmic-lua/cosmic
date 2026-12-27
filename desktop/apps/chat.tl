@@ -374,7 +374,7 @@ Ui.run{
         Ui.text("Or bring a key of your own. A plan of Claude or ChatGPT is no key.", "soft"),
         Ui.row{ Ui.button("Anthropic", function() Ui.open("key:anthropic") end), Ui.button("OpenAI", function()
           Ui.open("key:openai")
-        end) },
+        end), Ui.button("Google", function() Ui.open("key:gemini") end) },
       }))
     elseif #rows == 0 then
       table.insert(rows, Ui.keyed("empty", Ui.text("Say what you want. It sees this desktop, and does things on it.", "soft")))

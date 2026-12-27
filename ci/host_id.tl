@@ -9,7 +9,7 @@
 ---
 --- NAME is the leg's (matrix.leg). On a Linux leg, IMAGE is its
 --- container's image and STARTED a hash of how the container is started
---- (ci.yml's hashFiles of leg-container.sh, seccomp-profile.sh and the
+--- (ci.yml's hashFiles of ci/leg_container.tl and the
 --- seccomp profile). COSMIC_HOST_ID is STARTED and the container
 --- engine's version, which decide what a sandbox may do there, so every
 --- key holds them; COSMIC_SYSTEM_ID is the image, what the container has

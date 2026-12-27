@@ -780,8 +780,8 @@ Each CI leg promises a list of requirements in
 [`ci/capabilities.json`]. Add a name to a leg's list in the same
 change where a module first requires it. `bin/cosmic check .`
 fails a requirement no leg promises, because a module that is n/a or
-skipped on every leg runs nowhere. A module that requires `root` runs only
-where [`.github/scripts/root-tests.sh`] names it, and the same check holds it to that.
+skipped on every leg runs nowhere. No leg promises `root`,
+because no worker of CI's runs as root.
 
 A leg's run (`COSMIC_TEST_LEG` names the leg) fails a module for an n/a or
 a skip of a requirement the leg promises. This is so on macOS too, where
@@ -1182,7 +1182,7 @@ the full contract.
   100 bytes: the wide loops of the core's C read 32 or 64 at a time, some
   only after the first 16, and a short input does not enter them. To have that
   core on Ubuntu 24.04 (x86_64), run
-  `sudo sh .github/scripts/address-sanitizer.sh`, then
+  `sudo bin/cosmic-bootstrap --standalone ci/address_sanitizer.tl`, then
   `bin/zig build sanitized -Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a`,
   then the build directory's `sanitized/bin/cosmic test --fuzz-deep` with
   the tests to fuzz and `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker
@@ -1697,7 +1697,6 @@ Other rules:
   worker as a user of its own. Where the kernel refuses a sandbox that
   deep, those tests call [`Test.skip`].
 
-[`.github/scripts/root-tests.sh`]: ../.github/scripts/root-tests.sh
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl

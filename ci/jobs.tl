@@ -30,7 +30,7 @@ local record Leg
   runner: string
   target: string
   --- The container its `run` steps run in as an unprivileged `runner`
-  --- (.github/scripts/leg-container.sh), pinned by digest: ci/images/, which
+  --- (ci/leg_container.tl), pinned by digest: ci/images/, which
   --- ci-images.yml builds. "" for none, on macOS.
   image: string
 end
@@ -45,8 +45,7 @@ local MACOS <const>: Leg = { name = "macos-aarch64", runner = "macos-15", target
 
 --- One job of the platform matrix, as JSON. `leg` is the host it is (its
 --- caches, its verdicts, COSMIC_WORKER), `part` what of the leg it runs:
---- `all`, `suite` (the native suite and the credential proofs), `check` (the format check and the root caller's
---- tests) or `product` (assemble and the regressions, and a pull request's
+--- `all`, `suite` (the native suite), `check` (the format check) or `product` (assemble and the regressions, and a pull request's
 --- `changed-core`), `shard` (`I/N`) the share of the native suite it runs, "" for all of it.
 local function part_of(leg: Leg, part: string, shard: string): string
   local name = if part == "all" or part == "suite" then leg.name else part end

@@ -94,7 +94,7 @@ local command: Flags.Command = {
         open = { about = "how to open the stored desktop on another device", usage = "[--here]",
           spec = { ["--here"] = { about = "open it in the place of this one" } } },
         off = { about = "delete the stored desktop", usage = "" },
-        key = { about = "use the key that another device had", usage = "<anthropic|openai|openrouter>" },
+        key = { about = "use the key that another device had", usage = "<anthropic|openai|gemini|openrouter>" },
         invite = { about = "a link that lets one person store a desktop", usage = "[--drop] <name>",
           spec = { ["--drop"] = { about = "end the invite, and delete what it stored" } } },
         invites = { about = "each invite, and what it stored", usage = "" },

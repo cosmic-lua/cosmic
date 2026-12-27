@@ -1,11 +1,8 @@
 --- [`Child.start`]'s `policy` starting this program: granted its file or
 --- not, it runs as its core by a relaunch, with no shell, cache or promise
---- beyond what the policy gives. A runner that is not root (every
---- sandboxed worker, and CI's) checks that its child runs its own core;
---- the copy a root caller's child runs (/run/cosmic-sandbox-cores) is
---- checked only by a run as root unsandboxed (`COSMIC_TEST_SANDBOX=0`),
---- as cosmic/child_policy_user_test.tl's root cases are: CI's linux-x86_64
---- leg does so in .github/scripts/root-tests.sh.
+--- beyond what the policy gives. It is run as root by no one but a person
+--- (`COSMIC_TEST_SANDBOX=0`), where its child runs a root caller's copy
+--- of the core (/run/cosmic-sandbox-cores).
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")

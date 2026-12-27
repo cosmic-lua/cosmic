@@ -243,8 +243,14 @@ That host has processes too. A program asks it for one by the files under
 `ENOSYS` and the module needs no import of its own. A child is another
 instance of the core in the same worker, on another cosmic database, and it
 shares its parent's files, pipes and locks. Only one runs at a time: a
-child runs while the others wait, so nothing stops one that computes, and
-a wait in C, as SQLite's for a lock, lets no other run. So the page may run
+child runs while the others wait, so nothing stops one that computes. With the
+option `workers`, in a page whose headers keep it apart from others, each has a
+worker of its own instead: it makes its calls of the host by shared memory, for
+which its thread stands still, so all go on at once, a page offers its files in
+any browser, and a signal ends one that computes. A call takes some 20 µs more,
+but a program reads its own database with none. A signal
+ends one that waits, or wakes one that guards against it ([`cosmic/signal.tl`]), but
+for one that runs elsewhere, which it ends. A wait in C, as SQLite's for a lock, lets no other run. So the page may run
 a child elsewhere (the host's `away`): the desktop gives each program of a
 shell, and each that an agent starts, a web worker and a copy of the files
 of its own, and can end it as it computes. The host joins its standard
@@ -268,7 +274,7 @@ memory is their own: a policy bounds what a program reaches, not the time and
 the memory it takes.
 
 `cosmic test` runs there with the same worker. A test that needs what no
-page has, as a socket, a named pipe or a signal it catches, is skipped and
+page has, as a socket, a named pipe or a signal it watches, is skipped and
 says which: either a probe finds it absent before the test starts, or the
 test fails after a call that answered `ENOSYS`, and the worker reports the
 call and what the test said ([`internal/build/test_worker.tl`]). A call that
@@ -1414,7 +1420,7 @@ list above:
   /tree. so its key holds the tree's path whole
   ([`internal/build/declared_key.tl`]'s [`Spec.tree`]). CI moves its checkout,
   and the tool with it, to a path with a space
-  ([`.github/scripts/place-tree.sh`]), other than /tree and a user's
+  ([`ci/place_tree.tl`]), other than /tree and a user's
   own. so a test that breaks the rule fails where one of them breaks it.
 - *a stat's times and inode*, by rule ([`internal/build/test_key.tl`], above
   `declared_of`). a key holds a file of the tree by its contents. so a
@@ -2294,7 +2300,7 @@ with the status `proposed`.
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
-[`.github/scripts/place-tree.sh`]: ../.github/scripts/place-tree.sh
+[`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
 [`core/bzip2.c`]: ../core/bzip2.c
@@ -2436,6 +2442,7 @@ with the status `proposed`.
 [`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
 [`cosmic/sandbox/page.tl`]: ../cosmic/sandbox/page.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
+[`cosmic/signal.tl`]: ../cosmic/signal.tl
 [`Csv.decode`]: ../cosmic/csv.tl
 [`CsvFile.read`]: ../cosmic/csv/file.tl
 [`doc/c.md`]: c.md

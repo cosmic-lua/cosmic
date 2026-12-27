@@ -24,16 +24,16 @@
 ---
 --- The conversation keeps an image as the Messages API writes it, a
 --- block of type `image` with its bytes in base64, and a sound as a block
---- of type `input_audio` (the form OpenRouter takes); each request sends
+--- of type `input_audio` (OpenRouter's form); each request sends
 --- them again (the cache holds them), so a long session that carries many
 --- costs more input. A request takes at most 32 MB, so a session keeps at
 --- most 24 MiB of them in base64 ([`Attachment.SESSION_MAX`]): a prompt
 --- whose attachments would pass that is refused, and a fresh session (or
 --- a prompt without them) goes on. [`cosmic.agent.openrouter`] sends an
 --- image as an `image_url` of a data URL; a model there that takes no images is
---- refused by the provider, and the error says so. Only OpenRouter takes
---- sound: the Messages API takes none, so a session on it refuses a prompt
---- that carries one.
+--- refused by the provider, and the error says so. OpenRouter and
+--- Google ([`cosmic.agent.gemini`]) take sound: the Messages API takes none, so a
+--- session on it refuses a prompt that carries one.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")

@@ -85,11 +85,6 @@ local cases: {string:function({string}): integer} = {
   ["create-and-cat"] = function(words: {string}): integer
     return Steps.create(words[1]!, words[2]!) or Steps.cat(words[1]!) or 0
   end,
-  -- Makes `$TMPDIR/made` holding x, and reads it back.
-  ["tmp-create-and-cat"] = function(_: {string}): integer
-    local made = (Env.get("TMPDIR") or "") .. "/made"
-    return Steps.create(made, "x") or Steps.cat(made) or 0
-  end,
   -- Names TMPDIR, makes /tmp/n and reads it, and lists /tmp.
   ["tmp-use"] = function(_: {string}): integer
     return Steps.env_of("TMPDIR") or Steps.create("/tmp/n", "x") or Steps.cat("/tmp/n") or
@@ -106,36 +101,6 @@ local cases: {string:function({string}): integer} = {
   -- Reads /dev/null, and finds /dev/zero there.
   devices = function(_: {string}): integer
     return Steps.cat("/dev/null") or Steps.present("/dev/zero") or 0
-  end,
-  -- Its Uid, Gid and user map, then makes file `made`.
-  ["ids-and-create"] = function(_: {string}): integer
-    return steps_fixture.status_field("Uid") or steps_fixture.status_field("Gid") or
-      Steps.cat("/proc/self/uid_map") or Steps.create("made", "x") or 0
-  end,
-  -- Its Uid, directory `words[1]`'s `inside`, and `words[2]` appended to its `made`.
-  ["uid-read-append"] = function(words: {string}): integer
-    local dir = words[1]!
-    return steps_fixture.status_field("Uid") or Steps.cat(dir .. "/inside") or
-      Steps.append(dir .. "/made", words[2]!) or 0
-  end,
-  -- Its Uid, then sleeps `words[1]` milliseconds.
-  ["uid-then-sleep"] = function(words: {string}): integer
-    return steps_fixture.status_field("Uid") or Steps.sleep(Steps.int(words[1]!)) or 0
-  end,
-  -- In directory `words[1]`: reads inside, appends more to open, reads
-  -- open and third.
-  ["read-append-read"] = function(words: {string}): integer
-    local dir = words[1]!
-    return Steps.cat(dir .. "/inside") or Steps.append(dir .. "/open", "more") or
-      Steps.cat(dir .. "/open") or Steps.cat(dir .. "/third") or 0
-  end,
-  -- In directory `words[1]`: reads inside and makes made holding y;
-  -- given `again`, reads made back.
-  ["read-create"] = function(words: {string}): integer
-    local dir = words[1]!
-    local stopped = Steps.cat(dir .. "/inside") or Steps.create(dir .. "/made", "y")
-    if stopped ~= nil or words[2] ~= "again" then return stopped or 0 end
-    return Steps.cat(dir .. "/made") or 0
   end,
   create = function(words: {string}): integer
     return Steps.create(words[1]!, words[2]!) or 0

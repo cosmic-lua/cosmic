@@ -131,7 +131,7 @@ local tool_dirs: {string:boolean} = {
 --- Directories of cosmic's own tree whose modules the tree builds, checks
 --- and tests but the tool never carries: `ci/`, the CI driver, which runs
 --- on the release ci/cosmic-driver.pin names from a copy of `ci/` alone
---- (.github/scripts/cosmic-driver.sh), never as part of the tool. So an
+--- (ci/stage.tl), never as part of the tool. So an
 --- edit under `ci/` moves no fingerprint and rebuilds no tool.
 local not_carried: {string:boolean} = {
   ["ci"] = true,

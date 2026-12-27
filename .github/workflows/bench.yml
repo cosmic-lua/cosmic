@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (ci/README.md).
 {
   name: "bench",
 
@@ -65,7 +65,7 @@
         {
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "${{ inputs.platform }}", shell: "sh"},
+          with: {leg: "${{ inputs.platform }}"},
         },
 
         # The commit the branch left main at (ci/merge_base.tl).

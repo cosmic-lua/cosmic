@@ -72,12 +72,12 @@ local function test_a_key_is_asked_for_and_kept()
   local kept: mut {string: string} = {}
   local said, did = run(kept, { "agent", "key", "openai" })
   assert(table.concat(did, "|") == 'hush {"on":true}|' .. ASKED and said == complaint("agent", "stopped"), table.concat(did, "|"))
-  local right = { anthropic = "sk-ant-0123456789", openai = "sk-0123456789abcd", openrouter = "sk-or-v1-0123456789" }
+  local right = { anthropic = "sk-ant-0123456789", openai = "sk-0123456789abcd", openrouter = "sk-or-v1-0123456789", gemini = "AIza0123456789ab" }
   for id, key in pairs(right) do
     assert(run(kept, { "agent", "key", id }, key) == "Kept in this browser. It goes to " .. id .. " alone. The agent's sandboxed tools cannot read it.\n", id)
     assert(kept["secret." .. id] == key)
   end
-  assert(run(kept, { "agent", "key" }) == "anthropic: kept in this browser\nopenai: kept in this browser\nopenrouter: kept in this browser\ngithub: none\n")
+  assert(run(kept, { "agent", "key" }) == "anthropic: kept in this browser\nopenai: kept in this browser\ngemini: kept in this browser\nopenrouter: kept in this browser\ngithub: none\n")
   for _, wrong in ipairs({ { "openai", "sk-ant-0123456789" }, { "openai", "sk-or-0123456789" }, { "anthropic", "sk-0123456789" }, { "openrouter", "sk-or-01" },
       { "openai", "sk-0123456789 0" }, { "openai", "" } }) do
     said = run(kept, { "agent", "key", wrong[1]! }, wrong[2]!)
@@ -86,7 +86,7 @@ local function test_a_key_is_asked_for_and_kept()
   end
   assert(kept["secret.openai"] == right["openai"], "one that is no key leaves what was kept")
   assert(run(kept, { "agent", "key", "openai", "--clear" }) == "Forgotten.\n" and kept["secret.openai"] == "")
-  assert(run(kept, { "agent", "key", "--clear" }):find("want one of anthropic, openai, openrouter, github; the key itself is asked for", 1, true) ~= nil)
+  assert(run(kept, { "agent", "key", "--clear" }):find("want one of anthropic, openai, gemini, openrouter, github; the key itself is asked for", 1, true) ~= nil)
   assert(run(kept, { "agent", "key", "openai", "sk-0123456789" }):find("key takes one word; usage: cosmic agent key", 1, true) ~= nil)
   assert(run(kept, { "agent", "key", "github", "--app", "Iv1" }):find("--app is not for the desktop", 1, true) ~= nil)
 end

@@ -8,7 +8,6 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local sys = require("cosmic.sys")
 
 --- The two scripts under test, and the host's programs they run: the
 --- shell and the commands they call, each granted where a host has it,
@@ -293,27 +292,4 @@ local function test_a_kept_answer_is_not_taken_where_others_could_have_written(t
   assert(Fs.symlink(real .. "/moved", record))
   assert(asked(tmp, root, base) == 1, "a linked record was taken")
   assert(asked(tmp, root, base) == 0, "the linked record was not replaced")
-end
-
---- The kept answer is taken only where this user owns the record and each directory the tool is reached through: given
---- to another user in turn, each has the resolver asked. Only root may give a file away, and no sandboxed worker is
---- root: .github/scripts/root-tests.sh runs it.
-local function test_a_kept_answer_another_user_owns_is_not_taken(tmp: string)
-  local root = kept_checkout(tmp)
-  local real = assert(Fs.absolute(tmp))
-  local base = real .. "/xdg/cosmic/trees"
-  assert(asked(tmp, root, base) == 1 and asked(tmp, root, base) == 0)
-  local function gave(path: string, uid: integer): boolean
-    local _, _, refused = sys.lchown(path, uid, sys.getegid())
-    return refused == nil
-  end
-  local record = record_of(tmp, root)
-  for _, path in ipairs({ record, base, base .. "/tree", real .. "/xdg", real .. "/xdg/cosmic" }) do
-    if not gave(path, sys.geteuid() + 1) then
-      Test.skip("this user cannot give a file to another", "root")
-    end
-    assert(asked(tmp, root, base) == 1, "the kept answer was taken though another user owns " .. path)
-    assert(path == record or gave(path, sys.geteuid()))
-    assert(asked(tmp, root, base) == 0, path)
-  end
 end

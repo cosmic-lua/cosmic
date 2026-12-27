@@ -15,8 +15,7 @@ that are ready and whose checks passed ([`ci/train.tl`]). a push to any other br
 locally, are the branch's.
 
 a pull request runs four jobs. `check` runs `cosmic check` of what it
-changed, with the checks spanning files over the whole tree, the root
-caller's tests, the proof of [`ci/run-local`] as root where that changed, and what of the change's tests the native suite does not say
+changed, with the checks spanning files over the whole tree, and what of the change's tests the native suite does not say
 ([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
 with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
 regressions, and those tests of the checked core that load what the change changed.
@@ -63,7 +62,7 @@ lands, and the pull request stays open for the rest. to stop a train that would 
 pull request a draft.
 
 a train runs every Linux leg's native suite, linux-x86_64's
-assemble and regressions, the root caller's tests, and the format check of
+assemble and regressions, and the format check of
 what its changes touched. of the checked suite and the checked narrowing run
 it runs one share of four, the next train the next, and the whole checked
 suite where a change reaches the core's build ([`ci/train_suites.tl`]). the
@@ -187,7 +186,6 @@ the tool named can be older than the tree's generator.
 [`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/README.md`]: ../ci/README.md
-[`ci/run-local`]: ../ci/run-local
 [`ci/train.tl`]: ../ci/train.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`core/bridge.lua`]: ../core/bridge.lua

@@ -10,7 +10,9 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Server = require("cosmic.http.server")
+local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local Tls = require("cosmic.tls")
 local Volume = require("cosmic.volume")
@@ -24,7 +26,7 @@ local function child(word: string, options: Child.Options): Child.Result
   return assert(Child.run(argv, { ...options, env = env, fds = fds, cwd = cwd }))
 end
 
---- What a child does: `count` reads its input, `sleep` waits longer than it is let, `lock` asks for a held lock, and
+--- What a child does: `count` reads its input, `guard` waits for a signal, `sleep` waits longer than it is let, `lock` asks for a held lock, and
 --- `long` prints more than a pipe is said to have room for.
 local function in_child(word: string): integer
   if word == "sleep" then
@@ -36,6 +38,13 @@ local function in_child(word: string): integer
     for _ = 1, 6 do
       print(string.rep("y", 49999))
     end
+  elseif word == "guard" then
+    local guard <close> = assert(Signal.guard())
+    local pipe = assert(sys.pipe())
+    print("guarded")
+    -- The wait ends as a signal comes, and the program goes on.
+    local waited, _ = Poll.readable(pipe.reader)
+    print("woken " .. tostring(waited == nil) .. " by " .. tostring(guard:release()!))
   elseif word == "lock" then
     local file = assert(sys.open("/tmp/held", sys.O_RDWR, 0))
     local held, _ = sys.flock(file, "exclusive", 0)
@@ -60,6 +69,25 @@ local function in_child(word: string): integer
   return 0
 end
 
+--- A signal ends a child that waits, and wakes one that guards against it.
+local function signals()
+  for _, word in ipairs({ "guard", "sleep" }) do
+    local argv, env, fds, cwd = Proc.relaunch_command({ word })
+    if argv == nil then error(tostring(env)) end
+    local started <close> = assert(Child.start(argv,
+      { stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
+    local said = Stream.lines(assert(started.stdout_stream))
+    if word == "guard" then
+      assert(said:next() == "guarded")
+    else
+      assert(Clock.sleep(Clock.ms(50)))
+    end
+    assert(started:stop(sys.SIGINT))
+    local told = said:next()
+    print(word .. ", " .. tostring(told) .. ", " .. tostring(Child.shell_status(assert(started:wait()))))
+  end
+end
+
 --- Children, links, modes and locks, on files that no other run has.
 local function family(): integer
   local counted = child("count", { input = string.rep("x", 300000), stdout = "capture", timeout_ns = Clock.seconds(20) })
@@ -70,6 +98,7 @@ local function family(): integer
   print("exit " .. tostring(handed.code) .. ", a long output " .. tostring(#(long.stdout or "")) .. " " .. tostring(long.code))
   local slept = child("sleep", { timeout_ns = Clock.ms(100) })
   print("stopped " .. tostring(slept.timed_out))
+  signals()
   local file = assert(sys.open("/tmp/held", sys.O_RDWR | sys.O_CREAT, 0x180))
   assert(sys.flock(file, "exclusive", 0))
   assert(sys.chmod("/tmp/held", 0x1e8))
@@ -83,6 +112,20 @@ local function family(): integer
   print("unlinked " .. tostring(gone == true) .. ", a terminal " .. tostring(sys.isatty(null)))
   assert(sys.close(null))
   print("mode " .. string.format("%o", assert(sys.stat("/tmp/held")).mode) .. " through " .. assert(sys.readlink("/tmp/link")))
+  return 0
+end
+
+--- Three children that make pipes at the same time, where each has a worker.
+local function pipes(): integer
+  local made = 0
+  Poll.run(function()
+    for _ = 1, 3 do
+      Poll.spawn(function()
+        if child("pipe", { timeout_ns = Clock.seconds(20) }).ok then made = made + 1 end
+      end)
+    end
+  end)
+  print("pipes of " .. tostring(made))
   return 0
 end
 
@@ -322,6 +365,10 @@ local function offered(): integer
       print("others ran " .. tostring(turns > 3))
     end)
   end)
+  -- A signal that a guard holds ends a read that the page does not answer.
+  local guard <close> = assert(Signal.guard())
+  local never, _ = Fs.read("/offered/never")
+  print("cut short " .. tostring(never == nil) .. " by " .. tostring(guard:release()!) .. ", then " .. assert(Fs.read("/offered/word")))
   return 0
 end
 
@@ -335,6 +382,21 @@ local function main(words: {string}): integer
   if word == "tries" then return tries() end
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
+  if word == "pipes" then return pipes() end
+  if word == "pipe" then
+    for i = 1, 300 do
+      local pipe = assert(sys.pipe())
+      assert(sys.write(pipe.writer, tostring(i)))
+      assert(assert(sys.read(pipe.reader, 16)) == tostring(i))
+      assert(sys.close(pipe.reader))
+      assert(sys.close(pipe.writer))
+    end
+    return 0
+  end
+  if word == "computes" then
+    print("computes")
+    while true do end
+  end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.
   local turns = 0
