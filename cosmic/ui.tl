@@ -414,8 +414,9 @@ function Ui.column(parts: {Ui.Node}): Ui.Node
 end
 
 --- Parts one below the other, of which more come at the end, as in a talk or a log. The window shows its end at first, and a reader who is there
---- stays there as more come. One who went up stays where they read. Have it be the last part of the window, and give
---- each part in it a key: see [`Ui.keyed`].
+--- stays there as more come. One who went up stays where they read. Have it be the last part of the window but for one: what
+--- comes after it, in the same column, stays in sight at the lower end, such as [`Ui.message`]. Give each part in it a key:
+--- see [`Ui.keyed`].
 function Ui.feed(parts: {Ui.Node}): Ui.Node
   return { kind = "feed", kids = parts }
 end
@@ -526,6 +527,14 @@ function Ui.surface(about: string, height: integer, draw: function(pen: Ui.Pen, 
       pointer({ x = tonumber(x) or 0, y = tonumber(y) or 0, down = down == "1", wheel = tonumber(wheel) or 0 })
     end else nil end,
   }
+end
+
+--- The box of a message: a field that grows, with Send, and a microphone where the browser can write down what is said. `send` is
+--- called with the text as the person presses Send or Enter; Shift-Enter makes a new line. Typing goes there while no field has the caret,
+--- as with `focus` in [`Ui.FieldOptions`]. The desktop keeps its text, so the box is empty once that is sent, and nothing that is typed
+--- is lost while the app is at work or starts again. A window has one at most.
+function Ui.message(send: function(text: string)): Ui.Node
+  return { kind = "message", does = function(_: string, text: string) send(text) end }
 end
 
 --- `node`, known by `key` among the parts beside it. Give the parts of a list keys of their own where some come and go:
@@ -749,7 +758,7 @@ end
 
 --- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
 --- `Ui.desk("shell", { line = "ls" })` runs a line in a terminal. The windows are files, in `/dev/windows`. `cosmic docs desktop-apps` lists
---- them. "agent" and "tell" cost money: each press of a button, of Enter in a field, or of Ctrl-S in an editor, pays for one of them at most, in the 5 seconds
+--- them. "agent" and "tell" cost money: each press of a button, of Enter in a field, of Send in a message, or of Ctrl-S in an editor, pays for one of them at most, in the 5 seconds
 --- after it. Nil and a [`Failure`] where the
 --- desktop refused it, or there is none.
 function Ui.desk(what: string, args?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)

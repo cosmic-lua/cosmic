@@ -51,7 +51,7 @@ const f=n=>`local function f${n}(a)\n  local s = "see src/a${n}.tl now"`;
  await until(async()=>{await press(await place('f1'));await p.waitForTimeout(250);return lit();},/^local function f1[^]*\nend$/);await p.evaluate(()=>tab.kernel.remove('open.tl'));
  // Comment is about what is lit, with its place.
  await until(async()=>{await press(await place('f1'));await p.waitForTimeout(250);return lit();},f(1));await until(row,/Comment/);await p.click('#comment');await until(()=>p.innerText('#remark p'),/^local function f1\(a\) local s/);await p.fill('#remark textarea','why?');await p.click('#remark .main');
- await p.waitForSelector('.front .say textarea');await until(()=>p.locator('.quotes p span').first().innerText(),/local function f1/);
+ await p.waitForSelector('.front .message textarea');await until(()=>p.locator('.ui-feed + .ui .ui-column').first().innerText(),/local function f1/);
  // In a terminal nothing is lit at the end; further up it is, and a press there lights too, until the next key.
  await t.type('for i in 1 2 3 4 5 6 7 8 9; do echo "a line $i"; echo; done; seq 200 290');await t.idle();assert.equal(await lit(),'');await roll(-300);await is(/^2\d\d(\n2\d\d){1,7}$/);await roll(1e6);await is('');
  await press(await place('285'),/^2\d\d(\n2\d\d)*$/);await press(await place('285'),'285');await p.keyboard.type('x');await is('');await p.keyboard.press('Backspace');
@@ -59,7 +59,7 @@ const f=n=>`local function f${n}(a)\n  local s = "see src/a${n}.tl now"`;
  await press(await place('285'));await t.type('seq 300 390');await t.idle();await is('');await press(await place('385'),/^3\d\d(\n3\d\d)*$/);
  await file('deep/q.tl','x\n');await t.type('cd deep');await t.idle();await t.type('ls');await t.idle();await until(async()=>{await press(await place('q.tl'));await p.waitForTimeout(250);return lit();},/^~\/deep \$ ls\nq\.tl$/);await until(row,/Open/);await t.type('cd ..');await t.idle();
  // So it is in a chat, where a message is no part of the one before.
- await t.type('open chat');await p.waitForSelector('.front .say textarea');t.play.reply='The sky is blue. The sea is green.\n\n- a boat\n- a bird';await p.fill('.front .say textarea','what is there');await p.keyboard.press('Enter');await p.waitForFunction(()=>/a bird/.test(document.querySelector('.front .told').innerText)&&document.querySelector('.front > header > .stop').hidden,null,{timeout:20000});await p.waitForTimeout(500);
+ await t.type('open chat');await p.waitForSelector('.front .message textarea');t.play.reply='The sky is blue. The sea is green.\n\n- a boat\n- a bird';await p.fill('.front .message textarea','what is there');await p.keyboard.press('Enter');await p.waitForFunction(()=>/a bird/.test(document.querySelector('.front .told').innerText)&&document.querySelector('.front > header > .stop').hidden,null,{timeout:20000});await p.waitForTimeout(500);
  assert.equal(await lit(),'');at=await place('sea is');await press(at,'The sky is blue. The sea is green.');await press(at,'The sea is green.');await press(await place('what is there'),'what is there');await press(await place('a boat'),'a boat');
  // A character of two units is not cut: a press below such a text, and one long line of them.
  await file('e.md','One.\n\n'+'😀'.repeat(30)+'\n');await view('e.md');const low=await place('😀',0);for(let i=0;i<8;i++){await p.mouse.click(low[0]+i*43,low[1]+300);await p.waitForTimeout(90);}

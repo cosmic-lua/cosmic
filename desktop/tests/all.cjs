@@ -20,6 +20,6 @@ await p.evaluate(()=>{document.querySelector('#tick').remove();getSelection().re
 // An editor, also with the focus elsewhere, and a chat.
 await t.type('edit two.txt');await p.waitForSelector('.window.front .editor textarea');await p.waitForTimeout(500);await p.evaluate(()=>document.activeElement.blur());await all();
 assert.equal(await p.evaluate(()=>{const field=document.activeElement;return field.value.slice(field.selectionStart,field.selectionEnd);}),'a hawk\nand more\n');
-await t.type('open chat');await p.waitForSelector('.front .say textarea');t.play.reply='The sky is blue.';await p.fill('.front .say textarea','what is there');await p.keyboard.press('Enter');await p.waitForFunction(()=>/sky is blue/.test(document.querySelector('.front .told').innerText)&&document.querySelector('.front > header > .stop').hidden,null,{timeout:20000});await p.waitForTimeout(400);
-await p.locator('.front .say textarea').focus();got=await all();assert.match(got,/what is there[^]*The sky is blue\.$/);assert(!/heron|hawk|Send/.test(got),got);
+await t.type('open chat');await p.waitForSelector('.front .message textarea');t.play.reply='The sky is blue.';await p.fill('.front .message textarea','what is there');await p.keyboard.press('Enter');await p.waitForFunction(()=>/sky is blue/.test(document.querySelector('.front .told').innerText)&&document.querySelector('.front > header > .stop').hidden,null,{timeout:20000});await p.waitForTimeout(400);
+await p.locator('.front .message textarea').focus();got=await all();assert.match(got,/what is there[^]*The sky is blue\.$/);assert(!/heron|hawk|Send/.test(got),got);
 console.log('all ok');await t.ctx.close();})().catch(error=>{console.log('FAIL',error);process.exit(1);});

@@ -545,7 +545,7 @@ async function back() {
   pen.fresh();
   await layout.reads(true);
   if ((await tab.files()).some(file => file.path === LOOK)) await dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message));
-  front(top); ((!top.terminal && top.chat?.text) || (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
+  front(top); if (top.shown) top.shown.focuses(); else (top.terminal ?? windows.get('terminal 1').terminal).input.focus();
 }
 /** The keys of programs, before all others that listen. */
 const asks_keys = keys({tell: key => events.tell('key', {key}), busy: () => asking() || !!document.querySelector('dialog:modal')});
@@ -621,7 +621,7 @@ const desk = {
   },
   /** Gives the agent in `w` a message of `agent`'s, which says whose it is. */
   say(agent, w, text) {
-    // What the app in the window of the talk says is what the person pressed and filled in there.
+    // What the app in the window of the talk says beside the box of the message is what the person pressed and filled in there.
     const here = agent.page?.chat === w.chat;
     // The limits are for agents.
     if (!here) { desk.sayable(text, w); unasked++; } else if (w.chat.stopped) throw new Error('it is being stopped: press again in a moment');
@@ -1146,11 +1146,11 @@ function talked(w, {number, titled}) {
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
-    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, load: voice.load, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
+    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
     reports: () => tab.reports(), report: report_judge,
     undo: path => kernel.undo(path), asked: text => { if (number) (text ? kernel.write(asks, encoder.encode(text)) : kernel.bytes(asks).then(there => there && kernel.remove(asks))).catch(error => note(error.message)); },
     question: async () => { if (!number) return null; await kernel.saving; try { return JSON.parse(decoder.decode(await kernel.bytes(asks) ?? encoder.encode('null'))); } catch { return null; } },
-    elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; w.chat.wrote = Date.now(); }, notes: () => notes_shown(), dozes: number === 1 ? 0 : 60_000,
+    elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; w.chat.wrote = Date.now(); }, notes: () => notes_shown(), box: () => w.shown?.box, dozes: number === 1 ? 0 : 60_000,
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
       const agent = tab.agent(null, seen);
@@ -1240,24 +1240,25 @@ function chat(number = 1, name, model, starter, fresh = !!starter) {
   const key = chat_key(number), titled = name ?? (number === 1 ? 'Chat' : `Chat ${number}`);
   // One that an agent starts takes neither the keyboard nor, on a phone, the place of the window in use.
   const w = show(key, titled, 380, number === 1 ? 560 : 440, {right: number === 1, still: !!starter});
-  if (w.chat) { w.chat.text.focus(); return w; }
+  if (w.chat) { w.shown.focuses(); return w; }
   if (starter) w.starter = starter;
   w.name = titled; if (number === 1) aside(w);
-  w.chat = new Chat(w.body, talked(w, {number, titled}));
+  w.chat = new Chat(talked(w, {number, titled}));
   if (model) w.chat.model = model;
-  const more = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { if (w.chat.id > 0 || w.chat.busy) another_chat(w.chat.next); else w.chat.text.focus(); }});
-  w.noted = el('button', '', {className: 'noted', hidden: true, title: 'Notes that wait: send sends them', onclick: () => { front(w); w.chat.text.focus(); }});
+  const more = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { if (w.chat.id > 0 || w.chat.busy) another_chat(w.chat.next); else w.shown.focuses(); }});
+  w.noted = el('button', '', {className: 'noted', hidden: true, title: 'Notes that wait: send sends them', onclick: () => { front(w); w.shown.focuses(); }});
   w.node.querySelector('.close').before(w.noted, picker(w), more);
-  // The app that draws the talk stands above the field, in a window of its own as far as it knows.
+  // The app has all of the window below the title, which is one of its own as far as it knows.
   const room = el('div', null, {className: 'told'}); w.body.prepend(room);
   w.shown = teal(Object.assign(Object.create(w), {body: room, file: 'apps/chat.tl', path: w.id, title() {}}));
+  w.takes_key = event => w.shown.takes_key(event);
   w.says = async () => cosmic('talked', {lines: w.chat.session.messages()});
   w.check = () => w.shown.check(); Object.defineProperty(w, 'problems', {get: () => w.shown.problems, set() {}});
   w.gone = () => { asker.over(); w.chat.shut(); w.shown.gone(); };
   // What an agent says to one that it starts comes right after this.
   if (fresh) w.chat.id = 0;
   w.chat.open().catch(error => note(error.message));
-  if (!starter) w.chat.text.focus();
+  if (!starter) w.shown.focuses();
   return w;
 }
 /** A chat that begins anew, in a window of its own. */
@@ -1266,7 +1267,7 @@ function another_chat(model) { return chat(free_chat(), undefined, model, undefi
 async function last_chat() {
   await closed_read();
   const open = talk();
-  if (open) { front([...windows.values()].find(w => w.chat === open)); open.text.focus(); return; }
+  if (open) { const w = [...windows.values()].find(w => w.chat === open); front(w); w.shown.focuses(); return; }
   for (const [id] of [...closed].filter(([, one]) => one.kind === 'chat').sort(([, a], [, b]) => a.closed > b.closed ? -1 : 1)) if (await reopened(id)) return;
   chat();
 }
@@ -1292,7 +1293,7 @@ const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
-  runs_app(w, kernel, {note: text => note(text, w.key), begins: list => begins(names_of(w), list, w.chosen), chose: (name, value) => { w.chosen = {...w.chosen, [name]: value}; reread(w); }, brings: {colors: (text, name) => tab.colors(text, name), checks: async editor => (await languages()).follow(editor),
+  runs_app(w, kernel, {note: text => note(text, w.key), begins: list => begins(names_of(w), list, w.chosen), chose: (name, value) => { w.chosen = {...w.chosen, [name]: value}; reread(w); }, brings: {load: voice.load, colors: (text, name) => tab.colors(text, name), checks: async editor => (await languages()).follow(editor),
     async image(path) { await kernel.saving; const bytes = await kernel.bytes(path) ?? new Uint8Array(); return `data:${raster(bytes) ?? 'image/svg+xml'};base64,${to64(bytes)}`; },
     code: (node, text, name) => colored(node, text, said => tab.colors(said, name)),
     async follows(path, hand, gives) {
@@ -1314,8 +1315,9 @@ function teal(w) {
 /** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, or a site, which `hand` asks for. */
 async function opens(hand, what, typing) {
   // What the app of a chat does there.
-  const [, does, name] = (hand.page?.chat ? /^(undo|key|judged):(.+)$/s.exec(what) : null) ?? [];
+  const [, does, name] = (hand.page?.chat ? /^(undo|key|judged|unnote):(.+)$/s.exec(what) : null) ?? [];
   if (does === 'undo') return hand.page.chat.undo(name);
+  if (does === 'unnote') { hand.page.chat.leaves(Number(name)); return hand.page.focuses(); }
   if (does === 'judged') return hand.page.chat.reports(Number(name));
   if (does === 'key' && /^\w+$/.test(name)) return void type(`cosmic agent key ${name}`);
   const got = await tab.meant(what);
@@ -1348,7 +1350,7 @@ async function opens(hand, what, typing) {
 async function goes(got, line, {why, about} = {}) {
   if (got.kind === 'command') return void puts(got.to);
   // The words wait in the message box, as a line does at the prompt.
-  if (got.kind === 'comment') { const w = talk_on() ?? chat(); front(w); w.chat.adds({words: bare(line), from: 'what I opened'}); w.chat.keeps(got.to); w.chat.text.focus(); return; }
+  if (got.kind === 'comment') { const w = talk_on() ?? chat(); front(w); w.chat.adds({words: bare(line), from: 'what I opened'}); w.chat.keeps(got.to); w.shown.focuses(); return; }
   if (got.kind === 'site') { if (await asker.ask(`Go to ${got.to.slice(0, 1000)} ?`, why ?? `The rules of ${RULES} give this address.`, {about})) await browse_out(got.to); return; }
   if (got.kind === 'folder') throw new Error(`${got.to || 'the home directory'} is a folder`);
   return visit(got.to, undefined, got);

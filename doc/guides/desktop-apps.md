@@ -69,6 +69,7 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
   [`Ui.slider`], a knob from 0 to 1. A field with `focus = true` is the one that
   typing goes to: it has the caret as the window opens, and a letter that is
   typed while no field has it goes there.
+- For a message: [`Ui.message`], a box with Send, whose text the desktop keeps.
 - To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
 - For what grows at its end, such as a talk or a log: [`Ui.feed`]. A reader who is
   at the end stays there.
@@ -154,8 +155,8 @@ cosmic apps/notes.tl # exits 1
 - [`Ui.desk`] makes the calls that an agent has, all but `ask` and `picture`: `Ui.desk("shell", { line = "ls" })`
   runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
-  works once after each press of a button, of Enter in a field, or of Ctrl-S in
-  an editor.
+  works once after each press of a button, of Enter in a field, of Send in a message,
+  or of Ctrl-S in an editor.
 - `/dev/windows` has the windows as files, which an app reads
   with [`Fs.read`] and writes with [`Fs.write_output`]: `ctl` of each tells of it and moves or closes it, `body` is what it
   holds, and `settings` what may be set.
@@ -171,8 +172,80 @@ The window that `open files` shows is such an app as well. A file
 3. Remove the file, and the desktop's own is back. The address with `?plain`
    after it shows the desktop's own too, so a bad version locks nobody out.
 
-These windows are apps of this kind: `files`, `search`, `machines`, `log`, and
-`view` and `edit`, which get the path of a file as their argument.
+These windows are apps of this kind: `files`, `search`, `machines`, `log`,
+`view` and `edit`, which get the path of a file as their argument, and `chat`,
+which gets the id of its window.
+
+## write your own chat
+
+The window of `open chat` is an app like the others. The desktop runs the agent
+and gives its talk as a file. The app shows it, and the box that you write in. This is a whole one:
+
+```teal file=apps/chat.tl
+local Json = require("cosmic.json")
+local Show = require("cosmic.agent.show")
+local Ui = require("cosmic.ui")
+
+local id = ... or ""
+local wrong, page = "", ""
+local said: mut {string} = {}
+local talk = Show.records()
+local write = Show.transcript(function(text: string) page = page .. text end, { typed = true })
+
+--- Takes one line of the talk.
+local function line(text: string)
+  local event = Json.decode_object(text)!
+  if event["type"] == "anew" then
+    said, talk = {}, Show.records()
+  elseif event["type"] == "message" then
+    for _, record in ipairs(talk.event(event)) do
+      page = ""
+      write(record)
+      table.insert(said, page)
+    end
+  elseif event["type"] == "note" then
+    table.insert(said, Json.string_of(event["text"]) or "")
+  end
+end
+
+local function send(text: string)
+  local _, why = Ui.desk("tell", { window = id, say = text })
+  wrong = if why ~= nil then why.message else "" end
+end
+
+Ui.run{
+  title = "Chat",
+  follows = "/dev/windows/" .. id .. "/session",
+  line = line,
+  draw = function(): Ui.Node
+    local parts: mut {Ui.Node} = {}
+    for i, text in ipairs(said) do
+      parts[i] = Ui.keyed(tostring(i), Ui.markdown(text))
+    end
+    return Ui.column{
+      Ui.feed(parts),
+      Ui.column{ Ui.text(wrong, "bad"), Ui.message(send) },
+    }
+  end,
+}
+```
+
+```sh
+cosmic apps/chat.tl # exits 1
+```
+
+```output
+```
+
+- What follows a [`Ui.feed`] in the same column stays in sight below it.
+- [`Ui.message`] is the box of a message, with Send and a microphone. The desktop
+  keeps its text, so a new version of the app loses none of it.
+- The app may say anything else to the agent too, once for each press. Auto mode,
+  which decides for you whether the agent may reach a new host, takes for your
+  word only what you wrote in that box.
+- The desktop's own, which `edit apps/chat.tl` begins with, shows more: a question
+  of the agent's with its buttons, the notes that wait, Undo, and what it does
+  now. A `line` hears of all that.
 
 ## test one
 
@@ -346,6 +419,7 @@ or `desk app name=files`.
 [`Ui.image`]: ../../cosmic/ui.tl
 [`Ui.keyed`]: ../../cosmic/ui.tl
 [`Ui.markdown`]: ../../cosmic/ui.tl
+[`Ui.message`]: ../../cosmic/ui.tl
 [`Ui.meter`]: ../../cosmic/ui.tl
 [`Ui.open`]: ../../cosmic/ui.tl
 [`Ui.Pen`]: ../../cosmic/ui.tl
