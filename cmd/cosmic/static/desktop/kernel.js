@@ -179,7 +179,7 @@ export class Kernel {
     let finish, live = false, over = false, printed = 0;
     const began = performance.now(), took = {};
     const missed = [], runs = new Map(), git = typed && !agent && !inside && words[0] === 'git';
-    const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
+    const program = {git, words, window: own.WINDOWID, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: (message, moved) => { if (live) worker.postMessage(message, moved); else waiting.push([message, moved]); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -305,7 +305,7 @@ export class Kernel {
   /** What asks the person for `program`: its agent, or a hand of its own, where the person or a program of theirs started it. */
   hand_of(program) {
     if (program.agent || program.hand) return program.agent ?? program.hand;
-    const hand = program.hand = this.hand(); hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
+    const hand = program.hand = this.hand(); hand.within = program.window; hand.from = program.shell ? 'a line in a terminal' : `a program, ${quoted(`cosmic ${program.words.join(' ')}`, 100)}`;
     program.done.then(() => hand.end());
     return hand;
   }
