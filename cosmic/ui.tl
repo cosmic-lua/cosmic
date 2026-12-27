@@ -167,6 +167,8 @@ local record Ui
     options?: {string}
     --- whether a box has its tick, or a button stands out
     on?: boolean
+    --- whether typing goes to a field: see [`Ui.FieldOptions`]
+    focus?: boolean
     --- whether a button cannot be pressed, or an editor leaves a long line whole
     off?: boolean
     --- how full a meter is, or where a slider stands, from 0 to 1
@@ -225,6 +227,9 @@ local record Ui
     change?: function(text: string)
     --- called with the text as Enter is pressed; a `long` one has a new line instead
     enter?: function(text: string)
+    --- whether typing goes to it: it has the caret as the person opens the window, and what they type while no field of the
+    --- window has it goes there, from the first letter on. A window has one such field, and [`Ui.App`]'s `key` hears no letters then
+    focus?: boolean
   end
 
   record OpenOptions
@@ -367,6 +372,7 @@ function Ui.field(label: string, value: string, opts: Ui.FieldOptions): Ui.Node
     text = label,
     hint = opts.hint,
     takes = opts.takes,
+    focus = opts.focus,
     value = value,
     does = function(event: string, text: string)
       if event == "change" and change ~= nil then change(text) end
@@ -540,6 +546,7 @@ local record Drawn
   takes?: string
   options?: {string}
   on?: boolean
+  focus?: boolean
   off?: boolean
   part?: number
   height?: integer
@@ -644,6 +651,7 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfac
     takes = node.takes,
     options = if options ~= nil then mapped(options, String.as_utf8) else nil end,
     on = node.on,
+    focus = node.focus,
     off = node.off,
     part = node.part,
     height = node.height,
