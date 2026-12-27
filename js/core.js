@@ -112,7 +112,7 @@ export const T = {
     const absent = v => v === undefined || v === null && of !== json, had = () => get.byte() ? of.get() : undefined;
     return {put(v) { if (absent(v)) put.byte(0); else { put.byte(1); of.put(v); } }, had, get: () => had() ?? null, is: v => absent(v) || of.is(v)};
   },
-  enum: values => ({put: v => values.includes(v) ? put.text(v) : wrong(v, `one of ${values.map(one => JSON.stringify(one)).join(', ')}`), get: get.text, is: v => values.includes(v)}),
+  enum: values => ({put: v => values.includes(v) ? put.text(v) : wrong(v, `one of ${values.map(one => JSON.stringify(one)).join(', ')}`), get: get.text, is: v => values.includes(v), only: values.length === 1 ? values[0] : undefined}),
   /** The last of a function that takes any number of values: a list, whose values are told by their place. */
   rest: of => ({put(v) { put.count(v.length); v.forEach((one, i) => within(`value ${i + 1} of the last`, () => of.put(one))); }}),
   list: of => ({
@@ -136,7 +136,8 @@ export const T = {
       for (const one in fields) within(one, () => fields[one].put(v[one]));
     },
     get: () => { const v = {}; for (const one in fields) { const type = fields[one], got = (type.had ?? type.get)(); if (got !== undefined) v[one] = got; } return v; },
-    is: plain,
+    // Of several, the one whose `kind` it says.
+    is: v => plain(v) && (fields.kind?.only === undefined || v.kind === fields.kind.only),
   }),
   union: members => ({
     put(v) { const i = members.findIndex(one => one.is(v)); if (i < 0) throw new TypeError(`got ${said(v)}, which is none of the forms this takes`); put.byte(i); members[i].put(v); },
@@ -161,15 +162,13 @@ export const T = {
     };
   },
   /** A type that is looked up at its first use, as it may be of a module that is still loading. */
-  later: find => ({put: v => find().put(v), get: () => find().get(), is: v => find().is(v)}),
+  later: find => ({put: v => find().put(v), get: () => find().get(), is: v => find().is(v), get only() { return find().only; }}),
 };
 
-// How many objects of cosmic the page was given.
-let born = 0;
 /** An object that stays in cosmic, such as an open database. */
 export class Held {
   #id;
-  constructor(id) { born++; this.#id = id; gone.register(this, [new.target.release, id], this); }
+  constructor(id) { this.#id = id; gone.register(this, [new.target.release, id], this); }
   /** Its number. No method, as a type of cosmic may have one of any name. */
   static number(held) { return held.#id; }
   /** Lets cosmic drop it. A `using` does so at the end of its block, and the collector some time after the last use. */
@@ -261,8 +260,7 @@ function handle(all) {
   const id = new DataView(all.buffer).getUint32(5, true), one = calls.get(id); calls.delete(id); if (one) { one.running = false; one.over(all); }
 }
 
-// The functions of the page that cosmic may call, by the number it has of each: while the call runs that they were given to, or
-// where that gave an object or a function, which may hold them, until cosmic says that nothing there does.
+// The functions of the page that cosmic may call, by the number it has of each, until it says that nothing there holds one.
 const lent = new Map();
 let last = 0, lending = {mine: []}, depth = 0;
 /** Calls the function of the page that cosmic asks for, and sends what it gives, or that it threw: later, for one that gives a promise. */
@@ -295,7 +293,7 @@ function lend(all) {
   // Where cosmic has ended, each call that waits has been told.
   const later = work => { try { give(work); drive(); } catch (error) { if (error !== broken) throw error; } };
   give(() => {
-    if (!one) throw new TypeError('cosmic had this function only for the call that it was given to');
+    if (!one) throw new TypeError('cosmic let this function go');
     return one.work(...one.takes.map(type => type.get()));
   });
 }
@@ -336,14 +334,9 @@ function ask(number, write, name, one = {now: true, name}) {
 }
 /** What the answer `all` to the call `one` holds: nothing, a value, or an array of several. */
 function given(all, one, gives) {
-  const {name, mine} = one; let holds = false;
+  const {name} = one;
   open(all, 9);
-  try {
-    if (all[4] === 0) {
-      const had = born, v = within(name, () => gives.length < 2 ? gives[0]?.get() : gives.map(one => one.get()), Infinity);
-      holds = born > had; return v;
-    }
-  } finally { if (!holds) for (const id of mine) lent.delete(id); }
+  if (all[4] === 0) return within(name, () => gives.length < 2 ? gives[0]?.get() : gives.map(one => one.get()), Infinity);
   const words = lenient.decode(all.subarray(9)), cut = words.indexOf('\0');
   // What the page threw goes on to whoever made the call: as it was, or as the cause of what cosmic made of it.
   const thrown = one.thrown && words.includes(one.thrown.words) ? {cause: one.thrown.error} : undefined;
@@ -353,14 +346,16 @@ function given(all, one, gives) {
 /** What puts the arguments of a call, and notes the functions that it lends: one that the page calls from within another has its own. */
 const puts = (takes, values, one) => () => {
   const around = lending, {name} = one; lending = one;
-  try { for (let i = 0; i < takes.length; i++) if (takes[i] === T.self) takes[i].put(values[i]); else within(`${name}, argument ${i + 1 - (takes[0] === T.self)}`, () => takes[i].put(values[i]), Infinity); } finally { lending = around; }
+  try { for (let i = 0; i < takes.length; i++) if (takes[i] === T.self) takes[i].put(values[i]); else within(`${name}, argument ${i + 1 - (takes[0] === T.self)}`, () => takes[i].put(values[i]), Infinity); }
+  // Cosmic never hears of them.
+  catch (error) { for (const id of one.mine) lent.delete(id); throw error; } finally { lending = around; }
 };
 /** Calls the function that cosmic knows by `number`, and gives what it returns. */
 export function call(number, name, takes, gives, values) {
   const one = {now: true, name, mine: []};
   if (depth === DEEPEST) throw new CosmicError(`calls within calls are more than ${DEEPEST} deep`, 'raised', name);
   let all;
-  try { depth++; all = ask(number, puts(takes, values, one), name, one); } finally { depth--; if (!all) for (const id of one.mine) lent.delete(id); }
+  try { depth++; all = ask(number, puts(takes, values, one), name, one); } finally { depth--; }
   return given(all, one, gives);
 }
 /** Calls one that may wait, and resolves to what it returns. */
@@ -372,7 +367,6 @@ export async function wait(number, name, takes, gives, values) {
   } finally {
     // The functions that it was given know it, and may be there for long.
     one.values = one.over = one.fail = undefined;
-    if (!all) for (const id of one.mine) lent.delete(id);
   }
   return given(all, one, gives);
 }

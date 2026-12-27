@@ -15,7 +15,7 @@ const signature = key.sign('message');
   changes, so a browser keeps it for a year and does not ask again.
 - a call answers at once, with no promise. the first import starts cosmic, which
   all modules of one version share.
-- a function of [`cosmic.http`], [`cosmic.net`] or [`cosmic.tailnet`] gives a promise, as it may
+- a function of [`cosmic.http`], [`cosmic.net`], [`cosmic.tailnet`] or [`cosmic.agent`] gives a promise, as it may
   wait for the network. many may wait at once, and the direct calls go on meanwhile.
 - names are cosmic's own. bytes ([`Codec.Bytes`]) are a `Uint8Array`, and where
   cosmic takes bytes or text, a page may give either.
@@ -61,6 +61,23 @@ page may read it from there.
 a node that is not ephemeral keeps its keys in `state`, a directory; the files here are
 in memory, so it is a new node when the page is loaded again.
 
+## an agent
+
+```js
+const add = {
+  name: 'add', snippet: 'Adds', guidelines: [], description: 'Adds a and b.',
+  schema: {type: 'object', properties: {a: {type: 'number'}, b: {type: 'number'}}},
+  run: async ({a, b}) => ({text: `${a + b}`, is_error: false}),
+};
+const agent = await Agent.new({cwd: '/', sign: () => ({'x-api-key': key}), tools: [add]});
+agent.on = event => { if (event.kind === 'delta') show(event.text); };
+await agent.prompt('what is 2 and 3?');
+```
+
+a field of an object that a program may change, such as `on` or `model`, is set as in Teal.
+`provider: OpenRouter.provider`, of `agent_openrouter.js`, asks another API. cosmic's own tool, `run`, wants a worker to run its
+snippets in, which a page cannot give yet: an agent here has the tools of the page.
+
 ## make and test
 
 ```sh
@@ -87,6 +104,7 @@ and whose CORS policy lets every site read it.
 - which modules may wait is a list in [`js/types.tl`]: all functions of one do, or none.
 
 [`Codec.Bytes`]: ../cosmic/codec.tl
+[`cosmic.agent`]: ../cosmic/agent/init.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl

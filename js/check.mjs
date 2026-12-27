@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'; import crypto from 'node:crypto'; impor
 
 const dir = path.resolve(process.argv[2] ?? import.meta.dirname + '/out'), load = file => import(pathToFileURL(`${dir}/${file}.js`));
 const all = Object.assign({}, ...await Promise.all(readdirSync(dir).filter(file => file.endsWith('.js')).map(file => load(file.slice(0, -3)))));
-const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, Http, Net, Tailnet, CosmicError, files} = all;
+const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, Http, Net, Tailnet, Agent, CosmicError, files} = all;
 const bytes = text => new TextEncoder().encode(text), text = data => new TextDecoder().decode(data), same = (a, b) => assert.deepEqual(new Uint8Array(a), new Uint8Array(b));
 const fails = (work, kind, words) => assert.throws(work, error => error instanceof CosmicError && error.kind === kind && words.test(error.message) || assert.fail(`${error?.name} ${error?.kind}: ${error?.message}`));
 
@@ -177,6 +177,22 @@ const tests = {
     const node = await Tailnet.new({ephemeral: true, control_url: 'https://control.example', log: () => {}}); assert.deepEqual(await node.addresses(), []);
     await assert.rejects(node.dial('peer', 80), CosmicError); assert.equal(node[Symbol.dispose ?? Symbol.for('Symbol.dispose')], undefined);
     await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await assert.rejects(node.addresses(), /released/);
+  },
+  async 'an agent takes a turn, with a tool of the page'() {
+    const asked = [], seen = [], said = (type, more) => `event: ${type}\ndata: ${JSON.stringify({type, ...more})}\n\n`;
+    const reply = (block, delta, stop_reason) => new Response(said('message_start', {message: {id: 'm', role: 'assistant', model: 'm', content: [], usage: {input_tokens: 1}}}) + said('content_block_start', {index: 0, content_block: block}) +
+      said('content_block_delta', {index: 0, delta}) + said('content_block_stop', {index: 0}) + said('message_delta', {delta: {stop_reason}, usage: {output_tokens: 1}}) + said('message_stop'), {headers: {'content-type': 'text/event-stream'}});
+    const run = async ({a, b}, context) => { await after(5); assert.equal(await context.stopped(), false); return {text: `${a + b}`, is_error: false}; };
+    const agent = await Agent.new({cwd: '/', sign: async () => ({'x-api-key': 'k'}), tools: [{name: 'add', snippet: 'Adds', guidelines: [], description: 'Adds a and b.', schema: {type: 'object'}, run}]});
+    agent.on = event => { seen.push(event.kind); if (event.kind === 'message') assert.equal(typeof event.at, 'bigint'); }; agent.before = async call => call.input.a === 2 ? null : 'no'; agent.model = 'claude-haiku-5-5';
+    await served(async (url, how) => {
+      asked.push({headers: new Headers(how.headers), ...JSON.parse(await new Response(how.body).text())});
+      return asked.length === 1 ? reply({type: 'tool_use', id: 't', name: 'add', input: {}}, {type: 'input_json_delta', partial_json: '{"a": 2, "b": 3}'}, 'tool_use') : reply({type: 'text', text: ''}, {type: 'text_delta', text: 'five'}, 'end_turn');
+    }, () => agent.prompt('2 and 3?'));
+    assert.equal(asked[0].headers.get('x-api-key'), 'k'); assert.equal(asked[0].headers.get('anthropic-dangerous-direct-browser-access'), 'true'); assert.equal(asked[0].model, 'claude-haiku-5-5');
+    assert.equal(asked[1].messages.at(-1).content[0].content, '5'); assert.equal(agent.on_failed, null); assert.equal(agent.messages.length, 4); assert.equal(agent.messages[3].content[0].text, 'five');
+    assert.deepEqual(seen, ['message', 'message', 'request', 'tool', 'result', 'message', 'delta', 'message', 'request', 'text']);
+    agent.on = null; await agent.close(); await agent[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')]();
   },
   async 'what a page throws in a task of the library is an uncaught error, and ends nothing'() {
     const mine = new Error('mine'), uncaught = new Promise(done => process.once('uncaughtException', done));
