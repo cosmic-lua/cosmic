@@ -3,8 +3,8 @@
 local Applets = require("internal.shell.applets")
 local Array = require("cosmic.array")
 local Commands = require("internal.shell.command")
-local Env = require("cosmic.env")
 local Machine = require("internal.shell.machine")
+local String = require("cosmic.string")
 local type Shells = require("internal.shell.shell")
 
 local record Help
@@ -21,11 +21,6 @@ local GROUPS <const>: {{string}} = {
 --- `help`: every command, or how to use one.
 function Help.run(shell: Shells.Shell, command: Commands.Command): integer
   local name = command.args[1]
-  local short = if Machine.in_page() then Env.get("COSMIC_SHELL_HELP") else nil end
-  if name == nil and short ~= nil and short ~= "" then
-    command.out:write(short)
-    return 0
-  end
   if name == nil or name == "all" then
     local width = math.min(command:columns() or 80, 100)
     local function list(title: string, names: {string})
@@ -58,11 +53,20 @@ function Help.run(shell: Shells.Shell, command: Commands.Command): integer
     if page ~= "" then
       local names: mut {string} = {}
       for one in page:gmatch("%S+") do
-        names[#names + 1] = one
+        if one ~= "cosmic" then names[#names + 1] = one end
       end
       list("This desktop", names)
     end
-    command.out:write("`help COMMAND` says how to use one, `cosmic help` what cosmic does, and `cosmic docs` finds its library.\n")
+    -- A phone shows some forty columns.
+    local last = ""
+    for word in ("`help COMMAND` says how to use one, `cosmic help` what cosmic does, and `cosmic docs` finds its library."):gmatch("%S+") do
+      if last ~= "" and #last + #word + 1 > math.max(width, 20) then
+        command.out:write(last .. "\n")
+        last = ""
+      end
+      last = if last == "" then word else last .. " " .. word end
+    end
+    command.out:write(last .. "\n")
     return 0
   end
   local applet = Applets.find(name)
@@ -73,6 +77,9 @@ function Help.run(shell: Shells.Shell, command: Commands.Command): integer
   if shell.builtins[name] ~= nil then
     command.out:write(name .. " is a command of the shell itself: `cosmic help sh` describes the language\n")
     return 0
+  end
+  if name ~= "cosmic" and String.contains(" " .. Machine.page_programs() .. " ", " " .. name .. " ") then
+    return shell:invoke({ name, "--help" }, true)
   end
   command:stop("no command `" .. name .. "`; `help` alone lists them")
 end

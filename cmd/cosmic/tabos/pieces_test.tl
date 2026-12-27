@@ -86,6 +86,65 @@ local function test_the_persons_sizes_come_first()
   same(steps(code("one"), 3, yours), "Pair=Altair one|" .. BLOCK .. "|Word=one")
 end
 
+--- The pieces of `text`, with `|` between two and `/` for the end of a line.
+local function shown(text: string, pieces: {Pieces.Piece}): string
+  local out: mut {string} = {}
+  for _, piece in ipairs(pieces) do
+    out[#out + 1] = text:sub(piece.start, piece.stop)
+  end
+  return (table.concat(out, "|"):gsub("\n", "/"))
+end
+
+local function blocks(text: string, prose?: boolean, rows?: boolean, yours?: {Open.Size}): string
+  return shown(text, Pieces.blocks(yours or {}, text, prose == true, rows == true))
+end
+
+local function test_the_blocks_of_a_text()
+  same(blocks("a\nb\n\n  \n  c\n\n"), "a/b|  c")
+  same(blocks("~ $ ls\na.tl\n~/sky ✦ hello\nhi"), "~ $ ls/a.tl|~/sky ✦ hello/hi")
+  same(blocks("1\n2\n3\n4\n5\n6\n7\n8"), "1/2/3/4/5/6/7/8")
+  same(blocks("1\n2\n3\n4\n5\n6\n7\n8\n9"), "1/2/3/4|5/6/7/8/9")
+  same(blocks("1\n2\n3\n4\n5\n6\n7\n8\n9\na"), "1/2/3/4/5/6/7/8|9/a")
+  same(blocks("a,b\n1,2\n", false, true), "a,b|1,2")
+  same(blocks(" \n"), "")
+end
+
+local function test_the_blocks_of_prose()
+  same(blocks("It is so. Is it?\nYes.\n\nNext", true), "It is so. Is it?/Yes.|Next")
+  same(blocks("Two:\n- one\n- two\n1. three", true), "Two:|- one|- two|1. three")
+  local long <const> = ("The heron waits. "):rep(100)
+  local got <const> = Pieces.blocks({}, long, true, false)
+  assert(#got == 3 and got[1]!.stop < 640 and long:sub(got[1]!.stop, got[1]!.stop) == ".", tostring(#got))
+end
+
+local function test_the_lines_of_a_text()
+  local text <const> = "It is so. (Is it?) See a.tl now\n\n  Yes"
+  same(shown(text, Pieces.lines(text, true)), "It is so.|(Is it?)|See a.tl now|Yes")
+  same(shown(text, Pieces.lines(text, false)), "It is so. (Is it?) See a.tl now|  Yes")
+end
+
+local function test_a_block_of_the_persons()
+  same(blocks("local function f()\n\nend\nx", false, false, { { name = "Block", match = "(?ms)^local function .*?^end$" } }), "local function f()//end")
+  same(blocks("a\n\nb", false, false, { { name = "Block", match = "" } }), "a|b")
+end
+
+local function test_a_press_on_what_is_lit_takes_less()
+  local text <const> = "local a = 1\nsay(\"see src/a.tl now\")"
+  local at <const> = text:find("src", 1, true)!
+  local out: mut {string} = {}
+  local start, stop = 1, #text
+  while #out < 9 do
+    local piece = Pieces.less({}, text, start, stop, at, false)
+    if piece == nil then break end
+    start, stop = piece.start, piece.stop
+    out[#out + 1] = text:sub(start, stop)
+  end
+  same(table.concat(out, "|"), "say(\"see src/a.tl now\")|\"see src/a.tl now\"|src/a.tl|src")
+  same(Pieces.named(text, at)!, "src/a.tl")
+  same(Pieces.named(text, 8)!, "a")
+  same(Pieces.less({}, text, at, at - 1, at, false)!.name, "Word")
+end
+
 local function test_units_are_those_of_javascript()
   assert(Pieces.units("aé✦😀") == 5)
 end

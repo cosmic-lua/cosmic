@@ -26,9 +26,9 @@ const desk=async()=>{
  await h.begin();ok('the pencil brings the pen',await p.locator('#pen').isVisible());
  await stroke(ring(await word(lines,'n4')));let titles=await h.titles();
  ok('a ring says what it is around',/^a ring around "n4" in window \S+ \(a\.tl\), line 5$/.test(titles[0]),titles);ok('and is where it was drawn',near((await seen('.window.front'))[0],middle(await word(lines,'n4'))),await seen('.window.front'));
- const n9=await word(lines,'n9'),said=await word('.first .term','hint');
- await stroke([[said.x+4,said.y+said.height+2],[500,400],[n9.x-3,n9.y+9]]);titles=await h.titles();
- ok('a line across two windows is on the desktop',/^a line from "hint" in window \S+ \(Terminal\) to "(local|n9)" in window \S+ \(a\.tl\), line 10$/.test(titles[1])&&(await seen('#marks')).length===1,titles);
+ const n9=await word(lines,'n9'),said=await word('.first .term','commands');
+ await stroke([[said.x+4,said.y+said.height/2],[700,500],[n9.x-3,n9.y+9]]);titles=await h.titles();
+ ok('a line across two windows is on the desktop',/^a line from "commands\.?" in window \S+ \(Terminal\) to "(local|n9)" in window \S+ \(a\.tl\), line 10$/.test(titles[1])&&(await seen('#marks')).length===1,titles);
  await press('Text');await p.mouse.click(n9.x+200,n9.y+8);await p.keyboard.type('why <2>?');await p.keyboard.press('Enter');await wait(300);titles=await h.titles();
  ok('a note is beside its line',/^the note "why &lt;2(&gt;|>)\?" beside "local n9 = 9 \* 2" in window \S+ \(a\.tl\), line 10$/.test(titles[2]),titles);
  await p.screenshot({path:L.dir+'/marks-1.png'});

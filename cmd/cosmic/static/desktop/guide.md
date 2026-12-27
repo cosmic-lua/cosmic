@@ -291,13 +291,15 @@ Open.run({
 A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits in the message box, with the line.
 `cosmic docs cosmic.open` tells more.
 
-On a phone, select text in a page, a file or a terminal, and then press the microphone: what you say goes to the agent with the text, and with its file and line.
+One block of the text in front is always lit. Scroll, and the light moves with you; press somewhere, and it goes there. Press what is lit, and it takes the line, the
+word, and then the block again. On a phone, press the microphone: what you say goes to the agent with what is lit, and with its file and line. Text that you select counts first. At
+the end of a terminal and of a chat nothing is lit: scroll up, and it is.
 
-Press what is selected, and more is selected: from the word to the text in quotes, the line and the block, and then the word again. On a phone a tap
-selects the word first. What these presses go through is yours too, in the second list of `open.tl`. With this, the whole function comes after the block:
+In an editor, press what is selected, and more is selected: the text in quotes, the line and the block, and then the word again.
+What these presses go through is yours too, in the second list of `open.tl`. With this, the light takes whole functions, one after another:
 
 ```teal
-Open.run({}, { { name = "Function", match = [[(?ms)^local function .*?^end$]] } })
+Open.run({}, { { name = "Block", match = [[(?ms)^local function .*?^end$]] } })
 ```
 
 A window that you close stays there if it held something of its own: a talk with the agent, what you did in a terminal, or a text that

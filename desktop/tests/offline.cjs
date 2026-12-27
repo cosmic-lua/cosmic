@@ -26,7 +26,7 @@ assert.match(await t.run('cosmic desktop status'),/runs +none/);await t.type('ex
 assert.match(await t.run('cosmic desktop status'),new RegExp(`page ${b}\\nupdates +none`));assert.match(await t.run('cosmic desktop update'),/This is the newest version/);
 // Any name after /your/ is the desktop, the older addresses lead there, and elsewhere there is nothing.
 const at=async(path,status)=>assert.equal((await t.p.goto('http://localhost:8092'+path)).status(),status),title=name=>t.p.waitForFunction(name=>document.title===name,name);
-await at('/your/time-machine',200);await t.idle();await title('cosmic as your time machine');assert.match(await t.text(),/Your time machine is not here yet/);assert.match(await t.run('ls'),/sky\.tl/);
+await at('/your/time-machine',200);await t.idle();await title('cosmic as your time machine');assert.match(await t.text(),/cosmic, in this browser/);assert.match(await t.run('ls'),/sky\.tl/);
 await at('/your-database#x',200);await t.idle();await title('cosmic as your database');assert.equal(t.p.url(),'http://localhost:8092/your/database#x');
 await at('/your',200);await t.idle();await title('cosmic');assert.equal(t.p.url(),'http://localhost:8092/your');
 server.kill();assert((await t.p.goto('http://localhost:8092/your/time-machine')).ok());await t.idle();await title('cosmic as your time machine');await up();
