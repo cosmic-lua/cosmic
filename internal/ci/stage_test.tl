@@ -33,7 +33,7 @@ local function staged(tmp: string, words: {string}): Child.Result
   assert(Fs.write(entry, [[#!/bin/sh
 if [ "$1" = build ]; then
   echo "built: $*" | tee -a built
-  printf '#!/bin/sh\nprintf "%%s\\n" "$PWD" "$0" "$@"\n' > cmd/ci/ci
+  printf '#!/bin/sh\nprintf "%%s\\n" "$PWD" "${0##*/}" "$@"\n' > cmd/ci/ci
   chmod +x cmd/ci/ci
   exit 4 # as where a file the program does not need was refused
 else
@@ -71,7 +71,7 @@ local function test_the_driver_is_staged_and_put_on_path(tmp: string)
   assert(ran.ok, ran.stderr)
   for _, word in ipairs({ "jobs", "find-jobs" }) do
     local said = told(tmp, word)
-    assert(said == runner_of(tmp) .. "/ci-stage\ncmd/ci/ci\n" .. word .. "\n", said)
+    assert(said == runner_of(tmp) .. "/ci-stage\nci\n" .. word .. "\n", said)
   end
   local built = assert(Fs.read(runner_of(tmp) .. "/ci-stage/built"))
   assert(built == "built: build --host -o cmd/ci cmd/ci\n", built)
