@@ -382,25 +382,25 @@ local class Desk
       self.network.tunnel:cancel()
       return {}
     elseif what == "env" then
-      return { env = self:env() }
+      return { env = self:env(), word = Ways.GITHUB }
     elseif what == "request" then
       -- What the browser is to send for a program, a key put in where the program holds the word for it.
-      local origin, method, path = ask["origin"], ask["method"], ask["path"]
-      if not (origin is string) or not (method is string) or not (path is string) then
-        return nil, Failure.new("request takes an origin, a method and a path")
+      local origin, path = ask["origin"], ask["path"]
+      if not (origin is string) or not (path is string) then
+        return nil, Failure.new("request takes an origin and a path")
       end
       local token = ""
       local headers: mut {{string}} = {}
       for _, pair in ipairs(Json.array_of(ask["headers"]) or {}) do
         local both = Json.array_of(pair) or {}
         headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
-        if origin == Ways.GITHUB_API and Json.string_of(both[2]) == "Bearer " .. Ways.GITHUB then
+        if origin == Ways.GIT_API and Ways.asks_token(Json.string_of(both[2]) or "") then
           local got, why = self.github_token:now(self:github())
           if got == nil then return nil, why end
           token = got
         end
       end
-      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, keyed = ask["keyed"] == true, inside = ask["inside"] == true },
+      local got, why = Ways.send({ origin = origin, path = path, headers = headers, keyed = ask["keyed"] == true, inside = ask["inside"] == true },
         function(name: string): string
           return if name == "github" then token else self.keys:kept("secret." .. name) end
         end)

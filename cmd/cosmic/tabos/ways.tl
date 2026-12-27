@@ -33,7 +33,6 @@ end
 --- What a program asks of a site by the browser.
 local record Request
   origin: string
-  method: string
   path: string
   --- Its headers, a name in small letters and a value each.
   headers: {{string}}
@@ -59,7 +58,7 @@ local record Ways
   --- What a program holds in place of the token for GitHub.
   GITHUB: string
   --- Where that token goes, and nowhere else.
-  GITHUB_API: string
+  GIT_API: string
 end
 
 Ways.COMPANIES = {
@@ -76,7 +75,7 @@ Ways.COMPANIES = {
     under = true, headers = {} },
 }
 Ways.GITHUB = "github-token-kept-by-this-tab"
-Ways.GITHUB_API = "https://api.github.com"
+Ways.GIT_API = "https://api.github.com"
 
 --- Whether the public is never asked for `host`: a name or an address of a tailnet, whose names end in `suffix` ("" for
 --- none known), or of a private network. What the browser would read as an address, though it is not written as one
@@ -139,6 +138,11 @@ local function takes(one: Company, path: string): boolean
   return false
 end
 
+--- Whether `value`, that of a header `authorization`, holds the word for GitHub's token, in any way that GitHub reads one: `Bearer` or `token`.
+function Ways.asks_token(value: string): boolean
+  return String.ends_with(value, " " .. Ways.GITHUB)
+end
+
 --- `asked` as the browser is to send it, with the key that `key` gives for a name of the store in place of the word that
 --- stands for it. It fails where that word is sent anywhere but where the key goes.
 function Ways.send(asked: Request, key: function(name: string): string): (Sent) | (nil, Failure)
@@ -170,15 +174,15 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
         more[beside] = said
       end
     end
-    if name == "authorization" and value == "Bearer " .. Ways.GITHUB then
-      if asked.origin ~= Ways.GITHUB_API then
+    if name == "authorization" and Ways.asks_token(value) then
+      if asked.origin ~= Ways.GIT_API then
         return nil, Failure.new("the GitHub token goes to api.github.com alone")
       end
-      -- Where GitHub leads elsewhere, as for a repository with a new name, the browser leaves this header out.
-      put = "Bearer " .. key("github")
+      -- Where GitHub leads to another host, as for the archive of a repository, the browser leaves this header out.
+      put = value:sub(1, -#Ways.GITHUB - 1) .. key("github")
     end
     -- GitHub takes the version of its API that it answers with anyway, and not every browser may name it.
-    if asked.origin == Ways.GITHUB_API and name == "x-github-api-version" then continue end
+    if asked.origin == Ways.GIT_API and name == "x-github-api-version" then continue end
     headers[#headers + 1] = { name, put }
   end
   -- Once each, whatever the program sent.

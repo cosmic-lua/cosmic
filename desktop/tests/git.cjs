@@ -52,6 +52,10 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  for(const how of [{},{inside:true,guarded:true,typed:true}]){const said=await t.p.evaluate(async how=>{let text='';const one=tab.kernel.start(['git','push'],{...how,env:{PWD:'/home/tab/repo'},out:bytes=>{text+=new TextDecoder().decode(bytes);}});return `${await one.done} ${text}`;},how);assert(said.startsWith('0 '),said);}
  // What the tab cannot keep fails the program that wrote it.
  await has('cosmic -e \'assert(require("cosmic.fs").write("big", ("x"):rep(65 << 20)))\'; echo "status $?"','big was not kept','status 5');
+ // Any request to the API takes it, whoever sends it.
+ for(const [method,path,by] of [['GET','/user',{}],['DELETE','/repos/owner/repo/git/refs/heads/x',{inside:true,agent:{}}]]){
+  await t.p.evaluate(([method,path,by])=>new Promise(done=>tab.kernel.fetched({host:'api.github.com',port:443,...by},{method,path,headers:[['authorization','token github-token-kept-by-this-tab']]},undefined,m=>{if(m.why||m.end)done();},new AbortController().signal)),[method,path,by]);
+  assert.equal(asked.at(-1),`${method} https://api.github.com${path} token ${TOKEN}`);}
  // It goes nowhere else.
  const before=asked.length;
  const held=await t.p.evaluate(async()=>{const out=[],ask=(host,method,path)=>new Promise(done=>tab.kernel.fetched({host,port:443,agent:false},{method,path,headers:[['authorization','Bearer github-token-kept-by-this-tab']]},new Uint8Array(),m=>{if(m.why||m.end)done(m.why??'answered');},new AbortController().signal));
@@ -61,5 +65,6 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  // After a reload the repository is as it was.
  await t.p.reload();await t.idle();await has('cd repo; git log --oneline; git status','Change it','nothing changed');
  assert(asked.filter(line=>line.includes('raw.')).every(line=>line.endsWith(' ')),'the token goes to the API alone');
- await has('cosmic agent key github --clear','Forgotten');
+ const child=['cosmic','-e','print(require("cosmic.env").get("GITHUB_TOKEN"))'].map(word=>`'${word}'`).join(' ');
+ await has('cosmic agent key github --clear','Forgotten');assert.match(await t.run(child),/^nil$/m,'nor does a shell that had the word give it on');
  console.log('PASS');await t.ctx.close();})().catch(e=>{console.log(e);process.exit(1)});

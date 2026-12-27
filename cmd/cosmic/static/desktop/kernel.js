@@ -243,11 +243,12 @@ export class Kernel {
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
-    Promise.all([this.home(), this.cosmic('env'), this.command.ready(), this.meets()]).then(async ([files, {env: held}]) => {
+    Promise.all([this.home(), this.cosmic('env'), this.command.ready(), this.meets()]).then(async ([files, {env: held, word}]) => {
       if (over) return;
-      // The agent's own way to push speaks git's protocol, which github.com lets no page do: the git of its terminal pushes.
-      if (agent && !inside) delete held.GITHUB_TOKEN;
       const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
+      // A shell that began before a sign-out has the word yet. And the agent's own way to push speaks git's protocol, which github.com lets no page do:
+      // the git of its terminal pushes.
+      if (env.GITHUB_TOKEN === word && (!held.GITHUB_TOKEN || (agent && !inside))) delete env.GITHUB_TOKEN;
       const given = {}, mine = words.some(word => /^--mcp(=|$)/.test(word));
       if (agent && !inside && mine) say('the servers are those of --mcp alone, so the agent does not see the desktop\n');
       if (agent && !inside && !mine) {
@@ -403,7 +404,7 @@ export class Kernel {
       const own = headers.filter(([name]) => !OWN_HEADERS.test(name));
       // The tab's own program puts a key in, where the program holds the word for one and may send it there. A request with none of the
       // headers that it looks at goes as it is: a clone sends thousands.
-      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, method, keyed, inside, headers: own});
+      const {headers: sent, secret} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, keyed, inside, headers: own});
       for (const [name, value] of sent) kept.append(name, value);
       const asks = redirect => fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect});
       let answer = await asks('manual');

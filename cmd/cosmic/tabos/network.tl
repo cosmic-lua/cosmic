@@ -66,10 +66,10 @@ local class Network
 
   --- Which way leads to `host`: `node`, the tailnet, the WireGuard tunnel and what an exit node carries, or `browser`, a public site. What a
   --- model's `agent` runs has the browser's way alone, exit node or not; so have the companies whose keys go there, and
-  --- `git` with a token for GitHub. It fails where the store cannot be read, as the host may be a private one.
+  --- GitHub's API while there is a sign-in to it. It fails where the store cannot be read, as the host may be a private one.
   function way(self, host: string, agent: boolean): (string) | (nil, Failure)
     if Ways.company(host) then return "browser" end
-    if "https://" .. host == Ways.GITHUB_API and self.keys:kept("secret.github") ~= "" then
+    if "https://" .. host == Ways.GIT_API and self.keys:kept("secret.github") ~= "" then
       return "browser"
     end
     local held: mut {string: string} = {}
