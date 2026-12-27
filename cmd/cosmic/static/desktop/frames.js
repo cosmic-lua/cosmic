@@ -80,7 +80,9 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => says,
       says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { says = text; head.firstElementChild.textContent = w.label ? `${text} (${w.label})` : text; },
       // What someone called it, by /dev/windows/ID/ctl. No question to the person names it so.
-      labels: label => { w.label = label; w.title(says); }};
+      labels: label => { w.label = label; w.title(says); },
+      // What a program wrote in its bar, by /dev/windows/ID/bar.
+      bar: '', bars: text => { head.querySelector('.bar').textContent = w.bar = text; }};
     return w;
   }
   /** The window `key`, made where there is none, with the id `id`, `right` at the right edge. It comes to the front, or, `still`, lies on top without the

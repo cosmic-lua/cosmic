@@ -23,6 +23,7 @@ import {ELSEWHERE, LOCAL, runner} from './store.js';
 import {frames} from './frames.js';
 import {layouts} from './layout.js';
 import {menu} from './menu.js';
+import * as bar from './bar.js';
 import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js';
 import {dropping, raster} from './drop.js';
 import {commenting, noted} from './comment.js';
@@ -322,11 +323,11 @@ function lent(agent) {
 /** Where the first chat and the terminals keep the sessions of agents. */
 const SESSIONS = '/home/tab/.local/share', in_terminal = home => [...agents.values()].some(agent => agent.terminal && agent.sessions === home);
 const events = new Events();
-events.heard = event => { if (event.what === 'opened' || event.what === 'closed') { shows(); notes_shown(); layout.lays(); bare_desk(); } };
+events.heard = event => { if (event.what === 'closed') bar.puts(event.window, ''); if (event.what === 'opened' || event.what === 'closed') { shows(); notes_shown(); layout.lays(); bare_desk(); } };
 /** Tells the programs the files of each window (windows.js). */
 function shows() {
-  const files = ['ctl', 'body', 'settings'], talks = [...files, 'session'], open = [...talks, 'in', 'draft'];
-  kernel.shows([...[...windows.values()].map(w => [w.id, talked_in(w) ? open : files]), ...[...closed].map(([id, {kind}]) => [id, kind === 'chat' ? talks : files])]);
+  const shut = ['ctl', 'body', 'settings'], files = [...shut, 'bar'], open = [...files, 'session', 'in', 'draft'];
+  kernel.shows([...[...windows.values()].map(w => [w.id, talked_in(w) ? open : files]), ...[...closed].map(([id, {kind}]) => [id, kind === 'chat' ? [...shut, 'session'] : shut])]);
 }
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
@@ -601,7 +602,13 @@ const desk = {
     if (old) { for (const side of ['left', 'top', 'width', 'height']) w.node.style[side] = old.node.style[side]; placed_by(w, 'layout'); old.shut(); front(w); }
     return w;
   },
-  events, keys: asks_keys,
+  events, keys: asks_keys, bar: bar.reads,
+  /** Has the bar of the desktop show `text`, for the window that the program of `hand` belongs to, or else for `hand` itself, and for no longer than that is there. */
+  bars(hand, text) {
+    const id = hand.page?.id ?? hand.within ?? hand.talk?.w.id ?? hand.terminal?.window, w = [...windows.values()].find(w => w.id === id);
+    if (!w && !bar.has(hand)) hand.over.signal.addEventListener('abort', () => bar.puts(hand, ''), {once: true});
+    bar.puts(w?.id ?? hand, text);
+  },
   /** A chat for another agent, which begins with `text`. */
   async talk(agent, title, text, model) {
     if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model');

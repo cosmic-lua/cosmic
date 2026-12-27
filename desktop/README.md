@@ -70,6 +70,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - A press beside the windows opens the menu of the desktop ([`menu.js`]), which stands below the list of windows on a phone. [`cmd/cosmic/tabos/menu.tl`] says what it holds: the commands of
   `desktop: tag`, the desktop's windows, and the person's apps. No window has to stay: with none, the desktop is bare but for a button that opens the menu, and is so again after a reload. Only the first start of a desktop, and one that leaves something out,
   as with `?plain`, open a terminal by themselves. [`tests/menu.cjs`] tests this.
+- A program writes in the bars: a line to `/dev/windows/ID/bar` stands beside the title of that window, and one to `/dev/bar` in the desktop's own bar ([`bar.js`]), which is there only while
+  it holds a text. There each window has a text of its own, by the `WINDOWID` of the program or the agent that wrote it, until the window closes or the page is loaded again. A program without a window, as `desktop.tl`, has one until it
+  ends. [`tests/bar.cjs`] tests this with a clock.
 - [`net.js`] gives the tailnet as files: `grep -l '"online":true' /net/peers/*/status` lists the machines that are there, to open `/net/peers/neo/tcp/8080` connects
   to that port of `neo`, and to open `/net/listen/8000` waits for the next machine that calls. The first goes the way of any other connection, with its question
   for an agent, and to listen asks once for each port, whoever does. `cosmic tailscale` alone joins and leaves. [`tests/net.cjs`] tests this beside a real tailnet.
@@ -258,6 +261,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`apps/view.tl`]: apps/view.tl
+[`bar.js`]: ../cmd/cosmic/static/desktop/bar.js
 [`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
@@ -322,6 +326,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/bar.cjs`]: tests/bar.cjs
 [`tests/clipboard.cjs`]: tests/clipboard.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs

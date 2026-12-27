@@ -241,6 +241,13 @@ echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 `label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens: which window is in front, which one moved, and more. A program of yours in `desktop.tl` runs from the start of the desktop, so it can read them
 and lay out the windows your way, by keys of yours too: `cosmic docs desktop-apps` has one.
 
+A line that a program writes to `/dev/windows/$WINDOWID/bar` stands beside the title of that window, and one to `/dev/bar` in the bar of the desktop itself. An empty line takes it out. `cosmic docs desktop-apps`
+has a clock for your `desktop.tl`:
+
+```sh
+date > /dev/bar
+```
+
 A window with a talk in it has two more files. What you write to `in` is a message to the agent there, which says that it came from a line in a terminal, and `session` gives
 each message as JSON, then the next ones as they come:
 
