@@ -15,10 +15,6 @@ const STOP_MS = 1200, NOTES_MOST = 50, LINKS_MOST = 6, JUDGED_MOST = 12;
 export const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
 export const blocks_of = (content, type) => Array.isArray(content) ? content.filter(block => block?.type === type) : [];
 
-/** What stands before the answer to a question of the agent's, whose buttons and fields it wrote: they are not the person's word
- *  for auto mode (`ANSWERED` in cmd/cosmic/agent_auto.tl). */
-const ANSWERED = '(What was pressed and filled in, in your question. You wrote its buttons, and what stood in its fields.)\n';
-
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program;
    *  `models()`; `load(told)`, which loads what this computer hears by (voice.js); `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
@@ -211,8 +207,8 @@ export class Chat {
     const there = await (async () => await this.started() || (mine === this.epoch && this.busy && await this.started()))().catch(error => { this.starting = null; this.note(error.message); return false; });
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
-    if (!page) { this.agent.forgive(); this.page.by_person(); }
-    text = (answers ? ANSWERED : '') + text;
+    // An answer to a question is no word of the person's for auto mode: the agent wrote its buttons, and what stood in its fields.
+    if (!page) { this.agent.forgive(); this.page.by_person(); this.agent.wrote(answers ? '' : text); }
     if (steers && this.busy) this.give({type: 'steer', text});
     else this.give({type: 'prompt', text, model: this.asked = this.picked ?? undefined});
   }

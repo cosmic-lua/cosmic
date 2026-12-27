@@ -619,15 +619,15 @@ const desk = {
     if (w?.chat.stopped) throw new Error('it is being stopped: write again in a moment');
     if (w?.chat.page.elsewhere()) throw new Error('its sessions are in use in a terminal: wait until that ends');
   },
-  /** Gives the agent in `w` a message of `agent`'s, which says whose it is: `OTHERS` in cmd/cosmic/agent_auto.tl knows it by that. */
+  /** Gives the agent in `w` a message of `agent`'s, which says whose it is. */
   say(agent, w, text) {
-    // What the app in the window of the talk says is what was pressed and filled in there. The person's own version of it says that it is an app, as an agent may have written it.
-    const here = agent.page?.chat === w.chat, mine = here && agent.own;
+    // What the app in the window of the talk says is what the person pressed and filled in there.
+    const here = agent.page?.chat === w.chat;
     // The limits are for agents.
-    if (!mine) { desk.sayable(text, w); unasked++; } else if (w.chat.stopped) throw new Error('it is being stopped: press again in a moment');
+    if (!here) { desk.sayable(text, w); unasked++; } else if (w.chat.stopped) throw new Error('it is being stopped: press again in a moment');
     w.due = true;
     const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : 'a line in a terminal');
-    w.chat.say(mine ? text : `From ${from}:\n\n${text}`, !mine, !here, here).catch(error => note(error.message)).finally(() => { w.due = false; });
+    w.chat.say(here ? text : `From ${from}:\n\n${text}`, !here, !here, here).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
@@ -1152,7 +1152,7 @@ function talked(w, {number, titled}) {
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
       const agent = tab.agent(null, seen);
-      // What the person did not write says so: `Auto.serve` in cmd/cosmic/agent_auto.tl.
+      // The judge hears what the person wrote by `wrote` (agent.js) alone.
       agent.by_person = true;
       // What happened while no program of it ran is news to the next.
       agent.heard = seen.heard ??= agent.heard;
