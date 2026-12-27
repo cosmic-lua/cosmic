@@ -49,6 +49,25 @@ const signature = key.sign('message');
 - a page's own scripts can read the memory of the wasm, and so a secret key in it.
   WebCrypto can hold a key that no script reads: use it where that is enough.
 
+## the whole of cosmic
+
+`cosmic/` at a version is the tool itself, as `cosmic pack --page` writes it: a page
+checks and runs Teal, or starts a shell, on files that it holds. it runs in a worker
+of the page's own, since a browser starts none from another site:
+
+```js
+import {Host, loadProgram} from 'https://run.cosmic.as/20261227-0123abcde/cosmic/host.mjs';
+const {module, bytes} = await loadProgram('https://run.cosmic.as/20261227-0123abcde/cosmic');
+const files = {'/cosmic.db': bytes, '/work/a.tl': new TextEncoder().encode('print("hello")')};
+const args = ['cosmic', '--database', '/cosmic.db', 'a.tl'], decoder = new TextDecoder();
+const host = new Host({args, files, env: {PWD: '/work'}, out: (fd, some) => postMessage(decoder.decode(some))});
+host.stdin.end();
+const status = await host.run(module);
+```
+
+`loadProgram` waits for the parts that common commands need, about a seventh of the
+program, and loads the others behind them. a command that needs one sooner loads it itself.
+
 ## a node of a tailnet
 
 ```js

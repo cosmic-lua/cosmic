@@ -219,9 +219,11 @@ peer's port or user, and close both directions or neither. `PrivateFiles` keeps 
 A tree of files that is one database there, as on any other system, is [`cosmic.volume`]. A mounted volume takes the
 place of the file functions of `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so that every module
 above them reads and writes it, and with none mounted those functions are the core's own.
-A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
-lays its database out in parts, the pages a start reads first, and
-`PartedBytes` loads each part when SQLite reads a page of it.
+A large program need not come whole before it starts: `cosmic pack --page`
+lays its database out in parts, what a start loads first
+([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
+SQLite reads a page of it. The order comes from the program's own import graph
+and not from a run, so nothing runs a program to pack it.
 
 A page can also offer a file whose bytes it makes when a program asks
 (`Host.offer`). To open it opens a stream, and an open, a read or a write
@@ -2266,6 +2268,7 @@ with the status `proposed`.
 [`internal/build/key_parts.tl`]: ../internal/build/key_parts.tl
 [`internal/build/link_index.tl`]: ../internal/build/link_index.tl
 [`internal/build/meta_keys.tl`]: ../internal/build/meta_keys.tl
+[`internal/build/page_parts.tl`]: ../internal/build/page_parts.tl
 [`internal/build/patch.tl`]: ../internal/build/patch.tl
 [`internal/build/pipeline.tl`]: ../internal/build/pipeline.tl
 [`internal/build/rebuild_lock.tl`]: ../internal/build/rebuild_lock.tl
@@ -2373,7 +2376,6 @@ with the status `proposed`.
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
-[`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
@@ -2420,6 +2422,7 @@ with the status `proposed`.
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
+[`cosmic.volume`]: ../cosmic/volume.tl
 [`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
@@ -2454,6 +2457,7 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
