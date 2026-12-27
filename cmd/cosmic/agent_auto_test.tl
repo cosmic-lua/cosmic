@@ -22,6 +22,8 @@ local class Stage
   earlier: mut {Json.Value}
   mut answer: string
   mut asked: integer
+  --- How long the judge thinks before it answers.
+  mut thinks_ms: integer
   --- What the judge was sent last.
   mut last: string
   notes: mut {string}
@@ -42,7 +44,7 @@ local class Stage
           send = function(_: string, sent: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
             self.asked = self.asked + 1
             self.last = tostring(sent.body)
-            local here, gone = Clock.sleep(Clock.ms(5))
+            local here, gone = Clock.sleep(Clock.ms(self.thinks_ms))
             if here == nil then return nil, gone end
             local chunk = assert(Json.encode({ choices = Json.array({ { index = 0, finish_reason = "stop",
               delta = { content = '{"why": "W", "answer": "' .. self.answer .. '"}' } } }),
@@ -57,7 +59,7 @@ local class Stage
 end
 
 local function stage(answer: string): Stage
-  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, last = "", notes = {}, own = nil }
+  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, thinks_ms = 5, last = "", notes = {}, own = nil }
 end
 
 --- Goes on to the next message, of the person where `text` is given, else with a tool's result.
@@ -373,6 +375,8 @@ local function test_a_session_ends_while_the_judge_thinks(tmp: string)
     assert(page:write('{"said":"look at a.test"}\n'))
     assert(page:write('{"n":2,"does":"connect to a.test:443"}\n{"n":2,"gone":true}\n{"n":3,"does":"connect to b.test:443"}\n'))
     hears('"n":3')
+    -- Past the end of the session, on a slow machine too.
+    s.thinks_ms = 60000
     assert(page:write('{"n":4,"does":"connect to c.test:443"}\n'))
     local before = s.asked
     while s.asked == before do assert(Clock.sleep(Clock.ms(1))) end
