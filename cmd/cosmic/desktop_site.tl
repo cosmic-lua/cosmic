@@ -1,4 +1,4 @@
---- The site of the desktop, as `cosmic desktop` serves it ([`cmd.cosmic.desktop`]) and as `desktop/dev.tl` does while a person edits it: which file
+--- The site of the desktop, as `cosmic desktop` serves it ([`cmd.cosmic.desktop`]) and as [`desktop/dev.tl`] does while a person edits it: which file
 --- answers an address, and the program that the page runs.
 ---
 --- The program is a bare core for wasm and a database, which the page asks for in parts

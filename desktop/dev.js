@@ -7,19 +7,72 @@ Object.assign(told.style, {position: 'fixed', inset: 'auto 0 0', zIndex: 99999, 
 
 /** Lays each stylesheet of the page anew. The old one stays until the new one is there, so nothing flashes. */
 function styled() {
+  for (const link of document.querySelectorAll('link[data-coming]')) link.remove();
   for (const old of document.querySelectorAll('link[rel=stylesheet]')) {
     const link = old.cloneNode(), url = new URL(old.href);
-    url.searchParams.set('css', css); link.href = url;
-    link.onload = () => old.remove(); link.onerror = () => link.remove();
+    url.searchParams.set('css', css); link.href = url; link.dataset.coming = '';
+    link.onload = () => { old.remove(); delete link.dataset.coming; }; link.onerror = () => link.remove();
     old.after(link);
   }
 }
-for (let trouble = ''; ;) {
+
+// The notes: a box over the desktop, whose words desktop/dev.tl keeps in desktop/notes.jsonl. Its place and what is typed stay through a reload.
+const box = document.createElement('form'), grip = document.createElement('div'), text = document.createElement('textarea'), last = document.createElement('div');
+const kept = JSON.parse(sessionStorage['dev.note'] ?? '{}');
+Object.assign(box.style, {position: 'fixed', zIndex: 99998, width: '300px', background: '#1d1d1d', border: '1px solid #ffde80', borderRadius: '8px', boxShadow: '0 8px 30px #000a', font: '13px/1.4 var(--sans)', color: '#d4d4d4'});
+Object.assign(grip.style, {padding: '5px 10px', cursor: 'move', color: '#ffde80', userSelect: 'none', touchAction: 'none'});
+Object.assign(text.style, {display: 'block', boxSizing: 'border-box', width: '100%', padding: '6px 10px', border: 0, outline: 0, resize: 'vertical', background: '#111', color: '#fafafa', font: 'inherit'});
+Object.assign(last.style, {padding: '5px 10px', color: '#8a8a8a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'});
+grip.textContent = 'Notes'; text.rows = 3; text.placeholder = 'What should change?'; text.setAttribute('aria-label', 'Note'); text.value = kept.text ?? '';
+last.textContent = 'Enter saves, Shift-Enter breaks the line'; last.setAttribute('role', 'status');
+box.append(grip, text, last);
+/** Puts the box at `x` and `y`, inside the window. */
+function stands(x, y) {
+  kept.x = x; kept.y = y;
+  box.style.left = Math.max(0, Math.min(x, innerWidth - 300)) + 'px'; box.style.top = Math.max(0, Math.min(y, innerHeight - 130)) + 'px';
+}
+const keeps = () => { sessionStorage['dev.note'] = JSON.stringify({...kept, text: text.value, typing: document.activeElement === text}); };
+document.body.append(box); stands(kept.x ?? innerWidth - 320, kept.y ?? 40);
+if (kept.typing) {
+  // The page gives the focus to a window as it starts. Whoever was typing here goes on, until they press elsewhere.
+  const back = () => setTimeout(() => text.focus()), over = () => text.removeEventListener('blur', back);
+  text.focus(); text.setSelectionRange(text.value.length, text.value.length);
+  text.addEventListener('blur', back); addEventListener('pointerdown', over, {capture: true, once: true}); setTimeout(over, 5000);
+}
+addEventListener('pagehide', keeps); addEventListener('resize', () => stands(kept.x, kept.y));
+grip.onpointerdown = event => {
+  const x = event.clientX - box.offsetLeft, y = event.clientY - box.offsetTop;
+  grip.setPointerCapture(event.pointerId); grip.onpointermove = to => stands(to.clientX - x, to.clientY - y);
+  grip.onlostpointercapture = () => { grip.onpointermove = null; };
+};
+// What is selected in the page, which a press in the box ends.
+let selected = '';
+box.addEventListener('pointerdown', () => { selected = String(getSelection()).slice(0, 500) || selected; }, true);
+// The desktop's own keys leave what is typed here alone.
+for (const kind of ['keydown', 'keyup', 'paste', 'pointerdown', 'wheel']) box.addEventListener(kind, event => event.stopPropagation());
+text.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  event.preventDefault(); box.requestSubmit();
+});
+box.onsubmit = async event => {
+  event.preventDefault();
+  const note = text.value.trim(), front = document.querySelector('.window.front');
+  if (!note) return;
   try {
-    const now = await (await fetch(`/dev/changes?${new URLSearchParams({page: seen, css, trouble: trouble.length})}`)).json();
+    const answer = await fetch('/dev/notes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({note, at: new Date().toISOString(), selected,
+      window: front?.innerText.trim().split('\n')[0] ?? '', address: location.pathname + location.hash, size: `${innerWidth}x${innerHeight}`})});
+    if (!answer.ok) throw new Error(await answer.text());
+    last.textContent = 'Saved: ' + note; selected = '';
+    if (text.value.trim() === note) text.value = '';
+  } catch (error) { last.textContent = 'Not saved: ' + error.message; }
+};
+
+for (let troubles = 0; ;) {
+  try {
+    const now = await (await fetch(`/dev/changes?${new URLSearchParams({page: seen, css, troubles})}`)).json();
     if (now.page !== seen) { location.reload(); break; }
     if (now.css !== css) { css = now.css; styled(); }
-    trouble = now.trouble; told.textContent = trouble;
-    if (trouble) document.body.append(told); else told.remove();
+    troubles = now.troubles; told.textContent = now.trouble;
+    if (now.trouble) document.body.append(told); else told.remove();
   } catch { await wait(500); }
 }

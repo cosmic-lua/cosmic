@@ -28,6 +28,22 @@ const back=()=>{for(const [file,text] of held)fs.writeFileSync(file,text);held.c
   assert(await p.evaluate(()=>self.before),'what does not compile loads no page');
   await again(back);
   assert.equal(await p.locator('body > pre').count(),0);
+  // Two that are saved at once see each other, though the first in their order needs the second.
+  const menu=tree+'/cmd/cosmic/tabos/menu.tl';
+  await again(()=>{edit(teal,text=>text.replace(`news = "${WORDS}`,'news = Menu.probe .. "').replace('\nlocal ','\nlocal Menu = require("cmd.cosmic.tabos.menu")\nlocal '));edit(menu,text=>text.replace(/\nreturn (\w+)\s*$/,'\n$1.probe = "TWO"\nreturn $1\n').replace(/\nlocal record (\w+)\n/,'\nlocal record $1\n  mut probe: string\n'));});
+  assert((await run('cosmic desktop status')).includes('TWO'));
+  await again(back);
+  // A note is kept, and what is typed stays through a reload.
+  const notes=tree+'/desktop/notes.jsonl',were=fs.existsSync(notes)?fs.readFileSync(notes,'utf8'):null,box=p.getByRole('textbox',{name:'Note',exact:true});
+  await box.fill('half a no');await again(()=>edit(page+'bar.js',text=>text+'\n'));
+  assert.equal(await box.inputValue(),'half a no');assert(await box.evaluate(node=>document.activeElement===node));
+  try{
+   await box.press('End');await p.keyboard.type('te');await p.keyboard.press('Enter');
+   await p.waitForFunction(()=>[...document.querySelectorAll('form [role=status]')].some(node=>node.textContent==='Saved: half a note'));
+   const note=JSON.parse(fs.readFileSync(notes,'utf8').trim().split('\n').at(-1));
+   assert.equal(note.note,'half a note');assert.equal(note.window,'Terminal');assert.equal(await box.inputValue(),'');
+   if(process.env.SHOT)await p.screenshot({path:process.env.SHOT});
+  }finally{if(were===null)fs.rmSync(notes,{force:true});else fs.writeFileSync(notes,were);}
   console.log('OK');
  }finally{back();server.removeAllListeners('exit');server.kill();await ctx?.close();}
 })().catch(error=>{console.error(error);process.exit(1);});

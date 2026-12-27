@@ -1,5 +1,5 @@
 # Which file answers an address that is not the name of one, as Cloudflare reads it: `:name` is the rest of a part of a path. The first line that
-# fits counts. `cosmic desktop` (cmd/cosmic/desktop.tl) and the tests' server (desktop/serve.mjs) read it too.
+# fits counts. `cosmic desktop` (cmd/cosmic/desktop_site.tl) and the tests' server (desktop/serve.mjs) read it too.
 / /index.html 200
 /invite /index.html 200
 /your /index.html 200
