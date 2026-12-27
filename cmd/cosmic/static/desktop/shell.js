@@ -7,13 +7,10 @@ import {Verbs} from './verbs.js';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 
-/** `text`, the help of cmd/cosmic/tabos/story.tl, for a terminal of `columns`: where a line is too long for it, what a command does goes below the command. */
-const help = (text, columns) => text.split('\n').every(line => line.length <= columns) ? text
-  : text.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
 const HERE = '/home/tab';
 /** The commands that the shell leaves to this page, each with how it is used, as the shell's own say it. */
 const USAGE = {
-  comment: '[WORDS]... <FILE', cosmic: 'VERB', desk: 'CALL [NAME=VALUE]... | CALL JSON', edit: 'FILE[:LINE]', hint: '', install: '', mesg: '[y|n]',
+  comment: '[WORDS]... <FILE', cosmic: 'VERB', desk: 'CALL [NAME=VALUE]... | CALL JSON', edit: 'FILE[:LINE]', hint: '', install: '',
   open: 'FILE[:LINE] | URL | agent | chat | files | guide | log | machines | pen | search | terminal', send: '[WINDOW]', tell: 'WINDOW WORDS...',
 };
 const PAGE = Object.keys(USAGE), usage = name => `usage: ${name} ${USAGE[name]}`.trim() + '\n';
@@ -43,12 +40,12 @@ export class Shell {
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
     while (!this.over) {
-      const began = Date.now(), {terminal} = this, columns = Math.max(20, Math.floor(terminal.node.clientWidth / terminal.wide()) - 2);
+      const began = Date.now(), {terminal} = this, {columns, rows} = terminal.cells();
       this.opened = new Set();
       this.break = this.words = this.ends = null; this.jobs = []; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), exec: (asked, run) => this.exec(asked, run), agent: this.agent, inside: !!this.agent,
-        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|mesg|send)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^(hint|LINE \| comment|send) .*\n/gm, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', WINDOWID: String(terminal.window), HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
+        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|send)$/.test(name)) : PAGE).join(' '), COLUMNS: String(Math.max(20, columns)), LINES: String(rows), TERM: 'xterm-256color', WINDOWID: String(terminal.window), HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
       });
       terminal.attach(program);
       const late = setTimeout(() => { waits = terminal.wait('Loading cosmic, once…'); }, 1000);
@@ -107,7 +104,7 @@ export class Shell {
         text += lines.decode(bytes, {stream: true});
         for (let cut; (cut = text.indexOf('\n')) >= 0;) {
           const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
-          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else this.terminal.runs(rest.replaceAll('\r', '\n').trim());
+          if (mark === 'A') this.terminal.rest(parseInt(rest), rest.endsWith(' more')); else if (mark === 'B') this.terminal.ready(); else this.terminal.runs(rest.replaceAll('\r', '\n').trim());
         }
       }, () => {});
       return true;
@@ -129,7 +126,7 @@ export class Shell {
     const name = program === COSMIC ? 'cosmic' : program.replace(/^\/bin\//, ''), cwd = env.PWD;
     // The page holds nothing that it does to a policy.
     if (policies.length) { run.said(2, encoder.encode(`${name}: the shell of a terminal starts nothing under a policy\n`)); return 126; }
-    delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
+    delete env.COSMIC_SHELL_PAGE;
     const say = fd => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) run.said(fd, bytes); };
     run.stop = () => this.verbs.stop?.();
     const io = {out: say(1), err: say(tty[1] && tty[2] ? 1 : 2), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, asks: () => { run.asked = true; }, begun: program => run.begun(program)};
@@ -215,10 +212,6 @@ export class Shell {
       }
       case 'hint': { const said = await tab.hint(); io.out(said); this.terminal.advises(said); return; }
       case 'install': io.out(await tab.install() + '\n'); return;
-      case 'mesg':
-        if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw refused('it takes y or n');
-        if (words[0]) await tab.messages(words[0] === 'y'); else io.out(`is ${await tab.messages() ? 'y' : 'n'}\n`);
-        return;
     }
     throw new Error('no such command; `help` lists them');
   }

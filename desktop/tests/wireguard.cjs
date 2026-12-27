@@ -9,7 +9,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  const far=start(__dirname+'/wireguard.tl',d);await until(()=>fs.existsSync(d+'/full.conf')&&fs.existsSync(d+'/home.conf'),60000);
  const relay=(...more)=>start('wireguard','relay','--token-file',d+'/token','--listen','127.0.0.1:1099','--origin',...more);
  let r=relay(origin,'127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);console.log(r.said);
- const URL_=`--relay=ws://127.0.0.1:1099/`,t=await L.open(d+'/browser'),{p}=t;await p.goto(base+'your/wireguard-client');await t.idle();assert.match(await t.text(),/no program to install/);
+ const URL_=`--relay=ws://127.0.0.1:1099/`,t=await L.open(d+'/browser'),{p}=t;await p.goto(base+'your/wireguard-client');await t.idle();assert.match(await t.text(),/can join a WireGuard network/);
  const put=name=>p.evaluate(([n,s])=>tab.kernel.write(n,new TextEncoder().encode(s)),[name,fs.readFileSync(`${d}/${name}`,'utf8')]);
  // Types `line`, and waits for the question of the token: what is typed before it may be shown.
  const asks=async line=>{await t.type(line);await p.waitForFunction(()=>tab.front().asking?.hidden);};

@@ -7,8 +7,8 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  const t=await L.open(d,{viewport:{width:402,height:812},deviceScaleFactor:2,hasTouch:true,isMobile:true,userAgent:UA});
  await t.ctx.addInitScript(SEEN);await t.p.reload();await t.idle();
  const shot=n=>t.p.screenshot({path:`${L.dir}/phone-${n}.png`}),box=s=>t.p.locator(s).last().boundingBox();
- await shot(1);const help=await t.run('help');
- assert(help.split('\n').every(line=>line.length<=43),'help fits');
+ await shot(1);const help=await t.run('help'),wide=await t.p.evaluate(()=>tab.front().cells().columns);
+ assert(help.split('\n').every(line=>line.length<=wide),`${wide}: ${help}`);
  // The keyboard as iOS 26 tells of it: 443 px are seen, which end above its bar.
  await t.p.evaluate(()=>keyboard(443,301));await t.p.waitForTimeout(200);await shot(2);
  let b=await t.p.locator('#desk').boundingBox();assert.deepEqual([b.y,b.height],[301,443]);b=await box('.live');assert(b.y>=301&&b.y+b.height<=301+443,'the prompt is seen: '+JSON.stringify(b));
