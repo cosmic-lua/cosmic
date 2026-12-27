@@ -7,7 +7,7 @@ const says=async(name,want)=>{await asked();assert.match(await p.locator('#ask .
 const main=p.locator('.live .entry').first(),twice=async(loc,x=12)=>{const b=await loc.boundingBox();await p.mouse.dblclick(b.x+x,b.y+b.height/2);};
 // Written, it is copied, as it is.
 await t.run("printf 'heron\\n  übër 🐦\\n' > /dev/clipboard");await until('heron\n  übër 🐦\n');
-await t.run("printf '\\377' > /dev/clipboard");await p.waitForFunction(()=>tab.front().node.innerText.includes('it takes text alone'));assert.equal(await has(),'heron\n  übër 🐦\n');
+await t.run("printf '\\377' > /dev/clipboard");await p.waitForFunction(()=>tab.front().node.innerText.includes('takes text alone'));assert.equal(await has(),'heron\n  übër 🐦\n');
 // Read, the person is asked, each time.
 for(let i=0;i<2;i++){await t.type('cat /dev/clipboard | wc -l');await says('yes',/^Let a line in a terminal read your clipboard\?$/);await t.idle();assert.match((await t.text()).split('wc -l').at(-1),/\b2\b/);}
 await t.type('cat /dev/clipboard');await says('no',/read your clipboard/);await t.idle();assert.match((await t.text()).split('cat /dev/clipboard').at(-1),/did not let a line in a terminal read the clipboard/);

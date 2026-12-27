@@ -1,7 +1,7 @@
 // The clipboard of the person's computer as the file /dev/clipboard. What is written there is copied once the file is closed. It is outside of the
 // desktop and may hold a password from elsewhere, so a read asks the person, each time and whoever reads: their press is also what a browser wants first.
 // To write asks nobody where the browser lets the page: no word of it goes anywhere until the person pastes it.
-const COPY_MOST = 4 << 20, encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+const COPY_MOST = 4 << 20, encoder = new TextEncoder();
 
 /** What is still being copied: who reads after it finds it there. A copy drops the one before that still waits, by `newest`. */
 let last = Promise.resolve(), newest = new AbortController();
@@ -23,19 +23,18 @@ async function copy(hand, text, signal) {
   hand.desk.did(hand, `copied ${what} to the clipboard`);
 }
 
-/** Copies what is written, by `hand`, once the file is closed, and then `say`s what failed. What a program that was stopped had written is dropped. */
+/** Copies what is written, by `hand`, once the file is closed, and then `say`s what failed. A program that is stopped with the file open copies nothing;
+ *  a shell closes the one of its line `LINE > /dev/clipboard` also as that is stopped, and what came until then is copied. */
 export function copies(hand, to, on, say) {
-  const parts = []; let size = 0;
-  on(bytes => { if ((size += bytes.length) > COPY_MOST) return to({why: 'the clipboard takes 4 MB at most'}); parts.push(bytes); to({done: true}); }, stopped => {
+  const words = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}); let text = '', size = 0;
+  on(bytes => {
+    if ((size += bytes.length) > COPY_MOST) return to({why: 'the clipboard takes 4 MB at most'});
+    try { text += words.decode(bytes, {stream: true}); to({done: true}); } catch { size = Infinity; to({why: 'the clipboard takes text alone'}); }
+  }, stopped => {
     if (stopped || size > COPY_MOST) return;
+    try { text += words.decode(); } catch { return say('/dev/clipboard: the clipboard takes text alone\n'); }
     newest.abort(); const {signal} = newest = new AbortController(), before = last;
-    last = (async () => {
-      await before;
-      if (signal.aborted) return;
-      let text;
-      try { text = decoder.decode(await new Blob(parts).arrayBuffer()); } catch { return say('/dev/clipboard: it takes text alone\n'); }
-      await copy(hand, text, signal).catch(error => { if (!signal.aborted) say(`/dev/clipboard: ${error.message}\n`); });
-    })();
+    last = before.then(() => signal.aborted ? undefined : copy(hand, text, signal)).catch(error => { if (!signal.aborted) say(`/dev/clipboard: ${error.message}\n`); });
   });
   to({opened: true});
 }
