@@ -38,6 +38,8 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  await has('git add . && git commit -m "Change it"','no author identity');
  await has('git config --global user.name "Ann Öberg"; git config --global user.email ann@example.com; git commit -m "Change it"','committed');
  await has('git push','cosmic agent key github');
+ // No script signs in.
+ await t.run("echo 'cosmic agent key github' > sign.sh");await has('sh ./sign.sh; rm sign.sh','only a person signs in to GitHub');assert.equal(signs.length,0);
  await t.type('cosmic agent key github');await t.p.waitForFunction(()=>/Enter the code WDJB-MJHT at https:\/\/github\.com\/login\/device/.test([...document.querySelectorAll('.term')].at(-1).innerText));
  await t.idle();assert(/Signed in, kept in this browser.*github\.com\/apps\//s.test(await t.text())&&!/gh[ur]_/.test(await t.text()));assert.deepEqual(signs,['/login/device/code','device_code','device_code']);
  await has('git pr','https://github.com/owner/repo/pull/');

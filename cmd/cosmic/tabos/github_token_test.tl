@@ -73,3 +73,13 @@ local function test_a_renewal_that_fails_keeps_what_there_was(tmp: string)
   assert(got == nil and why.message:find("try again, or sign in again with `cosmic agent key github`", 1, true) ~= nil and why.message:find("gh[ur]_") == nil, tostring(why))
   assert(keys:kept(NAME) == before and token:now((slow(TWO))) == "ghu_two")
 end
+
+local function test_a_token_that_lasts_yet_serves_where_it_is_not_renewed(tmp: string)
+  local _held <close> = ClockTesting.hold()
+  local keys = assert(Home.open(tmp))
+  assert(keys:write(NAME, signed("one", 1800)))
+  local token, down, times = GithubToken.new(keys), slow('{"error":"too many requests"}')
+  assert(token:now(down) == "ghu_one" and token:now(down) == "ghu_one" and times() == 1, "asked once in a minute")
+  assert(Clock.sleep(Clock.minutes(1)))
+  assert(token:now((slow(TWO))) == "ghu_two" and token:now(down) == "ghu_two")
+end
