@@ -21,7 +21,7 @@
 //
 // /dev/keys takes the keys that a program asks for, a name on each line, until it is closed (keys.js).
 //
-// /dev/bar is the same for the desktop's own bar: each window, by what runs in it, has a text of its own there until it closes, and so has a program with no
+// /dev/bar is what `bar` is, for the desktop's own bar: each window, by what runs in it, has a text of its own there until it closes, and so has a program with no
 // window until it ends. Read, it gives them all.
 //
 // /dev/clipboard is the clipboard of the person's computer (clipboard.js).
