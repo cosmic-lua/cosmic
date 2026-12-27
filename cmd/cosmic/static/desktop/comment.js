@@ -94,7 +94,7 @@ export function commenting(page) {
     row.style.left = Math.max(8, Math.min(innerWidth - width - 8, x - width / 2)) + 'px';
     row.style.top = Math.max(8, Math.min(innerHeight - height - 8, y + 6)) + 'px';
   };
-  /** What is lit, with the whole line where that alone shows that a key is in it, and the name at the place of the press; `pressed` says that only what was lit by a press is meant. */
+  /** What is lit, with the name at the place of the press; `pressed` says that only what was lit by a press is meant. */
   const lit = async pressed => { const one = page.lit(); if (!one || (pressed && !one.pressed)) return null; const got = await told(page, one.range, one.words, one.place); return got && {...got, lit: true, name: one.name, at_code: !place_of(one.range.startContainer)?.matches('.page') || !!around(one.range).closest('pre, code')}; };
   // On a phone they stand at the foot of the window for whatever is lit, but while the person types.
   const look = async () => { const mine = ++turn, got = await (async () => await selected(page) ?? await lit(!PHONE.matches || document.body.classList.contains('typing')))().catch(() => null); if (mine === turn) await show(got); };

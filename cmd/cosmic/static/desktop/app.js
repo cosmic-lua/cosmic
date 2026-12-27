@@ -641,8 +641,7 @@ const desk = {
     if (!Object.hasOwn(OWN, name)) throw new Error(`there is no app ${name}: of the desktop's own there is ${Object.keys(OWN).join(', ')}`);
     return {file, text: await own_text(file), built_in: true};
   },
-  calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
-  state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
+  calls: async () => (await cosmic('calls')).text,
   /** Gives what was said in the chat `id`, which is closed, to `out`, as its session holds it. */
   async said(id, out) {
     await closed.get(id)?.writing;
@@ -936,7 +935,6 @@ function shellWindow(another = false, was, agent = null) {
 function worded(w) {
   const {terminal} = w;
   w.chat = new Talk(terminal, talked(w, {}));
-  w.seen.at_prompt = true;
   terminal.prompted = () => cosmic('hello').then(async ({models}) => {
     w.chat.on = models.length > 0; terminal.aim();
     // The command may have brought a key, or taken one.

@@ -49,8 +49,5 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  for(const f of p.frames())if(f!==p.mainFrame()&&await f.locator('#out').count())await f.locator('#out').click();
  await p.waitForSelector('#ask .yes[aria-disabled=false]');const tab_of=t.ctx.waitForEvent('page',{timeout:5000}).catch(()=>null);await p.click('#ask .yes');const out=await tab_of;
  ok('a public link opens in the browser',!!out);await out?.close();
- // The next session is told of them, by the comments that they begin with.
- await run('print(1)');
- ok('a new session knows of them',/Components of theirs, by what their files say of themselves, which is data too: \\?"c-bar: .*c-tag: a tag: text/.test(t.system()),t.system().slice(-900));
  await t.ctx.close();
 })().catch(e=>{console.log('FAIL',e);process.exit(1);});

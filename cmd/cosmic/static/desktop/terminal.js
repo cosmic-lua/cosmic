@@ -375,9 +375,9 @@ export class Terminal {
     let text = '';
     for (const node of this.printed()) { if (node === this.talk.log || node === this.told || text.length >= 2 * most) break; text = words_of(node).slice(-2 * most) + text; }
     this.told = this.printed().next().value;
-    // It begins with a whole line.
-    if (text.length > most) text = text.slice(-most).replace(/^[^\n]*\n/, '');
-    return text.trim();
+    text = text.trim();
+    // It begins with a whole line where there is one.
+    return text.length > most ? text.slice(-most).replace(/^[^\n]*\n/, '') : text;
   }
   /** The prompt with the star of the agent in place of the shell's sign. */
   signed() { return this.tail.replace(/\x1b\[[\d;]*m/g, '').replace(/[$%#>] ?$/, '') + '✦ '; }
@@ -422,6 +422,7 @@ export class Terminal {
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
+    else if (input === this.secret) return; // No line of before comes into it.
     else if (event.key === 'ArrowUp') { take(); if (this.at > 0) this.show(--this.at); }
     else if (event.key === 'ArrowDown') { take(); if (this.at < this.past.length) this.show(++this.at); }
     else if (event.key === 'Tab' && this.idle && input.value) { take(); this.complete(); }
