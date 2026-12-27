@@ -1,14 +1,19 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
 local Machine = require("cosmic.machine")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Verb = require("cmd.cosmic.help.machine")
+local Volume = require("cosmic.volume")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
+
+local sys = require("cosmic.sys")
 
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
@@ -57,10 +62,39 @@ local class Events is Stream.Writer
   function abort(self): (true) | (nil, Failure) return self.output:abort() end
 end
 
+--- Where a machine's own files are, for its programs: a name that no system has.
+local HOME <const> = "/machine"
+
+--- Opens the volume at `file` and goes to its root, which is the home of the programs from here on. The volume stays
+--- open as long as this program runs.
+local function live_in(file: string): (true) | (nil, Failure)
+  local volume, unopened = Volume.open(file)
+  if volume == nil then return nil, unopened end
+  local mounted, why = volume:mount(HOME)
+  if not mounted then return nil, why end
+  -- What can be made again stays out of the volume, as the start of a program for every platform keeps a file there that
+  -- the system runs.
+  local cache, _ = Fs.program_cache_dir("cosmic", { make = false })
+  if cache ~= nil then assert(sys.setenv("XDG_CACHE_HOME", Fs.dirname(cache))) end
+  assert(sys.setenv("PATH", HOME .. "/bin:" .. (Env.read("PATH") or "")))
+  assert(sys.setenv("HOME", HOME))
+  assert(sys.setenv("PWD", HOME))
+  local there, chdir_why, errno = sys.chdir(HOME)
+  if not there then return nil, Failure.of_errno(errno, chdir_why, HOME) end
+  return true
+end
+
 local function run(read: verb_spec.Read): integer
-  local given = read.line.words[1]
+  local file, given = read.line.words[1], read.line.words[2]
   if given ~= nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("takes no words, given " .. bare.shown(given))
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("takes one file, given also " .. bare.shown(given))
+  end
+  if file ~= nil then
+    local home, homeless = live_in(file)
+    if home == nil then
+      bare.err("cosmic: machine: " .. bare.escape(homeless.message, { strict_utf8 = true }))
+      return bare.undone
+    end
   end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   local events: Events = { output = Stream.to_fd(1), over = false }
