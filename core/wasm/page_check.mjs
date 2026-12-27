@@ -22,16 +22,16 @@ worker.onmessage = event => over(event.data); worker.onerror = event => over({er
 
 // Run in the page's worker, so all it needs is within it.
 const work = async program => {
-  const {Host, PrivateFiles} = await import('./host.mjs');
+  const {Host, PrivateFiles, loadProgram} = await import('./host.mjs');
   const decoder = new TextDecoder(), steps = [], began = performance.now();
-  const [module, database] = await Promise.all([WebAssembly.compileStreaming(fetch('core.wasm')), fetch('program.db').then(answer => answer.arrayBuffer())]);
+  const {module, bytes} = await loadProgram('.');
   const files = await PrivateFiles.open('page_check', {key: new Uint8Array(32).fill(7), module, wait: 5000});
   steps.push({name: 'load', ms: performance.now() - began});
   const run = async (...words) => {
     const start = performance.now();
     let text = '';
     const late = (url, stream) => { setTimeout(() => { stream.opened(); stream.push(new TextEncoder().encode('late')); stream.end(); }, 5); return {unsent: () => 0, close() {}, write() {}}; };
-    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': new Uint8Array(database)}, env: {HOME: '/root', PWD: '/work', PATH: '/bin'},
+    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': bytes}, env: {HOME: '/root', PWD: '/work', PATH: '/bin'},
       schemes: {late}, out: (_, bytes) => { text += decoder.decode(bytes); }});
     host.parents('/root/'); host.mount('/work', files);
     host.offer('/late/word', 'late:word');

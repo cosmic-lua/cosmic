@@ -6,13 +6,15 @@ local Test = require("cosmic.test")
 local publish = require("js.publish")
 
 local VERSION <const> = "20261226-b9f563291"
-local FILES <const> = { ["core.js"] = "core", ["cosmic.wasm"] = "wasm", ["qr.d.ts"] = "types" }
+local FILES <const> = { ["core.js"] = "core", ["cosmic.wasm"] = "wasm", ["qr.d.ts"] = "types", ["cosmic/core.wasm"] = "tool", ["cosmic/host.mjs"] = "host",
+  ["cosmic/launcher.bin"] = "launcher", ["cosmic/program/0.wasm"] = "part", ["cosmic/program/index.json"] = "index" }
 
 --- Publishes `files` as `version` in a bucket that holds `up`, and gives what was put there, in order. `answers` has the status of what does not
 --- go well, by method and key, and `seen` is what its address says instead, by the name of the header, `status` or `body`.
 local function published(up: mut {string:string}, version: string, files: {string:string}, answers?: {string:integer}, seen?: {string:string}): {string}
   local dir = assert(Fs.mkdtemp("js-"))
   for name, body in pairs(files) do
+    assert(Fs.mkdirs(Fs.dirname(dir .. "/" .. name)))
     assert(Fs.write(dir .. "/" .. name, body))
   end
   local put: mut {string} = {}
@@ -44,13 +46,16 @@ end
 local function test_latest_goes_up_last_and_the_rest_for_ever()
   local up: mut {string:string} = {}
   local put = published(up, VERSION, FILES)
-  assert(#put == 4 and put[4] == "latest public, max-age=300 text/plain; charset=utf-8" and up["latest"] == VERSION .. "\n")
-  assert(put[2] == VERSION .. "/cosmic.wasm public, max-age=31536000, immutable application/wasm", put[2])
+  assert(#put == 9 and put[9] == "latest public, max-age=300 text/plain; charset=utf-8" and up["latest"] == VERSION .. "\n")
+  local all = table.concat(put, "\n")
+  for name, kind in pairs({ ["cosmic.wasm"] = "application/wasm", ["cosmic/launcher.bin"] = "application/octet-stream", ["cosmic/program/index.json"] = "application/json" }) do
+    assert(all:find(("%s/%s public, max-age=31536000, immutable %s\n"):format(VERSION, name, kind), 1, true) ~= nil, all)
+  end
 end
 
 local function test_a_file_that_is_up_never_changes()
   local up: mut {string:string} = { [VERSION .. "/core.js"] = "core" }
-  assert(#published(up, VERSION, FILES) == 3, "a file that is up went up again")
+  assert(#published(up, VERSION, FILES) == 8, "a file that is up went up again")
   local other: mut {string:string} = { [VERSION .. "/qr.d.ts"] = "others" }
   Test.raises(function() published(other, VERSION, FILES) end, "is up with other bytes")
   assert(other[VERSION .. "/core.js"] == nil and other["latest"] == nil, "a part of a refused version went up")

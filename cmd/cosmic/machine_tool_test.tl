@@ -1,0 +1,200 @@
+--- `cosmic machine` as a client has it: a process that takes requests and tells what happens. They declare `tool`, as the
+--- programs that a machine runs are cosmic.
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Machine = require("cosmic.machine")
+local Poll = require("cosmic.poll")
+local Shape = require("cosmic.shape")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
+
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+
+local EVENT <const> = Shape.record_of("cosmic.machine.Event")
+
+--- A machine and its client's ends.
+local class Client
+  child: Child.Handle
+  lines: Stream.Lines
+  --- What each program wrote, by its id and where it wrote it.
+  said: mut {string: string}
+
+  function ask(self, request: Machine.Request)
+    assert(assert(self.child.stdin_stream):write(assert(Json.encode_any(request)) .. "\n"))
+  end
+  function types(self, id: string, text: string)
+    self:ask({ id = id, input = Codec.base64(text) })
+  end
+  --- The next event, whose output it keeps.
+  function hear(self): Machine.Event
+    local line, why = self.lines:next()
+    if line == nil then error(why) end
+    assert(line ~= false, "the machine ended")
+    local event = assert(Shape.decode_into(line, EVENT.spec))
+    local output = event.output
+    if output ~= nil then
+      local at = event.id .. ":" .. tostring(event.fd)
+      self.said[at] = (self.said[at] or "") .. assert(Codec.unbase64(output))
+    end
+    return event
+  end
+  --- Hears until `text` is in what `id` wrote to `fd`.
+  function until_said(self, id: string, fd: integer, text: string)
+    while (self.said[id .. ":" .. tostring(fd)] or ""):find(text, 1, true) == nil do
+      local event = self:hear()
+      assert(event.exit == nil or event.id ~= id, "it ended with " .. (self.said[id .. ":" .. tostring(fd)] or "nothing"))
+    end
+  end
+  --- The status that the program `id` ends with.
+  function status(self, id: string): integer
+    while true do
+      local event = self:hear()
+      if event.id == id and event.exit ~= nil then return event.exit end
+    end
+  end
+  function __close(self)
+    local _, _ = self.child:close()
+  end
+end
+
+local function machine(tmp: string): Client
+  local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+  local child = assert(Child.start(started.argv, started.options))
+  return { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
+end
+
+--- A file that a shell writes is checked and run, in the machine's directory, and each program ends with its own status.
+local function test_a_client_writes_checks_and_runs_a_program(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "sh", start = { words = { "sh", "-c", "cat > hello.tl" } } })
+  client:types("sh", 'print("hello " .. 6 * 7 .. "")\n')
+  client:ask({ id = "sh", eof = true })
+  assert(client:status("sh") == 0)
+  assert(assert(Fs.read(tmp .. "/hello.tl")) == 'print("hello " .. 6 * 7 .. "")\n')
+  client:ask({ id = "bad", start = { words = { "check", "hello.tl" } } })
+  assert(client:status("bad") ~= 0)
+  assert(Fs.write(tmp .. "/hello.tl", 'print("hello " .. tostring(6 * 7))\n'))
+  client:ask({ id = "run", start = { words = { "hello.tl" } } })
+  assert(client:status("run") == 0)
+  assert(client.said["run:1"] == "hello 42\n")
+end
+
+--- Two outputs come apart, but for a terminal, which has both in their order.
+local function test_a_terminal_has_one_output(tmp: string)
+  local client <close> = machine(tmp)
+  local words = { "sh", "-c", "echo $WHO; echo err >&2; echo c; exit 3" }
+  client:ask({ id = "a", start = { words = words, env = { WHO = "one" } } })
+  assert(client:status("a") == 3)
+  assert(client.said["a:1"] == "one\nc\n")
+  assert(client.said["a:2"] == "err\n")
+  client:ask({ id = "a", start = { words = words, env = { WHO = "two" }, terminal = true } })
+  assert(client:status("a") == 3)
+  assert(client.said["a:1"] == "one\nc\ntwo\nerr\nc\n")
+end
+
+--- Ctrl-C ends what a shell runs, and the shell goes on; two programs run at once.
+local function test_a_signal_ends_the_line_and_not_the_shell(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "sh", start = { words = { "sh", "-i" }, terminal = true } })
+  client:types("sh", "echo begun; cosmic sh -c 'echo inner; sleep 1000'\n")
+  client:until_said("sh", 1, "inner")
+  client:ask({ id = "beside", start = { words = { "sh", "-c", "echo beside" } } })
+  assert(client:status("beside") == 0)
+  client:ask({ id = "sh", signal = sys.SIGINT })
+  client:types("sh", "echo is $?\n")
+  client:until_said("sh", 1, "is 130")
+  client:types("sh", "exit 4\n")
+  assert(client:status("sh") == 4)
+end
+
+--- What cannot be done is told, and the machine goes on.
+local function test_a_bad_request_is_told(tmp: string)
+  local client <close> = machine(tmp)
+  assert(assert(client.child.stdin_stream):write("what\n"))
+  assert(client:hear().id == "")
+  client:ask({ id = "a" })
+  assert(client:hear().error == "a request has one of start, input, signal and eof")
+  client:ask({ id = "a", eof = true, input = "" })
+  assert(client:hear().error == "a request has one of start, input, signal and eof")
+  local starts: {Machine.Start} = {
+    { words = {} }, { words = { "sh" }, cwd = "" }, { words = { "a\0b" } }, { words = { "sh" }, env = { ["a=b"] = "" } },
+  }
+  for _, start in ipairs(starts) do
+    client:ask({ id = "a", start = start })
+    assert(client:hear().error ~= nil)
+    assert(client:hear().exit == 126)
+  end
+  client:types("gone", "nobody reads this")
+  client:ask({ id = "sh", start = { words = { "sh" } } })
+  client:ask({ id = "sh", start = { words = { "sh" } } })
+  assert(client:hear().error == "a program of this id runs")
+  client:ask({ id = "sh", signal = -1 })
+  assert(client:hear().error ~= nil)
+  client:ask({ id = "sh", eof = true })
+  assert(client:status("sh") == 0)
+end
+
+--- A client that does not read yet is still heard: what it sends is taken, and a signal ends what floods it.
+local function test_a_client_that_does_not_read_is_heard(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "cat", start = { words = { "sh", "-c", "wc -c" } } })
+  client:ask({ id = "flood", start = { words = { "sh", "-c", "yes" } } })
+  local piece = string.rep("x", 60000)
+  for _ = 1, 40 do
+    client:types("cat", piece)
+  end
+  client:ask({ id = "cat", eof = true })
+  client:ask({ id = "flood", signal = sys.SIGTERM })
+  client:ask({ id = "last", start = { words = { "sh", "-c", "echo last" } } })
+  local left = 3
+  while left > 0 do
+    if client:hear().exit ~= nil then left = left - 1 end
+  end
+  assert(client.said["cat:1"]!:find("2400000", 1, true) ~= nil)
+end
+
+--- A signal ends the programs of the machine, and what they started, before it.
+local function test_a_signal_ends_the_machine_and_all(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "sh", start = { words = { "sh", "-c", "cosmic sh -c 'echo $$; sleep 1000'; echo on" } } })
+  client:until_said("sh", 1, "\n")
+  local pid = assert(math.tointeger(tonumber((client.said["sh:1"]!:gsub("%s", "")))))
+  assert(client.child:stop(sys.SIGTERM))
+  assert(assert(client.child:wait()).signal == sys.SIGTERM)
+  local alive, _ = sys.kill(pid, 0)
+  assert(not alive, "the program outlived its machine")
+end
+
+--- So does it where nobody reads what the machine says.
+local function test_a_signal_ends_a_machine_that_nobody_reads(tmp: string)
+  -- A pipe of the test's own: a wait for a child reads what it streams.
+  local pipe = assert(sys.pipe())
+  local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(20) })
+  local child <close> = assert(Child.start(started.argv, started.options))
+  assert(sys.close(pipe.writer))
+  local flood: Machine.Request = { id = "flood", start = { words = { "sh", "-c", "yes" } } }
+  assert(assert(child.stdin_stream):write(assert(Json.encode_any(flood)) .. "\n"))
+  assert(Poll.readable(pipe.reader, Clock.seconds(10)))
+  assert(Clock.sleep(Clock.ms(300)))
+  assert(child:stop(sys.SIGTERM))
+  assert(assert(child:wait()).signal == sys.SIGTERM)
+  assert(sys.close(pipe.reader))
+end
+
+--- The machine ends with its requests, and what runs ends with it.
+local function test_the_end_of_the_requests_ends_all(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "sh", start = { words = { "sh", "-c", "echo $$; sleep 1000" } } })
+  client:until_said("sh", 1, "\n")
+  local pid = assert(math.tointeger(tonumber((client.said["sh:1"]!:gsub("%s", "")))))
+  assert(assert(client.child.stdin_stream):close())
+  local result = assert(client.child:wait())
+  assert(result.code == 0)
+  local alive, _ = sys.kill(pid, 0)
+  assert(not alive, "the program outlived its machine")
+end

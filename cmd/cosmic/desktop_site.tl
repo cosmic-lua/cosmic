@@ -2,8 +2,8 @@
 --- answers an address, and the program that the page runs.
 ---
 --- The program is a bare core for wasm and a database, which the page asks for in parts
---- (`PartedBytes` of core/wasm/host.mjs). core/wasm/parts.mjs lays the parts out for a slow network, with what a start
---- reads in the first ones; here each lies where it is.
+--- (`PartedBytes` of core/wasm/host.mjs). `cosmic pack --page` lays the parts out for a slow network, with what a start
+--- loads in the first ones; here each lies where it is.
 --- @tree
 
 local DocsBook = require("cmd.cosmic.docs_book")

@@ -336,17 +336,19 @@ const PART_MOST_MS = 60000;
  *  those that have come, each a Blob. A read of one that has not come loads it while the program waits, so this works
  *  in a worker alone. */
 export class PartedBytes {
-  /** `index` is what core/wasm/parts.mjs writes, with `url`, the folder of the parts; `say(text)` has why one is not
+  /** `index` is the `index.json` of internal/build/page_parts.tl, with `url`, the folder of the parts; `say(text)` has why one is not
    *  to be had. */
   constructor({url, size, page, per, first}, parts = [], say = console.error) {
     Object.assign(this, {url, size, page, per, parts: [...parts], say, places: partPlaces({size, page, first})});
   }
   /** Takes the part `number`, which has come. */
   take(number, blob) { this.parts[number] ??= blob; }
+  /** The bytes of the part `number`. */
+  long(number) { return Math.min(this.per, this.places.length - number * this.per) * this.page; }
   part(number) {
     const part = this.parts[number];
     if (part instanceof Uint8Array) return part;
-    const url = `${this.url}/${number}.wasm`, length = Math.min(this.per, this.places.length - number * this.per) * this.page;
+    const url = `${this.url}/${number}.wasm`, length = this.long(number);
     try {
       return this.parts[number] = part ? new Uint8Array(new FileReaderSync().readAsArrayBuffer(part)) : this.load(url, length);
     } catch (error) {
@@ -396,6 +398,33 @@ export function partPlaces({size, page, first}) {
   for (const number of first) places[number] = next++;
   for (let number = 0; number < places.length; number++) if (places[number] < 0) places[number] = next++;
   return places;
+}
+// How many parts come at once.
+const AT_ONCE = 6;
+/** Loads the program that `cosmic pack --page` wrote in the folder at `url`, for a worker: `module`, its core, and
+ *  `bytes`, its database, which a `Host` takes as a file, one for all its programs. It resolves once what a start reads
+ *  has come, and `rest` of what it gives once the others have too. A part that did not come is loaded again when a program reads it. */
+export async function loadProgram(url, say) {
+  const got = async name => {
+    const answer = await fetch(`${url}/${name}`);
+    if (!answer.ok) throw new Error(`${url}/${name} did not load: the answer is ${answer.status}`);
+    return answer;
+  };
+  let bytes, next = 0;
+  const some = async to => {
+    while (next < to) {
+      const number = next++;
+      const part = await got(`program/${number}.wasm`).then(answer => answer.arrayBuffer()).catch(() => null);
+      if (part?.byteLength === bytes.long(number)) bytes.take(number, new Uint8Array(part));
+    }
+  };
+  const load = to => Promise.all(Array.from({length: AT_ONCE}, () => some(to)));
+  const [module] = await Promise.all([got('core.wasm').then(answer => WebAssembly.compileStreaming(answer)), (async () => {
+    const index = await (await got('program/index.json')).json();
+    bytes = new PartedBytes({...index, url: `${url}/program`}, [], say);
+    await load(index.start);
+  })()]);
+  return {module, bytes, rest: load(Math.ceil(bytes.places.length / bytes.per))};
 }
 
 // A file of the pool: two places for its header, written in turn so that one
@@ -823,7 +852,7 @@ export class SharedBytes {
     const start = Math.ceil((tables + 8 * bits) / SHARED_BLOCK) * SHARED_BLOCK;
     const memory = new SharedArrayBuffer(start + bytes.size, {maxByteLength: start + most});
     const shared = new SharedBytes({memory, start, bits, stored: bytes.size});
-    shared.bytes = bytes;
+    Object.assign(shared, {bytes, gone: new Set()});
     Atomics.store(shared.longs, 0, BigInt(bytes.size));
     return shared;
   }
@@ -921,21 +950,26 @@ export class SharedBytes {
     if (size > this.bytes.size) this.bytes.resize(size);
   }
   /** Runs `work` on the locks, a list, while no other worker has them, and puts what it returns in their place.
-   *  A worker that is ended in between leaves the ones before, and its turn ends with `unlock`. */
+   *  A worker that is ended in between leaves the ones before, and its turn ends with [`ended`], which the holder calls. So the
+   *  holder does not wait for long: it is refused, as by a lock. */
   locks(pid, work) {
-    for (let who; (who = Atomics.compareExchange(this.words, SHARED.turn, 0, pid)) !== 0;) Atomics.wait(this.words, SHARED.turn, who, 1);
+    for (let who, waits = 0; (who = Atomics.compareExchange(this.words, SHARED.turn, 0, pid)) !== 0; waits++) {
+      if (this.bytes && waits === 20) refuse(E.AGAIN);
+      Atomics.wait(this.words, SHARED.turn, who, 1);
+    }
     try {
       const table = Atomics.load(this.words, SHARED.table), at = 4 + table * LOCK_WORDS, list = [];
       for (let i = 0; i < Number(this.longs[at]); i++) {
         const [owner, alone, start, end] = this.longs.subarray(at + 1 + 4 * i, at + 5 + 4 * i);
         list.push({owner: Number(owner), alone: alone === 1n, start: Number(start), end: Number(end)});
       }
-      const next = work(list);
+      const next = work(this.gone?.size ? list.filter(lock => !this.gone.has(lock.owner)) : list);
       if (next.length > LOCKS) refuse(E.NOSPC);
       const to = 4 + (1 - table) * LOCK_WORDS;
       next.forEach(({owner, alone, start, end}, i) => this.longs.set([owner, alone ? 1 : 0, start, Math.min(end, Number.MAX_SAFE_INTEGER)].map(BigInt), to + 1 + 4 * i));
       this.longs[to] = BigInt(next.length);
       Atomics.store(this.words, SHARED.table, 1 - table);
+      this.gone?.clear();
     } finally {
       Atomics.store(this.words, SHARED.turn, 0);
       Atomics.notify(this.words, SHARED.turn);
@@ -945,7 +979,9 @@ export class SharedBytes {
    *  whose number the holder gives, and go as it closes that. */
   ended(pid) {
     Atomics.compareExchange(this.words, SHARED.turn, pid, 0);
-    this.locks(HOLDER, list => list.filter(lock => lock.owner !== pid));
+    this.gone.add(pid);
+    // Where another worker was ended in its turn, the locks go with the next change of them here.
+    try { this.locks(HOLDER, list => list); } catch (error) { if (error.errno !== E.AGAIN) throw error; }
   }
 }
 
@@ -1020,7 +1056,7 @@ export class SharedFiles {
         }
         try {
           for (const one of both) one.save();
-        } finally { db.locks(HOLDER, list => list.filter(lock => lock.owner !== HOLDER)); }
+        } finally { db.ended(HOLDER); }
       }
     });
     return left;
