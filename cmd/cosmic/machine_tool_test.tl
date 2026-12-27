@@ -169,6 +169,16 @@ local function test_a_signal_ends_the_machine_and_all(tmp: string)
   assert(not alive, "the program outlived its machine")
 end
 
+--- So does it where nobody reads what the machine says.
+local function test_a_signal_ends_a_machine_that_nobody_reads(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "flood", start = { words = { "sh", "-c", "yes" } } })
+  client:until_said("flood", 1, "y")
+  assert(Clock.sleep(Clock.ms(200)))
+  assert(client.child:stop(sys.SIGTERM))
+  assert(assert(client.child:wait()).signal == sys.SIGTERM)
+end
+
 --- The machine ends with its requests, and what runs ends with it.
 local function test_the_end_of_the_requests_ends_all(tmp: string)
   local client <close> = machine(tmp)

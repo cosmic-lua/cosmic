@@ -35,11 +35,14 @@ local PIECE <const> = 512
 --- Standard output, written only where a write does not wait: a client that is slow to read stops no request.
 local class Events is Stream.Writer
   output: Stream.Writer
+  --- Whether a signal has come, after which nobody need read.
+  mut over: boolean
 
   function write(self, bytes: string): (true) | (nil, Failure)
     for at = 1, #bytes, PIECE do
       local ready, why = Poll.writable(1)
       if ready == nil then return nil, why end
+      if self.over then return nil, Failure.new("a signal ends the machine") end
       local put, trouble = self.output:write(bytes:sub(at, at + PIECE - 1))
       if put == nil then return nil, trouble end
     end
@@ -57,7 +60,7 @@ local function run(read: verb_spec.Read): integer
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("takes no words, given " .. bare.shown(given))
   end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
-  local events: Events = { output = Stream.to_fd(1) }
+  local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
   local guard <close> = assert(Signal.guard())
   local troubles: mut {Failure} = {}
@@ -67,7 +70,10 @@ local function run(read: verb_spec.Read): integer
       if ok == nil then troubles[#troubles + 1] = why end
     end)
     local watching = Poll.spawn(function()
-      if guard:wait() ~= nil then serving:cancel() end
+      if guard:wait() == nil then return end
+      serving:cancel()
+      events.over = true
+      Poll.closing(1)
     end)
     local _, _ = serving:join()
     watching:cancel()

@@ -20,7 +20,8 @@
 ---     {"id": "1", "error": "start names no program"}
 ---
 --- Bytes are base64, as a program may write any. The programs run in the directory of the machine and with its
---- environment. All of them end with it, and it ends where its requests do.
+--- environment. All of them end with it, but for what a shell of this computer left in the background, and it ends where
+--- its requests do.
 
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
@@ -79,8 +80,9 @@ end
 
 local REQUEST <const> = Shape.record_of("Machine.Request")
 
---- The longest line of a request.
-local LINE_MOST <const> = 16 << 20
+--- How many bytes of a program wait for a client that does not read, at each output, beside what is on its way: a program
+--- that floods it is held back, and a signal shows soon.
+local AHEAD <const> = 1 << 16
 
 --- The status of a program that could not be started, as a shell has it.
 local CANNOT_START <const> = 126
@@ -90,6 +92,8 @@ local record Running
   child: Child.Handle
   --- What it is still to read. It holds all that comes, so that a signal passes a program that does not read.
   input: Channel.Queue<string>
+  --- What tells of it, to its end.
+  mut telling?: Poll.Task
 end
 
 --- What `asks` answers, with what it raises as a failure too: a client's mistake ends no machine.
@@ -110,6 +114,8 @@ local class Kernel
   --- Held while a line goes out.
   turn: Poll.Lock
   running: mut {string: Running}
+  --- What tells of the last request that was refused, after those before it.
+  mut refusing?: Poll.Task
 
   function tell(self, event: Machine.Event)
     local text = assert(Json.encode_any(event))
@@ -130,7 +136,7 @@ local class Kernel
 
   --- Tells why a request was refused, with no wait: requests are read meanwhile.
   function refuse(self, id: string, why: Failure, exit?: integer)
-    Poll.spawn(function()
+    self.refusing = Poll.spawn(function()
       self:tell({ id = id, error = why.message })
       if exit ~= nil then self:tell({ id = id, exit = exit }) end
     end)
@@ -146,13 +152,13 @@ local class Kernel
     if argv == nil then return nil, own_env end
     local terminal = start.terminal == true
     local child, why = Child.start(argv, {
-      env = own_env, fds = fds, cwd = start.cwd, timeout_ns = Child.FOREVER, ends_with_parent = true,
+      env = own_env, fds = fds, cwd = start.cwd, timeout_ns = Child.FOREVER, ends_with_parent = true, capture_limit = AHEAD,
       stdin = "stream", stdout = "stream", stderr = if terminal then "stdout" else "stream" end,
     })
     if child == nil then return nil, why end
-    local one: Running = { child = child, input = Channel.new({ capacity = math.maxinteger }) }
+    local one: Running = { child = child, input = Channel.new({ capacity = math.maxinteger }), telling = nil }
     self.running[id] = one
-    Poll.spawn(function() self:attend(id, one) end)
+    one.telling = Poll.spawn(function() self:attend(id, one) end)
     return true
   end
 
@@ -223,15 +229,22 @@ local class Kernel
   end
 end
 
+--- Waits until `task`, where there is one, has ended.
+local function ended(task?: Poll.Task)
+  if task ~= nil then
+    local _, _ = task:join()
+  end
+end
+
 --- Serves the machine to the client that writes requests to `input` and reads events from `output`, until `input` ends;
---- then ends what still runs. Nil and a [`Failure`] where `input` fails. In a task
---- of [`Poll.run`] the last events may go out after it returns, and a cancel ends it as a failed read does. A read of
+--- then ends what still runs, and returns once all is told. Nil and a [`Failure`] where `input` fails, as it does in a
+--- task of [`Poll.run`] that is cancelled. A read of
 --- `input` that finds nothing must wait by [`Poll.wait`], as one of a descriptor in non-blocking mode does: the programs
 --- are heard meanwhile. So must a write to `output` that finds no room.
 function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (nil, Failure)
-  local lines = Stream.lines(input, LINE_MOST)
+  local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
-    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {} }
+    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, refusing = nil }
     for line in lines:each() do
       local request, unread = Shape.decode_into(line, REQUEST.spec)
       if request == nil then
@@ -241,9 +254,13 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (n
         if taken == nil then kernel:refuse(request.id, why) end
       end
     end
-    for _, one in pairs(kernel.running) do
-      local _, _ = one.child:close()
-    end
+    Poll.shielded(function()
+      for _, one in pairs(kernel.running) do
+        local _, _ = one.child:close()
+        ended(one.telling)
+      end
+      ended(kernel.refusing)
+    end)
   end)
   local trouble = lines:failure()
   if trouble ~= nil then return nil, trouble end
