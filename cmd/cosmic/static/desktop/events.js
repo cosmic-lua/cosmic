@@ -9,7 +9,8 @@
 //   ended            a line of a terminal: {window, line, status}
 //   file             a file that changed or went: {path}
 //   agent            one that works, asks the person, is idle or over: {window, title, state, text?}
-export const KINDS = ['opened', 'closed', 'front', 'placed', 'resized', 'key', 'ended', 'file', 'agent'];
+//   selection        other text is selected or lit in a window, whose file `selection` has it: {window}
+export const KINDS = ['opened', 'closed', 'front', 'placed', 'resized', 'key', 'ended', 'file', 'agent', 'selection'];
 /** How many of each kind are kept for who asks later: many files leave the others be. */
 const KEPT = 200;
 

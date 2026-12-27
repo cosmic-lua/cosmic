@@ -97,13 +97,14 @@ function Line.of(words: string, folder: string, at: string): Line?
   return { text = text, runs = runs }
 end
 
---- The commands of the row under the title of a window, from its setting `tag`, which has a `;` between two. `$file` is the name of its file. A
---- command is left out where the window has no such file, where quotes around `$file` would undo those of the name, and where it is not seen whole.
-function Line.row(tag: string, file?: string): {string}
+--- The commands of the row under the title of a window, from its setting `tag`, which has a `;` between two. `$file` is the name of its file, and `$selection`
+--- the file of what is selected in the window `window`. A command is left out where there is no such file, where quotes around `$file` would undo those of the name, and where it is not seen whole.
+function Line.row(tag: string, file?: string, window?: string): {string}
   local all: mut {string} = {}
   local name = if file ~= nil and seen(file) == file and file:find("%c") == nil then Syntax.quote(if file:sub(1, 1) == "-" then "./" .. file else file end) else nil end
   local command, quote, fits, at, room = "", "", true, 1, ROW_MOST
-  local text = seen(tag):gsub("%c", " "):gsub('"%$file"', "$file") .. ";"
+  local text = seen(tag):gsub("%c", " "):gsub('"%$file"', "$file"):gsub('"%$selection"', "$selection") .. ";"
+  local selection = if window ~= nil then "/dev/windows/" .. window .. "/selection" else nil end
   while at <= #text do
     local sign = text:sub(at, at)
     if sign == ";" and quote == "" then
@@ -111,14 +112,16 @@ function Line.row(tag: string, file?: string): {string}
       room = room - #command
       if fits and command ~= "" and in_sight(command) and room >= 0 then all[#all + 1] = command end
       command, fits = "", true
-    elseif text:find("^%$file%f[^%w_]", at) ~= nil then
+    elseif text:find("^%$file%f[^%w_]", at) ~= nil or text:find("^%$selection%f[^%w_]", at) ~= nil then
+      local of_file = text:sub(at + 1, at + 1) == "f"
+      local path = if of_file then name else selection end
       -- Within `$(…)` and `${…}` quotes begin anew, which nothing here follows.
-      if name == nil or quote ~= "" or command:find("%$$") ~= nil or command:find("`") ~= nil or command:find("%$[({']") ~= nil then
+      if path == nil or quote ~= "" or command:find("%$$") ~= nil or command:find("`") ~= nil or command:find("%$[({']") ~= nil then
         fits = false
       else
-        command = command .. name
+        command = command .. path
       end
-      at = at + #"$file" - 1
+      at = at + #(if of_file then "$file" else "$selection" end) - 1
     elseif sign == "\\" and quote ~= "'" then
       command = command .. text:sub(at, at + 1)
       at = at + 1

@@ -68,6 +68,9 @@ local function test_a_row_of_commands()
   same(row("grep \"x $file\"; echo '$file'; echo \\$file; echo `wc $file`; echo $$file; ls", "$(rm x)"), "echo \\$file | ls")
   same(row("ls; echo ' $file", "a; rm x"), "ls")
   same(row('echo "$(echo " $file ")"; echo "${x:-" $file "}"; echo $(( $file )); echo "`echo " $file "`"; ls', "$(rm x)"), "ls")
+  -- What is selected is a file of the window.
+  assert(table.concat(Line.row('wc -w $selection; sort "$selection"; echo $selections', nil, "k7f2"), " | ") == "wc -w /dev/windows/k7f2/selection | sort /dev/windows/k7f2/selection | echo $selections")
+  same(row("wc $selection; ls"), "ls")
   assert(#Line.row(("$file;"):rep(30), ("x"):rep(90)) == 6)
   -- With no file, or with what nobody would see.
   same(row("wc $file; ls"), "ls")

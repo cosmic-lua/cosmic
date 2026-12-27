@@ -52,6 +52,7 @@ async function does(hand, window, line) {
 async function reads(hand, cosmic, window, name) {
   if (name === 'settings' || name === 'draft') return hand.does(name, {window});
   if (name === 'bar') { const {bar} = hand.window(window); return bar && bar + '\n'; }
+  if (name === 'selection') { const {selected} = hand.window(window); return selected ? selected.replace(/\n?$/, '\n') : ''; }
   if (name === 'body') {
     const {text, type, body} = await hand.does('read', {window});
     return text ?? (await cosmic('said', {type, body})).text;
@@ -129,10 +130,11 @@ export function windowed(rest, hand, cosmic, to, on, say, agent) {
   if (rest.startsWith('events')) return to({why: 'events are only read'});
   const fail = error => to({why: error.message}), [, gone] = /^(\w+)\?x$/.exec(rest) ?? [];
   if (gone) { on(() => {}, () => {}); return void after(gone, () => hand.does('remove', {window: gone})).then(() => to({opened: true}), fail); }
-  const [, window, name, how] = /^(\w+)\/(ctl|body|bar|settings|session|in|draft)\?(r?w?)$/.exec(rest);
+  const [, window, name, how] = /^(\w+)\/(ctl|body|bar|settings|session|in|draft|selection)\?(r?w?)$/.exec(rest);
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (name === (how === 'r' ? 'in' : 'session')) return fail(new Error(`it is only ${how === 'r' ? 'written' : 'read'}`));
   if (name === 'draft' && how !== 'r') return fail(new Error('it is only read: the person adds notes by Comment, or by LINE | comment'));
+  if (name === 'selection' && how !== 'r') return fail(new Error('it is only read: the person selects'));
   if (name === 'session') return void after(window, () => {}).then(async () => {
     const gives = line => to({bytes: encoder.encode(line)});
     let stop = () => {}; on(() => {}, () => stop());

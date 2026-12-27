@@ -177,7 +177,7 @@ Texts.DOES = {
     local paths, why = paths_of(files)
     if paths == nil then return nil, why end
     local pieces: mut {Json.Value} = {}
-    local commands = Line.row(Json.string_of(ask["tag"]) or "", Json.string_of(ask["file"]))
+    local commands = Line.row(Json.string_of(ask["tag"]) or "", Json.string_of(ask["file"]), Json.string_of(ask["window"]))
     for i, one in ipairs(Line.pieces(commands, Json.string_of(ask["programs"]) or "", Json.string_of(ask["folder"]) or "~", paths)) do
       pieces[i] = { line = one.line, words = one.words }
     end

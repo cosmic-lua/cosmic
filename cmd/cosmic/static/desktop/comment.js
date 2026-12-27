@@ -65,14 +65,14 @@ const around = ({commonAncestorContainer: node}) => node.nodeType === 1 ? node :
  *  or null; `runs(got)`; `talks(w)`, the chats that may take a remark on `w`, `{id, title}`, the likeliest first; `adds(id, note)` and `sends(id)`; and `lit()`, as light.js has it.
  *  In a chat, and on a phone in any window, they stand at the foot of the window, and a chat has no message field but them: `front()` is the window in front, `chat(w)` whether it is such a chat, and `waits(w)`
  *  the chat that has notes waiting for what is said in `w`: {id, notes, drop(note), draft}, where `draft` is what was not sent, which `drafts(id)` takes and `keeps(id, text)` puts there, where that chat is open. `goes(id)` brings it to the front, and gives its window. `spent()` hears that there is a note on what was lit. `says(id, text)` sends that,
- *  with the notes. `load` gets what this computer hears by (hear.js).
+ *  with the notes. `load` gets what this computer hears by (hear.js), and `sees(got)` hears what is selected or lit now, or null.
  *  This gives `show(got)`, which shows them for words of a frame, whose selection its page alone knows, `remarks(got)`, which opens the line for a remark, `look()`, after a press on what is lit or where another piece is, `writes(w, typed)`, which opens the line in the chat `w` for a message or a remark, `leaves(w)`, before the window `w` goes, and `chosen()`, what is selected or lit now, or null. */
 export function commenting(page) {
   const row = document.createElement('div'), button = (textContent, id) => Object.assign(document.createElement('button'), {textContent, id});
   const [opens, runs, comments, all] = [button('Open', 'open'), button('Run', 'run'), button('Comment', 'comment'), button('', 'sendall')];
   row.id = 'selected'; row.hidden = true; row.append(opens, runs, comments, all); document.body.append(row);
   // `old`: something else may be meant by now, and the row is to be drawn anew.
-  let pointer = null, turn = 0, late, now = null, framed = null, old = false;
+  let pointer = null, turn = 0, late, now = null, framed = null, old = false, told_of = 0;
   const hide = () => { for (const one of [row, ...row.children]) one.hidden = true; now = null; turn++; };
   /** Whether the row stands at the foot of the window in front. */
   const low = () => PHONE.matches || page.chat(page.front());
@@ -135,7 +135,9 @@ export function commenting(page) {
   /** What is lit, with the name at the place of the press; `pressed` says that only what was lit by a press is meant. */
   const lit = async pressed => { const one = page.lit(); if (!one || (pressed && !one.pressed)) return null; const got = await told(page, one.range, one.words, one.place); return got && {...got, lit: true, name: one.name, at_code: !place_of(one.range.startContainer)?.matches('.page') || !!around(one.range).closest('pre, code')}; };
   // At the foot of the window they are for whatever is lit, but while the person types on a phone.
-  const look = async () => { const mine = ++turn, got = await (async () => await selected(page) ?? await lit(!low() || document.body.classList.contains('typing')))().catch(() => null); if (mine === turn) await show(got); };
+  const look = async () => { const mine = ++turn, got = await (async () => await selected(page) ?? await lit(!low() || document.body.classList.contains('typing')))().catch(() => null); if (mine === turn) await show(got); await sees(); };
+  /** Tells what is selected or lit now, for the file of its window (windows.js). */
+  const sees = async () => { const mine = ++told_of, got = await chosen().catch(() => null); if (mine === told_of) page.sees(got); };
   const soon = () => { clearTimeout(late); late = setTimeout(look, 200); };
   document.addEventListener('selectionchange', () => { ages(); soon(); });
   // What another window has is not for this one.
@@ -166,7 +168,7 @@ export function commenting(page) {
   // What was not sent before is shown first: a program may have put it there.
   all.onclick = () => { const w = page.front(), {id, draft} = page.waits(w) ?? {}; if (id === undefined) return; if (draft) { row.hidden = true; remarks.begins(page.goes(id), null); } else page.sends(id); };
   return {
-    remarks, writes, leaves: w => { remarks.leaves(w); if (w.node.contains(row)) { hide(); document.body.append(row); } }, look: () => { ages(); soon(); }, show: got => { framed = got; return show(got); }, chosen: () => chosen(),
+    remarks, writes, leaves: w => { remarks.leaves(w); if (w.node.contains(row)) { hide(); document.body.append(row); } }, look: () => { ages(); soon(); }, show: got => { framed = got; sees(); return show(got); }, chosen: () => chosen(),
   };
   // What is selected in a frame is known from what the frame said last. With nothing selected it is what is lit.
   async function chosen(pressed = false) { return await selected(page) ?? (framed?.w.node.matches('.front') && framed.frame.isConnected ? framed : null) ?? await lit(pressed); }

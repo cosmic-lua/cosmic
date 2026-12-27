@@ -325,7 +325,7 @@ const events = new Events();
 events.heard = event => { if (event.what === 'closed') bar.puts(event.window, ''); if (event.what === 'opened' || event.what === 'closed') { shows(); notes_shown(); layout.lays(); bare_desk(); } };
 /** Tells the programs the files of each window (windows.js). */
 function shows() {
-  const shut = ['ctl', 'body', 'settings'], files = [...shut, 'bar'], open = [...files, 'session', 'in', 'draft'];
+  const shut = ['ctl', 'body', 'settings'], files = [...shut, 'bar', 'selection'], open = [...files, 'session', 'in', 'draft'];
   kernel.shows([...[...windows.values()].map(w => [w.id, talked_in(w) ? open : files]), ...[...closed].map(([id, {kind}]) => [id, kind === 'chat' ? [...shut, 'session'] : shut])]);
 }
 const hosts = new Hosts((name, value) => tab.secret(name, value));
@@ -1105,7 +1105,7 @@ const {show: offered_at, remarks, writes: written, leaves: unwritten, chosen: se
   may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: w.name ?? w.heading()})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
   adds: (id, one) => { const w = id ? windows_chat(id) : new_chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
   sends: id => { const w = windows_chat(id); if (w && writes_here(w)) front(w); tab.sends(id).catch(error => note(error.message)); },
-  front: in_front, chat: writes_here, load: voice.load,
+  front: in_front, chat: writes_here, load: voice.load, sees,
   // The chat that has what is said in `w`, or the one that was chosen.
   waits: (w, id) => { const to = id ? windows_chat(id) : id === '' ? null : w?.chat && !w.terminal ? w : talks_on(w).find(w => w.chat.notes.length) ?? talk_on(w); return to && {id: to.id, notes: to.chat.notes, drop: one => to.chat.leaves(one.id), draft: writes_here(to) && !!to.shown?.box.value.trim()}; },
   drafts: id => { const {text} = windows_chat(id).shown.box, {value} = text; text.value = ''; return value; },
@@ -1120,7 +1120,16 @@ const {show: offered_at, remarks, writes: written, leaves: unwritten, chosen: se
 const sized = async texts => { await ruled(); return cosmic('sizes', texts); };
 sizing($('desk'), sized);
 const light = lighting($('desk'), {front: in_front, pieces: async ask => { await ruled(); return cosmic('lit', ask); }, less: sized, pressed});
-const tags = tagging($('desk'), {cosmic, note, changed: reread, row: w => ({names: names_of(w), chosen: w.chosen ?? {}, file: w.path?.replace(/^.*\//, ''), folder: folder_of({w}), programs: PAGE.join(' ')}), chosen: selected_now, runs: does_command,
+/** Each window keeps what was last selected or lit in it, also while another is in front. A press beside its text, as on a button of its row, may end a selection and does not mean another. */
+let off_text = false;
+addEventListener('pointerdown', event => { off_text = !event.target.closest?.('.window > .body'); }, true);
+for (const what of ['wheel', 'keydown', 'touchmove']) addEventListener(what, () => { off_text = false; }, {capture: true, passive: true});
+function sees(got) {
+  const w = got?.w ?? in_front(), words = got?.words ?? '';
+  if (!w || (w.selected ?? '') === words || (off_text && w.selected && (!got || got.lit))) return;
+  w.selected = words; events.tell('selection', {window: w.id});
+}
+const tags = tagging($('desk'), {cosmic, note, changed: reread, row: w => ({names: names_of(w), chosen: w.chosen ?? {}, file: w.path?.replace(/^.*\//, ''), folder: folder_of({w}), window: w.id, programs: PAGE.join(' ')}), chosen: selected_now, runs: does_command,
   gets: () => { const to = wrote_last(); return {to, name: to ? named(to) : 'A new chat', notes: to?.chat.notes.length ?? 0}; }, says: (w, words, about, to) => {
     if (to && !to.node.isConnected) throw new Error('That chat is closed.');
     offered_at(null);

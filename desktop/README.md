@@ -55,6 +55,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   drawing takes the place of its text, which `echo save > …/ctl` keeps, and `/dev/events` has a line for each thing that happens:
   `cosmic check > /dev/windows/k7f2/body`, `cat /dev/events | grep opened`
   (a file that is written from it is itself a thing that happens). A browser that cannot pause a program (JSPI) has none of them.
+- `/dev/windows/ID/selection` is what is selected in a window, or else what is lit ([`light.js`]), as `sort /dev/windows/k7f2/selection` reads it. A window keeps it while another is in front, and `/dev/events` says
+  `selection` when it is another. In a tag, `$selection` stands for that file. [`tests/selection.cjs`] tests this.
 - A window with a talk in it has three more. `/dev/windows/ID/draft` has the notes that wait to be sent there ([`comment.js`]), and is only read. `/dev/windows/ID/session` gives a line of JSON for each message, as `cosmic agent show --json`
   prints it, then each as it comes ([`session.js`]); that of a closed chat ends. What is written to `in` is one message to the agent there:
   `git diff | cat - ask.txt > /dev/windows/k7f2/in`. It begins with what wrote it, "From a line in a terminal" or the program: a script or a pipe may hold an agent's words, so auto mode does not take it as the person's.
@@ -367,6 +369,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/taglist.cjs`]: tests/taglist.cjs
+[`tests/selection.cjs`]: tests/selection.cjs
 [`tests/tags.cjs`]: tests/tags.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
 [`tests/times.cjs`]: tests/times.cjs
