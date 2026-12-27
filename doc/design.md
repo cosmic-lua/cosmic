@@ -234,7 +234,12 @@ That host has processes too. A program asks it for one by the files under
 `ENOSYS` and the module needs no import of its own. A child is another
 instance of the core in the same worker, on another cosmic database, and it
 shares its parent's files, pipes and locks. Only one runs at a time: a
-child runs while the others wait, so nothing stops one that computes. A signal
+child runs while the others wait, so nothing stops one that computes. With the
+option `workers`, in a page whose headers keep it apart from others, each has a
+worker of its own instead: it makes its calls of the host by shared memory, for
+which its thread stands still, so all go on at once, a page offers its files in
+any browser, and a signal ends one that computes. A call takes some 20 µs more,
+but a program reads its own database with none. A signal
 ends one that waits, or wakes one that guards against it ([`cosmic/signal.tl`]), but
 for one that runs elsewhere, which it ends. A wait in C, as SQLite's for a lock, lets no other run. So the page may run
 a child elsewhere (the host's `away`): the desktop gives each program of a

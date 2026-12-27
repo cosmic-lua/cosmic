@@ -367,6 +367,10 @@ local function main(words: {string}): integer
   if word == "tries" then return tries() end
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
+  if word == "computes" then
+    print("computes")
+    while true do end
+  end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.
   local turns = 0
