@@ -1859,11 +1859,7 @@ static int statement_pwrite_bytes (lua_State *L) {
       left -= (size_t)put;
     }
   }
-  lua_pushboolean(L, number == 0);
-  if (number == 0) return 1;
-  lua_pushstring(L, strerror(number));
-  lua_pushinteger(L, number);
-  return 3;
+  return number == 0 ? cosmic_ok(L) : cosmic_fail_effect(L, number);
 }
 
 /* Rewinds the statement and drops every binding, as SQLite's code. Its

@@ -557,19 +557,15 @@ local class VolumeFiles
 
   --- Writes all of the file `id` to the empty file `fd` of the system.
   function copy(self, id: integer, fd: integer): (true) | (nil, string, integer)
-    local node, held_why, held_errno = self:held(id)
-    if node == nil then return nil, held_why, held_errno end
     local base = id << PIECE_BITS
-    -- A piece that is missing is a hole.
-    local put, why = self.db:write_rows(fd, "SELECT (id - ?1) * ?3, bytes FROM piece WHERE id BETWEEN ?1 AND ?2 ORDER BY id",
-      { base, base + (1 << PIECE_BITS) - 1, PIECE })
-    if not put then
-      if why.kind == "system" then return nil, refused(why.errno) end
-      return nil, broken(why)
-    end
-    local sized, size_why, size_errno = sys.ftruncate(fd, node.size)
-    if not sized then return nil, size_why, size_errno end
-    return true
+    -- One statement, so what it reads is of one moment. A zero as the last byte comes first and gives the file its size: the
+    -- pieces go over it, and one that is missing is a hole.
+    local put, why = self.db:write_rows(fd,
+      "SELECT size - 1, x'00' FROM file WHERE id = ?1 AND size > 0 UNION ALL SELECT (id - ?2) * ?4, bytes FROM piece WHERE id BETWEEN ?2 AND ?3",
+      { id, base, base + (1 << PIECE_BITS) - 1, PIECE })
+    if put then return true end
+    if why.kind == "system" then return nil, refused(why.errno) end
+    return nil, broken(why)
   end
 
   --- Writes `data` in the file `id`, at `at` or at its end where that is nil, and returns the place after it.
