@@ -40,7 +40,7 @@ const field = tag => ({
   set: (node, {text, hint, value, takes, focus}, heard) => { const [label, field] = node.children; node.classList.toggle('starts', focus === true); if (tag === 'input') { field.type = ['number', 'date'].includes(takes) ? takes : 'text'; field.step = 'any'; } label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
 });
 /** Whether `event` types a letter or a sign: one with Option or AltGr is typed too, and one with Ctrl, Command or Alt is not. A space scrolls. */
-function types(event) {
+export function types(event) {
   const {key, ctrlKey, metaKey, altKey} = event;
   return (/^\S$/u.test(key) || key === 'Dead' || key === 'Process') && !metaKey && (event.getModifierState('AltGraph') || (!ctrlKey && !(altKey && /^[a-z0-9]$/i.test(key))));
 }
@@ -255,7 +255,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   ends_known(top);
   /** The box of a message, wherever the app has it. `due`: the person writes there next, once the app shows it. */
-  const box = w.box = new Message(brings.load, () => w.chat?.notes.length > 0); let due = false;
+  const box = w.box = new Message(brings.load, () => w.chat?.notes.length > 0, () => { if (w.chat) brings.boxed(); }); let due = false;
   /** Gives the keys to the app as its window opens: to the field that typing goes to, or to the app that hears keys, where the person types nothing elsewhere. */
   w.has_keys = () => {
     const at = document.activeElement, text = starts();
@@ -265,7 +265,7 @@ export function runs_app(w, kernel, {text, hand, opens, note, brings, begins, ch
   /** The window of a program that ran before it opens now. Who opens it is known once the call has ended. */
   w.begins = () => { made = performance.now(); setTimeout(w.has_keys, 0); };
   /** Gives the keyboard to that box, or whatever else typing goes to. */
-  w.focuses = () => { const text = starts(); if (text) return text.focus({preventScroll: true}); if (live) return; due = true; if (!PHONE.matches) document.activeElement?.blur(); };
+  w.focuses = () => { const text = starts(); if (text) return text.focus({preventScroll: true}); if (live && !w.chat) return; due = !live; if (!PHONE.matches) document.activeElement?.blur(); };
   /** The field that typing goes to, where the app shows one. */
   const starts = () => !top.isConnected ? undefined : box.at ? box.text : top.querySelector('.starts')?.text;
   const has_feed = () => !!top.querySelector('.ui-feed');

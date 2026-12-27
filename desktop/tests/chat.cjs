@@ -6,12 +6,12 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const talk=()=>p.evaluate(()=>document.querySelector('.told').innerText.trim()),at=sel=>({'.mine':'.told .page > blockquote:has(> :not(blockquote))','.theirs':'.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details))','.did summary':'.told details > summary','.links button':'.told .ui-feed .ui-row button','.links .undo':'.told .ui-feed .ui-row button:text-matches("^(Undo|Redo) ")','.bad':'.told [data-tone=bad]'}[sel]??'.told '+sel),all=sel=>p.locator(at(sel)).allInnerTexts();
   const busy=()=>p.evaluate(()=>!document.querySelector('.window:has(.told) > header > .stop').hidden),rest=async()=>{await p.waitForTimeout(150);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy: '+await talk());await p.waitForTimeout(100);}await p.waitForTimeout(300);};
-  const say=async(text,code)=>{if(code)snippets.push(D+code);await p.fill('.message textarea',text);await p.keyboard.press('Enter');await p.waitForTimeout(100);};
+  const say=async(text,code)=>{if(code)snippets.push(D+code);await t.tells(text);await p.waitForTimeout(100);};
   const asked=async()=>{await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:20000});return p.evaluate(()=>({text:document.querySelector('#ask .text').textContent,within:!!document.querySelector('.told #ask')}));};
   const until=async(f,want)=>{for(let i=0;i<50&&await f().catch(()=>0)!==want;i++)await p.waitForTimeout(100);};
   const last=()=>said.at(-1),kinds=()=>p.evaluate(()=>[...document.querySelectorAll('.window')].map(w=>w.querySelector('h2').textContent));
 
-  await t.type('open chat');await p.waitForSelector('.message textarea');await p.waitForTimeout(1500);
+  await t.type('open chat');await p.waitForSelector('.told .ui-feed');await p.waitForTimeout(1500);
   await p.evaluate(()=>cosmic=0).catch(()=>{});
   await t.type('cosmic agent ask --model x/y first');await p.waitForTimeout(500);await t.idle();
   await say('one','print("x")');await rest();
@@ -107,10 +107,10 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   await p.waitForTimeout(3000);await p.reload();await p.waitForSelector('.told .page > blockquote:has(> :not(blockquote))',{timeout:30000});await p.waitForTimeout(1500);
   ok('and the look',await color()==='rgb(1, 2, 3)',await color());ok('a reload brings the talk back',(await all('.mine')).length===many,[many,await talk()]);
   // Written while the talk is still being read back; and closed, or begun anew, while it starts.
-  await p.waitForTimeout(3000);await p.reload();await p.waitForSelector('.message textarea',{timeout:30000});await say('early');await p.waitForTimeout(300);await rest();
+  await p.waitForTimeout(3000);await p.reload();await p.waitForSelector('.told .ui-feed',{timeout:30000});await say('early');await p.waitForTimeout(300);await rest();
   ok('early words stand once, at the end',(await all('.mine')).length===many+1&&(await all('.mine')).at(-1)==='early',[many,await all('.mine')]);
   await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&!x.inside&&x.kill()));await p.waitForTimeout(300);const model=said.length;
-  snippets.push(D+'print("lost")');await p.fill('.message textarea','lost');await p.keyboard.press('Enter');await p.evaluate(()=>document.querySelector('.window:has(.told) .close').click());await p.waitForTimeout(3000);
+  snippets.push(D+'print("lost")');await t.tells('lost');await p.evaluate(()=>document.querySelector('.window:has(.told) .close').click());await p.waitForTimeout(3000);
   ok('a close drops what was to start',!await p.locator('.told').count()&&said.length===model,said.length-model);snippets.length=0;
   const line=async words=>{const was=(await t.text()).length;await t.type(words);await t.idle();return (await t.text()).slice(was);};
   // The chat comes back as the window that it was, by its id or its name, and New is another window.
@@ -151,7 +151,7 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   play.judge=()=>({harm:'none',why:'FINE.',answer:'yes'});await say('and now',GET('https://judge.example/c'));await rest();
   ok('a yes is folded',!/FINE/.test(await talk()),await talk());await p.locator('.told button:text-is("Auto mode was asked 1 time")').last().click();await until(async()=>/let it connect to judge\.example:443: FINE\./.test(await talk()),true);ok('and opens, with its button',await p.locator('.told button:text-is("Was this wrong?")').count()===2,await talk());play.judge=null;
   await p.setViewportSize({width:390,height:780});await p.waitForTimeout(400);
-  await say('phone','print(pcall(d.open, {what="http://four/"}))');q=await asked();ok('a phone: a question lies over the windows',!q.within&&/four/.test(q.text),q);
+  snippets.push(D+'print(pcall(d.open, {what="http://four/"}))');await p.click('#comment');await p.fill('#remark textarea','phone');await p.click('#remark .main');q=await asked();ok('a phone: a question lies over the windows',!q.within&&/four/.test(q.text),q);
   await p.screenshot({path:require('./lib.cjs').dir+'/phone-chat.png'});await p.click('#ask .yes');await rest();
   // No key; then one, and a first message, twice by a finger that shakes; and one more in the same session.
   await p.setViewportSize({width:1360,height:860});await t.type('cosmic agent key openrouter --clear');await p.waitForTimeout(800);await t.idle();
@@ -160,7 +160,7 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   const colors=await p.locator('.told .ui-row .main').evaluate(node=>{const {color,backgroundColor}=getComputedStyle(node);return [color,backgroundColor];});
   ok('its words are dark on blue',colors.join()==='rgb(10, 10, 10),rgb(0, 159, 255)',colors);
   await t.type('cosmic agent key openrouter');await p.waitForTimeout(300);await t.type('sk-or-v1-0123456789abcdef');await p.waitForTimeout(600);await t.idle();
-  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));play.wait=700;snippets.push('print("1")');await p.fill('.message textarea','with a key');await p.locator('.message .main').dblclick();await p.waitForTimeout(500);await say('steered');await rest();play.wait=0;
+  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));play.wait=700;snippets.push('print("1")');await t.compose('with a key');await p.locator('#remark .main').dblclick();await p.waitForTimeout(500);await say('steered');await rest();play.wait=0;
   const agents=()=>p.evaluate(()=>[...tab.kernel.live].filter(x=>x.agent&&!x.inside).length);
   ok('a first message goes once, to one agent',(await all('.mine')).join()==='with a key,steered'&&await agents()===1&&!await busy()&&!await p.locator('.unsaid').count(),[await agents(),await talk()]);
   await p.locator('.window:has(.told) .close').click();await p.waitForTimeout(300);ok('closed, no agent stays',await agents()===0,await agents());

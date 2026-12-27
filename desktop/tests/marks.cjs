@@ -41,9 +41,9 @@ const desk=async()=>{
  await press('Undo');await wait(300);ok('undo',(await h.titles()).length===3);
  await press('Erase');const first=await word(lines,'n4');await stroke([[first.x-40,first.y+first.height/2],[first.x+first.width/2,first.y+first.height/2]]);titles=await h.titles();ok('the eraser takes what it touches',titles.length===2&&!/ring/.test(titles.join()),titles);
  await press('Undo');await wait(300);ok('and undo brings it back',/ring/.test((await h.titles())[0]),await h.titles());
- await press('Ask');await p.waitForSelector('#remark:not([hidden])');await p.keyboard.press('Enter');await p.waitForSelector('.ui-feed + .ui .ui-column');const quote=await p.locator('.ui-feed + .ui .ui-column').first().textContent();
+ await press('Ask');await p.waitForSelector('#remark:not([hidden])');await p.keyboard.press('Control+Enter');await p.waitForSelector('.ui-feed + .ui .ui-column');const quote=await p.locator('.ui-feed + .ui .ui-column').first().textContent();
  ok('Ask takes them to the chat',/a ring around "n4"[^]*- a line from[^]*- the note "why <2>\?"/.test(quote)&&!await p.locator('#pen').isVisible(),quote);
- await p.fill('.message textarea','what of these?');await p.keyboard.press('Enter');await wait(1500);ok('and the agent hears of the file',/marks\.svg/.test(t.play.heard)&&/ring around "n4"/.test(t.play.heard),t.play.heard);
+ await t.tells('what of these?');await wait(1500);ok('and the agent hears of the file',/marks\.svg/.test(t.play.heard)&&/ring around "n4"/.test(t.play.heard),t.play.heard);
  await p.locator('.window.front .close').click();
  // Nearer: a mark is where it is drawn, at each size.
  await h.begin();const n6=middle(await word('.editor .colors','n6'));await p.mouse.move(n6.x,n6.y);await p.keyboard.down('Control');for(let i=0;i<4;i++)await p.mouse.wheel(0,-40);await p.keyboard.up('Control');await wait(200);

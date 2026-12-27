@@ -6,7 +6,7 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const all=sel=>p.locator(sel).allInnerTexts(),wait=ms=>p.waitForTimeout(ms),term=()=>p.evaluate(()=>document.querySelector('.term').innerText);
   const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.window:has(.told) > header > .stop')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};
-  const say=async(text,code)=>{if(code)snippets.push(D+code);await p.locator('.message textarea').first().fill(text);await p.keyboard.press('Enter');await wait(100);};
+  const say=async(text,code)=>{if(code)snippets.push(D+code);await t.tells(text);await wait(100);};
   const inner=async sel=>{for(let i=0;i<60;i++){for(const f of p.frames())try{if(await f.locator(sel).count())return f;}catch{}await wait(100);}throw new Error('no frame has '+sel);};
   const last=()=>said.at(-1);
 
@@ -27,7 +27,7 @@ const D='local d = require("mcp.desktop")\n'+WINDOWS;
   ok('two at once keep all sessions',[0,1,2].every(i=>both.includes('one'+i)&&both.includes('two'+i)),both.slice(-900));
 
   // Events.
-  await t.type('open chat');await p.waitForSelector('.message textarea');await wait(2000);
+  await t.type('open chat');await p.waitForSelector('.told .ui-feed');await wait(2000);
   await say('watch','local events <close> = Fs.open_read("/dev/events")!\nassert(Fs.write("x.txt", "1"))\nd.shell({line="false"})\nlocal said = ""\nwhile not said:find("\\"ended\\"", 1, true) do said = said .. tostring(events:read(1000000)!) end\nprint(said)');await rest();
   ok('files, lines and windows are told',/"ended"[^\n]*"line":"false"[^\n]*"status":1/.test(last())&&/"opened"/.test(last())&&/"path":"x.txt"/.test(last()),last());
   await say('input','print("read", (require("cosmic.fs").stdin:read(10)))');await rest();ok('a snippet has no input',/^read\s+(false|nil)/.test(last()),last());
@@ -113,7 +113,7 @@ print(w.file, table.concat(w.problems, "; "))`;
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.keeps('not sent');return w.id;});
   await p.evaluate(async id=>{const hand=tab.kernel.hand();try{await hand.does('close',{window:id});}finally{hand.end();}},own);const shut=await p.evaluate(id=>!tab.desk.windows().some(w=>w.id===id)&&tab.desk.closed.has(id),own);await p.evaluate(id=>tab.desk.reopened(id).then(()=>{}),own);
   ok('a chat closes with no question, and its unsent words come back',await p.waitForFunction(id=>tab.desk.windows().find(w=>w.id===id)?.shown?.box.value==='not sent',own,{timeout:15000}).then(()=>shut,()=>false),shut);await wait(1500);
-  await p.fill('.message textarea','');
+  
   await say('wait on','local events <close> = Fs.open_read("/dev/events")!\nwhile true do local _ = events:read(1000000)! end');await p.waitForFunction(()=>tab.desk.events.waiting.size===1,null,{timeout:20000}).catch(()=>{});const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.window:has(.told) > header > .stop')].find(b=>!b.hidden).click());await rest();
   ok('nobody waits after Stop',waited===1&&await waits()===0,[waited,await waits()]);
   await p.waitForTimeout(6500);await p.reload();await p.waitForSelector('.window.apps',{timeout:30000});

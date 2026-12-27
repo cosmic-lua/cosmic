@@ -6,9 +6,9 @@ const D='local d = require("mcp.desktop")\n';
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const all=sel=>p.locator(sel).allInnerTexts(),wait=ms=>p.waitForTimeout(ms),last=()=>said.at(-1);
   const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.window:has(.told) > header > .stop')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};
-  const say=async(text,code)=>{if(code)snippets.push(D+code);if(phone)await p.evaluate(()=>tab.open('chat'));await p.locator('.message textarea').first().fill(text);await p.keyboard.press('Enter');await wait(100);};
+  const say=async(text,code)=>{if(code)snippets.push(D+code);if(phone)await p.evaluate(()=>tab.open('chat'));await t.tells(text);await wait(100);};
   const mine=async()=>(await all('.told .page > blockquote:has(> :not(blockquote))')).at(-1);
-  await t.type('open chat');await p.waitForSelector('.message textarea');await wait(2000);
+  await t.type('open chat');await p.waitForSelector('.told .ui-feed');await wait(2000);
 
   await say('choose','print(d.ask({text="Which color?", choices={"Amber", "Deep blue"}}).next)');await rest();
   ok('asks and goes on',/End your turn now/.test(last()),last());

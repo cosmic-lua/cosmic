@@ -16,14 +16,14 @@ export const blocks_of = (content, type) => Array.isArray(content) ? content.fil
 
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program;
-   *  `models()`; `box()`, the box that the person writes in (message.js), or none; `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
+   *  `models()`; `box()`, which keeps what the person wrote and could not send (message.js), or none; `writes()`, what they write to it now, or ''; `answers(model)`, which says who does; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(page) {
     Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], wanted: [], verdicts: [], turn: null, spoken: false, mine: '', question: null, starting: null, epoch: 0, picked: null, session: new Session()});
     this.notes = []; this.unsaid = [];
   }
-  /** Keeps `text`, which cannot be sent now, in the box of the message (message.js), after what stands there. */
-  keeps(text) { this.page.box()?.puts(text); }
+  /** Keeps `text`, which cannot be sent now, after what waits there: in the box of an app that has one (message.js), or for the next press on Write (comment.js). */
+  keeps(text) { this.page.box()?.puts(text); this.page.notes?.(); }
   /** Keeps a note of the person's (comment.js), `{words, from, remark, range}`, for the next message. */
   adds(one) { if (this.notes.length >= NOTES_MOST) throw new Error(`${NOTES_MOST} notes wait already: send them first`); this.notes.push(one); this.shows(); }
   /** The notes that wait, as they will be sent. */
@@ -226,7 +226,7 @@ export class Chat {
     if (windows.length || turn.files.size) this.left([...turn.files], windows);
   }
   /** What the person wrote that the agent has not heard, with the words it is about. An answer that they pressed is none: the agent wrote it. */
-  unsent(notes = true) { return [...this.sent.filter(one => one.own).map(one => one.text), ...this.unsaid, notes ? this.draft() : '', this.page.box()?.unsent].filter(Boolean).join('\n'); }
+  unsent(notes = true) { return [...this.sent.filter(one => one.own).map(one => one.text), ...this.unsaid, notes ? this.draft() : '', this.page.box()?.unsent, this.page.writes()].filter(Boolean).join('\n'); }
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
     if (!this.busy || this.stopped) return;

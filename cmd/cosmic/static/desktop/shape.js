@@ -78,7 +78,7 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, place
     if (w.lost || !KEPT[w.kind()]) return;
     // Of a talk whose program did not start yet, only its files say whether there is one.
     const talked = w.chat?.id > 0 || (w.chat?.id === 0 && !w.terminal && (w.chat.busy || w.chat.sent.length > 0)), unsure = !!w.chat && w.chat.id === null, one = record(w), {id} = w;
-    // Any program may write the file of a closed chat, so its notes, which are the person's word, stand in the message field, where all of them is seen.
+    // Any program may write the file of a closed chat, so its notes, which are the person's word, come back as a message that was not sent, where all of them is seen.
     if (one.notes) { one.draft = w.chat.unsent(); delete one.notes; }
     // One that an agent opened is kept for what was not saved or sent in it alone.
     if ((w.agent && one.draft === undefined) || !(talked || unsure || one.draft !== undefined || w.terminal?.past.length)) return;

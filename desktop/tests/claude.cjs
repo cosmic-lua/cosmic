@@ -65,7 +65,7 @@ async function answers(r){
  /** Says `text` in the first chat, answers each question with No, and waits until every agent rests. */
  const say=async(text,most=420000)=>{
   const a=Date.now(),n=asks;asked.length=0;await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat')||tab.open('chat'));await wait(1200);
-  await p.locator('.window .message textarea').first().fill(text);await p.locator('.window .message textarea').first().press('Enter');await wait(800);
+  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.chat&&!w.terminal)));await p.locator('#comment').click();await p.locator('#remark textarea').fill(text);await p.locator('#remark .main').click();await wait(800);
   while(await busy()){if(Date.now()-a>most){asked.push('LATE');break;}const q=await question();if(q&&await p.locator('#ask .no[aria-disabled=false]').count()){asked.push(q);await p.locator('#ask .no').click().catch(()=>{});}await wait(300);}
   await wait(1500);return {ms:Date.now()-a,asks:asks-n,asked:[...asked],last:await p.evaluate(()=>[...document.querySelectorAll('.told .page:not(:has(> blockquote > :not(blockquote)), :has(> details))')].at(-1)?.innerText??'')};
  };

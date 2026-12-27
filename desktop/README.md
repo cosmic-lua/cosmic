@@ -15,7 +15,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
   the file `key`, or, once `cosmic desktop lock` has run, sealed by a passkey ([`lock.js`]) in the file `lock`. So a lock changes these two alone. A store
   from before this that no passkey locks is not opened: the page offers to start over.
-- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and gives it what you write. An app, [`apps/chat.tl`], has the whole window, with the box of the message, and yours takes its place as that of any window does. It follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
+- [`chat.js`] is the talk in the window of `open chat`: it runs `cosmic agent rpc` and gives it what you write. An app, [`apps/chat.tl`], has the whole window below the title, and yours takes its place as that of any window does. It follows `/dev/windows/ID/session` and hears what else happens there (`tells` in chat.js lists that). `New` opens another chat, `open chat` the last one again, and `/clear` has the agent begin anew in the same one.
   The box is the page's ([`message.js`]), and the app only places it: so what the person writes stays whatever the app does, and what they send there is what auto mode hears. [`tests/whose.cjs`] tests it.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
   the question is kept in the window's folder until they say something. The list in its bar holds the models that
@@ -86,7 +86,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   only where the browser wants a press of theirs first; of several copies, the newest alone waits for it. Auto mode reviews an agent's read as it does a connection. [`tests/clipboard.cjs`] tests this.
 - `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
   change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
-  for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
+  in the line for a message; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
 - A window keeps what is its own in `.local/share/windows/ID`: the sessions of its agent, and, once it is closed, what it showed. So a closed
   chat or terminal, or a text that was not saved, is still in `/dev/windows`, with `"open":false` in its `ctl`, until `rm -r /dev/windows/ID`
   removes it with that folder. An agent and an app close and remove windows as the person does, with no question. One whose change cannot be kept, such as an app's, stays open at `close`; `rm -r` drops it. Of a window that an agent opened for itself (`yours`), only what was not saved or sent is kept. `open ID` opens it again. A window that only shows a file leaves nothing.
@@ -138,8 +138,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] puts buttons beside words that the person selects in a window. Open is there where the words name something, and goes by the
   same rules as a click. Run enters one line in a terminal, in the folder of the file or of the line that printed it ([`cmd/cosmic/tabos/line.tl`]);
-  several stand at the prompt, to be read first. Comment opens a line for a remark: Add keeps it as a note, with the
-  words and where they are from, and Send sends all the notes that wait. They stand above the message field of the chat too, and go with its next message; its title line says how many
+  several stand at the prompt, to be read first. Comment opens a line for a remark, with the words and where they are from: Add, or Ctrl and Enter, keeps it as a note, and Send,
+  or Enter, sends it with all the notes that wait. This is the one place to write to an agent. A chat has no message field: at the foot of its window stands Comment, or Write where nothing is lit, and
+  Send all where notes wait. Typing in a chat opens the line too, and it stands below the text there. On a phone it is at the foot of the screen in every window. The keyboard opens only in the
+  press itself, so the line opens first and then learns what it is on. A message that is left stays in its chat, which then says Edit message. [`tests/compose.cjs`] (a phone) and
+  [`tests/composewide.cjs`] test this. The notes stand below the talk too, and go with its next message; its title line says how many
   wait, and the words that they are on are marked. The one who gets them is the agent whose words or window it is, or else the one that the person wrote to last, and the line can
   name another. `LINE | comment WORDS` sends what a line prints, `tell WINDOW WORDS` sends words, and `send` the notes. A script's `tell` says that it is one, and none
   sends the notes, as they are the person's word. A page in a frame tells by itself what is selected in it, so there is no Run
@@ -160,7 +163,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   While the pen is out, two fingers, or Ctrl and the wheel, show the desktop up to six times as large, and the pen draws finer.
   They may write the file too: the page draws a short list of shapes from it, and none of its markup. A new mark is added to the end of what
   is there; the eraser writes the file anew, with those shapes alone. [`tests/marks.cjs`] tests this.
-- [`hear.js`] takes what the person says after a press on the microphone, and the words come into the message field while they are said, to be
+- [`hear.js`] takes what the person says after a press on the microphone, and the words come into the line while they are said, to be
   read before they are sent. On an iPhone the browser's own recognition hears it, by Apple. A computer hears by itself where its browser lends pages a graphics chip
   ([`voice.js`]). Anything else has no microphone here.
 - What a computer hears by is loaded only when the person presses "Load" in the chat, some 300 MB: Cohere Transcribe 2 Nano, from Hugging Face, and ONNX Runtime, which runs it.
@@ -334,6 +337,8 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/apps.cjs`]: tests/apps.cjs
 [`tests/bar.cjs`]: tests/bar.cjs
 [`tests/clipboard.cjs`]: tests/clipboard.cjs
+[`tests/compose.cjs`]: tests/compose.cjs
+[`tests/composewide.cjs`]: tests/composewide.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs

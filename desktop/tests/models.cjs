@@ -12,10 +12,10 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   const wait=ms=>p.waitForTimeout(ms),until=async f=>{for(let i=0;i<150;i++){if(await f())return true;await wait(100);}return false;};
   const chat=p.locator('.window:has(.told)').first(),list=chat.locator('header select.model'),names=()=>list.locator('option').allTextContents(),value=()=>list.inputValue();
   const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.window:has(.told) > header > .stop')].some(x=>!x.hidden)),rest=async()=>{await wait(200);await until(async()=>!await busy());await wait(300);};
-  const say=async text=>{await chat.locator('.message textarea').fill(text);await p.keyboard.press('Enter');await rest();};
+  const say=async text=>{await t.tells(text);await rest();};
   const file=()=>p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('.config/cosmic/settings')??new Uint8Array()));
 
-  await t.type('open chat');await p.waitForSelector('.message textarea');
+  await t.type('open chat');await p.waitForSelector('.told .ui-feed');
   ok('the list has the models of the key',await until(async()=>(await names()).length===4)&&(await names()).join()==='anthropic/claude-sonnet-5.6,one/big,two/small,three/other',await names());
   ok('it shows who would answer',await value()==='anthropic/claude-sonnet-5.6',await value());
   await say('hello');ok('who answers',asked.at(-1)==='anthropic/claude-sonnet-5.6',asked);
@@ -24,14 +24,14 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   ok('in the same talk',(await chat.locator('.told .page > blockquote:has(> :not(blockquote))').allInnerTexts()).join()==='hello,and now',await chat.locator('.told').innerText());
   ok('and it is kept',await until(async()=>await file()==='agent: model two/small\n'),await file());
   // Picked while a turn runs, it is for the turn after.
-  t.play.wait=900;const from=asked.length;await chat.locator('.message textarea').fill('slow');await p.keyboard.press('Enter');await wait(500);await list.selectOption('one/big');await wait(300);t.play.wait=0;await rest();
+  t.play.wait=900;const from=asked.length;await t.tells('slow');await wait(500);await list.selectOption('one/big');await wait(300);t.play.wait=0;await rest();
   ok('a turn ends with the model it began with',asked.slice(from).every(x=>x==='two/small'),asked.slice(from));
   await say('next');ok('and the next has the other',asked.at(-1)==='one/big',asked);
   await until(async()=>await file()==='agent: model one/big\n');
   await chat.locator('.fresh').click();await wait(500);await chat.locator('.close').click();await wait(300);await say('new');ok('a new chat goes on with it',asked.at(-1)==='one/big'&&await value()==='one/big',[asked,await value()]);
   // Picked and said at once while the program starts, twice; and what the agent left running goes on.
   await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&!x.inside&&x.kill()));await wait(300);const early=asked.length;
-  await list.selectOption('three/other');await chat.locator('.message textarea').fill('quick');await p.keyboard.press('Enter');await chat.locator('.message textarea').fill('more');await p.keyboard.press('Enter');await rest();
+  await list.selectOption('three/other');await t.tells('quick');await t.tells('more');await rest();
   ok('a pick at the start of a program is kept',asked.length>early&&asked.slice(early).every(x=>x==='three/other')&&(await chat.locator('.told .page > blockquote:has(> :not(blockquote))').allInnerTexts()).join()==='new,quick,more',[asked.slice(early),await chat.locator('.told').innerText()]);
   const program=()=>p.evaluate(()=>{const {program}=tab.desk.windows().find(w=>w.chat&&!w.terminal).chat;program.seen??=Math.random();return program.seen;}),was=await program();
   await list.selectOption('one/big');await say('back');ok('a pick starts no other program',asked.at(-1)==='one/big'&&was===await program(),asked);
@@ -58,7 +58,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs');
   ok('a pick goes on with a talk whose model has no key now',last()[0]==='openai'&&(await mine())===before+',rescued',[asked.slice(-3),await chat.locator('.told').innerText()]);
   // The other way round, and found by a page that is loaded again: a message that no model gets loses no talk.
   await t.type('cosmic agent key openrouter');await wait(300);await t.type('sk-or-v1-0123456789abcdef');await wait(300);await t.idle();await t.type('cosmic agent key openai --clear');await wait(3000);await t.idle();
-  await p.reload();await chat.locator('.message textarea').waitFor({timeout:30000});await until(async()=>(await names()).includes('one/big'));await wait(1500);
+  await p.reload();await chat.locator('.told .ui-feed').waitFor({timeout:30000});await until(async()=>(await names()).includes('one/big'));await wait(1500);
   const none=asked.length;await say('stuck');ok('a model with no key is asked nothing, and the chat says why',asked.length===none&&/credential/.test(await chat.locator('.told').innerText())&&!await busy(),[asked.slice(-2),await chat.locator('.told').innerText()]);
   await list.selectOption('one/big');await say('mended');
   ok('and a pick goes on with the same talk',asked.at(-1)==='one/big'&&JSON.stringify(t.play.messages).includes('rescued'),[asked.slice(-2),await chat.locator('.told').innerText()]);

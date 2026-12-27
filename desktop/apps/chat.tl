@@ -1,9 +1,9 @@
---- The window of a chat with an agent: the talk, and the box that you write in. The desktop runs it with the id of the window,
+--- The window of a chat with an agent: the talk, and the notes that wait. The desktop runs it with the id of the window,
 --- and it follows what is said there, the file `/dev/windows/ID/session`. It is the desktop's own; as apps/chat.tl among your files it
 --- is yours, and yours shows each chat: type `edit apps/chat.tl`, change it, and save. Remove that file, and this one is back.
 ---
---- The box of the message is the desktop's, in yours too. What you send there is what auto mode goes by; it takes nothing else that
---- an app says for your word.
+--- You write to the agent at the foot of the window, which is the desktop's, in yours too. What you send there is what auto mode goes
+--- by; it takes nothing else that an app says for your word. An app that has [`Ui.message`] has its own box in that place.
 ---
 --- Your words are a quote with a blue line, and the agent's are plain. What it did is folded, under what it said that it is for.
 local Clock = require("cosmic.clock")
@@ -74,8 +74,7 @@ local wrong = ""
 --- What auto mode let by in this turn, and the parts with such that you opened.
 local passed: mut {Verdict} = {}
 local opened: mut {integer: boolean} = {}
---- Why the message did not go, and the notes that go with the next one.
-local unsent = ""
+--- The notes that go with the next message.
 local notes: mut {Note} = {}
 local all_notes = false
 --- What a press of Undo does now for a file: "Undo", "Redo", or "" where it is done.
@@ -222,14 +221,9 @@ local function follow(to: string)
   end
 end
 
---- Sends `text`, the message, with the notes. The desktop puts it back in the box where it cannot go.
-local function send(text: string)
-  local _, why = Ui.desk("tell", { window = id, say = text })
-  unsent = if why ~= nil then why.message else "" end
-end
-
---- The box of the message, below the notes that go with it.
-local function message(): Ui.Node
+--- The notes that go with the next message, or nil where none wait.
+local function waiting(): Ui.Node?
+  if #notes == 0 then return nil end
   local rows: mut {Ui.Node} = {}
   local from = if all_notes then 1 else math.max(1, #notes - NOTES + 1) end
   if from > 1 then
@@ -246,8 +240,6 @@ local function message(): Ui.Node
       }))
     end
   end
-  if unsent ~= "" then table.insert(rows, Ui.keyed("why", Ui.text(unsent, "bad"))) end
-  table.insert(rows, Ui.keyed("message", Ui.message(send)))
   return Ui.column(rows)
 end
 
@@ -387,6 +379,7 @@ Ui.run{
     elseif #rows == 0 then
       table.insert(rows, Ui.keyed("empty", Ui.text("Say what you want. It sees this desktop, and does things on it.", "soft")))
     end
-    return Ui.column{ Ui.feed(rows), message() }
+    local wait = waiting()
+    return if wait ~= nil then Ui.column{ Ui.feed(rows), wait } else Ui.column{ Ui.feed(rows) } end
   end,
 }

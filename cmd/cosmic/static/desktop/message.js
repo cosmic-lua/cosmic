@@ -4,11 +4,11 @@
 import {heard_in} from './hear.js';
 
 export class Message {
-  /** `load` gets what this computer hears by (hear.js), and `bare()` says whether a message without words may go. */
-  constructor(load, bare) {
+  /** `load` gets what this computer hears by (hear.js), and `bare()` says whether a message without words may go. `moves()` hears that the app shows it or not. */
+  constructor(load, bare, moves = () => {}) {
     const text = Object.assign(document.createElement('textarea'), {rows: 1, placeholder: 'Message', ariaLabel: 'Message'}), node = Object.assign(document.createElement('div'), {className: 'message'});
     // `at` is the part of the app that it stands in, and `going` what was sent and the app has not answered yet.
-    Object.assign(this, {text, node, bare, at: null, had: false, going: [], early: []});
+    Object.assign(this, {text, node, bare, moves, at: null, had: false, going: [], early: []});
     // It is prose: phone.js leaves the signs that a phone puts in it.
     text.dataset.path = 'message.txt';
     node.append(text); this.ear = heard_in(node, text, load);
@@ -20,9 +20,9 @@ export class Message {
   /** All that the person wrote and no agent has. */
   get unsent() { return [...this.early, ...this.going.map(({text}) => text), this.value].filter(Boolean).join('\n'); }
   /** Has it stand in the part `at`. */
-  stands(at) { if (this.at === at) return; this.keeps_caret(); this.at = at; at.replaceChildren(this.node); }
+  stands(at) { if (this.at === at) return; this.keeps_caret(); this.at = at; at.replaceChildren(this.node); this.moves(); }
   /** The part `at` goes, and its text stays. */
-  leaves(at) { if (this.at !== at) return; this.keeps_caret(); this.at = null; this.node.remove(); }
+  leaves(at) { if (this.at !== at) return; this.keeps_caret(); this.at = null; this.node.remove(); this.moves(); }
   keeps_caret() { if (document.activeElement === this.text) this.had = [this.text.selectionStart, this.text.selectionEnd]; }
   /** The app has shown its view: the caret is back where it was, unless the person went on elsewhere. */
   shown() {

@@ -312,7 +312,7 @@ Open.run({
 })
 ```
 
-A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits in the message box, with the line.
+A `site` still asks, a `command` only stands at the prompt until you press Enter, and a `comment` waits as a message to the agent, with the line.
 `cosmic docs cosmic.open` tells more.
 
 One block of the text in front is always lit. Scroll, and the light moves with you; press somewhere, and it goes there. Press what is lit, and it takes the line, the

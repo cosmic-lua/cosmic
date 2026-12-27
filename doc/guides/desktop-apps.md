@@ -247,7 +247,9 @@ cosmic apps/chat.tl # exits 1
   keeps its text, so a new version of the app loses none of it.
 - The app may say anything else to the agent too, once for each press. Auto mode,
   which decides for you whether the agent may reach a new host, takes for your
-  word only what you wrote in that box.
+  word only what you wrote there, or in that box.
+- An app without that box needs none: at the foot of a chat the desktop then has
+  Write, and Comment on what is lit or selected, as in its own.
 - The desktop's own, which `edit apps/chat.tl` begins with, shows more: a question
   of the agent's with its buttons, the notes that wait, Undo, and what it does
   now. A `line` hears of all that.
