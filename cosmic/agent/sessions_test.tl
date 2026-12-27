@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 8)
+  assert(version:integer(1) == 9)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())
@@ -36,25 +36,26 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and tostring(why):find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1 to 6 is made version 8, with an empty table pushed, which has no table kept, its sessions as they
+--- A database of version 1 to 8 is made version 9, with an empty table pushed, which has no table kept, its sessions as they
 --- were and its requests none of them a summary.
-local function test_an_older_database_is_made_version_8(tmp: string)
+local function test_an_older_database_is_made_version_9(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
   -- Version 1 had no table kept; version 2 had one, here with a row; from version 4 on it had a table pushed.
-  for version = 1, 6 do
+  for version = 1, 8 do
     local path = tmp .. "/old" .. tostring(version) .. ".db"
     local db = assert(Sessions.open(path))
     local id = assert(Sessions.start(db, "/", "m", 0))
     assert(Sessions.request(db, id, { started = 0, ms = 0, model = "m", effort = "low", max_tokens = 1, betas = "",
       system = "s", status = 200, headers = "{}", shape = "{}" }))
-    assert(db:exec("ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; " ..
+    assert(db:exec("ALTER TABLE requests DROP COLUMN judge; ALTER TABLE requests DROP COLUMN place; " ..
+        (if version < 7 then "ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; " else "" end) ..
         (if version < 6 then "DROP TABLE allowed; " else "" end) .. (if version < 5 then "ALTER TABLE requests DROP COLUMN summary; " else "" end) ..
         (if version < 4 then "DROP TABLE pushed; " else "" end) .. (if version == 2 then kept else "" end) .. "PRAGMA user_version = " ..
         tostring(version)))
     assert(db:close())
     local again = assert(Sessions.open(path))
-    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 8)
+    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 9)
     assert(#assert(Sessions.allowed(again, id)) == 0)
     assert(assert(assert(again:rows("SELECT summary FROM requests"))[1]):integer(1) == 0)
     assert(assert(Sessions.load(again, id)).model == "m")
@@ -130,6 +131,22 @@ local function test_a_request_for_a_summary_is_marked_and_is_not_the_sessions_co
   assert(db:close())
 end
 
+--- What auto mode asked its judge is no turn: what it cost counts, and the next request names the reply before it.
+local function test_a_request_of_auto_mode_is_marked_and_is_no_turn()
+  local db <close> = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/", "m", 0))
+  for i, judge in ipairs({ false, true }) do
+    assert(Sessions.request(db, id, { started = 0, ms = 0, model = "m", effort = "low", max_tokens = 1, betas = "",
+      system = "s", place = if judge then nil else "here" end, status = 200, headers = "{}", shape = "{}", input_tokens = i * 10,
+      cache_read = 0, cache_write_5m = 0, cache_write_1h = 0, cost = 0.5, judge = judge,
+      reply = '{"id":"msg_' .. tostring(i) .. '"}' }))
+  end
+  local rows = assert(db:rows("SELECT judge, (SELECT text FROM systems WHERE id = place) FROM requests ORDER BY id"))
+  assert(rows[1]!:integer(1) == 0 and rows[1]!:text(2) == "here" and rows[2]!:integer(1) == 1 and rows[2]!:text(2) == "")
+  local listed = assert(Sessions.list(db, "/", 1))[1]!
+  assert(listed.context == 10 and listed.cost == 1.0 and Sessions.last_reply(db, id) == "msg_1", tostring(listed.context))
+end
+
 local function test_a_request_keeps_its_shape_build_and_cache_miss()
   local db = assert(Sessions.open(":memory:"))
   local id = assert(Sessions.start(db, "/", "m", 0))
@@ -183,7 +200,7 @@ local function test_an_older_database_gets_times(tmp: string)
     assert(Sessions.request(db, id, { seq = one[1], started = one[2]!, ms = 5, model = "m", effort = "low", max_tokens = 1, betas = "",
       system = "s", status = one[3]!, headers = "{}", shape = "{}" }))
   end
-  assert(db:exec("ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; PRAGMA user_version = 6"))
+  assert(db:exec("ALTER TABLE requests DROP COLUMN judge; ALTER TABLE requests DROP COLUMN place; ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; PRAGMA user_version = 6"))
   assert(db:close())
   local again <close> = assert(Sessions.open(path))
   local told: mut {string} = {}

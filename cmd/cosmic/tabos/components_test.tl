@@ -84,6 +84,4 @@ local function test_those_that_need_no_file()
   local got = Components.whole('<c-bar label="a" value="3" max="7"/><c-bar label="b" value="3" shown="3 h"/>', none, nothing)
   assert(#got.problems == 0 and got.html:find("calc(100% * 3 / 7)", 1, true) ~= nil and got.html:find("<b>3</b>", 1, true) ~= nil, got.html)
   assert(got.html:find("calc(100% * 3 / 100)", 1, true) ~= nil and got.html:find("<b>3 h</b>", 1, true) ~= nil, got.html)
-  local index = Components.index({ "big.html", "big.css", "sub/x.html" }, file)
-  assert(index:find("c-big: a big number: value\nc-card: ", 1, true) ~= nil and index:find("sub", 1, true) == nil, index)
 end

@@ -257,7 +257,7 @@ export class Kernel {
         const found = files.some(([path]) => path === name) && await this.held(name);
         let own = {};
         if (found) try { own = JSON.parse(await found.blob.text()); if (own?.constructor !== Object) throw new Error('it is no object'); } catch (error) { say(`${config} is left out: ${error.message}\n`); }
-        given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about(files.map(([path]) => path), words.some(word => /^(resume|--(continue|session|fork)(=.*)?)$/.test(word)))}}}));
+        given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about()}}}));
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
       }
       const built = [...(keeper === this && BUILDING.test(words[0]) ? await this.left() : keeper?.built) ?? []];
