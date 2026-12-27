@@ -1,0 +1,363 @@
+--- Cleans up the writing of a source tree with a Gemini model. It finds the prose of the files, asks the model for
+--- clearer words, and puts them in the place of the old ones:
+---
+---     bin/cosmic cmd/polish/main.tl list                         # how many words each file has, by kind
+---     bin/cosmic cmd/polish/main.tl ask -o edits.jsonl doc       # the model's edits, one JSON object a line
+---     bin/cosmic cmd/polish/main.tl apply edits.jsonl            # writes them
+---
+--- Read the edits, or the diff, before you commit: the tool keeps code spans, links and numbers, but it cannot tell
+--- whether a sentence still means the same. To drop an edit, delete its line. `ask` needs GEMINI_API_KEY.
+--- @tree
+
+local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
+local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Gemini = require("cosmic.agent.gemini")
+local Http = require("cosmic.http")
+local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
+local Shape = require("cosmic.shape")
+local String = require("cosmic.string")
+local Text = require("internal.polish.text")
+
+local type Edit = Text.Edit
+local EDIT <const> = Shape.record_of("Edit")
+
+--- The rules of this tree's writing, sent with each request.
+local RULES <const> = "doc/writing.md"
+
+local TASK <const> = [[
+You edit the writing of a software project. Make it clear, direct and easy to understand, in the one voice that the rules below describe. They are the project's own rules for all of its prose.
+
+- Keep every fact, condition, limit, reason and warning. Do not add a fact. If you do not understand a text, leave it alone.
+- Copy each code span, link, number, file name and command exactly. Keep Markdown list markers and their indent.
+- Leave a text alone if it already follows the rules. Do not change words for the sake of change.
+
+Each text has an id, a kind and the source near it, which is only for you to understand the text.
+- doc: Markdown text. You may split a paragraph, or make a list of it.
+- comment: a comment in source code, without its dashes. Keep it as short as it can be. The source after it is what it describes.
+- message: a string in source code. Change it only if a person reads it: an error, a help text, a label. Leave alone a string that a program reads (a protocol, a key, a query, a test's data). It may be one part of a longer message, joined to the parts near it, so the whole message must still read well. Keep its spaces at both ends, its escapes and its % directives. Keep it on one line and about as short as it is.
+
+Return only the texts that you change, each with its id and its full new text. The rules follow.
+
+]]
+
+--- About how many words of prose go in one request, and how many requests run at once.
+local BATCH_WORDS <const> = 1500
+local AT_ONCE <const> = 16
+local TIMEOUT_NS <const> = Clock.seconds(900)
+
+--- What is not this tree's own prose, or is tested as it stands.
+local SKIPPED <const> = { "^vendor/", "^testdata/", "/testdata/", "^internal/ci/fixtures/", "^eval/task/" }
+
+local function say(text: string)
+  local _, _ = Fs.stdout:write(text .. "\n")
+end
+
+local function complain(text: string)
+  local _, _ = Fs.stderr:write("polish: " .. text .. "\n")
+end
+
+--- Each file under `words`, or under the current directory, that may hold prose.
+local function files_of(words: {string}): {string}
+  local out: mut {string} = {}
+  local function add(path: string)
+    for _, pattern in ipairs(SKIPPED) do
+      if path:find(pattern) ~= nil then return end
+    end
+    if String.ends_with(path, ".md") or String.ends_with(path, ".tl") then out[#out + 1] = path end
+  end
+  for _, word in ipairs(if #words > 0 then words else { "." } end) do
+    -- As the tree names its files, so that [`SKIPPED`] knows them.
+    word = word:gsub("^%./+([^/])", "%1"):gsub("(.)/+$", "%1")
+    local st = assert(Fs.stat(word))
+    if st.kind == "dir" then
+      for _, name in ipairs(assert(Fs.walk(word))) do
+        add(if word == "." then name else word .. "/" .. name end)
+      end
+    else
+      add(word)
+    end
+  end
+  return out
+end
+
+--- A unit and the file it is in.
+local record Found
+  path: string
+  unit: Text.Unit
+  --- Why the rewrite of an earlier reply was refused; nil for a text asked for the first time.
+  refused?: string
+end
+
+--- The units of `files`: of `kind` alone where it is given. A test's strings are its data, so they are left out.
+local function found_in(files: {string}, kind?: string): {Found}
+  local out: mut {Found} = {}
+  for _, path in ipairs(files) do
+    local is_test = path:find("_test%.tl$") ~= nil
+    for _, unit in ipairs(Text.units(path, assert(Fs.read(path)))) do
+      if (kind == nil or unit.kind == kind) and not (is_test and unit.kind == "message") then
+        out[#out + 1] = { path = path, unit = unit }
+      end
+    end
+  end
+  return out
+end
+
+local function list(got: Flags.Parsed): integer
+  local names: mut {string} = {}
+  local counts: mut {string: integer} = {}
+  local totals: mut {string: integer} = {}
+  for _, one in ipairs(found_in(files_of(got.words), got.values["--kind"])) do
+    local name = one.unit.kind .. "\t" .. one.path
+    local count = Text.words(one.unit.text)
+    if counts[name] == nil then names[#names + 1] = name end
+    counts[name] = (counts[name] or 0) + count
+    totals[one.unit.kind] = (totals[one.unit.kind] or 0) + count
+  end
+  table.sort(names, function(a: string, b: string): boolean
+    local x, y = counts[a] or 0, counts[b] or 0
+    if x ~= y then return x > y end
+    return a < b
+  end)
+  for _, name in ipairs(names) do
+    say(tostring(counts[name]) .. "\t" .. name)
+  end
+  for _, kind in ipairs({ "doc", "message", "comment" }) do
+    say(tostring(totals[kind] or 0) .. "\t" .. kind .. "\tin all")
+  end
+  return 0
+end
+
+--- What a request used, in tokens.
+local record Used
+  mut input: integer
+  mut output: integer
+end
+
+--- One of the model's rewrites.
+local record Rewrite
+  id: integer
+  text: string
+end
+local REWRITE <const> = Shape.record_of("Rewrite")
+
+--- The request for `batch`.
+local function body_of(batch: {Found}, rules: string, effort: string): string
+  local texts: mut {string} = {}
+  for id, one in ipairs(batch) do
+    texts[#texts + 1] = ("<text id=%d kind=%s file=%s>\n%s\n</text>\n<near id=%d>\n%s\n</near>"):format(id,
+      one.unit.kind, one.path, one.unit.text, id, one.unit.near)
+    if one.refused ~= nil then
+      texts[#texts + 1] = ("<refused id=%d>\nYour earlier rewrite was refused: %s.\n</refused>"):format(id, one.refused)
+    end
+  end
+  return assert(Json.encode({
+    systemInstruction = { parts = { { text = TASK .. rules } } },
+    contents = { { role = "user", parts = { { text = table.concat(texts, "\n\n") } } } },
+    generationConfig = {
+      thinkingConfig = { thinkingLevel = effort:upper() },
+      responseMimeType = "application/json",
+      responseSchema = { type = "ARRAY", items = { type = "OBJECT", required = { "id", "text" },
+        properties = { id = { type = "INTEGER" }, text = { type = "STRING" } } } },
+    },
+  }))
+end
+
+--- The rewrites in a reply, and what it used.
+local function read_reply(body: string, used: Used): {Rewrite}
+  local reply = assert(Json.decode_object(body))
+  local usage = Json.object_of(reply["usageMetadata"]) or {}
+  local function count(name: string): integer
+    local value = usage[name]
+    return if value is integer then value else 0 end
+  end
+  used.input = used.input + count("promptTokenCount")
+  used.output = used.output + count("candidatesTokenCount") + count("thoughtsTokenCount")
+  local candidate = Json.object_of((Json.array_of(reply["candidates"]) or {})[1]) or {}
+  local content = Json.object_of(candidate["content"]) or {}
+  local said: mut {string} = {}
+  for _, part in ipairs(Json.array_of(content["parts"]) or {}) do
+    local text = (Json.object_of(part) or {})["text"]
+    if text is string then said[#said + 1] = text end
+  end
+  local rewrites: mut {Rewrite} = {}
+  for _, item in ipairs(assert(Json.decode_array(table.concat(said)))) do
+    rewrites[#rewrites + 1] = assert(REWRITE:into(item))
+  end
+  return rewrites
+end
+
+--- `all` in requests of about [`BATCH_WORDS`] words.
+local function batches_of(all: {Found}): {{Found}}
+  local batches: mut {{Found}} = {}
+  local batch: mut {Found} = {}
+  local count = 0
+  for _, one in ipairs(all) do
+    batch[#batch + 1] = one
+    count = count + Text.words(one.unit.text)
+    if count >= BATCH_WORDS then
+      batches[#batches + 1] = batch
+      batch, count = {}, 0
+    end
+  end
+  if #batch > 0 then batches[#batches + 1] = batch end
+  return batches
+end
+
+local function ask(got: Flags.Parsed): integer
+  local model, effort = got.values["--model"] or "neon", got.values["--effort"] or "medium"
+  local url = Gemini.base_url(Env.get) .. "/models/" .. (Gemini.MODELS[model] or model) .. ":generateContent"
+  local sign, no_key = Gemini.sign(Env.get)
+  if sign == nil then
+    complain(tostring(no_key))
+    return 3
+  end
+  local rules = assert(Fs.read(RULES))
+  local output = assert(got.values["-o"])
+  local batches = batches_of(found_in(files_of(got.words), got.values["--kind"]))
+  -- Before any request is paid for: a path that cannot be written fails here.
+  assert(Fs.write(output, ""))
+  local used: Used = { input = 0, output = 0 }
+  local next_batch, failed, refused, made = 1, 0, 0, 0
+
+  --- Asks for `batch`, and once more for each text whose rewrite was refused, with the reason.
+  local function rewrite(index: integer, batch: {Found}, again: boolean): string?
+    local headers: mut {string: string} = { ["Content-Type"] = "application/json" }
+    for name, value in pairs(assert(sign())) do
+      headers[name] = value
+    end
+    local reply, why = Http.request("POST", url, { headers = headers, body = body_of(batch, rules, effort),
+      timeout_ns = TIMEOUT_NS, low_speed_bytes = 0 })
+    if reply == nil then return tostring(why) end
+    if reply.status ~= 200 then
+      return "status " .. tostring(reply.status) .. ": " .. reply.body:sub(1, 400)
+    end
+    local out: mut {string} = {}
+    local rest: mut {Found} = {}
+    local seen: mut {integer: boolean} = {}
+    for _, one in ipairs(read_reply(reply.body, used)) do
+      local source = batch[one.id]
+      if source == nil then
+        complain(("request %d: the reply has a text that was not sent"):format(index))
+        continue
+      end
+      local unit = source.unit
+      if seen[one.id] == true then
+        complain(("%s:%d: the reply has it twice; the first holds"):format(source.path, unit.line))
+        continue
+      end
+      seen[one.id] = true
+      local refusal = Text.refusal(unit, one.text)
+      if refusal ~= nil and not again then
+        rest[#rest + 1] = { path = source.path, unit = unit, refused = refusal }
+      elseif refusal ~= nil then
+        refused = refused + 1
+        complain(("%s:%d: left as it is: %s"):format(source.path, unit.line, refusal))
+      elseif one.text ~= unit.text then
+        out[#out + 1] = assert(Json.encode({ path = source.path, line = unit.line, kind = unit.kind, old = unit.text,
+          new = one.text })) .. "\n"
+      end
+    end
+    -- At once, so that a run that is stopped keeps what it paid for.
+    if #out > 0 then assert(Fs.append(output, table.concat(out))) end
+    made = made + #out
+    if #rest > 0 then
+      local ok, trouble = pcall(rewrite, index, rest, true)
+      if not ok or trouble ~= nil then
+        refused = refused + #rest
+        complain(("request %d, again: %s"):format(index, tostring(trouble)))
+      end
+    end
+    return nil
+  end
+
+  Poll.run(function()
+    for _ = 1, AT_ONCE do
+      Poll.spawn(function()
+        while next_batch <= #batches do
+          local index = next_batch
+          next_batch = next_batch + 1
+          local batch = assert(batches[index])
+          -- A reply that is cut or no JSON raises; one more try is cheap.
+          for try = 1, 2 do
+            local ok, why = pcall(rewrite, index, batch, false)
+            if ok and why == nil then break end
+            complain(("request %d of %d, try %d: %s"):format(index, #batches, try, tostring(why)))
+            if try == 2 then failed = failed + 1 end
+          end
+        end
+      end)
+    end
+  end)
+
+  complain(("%d edits, %d refused, %d of %d requests failed; %d input and %d output tokens"):format(made, refused,
+    failed, #batches, used.input, used.output))
+  return if failed > 0 then 1 else 0 end
+end
+
+local function apply(got: Flags.Parsed): integer
+  local by_path: mut {string: mut {Edit}} = {}
+  local paths: mut {string} = {}
+  for _, name in ipairs(got.words) do
+    for line in assert(Fs.read(name)):gmatch("[^\n]+") do
+      local edit = assert(EDIT:into(assert(Json.decode_object(line))))
+      local edits = by_path[edit.path]
+      if edits == nil then
+        by_path[edit.path] = { edit }
+        paths[#paths + 1] = edit.path
+      else
+        edits[#edits + 1] = edit
+      end
+    end
+  end
+  local lost = 0
+  for _, path in ipairs(paths) do
+    local done = Text.applied(path, assert(Fs.read(path)), by_path[path] or {})
+    for _, why in ipairs(done.left) do
+      complain(why)
+    end
+    lost = lost + #done.left
+    assert(Fs.write(path, done.text))
+  end
+  return if lost > 0 then 1 else 0 end
+end
+
+local KIND <const>: Flags.Option = { value = "kind", about = "only prose of this kind", choices = { "doc", "message", "comment" } }
+
+local commands: {string: Flags.Command} = {
+  list = {
+    about = "list the files with prose, the most words first",
+    usage = "[--kind <kind>] [<path> ...]",
+    spec = { ["--kind"] = KIND },
+    run = list,
+  },
+  ask = {
+    about = "ask the model for clearer words, and write its edits to a file",
+    usage = "-o <file> [options] [<path> ...]",
+    spec = {
+      ["--kind"] = KIND,
+      ["-o"] = { value = "file", about = "where to write the edits, one JSON object a line", required = true },
+      ["--model"] = { value = "name", about = "the Gemini model (default: neon)" },
+      ["--effort"] = { value = "level", about = "how hard the model thinks (default: medium)",
+        choices = { "low", "medium", "high" } },
+    },
+    run = ask,
+  },
+  apply = {
+    about = "write the edits of a file in place of the old text",
+    usage = "<file> ...",
+    run = apply,
+  },
+}
+
+return function(argv: {string}): integer
+  local ran, why = Flags.dispatch(argv, 1, commands, "polish")
+  if ran == nil then
+    complain(tostring(why))
+    return 2
+  end
+  if ran.help ~= "" then say(ran.help) end
+  return ran.code
+end
