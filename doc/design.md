@@ -223,6 +223,8 @@ above them reads and writes it, and with none mounted those functions are the co
 SQLite makes its file calls in C, so a mounted volume gives it a VFS that asks the same functions ([`core/volume_vfs.c`]):
 a database can be a file of a volume, with SQLite's locks taken on a file of the system beside the volume's own. A program
 that [`cosmic.child`] starts mounts its parent's volumes before its main module runs, from a variable of its environment.
+A database that [`cosmic.sqlite`] opens with a key has another VFS under SQLite ([`core/sealed_vfs.c`]), which seals each page
+and each frame of the log and the journal as it goes to disk, bound to its place.
 A large program need not come whole before it starts: `cosmic pack --page`
 lays its database out in parts, what a start loads first
 ([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
@@ -2383,6 +2385,7 @@ with the status `proposed`.
 [`core/jsontape.wuffs`]: ../core/jsontape.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
+[`core/sealed_vfs.c`]: ../core/sealed_vfs.c
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/volume_vfs.c`]: ../core/volume_vfs.c
