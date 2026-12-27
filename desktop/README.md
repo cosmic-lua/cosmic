@@ -71,6 +71,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `desktop.tl` in the home directory is a program of the person's that runs for as long as the desktop is open ([`startup.js`]): it starts once the
   command line has loaded, and again when the file changes, and what it prints goes to the log. It has the rights of any program there. `/dev/keys` ([`keys.js`])
   gives it the keys that it asks for, as events of the kind `key`. A start with `?plain`, or after two that failed, leaves it out. [`tests/startup.cjs`] tests this.
+- `/dev/clipboard` ([`clipboard.js`]) is the clipboard of the person's computer: what is written there is copied, and a read gives what they copied last. The page asks
+  only where the browser wants a press of theirs first; of several copies, the newest alone waits for it. Auto mode reviews an agent's read as it does a connection. [`tests/clipboard.cjs`] tests this.
 - `open.tl` in the home directory has the person's rules of what a text opens, by [`cosmic/open.tl`]. The page runs it as any program, once and after each
   change, and hands what it prints to [`cmd/cosmic/tabos/meant.tl`], where those rules come before its own. One gives a file, a site, a line for the prompt, or words
   for the message box; the page runs and sends none of them unasked. [`tests/open.cjs`] tests this.
@@ -154,7 +156,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   [`tests/voice.cjs`] plays the worker, and [`tests/voice-chip.cjs`] measures the real one, by hand.
 - `cosmic agent key github` signs in by the code of cosmic's GitHub App ([`cosmic.agent.github_sign_in`]). github.com lets no page read its
   answers, so the Worker of [`sign_in/relay.tl`] passes them on; it holds no secret and keeps nothing. The token lasts 8 hours, and the tab's own program makes the next one
-  when a `git` needs it. [`tests/git.cjs`] tests this.
+  when one is needed. A program holds a word in place of it, which becomes the token on the way to api.github.com alone. [`tests/git.cjs`] tests this.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
@@ -233,8 +235,8 @@ peer (`--origin` names this page). The relay sees only what WireGuard encrypted.
 tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. The names and addresses of a tailnet that
 the tab is on go to it alone, and those of the config's `DNS` domains to the tunnel alone. A tunnel that takes most
 addresses is one for everything: while it is not up, nothing goes another way, until `cosmic wireguard down`. Not so are
-the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and `git` with a GitHub
-token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
+the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and api.github.com with the
+sign-in: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
 [`tests/wireguard.cjs`] tests it.
 
 [`_redirects`]: ../cmd/cosmic/static/desktop/_redirects
@@ -254,6 +256,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`built.js`]: ../cmd/cosmic/static/desktop/built.js
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`clipboard.js`]: ../cmd/cosmic/static/desktop/clipboard.js
 [`cmd/cosmic/pages.tl`]: ../cmd/cosmic/pages.tl
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
 [`cmd/cosmic/tabos/commands.tl`]: ../cmd/cosmic/tabos/commands.tl
@@ -312,6 +315,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
+[`tests/clipboard.cjs`]: tests/clipboard.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs

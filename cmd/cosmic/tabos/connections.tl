@@ -27,9 +27,9 @@ local class Connections
 
   --- Dials a machine of the tailnet for a program: the connection's number. What it sends arrives in events.
   --- With `tls` the node speaks TLS to the machine, and the program does not. It goes the way that [`cmd.cosmic.tabos.network`] says for
-  --- `agent` and `git`, or nowhere: the browser's own way is https alone, and the page takes that.
-  function dial(self, host: string, port: integer, tls: boolean, agent: boolean, git: boolean): (Ask) | (nil, Failure)
-    local led, lost = self.network:way(host, agent, git)
+  --- `agent`, or nowhere: the browser's own way is https alone, and the page takes that.
+  function dial(self, host: string, port: integer, tls: boolean, agent: boolean): (Ask) | (nil, Failure)
+    local led, lost = self.network:way(host, agent)
     if led == nil then return nil, lost end
     if led == "browser" then
       return nil, Failure.new(("%s:%d: a web page reaches the public by https alone"):format(host, port))
@@ -134,7 +134,7 @@ Module.DOES = {
     if not (host is string) or not (port is integer) then
       return nil, Failure.new("dial takes a host and a port")
     end
-    return self:dial(host, port, ask["tls"] == true, ask["agent"] == true, ask["git"] == true)
+    return self:dial(host, port, ask["tls"] == true, ask["agent"] == true)
   end,
   listen = function(self, ask): (Ask) | (nil, Failure)
     local port = ask["port"]

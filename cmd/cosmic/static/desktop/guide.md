@@ -185,7 +185,7 @@ Commit it, and open the pull request:
 git add . && git commit -m "Say what changed" && git pr
 ```
 
-Only a `git` that you start in a terminal uses the sign-in. An agent can change files and commit, but it cannot push. `cd`
+Agents and programs use the sign-in too, once you let them connect to api.github.com. `cd`
 brings you back to the files of this guide, and `cosmic agent key github --clear` forgets it. Each browser signs in by itself: the sign-in does not go along
 with a stored desktop.
 
@@ -246,6 +246,14 @@ each message as JSON, then the next ones as they come:
 
 ```console
 echo "How far are you?" > /dev/windows/k7f2/in
+```
+
+`/dev/clipboard` is the clipboard of your computer. What you write there is copied, and you can paste it in any other program. A read gives
+what you copied last, here or in another program:
+
+```console
+wc -l notes.md > /dev/clipboard
+sort /dev/clipboard > sorted.txt
 ```
 
 `cat /dev/windows/k7f2/settings` shows what can be set of a window, and `echo wrap off > /dev/windows/k7f2/settings` sets one of them; `open` shows that
