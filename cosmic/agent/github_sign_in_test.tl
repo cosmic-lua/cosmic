@@ -70,6 +70,23 @@ local function test_ask_ends_where_the_person_refuses()
   assert(got == nil and tostring(why):find("cancelled", 1, true) ~= nil, tostring(why))
 end
 
+local function test_ask_ends_where_it_is_given_up()
+  local sent: mut {Sent} = {}
+  local opts = fake({ { status = 200, body = START }, { status = 200, body = '{"error":"authorization_pending"}' }, { status = 200, body = TOKEN } }, sent)
+  local looks = 0
+  local _held <close> = ClockTesting.hold()
+  local got, why = GithubSignIn.ask(CLIENT, opts, function(_: string, _: string) end, function(): (true) | (nil, Failure)
+    looks = looks + 1
+    if looks > 1 then return nil, Failure.new("given up") end
+    return true
+  end)
+  assert(got == nil and why.message == "given up" and #sent == 2, "a token that came later is not fetched")
+end
+
+local function test_cosmics_own_app_has_a_client_id()
+  assert(GithubSignIn.is_client(GithubSignIn.CLIENT) and GithubSignIn.INSTALL:find("^https://github%.com/apps/[%w-]+/installations/new$") ~= nil)
+end
+
 local function test_fresh_makes_a_new_token_where_the_old_ends_soon()
   local sent: mut {Sent} = {}
   local text = kept(100000)

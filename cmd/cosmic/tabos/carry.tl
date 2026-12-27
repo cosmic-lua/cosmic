@@ -3,7 +3,7 @@
 ---
 --- The key is random and stands for nothing else, so nobody can guess it, and the person keeps it in words of their own
 --- password manager. What names one machine stays behind: the keys of the tailnet's node, since two machines cannot share
---- them, and the cookies of its sites, and so does the leave that the person gave a page to read a site: it is given anew. A
+--- them, the sign-in to GitHub, as what renews it serves once, and the cookies of its sites, and so does the leave that the person gave a page to read a site: it is given anew. A
 --- WireGuard tunnel comes along, down.
 
 local Cipher = require("cosmic.cipher")
@@ -54,7 +54,7 @@ local ID <const> = 4
 local FILES_MOST <const>, MOST <const>, PIECE <const> = 200 * 1000 * 1000, 1 << 28, 1 << 20
 
 --- What of the keys comes along.
-local COMES <const> = "(name LIKE 'secret.%' AND name <> 'secret.hosts') OR name IN ('wireguard.config', 'wireguard.relay', 'wireguard.token', 'tab.control', 'tab.key', 'tab.name')"
+local COMES <const> = "(name LIKE 'secret.%' AND name NOT IN ('secret.hosts', 'secret.github')) OR name IN ('wireguard.config', 'wireguard.relay', 'wireguard.token', 'tab.control', 'tab.key', 'tab.name')"
 
 --- A new key, as a person keeps it: 125 bits in groups of 5 letters.
 function Carry.key(): (string) | (nil, Failure)
@@ -79,8 +79,8 @@ end
 
 --- What of the keys comes along and changes as the desktop is only looked at: where its windows are, and what its story has told.
 local PASSING <const> = "name LIKE 'secret.story.%' OR name IN ('secret.id', 'secret.desk', 'secret.seen', 'secret.painting', 'secret.trying', 'secret.prompt.keyed', 'secret.carried')"
---- What of the secrets belongs to this machine: the sites that a page may read, the names of its tailnet, and which cosmic brought it.
-local MACHINE <const> = "name IN ('secret.hosts', 'secret.suffix', 'secret.carried')"
+--- What of the secrets belongs to this machine: the sites that a page may read, the names of its tailnet, its sign-in to GitHub, and which cosmic brought it.
+local MACHINE <const> = "name IN ('secret.hosts', 'secret.suffix', 'secret.github', 'secret.carried')"
 
 --- Which files stay behind and count for nothing: what programs keep to be faster, and make again.
 local CACHE <const> = "substr(path, 1, 7) = '.cache/'"
@@ -390,7 +390,7 @@ local function keyed(keys: Home.Keys, theirs: boolean): (integer, {string}) | (n
     end
   end
   local services: mut {string} = {}
-  local all: mut {string} = { "github" }
+  local all: mut {string} = {}
   for _, one in ipairs(Ways.COMPANIES) do
     all[#all + 1] = one.id
   end

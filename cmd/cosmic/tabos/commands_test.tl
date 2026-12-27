@@ -3,7 +3,11 @@
 local Carry = require("cmd.cosmic.tabos.carry")
 local Clock = require("cosmic.clock")
 local Commands = require("cmd.cosmic.tabos.commands")
+local ClockTesting = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
+local GithubFixture = require("internal.build.github_fixture")
+local type GithubDevice = require("cosmic.github_device")
+local GithubSignIn = require("cosmic.agent.github_sign_in")
 local Json = require("cosmic.json")
 local type Talk = require("cmd.cosmic.tabos.talk")
 local TalkFixture = require("cmd.cosmic.tabos.talk_fixture")
@@ -21,7 +25,7 @@ end
 
 --- What `words` do with the store `kept`: the output and the complaint; and what the page did for it. The person
 --- is `person`, or types `typed` at the first question.
-local function run(kept: mut {string: string}, words: {string}, typed?: string, status?: {string: Json.Value}, page?: string, person?: TalkFixture.Person): string, {string}
+local function run(kept: mut {string: string}, words: {string}, typed?: string, status?: {string: Json.Value}, page?: string, person?: TalkFixture.Person, replies?: {GithubFixture.Reply}): string, {string}
   local played = TalkFixture.play(person or { typed = if typed ~= nil then { typed } else {} end, locked = kept["locked"] ~= nil })
   local said = Verbs.run(words, function(read: verb_spec.Read): (string) | (nil, Failure)
     return Commands.run({ read = function(name: string): string return kept[name] or "" end,
@@ -48,6 +52,10 @@ local function run(kept: mut {string: string}, words: {string}, typed?: string, 
       signed_in = function(pasted: string): (string) | (nil, Failure)
         if pasted == "no-code" then return nil, Failure.new("status 400") end
         return if pasted == "a-code" then "sk-or-v1-9876543210" else pasted end
+      end,
+      github = function(): GithubDevice.Options
+        local fake = GithubFixture.fake(replies or {}, {})
+        return { timeout_ns = fake.timeout_ns, request = fake.request }
       end }, { read = read, page = page or "", talk = played.talk })
   end)
   return said.out .. said.err, played.did
@@ -64,14 +72,14 @@ local function test_a_key_is_asked_for_and_kept()
   local kept: mut {string: string} = {}
   local said, did = run(kept, { "agent", "key", "openai" })
   assert(table.concat(did, "|") == 'hush {"on":true}|' .. ASKED and said == complaint("agent", "stopped"), table.concat(did, "|"))
-  local right = { anthropic = "sk-ant-0123456789", openai = "sk-0123456789abcd", openrouter = "sk-or-v1-0123456789", github = "github_pat_0123456789abcdefghij" }
+  local right = { anthropic = "sk-ant-0123456789", openai = "sk-0123456789abcd", openrouter = "sk-or-v1-0123456789" }
   for id, key in pairs(right) do
     assert(run(kept, { "agent", "key", id }, key) == "Kept in this browser. It goes to " .. id .. " alone. The agent's sandboxed tools cannot read it.\n", id)
     assert(kept["secret." .. id] == key)
   end
-  assert(run(kept, { "agent", "key" }) == "anthropic: kept in this browser\nopenai: kept in this browser\nopenrouter: kept in this browser\ngithub: kept in this browser\n")
+  assert(run(kept, { "agent", "key" }) == "anthropic: kept in this browser\nopenai: kept in this browser\nopenrouter: kept in this browser\ngithub: none\n")
   for _, wrong in ipairs({ { "openai", "sk-ant-0123456789" }, { "openai", "sk-or-0123456789" }, { "anthropic", "sk-0123456789" }, { "openrouter", "sk-or-01" },
-      { "github", "0123456789abcdefghij" }, { "github", "ghp_0123456789-abcdefghij" }, { "openai", "sk-0123456789 0" }, { "openai", "" } }) do
+      { "openai", "sk-0123456789 0" }, { "openai", "" } }) do
     said = run(kept, { "agent", "key", wrong[1]! }, wrong[2]!)
     assert(said:find("^cosmic: agent: key: .*") ~= nil and (said:find("nothing is kept", 1, true) ~= nil or wrong[2] == ""), said)
     assert(wrong[2] == "" or said:find(wrong[2]!, 1, true) == nil)
@@ -88,8 +96,28 @@ local function test_the_key_of_another_device()
   assert(run(kept, { "agent", "key" }):find("openai: kept in this browser; another device had another: `cosmic desktop store key openai` uses it\n", 1, true) ~= nil)
   assert(run(kept, { "desktop", "store", "key", "openai" }) == "The other key for openai is in use.\n")
   assert(kept["secret.openai"] == "theirs" and kept["secret.openai" .. Carry.OTHER] == "mine")
-  assert(run(kept, { "desktop", "store", "key", "github" }) == complaint("desktop", "store: there is no other key for github"))
+  assert(run(kept, { "desktop", "store", "key", "anthropic" }) == complaint("desktop", "store: there is no other key for anthropic"))
+  assert(run(kept, { "desktop", "store", "key", "github" }):find("key takes one of anthropic", 1, true) ~= nil, "each device signs in by itself")
   assert(run(kept, { "desktop", "store", "key" }):find("key takes one of anthropic", 1, true) ~= nil)
+end
+
+local function test_github_is_signed_in_to_by_a_code()
+  local start: GithubFixture.Reply = { status = 200, body = '{"device_code":"dc1","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","interval":5}' }
+  local waits: GithubFixture.Reply = { status = 200, body = '{"error":"authorization_pending"}' }
+  local token: GithubFixture.Reply = { status = 200, body = '{"access_token":"ghu_one","refresh_token":"ghr_one","expires_in":28800}' }
+  local kept: mut {string: string} = {}
+  local _held <close> = ClockTesting.hold()
+  local said, did = run(kept, { "agent", "key", "github" }, nil, nil, nil, nil, { start, waits, token })
+  local all = table.concat(did, "|")
+  assert(did[1] == "say Enter the code WDJB-MJHT at " and did[2] == 'link {"url":"https://github.com/login/device"}' and all:find(GithubSignIn.INSTALL, 1, true) ~= nil, all)
+  assert(said:find("ghu_one", 1, true) == nil and all:find("gh[ur]_one") == nil and GithubSignIn.client(kept["secret.github"] or "") == GithubSignIn.CLIENT, said)
+  assert(run(kept, { "agent", "key" }):find("github: signed in, kept in this browser\n", 1, true) ~= nil)
+  assert(run(kept, { "agent", "key", "github", "--clear" }) == "Forgotten.\n" and kept["secret.github"] == "")
+  said = run(kept, { "agent", "key", "github" }, nil, nil, nil, nil, { start, { status = 200, body = '{"error":"access_denied"}' } })
+  assert(said:find("the sign-in was cancelled; nothing is kept", 1, true) ~= nil and kept["secret.github"] == "", said)
+  -- Who gives the command up is not signed in by a code that is entered later.
+  said = run(kept, { "agent", "key", "github" }, nil, nil, nil, { refuses = { state = "stopped" } }, { start, token })
+  assert(said:find("stopped", 1, true) ~= nil and kept["secret.github"] == "", said)
 end
 
 local function test_openrouter_takes_a_code_of_its_page()

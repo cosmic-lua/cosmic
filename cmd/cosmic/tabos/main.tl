@@ -5,8 +5,10 @@
 --- @tree
 
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local type GithubDevice = require("cosmic.github_device")
 local Home = require("cmd.cosmic.tabos.home")
 local type HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -34,6 +36,8 @@ local type Ask = {string: Json.Value}
 --- The directory of the store, "" where nothing says.
 local DATA <const> = Env.get("TAB_DATA") or ""
 local MOST <const> = 24 * 1024 * 1024
+--- Where the Worker of the sign-in to GitHub is, and what the store calls what that gave.
+local SIGN_IN <const>, GITHUB <const> = "https://cosmic-sign-in.cosmic-as.workers.dev", "secret.github"
 --- How many of its own works the program notes until the page asks it to keep them.
 local TOOK_MOST <const> = 5000
 
@@ -51,6 +55,8 @@ local class Desk
   agents: mut {integer: McpServer.Instance}
   --- What the page's challenge of a sign-in to OpenRouter was made from, until one signed in.
   mut pkce?: Oauth.Pkce
+  --- The right to renew the sign-in to GitHub.
+  renewing: Poll.Lock
   --- What the tab measured, once something is kept of it, and what this did since the last time.
   mut measured?: Measure.Measures
   mut took: mut {Measure.Took}
@@ -135,6 +141,35 @@ local class Desk
     if pkce == nil then return nil, why end
     self.pkce = pkce
     return OpenRouterSignIn.url(pkce.challenge, "cosmic in a tab")
+  end
+
+  --- How the sign-in to GitHub asks: [`desktop.sign_in.relay`] passes it on, as github.com answers no page.
+  function github(self): GithubDevice.Options
+    return { timeout_ns = Clock.seconds(30), web = SIGN_IN, request = function(method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
+      return self:browse(method, url, how)
+    end }
+  end
+
+  --- The token of the sign-in to GitHub: a new one where it ends soon, which is kept first, as what makes the next is in it.
+  function github_token(self): (string) | (nil, Failure)
+    local GithubSignIn = require("cosmic.agent.github_sign_in")
+    local lasting = GithubSignIn.lasting(self.keys:kept(GITHUB))
+    if lasting ~= nil then return lasting end
+    -- What makes a new one serves once, and a push asks for many things at a time.
+    local turn, cancelled = self.renewing:acquire()
+    if turn == nil then return nil, cancelled end
+    local _ <close> = Defer.new(function() self.renewing:release() end)
+    local before = self.keys:kept(GITHUB)
+    local got, why = GithubSignIn.fresh(before, self:github())
+    if got == nil then
+      return nil, Failure.new(why.message .. "; `cosmic agent key github` signs in again")
+    end
+    -- Where the person signed out or in meanwhile, theirs stays.
+    if got.kept ~= before and self.keys:kept(GITHUB) == before then
+      local ok, unkept = self.keys:write(GITHUB, got.kept)
+      if ok == nil then return nil, unkept end
+    end
+    return got.token
   end
 
   --- Does the words of a command of the terminal that is the tab's own work, which the page knows by the number `talk`, typed in the folder `cwd`.
@@ -230,7 +265,8 @@ local class Desk
         if got == nil then return nil, why end
         self.pkce = nil
         return got
-      end }
+      end,
+      github = function(): GithubDevice.Options return self:github() end }
   end
 
   --- The variables that a program is started with: the words that stand for the keys kept here.
@@ -239,7 +275,7 @@ local class Desk
     for _, one in ipairs(Ways.COMPANIES) do
       if self.keys:kept("secret." .. one.id) ~= "" then out[one.env] = one.stands end
     end
-    if git and self.keys:kept("secret.github") ~= "" then
+    if git and self.keys:kept(GITHUB) ~= "" then
       out["GITHUB_TOKEN"] = Ways.GITHUB
     end
     return out
@@ -344,13 +380,21 @@ local class Desk
       if not (origin is string) or not (method is string) or not (path is string) then
         return nil, Failure.new("request takes an origin, a method and a path")
       end
+      local token = ""
       local headers: mut {{string}} = {}
       for _, pair in ipairs(Json.array_of(ask["headers"]) or {}) do
         local both = Json.array_of(pair) or {}
         headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
+        if ask["git"] == true and Json.string_of(both[2]) == "Bearer " .. Ways.GITHUB then
+          local got, why = self:github_token()
+          if got == nil then return nil, why end
+          token = got
+        end
       end
       local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, query = Json.string_of(ask["query"]), git = ask["git"] == true, keyed = ask["keyed"] == true, inside = ask["inside"] == true },
-        function(name: string): string return self.keys:kept("secret." .. name) end)
+        function(name: string): string
+          return if name == "github" then token else self.keys:kept("secret." .. name) end
+        end)
       if got == nil then return nil, why end
       local out: mut {Json.Value} = {}
       for _, pair in ipairs(got.headers) do
@@ -427,7 +471,7 @@ return function(_argv: {string}): integer
     local page, ca = Page.new(out), Env.get("TAB_CA") or ""
     local network = Network.new(page, keys, files)
     local desk: Desk = { page = page, keys = keys, files = files, filing = Filing.new(page, files), network = network, connections = Connections.new(page, network, ca),
-      browsing = Browsing.new(page, network, keys, ca), saving = Saving.new(page, DATA, keys, files), agents = {}, pkce = nil, measured = nil, took = {}, rules = {}, sizes = {} }
+      browsing = Browsing.new(page, network, keys, ca), saving = Saving.new(page, DATA, keys, files), agents = {}, pkce = nil, renewing = Poll.lock("the sign-in to GitHub is being renewed"), measured = nil, took = {}, rules = {}, sizes = {} }
     page:event("ready", {})
     if network.tunnel:wanted() then
       Poll.spawn(function() network.tunnel:resume() end)

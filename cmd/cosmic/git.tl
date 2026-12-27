@@ -148,7 +148,7 @@ local function origin(run: Run, repo: Git.Repo, pushes: boolean): Remote?
   local remote = remote_at(run.to, url)
   if pushes and remote.github ~= nil and run.to.token == "" then
     run.complain("GitHub takes a push only with a token: " .. (if run.to.api then
-      "type `cosmic agent key github` to keep one in this page, for the git commands of your terminal"
+      "type `cosmic agent key github` to sign in, for the git commands of your terminal"
       else "set GITHUB_TOKEN (`cosmic help git` says which token)" end))
     return nil
   end
@@ -585,6 +585,9 @@ local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): b
     local sent, why = repo:push(remote.url, { { ref = ref, new = new, old = old } }, opts)
     if not sent then
       local _ = undone(run, why)
+      if run.to.api and (why.code == 403 or why.code == 404) then
+        run.complain("the App that you signed in by may not be on this repository: choose it at " .. require("cosmic.agent.github_sign_in").INSTALL)
+      end
       return nil
     end
   end

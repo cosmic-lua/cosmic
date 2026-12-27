@@ -152,9 +152,10 @@ git clone https://github.com/octocat/Hello-World
 ```
 
 A clone here has the newest commit alone, and `--depth 50` brings more. To send changes, you need a repository that you may
-write to, and a token for it.
+write to.
 
-Keep a GitHub token in this tab. It says where to make one, and what the token needs:
+Sign in to GitHub. Enter the code that this shows on GitHub's page, then choose the repositories at the address that it
+gives:
 
 ```sh
 cosmic agent key github
@@ -184,8 +185,9 @@ Commit it, and open the pull request:
 git add . && git commit -m "Say what changed" && git pr
 ```
 
-Only a `git` that you start in a terminal uses the token. An agent can change files and commit, but it cannot push. `cd`
-brings you back to the files of this guide, and `cosmic agent key github --clear` forgets the token.
+Only a `git` that you start in a terminal uses the sign-in. An agent can change files and commit, but it cannot push. `cd`
+brings you back to the files of this guide, and `cosmic agent key github --clear` forgets it. Each browser signs in by itself: the sign-in does not go along
+with a stored desktop.
 
 ## 8. Make this tab yours
 

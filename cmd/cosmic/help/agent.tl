@@ -60,9 +60,10 @@
 ---   the code that page gives in place of a key. The key
 ---   goes to `~/.config/cosmic/agent-keys.json`, which you alone can read
 ---   and the sandboxed tools cannot. In a terminal of `cosmic desktop` the browser keeps it, and `--app` is refused. `--clear` forgets it. With no provider it says
----   which keys are set. `key github --app ID` signs in to GitHub, by the
----   code of a GitHub App whose client id is `ID`: enter the code it shows
----   on GitHub's page. The App is named the first time only. A run keeps
+---   which keys are set. `key github` signs in to GitHub, by the code of
+---   cosmic's GitHub App: enter the code it shows on GitHub's page, and
+---   choose the App's repositories at the address it names. `--app ID` signs
+---   in by an App of yours with that client id, once named. A run keeps
 ---   the token that it begins with, which GitHub ends 1 to 8 hours later,
 ---   unless the App's "Expire user authorization tokens" is off.
 --- - `model [name]` chooses the model of fresh sessions, by a name that
@@ -331,7 +332,7 @@ local command: Flags.Command = {
         ["--commands"] = commands } },
     key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
       usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
-        ["--app"] = { value = "id", about = "the client id of the GitHub App to sign in by" } } },
+        ["--app"] = { value = "id", about = "the client id of a GitHub App to sign in by in place of cosmic's" } } },
     model = { about = "choose the model of fresh sessions, by a name that --model takes; with none, list those there are a key for",
       usage = "[--clear | --json | name]", spec = { ["--clear"] = { about = "forget the choice" },
         ["--json"] = { about = "print a JSON object per model, one a line" } } },
