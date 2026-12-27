@@ -55,17 +55,19 @@ export class Chat {
     };
   }
   /** Keeps `text`, which cannot be sent now, in the field, after what stands there. */
-  keeps(text) { const {value} = this.text; if (value !== text) { this.text.value = value ? `${value} ${text}` : text; this.fit(); } }
+  keeps(text) { const {value} = this.text; if (value !== text) { this.text.value = value ? `${value} ${text}` : text; this.fit(); } this.page.notes?.(); }
   fit() { this.text.style.height = 'auto'; this.text.style.height = this.text.scrollHeight + 'px'; }
   /** Keeps a note of the person's (comment.js), `{words, from, remark, range}`, for the next message. */
   adds(one) { if (this.notes.length >= NOTES_MOST) throw new Error(`${NOTES_MOST} notes wait already: send them first`); this.notes.push(one); this.shows(); }
+  /** Leaves the note `one` out. */
+  drops(one) { this.notes.splice(this.notes.indexOf(one), 1); this.shows(); }
   /** The notes that wait, as they will be sent. */
   draft() { return noted(this.notes); }
   shows() {
     this.quoting.hidden = !this.notes.length; this.page.notes?.();
     this.quoting.replaceChildren(...this.notes.map(one => {
       const row = el('p'), off = el('button', '', '×');
-      off.type = 'button'; off.ariaLabel = 'Leave these words out'; off.onclick = () => { this.notes.splice(this.notes.indexOf(one), 1); this.shows(); this.text.focus(); };
+      off.type = 'button'; off.ariaLabel = 'Leave these words out'; off.onclick = () => { this.drops(one); this.text.focus(); };
       const said = el('span', '', one.words.replace(/\s+/g, ' ').trim().slice(0, 200)); if (one.remark) said.append(el('b', '', one.remark));
       row.append(said, off);
       return row;

@@ -64,7 +64,7 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
     if (!PHONE.matches || w.node.contains(document.activeElement)) return;
     // Who writes in a sheet or a question goes on there.
-    if (document.activeElement?.closest('[popover]')) return;
+    if (document.activeElement?.closest('[popover], #remark')) return;
     if (w.terminal && document.body.classList.contains('typing')) return w.terminal.input.focus();
     if (document.activeElement?.closest('.window')) document.activeElement.blur();
   }
