@@ -204,7 +204,7 @@ function remarking(page, over) {
   field.onkeydown = event => {
     if (event.key === 'Escape') { event.preventDefault(); return shut(); }
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || !event.isTrusted || (phone && !event.ctrlKey && !event.metaKey)) return;
-    event.preventDefault(); if (event.ctrlKey || event.metaKey) gives(); else keeps();
+    event.preventDefault(); if (event.ctrlKey || event.metaKey || !now?.words) gives(); else keeps();
   };
   const begins = (w, got) => {
     phone = true; wrong.textContent = ''; now = {w}; lists();
