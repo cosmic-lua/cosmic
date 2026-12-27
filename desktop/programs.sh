@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes the program of the page, in out/: the core, and the database of cosmic in parts, with what a start and the
-# commands of runs.mjs read first; and the pages to read (cmd/cosmic/pages.tl). The cosmic in bin/ is to carry a core for wasm (`bin/zig build boot
+# first commands load first; and the pages to read (cmd/cosmic/pages.tl). The cosmic in bin/ is to carry a core for wasm (`bin/zig build boot
 # -Dboot-cores=all`).
 set -e
 tree=$(cd "$(dirname "$0")/.." && pwd); out=$tree/desktop/out
@@ -10,10 +10,8 @@ made=$(mktemp -d); trap 'rm -r "$made"' EXIT
 cd "$tree"; "$tree/bin/cosmic" pack > "$made/tool"
 "$tree/bin/cosmic" -e "local Row, Stamp = require('ci.artifact_row'), require('internal.build.commit_stamp')
 assert(Fs.write('$made/named', Row.with(assert(Fs.read((assert(require('cosmic.proc').executable())))), '$made/named.db', nil, (assert(Stamp.read('.')))), 0x1c0))"
-cd "$made"; ./named -e 'local Embed, Store = require("internal.build.embed"), require("cosmic.store")
-assert(Fs.write("core.wasm", assert(Embed.arch_core("wasi-wasm32")).bytes)) assert(Fs.write("cosmic.db", assert(Store.own_database())))
-local prefix = assert(Embed.portable.prefix()) assert(Fs.write("launcher.bin", prefix))'
-node "$tree/core/wasm/parts.mjs" core.wasm cosmic.db cosmic "$tree/desktop/runs.mjs"
+# What the tab's node and a terminal load as they start, small as the page waits for it.
+cd "$made"; ./named pack --page page --first cmd.cosmic.dispatch,cmd.cosmic.stale,cmd.cosmic.verb_list,cmd.cosmic.verb_help,cmd.cosmic.sh,cmd.cosmic.help.sh,internal.build.bare,internal.build.line_editor,internal.shell.session,cmd.cosmic.tabos.main
 ./named -e 'assert(require("cmd.cosmic.pages").write("pages"))'
 rm -rf "$out"; mkdir "$out"
-mv "$made/cosmic" "$out"; mv "$made/pages" "$out"; mv "$made/core.wasm" "$made/launcher.bin" "$out"
+mv "$made/page/program" "$out/cosmic"; mv "$made/pages" "$out"; mv "$made/page/core.wasm" "$made/page/launcher.bin" "$out"

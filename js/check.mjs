@@ -151,6 +151,27 @@ const tests = {
     assert(count > 200, `${count}`);
   },
 };
+/** Cosmic itself, as a page runs it: its commands do what they do elsewhere, and read nothing that the page did not wait for. */
+async function tool() {
+  const folder = `${dir}/cosmic`, {Host, PartedBytes} = await import(pathToFileURL(`${folder}/host.mjs`)), index = JSON.parse(readFileSync(`${folder}/program/index.json`));
+  const count = readdirSync(`${folder}/program`).length - 1, part = number => new Uint8Array(readFileSync(`${folder}/program/${number}.wasm`)), late = [];
+  const module = await WebAssembly.compile(readFileSync(`${folder}/core.wasm`)), bytes = new PartedBytes({...index, url: folder}, Array.from({length: index.start}, (_, number) => part(number)));
+  bytes.load = url => { const number = Number(/(\d+)\.wasm$/.exec(url)[1]); late.push(number); return part(number); };
+  const whole = Buffer.alloc(index.size), source = 'local function main(): integer\n  print("ran", 6 * 7)\n  return 3\nend\nreturn main\n'; const given = one => new TextEncoder().encode(one); let said = '';
+  const run = async (words, input = '') => {
+    said = ''; late.length = 0;
+    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], env: {HOME: '/root', PWD: '/work', PATH: '/bin'}, out: (_, some) => { said += text(some); },
+      files: {'/cosmic.db': bytes, '/work/good.tl': given(source), '/work/bad.tl': given(source.replace('3', '"3"'))}});
+    host.stdin.opened(); host.stdin.push(given(input)); host.stdin.end();
+    return host.run(module);
+  };
+  const runs = [[['--version'], 0, /^cosmic /], [['-e', 'print(1 + 1)'], 0, /^2$/m], [['good.tl'], 3, /^ran\t42$/m], [['check', 'good.tl'], 0, /./], [['check', 'bad.tl'], 1, /integer/],
+    [['sh', '-i'], 0, /hello/, 'echo hello\nexit\n']];
+  for (const [words, code, says, input] of runs) { assert.equal(await run(words, input), code, said); assert.match(said, says); assert.deepEqual(late, [], `${words[0]} waits for parts that FIRST of js/generate.tl does not name`); }
+  assert(index.start < count / 4, `a page waits for ${index.start} of ${count} parts`);
+  assert.equal(bytes.read(whole, 0), index.size); assert.equal(crypto.createHash('sha256').update(whole).digest('hex'), index.sha256);
+}
+tests['cosmic itself runs from the parts that a page waits for'] = tool;
 let bad = 0;
-for (const [name, test] of Object.entries(tests)) try { const began = performance.now(); test(); console.log(`ok   ${name}, ${Math.round(performance.now() - began)} ms`); } catch (error) { bad++; console.log(`FAIL ${name}: ${error.stack}`); }
+for (const [name, test] of Object.entries(tests)) try { const began = performance.now(); await test(); console.log(`ok   ${name}, ${Math.round(performance.now() - began)} ms`); } catch (error) { bad++; console.log(`FAIL ${name}: ${error.stack}`); }
 process.exit(bad ? 1 : 0);
