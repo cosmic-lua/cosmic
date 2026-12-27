@@ -67,9 +67,10 @@ local function test_an_answer_stands_with_its_question()
   assert(got:find("MAY I?", 1, true) == nil and got:find('{"person":"yes"}', 1, true) ~= nil, got)
   got = record({ first, agent("MAY I?"), { role = "assistant", content = { { type = "clear" } } }, yes })
   assert(got:find("MAY I?", 1, true) == nil, got)
-  -- A long one keeps its end, and the last is read at length.
-  got = record({ first, agent(("x"):rep(3000) .. " OLD?"), yes, agent(("y"):rep(7000) .. " NEW?"), yes })
-  assert(got:find(" OLD?", 1, true) ~= nil and got:find(("y"):rep(7000) .. " NEW?", 1, true) ~= nil and select(2, got:gsub("bytes left out", "")) == 1, got)
+  -- A draft is read whole, also where more was said and written since, and what was told long before goes.
+  local draft = "To: a@b.example" .. ("y"):rep(9000) .. " SEND IT?"
+  got = record({ first, agent(("x"):rep(30000) .. " OLD?"), yes, agent("NOTE", "x"), result(), agent(draft), yes, agent("On it.", "x"), result("and be quick"), yes })
+  assert(got:find("NOTE\\n" .. draft, 1, true) ~= nil and got:find(" OLD?", 1, true) ~= nil and select(2, got:gsub("bytes left out", "")) == 1 and #got < 21000, got)
   -- It takes no room from the person's words.
   local long: mut {Json.Value} = { first, { role = "user", content = "LIMIT" } }
   for _ = 1, 40 do
