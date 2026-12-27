@@ -462,13 +462,10 @@ Ui.run({
 })
 ```
 
-Away from a desktop there are no bars, so both end at once:
+`cosmic check` looks at both before they run:
 
 ```sh
-cosmic clock.tl # exits 1
-```
-
-```output
+cosmic check clock.tl apps/tea.tl
 ```
 
 Each window has one text of its own in the desktop's bar, so two apps do not
