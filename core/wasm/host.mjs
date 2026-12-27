@@ -1227,10 +1227,11 @@ export class Host {
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
    *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
    *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told
-   *  to be a named pipe: who opens it with O_NONBLOCK, as the shell does with those, waits in `Poll` while its tasks go on. */
-  offer(path, url, lingers = false) {
+   *  to be a named pipe: who opens it with O_NONBLOCK, as the shell does with those, waits in `Poll` while its tasks go on. One that is
+   *  `endless` never blocks, however it is opened, as whoever reads it may have other tasks. */
+  offer(path, url, lingers = false, endless = false) {
     this.parents(path);
-    this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url}));
+    this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url, endless}));
   }
   /** Puts a directory at `path` that has a file for each number from 1 to 65535, as `offer` puts one, of the stream `url/NUMBER`. It does not list
    *  them, as each opening of one may do something. */
@@ -1247,7 +1248,7 @@ export class Host {
     if (this.nodes.get(path) === node) this.drop(path, node);
   }
   async answered(path, url, flags, at) {
-    const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags});
+    const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags, endless: this.nodes.get(path)?.endless});
     try {
       await this.paused(() => stream.open || stream.ended);
       if (stream.failed) refuse(E.ACCES);
@@ -1464,7 +1465,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, open.node?.name === 'zero' ? this.parts(list, count, part => part.fill(0).length) : 0);
         const read = () => u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
-        if (open.offered && !(open.flags & NONBLOCK) && !open.readable()) return this.paused(() => open.readable()).then(read);
+        if (open.offered && !open.endless && !(open.flags & NONBLOCK) && !open.readable()) return this.paused(() => open.readable()).then(read);
         if (open.kind === 'stream') return read();
         const {node} = this.file(fd, READS), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
         open.at += total;
