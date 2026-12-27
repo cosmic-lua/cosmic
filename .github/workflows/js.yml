@@ -15,6 +15,7 @@
       paths: [
         ".github/workflows/js.yml",
         "ci/testdata/wasm/cmd/kept/**",
+        "cmd/cosmic/pack.tl",
         "core/wasm/**",
         "js/**",
       ],

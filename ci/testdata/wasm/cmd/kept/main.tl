@@ -20,8 +20,7 @@ local function main(argv: {string}): integer
   local again, env, fds, cwd = Proc.relaunch_command({ "child" })
   if again == nil then error(tostring(env)) end
   assert(Child.run(again, { timeout_ns = Clock.seconds(20), env = env, fds = fds, cwd = cwd }))
-  local late = Fs.read("/late/word")
-  if late ~= nil then print(late) end
+  print(assert(Fs.read("/late/word")))
   return 0
 end
 

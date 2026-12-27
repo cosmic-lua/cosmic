@@ -4,7 +4,7 @@
 //
 // BROWSER is `chrome`, `firefox` or `safari`, and DRIVER the program that drives it by WebDriver: chromedriver, geckodriver or safaridriver.
 // It loads the page twice. Each time a web worker starts cosmic, checks a program, runs it, and reads what the page answers late; the second
-// time the files of the first are still there. It prints how long each took.
+// time the files of the first are still there. A browser that cannot pause a program (JSPI) fails. It prints how long each took.
 
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -34,7 +34,7 @@ const work = async program => {
     const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': new Uint8Array(database)}, env: {HOME: '/root', PWD: '/work', PATH: '/bin'},
       schemes: {late}, out: (_, bytes) => { text += decoder.decode(bytes); }});
     host.parents('/root/'); host.mount('/work', files);
-    if (Host.PAUSES) host.offer('/late/word', 'late:word');
+    host.offer('/late/word', 'late:word');
     host.stdin.opened(); host.stdin.end();
     const code = await host.run(module);
     steps.push({name: words[0].slice(0, 9), ms: performance.now() - start, code, text});
@@ -42,7 +42,7 @@ const work = async program => {
   await run('-e', `print(Fs.read("/work/kept.tl") ~= nil and "kept" or "new") assert(Fs.write("/work/kept.tl", [==[${program}]==]))`);
   await run('check', 'kept.tl');
   await run('kept.tl');
-  return {pauses: Host.PAUSES, steps};
+  return {steps};
 };
 const script = `(${work})(${JSON.stringify(readFileSync(new URL('../../ci/testdata/wasm/cmd/kept/main.tl', import.meta.url), 'utf8'))}).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
 
@@ -77,13 +77,13 @@ try {
     const until = Date.now() + MOST_MS;
     await ask('POST', `/session/${session}/url`, {url: address});
     while (await read('return document.title') !== 'over') { assert.ok(Date.now() < until, `load ${load} took over ${MOST_MS} ms`); await pause(50); }
-    const {error, pauses, steps} = await read('return window.said');
+    const {error, steps} = await read('return window.said');
     assert.equal(error, undefined, `load ${load}: ${error}`);
-    console.log(`load ${load}: ${steps.map(({name, ms}) => `${name} ${Math.round(ms)} ms`).join(', ')}${pauses ? '' : '; it cannot pause a program'}`);
+    console.log(`load ${load}: ${steps.map(({name, ms}) => `${name} ${Math.round(ms)} ms`).join(', ')}`);
     const [, first, check, run] = steps;
     assert.deepEqual([first.code, first.text], [0, load === 1 ? 'new\n' : 'kept\n']);
     assert.equal(check.code, 0, check.text);
-    assert.deepEqual([run.code, run.text], [0, `runs kept: ${load}\na child\n${pauses ? 'late\n' : ''}`]);
+    assert.deepEqual([run.code, run.text], [0, `runs kept: ${load}\na child\nlate\n`]);
   }
   console.log('page_check: PASS');
 } catch (error) {
