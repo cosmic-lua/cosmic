@@ -1,0 +1,66 @@
+--- What a program that [`cosmic.child`] starts has of the volumes that its parent mounted.
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fake = require("cosmic.fake")
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+local Volume = require("cosmic.volume")
+local _ = require("internal.build.volume_child_fake")
+
+local LONG <const> = Clock.seconds(30)
+
+--- The child, on the disk: no file of a volume can be run.
+local function child(tmp: string): string
+  return assert(Fake.build(tmp .. "/bin", "internal.build.volume_child_fake"))
+end
+
+local function test_a_child_has_the_volumes_and_the_directory_of_its_parent(tmp: string)
+  local program = child(tmp)
+  local outer <close> = assert(Volume.open(tmp .. "/outer.db"))
+  local inner <close> = assert(Volume.open(tmp .. "/inner.db"))
+  assert(outer:mount(tmp .. "/v"))
+  assert(Fs.mkdirs(tmp .. "/v/d"))
+  assert(inner:mount(tmp .. "/v/d/in"))
+  local before = assert(sys.getcwd())
+  assert(sys.chdir(tmp .. "/v/d"))
+  local ran = assert(Child.run({ program, "in/made" }, { input = "text", stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+  assert(ran.stdout == "in " .. assert(sys.getcwd()) .. "\ntext\n", tostring(ran.stdout) .. tostring(ran.stderr))
+  assert(Fs.read(tmp .. "/v/d/in/made") == "text")
+  -- Another directory asked for, in the volume and out of it.
+  local there = assert(Child.run({ program, "here" }, { cwd = "in", input = "a", stdout = "null", stderr = "null", timeout_ns = LONG }))
+  assert(there.ok and Fs.read(tmp .. "/v/d/in/here") == "a")
+  local out = assert(Child.run({ program, "v/d/again" }, { cwd = tmp, input = "b", stdout = "capture", stderr = "null", timeout_ns = LONG }))
+  assert(out.stdout == "in " .. assert(Fs.absolute(tmp)) .. "\nb\n", out.stdout)
+  assert(Fs.read("again") == "b")
+  assert(sys.chdir(before))
+end
+
+--- Files of a volume as the standard streams of a program, whether or not it knows of volumes.
+local function test_a_child_reads_and_writes_files_of_a_volume(tmp: string)
+  local program = child(tmp)
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/in", "skipped" .. ("x"):rep(200000)))
+  local input = assert(sys.open(tmp .. "/v/in", sys.O_RDONLY))
+  assert(sys.lseek(input, 7, sys.SEEK_SET))
+  local output = assert(sys.open(tmp .. "/v/out", sys.O_WRONLY | sys.O_CREAT | sys.O_APPEND))
+  local ran = assert(Child.run({ program }, { stdin = input, stdout = output, stderr = output, cwd = "/", timeout_ns = LONG }))
+  assert(ran.ok and ran.stdout == nil)
+  local wrote = assert(Fs.read(tmp .. "/v/out"))
+  assert(#wrote == #"in /\n" + 200001 + #"and an error\n", tostring(#wrote))
+  -- What the child left unread is not known, so its place is where it was.
+  assert(sys.lseek(input, 0, sys.SEEK_CUR) == 7)
+  assert(sys.close(input))
+  assert(sys.close(output))
+end
+
+local function test_a_child_cannot_have_another_descriptor_of_a_volume(tmp: string)
+  local program = child(tmp)
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount(tmp .. "/v"))
+  local file = assert(sys.open(tmp .. "/v/f", sys.O_WRONLY | sys.O_CREAT))
+  local ran, why = Child.run({ program }, { fds = { [3] = file }, stdin = "null", stdout = "null", timeout_ns = LONG })
+  assert(ran == nil and tostring(why):find("fds[3]", 1, true) ~= nil, tostring(why))
+  assert(sys.close(file))
+end

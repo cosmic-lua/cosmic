@@ -294,6 +294,15 @@ local function enter(to: Within?)
   if before ~= nil then local _, _ = before.mount.files:count(before.id, -1) end
 end
 
+--- `fields` as one text, each after its length and a colon.
+local function packed(fields: {string}): string
+  local parts: mut {string} = {}
+  for _, field in ipairs(fields) do
+    parts[#parts + 1] = tostring(#field) .. ":" .. field
+  end
+  return table.concat(parts)
+end
+
 --- What becomes of a link at the end of a path: "follow" it; "keep" it, but where a slash after it asks for the directory
 --- it leads to; take it for the "name" that a call makes or removes. With "straight", a link anywhere is refused.
 local enum Links
@@ -1184,6 +1193,74 @@ local function held(fd: integer): boolean
   return opened[fd] ~= nil
 end
 
+local function same(one: integer, other: integer): boolean
+  return opened[one] ~= nil and opened[one] == opened[other]
+end
+
+local function rest(fd: integer): (string) | (nil, string)
+  local at, why, _ = calls_lseek(fd, 0, sys.SEEK_CUR)
+  if at == nil then return nil, why end
+  local parts: mut {string} = {}
+  local from = at
+  while true do
+    local data, read_why, _ = calls_pread(fd, 1 << 20, from)
+    if data == nil then return nil, read_why end
+    if data == "" then break end
+    parts[#parts + 1] = data
+    from = from + #data
+  end
+  return table.concat(parts)
+end
+
+local function handed(cwd?: string): Mounts.Handed
+  local directory: string? = nil
+  local system: string? = nil
+  if cwd ~= nil then
+    local at, _, _ = place(cwd, "follow")
+    if at ~= nil and at.files ~= nil then
+      directory = at.whole
+    elseif at ~= nil then
+      system = at.path
+    end
+  elseif inside ~= nil then
+    local current, _, _ = here()
+    directory = current
+  end
+  -- The directory is the volume's: the system has another beneath its name, or none.
+  if directory ~= nil then system = "/" end
+  local fields: mut {string} = { directory or "" }
+  -- To mount at a name that leads through a link gives the other name too.
+  local linked: mut {string: boolean} = {}
+  for _, mount in ipairs(mounts) do
+    if mount.directory ~= mount.resolved then linked[mount.resolved] = true end
+  end
+  for _, mount in ipairs(mounts) do
+    if linked[mount.directory] == true then continue end
+    local source = mount.files.source
+    -- One in memory is this process's own.
+    if source ~= nil then
+      fields[#fields + 1] = mount.directory
+      fields[#fields + 1] = source
+    end
+  end
+  return { text = packed(fields), cwd = system }
+end
+
+--- The fields of a text that `packed` made; as many as it holds whole.
+function VolumeCalls.unpacked(text: string): {string}
+  local fields: mut {string} = {}
+  local at = 1
+  while true do
+    local length = text:match("^(%d+):", at)
+    local size = if length ~= nil then math.tointeger(tonumber(length)) else nil end
+    if length == nil or size == nil then return fields end
+    local start = at + #length + 1
+    if start + size - 1 > #text then return fields end
+    fields[#fields + 1] = text:sub(start, start + size - 1)
+    at = start + size
+  end
+end
+
 --- Puts the root of `files` at `directory`, an absolute path whose parent is there.
 function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil, string, integer)
   if #mounts == 0 then outside = system_directory() end
@@ -1209,7 +1286,7 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
     mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files }
   end
   table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
-  Mounts.holds = held
+  Mounts.now = { holds = held, same = same, rest = rest, handed = handed }
   return true
 end
 
@@ -1238,7 +1315,7 @@ function VolumeCalls.unmount(files: VolumeFiles, directory?: string): boolean
   end
   if #mounts == 0 and next(opened) == nil then
     uninstall()
-    Mounts.holds = nil
+    Mounts.now = nil
   end
   return found
 end

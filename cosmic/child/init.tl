@@ -83,6 +83,7 @@
 --- dropped, and nothing is kept for the Result.
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Mounts = require("internal.cosmic.mounts")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local type RelayConfig = require("internal.cosmic.relay_config")
@@ -839,6 +840,8 @@ local record Pipe
   --- The Reader ended this pipe, explicitly or after an escaped writer.
   mut reader_closed: boolean
   mut consuming: boolean
+  --- The file of a mounted volume that the output is for, which this process writes.
+  sink?: integer
 end
 
 --- Bounds and borrowed destinations for [`Handle.drain`].
@@ -1096,6 +1099,11 @@ end
 --- limit. Chunks are joined only when the kept size doubles, so a long
 --- stream costs amortized linear time.
 local function keep(self: Handle, stream: Pipe, data: string)
+  local sink = stream.sink
+  if sink ~= nil then
+    local _, _ = sys.write(sink, data)
+    return
+  end
   if stream.streamed then
     stream.tail = stream.tail + 1
     stream.queue[stream.tail] = data
@@ -1128,6 +1136,8 @@ local function end_stream(stream: Pipe)
   if fd ~= nil then
     close_fd(fd)
     stream.fd = nil
+    local sink = stream.sink
+    if sink ~= nil then local _, _ = sys.close(sink) end
   end
 end
 
@@ -1578,7 +1588,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
     for _, stream in ipairs(streams) do
       if not stream.streamed then
         end_stream(stream)
-        captured[stream.child_fd] = text_of(self, stream)
+        if stream.sink == nil then captured[stream.child_fd] = text_of(self, stream) end
         if stream.truncated then truncated = true end
       end
     end
@@ -2478,6 +2488,8 @@ local record Wiring
   ours: mut {integer}
   streams: mut {Pipe}
   mut input_fd?: integer
+  --- What `input_fd` is fed.
+  mut input?: string
   mut feed_fd?: integer
 end
 
@@ -2494,8 +2506,8 @@ end
 
 --- A pipe whose read end is ours and whose write end the child gets
 --- as `child_fd`; the stream records it, as the caller's to read when
---- `streamed`.
-local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean): integer?, string
+--- `streamed`, or this process's to write to `sink`.
+local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean, sink?: integer): integer?, string
   local ends, trouble = sys.pipe()
   if ends == nil then return nil, trouble end
   wiring.child_ends[#wiring.child_ends + 1] = ends.writer
@@ -2504,7 +2516,7 @@ local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean): i
   if not nonblocking then return nil, nonblocking_trouble end
   wiring.streams[#wiring.streams + 1] = {
     fd = ends.reader, child_fd = child_fd, chunks = {}, queue = {}, size = 0, truncated = false,
-    streamed = streamed == true, head = 1, tail = 0, reader_closed = false, consuming = false,
+    streamed = streamed == true, head = 1, tail = 0, reader_closed = false, consuming = false, sink = sink,
   }
   return ends.writer, ""
 end
@@ -2525,9 +2537,17 @@ local function wire_output(wiring: Wiring, child_fd: integer,
     return capture(wiring, child_fd, how == "stream")
   elseif how == "null" then
     return null(wiring, sys.O_WRONLY)
-  elseif how is integer then
-    return how, ""
   end
+  local mounted = Mounts.now
+  local fd = if how is integer then how else child_fd end
+  if mounted ~= nil and mounted.holds(fd) then
+    -- The child has no such descriptor: it writes a pipe, and a wait on it writes the file.
+    local sink, trouble = sys.dup(fd)
+    if sink == nil then return nil, trouble end
+    wiring.ours[#wiring.ours + 1] = sink
+    return capture(wiring, child_fd, false, sink)
+  end
+  if how is integer then return how, "" end
   return nil, ""
 end
 
@@ -2536,9 +2556,19 @@ end
 local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}?, string
   local slots: mut {integer:integer} = {}
   local stdin = descriptor(opts.stdin, "stdin", STDIN_WORDS)
+  local input = opts.input
+  if input == nil and (pty == nil or pty.streams[0] ~= true) and (stdin == "inherit" or stdin is integer) then
+    local mounted = Mounts.now
+    local from = if stdin is integer then stdin else 0 end
+    if mounted ~= nil and mounted.holds(from) then
+      local rest, trouble = mounted.rest(from)
+      if rest == nil then return nil, trouble end
+      input = rest
+    end
+  end
   if pty ~= nil and pty.streams[0] == true then
     slots[0] = pty.slave
-  elseif opts.input ~= nil or stdin == "stream" then
+  elseif input ~= nil or stdin == "stream" then
     local ends, trouble = sys.pipe()
     if ends == nil then return nil, trouble end
     wiring.child_ends[#wiring.child_ends + 1] = ends.reader
@@ -2551,8 +2581,8 @@ local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}
     if not ignored then return nil, ignore_trouble end
     local nonblocking, nonblocking_trouble = sys.set_nonblocking(ends.writer, true)
     if not nonblocking then return nil, nonblocking_trouble end
-    if opts.input ~= nil then
-      wiring.input_fd = ends.writer
+    if input ~= nil then
+      wiring.input_fd, wiring.input = ends.writer, input
     else
       wiring.feed_fd = ends.writer
     end
@@ -2574,7 +2604,11 @@ local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}
     slots[2] = pty.slave
   else
     local stderr = descriptor(opts.stderr, "stderr", STDERR_WORDS)
-    if stderr == "stdout" then
+    local mounted = Mounts.now
+    local to_out = if opts.stdout is integer then opts.stdout else 1 end
+    local to_err = if stderr is integer then stderr else 2 end
+    local shared = mounted ~= nil and (stderr is integer or stderr == "inherit") and slots[1] ~= nil and mounted.same(to_out, to_err)
+    if stderr == "stdout" or shared then
       slots[2] = slots[1] or 1
     else
       local err, err_trouble = wire_output(wiring, 2, stderr)
@@ -2591,7 +2625,10 @@ local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}
     table.sort(numbers)
     for _, number in ipairs(numbers) do
       local value = fds[number]
-      if value is integer then
+      local mounted = Mounts.now
+      if value is integer and mounted ~= nil and mounted.holds(value) then
+        return nil, "fds[" .. tostring(number) .. "] is a file of a mounted volume, which only this process has open"
+      elseif value is integer then
         slots[number] = value
       else
         local fd, trouble = capture(wiring, number)
@@ -4652,6 +4689,17 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       return refuse("start: sandbox: " .. why)
     end
   end
+  local mounted = Mounts.now
+  if mounted ~= nil and held == nil then
+    local handed = mounted.handed(cwd)
+    local given: mut {string:string} = {}
+    for name, value in pairs(env or sys.environ()) do
+      given[name] = value
+    end
+    given[Mounts.VARIABLE] = handed.text
+    env = given
+    cwd = handed.cwd or cwd
+  end
   -- Nothing but the spawn lies between the directory's making and its
   -- owner, the handle: a spawn that raises (an argument it refuses) must
   -- not leave it, nor the descriptors wired, behind.
@@ -4698,7 +4746,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   if #wiring.streams > 0 then h._streams = wiring.streams end
   local input_fd = wiring.input_fd
   if input_fd ~= nil then
-    local input = assert(opts.input)
+    local input = assert(wiring.input)
     h._input_fd, h._input, h._input_at = input_fd, input, 0
     if #input == 0 then end_input(h) end
   end

@@ -171,9 +171,9 @@ function Hash.file(algorithm: Hash.Algorithm, path: string): (Codec.Bytes) | (ni
   if opened == nil then return nil, open_trouble end
   -- Nothing is written through it, so a close that fails loses nothing.
   local file <close> = opened
-  local mounted = Mounts.holds
+  local mounted = Mounts.now
   -- The core reads a descriptor of the system's; one of a mounted volume is read as any program reads it.
-  local held = mounted ~= nil and mounted(file.fd)
+  local held = mounted ~= nil and mounted.holds(file.fd)
   while true do
     if held then
       local bytes, why = file:read(chunk_size)

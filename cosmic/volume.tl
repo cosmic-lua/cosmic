@@ -17,8 +17,10 @@
 ---
 --- What differs from a disk:
 ---
---- - Only this process has the mount. A program of the system that it starts, such as an editor, does not see it, and
----   cannot be given one of its files as a standard stream.
+--- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
+---   parent, and the same current directory, where that program holds this module, as the `cosmic` tool does. A volume in
+---   memory is the process's own. A program of the system, such as an editor, does not see the files, though it can have
+---   one as a standard stream.
 --- - There are no hard links, named pipes or devices: to make one fails with EPERM.
 --- - A file belongs to the user that runs the program, and its permission bits are kept but refuse nobody.
 --- - The time of the last access is that of the last change.
@@ -28,6 +30,7 @@
 
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
+local Mounts = require("internal.cosmic.mounts")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_files = require("internal.cosmic.volume_files")
@@ -81,7 +84,7 @@ end
 
 --- The volume in `db`, whose file is at `path`, or that is in memory.
 local function volume_of(db: volume_files.Files, path: string?, log: string?, device: integer): (Open) | (nil, Failure)
-  local files = volume_files.new(db, device, if path ~= nil then path .. "-lock-" else nil end, log)
+  local files = volume_files.new(db, device, path, log)
   local begun, why = volume_files.begin(files)
   if not begun then
     local _, _ = db:close()
@@ -126,6 +129,35 @@ function Volume.memory(): (Volume.Open) | (nil, Failure)
   if db == nil then return nil, why end
   in_memory = in_memory + 1
   return volume_of(db, nil, nil, (1 << 61) | in_memory)
+end
+
+--- The volumes that the program that started this one had mounted, open while this one runs.
+local inherited: mut {string: Volume.Open} = {}
+
+--- Mounts what the variable of [`./internal/cosmic/mounts.tl`] names, and goes to the directory that it names. A program loads
+--- this module before its main one where it has that variable (core/main.c).
+local function inherit(text: string)
+  local fields = volume_calls.unpacked(text)
+  -- A volume mounted within another comes after it.
+  for i = #fields - 1, 2, -2 do
+    local directory, path = fields[i], fields[i + 1]
+    if directory == nil or path == nil then break end
+    local volume = inherited[path]
+    if volume == nil then
+      volume = assert(Volume.open(path))
+      inherited[path] = volume
+    end
+    assert(volume:mount(directory))
+  end
+  local directory = fields[1]
+  if directory ~= nil and directory ~= "" then assert(sys.chdir(directory)) end
+end
+
+local handed = sys.getenv(Mounts.VARIABLE)
+if handed ~= nil then
+  -- A program that this one starts is given its own, by cosmic.child.
+  assert(sys.setenv(Mounts.VARIABLE, nil))
+  inherit(handed)
 end
 
 return Volume
