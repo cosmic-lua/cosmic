@@ -48,7 +48,7 @@ local record Sent
   headers: {{string}}
   --- Whether the key of a model is in it: it is led nowhere else then.
   secret: boolean
-  --- Whether it goes on with no question to where the site leads: GitHub's API leads to GitHub alone, as for a repository with a new name.
+  --- Whether it goes on with no question to where the site leads: GitHub's API leads to the new name of a repository, and to where it keeps archives and logs.
   follows: boolean
 end
 

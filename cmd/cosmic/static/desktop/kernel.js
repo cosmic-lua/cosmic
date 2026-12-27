@@ -407,14 +407,11 @@ export class Kernel {
       const {headers: sent, secret, follows} = !own.some(([name]) => KEY_HEADERS.test(name)) ? {headers: own, secret: false} : await this.cosmic('request', {origin: url.origin, path: url.pathname, keyed, inside, headers: own});
       for (const [name, value] of sent) kept.append(name, value);
       const asks = redirect => fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect});
-      let answer = await asks('manual');
-      // The site leads elsewhere, and the browser does not say where: that is new access too, but for GitHub's API.
+      let answer = await asks(follows && leads ? 'follow' : 'manual');
+      // The site leads elsewhere, and the browser does not say where: that is new access too.
       if (answer.type === 'opaqueredirect') {
-        if (!follows) {
-          if (secret || !leads || !/^(GET|HEAD)$/.test(method)) throw new Error(`${host} leads this request elsewhere, and the browser does not say where: name the address that it leads to`);
-          await leads(signal);
-        }
-        answer = await asks('follow');
+        if (secret || !leads || !/^(GET|HEAD)$/.test(method)) throw new Error(`${host} leads this request elsewhere, and the browser does not say where: name the address that it leads to`);
+        await leads(signal); answer = await asks('follow');
       }
       took.first = performance.now() - began; took.status = answer.status;
       // The browser undid what the body was packed with.
