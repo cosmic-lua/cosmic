@@ -22,7 +22,10 @@
 --- - There are no hard links, named pipes or devices: to make one fails with EPERM.
 --- - A file belongs to the user that runs the program, and its permission bits are kept but refuse nobody.
 --- - The time of the last access is that of the last change.
---- - A file that is removed while another program has it open can be read there for 10 seconds more.
+--- - A file that one program removes while another has it open can be used there for 10 seconds more.
+---
+--- Files whose names begin as the database's, such as `home.db-lock-7`, hold the locks of the volume's files for other
+--- programs. They are empty, and can go once no program has the volume open.
 ---
 --- The database's tables are `file`, a row for each with its `path`, and `piece`, the bytes, 16 KiB in each row.
 

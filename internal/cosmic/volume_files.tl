@@ -22,7 +22,7 @@ local schema Files [[
     modified INTEGER NOT NULL,
     changed INTEGER NOT NULL,
     target TEXT,
-    directory TEXT GENERATED ALWAYS AS (CASE path WHEN '/' THEN NULL ELSE rtrim(path, replace(path, '/', '')) END) VIRTUAL
+    directory TEXT
   ) STRICT;
   CREATE INDEX file_directory ON file (directory);
   CREATE INDEX file_unnamed ON file (changed) WHERE path IS NULL;
@@ -93,6 +93,11 @@ local function now(): integer
   return (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
 end
 
+--- What the column `directory` holds for a file at `path`: the directory that it is in, with a slash at the end.
+local function directory_of(path: string): string
+  return (path:match("^(.*/)")!)
+end
+
 --- The path of `name` in the directory `path`.
 local function joined(path: string, name: string): string
   return if path == "/" then "/" .. name else path .. "/" .. name end
@@ -128,6 +133,8 @@ local class VolumeFiles
   held_locks: mut {integer: mut {Holder: boolean}}
   --- How many descriptors of this process each file has.
   opens: mut {integer: integer}
+  --- The locks that tell other programs of open files with no name ([`VolumeFiles.claim`]).
+  claims: mut {integer: integer}
 
   --- Runs `work` in one transaction. It returns nothing where it is done, and why and an errno where it is refused.
   function change(self, work: function(Files): (string, integer) | (nil)): (true) | (false, string, integer)
@@ -215,9 +222,9 @@ local class VolumeFiles
       local lost, errno = self:touch(path, at)
       if lost ~= nil then return lost, errno end
       local size = if target ~= nil then #target else 0 end
-      local values: {Sqlite.Param} = { path, kind, mode & 0xfff, size, at, target or Sqlite.NULL }
-      local put, why = db:run("INSERT INTO file (path, kind, mode, size, modified, changed, target) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
-        values)
+      local values: {Sqlite.Param} = { path, kind, mode & 0xfff, size, at, target or Sqlite.NULL, directory_of(path) }
+      local put, why = db:run("INSERT INTO file (path, kind, mode, size, modified, changed, target, directory) " ..
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)", values)
       if not put then return broken(why) end
       made = {
         id = db:last_insert_rowid(),
@@ -238,17 +245,50 @@ local class VolumeFiles
   --- Takes the name off every file that `where` names, for `path` and `past`, and deletes those that nobody can have open.
   function unname(self, path: string, tree: boolean, at: integer): (string, integer) | (nil)
     local db = self.db
-    local done, why = db:run("UPDATE file SET path = NULL, changed = ?2 WHERE path = ?1", { path, at })
+    local done, why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = ?2 WHERE path = ?1", { path, at })
     if not done then return broken(why) end
     if tree then
-      local under, under_why = db:run("UPDATE file SET path = NULL, changed = ?3 WHERE path > ?1 AND path < ?2",
+      local under, under_why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = ?3 WHERE path > ?1 AND path < ?2",
         { joined(path, ""), past(path), at })
       if not under then return broken(under_why) end
+    end
+    for id in pairs(self.opens) do
+      local lost, errno = self:claim(id)
+      if lost ~= nil then return lost, errno end
     end
     return self:sweep(at)
   end
 
-  --- Deletes the files that lost their name long enough ago, but for those that this process has open.
+  --- Tells other programs, by a lock beside the database, that this one has the file `id` open, where that has no name.
+  function claim(self, id: integer): (string, integer) | (nil)
+    local locks = self.locks
+    if locks == nil or self.claims[id] ~= nil then return nil end
+    local node, why, errno = self:held(id)
+    if node == nil then
+      if errno == sys.ENOENT then return nil end
+      return why, errno
+    end
+    if node.path ~= nil then return nil end
+    local fd, open_why, open_errno = sys.open(locks .. tostring(id) .. "-open", sys.O_RDWR | sys.O_CREAT, 0x180)
+    if fd == nil then return open_why, open_errno end
+    self.claims[id] = fd
+    local locked, lock_why, lock_errno = sys.flock(fd, "shared", 0)
+    if not locked then return lock_why, lock_errno end
+    return nil
+  end
+
+  --- Whether some program has told that it has the file `id` open.
+  function claimed(self, id: integer): boolean
+    local locks = self.locks
+    if locks == nil then return false end
+    local fd, _, _ = sys.open(locks .. tostring(id) .. "-open", sys.O_RDWR)
+    if fd == nil then return false end
+    local alone, _, _ = sys.flock(fd, "exclusive", 0)
+    local _, _ = sys.close(fd)
+    return not alone
+  end
+
+  --- Deletes the files that lost their name long enough ago, but for those that a program has open.
   function sweep(self, at: integer): (string, integer) | (nil)
     local db = self.db
     local before = if self.locks == nil then at + 1 else at - UNNAMED_FOR end
@@ -256,10 +296,14 @@ local class VolumeFiles
     if rows == nil then return broken(why) end
     for _, row in ipairs(rows) do
       local id = row:integer(1)
-      if self.opens[id] == nil then
+      if self.opens[id] == nil and not self:claimed(id) then
         local done, delete_why = db:run("DELETE FROM file WHERE id = ?1", { id })
         if not done then return broken(delete_why) end
-        if self.locks ~= nil then local _, _ = sys.unlink(self.locks .. tostring(id)) end
+        if self.locks ~= nil then
+          for _, suffix in ipairs({ "", "-open" }) do
+            local _, _ = sys.unlink(self.locks .. tostring(id) .. suffix)
+          end
+        end
       end
     end
     return nil
@@ -349,12 +393,13 @@ local class VolumeFiles
         local lost, lost_errno = self:touch(path, at)
         if lost ~= nil then return lost, lost_errno end
       end
-      local done, run_why = db:run("UPDATE file SET path = ?2, changed = ?3 WHERE path = ?1", { from, to, at })
+      local done, run_why = db:run("UPDATE file SET path = ?2, directory = ?4, changed = ?3 WHERE path = ?1", { from, to, at, directory_of(to) })
       if not done then return broken(run_why) end
       if node.kind == "dir" then
         -- `substr` counts characters, and a path may hold bytes that are no UTF-8.
         local under, under_why = db:run(
-          "UPDATE file SET path = CAST(CAST(?3 AS BLOB) || substr(CAST(path AS BLOB), ?4) AS TEXT) WHERE path > ?1 AND path < ?2",
+          "UPDATE file SET path = CAST(CAST(?3 AS BLOB) || substr(CAST(path AS BLOB), ?4) AS TEXT), " ..
+            "directory = CAST(CAST(?3 AS BLOB) || substr(CAST(directory AS BLOB), ?4) AS TEXT) WHERE path > ?1 AND path < ?2",
           { from .. "/", past(from), to, #from + 1 })
         if not under then return broken(under_why) end
       end
@@ -503,6 +548,9 @@ local class VolumeFiles
       return true
     end
     self.opens[id] = nil
+    local claim = self.claims[id]
+    self.claims[id] = nil
+    if claim ~= nil then local _, _ = sys.close(claim) end
     local node, _, _ = self:held(id)
     if node == nil or node.path ~= nil then return true end
     return self:change(function(_: Files): (string, integer) | (nil)
@@ -523,7 +571,7 @@ Module.EBUSY = EBUSY
 
 --- The files of `db`, with the fields `device`, `locks` and `log` as given.
 function Module.new(db: Files, device: integer, locks: string?, log: string?): VolumeFiles
-  return { db = db, device = device, locks = locks, log = log, held_locks = {}, opens = {} }
+  return { db = db, device = device, locks = locks, log = log, held_locks = {}, opens = {}, claims = {} }
 end
 
 --- Makes the root of a new volume.
