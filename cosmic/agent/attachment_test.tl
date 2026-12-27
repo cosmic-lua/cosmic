@@ -245,7 +245,7 @@ end
 local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
   local k = agent_fixture.kept({ agent_fixture.text_reply("never") })
   local ok, why = k.session:prompt("listen", { (assert(Attachment.new(WAV))) })
-  assert(not ok and has(tostring(why), "takes no audio") and has(tostring(why), "--provider openrouter"), why)
+  assert(not ok and has(tostring(why), "takes no audio") and has(tostring(why), "--provider gemini"), why)
   assert(#k.session.messages == 0 and #k.api.sent == 0)
   -- A session that already holds audio is refused before a request, not by the API each turn.
   local audio = Attachment.block((assert(Attachment.new(WAV))))
@@ -253,7 +253,7 @@ local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
     { role = "user", content = Json.array({ { type = "text", text = "listen" }, audio }) } })
   assert(held.session.holds_audio)
   local again, again_why = held.session:prompt("and now?")
-  assert(not again and has(tostring(again_why), "holds audio") and has(tostring(again_why), "--provider openrouter") and
+  assert(not again and has(tostring(again_why), "holds audio") and has(tostring(again_why), "--provider gemini") and
       has(tostring(again_why), "with cosmic agent ask") and not has(tostring(again_why), "--continue"), again_why)
   assert(#held.api.sent == 0)
   -- An image is no audio, on any provider.

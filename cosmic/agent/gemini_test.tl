@@ -158,10 +158,12 @@ local function test_a_turn_of_an_agent()
   assert(s:prompt("PROMPTED"))
   assert(#bodies == 2 and urls[1] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse", urls[1])
   assert(has(bodies[2]!, '"thoughtSignature":"S1"') and has(bodies[2]!, '"functionResponse":{"id":"f1","name":"say"'), bodies[2])
-  for _, row in ipairs(assert(db:rows("SELECT request_headers FROM requests"))) do
+  local requests, shapes = assert(db:rows("SELECT request_headers FROM requests")), assert(db:rows("SELECT body FROM shapes"))
+  assert(#requests == 2 and #shapes > 0)
+  for _, row in ipairs(requests) do
     assert(not has(row:text(1), "SECRET"), row:text(1))
   end
-  for _, row in ipairs(assert(db:rows("SELECT body FROM shapes"))) do
+  for _, row in ipairs(shapes) do
     assert(has(row:text(1), "generationConfig") and not has(row:text(1), "PROMPTED") and not has(row:text(1), "systemInstruction"), row:text(1))
   end
 end
