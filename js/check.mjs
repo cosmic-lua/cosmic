@@ -1,11 +1,15 @@
 // Holds the modules that `bin/cosmic js/generate.tl` made to what Node says: `node js/check.mjs [DIR]`.
-import assert from 'node:assert/strict'; import crypto from 'node:crypto'; import {readdirSync, readFileSync} from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict'; import crypto from 'node:crypto'; import {readdirSync, readFileSync} from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url'; import v8 from 'node:v8'; import vm from 'node:vm';
 
 const dir = path.resolve(process.argv[2] ?? import.meta.dirname + '/out'), load = file => import(pathToFileURL(`${dir}/${file}.js`));
 const all = Object.assign({}, ...await Promise.all(readdirSync(dir).filter(file => file.endsWith('.js')).map(file => load(file.slice(0, -3)))));
-const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, CosmicError, files} = all;
+const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, Http, Net, Tailnet, CosmicError, files} = all;
 const bytes = text => new TextEncoder().encode(text), text = data => new TextDecoder().decode(data), same = (a, b) => assert.deepEqual(new Uint8Array(a), new Uint8Array(b));
 const fails = (work, kind, words) => assert.throws(work, error => error instanceof CosmicError && error.kind === kind && words.test(error.message) || assert.fail(`${error?.name} ${error?.kind}: ${error?.message}`));
+
+/** Has the browser's part answer, as `answers(url)` says, while `work` runs. */
+const served = async (answers, work) => { const own = globalThis.fetch; globalThis.fetch = async (url, how) => answers(url, how); try { return await work(); } finally { globalThis.fetch = own; } };
+const after = (ms, value) => new Promise(done => setTimeout(done, ms, value));
 
 const tests = {
   'the program is the one that a browser is to hold it to'() {
@@ -144,6 +148,55 @@ const tests = {
     const sticky = Stream.sticky(kept, 'n'); assert.throws(() => sticky.put('q'), CosmicError); const a = Stream.collect(), fine = Stream.sticky(a, 'n'); fine.put('q'); fine.usable(); fine.close('!'); fine[end](); assert.equal(text(a.result()), 'q!');
     const one = Stream.collect(), two = Stream.collect(), both = Stream.tee(one, two); both.write('q'); both.close(); both[end](); assert.equal(text(one.result()) + text(two.result()), 'qq');
     const stays = Stream.create('/kept'); stays.write('x'); stays.close(); stays[end](); assert.equal(text(files.read('/kept')), 'x');
+  },
+  async 'a call that waits gives a promise, and holds up no other'() {
+    const order = [], ns = 5e9;
+    await served(async url => { if (url.endsWith('/slow')) await after(60); return new Response(new Uint8Array([255, +url.endsWith('/slow')])); }, async () => {
+      const slow = Http.fetch('https://a.example/slow').then(got => { order.push('slow'); return got; }), quick = Http.get('https://a.example/quick', {timeout_ns: ns}).then(got => { order.push('quick'); return got; });
+      assert(slow instanceof Promise); assert.equal(Codec.hex('a'), '61'); order.push('direct');
+      const got = await slow; assert.equal(got.status, 200); same(got.body, [255, 1]); same((await quick).body, [255, 0]);
+    });
+    assert.deepEqual(order, ['direct', 'quick', 'slow']);
+    await assert.rejects(served(() => new Response('no', {status: 404}), () => Http.fetch('https://a.example/')), error => error instanceof CosmicError && error.kind !== 'raised' && /status 404: no/.test(error.message));
+    await assert.rejects(Http.get('https://a.example/', {timeout_ns: 0}), error => error.kind === 'raised'); await assert.rejects(Http.get('https://a.example/', {}), /timeout_ns: want an integer/);
+    await assert.rejects(served(() => after(1000, new Response('late')), () => Http.fetch('https://a.example/', {timeout_ns: 30e6})), error => error.kind === 'timeout');
+  },
+  async 'a call that is direct and waits says so, and the next ones work'() {
+    await served(() => new Response(new ReadableStream({async start(to) { await after(20); to.enqueue(bytes('late')); to.close(); }})), async () => {
+      const [one, two] = await Promise.all([1, 2].map(() => Http.open('https://a.example/', {timeout_ns: 5e9}))); assert.equal(one.status, 200);
+      fails(() => Stream.read_all(one), 'raised', /Stream\.read_all waits for something, and gives no promise/);
+      const db = Sqlite.memory(), word = Regex.compile('.'); assert.throws(() => word.replace_with('x', () => { db.exec('CREATE TABLE t(a)'); return Stream.read_all(one); }), CosmicError);
+      assert.equal(Codec.hex('a'), '61'); assert.deepEqual(word.replace_with('ab', m => m.text + '-'), ['a-b-', 2]);
+      same(await two.read(), bytes('late')); assert.equal(await two.read(), null); await two.close();
+    });
+  },
+  async 'what waits calls functions of the page, which may be async'() {
+    const mine = new Error('mine'), asked = [], ns = 5e9;
+    for (const dial of [async (host, port) => { await after(5); asked.push(host, port, Codec.hex('a')); throw mine; }, () => { throw mine; }]) await assert.rejects(Http.get('http://peer:81/', {timeout_ns: ns, dial}), error => error instanceof CosmicError && error.cause === mine && /mine/.test(error.message));
+    assert.deepEqual(asked, ['peer', 81, '61']); await assert.rejects(Http.get('http://peer/', {timeout_ns: ns, dial: async () => 1}), /what the function gave: want Net\.Conn, got number 1/);
+    const node = await Tailnet.new({ephemeral: true, control_url: 'https://control.example', log: () => {}}); assert.deepEqual(await node.addresses(), []);
+    await assert.rejects(node.dial('peer', 80), CosmicError); assert.equal(node[Symbol.dispose ?? Symbol.for('Symbol.dispose')], undefined);
+    await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await assert.rejects(node.addresses(), /released/);
+  },
+  async 'what a page throws in a task of the library is an uncaught error, and ends nothing'() {
+    const mine = new Error('mine'), uncaught = new Promise(done => process.once('uncaughtException', done));
+    await Net.with_loopback(() => { throw mine; }, async port => { const conn = await Net.dial('127.0.0.1', port, {timeout_ns: 5e9}); await conn.read(); await conn.close(); });
+    assert.equal(await uncaught, mine); assert.equal(Codec.hex('a'), '61');
+    // The server ends while the function has not.
+    await Net.with_loopback(() => new Promise(() => {}), async port => { await Net.dial('127.0.0.1', port, {timeout_ns: 5e9}); await after(5); }); assert.equal(Codec.hex('a'), '61');
+    for (const thrown of [0, null]) await assert.rejects(Http.get('http://peer/', {timeout_ns: 5e9, dial: () => { throw thrown; }}), error => 'cause' in error && error.cause === thrown);
+  },
+  async 'the functions of the page that nothing holds are let go'() {
+    v8.setFlagsFromString('--expose-gc'); let held = 0; const gc = vm.runInNewContext('gc'), count = new FinalizationRegistry(() => { held--; });
+    await served(() => new Response('x'), async () => {
+      for (let i = 0; i < 20; i++) { const log = () => i; count.register(log); held++; const node = await Tailnet.new({ephemeral: true, control_url: 'https://control.example', log}); await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); }
+    });
+    for (let i = 0; i < 200 && held > 2; i++) { Stream.collect().write('a'.repeat(1 << 20)); gc(); await after(1); }
+    assert(held <= 2, `${held} held`);
+  },
+  async 'what a fetch cut says so'() {
+    const got = await served(() => new Response(new Uint8Array(1 << 20)), () => Http.fetch('https://a.example/', {method: 'GET'})); assert.equal(got.cut, true);
+    assert.equal('cut' in await served(() => new Response('x'), () => Http.fetch('https://a.example/')), false);
   },
   'every module loads and gives its values'() {
     let count = 0;

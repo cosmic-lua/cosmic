@@ -66,7 +66,7 @@ local function main(args: {string}): integer
   for _, word in ipairs(args) do
     if word == "--left" then left = true else dir = word end
   end
-  local library = Types.read(Types.MODULES)
+  local library = Types.read(Types.MODULES, Types.TYPES)
   if left then
     for _, one in ipairs(library.left) do
       print(one.name .. ": " .. one.why)
@@ -84,7 +84,9 @@ local function main(args: {string}): integer
     end
   end
   write(dir .. "/cosmic.wasm", wasm)
-  write(dir .. "/host.mjs", read("core/wasm/host.mjs"))
+  for _, name in ipairs({ "host.mjs", "worker_http.mjs" }) do
+    write(dir .. "/" .. name, read("core/wasm/" .. name))
+  end
   local core, count = read("js/core.js"):gsub("'@INTEGRITY@'", "'sha256-" .. Codec.base64(Hash.sha256(wasm)) .. "'")
   assert(count == 1, "js/core.js has no place for the hash of cosmic.wasm")
   write(dir .. "/core.js", core)

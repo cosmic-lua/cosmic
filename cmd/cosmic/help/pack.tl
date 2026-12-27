@@ -88,8 +88,10 @@
 --- - `host.mjs`, the script that runs them in a web worker. Its
 ---   `loadProgram(url)` loads the core and those parts from the folder's
 ---   address, and the others behind them, for its `Host`.
---- - `worker_http.mjs`, whose `Incoming` and `lines` read and write the
----   HTTP/1.1 of a program's connections.
+--- - `worker_http.mjs`, whose `fetched` takes the program's https
+---   to the browser's `fetch`: `new Host({schemes: {tls: fetched}})`. A site
+---   answers it as it lets other pages read it (CORS). Its `Incoming` and
+---   `lines` read and write the HTTP/1.1 of a connection.
 --- - `launcher.bin`, all that lies before the database in the portable
 ---   program, for a page that gives its visitor the program as a file.
 ---

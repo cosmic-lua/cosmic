@@ -3,6 +3,7 @@
 --- (driver_commands_test.tl holds those words to this table).
 local ChecksSeal = require("ci.checks_seal")
 local Compiles = require("ci.compiles")
+local BenchOld = require("ci.bench_old")
 local Carry = require("ci.carry")
 local MergeBase = require("ci.merge_base")
 local ChangedPaths = require("ci.changed_paths")
@@ -70,6 +71,8 @@ local commands: {string:Command} = {
     usage = "", handler = ZigRestat.restat_command },
   ["merge-base"] = { about = "name the merge base of this commit with main",
     usage = "", handler = MergeBase.command },
+  ["bench-old"] = { about = "fetch the commit or branch AGAINST names, the old side of bench.yml's compare",
+    usage = "", handler = BenchOld.command },
   ["leg-host-id"] = { about = "name the leg's host, and its verdict cache, from its container or runner and its kernel",
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
