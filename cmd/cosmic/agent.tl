@@ -1167,14 +1167,12 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   end
   local held: {Json.Value} = {}
   local kept_model: string? = nil
-  -- What the MCP servers said as the session began: nil for one that begins now.
-  local at_start: {string: string}? = nil
   local restarts, ended = 0, true
   local forked: integer? = nil
   if id ~= nil then
     local loaded, why = Sessions.load(db, id)
     if loaded == nil then return refused(tostring(why), bare.undone) end
-    held, restarts, ended, at_start = loaded.messages, loaded.restarts, loaded.ended, loaded.at_start
+    held, restarts, ended = loaded.messages, loaded.restarts, loaded.ended
     -- A session goes on with the model it used last, unless one is named.
     kept_model = loaded.model
     -- One that is started again may have changed its model since the line named one (`/model`).
@@ -1209,14 +1207,6 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local held_to = if policy == false then nil else policy end
   local servers, servers_why = mcp_servers(r, got)
   if servers == nil then return refused(servers_why, bare.undone) end
-  -- One that goes on is told what it was told as it began: another text would have the provider read all of it anew.
-  local told_at_start: mut {string: string} = {}
-  local told_servers: mut {AgentMcp.Server} = {}
-  for _, server in ipairs(servers) do
-    local said = if at_start ~= nil then at_start[server.name] else server.at_start end
-    if said ~= nil then told_at_start[server.name] = said end
-    told_servers[#told_servers + 1] = { ...server, at_start = said }
-  end
   if r.mark ~= nil then
     for _, name in ipairs(AgentMcp.unmarked(servers)) do
       r.complain("the MCP server " .. name .. " runs unsandboxed, so a process it leaves behind is not ended with the run")
@@ -1235,7 +1225,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if forked ~= nil then
       started, why = Sessions.fork(db, forked, here, model, now)
     else
-      started, why = Sessions.start(db, here, model, now, told_at_start)
+      started, why = Sessions.start(db, here, model, now)
     end
     if started == nil then return refused(tostring(why), bare.undone) end
     id = started
@@ -1279,7 +1269,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     sandbox = if held_to == nil then nil else { held_to } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new(nil, { timeout_ns = Child.FOREVER,
       ask_connect = ask_connect_of(r, got, chosen) }) end,
-    mcp = AgentMcp.new(told_servers, here, held_to, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here, held_to, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")

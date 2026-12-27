@@ -36,8 +36,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
   for themselves, and the chat has an Undo. A tailnet, a
   WireGuard relay and `cosmic tailscale serve on` ask the same way, as they bring a network in. A key is typed by the person alone.
-  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, which tells a new session where it runs, the windows
-  and the files' names (`at_start`, which the session keeps, so that each later turn is told the same), and the calls, which are written there once, as types with their descriptions.
+  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a session where it runs, the calls, which are
+  written there once, as types with their descriptions, and the lines that print what is there: the windows, the files, the keys. It holds none of that itself, so it is
+  the same in every window and at each turn, and the provider reads a session from its cache.
 - All use the desktop by the same calls (`open`, `draw`, `shell`, `agent`, … in [`agent.js`]): an agent as
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens,
@@ -105,6 +106,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Cmd-F, or Ctrl-F, finds words in the window in front ([`find.js`]). It marks them by the browser's highlight API, so nothing in the window
   changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. With Shift it is the window of search,
   [`apps/search.tl`], over all windows and files: an app that reads the windows from the desktop's own server. [`tests/find.cjs`] tests both.
+- Cmd-A, or Ctrl-A, selects the text of the window in front alone ([`frames.js`]). In a field it is the field's; at an empty prompt or message, or pressed again, it is what
+  stands above. A page in a frame that has the focus selects its own. [`tests/all.cjs`] tests this.
 - A time in a Markdown file, as RFC 3339 writes it with its zone, shows how long ago it was ([`times.js`]). A hover or a press shows it
   whole. [`tests/times.cjs`] tests this.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
@@ -301,6 +304,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
+[`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
 [`tests/desks.cjs`]: tests/desks.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
