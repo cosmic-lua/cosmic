@@ -346,7 +346,7 @@ local function test_a_silent_web_socket_times_out()
 end
 
 --- A page needs no key given for Tailscale's own server: it goes on to
---- the WebSocket, with a handshake sealed to the key built in.
+--- the WebSocket. Only that server could tell that the key is right.
 local function test_a_page_has_tailscales_key()
   local _ <close> = Defer.new(function() Pages.web_socket = nil end)
   local asked = ""

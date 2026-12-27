@@ -32,6 +32,9 @@
 --- already fetched or given authenticates the server there. An `http` URL is tried in the clear alone. Its key
 --- is fetched in the clear only from a loopback address (a server of a
 --- test); for any other host the key must be given in `control_key`.
+--- In a web page connect fetches no key, since few servers let a page
+--- read it: the key of `controlplane.tailscale.com` is built in, and any
+--- other server's must be given.
 ---
 --- Keys are the caller's to keep: the machine key (one per machine), the
 --- node key (one per registration) and the disco key, each an X25519
@@ -70,8 +73,8 @@ local Url = require("cosmic.url")
 
 --- The host of Tailscale's own control server.
 local TAILSCALE <const> = "controlplane.tailscale.com"
---- Its Noise key, as its `/key` answers it, for a program in a web page,
---- which may not read that answer. Any other program asks the server.
+--- Its Noise key, as its `/key` returns it, for a program in a web page,
+--- which it does not let read that. Any other program asks the server.
 local TAILSCALE_KEY <const> = "mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b"
 --- The magic that opens an early payload, where an HTTP/2 frame header
 --- would otherwise start.
@@ -139,9 +142,9 @@ local record Control
     machine: Key.Secret
     --- The server's Noise key, from `/key` where nil. An `http` URL to
     --- a host that is not loopback needs it: a key read in the clear
-    --- could be anyone's. So does a program in a web page, which may not
-    --- read `/key` of another site, for any server but Tailscale's own:
-    --- that one's key is built in.
+    --- could be anyone's. So does a program in a web page, where the key
+    --- is not fetched, for any server but Tailscale's own: that one's key
+    --- is built in.
     control_key?: Key.Public
     --- The TLS client of an `https` URL; [`Tls.client()`] where nil.
     tls?: Tls.Client
@@ -155,7 +158,7 @@ local record Control
     --- controlhttp does: false where nil. The Noise session there is
     --- X25519 alone, with no post-quantum TLS around it, and an attacker
     --- who blocks the upgrade at 443 can force it. The key is still
-    --- fetched over TLS alone, unless `control_key` gives it.
+    --- fetched over TLS alone, unless it is given or built in.
     cleartext_fallback?: boolean
   end
 
@@ -953,8 +956,8 @@ function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failur
   local control = opts.control_key
   if Pages.web_socket ~= nil then
     if control == nil then
-      if host:lower() ~= TAILSCALE then
-        return nil, refuse("a web page may not read the key of " .. host .. ": give it as opts.control_key")
+      if host ~= TAILSCALE then
+        return nil, refuse("in a web page the key of " .. host .. " has to be given: opts.control_key")
       end
       control = assert(TailKey.parse_public("machine", TAILSCALE_KEY))
     end
