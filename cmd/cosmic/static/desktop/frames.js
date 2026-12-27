@@ -1,7 +1,7 @@
 // The windows of the desktop, whatever they show: where a new one goes, which one is in front, and how one is moved and closed.
 import {MAC} from './find.js';
 import {$} from './dom.js';
-import {PHONE} from './phone.js';
+import {IOS, PHONE} from './phone.js';
 import {said} from './sight.js';
 
 /** A window or the desktop that has the same size for this long rests. */
@@ -134,18 +134,25 @@ export function frames({events, opens, closes, loses, turned, dropped}) {
     if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
     event.preventDefault(); if (!event.repeat) shut();
   });
+  let keeps = null;
+  addEventListener('keydown', event => {
+    if (!keeps || /^(Control|Meta|Shift|Alt|CapsLock)$/.test(event.key) || ((event.metaKey || event.ctrlKey) && /^Key[AC]$/.test(event.code))) return;
+    if (event.target === keeps && !getSelection().isCollapsed) keeps.setSelectionRange(0, keeps.value.length);
+    keeps = null;
+  }, true);
   // Cmd-A, or Ctrl-A, takes the text of the window in front, and not the whole page. A field has it for its own text; the line of a prompt or of a chat, where it is empty or
   // all selected already, gives it to the window.
   addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.key?.toLowerCase() !== 'a' || event.altKey || event.shiftKey || !(MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
-    const w = in_front(), field = event.target.closest?.('input, textarea, select, [contenteditable]'), {selectionStart: from, selectionEnd: to, value} = field ?? {};
+    if (event.defaultPrevented || (/^[a-z]$/i.test(event.key) ? event.key.toLowerCase() !== 'a' : event.code !== 'KeyA') || event.altKey || event.shiftKey || !(MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
+    const w = in_front(), field = event.target.closest?.('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button])'), {selectionStart: from, selectionEnd: to, value} = field ?? {};
     if (document.querySelector('dialog:modal') || (field && !(field.matches('.window.front :is(.entry, .say textarea)') && from === 0 && to === value.length))) return;
     event.preventDefault();
     if (!w) return;
     const typed = w.body.querySelector('.editor textarea');
-    if (typed) { typed.focus({preventScroll: true}); typed.select(); return; }
-    // iOS and Safari show no selection beside a field that has the focus.
-    field?.blur(); getSelection().selectAllChildren(w.body.querySelector('.term > :first-child, .told') ?? w.body);
+    if (typed && !w.body.querySelector('.page, .text')) { typed.focus({preventScroll: true}); typed.select(); return; }
+    // iOS shows no selection beside a field that has the focus. Elsewhere the prompt keeps the keys: the next one but a copy goes there.
+    if (IOS) field?.blur(); else keeps = field;
+    getSelection().selectAllChildren(w.body.querySelector('.term > :first-child, .told') ?? w.body);
   });
   // An app that is in front has the keys that no field takes.
   addEventListener('keydown', event => { if (!event.defaultPrevented && (event.target === document.body || event.target.closest?.('.window.front')) && in_front()?.takes_key?.(event)) event.preventDefault(); });

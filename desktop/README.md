@@ -106,7 +106,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. With Shift it is the window of search,
   [`apps/search.tl`], over all windows and files: an app that reads the windows from the desktop's own server. [`tests/find.cjs`] tests both.
 - Cmd-A, or Ctrl-A, selects the text of the window in front alone ([`frames.js`]). In a field it is the field's; at an empty prompt or message, or pressed again, it is what
-  stands above. [`tests/all.cjs`] tests this.
+  stands above. A page in a frame that has the focus selects its own. [`tests/all.cjs`] tests this.
 - A time in a Markdown file, as RFC 3339 writes it with its zone, shows how long ago it was ([`times.js`]). A hover or a press shows it
   whole. [`tests/times.cjs`] tests this.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another

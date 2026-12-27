@@ -9,6 +9,11 @@ await t.type('seq 1 3000');await t.idle();await p.locator('.window.front .entry'
 assert.deepEqual(await p.evaluate(()=>{const {selectionStart:a,selectionEnd:b}=document.activeElement;return[a,b];}),[0,7]);let got=await all();assert.match(got,/\n1\n2\n[^]*\n2999\n3000/);assert(!/echo hi|heron|hawk/.test(got),got.slice(-200));
 await p.keyboard.press('ControlOrMeta+c');await p.waitForTimeout(300);got=await p.evaluate(()=>navigator.clipboard.readText());assert.match(got,/\n1\n2\n[^]*\n2999\n3000/);assert(!/heron|hawk/.test(got));
 await p.locator('.window.front .entry').fill('');await p.locator('.window.front .entry').focus();assert.match(await all(),/3000$/);
+// The prompt still has the keys: what is typed goes there.
+await p.keyboard.type('x');await p.waitForFunction(()=>document.querySelector('.window.front .entry').value==='x');await p.keyboard.press('Backspace');
+// A keyboard with other letters, and a box to tick, which has no text of its own.
+await view('one.md');await p.evaluate(()=>{getSelection().removeAllRanges();const box=Object.assign(document.createElement('input'),{type:'checkbox',id:'tick'});document.querySelector('.window.front .page').append(box);box.focus();});assert.equal(await all(),'One\nA heron.');
+await p.evaluate(()=>{document.querySelector('#tick').remove();getSelection().removeAllRanges();const how=/Mac/.test(navigator.platform)?{metaKey:true}:{ctrlKey:true};document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ф',code:'KeyA',bubbles:true,cancelable:true,...how}));});assert.equal(await chosen(),'One\nA heron.');
 // An editor, also with the focus elsewhere, and a chat.
 await t.type('edit two.txt');await p.waitForSelector('.window.front .editor textarea');await p.waitForTimeout(500);await p.evaluate(()=>document.activeElement.blur());await all();
 assert.equal(await p.evaluate(()=>{const field=document.activeElement;return field.value.slice(field.selectionStart,field.selectionEnd);}),'a hawk\nand more\n');
