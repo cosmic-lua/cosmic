@@ -29,7 +29,7 @@
 --- over TLS at its port (443) alone. Go falls back to port 80 in the
 --- clear, which drops the post-quantum TLS around Noise; that is tried
 --- only where [`Control.Options.cleartext_fallback`] asks, and the key
---- already fetched or given authenticates the server there. An `http` URL is tried in the clear alone. Its key
+--- fetched, given or built in authenticates the server there. An `http` URL is tried in the clear alone. Its key
 --- is fetched in the clear only from a loopback address (a server of a
 --- test); for any other host the key must be given in `control_key`.
 --- In a web page connect fetches no key, since few servers let a page
@@ -74,7 +74,7 @@ local Url = require("cosmic.url")
 --- The host of Tailscale's own control server.
 local TAILSCALE <const> = "controlplane.tailscale.com"
 --- Its Noise key, as its `/key` returns it, for a program in a web page,
---- which it does not let read that. Any other program asks the server.
+--- which the server does not let read `/key`. Any other program asks.
 local TAILSCALE_KEY <const> = "mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b"
 --- The magic that opens an early payload, where an HTTP/2 frame header
 --- would otherwise start.
