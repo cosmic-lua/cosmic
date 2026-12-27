@@ -27,7 +27,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary, for every program and whoever started it: `connect` in `kernel.js`
   has the person say yes to a host before the first connection there, and the page asks before an agent opens a site. `cosmic agent` alone has the hosts of its models
   unasked, and with the keys that the tab keeps: what an agent starts spends none. A redirect that a program meets is asked about too, once for each host that leads elsewhere,
-  as the browser does not say where. No command is refused to an agent. Auto mode is on until `cosmic desktop hosts auto off`: the
+  as the browser does not say where; but what `git` or a token asks of GitHub's API follows it unasked, a push too, as to a repository with a new name. No command is refused to an agent. Auto mode is on until `cosmic desktop hosts auto off`: the
   agent's own program, in whose memory no snippet writes, has a small model weigh each site and host by what the person wrote ([`agent_auto.tl`]), and the person is asked
   where that is not sure. Apps, pages and the programs that the person starts have no such judge, nor has a host that the person
   said no to. The page tells the model what the person wrote by a way of its own (`wrote` in `agent.js`), and nothing else that is said in a chat counts as that. In a stored desktop, its decisions in a chat have the button "Was this wrong?":
@@ -37,8 +37,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
   for themselves, and the chat has an Undo. A tailnet, a
   WireGuard relay and `cosmic tailscale serve on` ask the same way, as they bring a network in. A key is typed by the person alone.
-  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
-  and the files' names, and the calls, which are written there once, as types with their descriptions.
+  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a session where it runs, the calls, which are
+  written there once, as types with their descriptions, and the lines that print what is there: the windows, the files, the keys. It holds none of that itself, so it is
+  the same in every window and at each turn, and the provider reads a session from its cache.
 - All use the desktop by the same calls (`open`, `draw`, `shell`, `agent`, … in [`agent.js`]): an agent as
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens,

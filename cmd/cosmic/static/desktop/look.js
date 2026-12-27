@@ -58,6 +58,26 @@ function seen(node) {
 /** Which colors text has on which: also of what no window shows now, such as what the person says in a chat. */
 const PAIRS = [['--text', '--paper'], ['--ink', '--pick'], ['--text', '--field'], ['--link', '--paper'], ['--soft', '--bar']];
 
+/** The rules of `sheets` that hold now, those within a layer and within a condition too. */
+const holds = sheets => [...sheets].flatMap(({cssRules}) => [...cssRules].flatMap(rule => rule.selectorText ? [rule] : rule.cssRules && (!(rule instanceof CSSMediaRule) || matchMedia(rule.media.mediaText).matches) && !(rule instanceof CSSKeyframesRule) ? holds([rule]) : []));
+/** What each selector of `rule` is of: the nodes there are now, and the part of them that is no node, as `::after`. */
+const whats = rule => rule.selectorText.split(/,(?![^(]*\))/).map(one => { const [, of, part] = /^(.*?)(::[\w-]+)?$/.exec(one.trim()); let nodes = []; try { nodes = [...document.querySelectorAll(of || '*')]; } catch { /* Not one that is asked of nodes. */ } return {nodes, part}; });
+/** The rules of the person's style that do nothing: a line for each. What the desktop's own style says with `!important` in its layer goes before all
+ *  of theirs. It says some of that of windows as they stand at the moment, which is left out here. */
+function overridden() {
+  const own = holds([...document.styleSheets].map(({cssRules}) => ({cssRules: [...cssRules].filter(rule => rule instanceof CSSLayerBlockRule)}))).filter(({selectorText}) => !/:not\(\.(front|typing)/.test(selectorText)).map(rule => ({rule, names: [...rule.style].filter(name => rule.style.getPropertyPriority(name))})).filter(({names}) => names.length);
+  return holds([sheet]).flatMap(rule => {
+    const at = whats(rule);
+    // One that does something at a single node, or may once there is one, is none of them.
+    if (!at.every(({nodes}) => nodes.length)) return [];
+    const lost = [...rule.style].filter(name => {
+      const over = own.filter(({rule: {style}, names}) => names.includes(name) && style.getPropertyValue(name) !== rule.style.getPropertyValue(name)).flatMap(({rule}) => whats(rule));
+      return over.length && at.every(({nodes, part}) => nodes.every(node => over.some(one => one.part === part && one.nodes.includes(node))));
+    });
+    return lost.length ? [`${rule.selectorText.slice(0, 100)}: ${lost.slice(0, 5).join(', ')} ${lost.length > 1 ? 'do' : 'does'} nothing, as the desktop keeps its own there`] : [];
+  });
+}
+
 /** Lays the style `css` over the desktop. `nodes` are windows that must stay seen: a style that hides one is not taken.
  *  Returns whether it is taken, and what is wrong with it. */
 export function dress(css, nodes) {
@@ -85,6 +105,7 @@ export function dress(css, nodes) {
     }
   }
   document.body.classList.remove('measured');
+  if (!off) problems.push(...overridden().slice(0, 10));
   bare();
   const sky = getComputedStyle(document.body).backgroundColor;
   if (contrast(sky, '#000')) document.querySelector('meta[name=theme-color]').content = sky;

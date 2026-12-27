@@ -1290,7 +1290,7 @@ local function token_count(v?: Json.Value): integer
 end
 
 --- Fills in `r` with what `reply` says it used, and what that cost.
-local function counted(s: Agent.Session, r: Sessions.Request, reply: {string: Json.Value})
+function Agent.counted(r: Sessions.Request, reply: {string: Json.Value})
   local whole = Json.object_of(reply["usage"])
   if whole == nil then return end
   local usage = whole
@@ -1311,14 +1311,26 @@ local function counted(s: Agent.Session, r: Sessions.Request, reply: {string: Js
   end
   -- A provider that reports the cost of a request (OpenRouter) has no price table here.
   local reported = whole["cost"]
-  r.cost = if reported is number then reported else Agent.billed(r.served or s.model, whole) end
+  r.cost = if reported is number then reported else Agent.billed(r.served or r.model, whole) end
 end
 
 --- A request of `s`'s, as it is to be kept: what `call` fills in.
 local function request_of(s: Agent.Session): Sessions.Request
   return { started = Clock.now_ns() // Clock.ms(1), ms = 0, model = s.model, effort = s.effort,
-    max_tokens = MAX_TOKENS, betas = s.provider.betas, system = s.system, status = 0, headers = "{}", shape = "{}",
+    max_tokens = MAX_TOKENS, betas = s.provider.betas, system = s.system, place = s.where, status = 0, headers = "{}", shape = "{}",
     build = s.build }
+end
+
+--- Keeps that the API refused `r`, by `said`, so that it can go again without what was refused: that one is then a request
+--- of its own.
+local function refused_as_sent(s: Agent.Session, r: Sessions.Request, said: string, started: integer)
+  local now, db, id = Clock.now_ns(), s.db, s.id
+  if db ~= nil and id ~= nil then
+    local _, _ = Sessions.request(db, id, { ...r, reply = said, ms = (now - started) // Clock.ms(1),
+      error = s.provider.explain(r.status, said) })
+  end
+  -- The next one is not sent yet.
+  r.started, r.status, r.headers, r.request_id, r.request_headers = now // Clock.ms(1), 0, "{}", nil, nil
 end
 
 --- Sends `s`'s conversation once, as `r`, which it fills in with what
@@ -1390,6 +1402,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
     if provider.diagnoses and got.status == 400 and named ~= nil and named ~= "" and
         (said:find("previous_message_id", 1, true) ~= nil or said:find("diagnostics", 1, true) ~= nil) then
       s.last_reply = ""
+      refused_as_sent(s, r, said, started)
       return exchange(s, r, warming, cut, words)
     end
     -- Thinking holds for the instructions and tools it came under. A session gone on with may have others: an AGENTS.md
@@ -1397,6 +1410,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
     local refusal = provider.refuses_thinking
     if refusal ~= nil and got.status == 400 and not s.drops_thinking and said:find(refusal, 1, true) ~= nil then
       s.drops_thinking = true
+      refused_as_sent(s, r, said, started)
       return exchange(s, r, warming, cut, words)
     end
     r.reply = said
@@ -1413,7 +1427,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
     local served, stop = reply["model"], reply["stop_reason"]
     r.served = if served is string then served else nil end
     r.stop_reason = if stop is string then stop else nil end
-    counted(s, r, reply)
+    Agent.counted(r, reply)
     s.sent_ns = started
     return reply
   end
@@ -1449,7 +1463,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   local broke = reply["failed"]
   if broke is string then
     r.reply = table.concat(raw)
-    counted(s, r, reply)
+    Agent.counted(r, reply)
     return failed(Failure.new(broke))
   end
   local assembled, _ = Json.encode(reply)
@@ -1460,7 +1474,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   local served, stop = reply["model"], reply["stop_reason"]
   r.served = if served is string then served else nil end
   r.stop_reason = if stop is string then stop else nil end
-  counted(s, r, reply)
+  Agent.counted(r, reply)
   if provider.warms and cut == nil then s.sent_ns = started end
   return reply
 end
