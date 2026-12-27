@@ -1,6 +1,7 @@
 --- The pages to read ([`cmd.cosmic.pages`]), as the cosmic that runs this makes them of its own database.
 
 local Array = require("cosmic.array")
+local DocsBook = require("cmd.cosmic.docs_book")
 local Highlight = require("cosmic.highlight")
 local Pages = require("cmd.cosmic.pages")
 local Store = require("cosmic.store")
@@ -9,9 +10,9 @@ local Test = require("cosmic.test")
 -- The database of the tool, which the grant asks for.
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
 
-local function book_of(): Pages.Book
+local function book_of(): DocsBook.Book
   local databases = Store.databases()
-  return assert(Pages.read(Array.at(databases, #databases)))
+  return assert(DocsBook.read(Array.at(databases, #databases)))
 end
 
 --- Every address on a page, and every name, leads to a page, and to a heading that is on it.

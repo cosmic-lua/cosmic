@@ -7,6 +7,7 @@
 --- @tree
 
 local Array = require("cosmic.array")
+local DocsBook = require("cmd.cosmic.docs_book")
 local Embed = require("internal.build.embed")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -51,14 +52,14 @@ function DesktopSite.named(shown: string): string
 end
 
 --- The pages to read ([`cmd.cosmic.pages`]) of this cosmic.
-local function book_of(): (Pages.Book) | (nil, Failure)
+local function book_of(): (DocsBook.Book) | (nil, Failure)
   local databases = Store.databases()
-  return Pages.read(Array.at(databases, #databases))
+  return DocsBook.read(Array.at(databases, #databases))
 end
 
 --- What gives each file, from `source`: the pages to read are read once.
 local function files(source: DesktopSite.Source): function(path: string): (File) | (nil, Failure)
-  local pages: Pages.Book? = nil
+  local pages: DocsBook.Book? = nil
   return function(path: string): (File) | (nil, Failure)
     if path == "core.wasm" then return { type = "application/wasm", data = source.core } end
     if path == "launcher.bin" then
