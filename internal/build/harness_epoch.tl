@@ -87,7 +87,7 @@ harness_epoch.library = {
   ["internal.cosmic.measured"] = "cosmic.sqlite and cosmic.proc look whether the program measures itself; it holds two fields " ..
     "cosmic.measure sets and no code",
   ["internal.cosmic.waits"] = "cosmic.sqlite asks it whether a call that meets a lock can park its " ..
-    "task of Poll.run; it holds two fields cosmic.poll sets and no code",
+    "task of Poll.run, and cosmic.fs whether a read that has nothing yet can; it holds two fields cosmic.poll sets and no code",
   ["internal.cosmic.wasm"] = "internal.build.confine and library modules ask it whether this program runs in WebAssembly; it " ..
     "holds one field, read from uname",
   ["internal.cosmic.test_policy"] = "cosmic.test translates a policy into its `needs` through it",
