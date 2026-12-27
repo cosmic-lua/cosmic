@@ -22,6 +22,16 @@ local function test_the_book_is_one_object_whose_names_lead_to_pages(tmp: string
   assert(Json.string_of(Json.object_of(book["programs"])!["cosmic.csv.decode"])!:find("^local Csv") ~= nil)
 end
 
+local function test_it_names_the_cosmic_that_it_is_of_as_the_version_does(tmp: string)
+  local function said(words: {string}): string
+    local program = Test.cosmic(words, { cwd = tmp, stdout = "capture", timeout_ns = Clock.seconds(60) })
+    return assert(Child.run(program.argv, program.options)).stdout!
+  end
+  local name = said({ "--version" }):match("^cosmic %x+ (%S+)\n$")
+  local book = assert(Json.decode_object(said({ "docs", "--book" })))
+  assert(book["version"] == (if name ~= nil then "cosmic " .. name else "cosmic, built from its source" end))
+end
+
 local function test_it_takes_nothing_else(tmp: string)
   for _, words in ipairs({ { "docs", "--book", "csv" }, { "docs", "--book", "--json" } }) do
     local program = Test.cosmic(words, { cwd = tmp, stderr = "capture", timeout_ns = Clock.seconds(60) })

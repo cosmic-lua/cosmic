@@ -59,6 +59,13 @@ function Wire.boolean(r: Wire.Reader): boolean
   return Wire.byte(r) ~= 0
 end
 
+--- The one value of a field that is `true` or absent.
+--- @entry the glue that [`js.glue`] writes
+function Wire.yes(r: Wire.Reader): true
+  if not Wire.boolean(r) then error("want true") end
+  return true
+end
+
 function Wire.string(r: Wire.Reader): string
   local length = Wire.count(r)
   local from = r.at

@@ -345,6 +345,22 @@ local function test_a_silent_web_socket_times_out()
   end)
 end
 
+--- A page needs no key given for Tailscale's own server: it goes on to
+--- the WebSocket. Only that server could tell that the key is right.
+local function test_a_page_has_tailscales_key()
+  local _ <close> = Defer.new(function() Pages.web_socket = nil end)
+  local asked = ""
+  Pages.web_socket = function(url: string, _: {string}, _: integer): (Stream.Duplex) | (nil, Failure)
+    asked = url
+    return nil, Failure.new("no network here")
+  end
+  Poll.run(function()
+    local client, why = Control.connect({ url = "https://controlplane.tailscale.com", machine = TailKey.generate() })
+    assert(client == nil and why.message:find("no network here", 1, true) ~= nil, tostring(why))
+    assert(asked:find("wss://controlplane.tailscale.com/ts2021?X-Tailscale-Handshake=", 1, true) == 1, asked)
+  end)
+end
+
 --- A page's connections take no key by a request of their own, nor a TLS client.
 local function test_a_page_needs_the_servers_key()
   local _ <close> = Defer.new(function() Pages.web_socket = nil end)
