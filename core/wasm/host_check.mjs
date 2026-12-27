@@ -15,7 +15,8 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
+import {Worker} from 'node:worker_threads';
+import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedFiles} from './host.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
 const module = await WebAssembly.compile(readFileSync(core));
@@ -645,6 +646,70 @@ function blobs() {
   globalThis.Blob = Blob; delete globalThis.FileReaderSync;
 }
 
+/** What a worker of `shares` runs: it counts in a database, as SQLite locks one, and asks the holder for what it needs. */
+const counting = `
+import {parentPort, workerData} from 'node:worker_threads';
+const {SharedBytes, locked} = await import(workerData.host), {messages, pid, turns, answers} = workerData;
+const asks = file => what => { const before = Atomics.load(answers, pid); parentPort.postMessage({file, what}); Atomics.wait(answers, pid, before); };
+const [db, journal] = messages.map((message, file) => SharedBytes.from(message, asks(file)));
+const lock = (kind, start, end) => { for (;;) try { return db.locks(pid, list => locked(list, pid, kind, start, end)); } catch (error) { if (error.errno !== 6) throw error; Atomics.wait(answers, 0, 0, .2); } };
+const bytes = new Uint8Array(8192), count = new DataView(bytes.buffer), P = 0x40000000;
+for (let i = 0; i < turns; i++) {
+  lock('w', P, P + 512);
+  db.read(bytes, 0); journal.write(bytes, 0);
+  count.setUint32(0, count.getUint32(0) + 1);
+  db.write(bytes, 0); db.write(bytes, 100000 + 8192 * (i % 20)); journal.resize(0);
+  if (i % 40 === 0) db.flush();
+  lock('u', P, P + 512);
+}
+parentPort.postMessage({});`;
+/** Workers that write one database at a time lose nothing, the storage has it whole at each commit, and one that is ended
+ *  leaves no lock. */
+async function shares() {
+  pools.clear();
+  const open = async () => new SharedFiles(await PrivateFiles.open('shared', sealed), {databases: ['/a.db'], most: 2 ** 28});
+  let files = await open();
+  const first = new Uint8Array(300000).map((_, i) => i % 251).fill(0, 0, 4);
+  files.create('/a.db', 'file', 0o600).write(first, 0);
+  files.create('/other', 'file').write(Buffer.from('other'), 0);
+  files.close();
+  files = await open();
+  const found = new Map(files.list().map(file => [file.path, file.bytes])), db = found.get('/a.db'), journal = files.create('/a.db-journal', 'file');
+  assert.equal(Buffer.from(contents(found.get('/other'))).toString(), 'other');
+  const answers = new Int32Array(new SharedArrayBuffer(64)), url = new URL(`data:text/javascript,${encodeURIComponent(counting)}`);
+  const start = (pid, turns) => {
+    const worker = new Worker(url, {workerData: {host: new URL('./host.mjs', import.meta.url).href, messages: [db.message, journal.message], pid, turns, answers}});
+    const done = new Promise((resolve, reject) => {
+      worker.on('error', reject);
+      worker.on('message', ({file, what}) => {
+        if (!what) return resolve();
+        [db, journal][file].answer(what);
+        Atomics.add(answers, pid, 1);
+        Atomics.notify(answers, pid);
+      });
+    });
+    return {worker, done};
+  };
+  let commits = 0;
+  const timer = setInterval(() => { if (files.commit()) commits++; }, 2);
+  await Promise.all([1, 2, 3].map(pid => start(pid, 400).done));
+  // One that never ends, but for the page.
+  const last = start(4, Infinity);
+  await new Promise(done => setTimeout(done, 200));
+  await last.worker.terminate();
+  db.ended(4); journal.ended(4);
+  clearInterval(timer);
+  assert.ok(files.commit() && commits > 0);
+  const whole = contents(db), count = new DataView(whole.buffer).getUint32(0);
+  assert.ok(count > 1200, `${count} turns`);
+  assert.equal(whole[299999], first[299999]);
+  files.close();
+  files = await open();
+  assert.deepEqual(contents(files.list().find(file => file.path === '/a.db').bytes), whole);
+  files.close();
+}
+
+await shares();
 await agrees();
 await refusals();
 await tampering();
@@ -667,4 +732,4 @@ for (let seed = 1; seed <= Number(runs); seed++) {
     throw error;
   }
 }
-console.log(`host_check: PASS (files agree, refusals, changed bytes, ${program ? 'a program, ' : ''}${runs} runs of 4 stops)`);
+console.log(`host_check: PASS (files agree, workers share a database, refusals, changed bytes, ${program ? 'a program, ' : ''}${runs} runs of 4 stops)`);

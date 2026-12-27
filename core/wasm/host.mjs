@@ -246,7 +246,7 @@ export class Policy {
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set()}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set(), locked: 0}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
   /** What `pid` names of `parent`'s children: one, a group for a number below -1, any for -1. */
   of(parent, pid) {
@@ -798,6 +798,205 @@ export class PrivateFiles {
   }
 }
 
+/** `list`, locks of a file, with one more for `owner` on the bytes from `start` to `end`: `w` alone, `r` shared, `u` none, and
+ *  `q` only asks for one alone. A process has a number above 0 as an owner, and an open file, for flock(2), one below. */
+export function locked(list, owner, kind, start, end) {
+  const apart = lock => lock.end <= start || lock.start >= end;
+  if (kind !== 'u' && list.some(lock => lock.owner !== owner && lock.owner > 0 === owner > 0 && !apart(lock) && (kind !== 'r' || lock.alone))) refuse(E.AGAIN);
+  if (kind === 'q') return list;
+  const next = list.flatMap(lock => lock.owner !== owner || apart(lock) ? [lock]
+    : [{...lock, end: start}, {...lock, start: end}].filter(part => part.start < part.end));
+  if (kind !== 'u') next.push({owner, alone: kind === 'w', start, end});
+  return next;
+}
+// The bytes of a file in shared memory: the header, then the bytes. Its first words are the size, the count of changes, who has the
+// tables and which of the two is in force; behind them lie the tables of locks, and a bit for each block that is here, and for each
+// that the storage does not have yet.
+const SHARED = {size: 0, changes: 2, turn: 3, table: 4}, LOCKS = 64, HOLDER = 2 ** 30, PENDING = 0x40000000, LOCK_WORDS = 1 + 4 * LOCKS, SHARED_BLOCK = 16384;
+/** The bytes of a file that programs in several workers read and write at a time, with their locks, in memory that all of them
+ *  have. The worker that keeps the file makes them with `hold`, out of the bytes that it has; another takes `message` of them and has
+ *  the same by `from`. A block comes from the storage when one first reads it, which the holder does: another worker has it do so
+ *  by `ask`, a function that returns once the holder's `answer` to its words has. */
+export class SharedBytes {
+  static hold(bytes, {most = 2 ** 32} = {}) {
+    const blocks = Math.ceil(most / SHARED_BLOCK), bits = Math.ceil(blocks / 32), tables = 32 + 16 * LOCK_WORDS;
+    const start = Math.ceil((tables + 8 * bits) / SHARED_BLOCK) * SHARED_BLOCK;
+    const memory = new SharedArrayBuffer(start + bytes.size, {maxByteLength: start + most});
+    const shared = new SharedBytes({memory, start, bits, stored: bytes.size});
+    shared.bytes = bytes;
+    Atomics.store(shared.longs, 0, BigInt(bytes.size));
+    return shared;
+  }
+  static from(message, ask) { return Object.assign(new SharedBytes(message), {ask}); }
+  constructor(message) {
+    const {memory, start, bits} = message, tables = 32 + 16 * LOCK_WORDS;
+    Object.assign(this, {message, memory, words: new Int32Array(memory, 0, 8), longs: new BigInt64Array(memory, 0, tables / 8), here: new Int32Array(memory, tables, bits),
+      dirty: new Int32Array(memory, tables + 4 * bits, bits), data: new Uint8Array(memory, start)});
+  }
+  get size() { return Number(Atomics.load(this.longs, 0)); }
+  get changes() { return Atomics.load(this.words, SHARED.changes); }
+  changed() { Atomics.add(this.words, SHARED.changes, 1); Atomics.notify(this.words, SHARED.changes); }
+  /** Has the stored blocks of the bytes from `from` to `to` here. */
+  need(from, to) {
+    const last = Math.min(to, this.message.stored);
+    for (let block = Math.floor(from / SHARED_BLOCK); block * SHARED_BLOCK < last; block++) {
+      if (Atomics.load(this.here, block >> 5) & (1 << (block & 31))) continue;
+      if (this.bytes) this.load(block); else this.ask({load: block});
+    }
+  }
+  /** What the holder does for another worker: it brings a block and some that follow, or keeps what was written. */
+  answer({load, flush}) {
+    if (load !== undefined) this.need(load * SHARED_BLOCK, (load + 16) * SHARED_BLOCK);
+    if (flush) this.flush();
+  }
+  load(block) {
+    const at = block * SHARED_BLOCK, bytes = new Uint8Array(Math.min(SHARED_BLOCK, this.message.stored - at));
+    this.bytes.read(bytes, at);
+    this.data.set(bytes, at);
+    Atomics.or(this.here, block >> 5, 1 << (block & 31));
+  }
+  mark(from, to) { for (let block = Math.floor(from / SHARED_BLOCK); block * SHARED_BLOCK < to; block++) Atomics.or(this.dirty, block >> 5, 1 << (block & 31)); }
+  read(into, at) {
+    const end = Math.min(at + into.length, this.size);
+    if (end <= at) return 0;
+    this.need(at, end);
+    into.set(this.data.subarray(at, end));
+    return end - at;
+  }
+  write(from, at) {
+    const end = at + from.length;
+    this.room(end);
+    this.need(at, end);
+    // Marked on both sides, as the holder may take the marks, or this worker may be ended, in between.
+    this.mark(at, end);
+    this.data.set(from, at);
+    this.mark(at, end);
+    for (let size = this.size; size < end; size = this.size) Atomics.compareExchange(this.longs, 0, BigInt(size), BigInt(end));
+    this.changed();
+    return from.length;
+  }
+  room(size) {
+    const wanted = this.message.start + size;
+    while (this.memory.byteLength < wanted) {
+      try { this.memory.grow(Math.min(this.memory.maxByteLength, Math.max(wanted, this.memory.byteLength + (1 << 20)))); } catch {
+        // Another worker may have made it longer meanwhile.
+        if (wanted > this.memory.maxByteLength || this.memory.byteLength < wanted) refuse(E.NOSPC);
+      }
+    }
+  }
+  resize(size) {
+    const before = this.size;
+    this.room(size);
+    if (size < before) {
+      this.need(size, before);
+      this.data.fill(0, size, before);
+    }
+    this.mark(Math.min(size, before), Math.max(size, before));
+    Atomics.store(this.longs, 0, BigInt(size));
+    this.changed();
+  }
+  flush() { if (this.ask) this.ask({flush: true}); else this.keep?.(); }
+  /** Hands what changed to the bytes this holds. */
+  save() {
+    const size = this.size;
+    if (size < this.bytes.size) this.bytes.resize(size);
+    for (let word = 0; word * 32 * SHARED_BLOCK < size; word++) {
+      if (!Atomics.load(this.dirty, word)) continue;
+      const bits = Atomics.exchange(this.dirty, word, 0);
+      for (let bit = 0; bit < 32; bit++) {
+        const at = (32 * word + bit) * SHARED_BLOCK;
+        if (bits & (1 << bit) && at < size) this.bytes.write(this.data.slice(at, Math.min(at + SHARED_BLOCK, size)), at);
+      }
+    }
+    if (size > this.bytes.size) this.bytes.resize(size);
+  }
+  /** Runs `work` on the locks, a list, while no other worker has them, and puts what it returns in their place.
+   *  A worker that is ended in between leaves the ones before, and its turn ends with `unlock`. */
+  locks(pid, work) {
+    for (let who; (who = Atomics.compareExchange(this.words, SHARED.turn, 0, pid)) !== 0;) Atomics.wait(this.words, SHARED.turn, who, 1);
+    try {
+      const table = Atomics.load(this.words, SHARED.table), at = 4 + table * LOCK_WORDS, list = [];
+      for (let i = 0; i < Number(this.longs[at]); i++) {
+        const [owner, alone, start, end] = this.longs.subarray(at + 1 + 4 * i, at + 5 + 4 * i);
+        list.push({owner: Number(owner), alone: alone === 1n, start: Number(start), end: Number(end)});
+      }
+      const next = work(list);
+      if (next.length > LOCKS) refuse(E.NOSPC);
+      const to = 4 + (1 - table) * LOCK_WORDS;
+      next.forEach(({owner, alone, start, end}, i) => this.longs.set([owner, alone ? 1 : 0, start, Math.min(end, Number.MAX_SAFE_INTEGER)].map(BigInt), to + 1 + 4 * i));
+      this.longs[to] = BigInt(next.length);
+      Atomics.store(this.words, SHARED.table, 1 - table);
+    } finally {
+      Atomics.store(this.words, SHARED.turn, 0);
+      Atomics.notify(this.words, SHARED.turn);
+    }
+  }
+  /** Ends the turn of the process `pid`, whose worker was ended, and lets go of its locks. */
+  ended(pid) {
+    Atomics.compareExchange(this.words, SHARED.turn, pid, 0);
+    this.locks(HOLDER, list => list.filter(lock => lock.owner !== pid));
+  }
+}
+
+/** A store ([`PrivateFiles`]) some of whose files are databases that programs in several workers have open at a time: those at
+ *  `databases`, and the journal beside each, are [`SharedBytes`]. What was written to one goes to the storage as the store
+ *  commits, unless a program is writing in it then: a later commit takes it. */
+export class SharedFiles {
+  constructor(store, {databases, most}) { Object.assign(this, {store, databases, most, named: new Map()}); }
+  get low() { return this.store.low; }
+  refill() { return this.store.refill(); }
+  shares(path) { return this.databases.some(name => path === name || path === name + '-journal'); }
+  share(path, bytes) {
+    if (!this.shares(path)) return bytes;
+    const shared = SharedBytes.hold(bytes, {most: this.most});
+    shared.keep = () => this.commit();
+    this.named.set(path, shared);
+    return shared;
+  }
+  list() { return this.store.list().map(file => file.kind === 'file' ? {...file, bytes: this.share(file.path, file.bytes)} : file); }
+  create(path, kind, mode) {
+    const bytes = this.store.create(path, kind, mode);
+    return kind === 'file' ? this.share(path, bytes) : bytes;
+  }
+  held(bytes) { return bytes instanceof SharedBytes ? bytes.bytes : bytes; }
+  chmod(bytes, mode) { this.store.chmod(this.held(bytes), mode); }
+  move(bytes, from, to) {
+    this.commit();
+    this.store.move(this.held(bytes), from, to);
+    if (this.named.get(from) === bytes) this.named.delete(from);
+    if (bytes instanceof SharedBytes) this.named.set(to, bytes);
+  }
+  remove(bytes, path) {
+    this.store.remove(this.held(bytes), path);
+    for (const [name, one] of this.named) if (one === bytes) this.named.delete(name);
+  }
+  release(bytes) { this.store.release(this.held(bytes)); }
+  /** Whether everything went to the storage. */
+  commit() {
+    let all = true;
+    for (const name of this.databases) {
+      const db = this.named.get(name), journal = this.named.get(name + '-journal');
+      if (!db) continue;
+      // As a reader of the database does (SQLite's "Database File Locking"): while it reads, no program writes in the file, and
+      // the journal at most begins the change to come.
+      try {
+        db.locks(HOLDER, list => locked(locked(list, HOLDER, 'r', PENDING, PENDING + 1), HOLDER, 'r', PENDING + 2, PENDING + 512));
+      } catch (error) {
+        if (error.errno !== E.AGAIN) throw error;
+        all = false;
+        continue;
+      }
+      try {
+        db.save();
+        journal?.save();
+      } finally { db.locks(HOLDER, list => list.filter(lock => lock.owner !== HOLDER)); }
+    }
+    this.store.commit();
+    return all;
+  }
+  close() { this.commit(); this.store.close(); }
+}
+
 export class Host {
   /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory or in parts ([`PartedBytes`]), `out(fd, bytes)` for what the
    *  program prints, `schemes` (name to `(url, stream, held, named) => handler`) and the [`Policy`] that holds the program, if
@@ -839,21 +1038,14 @@ export class Host {
     if (--open.holders === 0 && open.kind === 'stream') open.close();
     if (!open.node) return;
     // A process lets go of its locks of a file with any descriptor of it, and flock(2)'s goes with the last one.
-    this.unlock(open.node, lock => (!keeps && lock.owner === this.pid) || (lock.owner === open && open.holders === 0));
+    this.unlock(open.node, lock => (!keeps && lock.owner === this.pid) || (lock.owner === open.owner && open.holders === 0));
     open.node.users--;
     this.unused(open.node);
   }
-  unlock(node, gone) { if (node.locks) node.locks = node.locks.filter(lock => !gone(lock)); }
-  /** Takes a lock of `node`, for `owner`, on the bytes from `start` to `end`: `w` alone, `r` shared, `u` none, and `q`
-   *  only asks for one alone. */
-  lock(node, owner, kind, start, end) {
-    const locks = node.locks ?? [], apart = lock => lock.end <= start || lock.start >= end;
-    if (kind !== 'u' && locks.some(lock => lock.owner !== owner && typeof lock.owner === typeof owner && !apart(lock) && (kind !== 'r' || lock.alone))) refuse(E.AGAIN);
-    if (kind === 'q') return;
-    node.locks = locks.flatMap(lock => lock.owner !== owner || apart(lock) ? [lock]
-      : [{...lock, end: start}, {...lock, start: end}].filter(part => part.start < part.end));
-    if (kind !== 'u') node.locks.push({owner, alone: kind === 'w', start, end});
-  }
+  /** Changes the locks of `node`, a list, to what `work` makes of it. */
+  locks(node, work) { if (node.bytes instanceof SharedBytes) node.bytes.locks(this.pid, work); else node.locks = work(node.locks ?? []); }
+  lock(node, owner, kind, start, end) { this.locks(node, list => locked(list, owner, kind, start, end)); }
+  unlock(node, gone) { if (node.locks?.length || node.bytes instanceof SharedBytes) this.locks(node, list => list.filter(lock => !gone(lock))); }
 
   /** Refuses with `errno` what a policy that holds this program does not allow. */
   obey(allows, errno = E.ACCES) { if (!this.policies.every(allows)) refuse(errno); }
@@ -1163,7 +1355,7 @@ export class Host {
         if (name === 'lock' && words[1] === 'w' && open.kind === 'file' && !(open.rights & WRITES)) refuse(E.BADF);
         // A file opened to be neither read nor written is no way to hold a lock of it.
         this.obey(one => open.kind === 'dir' ? one.gives(open.path, 'r') : open.kind !== 'file' || open.rights & (READS | WRITES));
-        if (node) this.lock(node, name === 'lock' ? this.pid : open, words[1], start, length === 0 ? Infinity : start + length);
+        if (node) this.lock(node, name === 'lock' ? this.pid : open.owner ??= -++this.shared.locked, words[1], start, length === 0 ? Infinity : start + length);
         return says('');
       }
       default: return refuse(E.NOENT);
